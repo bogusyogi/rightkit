@@ -143,6 +143,110 @@ pub(super) fn parse_inline_list(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// The tool names of a YAML list value.
+pub(super) fn parse_tool_list(s: &str) -> Option<Vec<String>> {
+    split_tool_names(&parse_inline_list(s))
+}
+
+/// The names in the items of a tool list. Spaces and commas both separate them (`Read Grep`),
+/// except inside `( )`, where they belong to the rule (`Bash(git add:*)`). `None` when the
+/// parentheses do not pair up or stand apart from a name, since splitting `Bash (git *)` would
+/// allow all of `Bash`.
+pub(super) fn split_tool_names(items: &[String]) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for item in items {
+        let mut depth = 0usize;
+        let mut name = String::new();
+        for ch in item.chars() {
+            match ch {
+                '(' if name.is_empty() => return None,
+                '(' => depth += 1,
+                ')' => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+            if depth == 0 && (ch == ',' || ch.is_whitespace()) {
+                if !name.is_empty() {
+                    names.push(std::mem::take(&mut name));
+                }
+            } else {
+                name.push(ch);
+            }
+        }
+        if depth != 0 {
+            return None;
+        }
+        if !name.is_empty() {
+            names.push(name);
+        }
+    }
+    Some(names)
+}
+
+/// The `{…}` and `[…]` collections still open after the lines read so far.
+#[derive(Default)]
+pub(super) struct Flow {
+    /// `{` for a mapping; `[` for a list, and for a brace inside plain text.
+    open: Vec<char>,
+    quote: Option<char>,
+}
+
+impl Flow {
+    /// Read the next line. `true` when any of it lies inside a `{…}` mapping.
+    pub(super) fn read(&mut self, line: &str) -> bool {
+        let mut in_map = self.open.contains(&'{');
+        // Whether a value can start at the next character, and whether the line's `key:` is past.
+        let (mut node, mut keyed, mut spaced) = (true, false, true);
+        let mut chars = line.chars();
+        while let Some(ch) = chars.next() {
+            if let Some(open) = self.quote {
+                if open == '"' && ch == '\\' {
+                    chars.next();
+                } else if ch == open {
+                    self.quote = None;
+                }
+                continue;
+            }
+            if ch.is_whitespace() {
+                spaced = true;
+                continue;
+            }
+            if ch == '#' && spaced {
+                break;
+            }
+            spaced = false;
+            match ch {
+                // A tag or anchor stands before its value.
+                '!' | '&' if node => {
+                    chars.find(|ch| ch.is_whitespace());
+                    spaced = true;
+                    continue;
+                }
+                '"' | '\'' if node => self.quote = Some(ch),
+                '{' if node => {
+                    self.open.push('{');
+                    in_map = true;
+                }
+                '{' | '[' if node || !self.open.is_empty() => self.open.push('['),
+                '}' | ']' => {
+                    self.open.pop();
+                }
+                _ => {}
+            }
+            let inside = !self.open.is_empty();
+            node = matches!(ch, '{' | '[')
+                || (ch == ':' && (inside || !keyed))
+                || (ch == ',' && inside)
+                || (node && matches!(ch, '-' | '?'));
+            keyed |= ch == ':';
+        }
+        // Outside a collection, a quote left open is plain text: whole ones were joined to a line.
+        if self.open.is_empty() {
+            self.quote = None;
+        }
+        in_map
+    }
+}
+
 /// The items of a list as they are written, with or without its brackets.
 fn split_list(s: &str) -> Vec<&str> {
     let inner = s

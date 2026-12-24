@@ -6,7 +6,7 @@
 //! host and come through [`rightkit_agent_host_traits::SkillCatalog`]; with no
 //! catalog installed no skill is ever triggered.
 
-use crate::tool_policy::{shell_call_of, RuleArguments};
+use crate::tool_policy::{mcp_qualified_name, shell_call_of, RuleArguments};
 use rightkit_agent_engine_protocol::ToolCall;
 use rightkit_agent_host_traits::{skill_catalog, SkillEffects, TriggerContext, TriggeredSkill};
 use std::collections::{HashMap, HashSet};
@@ -185,13 +185,15 @@ fn skill_effect_denial_for_matched_skills(
         return None;
     }
 
+    // An `mcp_call` is also denied under the name of the MCP tool it runs.
+    let mcp_tool = mcp_qualified_name(call);
     for skill in matched {
-        if skill
-            .effects
-            .disallowed_tools
-            .iter()
-            .any(|pattern| effect_tool_matches(pattern, &call.name))
-        {
+        if skill.effects.disallowed_tools.iter().any(|entry| {
+            deny_entry_matches(entry, &call.name)
+                || mcp_tool
+                    .as_deref()
+                    .is_some_and(|tool| deny_entry_matches(entry, tool))
+        }) {
             return Some(format!(
                 "skill effect denied tool '{}': matched skill '{}' disallows it",
                 call.name, skill.slug
@@ -240,6 +242,46 @@ fn effect_tool_matches(pattern: &str, tool: &str) -> bool {
     pattern == "*" || pattern == tool
 }
 
+/// Whether a `disallowedTools` entry covers a tool. An entry that cannot be matched exactly covers
+/// more, never nothing: the argument part of `Bash(rm *)` is not matched here, so the whole tool is
+/// denied; a Claude Code name stands for the host tools of its kind; a trailing `*` is a prefix; and
+/// `mcp__server` is every tool of that server. Allow-lists stay exact, so they never widen.
+fn deny_entry_matches(entry: &str, tool: &str) -> bool {
+    let name = entry.split('(').next().unwrap_or_default().trim();
+    if let Some(prefix) = name.strip_suffix('*') {
+        return tool.starts_with(prefix);
+    }
+    name.eq_ignore_ascii_case(tool)
+        || host_tools_of(name).contains(&tool)
+        || (name.starts_with("mcp__")
+            && tool
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with("__")))
+}
+
+/// The host tools a Claude Code tool name stands for. The agent server's `custom_commands.rs` maps
+/// the same names for a command's `allowed-tools`.
+fn host_tools_of(name: &str) -> &'static [&'static str] {
+    match name.to_ascii_lowercase().as_str() {
+        "bash" => &["shell", "powershell"],
+        "bashoutput" => &["get_shell_output"],
+        "killshell" | "killbash" => &["kill_shell"],
+        "read" => &["read_file"],
+        "edit" => &["edit_file", "multi_edit", "apply_patch"],
+        "multiedit" => &["multi_edit"],
+        "write" => &["write_file", "apply_patch"],
+        "notebookedit" | "notebookread" => &["notebook"],
+        "grep" => &["search"],
+        "glob" | "ls" => &["list_files"],
+        "webfetch" => &["browser_fetch", "web_fetch"],
+        "websearch" => &["web_search"],
+        "task" => &["spawn_subagent"],
+        "todowrite" => &["todo_write"],
+        "exitplanmode" => &["exit_plan_mode"],
+        _ => &[],
+    }
+}
+
 fn skill_effects_summary(effects: &SkillEffects) -> Option<String> {
     let mut parts = Vec::new();
     if !effects.execution_mode.trim().is_empty() {
@@ -264,5 +306,56 @@ fn skill_effects_summary(effects: &SkillEffects) -> Option<String> {
         None
     } else {
         Some(parts.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn denied(entry: &str, tool: &str, arguments: &str) -> bool {
+        let skill = TriggeredSkill {
+            slug: "guard".into(),
+            effects: SkillEffects {
+                disallowed_tools: vec![entry.into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let call = ToolCall {
+            id: "c".into(),
+            name: tool.into(),
+            arguments_json: arguments.into(),
+        };
+        skill_effect_denial_for_matched_skills(&[skill], &call).is_some()
+    }
+
+    #[test]
+    fn a_deny_entry_that_cannot_be_matched_exactly_still_denies() {
+        for (entry, tool) in [
+            ("Bash(rm *)", "shell"),
+            ("Bash", "powershell"),
+            ("bash", "shell"),
+            ("shell(rm *)", "shell"),
+            ("Write", "write_file"),
+            ("Edit(src/**)", "apply_patch"),
+            ("Write_File", "write_file"),
+            ("mcp__git__*", "mcp__git__push"),
+            ("mcp__git", "mcp__git__push"),
+        ] {
+            assert!(denied(entry, tool, "{}"), "{entry} {tool}");
+        }
+        assert!(denied(
+            "mcp__git__push",
+            "mcp_call",
+            r#"{"name":"mcp__git__push"}"#
+        ));
+        for (entry, tool) in [
+            ("Bash(rm *)", "read_file"),
+            ("mcp__git", "mcp__github__push"),
+            ("write", "read_file"),
+        ] {
+            assert!(!denied(entry, tool, "{}"), "{entry} {tool}");
+        }
     }
 }

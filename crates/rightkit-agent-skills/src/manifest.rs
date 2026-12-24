@@ -15,7 +15,8 @@ use crate::trigger::{TriggerBinder, TriggerError};
 use parser::{
     default_skill_priority, extract_frontmatter, fold_yaml_multiline, is_readable_limit,
     parse_gate_mode, parse_inline_list, parse_known_lifecycle, parse_skill_category,
-    parse_skill_lifecycle, split_yaml, strip_comment, unquote,
+    parse_skill_lifecycle, parse_tool_list, split_tool_names, split_yaml, strip_comment, unquote,
+    Flow,
 };
 
 /// The key under `metadata:` that held this product's fields before the host named itself, still
@@ -221,18 +222,39 @@ pub struct SkillManifest {
     pub body: String,
 }
 
-/// The limit a `SKILL.md` key sets, under the one name its spellings share.
+/// The limit a `SKILL.md` key sets, under the one name its spellings share: any letter case, with
+/// `_`, `-` or neither between the words.
 fn limit_field(key: &str) -> Option<&'static str> {
-    match key {
-        "allowed_tools" | "allowedTools" | "allowed-tools" => Some("allowed_tools"),
-        "disallowed_tools" | "disallowedTools" | "denied_tools" | "deniedTools" => {
+    match key.to_ascii_lowercase().replace('-', "_").as_str() {
+        "allowed_tools" | "allowedtools" => Some("allowed_tools"),
+        "disallowed_tools" | "disallowedtools" | "denied_tools" | "deniedtools" => {
             Some("disallowed_tools")
         }
-        "path_affinity" | "pathAffinity" | "file_patterns" | "filePatterns" => {
+        "path_affinity" | "pathaffinity" | "file_patterns" | "filepatterns" => {
             Some("path_affinity")
         }
         _ => None,
     }
+}
+
+/// A limit a `+++` manifest writes under a name, or in a table, that serde passes over.
+fn unread_toml_limit(manifest: &toml::Table) -> Option<&str> {
+    let top = manifest.keys().filter(|key| *key != "path_affinity");
+    let effects = manifest.get("effects").and_then(toml::Value::as_table);
+    let effects = effects.into_iter().flat_map(|table| table.keys());
+    let effects = effects.filter(|key| {
+        !matches!(
+            key.as_str(),
+            "allowedTools"
+                | "allowed_tools"
+                | "disallowedTools"
+                | "disallowed_tools"
+                | "denied_tools"
+        )
+    });
+    top.chain(effects)
+        .find(|key| limit_field(key).is_some())
+        .map(String::as_str)
 }
 
 /// Whether a line starts by naming a tool or path limit, however it is wrapped or spelled.
@@ -252,28 +274,34 @@ fn names_limit(line: &str) -> bool {
         })
         .unwrap_or_default();
     limit_field(word).is_some()
-        || matches!(
-            word,
-            "disallowed-tools" | "denied-tools" | "path-affinity" | "file-patterns"
-        )
+}
+
+/// Whether any word of a line is the name of a tool or path limit.
+fn mentions_limit(line: &str) -> bool {
+    line.split(|ch: char| ch.is_whitespace() || "{}[],:\"'".contains(ch))
+        .any(names_limit)
+}
+
+/// The names of a tool limit, or the error that keeps the skill from loading.
+fn tool_names(key: &str, value: &str) -> Result<Vec<String>, SkillError> {
+    parse_tool_list(value).ok_or_else(|| unreadable_names(key))
+}
+
+fn unreadable_names(key: &str) -> SkillError {
+    SkillError::Frontmatter(format!(
+        "'{key}' is not a list of names, so the skill is not loaded"
+    ))
 }
 
 /// Whether a frontmatter line could set a limit in a way the line reader would pass over: a merge,
-/// an explicit, flow, anchored, aliased, tagged or escaped key, a limit not written as `key:`, or
-/// one inside a flow mapping. `top` says the line is at the outermost indent.
+/// an explicit, flow, anchored, aliased, tagged or escaped key, or a limit not written as `key:`.
+/// `top` says the line is at the outermost indent.
 fn hides_limit(line: &str, top: bool) -> bool {
-    let (key, value) = line
-        .split_once(':')
-        .map_or((line, ""), |(key, value)| (key.trim(), value.trim()));
+    let key = line.split_once(':').map_or(line, |(key, _)| key.trim());
     key == "<<"
         || (top && line.starts_with(['?', '{', '&', '*', '!']))
         || (line.starts_with('"') && key.contains('\\'))
         || (names_limit(line) && !(line.contains(':') && limit_field(key).is_some()))
-        || (value.starts_with(['{', '[', '&', '!'])
-            && value.contains('{')
-            && value
-                .split(|ch: char| ch.is_whitespace() || "{}[],:\"'".contains(ch))
-                .any(names_limit))
 }
 
 impl SkillManifest {
@@ -325,6 +353,7 @@ impl SkillManifest {
             .find(meaningful)
             .map_or(0, |line| indent_of(line));
         let mut limits_set = Vec::new();
+        let mut flow = Flow::default();
         // YAML also breaks a line at a lone carriage return, which would hide what follows it.
         if front.lines().any(|line| line.contains('\r')) {
             return Err(SkillError::Frontmatter(
@@ -337,7 +366,9 @@ impl SkillManifest {
             }
             let indent = indent_of(line);
             let line = line.trim();
-            if hides_limit(line, indent <= top) {
+            // A limit anywhere inside a `{…}` mapping is not read, however many lines it spans.
+            let in_map = flow.read(line);
+            if hides_limit(line, indent <= top) || (in_map && mentions_limit(line)) {
                 return Err(SkillError::Frontmatter(format!(
                     "'{line}' is YAML that is not read and could lose a limit, so the skill is \
                      not loaded"
@@ -416,6 +447,12 @@ impl SkillManifest {
                 }
                 continue;
             }
+            match limit {
+                Some("allowed_tools") => effects.allowed_tools = tool_names(key, &v)?,
+                Some("disallowed_tools") => effects.disallowed_tools = tool_names(key, &v)?,
+                Some(_) => path_affinity = parse_inline_list(&v),
+                None => {}
+            }
             match key {
                 "name" => name = Some(v),
                 "description" => description = Some(v),
@@ -457,16 +494,7 @@ impl SkillManifest {
                 | "disableModelInvocation"
                 | "disable-model-invocation" => disable_model_invocation = v == "true",
                 "tags" => tags = parse_inline_list(&v),
-                "path_affinity" | "pathAffinity" | "file_patterns" | "filePatterns" => {
-                    path_affinity = parse_inline_list(&v)
-                }
                 "execution_mode" | "executionMode" => effects.execution_mode = v,
-                "allowed_tools" | "allowedTools" | "allowed-tools" => {
-                    effects.allowed_tools = parse_inline_list(&v)
-                }
-                "disallowed_tools" | "disallowedTools" | "denied_tools" | "deniedTools" => {
-                    effects.disallowed_tools = parse_inline_list(&v)
-                }
                 "effect_prompt" | "effectPrompt" => effects.prompt = v,
                 _ => {}
             }
@@ -505,10 +533,22 @@ impl SkillManifest {
         let frontmatter = extract_frontmatter(text)?;
         let mut table: toml::Table =
             toml::from_str(frontmatter).map_err(|e| SkillError::Toml(e.to_string()))?;
+        if let Some(key) = unread_toml_limit(&table) {
+            return Err(SkillError::Frontmatter(format!(
+                "'{key}' sets a limit that is not read, so the skill is not loaded"
+            )));
+        }
         adopt_host_metadata_key(&mut table);
-        let manifest: SkillManifest = table
+        let mut manifest: SkillManifest = table
             .try_into()
             .map_err(|e| SkillError::Toml(e.to_string()))?;
+        let effects = &mut manifest.effects;
+        for (key, list) in [
+            ("allowedTools", &mut effects.allowed_tools),
+            ("disallowedTools", &mut effects.disallowed_tools),
+        ] {
+            *list = split_tool_names(list).ok_or_else(|| unreadable_names(key))?;
+        }
         Ok(manifest)
     }
 

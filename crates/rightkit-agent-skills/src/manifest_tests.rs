@@ -354,7 +354,6 @@ body\n";
             "metadata: {disallowed_tools: [shell]}",
             "- disallowed_tools: [shell]",
             "disallowed_tools [shell]",
-            "disallowed-tools: [shell]",
             // Repeated.
             "disallowed_tools: [shell]\ndisallowed_tools: []",
             "disallowed_tools: [shell]\ndeniedTools: []",
@@ -394,6 +393,90 @@ body\n";
                     Err(SkillError::Frontmatter(_))
                 ),
                 "{limits:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_in_a_map_over_several_lines_rejects_the_skill() {
+        let skill = |limits: &str| {
+            SkillManifest::from_markdown(&format!(
+                "---\nname: s\ndescription: d\n{limits}\n---\nbody"
+            ))
+        };
+        for limits in [
+            "permissions: {\n  tools: x, disallowed_tools: [shell]\n}",
+            "effects: {\n  disallowed_tools: shell}",
+            "effects:\n  {mode: careful,\n   n: 1, disallowed_tools: [shell]}",
+            "metadata: {name: a,\n  os: mac, disallowed_tools: [shell]}",
+        ] {
+            assert!(
+                matches!(skill(limits), Err(SkillError::Frontmatter(_))),
+                "{limits:?}"
+            );
+        }
+        // A map that has closed does not reach the limit below it.
+        let closed = "metadata: {\n  \"emoji\": \"}{\",\n}\ndisallowed_tools: [shell]";
+        let m = skill(closed).unwrap();
+        assert_eq!(m.effects.disallowed_tools, vec!["shell"]);
+    }
+
+    #[test]
+    fn spaces_and_commas_both_separate_tool_names() {
+        let skill = |limits: &str| {
+            SkillManifest::from_markdown(&format!(
+                "---\nname: s\ndescription: d\n{limits}\n---\nbody"
+            ))
+        };
+        for limits in [
+            "disallowed_tools: shell write_file",
+            "disallowed_tools: \"shell write_file\"",
+            "disallowed_tools: [shell write_file]",
+            "disallowed_tools: [\"shell, write_file\"]",
+            "disallowed_tools:\n  - shell, write_file",
+        ] {
+            assert_eq!(
+                skill(limits).unwrap().effects.disallowed_tools,
+                vec!["shell", "write_file"],
+                "{limits:?}"
+            );
+        }
+        let native = "+++\nname = \"s\"\ndescription = \"d\"\n[effects]\n\
+disallowedTools = [\"shell, write_file\"]\n+++\nbody";
+        let m = SkillManifest::from_markdown(native).unwrap();
+        assert_eq!(m.effects.disallowed_tools, vec!["shell", "write_file"]);
+        let m = skill("allowed-tools: Bash(git add:*) Read").unwrap();
+        assert_eq!(m.effects.allowed_tools, vec!["Bash(git add:*)", "Read"]);
+        for unreadable in ["allowed-tools: Bash (git *)", "allowed-tools: Bash(git *"] {
+            assert!(skill(unreadable).is_err(), "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn a_limit_key_is_read_in_any_letter_case_or_the_skill_is_rejected() {
+        for key in [
+            "disallowed-tools",
+            "Disallowed-Tools",
+            "DISALLOWED_TOOLS",
+            "DeniedTools",
+        ] {
+            let text = format!("---\nname: s\ndescription: d\n{key}: [shell]\n---\nbody");
+            let m = SkillManifest::from_markdown(&text).unwrap();
+            assert_eq!(m.effects.disallowed_tools, vec!["shell"], "{key}");
+        }
+        // The `+++` form reads fixed spellings only, so any other one rejects the skill.
+        for limit in [
+            "[effects]\ndisallowed-tools = [\"shell\"]",
+            "[effects]\nDisallowedTools = [\"shell\"]",
+            "disallowed_tools = [\"shell\"]",
+        ] {
+            let text = format!("+++\nname = \"s\"\ndescription = \"d\"\n{limit}\n+++\nbody");
+            assert!(
+                matches!(
+                    SkillManifest::from_markdown(&text),
+                    Err(SkillError::Frontmatter(_))
+                ),
+                "{limit:?}"
             );
         }
     }

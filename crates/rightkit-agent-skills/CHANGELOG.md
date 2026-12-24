@@ -1,9 +1,12 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: a limit key written `disallowed-tools` or in another letter case did not set the limit. It does now; in a `+++` manifest a spelling or place that is not read rejects the skill. Not compiled.
+- Fixed: a tool or path limit on a later line of a `{…}` mapping was ignored, so a deny list was lost. Such a skill is now rejected. Not compiled.
+- Fixed: tool names separated by spaces, or by commas inside one list item, were read as one unknown name, so a deny list blocked nothing. Each is a name now, in a `+++` manifest too; unpaired or detached parentheses reject the skill. Not compiled.
 - Fixed: a quoted tool list written over several lines was read as one unknown name, so a deny list blocked nothing; a `#` after a quoted limit could do the same. Not compiled.
 - Fixed: a value such as `argument-hint: [pr] or all` took in the lines below it, the deny list included. Lines are joined only while a quote or bracket is open, and never a tool or path limit; a limit that is only partly readable now rejects the skill. Not compiled.
-- **Breaking:** a tool or path limit must be a plain or quoted list of names, written once. A quoted or repeated limit key, `disallowed-tools`, a merge, anchor, alias, tag, nested value, block scalar, escape, a path pattern starting with `*` or `[` without quotes, or an indented `---` line now rejects the skill instead of loading it with an empty or partial limit. Not compiled.
+- **Breaking:** a tool or path limit must be a plain or quoted list of names, written once. A quoted or repeated limit key, a merge, anchor, alias, tag, nested value, block scalar, escape, a path pattern starting with `*` or `[` without quotes, or an indented `---` line now rejects the skill instead of loading it with an empty or partial limit. Not compiled.
 - Fixed: a `path_affinity` such as `secrets/**` did not match an absolute or `./` path, so the skill's tool limits were skipped. Paths are now matched as the tool spells them and relative to the workspace. Not compiled.
 - Fixed: a `SKILL.md` saved with a byte-order mark was not seen as having frontmatter, so a disabled, quarantined or retired skill could be invoked as active and was missing from discovery. Not compiled.
 - Fixed: a `SKILL.md` list written as `- item` lines, the deny list included, was read as empty. Such lists are read now; a tool or path limit that cannot be read rejects the skill with a message naming the key. Not compiled.

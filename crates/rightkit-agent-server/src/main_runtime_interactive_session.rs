@@ -4576,14 +4576,22 @@ mod interactive_session {
                 .agent_turn
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .take();
+                .clone();
             // Both are stopped whatever the other answers.
             let (agent, chat) = tokio::join!(
                 async {
-                    match agent {
-                        Some(agent) => agent.cancel_and_wait().await,
-                        None => Ok(()),
+                    let Some(agent) = agent else {
+                        return Ok(());
+                    };
+                    let stopped = agent.cancel_and_wait().await;
+                    // Kept until it settles, so that a press that gave up waiting can ask again.
+                    if agent.completion.borrow().is_some() {
+                        self.agent_turn
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .take();
                     }
+                    stopped
                 },
                 async {
                     match control {
@@ -8524,6 +8532,24 @@ mod interactive_session {
             assert!(stopped.is_err());
             assert!(chat.requested.is_cancelled());
         }
+
+        #[tokio::test]
+        async fn a_stop_that_gave_up_waiting_still_holds_the_sub_agent_turn() {
+            let host = EngineTurnHost::new("s".into(), "p".into(), true, true);
+            let agent = super::super::RunCancellation::new();
+            *host.agent_turn.lock().unwrap() = Some(agent.clone());
+            let gave_up = tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                crate::tui_host::TurnHost::cancel_turn(&host),
+            )
+            .await;
+            assert!(gave_up.is_err());
+            assert!(host.agent_turn.lock().unwrap().is_some());
+            agent.settled();
+            assert!(crate::tui_host::TurnHost::cancel_turn(&host).await.is_ok());
+            assert!(host.agent_turn.lock().unwrap().is_none());
+        }
+
         #[test]
         fn a_delta_of_another_chat_is_not_shown_in_this_one() {
             let now = std::time::Instant::now();

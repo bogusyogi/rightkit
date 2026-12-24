@@ -6,7 +6,7 @@
 - Fixed: `--oss` and `--local-provider` without a subcommand were usage errors. They now start the session, also with `-p`. Not compiled.
 - Fixed: on Windows, `-p "text"` dropped piped input without saying so. A piped or redirected input is now appended to the prompt. Not compiled.
 - Fixed: `run --continue` continued the newest session of any workspace, running it against this one. It now takes the newest session of the run's workspace. Not compiled.
-- Fixed: in a sub-agent chat an approval or question was never shown, so the turn waited forever and stopping it left the agent running. It is now refused at once and the chat says so; stopping the turn stops the agent. Not compiled.
+- Fixed: in a sub-agent chat an approval or question was never shown, so the turn waited forever and stopping it left the agent running. It is now refused at once and the chat says so; stopping the turn stops the agent, and a second press still waits for it when the first gave up. Not compiled.
 - Fixed: after a sub-agent turn that failed before it started, or did not settle, Stop returned without stopping the chat's own turn. Both are now stopped. Not compiled.
 - Fixed: `/new` in a chat whose folder has no repository entry started the new chat in the launch directory. It now starts in that chat's folder. Not compiled.
 - Fixed: after switching chats during a turn, typed text was pushed into the old chat's turn and its streamed reply appeared in the new chat. Such text is now queued and the reply stays with its own chat. Not compiled.
