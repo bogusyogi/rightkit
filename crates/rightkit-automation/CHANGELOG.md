@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- macOS: a focus recheck still in progress was answered as "the editor changed", so a dictation was refused although focus had not moved. It now reads as pending and the caller waits. Not compiled.
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 
 - Compatible number kept on purpose: the trait `Platform` gains the required method `activate_window`. Only this crate implements the trait.
