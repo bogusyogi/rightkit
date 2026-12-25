@@ -554,3 +554,26 @@ pub fn microdata(html: &str) -> Vec<Node> {
         .map(|idx| to_node(&items, idx, 0))
         .collect()
 }
+
+#[cfg(test)]
+mod node_limit_tests {
+    use super::*;
+
+    fn count(node: &Node) -> usize {
+        match node {
+            Node::Obj(obj) => obj.props.iter().map(|(_, child)| 1 + count(child)).sum(),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn repeated_references_end_at_one_limit() {
+        let chain = format!(
+            r#"<div itemscope itemtype="https://schema.org/Thing">{}{}</div>"#,
+            r#"<div itemscope itemprop="a b c d">"#.repeat(8),
+            "</div>".repeat(8),
+        );
+        let nodes: usize = microdata(&chain.repeat(4)).iter().map(count).sum();
+        assert!(nodes > 0 && nodes <= 4000, "{nodes}");
+    }
+}
