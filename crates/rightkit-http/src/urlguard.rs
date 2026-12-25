@@ -4,39 +4,57 @@
 
 use std::net::IpAddr;
 
+use crate::url_target::{is_forbidden, read_url, writes_ipv4, written_authority, UrlRefusal};
+
 /// String-level guard for URLs handed to transports that are not this crate's client
-/// (tls-client, yt-dlp, URL pre-checks). The host is normalised once (lowercase, one
-/// trailing dot dropped) and every check below uses that form.
+/// (tls-client, yt-dlp, URL pre-checks). The host is read with the `url` crate (lowercase,
+/// IDNA applied, trailing dots dropped) and every check below uses that form.
 ///
-/// Rule for IPv4 spelling (parsed by rightkit-http `parse_host_ip`): only canonical dotted-quads (and IPv6 literals) are
+/// Rule for IPv4 spelling: only canonical dotted-quads (and IPv6 literals) are
 /// classified. Any other spelling the OS resolver (`inet_aton`) would read as an IPv4
 /// address (`127.1`, `2130706433`, `0177.0.0.1`, `0x7f.0.0.1`, even a public `8.8`) is
 /// refused outright, because the downstream transports (Go, Python, a browser) do not
-/// agree with each other or with rightkit-http about those spellings. Strings that are
-/// not an IPv4 address under inet_aton rules (`1.2.3.4.5`, `09`, `3m.com`) are hostnames.
+/// agree with each other or with rightkit-http about those spellings. A name that no
+/// resolver reads as an address (`1.2.3.4.5`, `09`, `3m.com`) is a hostname.
 pub fn ensure_public_http_url(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
-    let lower_scheme = trimmed.to_ascii_lowercase();
-    let rest = lower_scheme
-        .strip_prefix("https://")
-        .or_else(|| lower_scheme.strip_prefix("http://"))
-        .ok_or_else(|| "only http and https URLs are allowed".to_string())?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let raw_host = parse_authority_host(host_port).ok_or_else(|| "URL has no host".to_string())?;
-    let host = raw_host
-        .strip_suffix('.')
-        .unwrap_or(raw_host)
-        .to_ascii_lowercase();
-    if host.is_empty() {
-        return Err("URL has no host".to_string());
-    }
-    check_host_characters(authority, &host)?;
-    validate_port(host_port)?;
+    let starts = |prefix: &str| {
+        trimmed
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    let scheme = if starts("https://") {
+        "https"
+    } else if starts("http://") {
+        "http"
+    } else {
+        return Err("only http and https URLs are allowed".to_string());
+    };
+    let no_host = || "URL has no host".to_string();
+    let invalid = || "URL has an invalid host".to_string();
+    let authority = written_authority(trimmed, scheme).ok_or_else(no_host)?;
+    check_authority_characters(scheme, authority)?;
+    let host = match read_url(trimmed) {
+        Ok(read) => {
+            if let Some(url::Host::Ipv4(addr)) = read.url.host() {
+                if !writes_ipv4(scheme, authority, addr) {
+                    return Err(format!(
+                        "{REFUSAL_PREFIX} a non-canonical IP address: it reads as {addr}"
+                    ));
+                }
+            }
+            read.target.host().to_string()
+        }
+        // `09` and `1.2.3.4.5`: no IPv4 address, so a hostname; checked as one below.
+        Err(UrlRefusal::NotAnIpv4Address) => written_host(scheme, authority).ok_or_else(invalid)?,
+        Err(UrlRefusal::NoAuthority) => return Err(no_host()),
+        Err(_) => return Err(invalid()),
+    };
+    let host = host.trim_end_matches('.');
     if host == "localhost" || host.ends_with(".localhost") {
         return Err("refusing to fetch a localhost URL".to_string());
     }
-    if let Some(parsed) = crate::parse_host_ip(&host) {
+    if let Some(parsed) = crate::parse_host_ip(host) {
         if !parsed.is_canonical {
             return Err(format!(
                 "refusing to fetch a non-canonical IP address: {host}"
@@ -55,84 +73,48 @@ pub fn ensure_public_http_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuse hosts that another URL parser or resolver could read as something other than
-/// what this function classifies. `authority` is the text between `//` and the first
-/// `/ ? #`; `host` is the normalised host.
+/// The host `http::Uri` reads from an authority, lowercased without brackets or one dot.
+fn written_host(scheme: &str, authority: &str) -> Option<String> {
+    let uri: ureq::http::Uri = format!("{scheme}://{authority}").parse().ok()?;
+    uri.host().map(crate::netpolicy::normalize_host)
+}
+
+/// Refuse spellings that another URL parser or resolver could read as something other than
+/// what the `url` crate reads. The text only adds refusals; no host is taken from it.
 ///
 /// - Non-ASCII numerals (fullwidth, Arabic-Indic, superscripts, ...) and non-ASCII
 ///   dot-like separators (U+3002, U+FF0E, U+FF61): IDNA/WHATWG parsers and OS resolvers
 ///   fold them to ASCII digits and dots, so `１２７.０.０.１` becomes 127.0.0.1.
-/// - `%` (percent-encoded host bytes, and IPv6 zone identifiers such as `%25eth0`, which
-///   can reach here inside brackets), any other non-ASCII character that is not a letter.
-/// - A backslash, whitespace or control character anywhere in the authority: browsers
-///   treat `\` as `/`, so `http://example.com\@127.0.0.1/` has host `example.com` here
-///   but 127.0.0.1 there.
+/// - Any other non-ASCII character that is not a letter, and a percent-encoded host byte.
+/// - A backslash, whitespace or control character: browsers treat `\` as `/`, so
+///   `http://example.com\@127.0.0.1/` has host `example.com` here but 127.0.0.1 there.
 ///
 /// A host made only of letters (an internationalised name such as `bücher.de`) passes:
 /// letters cannot be folded to digits, so no parser turns it into an IP literal.
 /// (Decomposed forms, a base letter plus a combining mark, are not letters and are refused.)
-fn check_host_characters(authority: &str, host: &str) -> Result<(), String> {
+fn check_authority_characters(scheme: &str, authority: &str) -> Result<(), String> {
     let invalid = || "URL has an invalid host".to_string();
-    if authority
-        .chars()
-        .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
-    {
-        return Err(invalid());
-    }
-    for c in host.chars() {
+    for c in authority.chars() {
+        if is_forbidden(c) {
+            return Err(invalid());
+        }
         if c.is_ascii() {
-            if c == '%' {
-                return Err(invalid());
-            }
             continue;
         }
         if c.is_numeric() || matches!(c, '\u{3002}' | '\u{FF0E}' | '\u{FF61}') {
             return Err(format!(
-                "refusing to fetch a non-canonical IP address: {host}"
+                "{REFUSAL_PREFIX} a non-canonical IP address: non-ASCII numeral or dot in the host"
             ));
         }
         if !c.is_alphabetic() {
             return Err(invalid());
         }
     }
+    // `http::Uri` takes `%` in userinfo and refuses it in a host name.
+    if authority.contains('%') && written_host(scheme, authority).is_none() {
+        return Err(invalid());
+    }
     Ok(())
-}
-
-/// The port part of `host:port` / `[v6]:port` must be empty or a number in 0..=65535.
-fn validate_port(host_port: &str) -> Result<(), String> {
-    let after_host = if host_port.starts_with('[') {
-        host_port.split_once(']').map(|(_, r)| r).unwrap_or("")
-    } else {
-        host_port.split_once(':').map(|(_, r)| r).unwrap_or("")
-    };
-    let port = match after_host {
-        "" => return Ok(()),
-        r if host_port.starts_with('[') => r
-            .strip_prefix(':')
-            .ok_or_else(|| "URL has a malformed port".to_string())?,
-        r => r,
-    };
-    if port.is_empty() {
-        return Ok(());
-    }
-    if port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok() {
-        Ok(())
-    } else {
-        Err("URL has a malformed port".to_string())
-    }
-}
-
-fn parse_authority_host(host_port: &str) -> Option<&str> {
-    if let Some(stripped) = host_port.strip_prefix('[') {
-        if let Some(end) = stripped.find(']') {
-            return Some(stripped[..end].trim());
-        }
-        // Malformed bracketed host — reject rather than falling through
-        // to the colon-split which would let an attacker bypass the
-        // loopback/private guard (e.g. "http://[::1/path").
-        return None;
-    }
-    Some(host_port.split(':').next().unwrap_or(host_port).trim())
 }
 
 /// Ranges denied on top of the `public_web` classes: ALL of 64:ff9b::/32
@@ -257,29 +239,22 @@ pub fn read_body_limited(
     Ok(bytes)
 }
 
-/// `(host, port)` of an http(s) URL, or `None`.
-fn host_and_port(url: &str) -> Option<(String, u16)> {
-    let trimmed = url.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let (default_port, rest) = if let Some(r) = lower.strip_prefix("https://") {
-        (443u16, r.to_string())
-    } else {
-        (80u16, lower.strip_prefix("http://")?.to_string())
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = parse_authority_host(host_port)?.to_string();
-    let after_host = if host_port.starts_with('[') {
-        host_port.split_once(']').map(|(_, r)| r).unwrap_or("")
-    } else {
-        host_port.split_once(':').map(|(_, r)| r).unwrap_or("")
-    };
-    let port = after_host
-        .strip_prefix(':')
-        .unwrap_or(after_host)
-        .parse::<u16>()
-        .unwrap_or(default_port);
-    Some((host, port))
+/// `(canonical host, port)` of an http(s) URL. A legacy IPv4 spelling is refused here too.
+fn host_and_port(url: &str) -> Result<(String, u16), String> {
+    let no_host = || "URL has no host".to_string();
+    let read = read_url(url.trim()).map_err(|_| no_host())?;
+    let scheme = read.target.scheme();
+    if !matches!(scheme, "http" | "https") {
+        return Err(no_host());
+    }
+    if let Some(url::Host::Ipv4(addr)) = read.url.host() {
+        if !writes_ipv4(scheme, read.authority, addr) {
+            return Err(format!(
+                "{REFUSAL_PREFIX} a non-canonical IP address: it reads as {addr}"
+            ));
+        }
+    }
+    Ok((read.target.host().to_string(), read.target.port()))
 }
 
 /// Resolve the URL's host through [`strict_public_web_policy`]
@@ -293,7 +268,7 @@ fn host_and_port(url: &str) -> Option<(String, u16)> {
 /// A refusal reads like every other refusal (`REFUSAL_PREFIX`); a failed lookup does not.
 pub fn vet_resolved_host(url: &str) -> Result<(), String> {
     use crate::HttpError;
-    let (host, port) = host_and_port(url).ok_or_else(|| "URL has no host".to_string())?;
+    let (host, port) = host_and_port(url)?;
     match strict_public_web_policy().resolve_vetted(&host, port) {
         Ok(_) => Ok(()),
         Err(HttpError::AddressDenied { host, .. }) => Err(format!(

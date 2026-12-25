@@ -31,6 +31,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::{HttpError, Phase};
+use crate::url_target::{
+    canonical_url_host, enter, is_forbidden, parse_url_target, read_url, target_of, url_host,
+    writes_ipv4, written_authority, EntryUrl, UrlRefusal, UrlTarget,
+};
 
 /// Address class of a destination. Everything except `Public` is denied by default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -318,9 +322,28 @@ fn is_metadata_host(host: &str) -> bool {
     ) || host.ends_with(".metadata.google.internal")
 }
 
-/// Lowercase, strip IPv6 brackets and one trailing dot.
+/// A host named in a rule, read by the parser that reads a request's URL, so both are spelled the
+/// same. Empty for one it cannot read, and no list keeps an empty entry ([`rule_hosts`]).
+fn rule_host(host: &str) -> String {
+    canonical_url_host(host).unwrap_or_default()
+}
+
+/// The rule hosts that can be read; the others are dropped, so they match nothing.
+fn rule_hosts<S: AsRef<str>>(hosts: &[S]) -> Vec<String> {
+    hosts
+        .iter()
+        .map(|h| rule_host(h.as_ref()))
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// Lowercase, strip IPv6 brackets and one trailing dot, and write an IPv6 address one way. It
+/// does not read a host: a caller's host goes through [`AddressPolicy::caller_host`].
 pub(crate) fn normalize_host(host: &str) -> String {
     let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if let Ok(addr) = h.parse::<Ipv6Addr>() {
+        return addr.to_string();
+    }
     h.strip_suffix('.').map(str::to_string).unwrap_or(h)
 }
 
@@ -582,7 +605,7 @@ impl AddressPolicy {
     /// denied and the custom denials below still apply.
     pub fn first_party(hosts: Vec<String>) -> Self {
         Self {
-            mode: Mode::FirstParty(hosts.iter().map(|h| normalize_host(h)).collect()),
+            mode: Mode::FirstParty(rule_hosts(&hosts)),
             ..Self::public_web()
         }
     }
@@ -603,14 +626,25 @@ impl AddressPolicy {
     /// [`AddressPolicy::check_url_path`] for other transports; a refused URL is
     /// [`crate::HttpError::AddressDenied`] and nothing is sent. The query and fragment are
     /// not part of the match.
+    ///
+    /// The clients match the host and path of the parsed URL they send, so a spelling the
+    /// parser rewrites (percent escapes, IDNA, `..`) is judged as what goes on the wire.
+    /// [`AddressPolicy::check_url_path`] is given a string another transport will send, so it
+    /// also refuses `.` and `..` segments and spellings two parsers read differently.
     pub fn first_party_path_prefix(mut self, host: impl Into<String>, prefix: &str) -> Self {
-        let host = normalize_host(&host.into());
+        let host = rule_host(&host.into());
+        // First-party even when the host cannot be read: asking for a scope never leaves the
+        // policy public-web.
+        if !matches!(self.mode, Mode::FirstParty(_)) {
+            self.mode = Mode::FirstParty(Vec::new());
+        }
+        if host.is_empty() {
+            return self;
+        }
         if let Mode::FirstParty(hosts) = &mut self.mode {
             if !hosts.contains(&host) {
                 hosts.push(host.clone());
             }
-        } else {
-            self.mode = Mode::FirstParty(vec![host.clone()]);
         }
         let segments = if prefix.starts_with('/') && !prefix.contains(['?', '#', '\\']) {
             credential_path_segments(prefix)
@@ -624,35 +658,49 @@ impl AddressPolicy {
     /// Path-scope check for one absolute URL under [`AddressPolicy::first_party_path_prefix`]:
     /// `Ok` when the host has no prefix scope or the URL's path is inside one. Other
     /// transports call it next to [`AddressPolicy::resolve_vetted`] (which sees a host, not a
-    /// path). The clients run it themselves on every hop.
+    /// path). The clients apply the scope themselves on every hop, to the URL object they send.
+    /// With any scope set, a URL that [`crate::parse_url_target`] refuses is refused here on
+    /// every host.
     pub fn check_url_path(&self, url: &str) -> Result<(), HttpError> {
-        self.check_path(url).map_err(HttpError::from)
-    }
-
-    pub(crate) fn check_path(&self, url: &str) -> Result<(), AddressDenial> {
         if self.path_prefixes.is_empty() {
             return Ok(());
         }
-        let Some(parts) = url_authority_parts(url) else {
-            return Ok(());
-        };
-        if !self.path_prefixes.iter().any(|(h, _)| *h == parts.host) {
+        self.check_scope(parse_url_target(url))
+            .map_err(HttpError::from)
+    }
+
+    /// The same scope for a client, read from the parsed URL the transport is given.
+    pub(crate) fn check_url_object(&self, url: &url::Url) -> Result<(), AddressDenial> {
+        if self.path_prefixes.is_empty() {
             return Ok(());
         }
-        let path = parts.tail.split(['?', '#']).next().unwrap_or("");
-        let inside = credential_path_segments(path).is_some_and(|segments| {
+        self.check_scope(target_of(url))
+    }
+
+    fn check_scope(&self, read: Result<UrlTarget, UrlRefusal>) -> Result<(), AddressDenial> {
+        // A URL the scope cannot read is refused: a transport may still send it.
+        let Ok(target) = read else {
+            return Err(denial(
+                "",
+                None,
+                None,
+                "URL cannot be read against the first-party path scope",
+            ));
+        };
+        let scoped = |h: &str| h.trim_end_matches('.') == target.host().trim_end_matches('.');
+        if !self.path_prefixes.iter().any(|(h, _)| scoped(h)) {
+            return Ok(());
+        }
+        let inside = target.path_segments().is_some_and(|segments| {
             self.path_prefixes.iter().any(|(h, prefix)| {
-                *h == parts.host
-                    && prefix
-                        .as_ref()
-                        .is_some_and(|p| segments.len() >= p.len() && segments[..p.len()] == p[..])
+                scoped(h) && prefix.as_ref().is_some_and(|p| segments.starts_with(p))
             })
         });
         if inside {
             Ok(())
         } else {
             Err(denial(
-                &parts.host,
+                target.host(),
                 None,
                 None,
                 "path is outside the first-party path scope",
@@ -715,7 +763,8 @@ impl AddressPolicy {
     /// Link-local and metadata addresses, `deny_ranges` and `deny_if` still refuse. It has no
     /// effect on hosts that are not first-party.
     pub fn allow_private_resolution(mut self, host: impl Into<String>) -> Self {
-        self.private_ok.push(normalize_host(&host.into()));
+        let host: String = host.into();
+        self.private_ok.extend(rule_hosts(&[host]));
         self
     }
 
@@ -746,7 +795,7 @@ impl AddressPolicy {
         F: Fn(&IpAddr) -> bool + Send + Sync + 'static,
     {
         self.allow.push(AllowRule {
-            hosts: hosts.iter().map(|h| normalize_host(h)).collect(),
+            hosts: rule_hosts(&hosts),
             any_host: false,
             pred: Arc::new(pred),
         });
@@ -759,9 +808,11 @@ impl AddressPolicy {
     /// metadata, `deny_ranges`, `deny_if`) still apply. A `url` with no parsable host leaves
     /// the policy unchanged.
     pub fn allow_host_of(self, url: &str) -> Self {
-        match host_of_url(url) {
-            Some(host) => self.allow_if(vec![host], |_| true),
-            None => self,
+        let hosts = hosts_of_url(url);
+        if hosts.is_empty() {
+            self
+        } else {
+            self.allow_if(hosts, |_| true)
         }
     }
 
@@ -836,9 +887,10 @@ impl AddressPolicy {
     /// The host is treated as reached over HTTPS: a first-party policy checks the host pin
     /// but cannot see the caller's transport, so requiring TLS stays the caller's job. A
     /// system lookup is bounded at ten seconds.
+    ///
+    /// `host` is read by the parser that reads a URL's host; one it cannot read is refused.
     pub fn resolve_vetted(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, HttpError> {
-        self.admit("https", host)?;
-        let host = normalize_host(host);
+        let host = self.admit("https", host)?;
         let addrs = match self.fixed_addrs(&host) {
             Some(addrs) => addrs,
             None => match self.lookup_blocking(&host, port, Some(Duration::from_secs(10))) {
@@ -869,11 +921,10 @@ impl AddressPolicy {
     /// have a single label, unless an `allow_if` rule lists the host. First-party hosts are
     /// pinned by [`AddressPolicy::admit`] instead and skip the name rules.
     pub(crate) fn vet_via_proxy(&self, host: &str) -> Result<(), AddressDenial> {
-        let host = normalize_host(host);
-        if let Some(addrs) = self.fixed_addrs(&host) {
-            return self.vet(&host, addrs).map(|_| ());
+        if let Some(addrs) = self.fixed_addrs(host) {
+            return self.vet(host, addrs).map(|_| ());
         }
-        if matches!(self.mode, Mode::FirstParty(_)) || self.host_listed(&host) {
+        if matches!(self.mode, Mode::FirstParty(_)) || self.host_listed(host) {
             return Ok(());
         }
         let reason = if host.ends_with(".local") {
@@ -887,7 +938,7 @@ impl AddressPolicy {
         };
         match reason {
             Some(r) => Err(denial(
-                &host,
+                host,
                 None,
                 Some(AddressClass::Private),
                 format!("{r} (through a proxy only names and literals can be checked)"),
@@ -896,31 +947,52 @@ impl AddressPolicy {
         }
     }
 
-    /// Name- and scheme-level admission, before any lookup: metadata host names, and the
-    /// first-party host and HTTPS pin.
-    ///
-    /// `host` should be the host exactly as the URL spelled it (trailing dot included), so a
-    /// non-canonical IPv4 spelling can be refused.
-    pub(crate) fn admit(&self, scheme: &str, host: &str) -> Result<(), AddressDenial> {
-        if !self.allow_legacy_ipv4 {
-            if let Some(parsed) = parse_host_ip(host) {
-                if !parsed.is_canonical {
-                    return Err(denial(
-                        &normalize_host(host),
-                        Some(parsed.addr),
-                        Some(classify_ip(parsed.addr)),
-                        format!(
-                            "non-canonical IPv4 spelling is refused (it reads as {})",
-                            parsed.addr
-                        ),
-                    ));
-                }
+    /// [`AddressPolicy::admit`] for the parsed URL a client sends: first the IPv4 spelling the
+    /// parser folded, then its scheme and host.
+    pub(crate) fn admit_url(&self, target: &EntryUrl) -> Result<(), AddressDenial> {
+        let host =
+            url_host(&target.url).ok_or_else(|| denial("", None, None, "URL has no host"))?;
+        if let Some(addr) = target.folded_ipv4 {
+            if !self.allow_legacy_ipv4 {
+                return Err(non_canonical(&host, IpAddr::V4(addr)));
             }
         }
-        let host = normalize_host(host);
-        if is_metadata_host(&host) {
+        self.admit_host(target.url.scheme(), &host)
+    }
+
+    /// The one way a caller's host string gets in. The IPv4 spelling check reads the text as
+    /// written; the result is the canonical host, which is all that is read after this.
+    pub(crate) fn caller_host(&self, written: &str) -> Result<String, AddressDenial> {
+        let host = canonical_url_host(written);
+        if !self.allow_legacy_ipv4 {
+            let folded = match parse_host_ip(written) {
+                Some(parsed) => (!parsed.is_canonical).then_some(parsed.addr),
+                // Percent escapes and full-width digits that only the parser reads as IPv4.
+                None => host
+                    .as_deref()
+                    .and_then(|h| h.parse::<Ipv4Addr>().ok())
+                    .map(IpAddr::V4),
+            };
+            if let Some(addr) = folded {
+                return Err(non_canonical(&normalize_host(written), addr));
+            }
+        }
+        host.ok_or_else(|| denial(written, None, None, "host cannot be read"))
+    }
+
+    /// [`AddressPolicy::caller_host`], then the name and scheme rules on what it read.
+    pub(crate) fn admit(&self, scheme: &str, written: &str) -> Result<String, AddressDenial> {
+        let host = self.caller_host(written)?;
+        self.admit_host(scheme, &host)?;
+        Ok(host)
+    }
+
+    /// Name- and scheme-level admission of a canonical host, before any lookup: metadata host
+    /// names, and the first-party host and HTTPS pin.
+    fn admit_host(&self, scheme: &str, host: &str) -> Result<(), AddressDenial> {
+        if is_metadata_host(host) {
             return Err(denial(
-                &host,
+                host,
                 None,
                 Some(AddressClass::LinkLocal),
                 "host is a cloud metadata endpoint",
@@ -929,15 +1001,15 @@ impl AddressPolicy {
         if let Mode::FirstParty(hosts) = &self.mode {
             if !scheme.eq_ignore_ascii_case("https") {
                 return Err(denial(
-                    &host,
+                    host,
                     None,
                     None,
                     "first-party client allows HTTPS only",
                 ));
             }
-            if !hosts.contains(&host) {
+            if !hosts.iter().any(|h| h == host) {
                 return Err(denial(
-                    &host,
+                    host,
                     None,
                     None,
                     "host is not in the first-party host list",
@@ -949,8 +1021,7 @@ impl AddressPolicy {
 
     /// Addresses that need no lookup: IP literals and `localhost` names.
     pub(crate) fn fixed_addrs(&self, host: &str) -> Option<Vec<IpAddr>> {
-        let host = normalize_host(host);
-        if let Some(parsed) = parse_host_ip(&host) {
+        if let Some(parsed) = parse_host_ip(host) {
             return Some(vec![parsed.addr]);
         }
         if host == "localhost" || host.ends_with(".localhost") {
@@ -967,7 +1038,7 @@ impl AddressPolicy {
         port: u16,
         limit: Option<Duration>,
     ) -> io::Result<Vec<IpAddr>> {
-        let host = normalize_host(host);
+        let host = host.to_string();
         let hook = self.resolver.clone();
         let run = move || -> io::Result<Vec<IpAddr>> {
             match hook {
@@ -1004,10 +1075,9 @@ impl AddressPolicy {
     }
 
     fn vet_with(&self, host: &str, addrs: Vec<IpAddr>) -> Result<Vec<IpAddr>, AddressDenial> {
-        let host = normalize_host(host);
         if addrs.is_empty() {
             return Err(denial(
-                &host,
+                host,
                 None,
                 None,
                 "host did not resolve to any address",
@@ -1022,19 +1092,19 @@ impl AddressPolicy {
                 .any(|ip| classify_ip(*ip) != AddressClass::Loopback);
             if loopback && other {
                 return Err(denial(
-                    &host,
+                    host,
                     None,
                     None,
                     "host resolves to both loopback and non-loopback addresses",
                 ));
             }
         }
-        let literal = parse_host_ip(&host).is_some();
+        let literal = parse_host_ip(host).is_some();
         for &ip in &addrs {
             let class = classify_ip(ip);
             if let Some(why) = hard_block(ip) {
                 return Err(denial(
-                    &host,
+                    host,
                     Some(ip),
                     Some(class),
                     format!("{} {why}", subject(literal, ip)),
@@ -1046,7 +1116,7 @@ impl AddressPolicy {
             for form in forms.iter() {
                 if let Some(net) = self.deny_ranges.iter().find(|n| n.contains(form)) {
                     return Err(denial(
-                        &host,
+                        host,
                         Some(ip),
                         Some(class),
                         format!("{} is in denied range {net}", subject(literal, ip)),
@@ -1054,19 +1124,19 @@ impl AddressPolicy {
                 }
                 for hook in &self.deny_if {
                     if let Some(text) = hook(form) {
-                        return Err(denial(&host, Some(ip), Some(class), text));
+                        return Err(denial(host, Some(ip), Some(class), text));
                     }
                 }
             }
-            let private_ok =
-                matches!(self.mode, Mode::FirstParty(_)) && self.private_ok.contains(&host);
-            if class != AddressClass::Public && !private_ok && !self.allowed(&host, &ip) {
+            let private_ok = matches!(self.mode, Mode::FirstParty(_))
+                && self.private_ok.iter().any(|h| h == host);
+            if class != AddressClass::Public && !private_ok && !self.allowed(host, &ip) {
                 let reason = if literal {
                     format!("address {ip} is {class:?}")
                 } else {
                     format!("host resolves to {class:?} address {ip}")
                 };
-                return Err(denial(&host, Some(ip), Some(class), reason));
+                return Err(denial(host, Some(ip), Some(class), reason));
             }
         }
         Ok(addrs)
@@ -1143,9 +1213,10 @@ impl AddressPolicy {
         host: &str,
         port: u16,
     ) -> Result<Vec<SocketAddr>, ResolveError> {
-        let host = normalize_host(host);
-        self.admit("https", &host)
-            .map_err(|d| self.to_resolve_error(&host, d, &[]))?;
+        // No address was looked up yet, so the error mapping reads no host.
+        let host = self
+            .admit("https", host)
+            .map_err(|d| self.to_resolve_error("", d, &[]))?;
         let addrs: Vec<IpAddr> = match self.fixed_addrs(&host) {
             Some(addrs) => addrs,
             None => match self.resolver_hook() {
@@ -1186,6 +1257,15 @@ impl AddressPolicy {
             Err(d) => Err(self.to_resolve_error(&host, d, &addrs)),
         }
     }
+}
+
+fn non_canonical(host: &str, addr: IpAddr) -> AddressDenial {
+    denial(
+        host,
+        Some(addr),
+        Some(classify_ip(addr)),
+        format!("non-canonical IPv4 spelling is refused (it reads as {addr})"),
+    )
 }
 
 fn subject(literal: bool, ip: IpAddr) -> String {
@@ -1280,16 +1360,23 @@ impl ureq::unversioned::resolver::Resolver for VettingResolver {
         let raw_host = uri
             .host()
             .ok_or_else(|| ureq::Error::BadUri("missing host".into()))?;
-        let host = normalize_host(raw_host);
+        let endpoint = normalize_host(raw_host);
         let port = uri.port_u16().unwrap_or(default_port);
         let is_proxy = VIA_PROXY.with(|c| c.get())
-            && self.proxies.iter().any(|(h, p)| *h == host && *p == port);
+            && self
+                .proxies
+                .iter()
+                .any(|(h, p)| *h == endpoint && *p == port);
         if !is_proxy && !matches!(scheme.as_str(), "http" | "https") {
             return Err(ureq::Error::BadUri("unsupported scheme".into()));
         }
-        if !is_proxy {
-            self.policy.admit(&scheme, raw_host).map_err(to_ureq)?;
-        }
+        // A destination is admitted and then known by its canonical host; a proxy endpoint is
+        // configuration, spelled as `proxies` holds it.
+        let host = if is_proxy {
+            endpoint
+        } else {
+            self.policy.admit(&scheme, raw_host).map_err(to_ureq)?
+        };
         let addrs = match self.policy.fixed_addrs(&host) {
             Some(addrs) => addrs,
             None => {
@@ -1371,96 +1458,73 @@ impl CredentialScope {
     /// True when credentials scoped here may be sent to `url`: same canonical origin and
     /// a path whose decoded segments start with this scope's segments.
     pub fn allows(&self, url: &str) -> bool {
-        let Some((scheme, host, port, segments, _)) = credential_url_parts(url) else {
-            return false;
-        };
-        scheme == self.scheme
-            && host == self.host
-            && port == self.port
-            && segments.len() >= self.segments.len()
-            && segments[..self.segments.len()] == self.segments[..]
+        parse_url_target(url).is_ok_and(|target| self.covers(&target))
+    }
+
+    /// [`CredentialScope::allows`] for a client: the parsed URL it is about to send.
+    pub(crate) fn allows_url(&self, url: &url::Url) -> bool {
+        target_of(url).is_ok_and(|target| self.covers(&target))
+    }
+
+    /// The scope's scheme is `http` or `https`, so equality also excludes `ws` and `wss`.
+    fn covers(&self, target: &UrlTarget) -> bool {
+        target.scheme() == self.scheme
+            && target.host() == self.host
+            && target.port() == self.port
+            && target
+                .path_segments()
+                .is_some_and(|segments| segments.starts_with(&self.segments))
     }
 }
 
 /// `(scheme, canonical host, port, decoded path segments, had userinfo)` of an absolute
 /// http(s) URL, or `None` when the URL (or its path) is outside every credential scope:
-/// another scheme, no host, whitespace/control/backslash anywhere, a bad port, or a path
-/// segment that is `.`/`..` or decodes to text containing a separator.
+/// whatever [`parse_url_target`] refuses, another scheme, or a path segment that is `.`/`..`
+/// or decodes to text containing a separator.
 fn credential_url_parts(url: &str) -> Option<(String, String, u16, Vec<String>, bool)> {
-    let p = url_authority_parts(url)?;
-    let path = p.tail.split(['?', '#']).next().unwrap_or("");
-    let segments = credential_path_segments(path)?;
-    Some((p.scheme, p.host, p.port, segments, p.userinfo))
-}
-
-/// Canonical origin and shape of an absolute http(s) URL string, before any path rules.
-struct UrlAuthorityParts<'a> {
-    scheme: String,
-    /// Lowercased, brackets and one trailing dot removed (see `normalize_host`).
-    host: String,
-    port: u16,
-    /// The authority carried `user[:password]@`.
-    userinfo: bool,
-    /// Everything from the first `/`, `?` or `#` after the authority (possibly empty).
-    tail: &'a str,
-}
-
-/// Split an absolute http(s) URL into its canonical origin, the userinfo flag and the rest.
-/// `None` for another scheme, no host, whitespace/control/backslash anywhere, or a bad
-/// port. Shared by [`CredentialScope`], [`ApprovedOrigins`] and the redirect shape check, so
-/// all three read an origin the same way.
-fn url_authority_parts(url: &str) -> Option<UrlAuthorityParts<'_>> {
-    if url
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-    {
+    let target = parse_url_target(url).ok()?;
+    if !matches!(target.scheme(), "http" | "https") {
         return None;
     }
-    let (scheme, rest) = url.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return None;
-    }
-    let scheme = scheme.to_ascii_lowercase();
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    let (host_port, userinfo) = match authority.rsplit_once('@') {
-        Some((_, host_port)) => (host_port, true),
-        None => (authority, false),
-    };
-    let (raw_host, port) = if let Some(inner) = host_port.strip_prefix('[') {
-        let (literal, after) = inner.split_once(']')?;
-        let port = match after {
-            "" => None,
-            _ => Some(after.strip_prefix(':')?.parse().ok()?),
-        };
-        (literal, port)
-    } else if let Some((host, port)) = host_port.rsplit_once(':') {
-        if port.is_empty() {
-            (host, None)
-        } else {
-            (host, Some(port.parse().ok()?))
-        }
-    } else {
-        (host_port, None)
-    };
-    if raw_host.is_empty() {
-        return None;
-    }
-    let port = port.unwrap_or(if scheme == "https" { 443 } else { 80 });
-    Some(UrlAuthorityParts {
-        scheme,
-        host: normalize_host(raw_host),
-        port,
-        userinfo,
-        tail,
-    })
+    Some((
+        target.scheme().to_string(),
+        target.host().to_string(),
+        target.port(),
+        target.path_segments()?.to_vec(),
+        target.has_userinfo(),
+    ))
 }
 
 /// Canonical `(scheme, host, port)` of an absolute http(s) URL and whether its authority
-/// carries userinfo; `None` when the string is not a URL this crate will follow.
+/// carries userinfo, checking the authority only (see [`read_url`]).
+pub(crate) fn authority_origin(url: &str) -> Option<((String, String, u16), bool)> {
+    origin_parts_of(read_url(url).ok()?.target)
+}
+
+/// [`authority_origin`] for the parsed URL a client sends.
+pub(crate) fn url_object_origin(url: &url::Url) -> Option<((String, String, u16), bool)> {
+    origin_parts_of(target_of(url).ok()?)
+}
+
+fn origin_parts_of(target: UrlTarget) -> Option<((String, String, u16), bool)> {
+    if !matches!(target.scheme(), "http" | "https") {
+        return None;
+    }
+    let origin = (
+        target.scheme().to_string(),
+        target.host().to_string(),
+        target.port(),
+    );
+    Some((origin, target.has_userinfo()))
+}
+
+/// [`authority_origin`] for a string this crate may follow: `None` also when whitespace, a
+/// control character or a backslash is anywhere in it.
 pub(crate) fn url_origin_parts(url: &str) -> Option<((String, String, u16), bool)> {
-    let parts = url_authority_parts(url)?;
-    Some(((parts.scheme, parts.host, parts.port), parts.userinfo))
+    if url.chars().any(is_forbidden) {
+        return None;
+    }
+    authority_origin(url)
 }
 
 /// The origins a request's redirects may reach besides the origin the request itself
@@ -1507,11 +1571,17 @@ impl ApprovedOrigins {
 
     /// Add one origin (same rules as [`ApprovedOrigins::parse`]); `None` when it is refused.
     pub fn with_origin(mut self, origin: &str) -> Option<Self> {
-        let parts = url_authority_parts(origin)?;
-        if parts.userinfo || !(parts.tail.is_empty() || parts.tail == "/") {
+        let (key, userinfo) = url_origin_parts(origin)?;
+        let read = read_url(origin).ok()?;
+        // An origin only: nothing written after the authority but one `/`.
+        let bare = origin.strip_suffix('/').unwrap_or(origin);
+        if userinfo
+            || origin.contains(['?', '#'])
+            || read.url.path() != "/"
+            || !bare.ends_with(read.authority)
+        {
             return None;
         }
-        let key = (parts.scheme, parts.host, parts.port);
         if !self.origins.contains(&key) {
             self.origins.push(key);
         }
@@ -1521,11 +1591,11 @@ impl ApprovedOrigins {
     /// True when `url` is at one of the listed origins. The request's own origin is not
     /// listed here; the clients add it when they check a hop.
     pub fn allows(&self, url: &str) -> bool {
-        url_authority_parts(url).is_some_and(|parts| {
-            self.origins
-                .iter()
-                .any(|(s, h, p)| *s == parts.scheme && *h == parts.host && *p == parts.port)
-        })
+        url_origin_parts(url).is_some_and(|(key, _)| self.contains(&key))
+    }
+
+    pub(crate) fn contains(&self, origin: &(String, String, u16)) -> bool {
+        self.origins.contains(origin)
     }
 }
 
@@ -1599,13 +1669,13 @@ pub fn check_redirect_target(
     if from_scheme == "https" && to_scheme == "http" {
         return Err(RedirectRefusal::SchemeDowngrade);
     }
-    crate::redirect::vet_target(request_url, &next, Some(approved))?;
+    crate::redirect::vet_target(request_url, next.as_str(), Some(approved))?;
     Ok(next)
 }
 
 /// Decoded, non-empty path segments, or `None` when a segment is `.`/`..` (as written or
 /// after decoding), decodes to text containing `/` or `\`, or carries a malformed escape.
-fn credential_path_segments(path: &str) -> Option<Vec<String>> {
+pub(crate) fn credential_path_segments(path: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for raw in path.split('/') {
         if raw.is_empty() {
@@ -1717,56 +1787,46 @@ impl Error for UrlPolicyError {}
 /// The SSRF guard of [`crate::Client`] still vets the resolved addresses on every request.
 /// Query strings and fragments are allowed and not inspected.
 pub fn validate_public_https_url(url: &str) -> Result<(), UrlPolicyError> {
-    let (scheme, rest) = url.split_once("://").ok_or(UrlPolicyError::NotHttps)?;
-    if !scheme.eq_ignore_ascii_case("https") {
+    if !url
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         return Err(UrlPolicyError::NotHttps);
     }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') {
+    let read = read_url(url).map_err(|refusal| match refusal {
+        UrlRefusal::NoAuthority => UrlPolicyError::NoHost,
+        _ => UrlPolicyError::Malformed,
+    })?;
+    if read.target.has_userinfo() {
         return Err(UrlPolicyError::Credentials);
     }
-    // Split the authority into host and optional port first. A bracketed host is an IPv6
-    // literal; anything else splits at the last colon.
-    let (bracketed, raw_host, port) = if let Some(inner) = authority.strip_prefix('[') {
-        let (literal, after) = inner.split_once(']').ok_or(UrlPolicyError::Malformed)?;
-        let port = match after {
-            "" => None,
-            _ => Some(after.strip_prefix(':').ok_or(UrlPolicyError::Malformed)?),
-        };
-        (true, literal, port)
-    } else {
-        match authority.rsplit_once(':') {
-            Some((host, port)) => (false, host, Some(port)),
-            None => (false, authority, None),
-        }
-    };
-    if let Some(port) = port {
-        validate_url_port(port)?;
+    if read.target.port() == 0 {
+        return Err(UrlPolicyError::Malformed);
     }
-    if bracketed {
-        let addr = raw_host
-            .parse::<Ipv6Addr>()
-            .map_err(|_| UrlPolicyError::Malformed)?;
-        return if classify_ip(IpAddr::V6(addr)) == AddressClass::Public {
+    let public = |ip: IpAddr| -> Result<(), UrlPolicyError> {
+        if classify_ip(ip) == AddressClass::Public {
             Ok(())
         } else {
             Err(UrlPolicyError::NonPublicHost)
-        };
+        }
+    };
+    match read.url.host() {
+        Some(url::Host::Ipv6(addr)) => return public(IpAddr::V6(addr)),
+        Some(url::Host::Ipv4(addr)) => {
+            if !writes_ipv4("https", read.authority, addr) {
+                return Err(UrlPolicyError::Malformed);
+            }
+            return public(IpAddr::V4(addr));
+        }
+        _ => {}
     }
-    // Normalize before any classification: decode percent escapes, lowercase, and drop the
-    // trailing root dots, so `localhost.` and `%31%32%37.0.0.1` cannot pass as public names.
-    // Delimiters are rejected here, for unbracketed text only.
-    let host = normalize_url_host(raw_host)?;
-    if let Some(parsed) = parse_host_ip(&host) {
+    // Every trailing root dot goes, so `localhost..` cannot pass as a public name.
+    let host = read.target.host().trim_end_matches('.');
+    if let Some(parsed) = parse_host_ip(host) {
         if parsed.kind == HostIpKind::Ipv4Legacy {
             return Err(UrlPolicyError::Malformed);
         }
-        return if classify_ip(parsed.addr) == AddressClass::Public {
-            Ok(())
-        } else {
-            Err(UrlPolicyError::NonPublicHost)
-        };
+        return public(parsed.addr);
     }
     let local_name = host == "localhost"
         || host.ends_with(".localhost")
@@ -1778,92 +1838,24 @@ pub fn validate_public_https_url(url: &str) -> Result<(), UrlPolicyError> {
     Ok(())
 }
 
-/// Accept an empty port (the scheme default) or a decimal port in `1..=65535`.
-fn validate_url_port(port: &str) -> Result<(), UrlPolicyError> {
-    if port.is_empty() {
-        return Ok(());
-    }
-    if !port.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(UrlPolicyError::Malformed);
-    }
-    match port.parse::<u16>() {
-        Ok(0) | Err(_) => Err(UrlPolicyError::Malformed),
-        Ok(_) => Ok(()),
-    }
-}
-
-/// Percent-decode a URL host, lowercase it, and strip trailing root dots. Escapes must be
-/// two hex digits and the decoded host must not contain delimiters, controls or whitespace.
-fn normalize_url_host(raw: &str) -> Result<String, UrlPolicyError> {
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let digits = bytes.get(i + 1..i + 3).ok_or(UrlPolicyError::Malformed)?;
-            if !digits.iter().all(u8::is_ascii_hexdigit) {
-                return Err(UrlPolicyError::Malformed);
-            }
-            let text = std::str::from_utf8(digits).map_err(|_| UrlPolicyError::Malformed)?;
-            decoded.push(u8::from_str_radix(text, 16).map_err(|_| UrlPolicyError::Malformed)?);
-            i += 3;
-        } else {
-            decoded.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let text = String::from_utf8(decoded).map_err(|_| UrlPolicyError::Malformed)?;
-    if text.chars().any(|c| {
-        c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '/' | '\\' | '?' | '#' | '@' | '%' | '[' | ']' | ':')
-    }) {
-        return Err(UrlPolicyError::Malformed);
-    }
-    let host = text.to_ascii_lowercase();
-    let host = host.trim_end_matches('.');
-    if host.is_empty() {
-        return Err(UrlPolicyError::NoHost);
-    }
-    Ok(host.to_string())
-}
-
-/// The host of an `http` or `https` URL as written: scheme, userinfo, port and path are
-/// removed, and IPv6 literals lose their brackets. `None` when no non-empty host is present.
-fn host_of_url(url: &str) -> Option<String> {
-    let rest = url.trim();
-    let rest = match rest.find("://") {
-        Some(i)
-            if rest[..i]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.') =>
-        {
-            &rest[i + 3..]
-        }
-        Some(_) => return None,
-        None => rest,
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let authority = match authority.rfind('@') {
-        Some(at) => &authority[at + 1..],
-        None => authority,
-    };
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
-        let end = bracketed.find(']')?;
-        &bracketed[..end]
+/// The host of a URL, or of a bare `host[:port]`, in the one form both clients judge it in.
+/// Empty when the URL cannot be read.
+fn hosts_of_url(url: &str) -> Vec<String> {
+    let raw = url.trim();
+    let text = if raw.contains("://") {
+        raw.to_string()
     } else {
-        match authority.rfind(':') {
-            Some(colon) => &authority[..colon],
-            None => authority,
-        }
+        format!("http://{raw}")
     };
-    let host = host.trim_end_matches('.');
-    if host.is_empty() {
-        None
-    } else {
-        Some(host.to_string())
+    let Some(entry) = enter(&text) else {
+        return Vec::new();
+    };
+    let readable = written_authority(&text, entry.url.scheme())
+        .is_some_and(|authority| !authority.chars().any(is_forbidden));
+    if !readable {
+        return Vec::new();
     }
+    url_host(&entry.url).into_iter().collect()
 }
 
 #[cfg(test)]
@@ -2237,6 +2229,137 @@ mod public_url_tests {
                 Err(UrlPolicyError::Malformed),
                 "{url}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod caller_host_tests {
+    use super::*;
+
+    /// `(policy, host as a caller writes it, admitted or part of the refusal)`.
+    type Case = (AddressPolicy, &'static str, Result<(), &'static str>);
+
+    fn loopback(policy: AddressPolicy) -> AddressPolicy {
+        policy.with_resolver(|_| vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+    }
+
+    fn public(policy: AddressPolicy) -> AddressPolicy {
+        policy.with_resolver(|_| vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+    }
+
+    fn allowing(rules: &[&str]) -> AddressPolicy {
+        let rules = rules.iter().map(|r| r.to_string()).collect();
+        loopback(AddressPolicy::default().allow_if(rules, |_| true))
+    }
+
+    fn cases() -> Vec<Case> {
+        let legacy = || allowing(&["127.1"]);
+        let unreadable = || allowing(&["not a host", "", "."]);
+        vec![
+            (legacy().allow_legacy_ipv4(), "127.1", Ok(())),
+            (legacy().allow_legacy_ipv4(), "127.0.0.1", Ok(())),
+            (legacy(), "127.1", Err("non-canonical")),
+            (legacy(), "%31%32%37.0.0.1", Err("non-canonical")),
+            (legacy(), "１２７.0.0.1", Err("non-canonical")),
+            (unreadable(), "", Err("cannot be read")),
+            (unreadable(), ".", Err("cannot be read")),
+            (unreadable(), "not a host", Err("cannot be read")),
+            (allowing(&["bücher.example"]), "bücher.example", Ok(())),
+            (
+                allowing(&["bücher.example"]),
+                "XN--Bcher-kva.example.",
+                Ok(()),
+            ),
+            (
+                allowing(&["xn--bcher-kva.example"]),
+                "bücher.example",
+                Ok(()),
+            ),
+            (
+                public(AddressPolicy::default()),
+                "metadata.goog..",
+                Err("metadata"),
+            ),
+            // A first-party list with nothing readable in it admits nothing.
+            (
+                public(AddressPolicy::first_party(vec!["not a host".into()])),
+                "example.com",
+                Err("first-party host list"),
+            ),
+            (
+                public(AddressPolicy::first_party(vec![String::new()])),
+                "",
+                Err("cannot be read"),
+            ),
+            // A scope on an unreadable host does not leave the policy public-web.
+            (
+                public(AddressPolicy::default().first_party_path_prefix("not a host", "/api")),
+                "example.com",
+                Err("first-party host list"),
+            ),
+        ]
+    }
+
+    fn check(host: &str, got: Result<(), String>, want: Result<(), &str>) {
+        match (got, want) {
+            (Ok(()), Ok(())) => {}
+            (Err(reason), Err(part)) if reason.contains(part) => {}
+            (got, want) => panic!("{host:?}: got {got:?}, want {want:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_vetted_reads_a_caller_host_as_a_url_host_is_read() {
+        for (policy, host, want) in cases() {
+            let got = match policy.resolve_vetted(host, 80) {
+                Ok(_) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+            check(host, got, want);
+        }
+    }
+
+    #[cfg(feature = "async")]
+    #[tokio::test]
+    async fn resolve_vetted_async_reads_it_the_same_way() {
+        for (policy, host, want) in cases() {
+            let got = match policy.resolve_vetted_async(host, 80).await {
+                Ok(_) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            };
+            check(host, got, want);
+        }
+    }
+
+    #[test]
+    fn an_unreadable_scope_host_leaves_the_other_restrictions() {
+        let policy = public(
+            AddressPolicy::default()
+                .first_party_path_prefix("api.example", "/api")
+                .first_party_path_prefix("not a host", "/other"),
+        );
+        assert!(policy.check_url_path("https://api.example/api").is_ok());
+        assert!(policy.check_url_path("https://api.example/admin").is_err());
+        assert!(policy.resolve_vetted("api.example", 443).is_ok());
+        assert!(policy.resolve_vetted("other.example", 443).is_err());
+    }
+}
+
+#[cfg(test)]
+mod rule_host_tests {
+    use super::rule_host;
+
+    #[test]
+    fn a_rule_host_is_spelled_as_a_url_host_is() {
+        for (written, read) in [
+            ("127.1", "127.0.0.1"),
+            ("Example.COM.", "example.com"),
+            ("[::1]", "::1"),
+            ("bücher.example", "xn--bcher-kva.example"),
+            ("not a host", ""),
+        ] {
+            assert_eq!(rule_host(written), read, "{written}");
         }
     }
 }
