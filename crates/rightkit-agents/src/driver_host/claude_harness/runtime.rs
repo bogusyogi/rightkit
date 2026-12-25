@@ -1393,6 +1393,8 @@ mod initialize_tests {
             "--allowedTools".to_string(),
             host_names::mcp_tool_scope(),
             "--strict-mcp-config".to_string(),
+            "--setting-sources".to_string(),
+            String::new(),
             "--mcp-config".to_string(),
             "{}".to_string(),
             "--append-system-prompt".to_string(),

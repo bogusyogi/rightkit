@@ -76,7 +76,8 @@ impl ClaudeLaunchOptions {
             fallback_model: extras.fallback_model.clone(),
             effort: extras.effort.clone(),
             max_thinking_tokens: extras.max_thinking_tokens,
-            setting_sources: extras.setting_sources.clone(),
+            // None unless the host names some: the CLI's own default loads every setting file.
+            setting_sources: Some(extras.setting_sources.clone().unwrap_or_default()),
             continue_session: extras.continue_session,
             plugin_dirs: extras.plugin_dirs.clone(),
             json_schema: extras.json_schema.clone(),
@@ -1496,6 +1497,8 @@ mod stream_tests {
                 "--no-chrome",
                 "--allowedTools",
                 "mcp__rightkit",
+                "--setting-sources",
+                "",
                 "--append-system-prompt",
                 RUN_SCOPED_POLICY,
                 "--strict-mcp-config",
