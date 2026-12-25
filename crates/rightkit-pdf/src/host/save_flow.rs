@@ -468,7 +468,8 @@ pub fn prepare_redact_save(
 ) -> Result<StagedToolSave<crate::redact::RedactReport>, ToolFailure> {
     let (bytes, actual) = source.read_current()?;
     let outcome = super::redact_apply::apply(&bytes, areas)?;
-    super::redact_apply::verify_saved(&outcome.bytes, areas)?;
+    super::redact_apply::verify_saved_against(&outcome.bytes, areas, &outcome.removed_text)?;
+    super::redact_apply::remember(&outcome.bytes, outcome.removed_text);
     let report = outcome.report;
     let meta = stage_prepared_save_against_base(
         store,
@@ -486,13 +487,22 @@ pub fn prepare_redact_save(
     Ok(StagedToolSave::new(meta, report))
 }
 
-/// Reads a saved file back and checks that no content remains under any area.
+/// Reads a saved file back and checks that no content remains under any area, and nowhere the
+/// removed text. A file that is not the candidate of a redaction prepared by this process cannot be
+/// checked and is refused.
 #[cfg(feature = "redact")]
 pub fn verify_redacted_file(
     read_path: &Path,
     areas: &[super::redact_apply::RedactAreaInput],
 ) -> Result<(), ToolFailure> {
-    super::redact_apply::verify_saved(&read(read_path)?, areas)?;
+    let bytes = read(read_path)?;
+    let removed_text = super::redact_apply::removed_from(&bytes).ok_or(
+        crate::redact::RedactError::VerificationFailed {
+            page: areas.first().map_or(1, |area| area.page),
+            what: "the removed text of this file is not held, so it cannot be checked",
+        },
+    )?;
+    super::redact_apply::verify_saved_against(&bytes, areas, &removed_text)?;
     Ok(())
 }
 
