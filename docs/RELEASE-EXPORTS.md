@@ -168,6 +168,8 @@ Code that reaches into the installed package by file path instead of by specifie
 
 | Subpath | Consumer | Location | Use | Map |
 |---|---|---|---|---|
+| `bundle-agent-skills.py` | coderight | `apps/coderight-ios/project.yml:108` | declares it as a build input | not exported |
+| `bundle-agent-skills.py` | coderight | `apps/coderight-ios/project.yml:111` | runs it with Python | not exported |
 | `cli/right-release.mjs` | coderight | `apps/coderight-tauri/scripts/before-build.mjs:113` | spawns the CLI file with Node | exported |
 | `cli/right-release.mjs` | coderight | `apps/coderight-tauri/scripts/verify-packaged-app.mjs:25` | spawns the CLI file with Node | exported |
 | `cli/right-release.mjs` | legion | `engine/xtask/src/release/installer_release_chain.rs:160` | spawns the CLI file with Node | exported |
@@ -184,7 +186,7 @@ Code that reaches into the installed package by file path instead of by specifie
 | `stage-xcframework.mjs` | heardright | `.gate.toml:11` | runs the file with Node | exported |
 | `upload-release.mjs` | heardright | `tauri-app-next/scripts/test-release-build-upload-contract.mjs:46` | reads the file as text for a contract test | not exported |
 
-`rightkit-versions.json` and `upload-release.mjs` are read, never imported, and are not exported. When an app needs one of them it should ask for an export (an inventory row) rather than build the path.
+`rightkit-versions.json` and `upload-release.mjs` are read, never imported, and are not exported; `bundle-agent-skills.py` is a Python program, so it has no specifier. When an app needs one of them it should ask for an export (an inventory row) rather than build the path.
 
 ## Refresh
 
