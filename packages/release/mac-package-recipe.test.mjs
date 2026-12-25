@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { spawnSync } from './background-process.mjs';
+import { archiveTar } from './stage-sidecar.mjs';
 import { needsRealHost } from './test-support/real-host.mjs';
 import {
-  globToRegExp, MacPackageRecipeError, runMacPackageRecipe, validateMacPackageConfig, validateMacPackageTarget,
+  globToRegExp, MacPackageRecipeError, placeHelperApp, runMacPackageRecipe, validateMacPackageConfig, validateMacPackageTarget,
 } from './mac-package-recipe.mjs';
 
 const IDENTITY = 'Developer ID Application: Orthic Labs (TEAM123456)';
@@ -360,3 +361,76 @@ test('invalid config is refused before the host check or any effect', () => {
 test('a relative appRoot is refused', () => {
   assert.throws(() => runMacPackageRecipe({ appRoot: 'relative/app', target: targetFor(), deps: { platform: 'darwin', env: {} } }), (error) => error.code === 'MAC_PACKAGE_CONFIG_INVALID');
 });
+
+test('helperApps: the config names an archive or a .app and a place for it under Contents', () => {
+  const helperApps = [{ from: 'bin/mpv.tar.gz', to: 'Contents/Helpers/mpv.app', entitlements: 'mpv.plist' }];
+  assert.deepEqual(validateMacPackageConfig(macPackage({ helperApps })).helperApps, helperApps);
+  const bad = (helper, pattern) => assert.throws(() => validateMacPackageConfig(macPackage({ helperApps: [helper].flat() })), pattern);
+  bad([], /non-empty array/);
+  bad({ from: 'bin/mpv.zip', to: 'Contents/Helpers/mpv.app' }, /from must be/);
+  bad({ from: 'mpv.app', to: 'Contents/mpv.app' }, /to must be/);
+  bad({ from: 'mpv.app', to: 'Contents/Helpers/*.app' }, /to must be/);
+  bad({ from: 'mpv.app', to: 'Contents/../mpv.app' }, /'\.\.'/);
+  bad({ from: 'mpv.app', to: 'Contents/Helpers/mpv.app', extra: 1 }, /unknown key/);
+  bad([{ from: 'a.app', to: 'Contents/Helpers/a.app' }, { from: 'b.app', to: 'Contents/Helpers/a.app/Contents/b.app' }], /inside each other/);
+});
+
+test('helperApps: each helper is placed first, signed before the app and with its own entitlements', () => {
+  const source = path.join(appRoot, 'bin', 'mpv.tar.gz');
+  const plist = path.join(appRoot, 'mpv.plist');
+  const destination = path.join(app, 'Contents', 'Helpers', 'mpv.app');
+  const helperApps = [{ from: 'bin/mpv.tar.gz', to: 'Contents/Helpers/mpv.app', entitlements: 'mpv.plist' }];
+  const h = harness({ target: targetFor({ macPackage: macPackage({ helperApps }) }), nestedFound: [framework] });
+  h.existing.add(source);
+  h.existing.add(plist);
+  h.deps.placeHelper = (options) => { h.events.push('place'); assert.deepEqual(options, { source, destination, scratch: path.dirname(app) }); };
+  // The read-back of a signed entitlement needs the real tools, so the order is taken up to the helper's signature.
+  h.deps.signOne = (args) => { h.events.push(`sign:${path.basename(args.at(-1))}`); h.calls.sign.push(args); return { status: args.at(-1) === destination ? 1 : 0, stderr: 'stop here' }; };
+  assert.throws(() => h.run(), (error) => error.code === 'MAC_PACKAGE_SIGN_FAILED');
+  assert.ok(h.events.indexOf('place') < h.events.indexOf('sign:mpv.app'));
+  assert.ok(!h.events.includes('sign:Demo.app'));
+  const args = h.calls.sign.at(-1);
+  assert.equal(args[args.indexOf('--entitlements') + 1], plist);
+});
+
+function tinyHelper(t) {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'rightkit-helper-app-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const contents = path.join(root, 'in', 'Tiny.app', 'Contents');
+  mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+  writeFileSync(path.join(contents, 'Info.plist'), '<plist version="1.0"><dict/></plist>');
+  writeFileSync(path.join(contents, 'MacOS', 'tiny'), '#!/bin/sh\n');
+  const destination = path.join(root, 'Demo.app', 'Contents', 'Helpers', 'Tiny.app');
+  const pack = (name, ...members) => {
+    const made = spawnSync(archiveTar(), ['-czf', path.join('..', name), ...members], { cwd: path.join(root, 'in'), encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    return path.join(root, name);
+  };
+  return { root, destination, pack };
+}
+
+test('placeHelperApp: a tar.gz holding one .app, or a .app folder, replaces what is at the destination', (t) => {
+  const { root, destination, pack } = tinyHelper(t);
+  mkdirSync(destination, { recursive: true });
+  writeFileSync(path.join(destination, 'stale'), '');
+  for (const source of [pack('tiny.tar.gz', 'Tiny.app'), path.join(root, 'in', 'Tiny.app')]) {
+    placeHelperApp({ source, destination, scratch: root });
+    assert.equal(readFileSync(path.join(destination, 'Contents', 'MacOS', 'tiny'), 'utf8'), '#!/bin/sh\n');
+    assert.ok(!existsSync(path.join(destination, 'stale')));
+  }
+  assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('.helper-app-')), []);
+});
+
+test('placeHelperApp: an archive with more than the one .app is refused and nothing is placed', (t) => {
+  const { root, destination, pack } = tinyHelper(t);
+  writeFileSync(path.join(root, 'in', 'extra'), '');
+  assert.throws(() => placeHelperApp({ source: pack('two.tar.gz', 'Tiny.app', 'extra'), destination, scratch: root }), /exactly one \.app/);
+  assert.ok(!existsSync(destination));
+});
+
+test('placeHelperApp: a link that leaves the helper app is refused', { skip: process.platform === 'win32' ? 'making a symlink needs a privilege on Windows' : false }, (t) => {
+  const { root, destination } = tinyHelper(t);
+  symlinkSync('../../..', path.join(root, 'in', 'Tiny.app', 'Contents', 'out'));
+  assert.throws(() => placeHelperApp({ source: path.join(root, 'in', 'Tiny.app'), destination, scratch: root }), /leaves the helper app/);
+});
+

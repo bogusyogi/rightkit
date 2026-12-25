@@ -4,6 +4,7 @@
 - The content of this tree. rc.39 is published from the RightPass cut of main (bogusyogi/rightkit#2960), whose runtime budget classes and ownership manifest are its own tree's, so this tree cannot reuse that number.
 
 ## 0.6.120-rc.42
+- `macPackage.helperApps` puts a helper `.app` (from a `.app` folder or a `.tar.gz`) inside the Mac app and signs it inside out with its own entitlements. The signing itself has not run on a Mac.
 - Installer, server-script and release-policy fixes (audit r6-01..12), and catalog owners for `rightkit-stremio` and `rightkit-stream-server`. The entries for these fixes are below.
 
 ## 0.6.120-rc.41

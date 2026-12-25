@@ -9,6 +9,7 @@ import { notarizeMacosArtifact } from "./macos-notarization.mjs";
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
 import { runMacCodesignCommands, signMacUpdaterFiles } from "./macos-signing-session.mjs";
 import { discoverNestedCode } from "./swift-mac-app.mjs";
+import { archiveTar } from "./stage-sidecar.mjs";
 import { assertUpdaterMatchesShippedKey } from "./updater-shipped-key.mjs";
 
 export class MacPackageRecipeError extends Error {
@@ -17,7 +18,8 @@ export class MacPackageRecipeError extends Error {
 
 export const MAC_PACKAGE_STEPS = Object.freeze(["universal", "sign-nested", "sign-app", "dmg", "sign-dmg", "notarize", "updater"]);
 const UNIVERSAL_ARCHS = ["x86_64", "arm64"];
-const MACPACKAGE_KEYS = ["universal", "dmg", "notarize", "updater", "nested", "entitlements", "requiredEntitlements"];
+const MACPACKAGE_KEYS = ["universal", "dmg", "notarize", "updater", "nested", "entitlements", "requiredEntitlements", "helperApps"];
+const HELPER_KEYS = ["from", "to", "entitlements"];
 const DMG_KEYS = ["name", "background", "windowSize", "iconPositions"];
 const ICON_KEYS = ["app", "applications"];
 
@@ -89,7 +91,74 @@ export function validateMacPackageConfig(macPackage) {
     }
     requiredEntitlements = re;
   }
-  return { universal, dmg: normalized, notarize, updater, nested, ...(macPackage.entitlements ? { entitlements: macPackage.entitlements } : {}), ...(requiredEntitlements ? { requiredEntitlements } : {}) };
+  const helperApps = macPackage.helperApps === undefined ? null : validateHelperApps(macPackage.helperApps);
+  return { universal, dmg: normalized, notarize, updater, nested, ...(macPackage.entitlements ? { entitlements: macPackage.entitlements } : {}), ...(requiredEntitlements ? { requiredEntitlements } : {}), ...(helperApps ? { helperApps } : {}) };
+}
+
+function validateHelperApps(value) {
+  if (!Array.isArray(value) || !value.length) throw invalid("helperApps must be a non-empty array of { from, to, entitlements? }");
+  const helpers = value.map((helper, index) => {
+    const label = `helperApps[${index}]`;
+    if (!isPlainObject(helper)) throw invalid(`${label} must be an object`);
+    rejectUnknown(helper, HELPER_KEYS, label);
+    const { from, to, entitlements } = helper;
+    if (typeof from !== "string" || path.isAbsolute(from) || !/(\.app\/?|\.tar\.gz|\.tgz)$/i.test(from)) throw invalid(`${label}.from must be an app-relative .tar.gz, .tgz or .app`);
+    validateGlob(to, `${label}.to`);
+    if (/[*?]/.test(to) || !/^Contents\/([^/]+\/)+[^/]+\.app$/.test(to)) throw invalid(`${label}.to must be a bundle-relative path such as Contents/Helpers/Name.app`);
+    if (entitlements !== undefined && (typeof entitlements !== "string" || !entitlements.trim())) throw invalid(`${label}.entitlements must be a path string`);
+    return { from, to, ...(entitlements ? { entitlements } : {}) };
+  });
+  const places = helpers.map((helper) => `${helper.to.toLowerCase()}/`);
+  if (places.some((a, i) => places.some((b, j) => i !== j && a.startsWith(b)))) throw invalid("helperApps destinations must not repeat or lie inside each other");
+  return helpers;
+}
+
+function assertLinksStayInside(root) {
+  const real = nodeFs.realpathSync(root);
+  const walk = (dir) => {
+    for (const entry of nodeFs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        const relative = path.relative(real, nodeFs.realpathSync(full));
+        if (path.isAbsolute(nodeFs.readlinkSync(full)) || path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) throw new Error(`link leaves the helper app: ${full}`);
+      } else if (entry.isDirectory()) walk(full);
+    }
+  };
+  walk(root);
+}
+
+/** Put the .app at `source` (a .app folder, or a .tar.gz holding one .app at its top) at `destination`, replacing what is there. */
+export function placeHelperApp({ source, destination, scratch, run = spawnSync, tar = archiveTar() }) {
+  const staging = nodeFs.mkdtempSync(path.join(scratch, ".helper-app-"));
+  try {
+    let unpacked;
+    if (nodeFs.statSync(source).isDirectory()) {
+      unpacked = path.join(staging, path.basename(destination));
+      nodeFs.cpSync(source, unpacked, { recursive: true, verbatimSymlinks: true });
+    } else {
+      // The archive is named relative to the folder tar runs in: GNU tar reads "C:" as another computer.
+      const archive = path.relative(staging, source);
+      const inTar = (flag) => {
+        const result = run(tar, [flag, archive], { cwd: staging, encoding: "utf8", maxBuffer: 1 << 24 });
+        if (!result || result.error || result.status !== 0) throw new Error(`tar ${flag} ${source} failed: ${result?.error?.message ?? (tail(result?.stderr) || result?.status)}`);
+        return String(result.stdout ?? "");
+      };
+      for (const member of inTar("-tzf").split(/\r?\n/).filter(Boolean)) {
+        if (member.startsWith("/") || member.includes("\\") || member.split("/").includes("..")) throw new Error(`${source} has an unsafe member: ${member}`);
+      }
+      inTar("-xzf");
+      const top = nodeFs.readdirSync(staging).filter((name) => !name.startsWith("._"));
+      if (top.length !== 1 || !/\.app$/i.test(top[0]) || !nodeFs.lstatSync(path.join(staging, top[0])).isDirectory()) throw new Error(`${source} must hold exactly one .app at its top, not: ${top.join(", ") || "nothing"}`);
+      unpacked = path.join(staging, top[0]);
+    }
+    if (!nodeFs.existsSync(path.join(unpacked, "Contents", "Info.plist"))) throw new Error(`${source} holds no Contents/Info.plist`);
+    assertLinksStayInside(unpacked);
+    nodeFs.rmSync(destination, { recursive: true, force: true });
+    nodeFs.mkdirSync(path.dirname(destination), { recursive: true });
+    nodeFs.renameSync(unpacked, destination);
+  } finally {
+    nodeFs.rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 export function validateMacPackageTarget(target) {
@@ -173,7 +242,7 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
     resolveIdentity = resolveMacosDeveloperIdIdentity,
     signOne = (codesignArgs) => runMacCodesignCommands([codesignArgs], { env })[0],
     inspect = defaultInspect, evidence, hashFile,
-    discover = discoverNestedCode, mainName = mainExecutableName,
+    discover = discoverNestedCode, mainName = mainExecutableName, placeHelper = placeHelperApp,
     listFiles = (dir) => listTree(dir, fs),
     buildDmg: build = buildDmg, notarize = notarizeMacosArtifact,
     run = spawnSync, signUpdater = (files, options) => signMacUpdaterFiles(files, options),
@@ -199,6 +268,21 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
   const background = recipe.dmg.background ? path.resolve(appRoot, recipe.dmg.background) : undefined;
   if (background && !fs.existsSync(background)) throw missing("dmg.background file", background);
 
+  const helpers = (recipe.helperApps ?? []).map((helper) => ({
+    source: path.resolve(appRoot, helper.from),
+    destination: path.resolve(app, ...helper.to.split("/")),
+    entitlements: helper.entitlements ? path.resolve(appRoot, helper.entitlements) : undefined,
+  }));
+  for (const helper of helpers) {
+    if (!fs.existsSync(helper.source)) throw missing("helperApps source", helper.source);
+    if (helper.entitlements && !fs.existsSync(helper.entitlements)) throw missing("helperApps entitlements file", helper.entitlements);
+  }
+  // In place before discovery, so that the code inside each helper is signed first and the helper with its own entitlements.
+  for (const helper of helpers) {
+    try { placeHelper({ source: helper.source, destination: helper.destination, scratch: path.dirname(app) }); }
+    catch (error) { throw wrap("MAC_PACKAGE_HELPER_FAILED", "helper app", error); }
+  }
+
   const executable = mainName(app);
   const mainBinary = path.join(app, "Contents", "MacOS", executable);
   const nestedSet = new Set(discover(app, executable).map((file) => path.resolve(file)));
@@ -211,6 +295,8 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
       for (const hit of hits) nestedSet.add(path.resolve(app, hit));
     }
   }
+  for (const helper of helpers) nestedSet.add(helper.destination);
+  const helperEntitlements = new Map(helpers.filter((helper) => helper.entitlements).map((helper) => [helper.destination, helper.entitlements]));
   nestedSet.delete(mainBinary);
   nestedSet.delete(app);
   const nested = [...nestedSet].sort((a, b) => depth(b) - depth(a));
@@ -246,7 +332,7 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
     try { identity = resolveIdentity({ env }); } catch (error) { throw wrap("MAC_PACKAGE_SIGN_FAILED", "identity lookup", error); }
     if (typeof identity !== "string" || !identity.trim()) throw new MacPackageRecipeError("MAC_PACKAGE_SIGN_FAILED", "macPackage signing identity is empty");
     if (nested.length) {
-      try { signing.push(...signMacosEntries(nested.map((file) => ({ file, hardenedRuntime: true, options: [] })), { identity, ...signOptions })); }
+      try { signing.push(...signMacosEntries(nested.map((file) => ({ file, hardenedRuntime: true, options: [], ...(helperEntitlements.has(file) ? { entitlements: helperEntitlements.get(file) } : {}) })), { identity, ...signOptions })); }
       catch (error) { throw wrap("MAC_PACKAGE_SIGN_FAILED", "nested code signing", error); }
       record("sign-nested");
     }

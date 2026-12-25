@@ -495,6 +495,18 @@ Optional `targets.win.requiredFiles` / `targets.mac.requiredFiles`: a non-empty 
 
 `targets.<platform>.requiredPins` pins an app's own committed files at the same point: `{ manifest, names?: { at, files }, files?: [{ file, at }], values?: [{ at, equals }] }`, where `manifest` is a JSON file in the app and each `at` a JSON pointer into it. `names.files` take the `sha256` listed under `names.at` by file name, `files` take the digest at their own pointer, and `values` must equal. The first difference fails with `RECIPE_BUILD_REQUIRED_PINS_MISMATCH`. A block with no `names`, `files` or `values` entry is refused, and so is the key on a target without `winPackage` or `macPackage`.
 
+### Helper apps inside a macOS app (`macPackage.helperApps`)
+
+`targets.mac.macPackage.helperApps: [{ "from", "to", "entitlements"? }]` puts another `.app` inside the built one and signs it.
+`from` is app-relative: a `.app` folder, or a `.tar.gz` holding one `.app` at its top (stage it with `stageSidecars` or commit it;
+this key does not fetch). `to` is its place in the bundle, such as `Contents/Helpers/mpv.app`, and replaces what is there. A
+link that leaves the helper is refused. The code inside each helper is signed first, then the helper with its own
+`entitlements` file (none without one), then the app. A universal app needs universal helpers.
+
+```json
+"helperApps": [{ "from": "src-tauri/helpers/mpv.app.tar.gz", "to": "Contents/Helpers/mpv.app", "entitlements": "src-tauri/mpv.entitlements" }]
+```
+
 ### macOS updater tarball from `macPackage`
 
 `targets.mac.macPackage.updater: true` (or an app-relative `.tar.gz` path) adds a `create-mac-updater` command at the front of
