@@ -26,7 +26,7 @@ pub fn run(
     accepted_receipt_versions: Vec<u32>,
 ) -> Result<(), String> {
     let raw = read_input(&candidate_set).map_err(|e| format!("read input: {e}"))?;
-    let ccs = serde_json::from_str(&raw)
+    let (ccs, overlay_unreadable) = serde_json::from_str(&raw)
         .and_then(ContextCandidateSetV1::from_host_value)
         .map_err(|e| format!("candidate_set is not a ContextCandidateSet v1: {e}"))?;
     let versions = if accepted_receipt_versions.is_empty() {
@@ -46,7 +46,7 @@ pub fn run(
         reserved_lanes: None,
     };
     match plan(&input) {
-        Ok(out) => print_output(&out),
+        Ok(out) => print_output(&out, overlay_unreadable),
         Err(err) => print_error(&err),
     }
 }
@@ -61,8 +61,8 @@ fn read_input(path: &Path) -> io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-fn print_output(out: &PlannerOutput) -> Result<(), String> {
-    let payload = serde_json::json!({
+fn print_output(out: &PlannerOutput, overlay_unreadable: bool) -> Result<(), String> {
+    let mut payload = serde_json::json!({
         "packet": out.packet,
         "receipts": out.receipts,
         "providerStatus": out.provider_status,
@@ -71,6 +71,9 @@ fn print_output(out: &PlannerOutput) -> Result<(), String> {
         "sourceGeneration": out.source_generation,
         "structuredEvent": out.structured_event,
     });
+    if overlay_unreadable {
+        payload["overlayIdentityDiagnostic"] = serde_json::Value::String("unreadable".to_owned());
+    }
     crate::cli::emit_stdout(format_args!(
         "{}",
         serde_json::to_string_pretty(&payload).map_err(|e| format!("serialize: {e}"))?
