@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 (unpublished)
+
+- `vendor_mcp_pipe` also works on macOS and Linux (a Unix socket in a folder only this user can enter), and reads its variable names from the host's prefix (default `RIGHTKIT`, as before). `VendorMcpHandler::pipe_app` names the Windows pipe (default `coderight`, as before). Moved from `rightkit-agent-server`, which now uses it. Not compiled.
+
 ## 0.4.0
 
 - rk#2407: a Claude reply's `redacted_thinking` and server tool blocks were dropped, and a line holding only one reached the host as an empty reply. Redacted thinking is now a thinking event with no text, and server or MCP connector calls and their results are tool calls and tool results (the encrypted fields left out). Not compiled.

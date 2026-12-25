@@ -16,7 +16,8 @@ pub const MAX_MEMORY_CONTENT_BYTES: usize = 8192;
 
 pub struct MemorySaveTool {
     memory: Arc<dyn MemoryBackend>,
-    provenance: crate::memory_provenance::MemoryProvenanceStore,
+    /// `None` for a host that keeps no provenance table.
+    provenance: Option<crate::memory_provenance::MemoryProvenanceStore>,
     workspace_scope: String,
 }
 
@@ -27,8 +28,17 @@ impl MemorySaveTool {
         workspace_root: &str,
     ) -> Self {
         Self {
+            provenance: Some(provenance),
+            ..Self::without_provenance(memory, workspace_root)
+        }
+    }
+
+    /// For a host that keeps no provenance table (contract rules 16 and 45): the same checks, and
+    /// nothing is recorded about where a saved memory came from.
+    pub fn without_provenance(memory: Arc<dyn MemoryBackend>, workspace_root: &str) -> Self {
+        Self {
             memory,
-            provenance,
+            provenance: None,
             workspace_scope: path_to_scope(workspace_root),
         }
     }
@@ -90,11 +100,13 @@ impl Tool for MemorySaveTool {
             &ctx.content_provenance,
             ctx.durable_write_approved,
         ) {
-            return ToolResult::error(format!(
-                "memory_save requires operator approval because this write is influenced by {} content from '{}'",
-                ctx.content_provenance.origin.label(),
-                ctx.content_provenance.source
-            ));
+            let origin = ctx.content_provenance.origin.label();
+            let source = &ctx.content_provenance.source;
+            return ToolResult::error(if self.provenance.is_some() {
+                format!("memory_save requires operator approval because this write is influenced by {origin} content from '{source}'")
+            } else {
+                format!("memory_save refuses this write: it is influenced by {origin} content from '{source}', and Membrane stores no memory provenance yet; it needs the operator's approval of this call")
+            });
         }
         let name = args
             .get("name")
@@ -128,12 +140,6 @@ impl Tool for MemorySaveTool {
                 )
             }
         };
-        let id = format!("{}/{}", normalize_scope(scope), name);
-        let provenance = crate::memory_provenance::MemoryCausalProvenance::from_tool_context(
-            &ctx.content_provenance,
-            &ctx.session_id,
-            ctx.durable_write_approved,
-        );
         let request_context = crate::api_memright::current_memory_call_context();
         let cancellation = request_context.cancellation().child_token();
         let cancel_watcher = ctx.cancel_rx.clone().map(|mut cancel_rx| {
@@ -152,17 +158,31 @@ impl Tool for MemorySaveTool {
             })
         });
         let context = request_context.with_cancellation(cancellation);
-        let write = self
-            .provenance
-            .write_with_backend(context, &id, &provenance, |context| {
-                let context = context.clone();
-                async move {
-                    self.memory
-                        .save(&context, name, content, scope, MemoryTier::Semantic)
-                        .await
-                }
-            });
-        let result = write.await;
+        let result = match &self.provenance {
+            Some(store) => {
+                let id = format!("{}/{}", normalize_scope(scope), name);
+                let provenance =
+                    crate::memory_provenance::MemoryCausalProvenance::from_tool_context(
+                        &ctx.content_provenance,
+                        &ctx.session_id,
+                        ctx.durable_write_approved,
+                    );
+                let write = store.write_with_backend(context, &id, &provenance, |context| {
+                    let context = context.clone();
+                    async move {
+                        self.memory
+                            .save(&context, name, content, scope, MemoryTier::Semantic)
+                            .await
+                    }
+                });
+                write.await
+            }
+            None => self
+                .memory
+                .save(&context, name, content, scope, MemoryTier::Semantic)
+                .await
+                .map_err(|error| error.to_string()),
+        };
         if let Some(task) = cancel_watcher {
             task.abort();
         }
