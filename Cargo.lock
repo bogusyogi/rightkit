@@ -11473,6 +11473,18 @@ name = "rightkit-content-proof"
 version = "0.1.2"
 
 [[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "tauri",
+ "url",
+ "webview2-com 0.39.1",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "rightkit-context"
 version = "0.3.0"
 dependencies = [
@@ -13131,7 +13143,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-services"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -13404,7 +13416,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",

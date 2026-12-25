@@ -1470,6 +1470,16 @@
       ]
     },
     {
+      "package": "rightkit-content-views",
+      "capability": "embedded-content-views",
+      "summary": "Remote pages as child web views of an app window, with per-slot profiles and an origin rule",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-context",
       "capability": "context",
       "summary": "Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises.; declaration-only detection (no precise implementation fingerprint)",

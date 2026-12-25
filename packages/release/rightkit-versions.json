@@ -50,7 +50,7 @@
     "@rightkit/qa": "0.7.1",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.5",
-    "@rightkit/release": "0.6.120-rc.42",
+    "@rightkit/release": "0.6.120-rc.43",
     "@rightkit/send-ui": "0.1.0",
     "@rightkit/settings-ui": "0.9.1",
     "@rightkit/social-ui": "0.2.1",
@@ -639,7 +639,8 @@
       "0.6.120-rc.16",
       "0.6.120-rc.39",
       "0.6.120-rc.40",
-      "0.6.120-rc.41"
+      "0.6.120-rc.41",
+      "0.6.120-rc.42"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
@@ -781,6 +782,7 @@
     "rightkit-tauri": "0.1.0"
   },
   "stagedCargo": {
+    "rightkit-content-views": "0.1.0",
     "rightkit-a11y-win": "0.1.0",
     "rightkit-adapt": "0.2.1",
     "rightkit-adapt-taste": "0.1.3",
@@ -971,7 +973,7 @@
     "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.9",
     "rightkit-owner-approvals": "0.1.6",
-    "rightkit-ownership": "0.4.8",
+    "rightkit-ownership": "0.4.9",
     "rightkit-passkeys": "0.2.5",
     "rightkit-password-vault": "0.3.5",
     "rightkit-pdf": "0.3.10",
@@ -1049,7 +1051,7 @@
     "rightkit-web-session": "0.2.0",
     "rightkit-win-ui": "0.1.4",
     "rightkit-workflow": "0.2.4",
-    "rightkit-media-services": "0.2.1"
+    "rightkit-media-services": "0.3.0"
   },
   "swift": {
     "rightkit-swift": {

@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0
+
+- A parked view is silenced before anything else (Windows: muted; macOS: all media playback suspended). Windows freezes it once a sign-in popup closes and tries a refused freeze again. A view whose page process dies out of sight is closed. `resume` no longer unmutes. `ViewHooks` has `on_still_running` and `on_gone`; `popup_open` and `process_gone` are new. The plain-page white is applied when the document is parsed. Not compiled or run.
+- `suspend` and `resume`: a left view keeps its document, frozen on Windows. `ViewSpec::background` (a light and a dark colour) replaces the white first frame; `ViewSpec` has this new field. Not compiled or run.
+- Embedded content views with per-slot profiles, an origin rule, capped popups and denied downloads, moved from a host. Not compiled or run.
+- A popup request no longer holds the popup lock while its window is built, which froze the app on Windows when a close arrived meanwhile. A second request during a build is refused, and a popup whose view closed during the build is closed.
+- `data:` is no longer exempt from the allow rule, and `blob:` is judged by the origin that made it. Popups follow the view's navigation and download rules; a popup's own popups are refused.
+- `ContentViews::new` takes a `ViewsConfig` (parent, prefix, popup prefix, popup cap). `Rect::clamped` replaces NaN.
+- Camera, microphone, screen capture, location, notifications, clipboard reading, sensors, MIDI, automatic downloads, file access and window management are refused without a prompt. Autoplay and protected playback keep the engine's rule.
+- On macOS an embedded frame from another site now loads; until now every frame was held to the allow rule. The main page is judged once it starts loading: a refused one closes the view or popup and is reported once. `on_off_list` takes a third argument: whether the view was closed. Its first request has already been sent, with that slot's cookies.
+- A pause request stays in force until the view is shown again (`PAUSE_MEDIA`, `RELEASE_MEDIA`).
+- A popup that leaves the allowed sites closes. A view or popup is closed after its own callback returns.
+- `tests/guard.rs` puts a hostile page in a real view. It opens windows, so it runs only with `--test guard -- --run`.
+- Not compiled or run.

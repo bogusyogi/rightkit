@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.120-rc.43
+- Catalog owner for `rightkit-content-views`.
+
 ## 0.6.120-rc.42
 - Fix: a Windows target with `externalBin` or `windows.identity` failed packaging with "no such payload entry": the NSIS template stages into `$INSTDIR.new`, and the exact-member check now accepts that one folder (or the root). Any other folder, or two members, is still refused.
 

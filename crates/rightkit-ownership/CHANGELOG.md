@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.9
+- The embedded catalog has an owner for `rightkit-content-views`.
+
 ## 0.4.8 (unpublished)
 - The shipped repository list names `orthic-labs/stream` (renamed from `playright`).
 - Fixed: the ACL check accepts create rights on an existing `C:\ProgramData`, as `@rightkit/release` does. It compared the path with a wrong length, so the rule never applied. (bogusyogi/mailright#81)

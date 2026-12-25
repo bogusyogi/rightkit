@@ -3019,7 +3019,7 @@
       "gateEvidence": "embedded catalog only; in-memory trust loader with an unavailable checkpoint authority, so no protected trust file, key, git remote or signature is used; scans one temp directory holding one file, removed at the end; no network",
       "consumes": "PK14 quality-gate consumer (reviewed recipe, named product consumers not re-read here); rightkit-ownership public items used: catalog, catalog_value, scanner_policy_digest, SCANNER_VERSION, ownership_verdict, ownership_cache_key, is_blocking_finding, codes, canonical_repository_identity, Scanner::with_embedded_catalog (inputs, scan), ScanContext, ManualClock, keyauth::AuthorityEnv",
       "files": {
-        "Cargo.toml": "434476112765ba436af196c6fb645fae479f0d18584b7c80eef7c31c7b0cce41",
+        "Cargo.toml": "0b82fc3638c126743dc4d4fd0a927b61ead86d62c0a714b015ddd051c634386f",
         "README.md": "ce0f6d0da5c89859187f1a6c3d00ebfe2a1f5cd1f91ed20d92c5ef481512d448",
         "src/main.rs": "4a624a85b992e1acc685765888eae0fd661495cd7fffdd73ed12d0cab488bca1"
       },
@@ -5207,9 +5207,19 @@
       "pkId": "PK297",
       "id": "ci/consumers/rightkit-media-services/src/main.rs",
       "files": {
-        "Cargo.toml": "bb8df38eafc87ffdf284f78b0ad76ad91436a678d45294b742291c91a0b512ae",
-        "README.md": "e4ddb885f6904b988c8ab85cbeadd920a631a55b8bfc6fea8e71355d9a3f7cfa",
+        "Cargo.toml": "fbc866d8a207c8c8f7f0cdb13b16b9b69da56d565d8dfd8a5b3c2d58640a5a29",
+        "README.md": "b60b67ce33a4cbe441189140beac0fc602d728e1de27b1695b5c2258b3aaa72d",
         "src/main.rs": "92bb7c9ea7ce04d345d4d02790dfe24c656218b7266a19ff15b68f20ba0d0ac4"
+      }
+    },
+    "rightkit-content-views": {
+      "pkId": "PK299",
+      "id": "ci/consumers/rightkit-content-views/src/main.rs",
+      "files": {
+        "Cargo.toml": "ac4e8a21c330cb28b0bf44535df019c2e2d9fe5a6d4136daffdd65c9dbac4388",
+        "README.md": "a2c25cb8f609dc050da8c95443ff8005b7188db6aa326db411ec3e3f9e3e9820",
+        "build.rs": "a15dcd4d69ec26853c55178a58c86519d147c9a5cf9e809d3e190d9ef59e390d",
+        "src/main.rs": "fd487dd9a0629f852f9b5248afe3a672d84e4098f4511c4c2d67f1720201bd05"
       }
     }
   }
