@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Fonts: the Tanker file (Fontshare, ITF Free Font License) is removed. `wordmark.css` keeps the family name `"Tanker"` and now draws Hanken Grotesk SemiBold (SIL OFL 1.1; licence in `fonts/OFL-HankenGrotesk.txt`). The wordmark looks different. A direct path to `fonts/Tanker-400.woff2` no longer resolves.
+
 ## 0.3.6
 
 Additive. No existing export, token or default changes.
