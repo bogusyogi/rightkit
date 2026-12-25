@@ -119,9 +119,15 @@ fn clips(words: &[W], beats: &[KeepSpan], cfg: &BeatCutConfig) -> Vec<BeatClip> 
         .into_iter()
         .map(|(start_s, end_s)| {
             let start_s = start_s.max(previous_end);
-            previous_end = end_s;
             let start_frame = (start_s.max(0.0) * cfg.fps).round_ties_even() as i64;
-            let end_frame = (end_s * cfg.fps).round_ties_even() as i64;
+            let mut end_frame = (end_s * cfg.fps).round_ties_even() as i64;
+            let mut end_s = end_s;
+            // A word shorter than a frame still gets one, and the next clip starts after it.
+            if end_frame <= start_frame {
+                end_frame = start_frame + 1;
+                end_s = end_frame as f64 / cfg.fps;
+            }
+            previous_end = end_s;
             let text = words
                 .iter()
                 .filter(|w| start_s <= midpoint(w) && midpoint(w) <= end_s)
@@ -198,6 +204,18 @@ mod tests {
         // 0.46 s and 1.06 s at 24000/1001.
         assert_eq!((cut[0].start_frame, cut[0].end_frame), (11, 25));
         assert_eq!(cut[0].record_frame, 0);
+    }
+
+    #[test]
+    fn a_word_shorter_than_a_frame_still_gets_one() {
+        let words = [w("tight.", 1700, 2000), w("a", 2000, 2001)];
+        let cut = clips(
+            &words,
+            &[beat(0.9, 2.0), beat(2.0, 3.0)],
+            &BeatCutConfig::default(),
+        );
+        assert_eq!(cut.len(), 2);
+        assert_eq!(cut[1].end_frame - cut[1].start_frame, 1);
     }
 
     #[test]
