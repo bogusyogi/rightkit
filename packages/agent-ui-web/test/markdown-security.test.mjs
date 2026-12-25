@@ -26,7 +26,7 @@ test("an address is judged as a browser would read it", () => {
     "ht&#116;ps://example.com",
     "&sol;&sol;example.com",
     "&bsol;&bsol;example.com",
-    "&#106javascript",
+    "&#9999999;x",
     "&unknown;/x",
     "a:b",
   ]) {

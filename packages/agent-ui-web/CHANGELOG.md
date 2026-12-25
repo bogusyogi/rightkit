@@ -2,7 +2,7 @@
 
 ## 0.2.1 (unpublished)
 
-- **Security:** `safeLinkHref` now owns the link policy for `@rightkit/doc-render` too: it judges an address with entities decoded, and takes the `allowTel` and `allowRelative` options. No new dependency. Not compiled.
+- **Security:** `safeLinkHref` now owns the link policy for `@rightkit/doc-render` too: it judges an address with entities decoded, and takes the `allowTel` and `allowRelative` options. `safeImageHref` is here too, under the same rule. No new dependency. Not compiled.
 
 ## 0.2.0
 - New subpath `components/transcriptRules` (`messageBody`, `approvalToolCallId`) and `diffLineMarker` in `components/diffParse`, moved from a host. Not compiled.
