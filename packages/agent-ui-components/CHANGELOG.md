@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed, not compiled: the files tree did not follow focus when its element appeared after the first render, so Enter opened the previously active row instead of the focused one. Not compiled.
 - Recovery view offers, conductor row state, menu picks, composer prompt choice, external conductor notice, compaction offer and disabled paste move from the desktop app. `modelMenuActions` returns `openModelSettings`. Not compiled.
 - Rules moved from the desktop app: browser control gating, template row and export rules, review and attention action gating, delivery trust fallback, agent reply state, recovery form exits, sub-agent visibility and the conductor menu. **Breaking:** `useHarnessStatus` takes `providerId` and `providerIds` instead of `target`. Not compiled.
 - Added `runMenuAction` to `useSessionDialogs`, `useOpenDiagnostics`, `useWorkspaceFileReveal`, `startSessionInWorkspace`, `isConductorModelSelected`, `dismissModelMenu` and `reportUndoRunFiles`. Moved from the desktop app. Not compiled.

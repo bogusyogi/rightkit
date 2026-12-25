@@ -245,6 +245,7 @@ export function useLiveFilesTree(props: FilesPanelProps) {
   // The row that takes focus (Tab, or a click where buttons take it) is the active row, so Enter opens it.
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  // After every render: the tree element is often not there on the first one.
   useEffect(() => {
     const tree = treeRef.current;
     if (!tree) return;
@@ -255,7 +256,7 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     };
     tree.addEventListener("focusin", follow);
     return () => tree.removeEventListener("focusin", follow);
-  }, []);
+  });
 
   const handleFilterChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setFilter(event.target.value);

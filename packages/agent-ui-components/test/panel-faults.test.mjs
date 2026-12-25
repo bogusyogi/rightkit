@@ -108,6 +108,29 @@ test("a clicked row and a focused row become the active row", async () => {
   tree.remove();
 });
 
+test("a tree that appears after the first render still follows focus", async () => {
+  const entries = ["a", "b", "c"].map((name) => ({ name, path: name, kind: "file" }));
+  answer = () => ({ entries, truncated: false });
+  const tree = dom.window.document.createElement("div");
+  dom.window.document.body.append(tree);
+  const panel = { workspaceRoot: "/late-tree", config, onClose() {}, onActivate() {} };
+  let shown = null;
+  await mount(() => {
+    const model = useLiveFilesTree(panel);
+    model.treeRef.current = shown;
+    return model;
+  });
+  await until(() => api.rows.length === 3);
+  shown = tree;
+  await rerender();
+  const button = dom.window.document.createElement("button");
+  button.id = "files-row-b";
+  tree.append(button);
+  await act(async () => button.focus());
+  assert.equal(api.activeIndex, 1);
+  tree.remove();
+});
+
 test("quick open offers files by path, folders never, and asks the daemon for the rest", async () => {
   useWorkspaceStore.getState().setWorkspaceRoot("/quick");
   useWorkspaceStore.getState().rememberPath("src", [{ name: "a.ts", path: "src/a.ts", kind: "file" }], false);
