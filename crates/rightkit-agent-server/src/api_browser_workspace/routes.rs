@@ -1124,6 +1124,7 @@ mod paused_open_tests {
                 host: "example.com:8080".into(),
                 decision: HostPolicyDecision::Block,
                 trusted_private_network: None,
+                trusted_cidrs: None,
             }),
         )
         .await;
