@@ -210,6 +210,29 @@ fn load_state(dir: &Path) -> RunState {
     }
 }
 
+/// Stages that edit the timeline. Their record holds only while that edit is still applied.
+const TIMELINE_STAGES: [&str; 2] = ["cut", "music"];
+
+/// Whether the timeline still holds what a stage recorded: its revision is applied, not undone,
+/// and not replaced by other edits. A record without a `head` (written earlier) is judged by the
+/// cursor alone.
+fn still_applied(project: &Project, record: &Value) -> bool {
+    let Some(cursor) = record["cursor"].as_u64().map(|c| c as usize) else {
+        return true;
+    };
+    if project.cursor() < cursor {
+        return false;
+    }
+    match (record["head"].as_str(), cursor.checked_sub(1)) {
+        (Some(head), Some(last)) => project
+            .store
+            .revisions()
+            .get(last)
+            .is_some_and(|r| r.result_blake3 == head),
+        _ => true,
+    }
+}
+
 fn save_state(
     dir: &Path,
     signature: &Value,
@@ -436,6 +459,9 @@ pub fn run<H: RecipeHost>(
             done: Map::new(),
         };
     }
+    st.done.retain(|stage, record| {
+        !TIMELINE_STAGES.contains(&stage.as_str()) || still_applied(&p, record)
+    });
     let mark = |st: &mut RunState, key: &str, v: Value| -> Result<(), ProjectError> {
         st.done.insert(key.into(), v);
         save_state(dir, &signature, &st.done)
@@ -577,7 +603,7 @@ pub fn run<H: RecipeHost>(
         mark(
             &mut st,
             "cut",
-            json!({"cursor": p.cursor(), "applied": applied}),
+            json!({"cursor": p.cursor(), "head": p.store.head_hash(), "applied": applied}),
         )?;
     }
 
@@ -685,8 +711,13 @@ pub fn run<H: RecipeHost>(
     if let Some(selection) = bed {
         emit_stage(progress, "music", "running", None, None);
         match place_music_bed(host, dir, &selection, music_level, &cancel) {
-            Ok(v) => {
+            Ok(mut v) => {
                 emit_stage(progress, "music", "done", None, None);
+                if let Value::Object(record) = &mut v {
+                    let p = Project::open(dir, Access::Read)?;
+                    record.insert("cursor".into(), json!(p.cursor()));
+                    record.insert("head".into(), json!(p.store.head_hash()));
+                }
                 mark(&mut st, "music", v)?;
             }
             Err(e) => {
@@ -873,4 +904,32 @@ fn place_music_bed<H: RecipeHost>(
         json!({"status": "placed", "clip": clip_id, "asset_id": bed.asset_id,
         "gain_db": -gain_db, "placed": placed}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_timeline::{Action, Fps};
+
+    #[test]
+    fn a_stage_whose_edit_was_undone_or_edited_over_runs_again() {
+        let dir = tempfile::tempdir().unwrap();
+        Project::init(dir.path(), Some("p"), Fps::new(30, 1).unwrap()).unwrap();
+        let mut p = Project::open(dir.path(), Access::Write).unwrap();
+        let add = |p: &mut Project, id: &str| {
+            p.edit(Action::AddVideoTrack {
+                track_id: id.into(),
+            })
+            .unwrap();
+        };
+        add(&mut p, "cut");
+        let record = json!({"cursor": p.cursor(), "head": p.store.head_hash()});
+        add(&mut p, "later");
+        assert!(still_applied(&p, &record));
+        p.undo(None).unwrap();
+        p.undo(None).unwrap();
+        assert!(!still_applied(&p, &record));
+        add(&mut p, "mine");
+        assert!(!still_applied(&p, &record));
+    }
 }
