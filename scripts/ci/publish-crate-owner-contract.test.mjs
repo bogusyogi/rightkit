@@ -51,6 +51,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(run, /-- -D warnings/);
   assert.ok(run.indexOf("chrome-linux-sandbox.mjs") > run.indexOf("node scripts/ci/provision-chrome.mjs") && run.indexOf("chrome-linux-sandbox.mjs") < run.indexOf("cargo test --locked"), "the pinned Chrome and its sandbox are in place before the tests");
   assert.doesNotMatch(JSON.stringify(doc), /no-sandbox/);
+  assert.ok(run.includes('[ "$CRATE" != rightkit-tauri-shell ] || display=(xvfb-run -a)') && run.includes('"${display[@]}" cargo test --locked'), "tests that open real windows get a display");
   assert.ok(run.includes('RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"'), "Chrome goes where a default build looks");
   assert.ok(fs.readFileSync(new URL("../../crates/rightkit-browser/src/config.rs", import.meta.url), "utf8").includes('app_data.join("Orthic Labs/shared/chrome-for-testing")'), "that is still the crate\'s managed folder");
   assert.match(run, /rust-toolchain\.toml/);
@@ -70,6 +71,7 @@ test("the committed publish-crate-owner workflow holds its contract", () => {
 });
 const step = (job, pattern) => job.steps.find((s) => pattern.test(String(s.run ?? "")));
 const mutations = [
+  ["the window tests lose their display", (d) => { for (const job of [d.jobs.publish, d.jobs.check]) { const s = step(job, /cargo test/); s.run = s.run.replace('"${display[@]}" ', ""); } }],
   ["the tests run without the pinned Chrome", (d) => { for (const job of [d.jobs.publish, d.jobs.check]) job.steps = job.steps.filter((s) => !/provision-chrome/.test(String(s.run ?? ""))); }],
   ["a check run takes the token", (d) => { d.jobs.check.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
   ["a check run uploads", (d) => { d.jobs.check.steps.at(-1).run += "\nnode scripts/ci/owner-upload.mjs x y"; }],
