@@ -1,15 +1,13 @@
-use std::path::{Path, PathBuf};
-
 // ── Whisper log-mel front-end (canonical openai/whisper spec) ───────────────
 // Replaces the WhisperKit MelSpectrogram CoreML stage. Spec (pinned): n_fft=400,
 // hop=160, periodic Hann, reflect-pad n_fft/2, 128 slaney mel filters, log10
 // clamped to (max-8), then (x+4)/4. The filterbank bytes ARE whisper's shipped
-// mel_128 (assets/mel_filters.npz). Verified by numerical diff against the numpy
-// oracle (scripts/whisper_mel.py) to ≤1e-4/element BEFORE trusting CER — a subtly
+// mel_128 (scripts/mel_filters.npz). Verified by numerical diff against the numpy
+// oracle (scripts/whisper_mel_oracle.py, run from the crate folder) to ≤1e-4/element BEFORE trusting CER — a subtly
 // wrong mel transcribes fine then degrades silently (root cause on both platforms).
 const MEL_N_FFT: usize = 400;
 const MEL_HOP: usize = 160;
-pub(crate) const MEL_N_MELS: usize = 128;
+pub const MEL_N_MELS: usize = 128;
 const MEL_N_FREQ: usize = 201; // n_fft/2 + 1
 static MEL_FILTERS_BIN: &[u8] = include_bytes!("../whisper_mel_128.bin"); // 128*201 f32 LE
 
@@ -103,11 +101,6 @@ pub fn log_mel(audio: &[f32]) -> Vec<f32> {
         *v = (v.max(floor) + 4.0) / 4.0;
     }
     mel
-}
-
-/// The bundled `tokenizer.json` beside the CoreML bundle.
-pub fn tokenizer_path(model_dir: &Path) -> PathBuf {
-    model_dir.join("tokenizer.json")
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 #![cfg(target_os = "windows")]
 
 use crate::whisper_win_ffi::{WhisperFfiEngine, WinDecodeQuality};
+use rightkit_asr::whisper::languages::WHISPER_LANGUAGES;
 use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,16 +38,6 @@ const WHISPER_CLI_STDERR_CAP: usize = 1024 * 1024;
 /// transient Vulkan hiccup should not demote the whole session.
 const WHISPER_FFI_MAX_CONSECUTIVE_FAILURES: u32 = 2;
 const DECODE_CANCELLED: &str = "Windows Whisper decode cancelled";
-const WHISPER_LANGUAGES: &[&str] = &[
-    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
-    "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
-    "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
-    "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
-    "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
-    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
-    "ha", "ba", "jw", "su", "yue",
-];
-
 fn decode_timeout(samples: &[f32]) -> Duration {
     let audio = Duration::from_secs_f32(samples.len() as f32 / SAMPLE_RATE as f32);
     (audio * WHISPER_TIMEOUT_MULTIPLE).max(WHISPER_TIMEOUT_FLOOR)

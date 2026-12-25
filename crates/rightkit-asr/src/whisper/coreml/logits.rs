@@ -1,6 +1,6 @@
 // WhisperKit LogitsFilter chain (SuppressBlank → TimestampRules) plus argmax.
-// The token-id constants it guards live in `engine.rs` next to the prompt build.
-use super::engine::{BEGIN_SUPPRESS, EOT, NO_TS, TS_BEGIN, VOCAB};
+// The token-id constants it guards live in `greedy.rs` next to the prompt build.
+use super::greedy::{BEGIN_SUPPRESS, EOT, NO_TS, TS_BEGIN, VOCAB};
 
 const NEG: f32 = f32::NEG_INFINITY;
 
@@ -9,7 +9,7 @@ const NEG: f32 = f32::NEG_INFINITY;
 /// `current` is the full token list (prompt + sampled); `init_prompt` is the prompt
 /// length (4 in timestamp mode), which is both the SuppressBlank trigger point and
 /// the TimestampRules sampleBegin (= max(transcribeIdx+1, initialPromptIndex)).
-pub(crate) fn apply_filters(logits: &mut [f32], current: &[i32], init_prompt: usize) {
+pub(crate) fn apply_filters(logits: &mut [f32], current: &[i32], init_prompt: usize, ts_mode: bool) {
     // NOTE: WhisperKit's default `suppressTokens` is EMPTY (the non-speech list is an
     // unimplemented item in DecodingOptions), and the cli ships []. Suppressing the 88
     // generation_config ids here corrupted real words (e.g. "metro" → "mê trông"), so
@@ -20,8 +20,15 @@ pub(crate) fn apply_filters(logits: &mut [f32], current: &[i32], init_prompt: us
             logits[t] = NEG;
         }
     }
-    // TimestampRulesFilter — decoding is always WITH timestamps.
-    apply_timestamp_rules(logits, &current[init_prompt..]);
+    // TimestampRulesFilter — only added when decoding WITH timestamps.
+    if ts_mode {
+        apply_timestamp_rules(logits, &current[init_prompt..]);
+    } else {
+        // no-ts: model is prompted with <|notimestamps|>; forbid timestamps explicitly.
+        for logit in logits.iter_mut().take(VOCAB).skip(TS_BEGIN as usize) {
+            *logit = NEG;
+        }
+    }
 }
 
 /// WhisperKit `TimestampRulesFilter` (port of openai/whisper decoding.py): timestamps
@@ -51,7 +58,11 @@ fn apply_timestamp_rules(logits: &mut [f32], sampled: &[i32]) {
         // non-decreasing + nonzero segment length: closing ts ≥ last; else strictly >
         if let Some(&lt) = sampled.iter().rev().find(|&&t| t >= TS_BEGIN) {
             let lo = if last_ts && !penult_ts { lt } else { lt + 1 };
-            for logit in logits.iter_mut().take(lo as usize).skip(TS_BEGIN as usize) {
+            for logit in logits
+                .iter_mut()
+                .take(lo as usize)
+                .skip(TS_BEGIN as usize)
+            {
                 *logit = NEG;
             }
         }
@@ -86,7 +97,7 @@ mod tests {
         logits[TS_BEGIN as usize + 1] = 1.5;
         logits[TS_BEGIN as usize + 2] = 1.5;
         let current = [50258, 50259, 50360, TS_BEGIN, 100];
-        apply_filters(&mut logits, &current, 4);
+        apply_filters(&mut logits, &current, 4, true);
         assert_eq!(argmax(&logits), speech);
         assert!(logits[TS_BEGIN as usize + 1].is_finite());
     }
@@ -95,7 +106,7 @@ mod tests {
     fn production_filter_preserves_timestamp_pairing_and_monotonicity() {
         let mut logits = vec![0.0; VOCAB];
         let current = [50258, 50259, 50360, TS_BEGIN, 100, TS_BEGIN + 10];
-        apply_filters(&mut logits, &current, 4);
+        apply_filters(&mut logits, &current, 4, true);
         assert_eq!(logits[100], NEG);
         assert_eq!(logits[NO_TS as usize], NEG);
         assert_eq!(logits[TS_BEGIN as usize + 9], NEG);
