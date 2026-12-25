@@ -2,9 +2,10 @@
 
 ## 0.4.10
 - The candidate's catalog.
+- The embedded catalog has owners for `rightkit-stremio`, `rightkit-stream-server` and the current declarations.
 
 ## 0.4.9
-- The embedded catalog has owners for `rightkit-stremio`, `rightkit-stream-server` and the current declarations.
+- Catalog owners for the Stream crates.
 
 ## 0.4.8 (unpublished)
 - The shipped repository list names `orthic-labs/stream` (renamed from `playright`).

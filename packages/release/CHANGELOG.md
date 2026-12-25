@@ -1,19 +1,9 @@
 # Changelog
 ## 0.6.120-rc.46
 - The candidate's own release changes on top of the published rc.45.
-
-## 0.6.120-rc.45
-- The release candidate on top of rc.43: its own release changes below.
-
-## 0.6.120-rc.40
 - Audit fixes (bogusyogi/rightkit#2960): `install.ps1` stops only processes inside its own folder and quotes the signer; the Linux `install.sh` without its own installer works in its own `rightkit-app` folder and leaves the rest of the share folder alone. NSIS: a per-machine install starts the app as the person; a failed swap over kept files puts them back; a renamed program keeps the downgrade refusal and one rollback copy (`RK_FIND_INSTALLED_EXE`, `RK_RUN_AS_PERSON`); recursive deletes unmake folder links first; adjacent legacy uninstall entries are all removed. The engine host script reads, copies and removes the old account's state only as that account. A release fails when a system named in `releasePolicy.qa.installKind` has no development target. A skill whose effects are written on one line is no longer marked as phone-capable, and a list of effects or host requirements that cannot be read stops the bundle. An upgraded Linux install keeps a link where the program was and clears the old program files. The engine host script finds state it cannot move before it stops anything. The uninstaller says when app data could not be deleted.
 - The content of this tree. rc.39 is published from the RightPass cut of main (bogusyogi/rightkit#2960), whose runtime budget classes and ownership manifest are its own tree's, so this tree cannot reuse that number.
-
-## 0.6.120-rc.42
 - Installer, server-script and release-policy fixes (audit r6-01..12), and catalog owners for `rightkit-stremio` and `rightkit-stream-server`. The entries for these fixes are below.
-
-## 0.6.120-rc.41
-
 - The release candidate's tree on top of rc.40: its runtime budget classes and ownership manifest (bogusyogi/rightkit#2960).
 
 ## 0.6.120-rc.45
