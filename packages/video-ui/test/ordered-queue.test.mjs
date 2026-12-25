@@ -15,3 +15,11 @@ test("a later call waits for the earlier one, even a failed one", async () => {
   await close;
   assert.deepEqual(seen, ["open", "play", "close"]);
 });
+
+test("a call that never answers fails at the limit and the next one runs", async () => {
+  const session = orderedQueue(20);
+  const hung = session(() => new Promise(() => {}));
+  const next = session(() => Promise.resolve("close"));
+  await assert.rejects(hung, /no answer after 20 ms/);
+  assert.equal(await next, "close");
+});
