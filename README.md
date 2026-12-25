@@ -31,6 +31,7 @@ Which package is in which app, and how far each app has ported, is in [docs/PORT
 | [`RightKitSwift`](swift/RightKitSwift) | Swift package | Apple-platform license, diagnostics, artifacts, purchases, sync, store, speech, and UI primitives (87 library products on `main`; the latest tag, 0.12.0, has 45) |
 | [`ax`](ax) | Go module + command | Agent-experience gates over a product's plugin, MCP server and command line: static, conformance, behavioural, adversarial, one scorecard (`right-ax`) |
 | [`plugin-install`](plugin-install) | Go module + command | Registers a product's agent plugin with each harness, reads it back, removes the product's earlier registrations (`right-plugin`); [contract](docs/PLUGIN-INSTALL.md) |
+| [`rundb`](rundb) | Go module | The run record that Gate and Legion share: event record, redaction, journal, cursor reader, and one SQLite database with snapshots and restore; [contract](docs/RUNDB.md) |
 
 This repository (`bogusyogi/rightkit`) is the only source home for shared RightKit crates, npm packages, and the Swift package. Apps consume the published crates and npm packages, and the Swift package by exact tag. Consumers must not depend on this checkout, a sibling path, or a Git URL for crates or npm packages.
 
