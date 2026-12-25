@@ -67,7 +67,42 @@ pub fn m_phrase_search(dir: &Path, params: &Value) -> Result<Value, ProjectError
 
 #[cfg(test)]
 mod tests {
-    use super::norm;
+    use super::{m_phrase_search, norm};
+    use rightkit_timeline::{Fps, SourceId};
+    use rightkit_video_project::engine::transcript_path;
+    use rightkit_video_project::{Access, Project, SourceMode, SourceRecord};
+    use serde_json::json;
+
+    #[test]
+    fn a_query_in_another_case_finds_the_phrase_in_a_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("p");
+        Project::init(&root, None, Fps::new(30, 1).unwrap()).unwrap();
+        let mut project = Project::open(&root, Access::Write).unwrap();
+        let id = "a".repeat(64);
+        project.meta.sources.push(SourceRecord {
+            id: SourceId::new(&id).unwrap(),
+            name: "take.wav".into(),
+            mode: SourceMode::Reference,
+            path: "take.wav".into(),
+            size: 0,
+            added: "2026-01-01T00:00:00Z".into(),
+        });
+        project.save_meta().unwrap();
+        let path = transcript_path(&project.dir, &id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let transcript = json!({
+            "schema": rightkit_transcript::SCHEMA,
+            "duration_ms": 1000,
+            "words": [
+                {"text": "In", "start_ms": 0, "end_ms": 100},
+                {"text": "Paris,", "start_ms": 100, "end_ms": 500},
+            ],
+        });
+        std::fs::write(&path, transcript.to_string()).unwrap();
+        let found = m_phrase_search(&root, &json!({"query": "in PARIS"})).unwrap();
+        assert_eq!(found["matches"][0]["end_ms"], 500);
+    }
 
     #[test]
     fn a_capitalised_word_matches_its_lower_case_query() {

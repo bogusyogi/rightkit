@@ -2,6 +2,8 @@
 
 ## 0.2.3
 
+- Test: `phrase.search` through the command, with a query in another case. Not compiled. (RightKit audit r12 V2)
+
 - **Fixed:** `autoedit.beats` played up to 100 ms of source twice where two clips met. Not compiled. (RightKit audit r12 V8)
 
 - **Fixed:** `phrase.search` missed every transcript word that has a capital letter. Not compiled. (RightKit audit r12 V2)
