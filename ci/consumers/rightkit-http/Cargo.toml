@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-http = { version = "=0.4.4", features = ["untrusted"] }
+rightkit-http = { version = "=0.4.5", features = ["untrusted"] }

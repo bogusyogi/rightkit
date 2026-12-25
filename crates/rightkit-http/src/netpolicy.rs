@@ -2317,6 +2317,12 @@ mod caller_host_tests {
             (
                 public(AddressPolicy::default().first_party_path_prefix("not a host", "/api")),
                 "example.com",
+                Err("a path scope's host cannot be read"),
+            ),
+            // A scope on a readable host admits no other host.
+            (
+                public(AddressPolicy::default().first_party_path_prefix("api.example", "/api")),
+                "example.com",
                 Err("first-party host list"),
             ),
         ]

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.5
+- What the candidate holds on top of the published 0.4.4.
+
 ## 0.4.4
 
 Security. Not compiled.

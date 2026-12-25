@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.2
+- What the candidate holds on top of the published 0.3.1.
+
 ## 0.3.1
 - Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.
 

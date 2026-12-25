@@ -2799,7 +2799,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-http/src/main.rs",
       "files": {
-        "Cargo.toml": "210ad526e82481ccedecec0447757dba6887b07d343e353803b534c027beb5cf",
+        "Cargo.toml": "9c98f208401cb9d777656664859f368f18850d66e8a659d9cc319286ecef285a",
         "README.md": "acc7418ea97ef234347c2def02056d097c38a65d1b62b63619b1280d4e822fa7",
         "src/main.rs": "75d84361f4e8fbc2a326f2a97c88805233e7104e74b5cc5b8c8721055b426a25"
       }
@@ -5022,7 +5022,7 @@
       "pkId": "PK251",
       "id": "ci/consumers/rightkit-agent-coding-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "cd1694cea406c5f9e6715ee7bd4d1e0ad51dcb4ba85757e4c6b51b390dcd86ea",
+        "Cargo.toml": "a123911f935891e6aed7cebc40a6d148d9328e2f91a7cffb85ab9045e17ac181",
         "README.md": "869a94a5e9d713d8a403923427381947e95f3b61ab0ebea9ec8d28a851b036b7",
         "src/main.rs": "84a6ef8ee020b776525e6efd185c1e649458f162e44450a3d5df504951d37273"
       }

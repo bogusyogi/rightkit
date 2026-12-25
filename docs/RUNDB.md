@@ -22,6 +22,12 @@ A hook or a build may import `rundb`. It must never import `rundb/store`.
 
 A start and its end are two records with one `run_id`. A run without an end is `interrupted` only when `StateOf` says that its process is gone. `StateOf` answers "gone" only when that is sure: with a start time that is not known, a process that has the number proves nothing. A process on another machine must not be asked for.
 
+On Linux a process's start is counted from the boot, so `ProcessStart` also takes in the boot id: the same number and ticks after a restart are another process. A start that an older version recorded names no boot; when its ticks fit the running process, the answer is unknown.
+
+`parent_run_id` names the run that started this one. A product that hands its work to another program passes its own run id down, and can then count the two once.
+
+`repo` is what `RepoOf` says: the host and path of the remote `origin`, or of the only remote, without scheme, account, port and `.git`. The path is lower case for github.com, which ignores case, and unchanged elsewhere. A repository without a remote gets a random id from `NameRepo`, kept in `rightkit/repo-id` in its Git folder and shared by its worktrees; a clone gets its own. A local path, an SSH alias (a host without a dot) and a short form set with `insteadOf` in the repository's own config are not joined between machines and count as no remote. A short form set in the account's own Git settings is not seen. An older record has the absolute path of the checkout here. `RepoOf` reads files only; it starts no Git and writes nothing. When a repository is renamed or moved, its old records keep the old name; the product joins the two when it reads.
+
 `Redact` runs before anything is stored, and before `Excerpt` cuts a text to 2,048 bytes. It is a list of patterns: a secret of an unknown shape can pass, a value after a one-letter flag such as `-p` can, and so can the second word of a Windows account name with more text after it. Excerpts stay on the machine.
 
 ## Reading files
