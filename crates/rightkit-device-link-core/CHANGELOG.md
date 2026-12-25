@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed (not compiled), Linux: a keyring that exists but fails to read gives its error; it no longer leads to a new identity in a file, which every paired device would see as a stranger.
+
 - Security (not compiled), Unix: switching a phone's administrator access off now stops a command it approved, before the next step or while it runs. On Windows the elevated service already running a command is not stopped.
 
 - Fixed (not compiled): the files of one phone transfer together stay within its announced total; each was compared alone.
