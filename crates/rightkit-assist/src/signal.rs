@@ -105,6 +105,9 @@ pub struct Signal {
     /// The sender is on the owner's lists and its authentication did not fail.
     #[serde(default)]
     pub sender_known: bool,
+    /// The receiving server could not verify the sender, so its From address is not taken at its word.
+    #[serde(default)]
+    pub sender_failed: bool,
     #[serde(default)]
     pub settled_by: Option<SettledBy>,
     /// Model answers received so far (the first try and at most one retry).
@@ -136,6 +139,7 @@ impl Signal {
             state: SignalState::New,
             category: None,
             sender_known: false,
+            sender_failed: false,
             settled_by: None,
             triage_attempts: 0,
             last_error: None,
@@ -158,6 +162,7 @@ impl Signal {
         self.state = SignalState::New;
         self.category = None;
         self.sender_known = false;
+        self.sender_failed = false;
         self.settled_by = None;
         self.triage_attempts = 0;
         self.last_error = None;

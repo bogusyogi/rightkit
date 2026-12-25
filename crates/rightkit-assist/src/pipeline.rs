@@ -187,6 +187,7 @@ pub fn prepare(
         let signal = signal_mut(state, signal_id)?;
         signal.category = sorting.category;
         signal.sender_known = sorting.sender_known;
+        signal.sender_failed = sort::authentication_failed(mail);
         signal.advance(SignalState::Sorted)?;
         if sorting.category == Some(Category::Bulk) {
             signal.advance(SignalState::NoWork)?;
