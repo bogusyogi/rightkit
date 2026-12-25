@@ -23,6 +23,8 @@ fn config() -> Config {
             history_cap: 10,
             history_page: 10,
             progress_scan: 10,
+            watched_page: 10,
+            marked_videos: 10,
             min_resume_sec: 30.0,
             finished: 0.95,
             provider_lookups: 1,

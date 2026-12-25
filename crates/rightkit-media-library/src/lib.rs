@@ -41,6 +41,8 @@ pub struct Limits {
     pub progress_scan: u32,
     /// Watched entries returned by `watched`, newest first.
     pub watched_page: u32,
+    /// Videos one `set_watched` call may name.
+    pub marked_videos: usize,
     /// Progress below this many seconds is not worth resuming.
     pub min_resume_sec: f64,
     /// Progress at or above this fraction of the duration counts as finished.
@@ -416,11 +418,20 @@ impl Library {
             .and_then(Value::as_bool)
             .ok_or_else(|| LibraryError::new("invalid_input", "watched must be true or false"))?;
         let videos: Vec<String> = match input.get("videoIds").and_then(Value::as_array) {
-            Some(ids) => ids
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
+            Some(ids) => {
+                let named: Vec<&str> = ids.iter().filter_map(Value::as_str).collect();
+                if named.len() > self.limits.marked_videos
+                    || named
+                        .iter()
+                        .any(|id| id.chars().count() > self.limits.media_id_chars)
+                {
+                    return Err(LibraryError::new(
+                        "invalid_input",
+                        "videoIds are over the limit",
+                    ));
+                }
+                named.into_iter().map(str::to_owned).collect()
+            }
             None => vec![String::new()],
         };
         let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
@@ -739,6 +750,7 @@ mod tests {
                 history_page: 30,
                 progress_scan: 200,
                 watched_page: 5000,
+                marked_videos: 3,
                 min_resume_sec: 30.0,
                 finished: 0.95,
                 provider_lookups: 8,
@@ -874,6 +886,8 @@ mod tests {
         save(400.0);
         set(json!(["tt1:1:1"]), true);
         assert_eq!(lib.resume_position("tt1", Some("tt1:1:1")).unwrap(), None);
+        let many = json!({"mediaId": "tt1", "type": "series", "name": "A", "videoIds": ["1", "2", "3", "4"], "watched": true});
+        assert!(lib.set_watched(&many).is_err());
         assert!(
             lib.watched(Some("tt2")).unwrap()["items"]
                 .as_array()
