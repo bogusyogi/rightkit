@@ -422,8 +422,8 @@ impl Composer {
 /// cells (not bytes, so a non-ASCII query keeps the cursor on its glyph). `None` when it does
 /// not fit in `width`.
 fn history_search_query_column(display_query: &str, width: u16) -> Option<u16> {
-    use unicode_width::UnicodeWidthStr;
-    let col = UnicodeWidthStr::width("reverse-i-search: ") + UnicodeWidthStr::width(display_query);
+    use crate::composer::width::display_width;
+    let col = display_width("reverse-i-search: ") + display_width(display_query);
     let col = u16::try_from(col).ok()?;
     (width > col).then_some(col)
 }

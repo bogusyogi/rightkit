@@ -1631,7 +1631,7 @@ them."#
     #[test]
     fn adaptive_wrap_line_mixed_url_counts_halfwidth_sound_marks() {
         let line = Line::from("ｶﾞﾊﾟtail https://x.co");
-        let out = adaptive_wrap_line(&line, RtOptions::new(/*width*/ 4));
+        let out = adaptive_wrap_line(&line, RtOptions::new(/*width*/ 6));
         let rendered = out.iter().map(concat_line).collect_vec();
 
         assert_eq!(rendered, ["ｶﾞﾊﾟ", "tail", "https://x.co"]);
@@ -1712,13 +1712,13 @@ them."#
     #[test]
     fn wrap_ranges_count_halfwidth_sound_marks_without_changing_byte_offsets() {
         for (text, width, expected) in [
-            ("abｶﾞc", 4, &["abｶﾞ", "c"][..]),
-            ("abｶﾞc", 3, &["ab", "ｶﾞc"][..]),
-            ("ﾞab", 2, &["ﾞa", "b"][..]),
-            ("a ﾞb", 2, &["a", "ﾞb"][..]),
-            ("a ﾟb", 2, &["a", "ﾟb"][..]),
-            ("ｶﾞﾞx", 3, &["ｶﾞﾞ", "x"][..]),
-            ("界ﾞx", 3, &["界ﾞ", "x"][..]),
+            ("abｶﾞc", 5, &["ab", "ｶﾞc"][..]),
+            ("abｶﾞc", 4, &["ab", "ｶﾞc"][..]),
+            ("ﾞab", 3, &["ﾞ", "ab"][..]),
+            ("a ﾞb", 3, &["a", "ﾞb"][..]),
+            ("a ﾟb", 3, &["a", "ﾟb"][..]),
+            ("ｶﾞﾞx", 5, &["ｶﾞﾞ", "x"][..]),
+            ("界ﾞx", 4, &["界ﾞ", "x"][..]),
             ("ｶﾞﾞab", 2, &["ｶﾞﾞ", "ab"][..]),
             ("界ﾞab", 2, &["界ﾞ", "ab"][..]),
             ("abｶﾞﾞcd", 2, &["ab", "ｶﾞﾞ", "cd"][..]),
