@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.18
+
+- Security (not compiled): `100.100.100.200`, `168.63.129.16`, `192.0.0.192`, `fd00:ec2::/32` and IPv6 forms that embed them are hard-blocked like link-local: no allow list, class allowance or callback opens them while `hard_block_link_local` is on. An address in `64:ff9b:1::/48` is classed and hard-blocked by every IPv4 address it can embed.
+
 ## 0.3.17
 
 - **Fixed: Chrome's helper processes no longer survive a stop on Unix.** Looking for the exit reaped the leader, after which its process group was never signalled. The look no longer reaps, and the group is killed while the unreaped leader still holds its id.
