@@ -31,6 +31,9 @@ public final class RightKitScreenLeaseOverlay {
     private let overlay: RightKitTakeoverOverlay
     private let loop: RightKitPollLoop
     private var shown: Stage = .none
+    private let silenceLimit: TimeInterval
+    /// When the engine last answered, on the uptime clock.
+    private var heard: TimeInterval = 0
 
     public init(
         engine: HostEngineLink, interval: TimeInterval, tint: NSColor, enabled: @escaping @MainActor () -> Bool,
@@ -40,6 +43,7 @@ public final class RightKitScreenLeaseOverlay {
         self.enabled = enabled
         self.words = words
         overlay = RightKitTakeoverOverlay(tint: tint)
+        silenceLimit = max(5, interval * 3)
         loop = RightKitPollLoop(every: interval, tolerance: interval / 5)
     }
 
@@ -58,10 +62,15 @@ public final class RightKitScreenLeaseOverlay {
             if shown != .none { hide() }
             return
         }
+        // The overlay does not outlive its engine: gone, failing or hung, it comes down.
+        if shown != .none, ProcessInfo.processInfo.systemUptime - heard > silenceLimit { hide() }
         guard engine.isAvailable else { return }
         loop.run { [weak self] in
             guard let object = await self?.engine.reply("screen.lease.current") else { return }
-            self?.apply(Stage(object))
+            // A reply that lands after stop() must not put the overlay back.
+            guard let self, self.loop.isRunning else { return }
+            self.heard = ProcessInfo.processInfo.systemUptime
+            self.apply(Stage(object))
         }
     }
 

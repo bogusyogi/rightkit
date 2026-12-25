@@ -39,6 +39,8 @@ public final class RightKitSpotTakeover {
     private var showAll = false
     private var shown: Spot?
     private var answered: String?
+    /// When the engine last answered, on the uptime clock.
+    private var heard: TimeInterval = 0
 
     /// - Parameters:
     ///   - followInterval: the beat while a spot is up; `interval` otherwise.
@@ -57,6 +59,11 @@ public final class RightKitSpotTakeover {
         self.countdown = countdown
         overlay = RightKitSpotlightOverlay(dim: dim, edge: edge)
         loop = RightKitPollLoop(every: interval, tolerance: interval * 0.3)
+        // Escape takes the agent off the step, as the card's cancel does.
+        overlay.onEscape = { [weak self] in self?.answer(done: false) }
+        overlay.onScreensChange = { [weak self] in
+            if let self, let spot = self.shown { self.show(spot) }
+        }
     }
 
     public func start() {
@@ -70,10 +77,15 @@ public final class RightKitSpotTakeover {
     }
 
     private func probe() {
+        // A takeover does not outlive its engine: gone, failing or hung, the overlay comes down.
+        if shown != nil, ProcessInfo.processInfo.systemUptime - heard > max(5, followInterval * 3) { hide() }
         guard engine.isAvailable else { return }
         loop.run { [weak self] in
             guard let object = await self?.engine.reply("screen.spot.current") else { return }
-            self?.apply(Self.spot(object))
+            // A reply that lands after stop() must not put the overlay back.
+            guard let self, self.loop.isRunning else { return }
+            self.heard = ProcessInfo.processInfo.systemUptime
+            self.apply(Self.spot(object))
         }
     }
 
