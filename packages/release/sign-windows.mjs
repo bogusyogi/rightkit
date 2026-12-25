@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { azureCliCandidates, signingEnv } from "./signing-env.mjs";
 import { checkSignerCredential, SIGNER_ENV, SIGNER_NAME } from "./signer-credential.mjs";
 import { WINDOWS_SIGNER_SUBJECT } from "./signing-identity.mjs";
@@ -165,6 +165,13 @@ export function hasValidAuthenticode(file, { ctx = windowsSigningContext({ quiet
 }
 
 // bogusyogi/rightkit#2302: every file the release re-signed in place is read again, from the bytes now on disk, before anything is sealed.
+/** What templates/nsis-in-place-upgrade.nsi reads to have makensis sign the uninstaller it writes with this signer. */
+export const uninstallerSigningEnv = () => ({
+  RIGHT_RELEASE_SIGN_UNINSTALLER: "1",
+  RIGHT_RELEASE_NODE: process.execPath,
+  RIGHT_RELEASE_SIGN_WINDOWS: fileURLToPath(import.meta.url),
+});
+
 export class SignedInPlaceError extends Error {
   constructor(code, file, found) {
     super(`${code}: ${file} was re-signed in place and is not admitted: ${found}. It must carry a valid, timestamped Authenticode signature by ${WINDOWS_SIGNER_SUBJECT}; nothing was sealed`);

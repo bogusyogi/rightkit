@@ -13,6 +13,14 @@ const SKIP_BLOCK = [
   "  ${EndIf}",
 ];
 
+// The stock template's uninstaller signing lines, and the block of templates/nsis-in-place-upgrade.nsi that takes their place.
+const STOCK_UNINSTALLER_SIGN = /^[ \t]*!if\s+"\$\{UNINSTALLERSIGNCOMMAND\}"\s*!=\s*""\s*\r?\n[ \t]*!uninstfinalize\s[^\r\n]*\r?\n[ \t]*!endif[ \t]*$/m;
+
+function uninstallerSignBlock() {
+  const shipped = readFileSync(new URL("./templates/nsis-in-place-upgrade.nsi", import.meta.url), "utf8");
+  return shipped.slice(shipped.indexOf("; >>> rk-sign-uninstaller"), shipped.indexOf("; <<< rk-sign-uninstaller")).trimEnd().split(/\r?\n/);
+}
+
 export class NsisTemplateError extends Error {
   constructor(message) { super(message); this.name = "NsisTemplateError"; this.code = "RK_NSIS_TEMPLATE"; }
 }
@@ -41,7 +49,9 @@ export function deriveInPlaceUpgradeTemplate(stock) {
   const out = [...lines];
   out.splice(compare[0] + 2, 0, ...SKIP_BLOCK);
   out.splice(include[0], 0, IN_PLACE_DEFINE, "");
-  const derived = out.join(eol);
+  const joined = out.join(eol);
+  if (!STOCK_UNINSTALLER_SIGN.test(joined)) throw new NsisTemplateError("the stock template has no uninstaller signing lines (`!uninstfinalize`) to replace");
+  const derived = joined.replace(STOCK_UNINSTALLER_SIGN, () => [...uninstallerSignBlock(), "; <<< rk-sign-uninstaller"].join(eol));
   if (templateContractShape(derived) !== "legacy-skip-page") throw new NsisTemplateError("the derived template does not satisfy the in-place upgrade contract; nothing written");
   return derived;
 }

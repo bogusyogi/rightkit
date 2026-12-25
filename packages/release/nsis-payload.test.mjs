@@ -93,7 +93,7 @@ function installerHolding(members, { extracted = members, status = 0 } = {}) {
 }
 const inspect = (members, options = {}) => {
   const said = [];
-  const result = inspectNsisContents(path.join(workspace, "setup.exe"), { sevenZip: "7z", run: installerHolding(members, options), isSigned: (file) => readFileSync(file, "utf8").startsWith("SIGNED"), log: (line) => said.push(line) });
+  const result = inspectNsisContents(path.join(workspace, "setup.exe"), { sevenZip: "7z", run: installerHolding(members, options), isSigned: (file) => readFileSync(file, "utf8").startsWith("SIGNED"), log: (line) => said.push(line), ...options });
   return { ...result, said };
 };
 
@@ -274,4 +274,12 @@ test("a real installer built from the template's staging lines yields its extern
     const sha256 = createHash("sha256").update(readFileSync(files[name])).digest("hex");
     assert.equal(verifyNsisEmbeddedBinary({ installer, entryName: name, expectedSha256: sha256, exactMember: true }).sha256, sha256);
   }
+});
+
+test("an installer whose uninstaller this release did not sign is refused", () => {
+  const unsigned = () => { throw new Error("No signature found"); };
+  const members = { "app.exe": "SIGNED", "uninstall.exe": "plain" };
+  assert.throws(() => inspect(members, { checkUninstaller: unsigned }), /uninstaller it installs is not signed.*No signature found.*rk-sign-uninstaller/s);
+  assert.equal(inspect(members, { checkUninstaller: () => {} }).members, 2);
+  assert.throws(() => inspect({ "app.exe": "SIGNED" }, { checkUninstaller: () => {}, requireUninstaller: true }), /holds no uninstall\.exe/);
 });
