@@ -488,7 +488,7 @@ pub fn fuse_task_ranks(bm25: &[String], dense: &[String], limit: usize) -> Vec<S
                     overlay_identity: None,
                 },
                 provider_ceiling: ProviderCeilingV1 {
-                    max_candidates: candidates.len() as u32,
+                    max_candidates: candidates.len() as u64,
                     max_estimated_tokens: 0,
                 },
                 candidates,

@@ -424,7 +424,7 @@ fn candidate_for_skill(
         hit.end_byte - hit.start_byte
     );
     let estimated_tokens =
-        rightkit_memory_core::estimate_tokens(&format!("{text}\n{resolver}")) as u32;
+        rightkit_memory_core::estimate_tokens(&format!("{text}\n{resolver}")) as u64;
     Ok(CandidateV1 {
         id: format!("skills:{}:{}", skill.skill_id, hit.node_id),
         layer: 7,
@@ -476,7 +476,7 @@ fn candidate_for_hit(
         hit.end_byte - hit.start_byte
     );
     let estimated_tokens =
-        rightkit_memory_core::estimate_tokens(&format!("{text}\n{resolver}")) as u32;
+        rightkit_memory_core::estimate_tokens(&format!("{text}\n{resolver}")) as u64;
     Ok(CandidateV1 {
         id: hit.node_id.clone(),
         layer: 2,

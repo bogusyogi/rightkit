@@ -432,7 +432,7 @@ fn candidate(
         overlay_digest: None,
         freshness_class: None,
         snapshot_id: None,
-        estimated_tokens: (text.len() / 4).max(1) as u32,
+        estimated_tokens: (text.len() / 4).max(1) as u64,
         protected: false,
         exact: false,
         recoverable: true,

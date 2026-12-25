@@ -3156,7 +3156,7 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         .unwrap_or_else(|| Value::Array(Vec::new()));
     let source_resolution_receipts =
         crate::source_resolution::gate_source_resolutions(&mut raw_value);
-    let ccs: ContextCandidateSetV1 = match serde_json::from_value(raw_value) {
+    let ccs = match ContextCandidateSetV1::from_host_value(raw_value) {
         Ok(v) => v,
         Err(e) => {
             return Err(format!(

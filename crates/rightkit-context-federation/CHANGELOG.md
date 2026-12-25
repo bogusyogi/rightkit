@@ -2,6 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
+- Token ceilings follow the contract's `u64`. Not compiled. (RightKit audit.)
 - Security, not compiled: egress redaction is `rightkit_logs::secrets`.
 - **Breaking:** `BlueprintClient::new` and `from_operation`, and `NativeBlueprintFederator::new` and `from_operation`, take the types of `rightkit-repo-graph` 0.5 instead of 0.4.
 - Requires `rightkit-repo-graph` 0.5.0.

@@ -2,6 +2,7 @@
 
 ## 0.2.1
 
+- **Breaking:** budget and reconciliation counts are `u64`, like the contract. Not compiled. (RightKit audit.)
 - `FederationCommitLedger::commit` refuses a decision of another schema, one that is not `approved`, and one with a required field empty. Before, a parsed `rejected` decision committed.
 - Compaction reserves the tokens of protected items first, so an unprotected item that sorts earlier no longer takes their room and leaves the output over budget.
 

@@ -376,19 +376,16 @@ fn measured_packet_content(
 ) -> Result<Value, PacketReductionRequestError> {
     // Validate the counter before publishing any representation.
     measure_packet(&Value::Null, basis)?;
-    let mut content_tokens = 0usize;
+    let mut content_tokens = 0u64;
     for block in &mut packet.blocks {
         let measured = rightkit_memory_core::ContextTokenAccounting::count_exact(&block.text)
             .map_err(PacketReductionRequestError::ContentSerialization)?;
+        let measured = u64::try_from(measured).unwrap_or(u64::MAX);
         block.selected_tokens = Some(measured);
         block.rendered_tokens = Some(measured);
         content_tokens = content_tokens.saturating_add(measured);
     }
     packet.budget.admitted_tokens = content_tokens;
-    let encoded = serde_json::to_value(packet)
-        .map_err(|error| PacketReductionRequestError::ContentSerialization(error.to_string()))?;
-    let mut packet: rightkit_context_protocol::ContextPacketV1 = serde_json::from_value(encoded)
-        .map_err(|error| PacketReductionRequestError::ContentSerialization(error.to_string()))?;
     packet.provider_accounting.clear();
     for block in &mut packet.blocks {
         let (class, mode, lane, selected, rendered, chars) = if !block.text.is_empty() {
@@ -398,7 +395,7 @@ fn measured_packet_content(
                 rightkit_context_protocol::BudgetLaneKind::Rendered,
                 block.selected_tokens.unwrap_or(0),
                 block.rendered_tokens.unwrap_or(0),
-                u32::try_from(block.text.chars().count()).map_err(|error| {
+                u64::try_from(block.text.chars().count()).map_err(|error| {
                     PacketReductionRequestError::ContentSerialization(error.to_string())
                 })?,
             )

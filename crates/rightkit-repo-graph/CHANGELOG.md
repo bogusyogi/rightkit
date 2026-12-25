@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The candidate ceiling follows the contract's `u64`. Not compiled. (RightKit audit.)
 - **Security and disk, not compiled:** `text_verbs::grep` passes on only listed search flags (`-nO<cmd>`, `--open-files-in=<cmd>`, `-L`, `-z`, `-f`, `-r` are refused); set-aside `graph.db.corrupt-*` stores are deleted like `replaced-*` ones, also in `<repo>/.agent/graph`; retiring a legacy graph moves its named snapshots to the current store or keeps it; a graph nothing names is pruned after 90 idle days.
 - Fixed, not compiled: `generate-docs --write` never read the phase 2 understanding, so after `phase2 seal` the architecture document still said no components were synthesized and replaced an earlier file that had them. It now reads that understanding for the same source generation. Not compiled.
 

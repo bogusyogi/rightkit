@@ -239,7 +239,7 @@ fn candidate(entry: SkillCatalogEntry, score: f64) -> rightkit_context_protocol:
         overlay_digest: None,
         freshness_class: None,
         snapshot_id: None,
-        estimated_tokens: (entry.title.len() / 4).max(1) as u32,
+        estimated_tokens: (entry.title.len() / 4).max(1) as u64,
         protected: false,
         exact: false,
         recoverable: true,

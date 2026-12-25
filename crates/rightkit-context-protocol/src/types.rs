@@ -164,8 +164,8 @@ pub struct FreshnessV1 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderCeilingV1 {
-    pub max_candidates: u32,
-    pub max_estimated_tokens: u32,
+    pub max_candidates: u64,
+    pub max_estimated_tokens: u64,
 }
 
 /// One candidate piece of context offered for admission.
@@ -193,7 +193,7 @@ pub struct CandidateV1 {
     pub freshness_class: Option<FreshnessClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_id: Option<String>,
-    pub estimated_tokens: u32,
+    pub estimated_tokens: u64,
     pub protected: bool,
     pub exact: bool,
     pub recoverable: bool,
@@ -335,18 +335,18 @@ pub enum DropReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetV1 {
-    pub max_tokens: u32,
-    pub admitted_tokens: u32,
+    pub max_tokens: u64,
+    pub admitted_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packet_char_budget_default: Option<u32>,
+    pub packet_char_budget_default: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packet_char_budget_override: Option<u32>,
+    pub packet_char_budget_override: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packet_char_budget_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configured_packet_char_budget: Option<u32>,
+    pub configured_packet_char_budget: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effective_packet_char_budget: Option<u32>,
+    pub effective_packet_char_budget: Option<u64>,
 }
 
 /// Per-provider accounting of what survived to delivery.
@@ -354,9 +354,9 @@ pub struct BudgetV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderAccountingV1 {
     pub delivery_stage: DeliveryStage,
-    pub selected_tokens: u32,
-    pub rendered_tokens: u32,
-    pub delivered_chars: u32,
+    pub selected_tokens: u64,
+    pub rendered_tokens: u64,
+    pub delivered_chars: u64,
     pub drop_reason: DropReason,
 }
 
@@ -368,9 +368,9 @@ pub struct ProviderAccountingV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetReconciliationRowV1 {
     pub lane: BudgetLaneKind,
-    pub selected_tokens: u32,
-    pub delivered_tokens: u32,
-    pub delivered_chars: u32,
+    pub selected_tokens: u64,
+    pub delivered_tokens: u64,
+    pub delivered_chars: u64,
     pub blocks: u32,
 }
 
@@ -381,10 +381,10 @@ pub struct BudgetReconciliationRowV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetReconciliationV1 {
     pub schema_version: u32,
-    pub max_tokens: u32,
-    pub total_selected_tokens: u32,
-    pub total_delivered_tokens: u32,
-    pub total_delivered_chars: u32,
+    pub max_tokens: u64,
+    pub total_selected_tokens: u64,
+    pub total_delivered_tokens: u64,
+    pub total_delivered_chars: u64,
     pub lanes: Vec<BudgetReconciliationRowV1>,
     pub unclassified_blocks: u32,
     pub balanced: bool,
@@ -413,20 +413,20 @@ pub struct BlockV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_id: Option<String>,
     pub priority: u8,
-    pub estimated_tokens: u32,
+    pub estimated_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_stage: Option<DeliveryStage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_class: Option<DeliveryClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_tokens: Option<u32>,
+    pub selected_tokens: Option<u64>,
     /// Planner-owned transform target; consumers may compress to this bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allotted_tokens: Option<u32>,
+    pub allotted_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered_tokens: Option<u32>,
+    pub rendered_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_chars: Option<u32>,
+    pub delivered_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_reason: Option<DropReason>,
     pub protected: bool,
@@ -452,7 +452,7 @@ pub struct ContextPacketV1 {
     pub task: String,
     pub mode: String,
     pub budget: BudgetV1,
-    pub allocations: BTreeMap<String, u32>,
+    pub allocations: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provider_accounting: BTreeMap<String, ProviderAccountingV1>,
     pub blocks: Vec<BlockV1>,
@@ -545,19 +545,19 @@ pub struct BlockV2 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_id: Option<String>,
     pub priority: u8,
-    pub estimated_tokens: u32,
+    pub estimated_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_stage: Option<DeliveryStage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_class: Option<DeliveryClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_tokens: Option<u32>,
+    pub selected_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allotted_tokens: Option<u32>,
+    pub allotted_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered_tokens: Option<u32>,
+    pub rendered_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_chars: Option<u32>,
+    pub delivered_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_reason: Option<DropReason>,
     pub protected: bool,
@@ -581,7 +581,7 @@ pub struct ContextPacketV2 {
     pub task: String,
     pub mode: String,
     pub budget: BudgetV1,
-    pub allocations: BTreeMap<String, u32>,
+    pub allocations: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provider_accounting: BTreeMap<String, ProviderAccountingV1>,
     pub blocks: Vec<BlockV2>,
@@ -763,8 +763,8 @@ pub struct ContextReceiptV1 {
     pub provider: String,
     pub source_kind: String,
     pub source_ref: String,
-    pub before_chars: u32,
-    pub admitted_chars: u32,
+    pub before_chars: u64,
+    pub admitted_chars: u64,
     /// `admitted` | `rejected` | `budget_exhausted` | ...
     pub decision: String,
     /// Machine reason code, e.g. `within_global_budget`, `duplicate_id`.
@@ -790,13 +790,13 @@ pub struct ContextReceiptV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_class: Option<DeliveryClass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_tokens: Option<u32>,
+    pub selected_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allotted_tokens: Option<u32>,
+    pub allotted_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered_tokens: Option<u32>,
+    pub rendered_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_chars: Option<u32>,
+    pub delivered_chars: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drop_reason: Option<DropReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -836,4 +836,175 @@ pub struct KnowledgeEmissionV1 {
     /// Free-form provenance / metadata (source refs, confidence, tags). Open map.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provenance: BTreeMap<String, serde_json::Value>,
+}
+
+// ============================================================================
+// Reading a host's candidate set
+// ============================================================================
+
+const SET_KEYS: &[&str] = &[
+    "schemaVersion",
+    "traceId",
+    "indexedAt",
+    "task",
+    "mode",
+    "provider",
+    "freshness",
+    "providerCeiling",
+    "candidates",
+    "omissions",
+];
+const FRESHNESS_KEYS: &[&str] = &[
+    "revision",
+    "indexedAt",
+    "stale",
+    "graphState",
+    "snapshotId",
+    "baseCommit",
+    "overlayDigest",
+    "expectedReleaseGeneration",
+    "observedReleaseGeneration",
+    "releaseGenerationStatus",
+    "overlayIdentity",
+];
+const OVERLAY_KEYS: &[&str] = &["sessionId", "worktreePath", "generationId", "overlayDigest"];
+const CEILING_KEYS: &[&str] = &["maxCandidates", "maxEstimatedTokens"];
+const CANDIDATE_KEYS: &[&str] = &[
+    "id",
+    "layer",
+    "provider",
+    "sourceKind",
+    "sourceRef",
+    "sourceHash",
+    "trustClass",
+    "instructionPolicy",
+    "providerScore",
+    "scoreComponents",
+    "baseCommit",
+    "overlayDigest",
+    "freshnessClass",
+    "snapshotId",
+    "estimatedTokens",
+    "protected",
+    "exact",
+    "recoverable",
+    "resolver",
+    "text",
+];
+const OMISSION_KEYS: &[&str] = &["id", "layer", "reason", "detailId", "stage"];
+
+fn keep(value: &mut serde_json::Value, keys: &[&str]) {
+    if let serde_json::Value::Object(map) = value {
+        map.retain(|key, _| keys.contains(&key.as_str()));
+    }
+}
+
+impl ContextCandidateSetV1 {
+    /// Reads the candidate set a host hands the planner. Keys the contract does not name are
+    /// dropped, not refused: a gateway sends its own reports beside the set.
+    pub fn from_host_value(mut value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        keep(&mut value, SET_KEYS);
+        if let Some(freshness) = value.get_mut("freshness") {
+            keep(freshness, FRESHNESS_KEYS);
+            if let Some(overlay) = freshness.get_mut("overlayIdentity") {
+                keep(overlay, OVERLAY_KEYS);
+            }
+        }
+        if let Some(ceiling) = value.get_mut("providerCeiling") {
+            keep(ceiling, CEILING_KEYS);
+        }
+        for (list, keys) in [("candidates", CANDIDATE_KEYS), ("omissions", OMISSION_KEYS)] {
+            if let Some(serde_json::Value::Array(items)) = value.get_mut(list) {
+                items.iter_mut().for_each(|item| keep(item, keys));
+            }
+        }
+        serde_json::from_value(value)
+    }
+}
+
+#[cfg(test)]
+mod host_set_tests {
+    use super::*;
+
+    /// Every field carries a value, so a key missing from a list above loses one.
+    fn full() -> ContextCandidateSetV1 {
+        let some = |value: &str| Some(value.to_owned());
+        ContextCandidateSetV1 {
+            schema_version: 1,
+            trace_id: "t".into(),
+            indexed_at: "i".into(),
+            task: "task".into(),
+            mode: "m".into(),
+            provider: "p".into(),
+            freshness: FreshnessV1 {
+                revision: "r".into(),
+                indexed_at: "i".into(),
+                stale: true,
+                graph_state: Some(GraphState::Clean),
+                snapshot_id: some("s"),
+                base_commit: some("c"),
+                overlay_digest: some("d"),
+                expected_release_generation: some("e"),
+                observed_release_generation: some("o"),
+                release_generation_status: Some(ReleaseGenerationStatus::Matched),
+                overlay_identity: Some(OverlayIdentityV1 {
+                    session_id: "s".into(),
+                    worktree_path: "w".into(),
+                    generation_id: "g".into(),
+                    overlay_digest: "d".into(),
+                }),
+            },
+            provider_ceiling: ProviderCeilingV1 {
+                max_candidates: 1,
+                max_estimated_tokens: u64::MAX,
+            },
+            candidates: vec![CandidateV1 {
+                id: "a".into(),
+                layer: 3,
+                provider: some("p"),
+                source_kind: "doc".into(),
+                source_ref: "r".into(),
+                source_hash: "h".into(),
+                trust_class: "c".into(),
+                instruction_policy: "i".into(),
+                provider_score: 0.5,
+                score_components: BTreeMap::from([("lexical".to_owned(), 1.0)]),
+                base_commit: some("c"),
+                overlay_digest: some("d"),
+                freshness_class: Some(FreshnessClass::Current),
+                snapshot_id: some("s"),
+                estimated_tokens: 8,
+                protected: true,
+                exact: true,
+                recoverable: true,
+                resolver: "v".into(),
+                text: "x".into(),
+            }],
+            omissions: vec![OmissionV1 {
+                id: "b".into(),
+                layer: Some(7),
+                reason: "why".into(),
+                detail_id: some("d"),
+                stage: some("s"),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_host_set_keeps_every_contract_field_and_drops_the_rest() {
+        let set = full();
+        let mut value = serde_json::to_value(&set).unwrap();
+        for at in [
+            "",
+            "/freshness",
+            "/freshness/overlayIdentity",
+            "/providerCeiling",
+            "/candidates/0",
+            "/omissions/0",
+        ] {
+            value.pointer_mut(at).unwrap()["gatewayReport"] = serde_json::json!(true);
+        }
+        assert!(serde_json::from_value::<ContextCandidateSetV1>(value.clone()).is_err());
+        assert_eq!(ContextCandidateSetV1::from_host_value(value).unwrap(), set);
+    }
 }
