@@ -999,6 +999,17 @@ pub fn set_window_frame(h: isize, r: Rect) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_window_of_another_process_is_not_addressed_under_this_one() {
+        // SAFETY: no arguments; the desktop window belongs to the system, never to this test.
+        let other = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+        let id = other.0 as u64;
+        assert_eq!(main_window(std::process::id() as i32, Some(id)), None);
+        if let Some(owner) = pid_of(other) {
+            assert_eq!(main_window(owner, Some(id)), Some(id as isize));
+        }
+    }
+
     /// `Invalid`, not `NotFound`: the refusal comes from the text, before the disk is asked.
     #[test]
     fn a_program_on_a_network_path_is_refused_before_it_is_looked_at() {

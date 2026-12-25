@@ -1274,3 +1274,13 @@ pub fn native_write(el: &El, text: &str) -> Result<()> {
         .ok_or(Error::Unsupported("no ValuePattern"))?;
     unsafe { v.SetValue(&BSTR::from(text)) }.map_err(|e| win_err(e, "SetValue"))
 }
+
+#[cfg(test)]
+mod secure_field_tests {
+    #[test]
+    fn a_field_whose_password_flag_cannot_be_read_is_secure() {
+        assert!(super::is_secure(None));
+        assert!(super::is_secure(Some(true)));
+        assert!(!super::is_secure(Some(false)));
+    }
+}
