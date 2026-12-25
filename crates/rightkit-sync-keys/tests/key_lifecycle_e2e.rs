@@ -41,8 +41,12 @@ impl Scratch {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
+        // The clock is coarser than the tests starting together, and a shared folder is deleted
+        // by whichever of them ends first.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "rightkit-sync-keys-e2e-{}-{nonce}",
+            "rightkit-sync-keys-e2e-{}-{nonce}-{n}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).expect("create scratch");
