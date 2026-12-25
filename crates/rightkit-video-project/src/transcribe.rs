@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use rightkit_engine_host::env::Env;
-use rightkit_ffmpeg::mono16k::decode_16k_mono;
+use rightkit_ffmpeg::mono16k::stream_16k_mono;
 use rightkit_transcribe::{Event, Options, TranscribeError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use crate::engine::{
     bad, envelope_path, find_source, media_tools, source_duration_ms, transcript_path, write_json,
 };
-use crate::waveform::rms_envelope;
+use crate::waveform::RmsEnvelope;
 use crate::{Access, Project, ProjectError};
 
 /// What the host fixes for the command.
@@ -124,9 +124,15 @@ pub fn m_transcribe<G>(
     }
 
     // Per-10 ms RMS envelope for the editorial engine's dead-air detector.
-    let envelope = decode_16k_mono(&tools.ffmpeg, &opts.ffmpeg_variants, &source_path)
-        .ok()
-        .map(|samples| rms_envelope(&samples));
+    let mut levels = RmsEnvelope::default();
+    let envelope = stream_16k_mono(
+        &tools.ffmpeg,
+        &opts.ffmpeg_variants,
+        &source_path,
+        &mut |piece| levels.push(piece),
+    )
+    .ok()
+    .map(|_| levels.finish());
 
     write_json(&transcript_path(dir, record.id.as_str()), &transcript)?;
     if let Some(env_v) = &envelope {
