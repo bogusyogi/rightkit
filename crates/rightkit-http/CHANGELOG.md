@@ -2,6 +2,7 @@
 
 ## 0.4.4
 
+- Additive (not compiled): `netpolicy::hard_block` is public, for `rightkit-browser`.
 - Security (not compiled): a URL with a backslash skipped `first_party_path_prefix` and was still sent. A URL the scope cannot read is now refused.
 
 ## 0.4.3

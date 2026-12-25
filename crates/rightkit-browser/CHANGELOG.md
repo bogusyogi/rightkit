@@ -2,6 +2,7 @@
 
 ## 0.3.17
 
+- Security (not compiled): a page could reach `168.63.129.16` and `64:ff9b:1::a9fe:a9fe`. Addresses are now classed and hard-blocked by `rightkit_http::netpolicy`, so `100.100.100.200`, `168.63.129.16`, `192.0.0.192`, `fd00:ec2::/32` and IPv6 forms embedding them can no longer be allowed, and `64:ff9b:1::/48` is blocked by default. New dependency: `rightkit-http`.
 - **Fixed: Chrome's helper processes no longer survive a stop on Unix.** Looking for the exit reaped the leader, after which its process group was never signalled. The look no longer reaps, and the group is killed while the unreaped leader still holds its id.
 - **Fixed: a consented real-profile session no longer types into a password field reached by focus or a ref.** The refusal matched only the target string, so `type_text`, `press` and a `fill` by `Target::Ref` passed. The focused element is now checked before every key that could write. DevTools follows the focus through closed shadow roots and frames, and the check runs in an isolated world. A frame, `<object>` or `<embed>` page DevTools cannot show from this page (one in its own process) is refused.
 - **Fixed: a plain-HTTP proxy request is always decided by the callback or destination filter.** A page check recorded `(host, port)` for any scheme, so after `fetch("https://site:80/")` a worker's `http://site/` request was not asked about and left in plaintext. Behaviour change: the proxy now asks again, as `Connect`, for plain-HTTP requests a page check already allowed.
