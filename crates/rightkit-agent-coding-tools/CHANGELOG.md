@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
+- Security fixed, not compiled: the destructive-input guard of `process` `input` reads the whole unfinished line of a process together with the new input, with editing keys and line continuations applied, and refuses it before anything is sent. Not compiled.
 
 - Security fixed, not compiled: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked. Not compiled.
 - Security fixed, not compiled: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not. Not compiled.

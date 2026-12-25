@@ -224,6 +224,8 @@ pub struct BgShell {
     lease: tokio::sync::Mutex<ProcessLease>,
     /// #291: shared-input arbitration between an attached human and the agent.
     human: Mutex<HumanInput>,
+    /// The command typed into the process and not yet run.
+    typed: TypedInput,
 }
 
 /// #291: the human always wins the shared PTY input. After any human input the
@@ -659,6 +661,7 @@ impl BgShell {
                     human.wait_until_idle(std::time::Instant::now())
                 };
                 if wait.is_zero() {
+                    let _typing = shell.typed.gate.lock().await;
                     // A failure is already reported to the agent by `flush_agent_queue`.
                     let _ = shell.flush_agent_queue().await;
                 } else {
@@ -802,6 +805,8 @@ impl BgShell {
                         .write_all(input)
                         .await
                         .map_err(|e| format!("write execution process stdin: {e}"))?;
+                    // Under the stdin lock, so the record keeps the order of the writes.
+                    self.record_typed_input(input);
                     return stdin
                         .flush()
                         .await
