@@ -96,6 +96,14 @@ fn find_ci(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|p| p + from)
 }
 
+/// `text` with its character references decoded (`&#39;` becomes an apostrophe). Tags and
+/// whitespace are kept.
+pub fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_decoded(&mut out, text);
+    out
+}
+
 fn push_decoded(out: &mut String, text: &str) {
     let mut rest = text;
     while let Some(p) = rest.find('&') {
@@ -134,7 +142,12 @@ fn decode_entity(name: &str) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::html_to_text;
+    use super::{decode_entities, html_to_text};
+
+    #[test]
+    fn decodes_entities_and_keeps_tags() {
+        assert_eq!(decode_entities("it&#39;s <b>  &amp;"), "it's <b>  &");
+    }
 
     #[test]
     fn keeps_visible_text_only() {
