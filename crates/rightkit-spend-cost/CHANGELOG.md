@@ -11,5 +11,7 @@
 - `release_in_flight` releases an `in_flight` reservation for a stated `NotCharged` outcome only.
 - A charge that arrives late is counted: on an expired or released reservation, or above a ceiling
   committed with the billed amount unknown.
+- While the bill is unknown, the dispatch reports of one reservation add up, and the count is the
+  larger of the ceiling and that sum. `CostStore` implementers add `dispatch_reported_micro`.
 - A variance acknowledgement covers the forecast as well as the measured total. `CostStore` stores
   both, so the app's `variance_acks` table needs a nullable `forecast_micro` column.

@@ -214,6 +214,13 @@ impl CostStore for Tables {
         )?;
         Ok(())
     }
+    fn dispatch_reported_micro(&self, conn: &Connection, reservation_id: &str) -> StoreResult<i64> {
+        Ok(conn.query_row(
+            "SELECT COALESCE(SUM(actual_micro), 0) FROM dispatch_actual_reports WHERE reservation_id = ?1",
+            params![reservation_id],
+            |r| r.get(0),
+        )?)
+    }
     fn safety_factor(
         &self,
         conn: &Connection,
@@ -497,6 +504,41 @@ fn a_late_charge_is_always_counted() {
     );
     book.acknowledge_overrun(&scope(), &id, None).unwrap();
     book.reserve(&request("q4", 100)).unwrap();
+}
+
+#[test]
+fn reports_under_an_unknown_bill_add_up_and_never_count_less_than_the_ceiling() {
+    let (book, _) = book();
+    let id = held(&book, "q1");
+    book.mark_in_flight(&scope(), &id, None).unwrap();
+    book.commit_unknown(&scope(), &id, None).unwrap();
+    let counted_after = |engine_request_id: &str, actual_micro: i64| {
+        for _ in 0..2 {
+            book.report_dispatch_actual(&scope(), &id, engine_request_id, actual_micro)
+                .unwrap();
+        }
+        committed_micro(&book)
+    };
+    // Under the ceiling nothing moves, and the unknown bill still waits for a person.
+    assert_eq!(counted_after("e1", 60), 100);
+    assert_eq!(counted_after("e0", 0), 100);
+    let under = book
+        .report_dispatch_actual(&scope(), &id, "e1", 60)
+        .unwrap();
+    assert!(under.reservation.reservation.billed_unknown());
+    assert!(under.reservation.reservation.over_reservation);
+    assert_eq!(
+        book.reserve(&request("q2", 100)).unwrap_err().code(),
+        "overrun_unacknowledged"
+    );
+    assert_eq!(
+        book.report_dispatch_actual(&scope(), &id, "e1", 61)
+            .unwrap_err()
+            .code(),
+        "request_mismatch"
+    );
+    assert_eq!(counted_after("e2", 60), 120);
+    assert_eq!(counted_after("e3", 60), 180);
 }
 
 #[test]

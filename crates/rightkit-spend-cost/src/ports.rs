@@ -155,6 +155,8 @@ pub trait CostStore {
         actual_micro: i64,
         recorded_at: &str,
     ) -> StoreResult<()>;
+    /// The sum of the `actual_micro` of every dispatch report stored for a reservation; 0 if none.
+    fn dispatch_reported_micro(&self, conn: &Connection, reservation_id: &str) -> StoreResult<i64>;
 
     /// The highest version of a route's safety factor.
     fn safety_factor(&self, conn: &Connection, route_id: &str)
