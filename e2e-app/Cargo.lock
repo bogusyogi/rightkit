@@ -6323,7 +6323,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.21"
+version = "0.5.22"
 dependencies = [
  "libc",
  "tokio",
@@ -6372,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.13"
+version = "0.6.14"
 dependencies = [
  "libc",
  "ring",
@@ -6516,7 +6516,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-file-watch"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "notify",
  "rightkit-child-process",

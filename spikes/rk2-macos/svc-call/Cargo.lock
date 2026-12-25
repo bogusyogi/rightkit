@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.21"
+version = "0.5.22"
 dependencies = [
  "libc",
  "windows",

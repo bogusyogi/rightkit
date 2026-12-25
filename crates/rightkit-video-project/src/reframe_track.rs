@@ -341,22 +341,23 @@ pub fn safe_zone_cost(
     clip_cost * 10.0 + edge_cost * 4.0 + distance_cost
 }
 
+/// A position and the speed it was reached with.
+type Motion = ((f64, f64), (f64, f64));
+
 /// Search the positions reachable from `current` within one sample's acceleration and velocity
 /// bounds for the one that minimizes [`safe_zone_cost`] against `target` and `ocr_boxes`. Returns
 /// the smoother's own step when no reachable nudge is cheaper. The speed returned is that of the
 /// position returned, so the next sample starts from what really happened.
-#[allow(clippy::too_many_arguments)]
 fn nudge_for_safe_zone(
-    stepped: ((f64, f64), (f64, f64)),
-    current: (f64, f64),
-    velocity: (f64, f64),
+    stepped: Motion,
+    before: Motion,
     target: (f64, f64),
     ocr_boxes: &[OcrBox],
-    crop_half_w: f64,
-    crop_half_h: f64,
+    (crop_half_w, crop_half_h): (f64, f64),
     dt: f64,
     params: &SmoothingParams,
-) -> ((f64, f64), (f64, f64)) {
+) -> Motion {
+    let (current, velocity) = before;
     if ocr_boxes.is_empty() {
         return stepped;
     }
@@ -444,12 +445,10 @@ pub fn build_temporal_track(
             let stepped = step_toward_target(current, velocity, drive, dt, params);
             let (nudged, new_velocity) = nudge_for_safe_zone(
                 stepped,
-                current,
-                velocity,
+                (current, velocity),
                 target,
                 &sample.ocr_boxes,
-                crop_half_w,
-                crop_half_h,
+                (crop_half_w, crop_half_h),
                 dt,
                 params,
             );
@@ -853,12 +852,10 @@ mod tests {
         let baseline_cost = safe_zone_cost(stepped, target, &ocr_boxes, 0.2, 0.2);
         let (nudged, _) = nudge_for_safe_zone(
             (stepped, (0.0, 0.0)),
-            current,
-            (0.0, 0.0),
+            (current, (0.0, 0.0)),
             target,
             &ocr_boxes,
-            0.2,
-            0.2,
+            (0.2, 0.2),
             0.1,
             &SmoothingParams::default(),
         );
