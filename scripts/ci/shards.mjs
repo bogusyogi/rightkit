@@ -430,6 +430,18 @@ export function gateStartEstimate(workflow) {
   return { ...parts, beside, longest, total, text: `G16 estimate (job limits; queue time not counted): guard ${parts.guard} + plan ${parts.plan} + ${middle} + summary ${parts.summary} = ${total} minutes` };
 }
 
+/** What a gate start diffs against: where the commit left main, so that every commit of a branch counts, or for a commit on main
+ * its parent. */
+export function gateStartBase({ head, parent, forked }) {
+  return /^[0-9a-f]{40}$/i.test(forked ?? "") && forked !== head ? forked : parent;
+}
+
+/** A started run that selects no unit on any runner verifies nothing, and must not end green. */
+export function assertSomethingSelected(selections) {
+  const units = (s) => s.rust.test.length + s.rust.check.length + s.npm.test.length + s.root.length + s.swift.length;
+  if (selections.every((s) => units(s) === 0)) throw new Error("nothing selected: this start would verify no unit");
+}
+
 /**
  * The `gate.mjs --plan` arguments of one runner, and how they were chosen. Never `--all` unless the request is an all-units
  * exception. `request` is a dispatch request (above); a gate start takes the commit's own diff from `parent` (the first
@@ -441,7 +453,7 @@ export function selectionArgs({ event, request = null, base = null, parent = nul
     if (!request) throw new Error("a dispatch has no unit request");
     if (request.kind === "gate") {
       if (!/^[0-9a-f]{40}$/i.test(parent ?? "")) throw new Error("a gate start has no parent commit to diff against; refusing to run every unit");
-      return { args: ["--base", parent], how: "gate start (diff from the parent commit)" };
+      return { args: ["--base", parent], how: "gate start (diff from where the branch left main, or the parent commit)" };
     }
     return request.kind === "all" ? { args: ["--all", "--all-units-exception", request.exception], how: `all units (exception ${request.exception})` } : { args: ["--select", request.tokens], how: `units from ${request.source}` };
   }
