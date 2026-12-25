@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.6
+
+- **Changed:** with feature `legion`, the effect, operation, trust, enforcement, decision, contract-version and capability-ceiling types are `rightkit-policy-rules`' (same names, fields and wire form). Not compiled. (RightKit audit C9)
 - **Security:** a Deny or Ask such as `**/app/private/**` or `./private/*` passed when the path held `.`, `//` or `..`; the collapsed path and the rule as written are compared too. Not compiled.
 - **Security:** on Windows a catch-all Deny was skipped for `src\a` because an earlier Allow for `src/` shielded it; only a rule that names the raw text shields now. Not compiled.
 - **Security:** `evaluate_with_evidence` let an Allow that matched only another spelling of a path beat an Ask for the text as written; it asks now. Not compiled.
