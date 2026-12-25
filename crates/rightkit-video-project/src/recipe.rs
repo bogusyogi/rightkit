@@ -316,7 +316,7 @@ fn beds(project: &Project) -> Vec<String> {
     audio.filter(|id| id.starts_with(MUSIC_PREFIX)).collect()
 }
 
-/// What a clip is on the timeline: track, place, source window and effects. `None` when it is gone.
+/// What a clip is on the timeline: track, source window and effects. `None` when it is gone.
 fn clip_state(project: &Project, id: &str) -> Option<Value> {
     let timeline = project.timeline();
     let sound = timeline.corrections.audio.get(id);
@@ -324,7 +324,7 @@ fn clip_state(project: &Project, id: &str) -> Option<Value> {
         let track = &timeline.video_tracks[t];
         let visuals = timeline.corrections.visuals.get(id);
         return Some(
-            json!({"track": track.id, "index": i, "clip": track.clips[i], "audio": sound, "visuals": visuals}),
+            json!({"track": track.id, "clip": track.clips[i], "audio": sound, "visuals": visuals}),
         );
     }
     let (t, i) = timeline.find_audio_clip(id)?;
@@ -347,14 +347,31 @@ fn snapshot(project: &Project, ids: &[String]) -> Value {
 }
 
 /// The clips of `ids` that are not as `record` says the recipe created them. A clip the record says
-/// nothing about counts as changed. A trim or a split changes the clip that keeps the id.
+/// nothing about counts as changed. A trim or a split changes the clip that keeps the id. Among
+/// themselves the cut's clips stay in the order it made them; clips of others around them do not
+/// count.
 fn edited(project: &Project, record: Option<&Value>, ids: &[String]) -> Vec<String> {
+    let order = record.map(|r| recorded(r, "video")).unwrap_or_default();
+    let tracks = project.timeline().video_tracks.iter();
+    let now: Vec<&String> = tracks
+        .flat_map(|t| &t.clips)
+        .map(|c| &c.id)
+        .filter(|id| order.contains(id))
+        .collect();
+    let was = order.iter().filter(|id| now.contains(id));
+    let moved: Vec<String> = now
+        .iter()
+        .zip(was)
+        .filter(|pair| *pair.0 != pair.1)
+        .map(|pair| pair.0.to_string())
+        .collect();
     ids.iter()
         .filter_map(|id| {
             let made = record.map(|r| &r["owned"][id.as_str()]);
             match clip_state(project, id) {
                 None => Some(format!("{id} (removed)")),
                 Some(now) if made != Some(&now) => Some(format!("{id} (changed)")),
+                Some(_) if moved.contains(id) => Some(format!("{id} (moved)")),
                 Some(_) => None,
             }
         })
@@ -1233,6 +1250,16 @@ fn place_music_bed<H: RecipeHost>(
     let regain =
         present.is_some_and(|(t, c)| project.timeline().audio_tracks[t].clips[c].gain != want);
     let own = std::slice::from_ref(&clip_id);
+    let kept_owned = earlier.map(|r| r["owned"].clone()).unwrap_or_default();
+    let known = !kept_owned[clip_id.as_str()].is_null();
+    // The person took the recipe's bed off: a later run does not bring it back.
+    let placed_before = earlier.is_some_and(|r| r["clip"] == clip_id.as_str());
+    if present.is_none() && placed_before && !replace_edited {
+        return Ok(
+            json!({"status": "removed", "clip": clip_id, "asset_id": bed.asset_id,
+            "gain_db": -gain_db, "owned": kept_owned}),
+        );
+    }
     let as_made = edited(&project, earlier, own).is_empty();
     let mut touched = stale.clone();
     if regain {
@@ -1242,8 +1269,8 @@ fn place_music_bed<H: RecipeHost>(
     if !replace_edited && !named.is_empty() {
         return Err(stopped_edited(&named));
     }
-    // A bed left alone, or edited before this run, keeps the state the recipe created it in.
-    let kept_owned = earlier.map(|r| r["owned"].clone()).unwrap_or_default();
+    // A bed left alone, or edited before this run, keeps the state the recipe created it in. One
+    // with no record of that gets one when the person consents, so it is asked about once.
     for id in stale {
         project
             .edit(rightkit_timeline::Action::RemoveAudioClip { clip_id: id })
@@ -1259,7 +1286,7 @@ fn place_music_bed<H: RecipeHost>(
                 })
                 .map_err(|e| bad(format!("music: {e}")))?;
         }
-        let owned = if regain && as_made {
+        let owned = if (regain && as_made) || (replace_edited && !known) {
             snapshot(&project, own)
         } else {
             kept_owned
@@ -1405,18 +1432,41 @@ mod tests {
         }
 
         fn music_bed(&self, _: &Path, _: &str) -> Result<MusicBed<()>, ProjectError> {
-            Err(bad("no music in this test"))
+            Ok(MusicBed {
+                asset_id: "song".into(),
+                blake3: "b".repeat(64),
+                asset: (),
+            })
         }
 
         fn place_music(
             &self,
-            _: &mut Project,
+            project: &mut Project,
             _: &(),
-            _: &str,
-            _: f64,
+            clip_id: &str,
+            gain_db: f64,
             _: &Arc<AtomicBool>,
         ) -> Result<Value, ProjectError> {
-            Err(bad("no music in this test"))
+            if !project.timeline().audio_tracks.iter().any(|t| t.id == "M1") {
+                project.edit(Action::AddAudioTrack {
+                    track_id: "M1".into(),
+                    role: rightkit_timeline::AudioRole::Music,
+                })?;
+            }
+            project.edit(Action::AddAudioClip {
+                track_id: "M1".into(),
+                clip: AudioClip {
+                    id: clip_id.into(),
+                    source: SourceId::new(&"a".repeat(64)).unwrap(),
+                    trim_in: Ticks::from_millis(0),
+                    trim_out: Ticks::from_millis(1000),
+                    start: Ticks::from_millis(0),
+                    gain: MilliDb::from_db(-gain_db),
+                    link: None,
+                    under: UnderAudio::Keep,
+                },
+            })?;
+            Ok(json!({}))
         }
     }
 
@@ -1527,6 +1577,10 @@ mod tests {
                 source_out: Ticks::from_millis(500),
             },
         };
+        let mut before_cut = copy.clone();
+        if let Action::InsertClip { index, .. } = &mut before_cut {
+            *index = 0;
+        }
         let trim = Action::TrimClip {
             clip_id: id(),
             source_in: Ticks::from_millis(0),
@@ -1552,6 +1606,13 @@ mod tests {
             ("move", "natural", Some(moved), true, None),
             ("effect", "natural", Some(mute), true, None),
             ("copy", "natural", Some(copy), false, Some("mine")),
+            (
+                "a clip added before the cut",
+                "natural",
+                Some(before_cut),
+                false,
+                Some("mine"),
+            ),
             ("style change", "natural", None, false, None),
             ("second window", "punchy", None, false, Some("other")),
         ];
@@ -1586,6 +1647,37 @@ mod tests {
                 assert!(after.iter().any(|c| c == survivor), "{name}: {after:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_removed_bed_stays_removed_and_an_unrecorded_one_is_asked_about_once() {
+        let with = |dir: &Path, style: &str, level: f64, replace: bool| {
+            let params = json!({"style": style, "music": "song", "music_level": level, "replace_edited": replace});
+            run(&Host, dir, &params, false, &mut |_| {}).map(|_| ())
+        };
+        let beds_of = |dir: &Path| beds(&Project::open(dir, Access::Read).unwrap());
+
+        let removed = tempfile::tempdir().unwrap();
+        project_with_video(removed.path());
+        with(removed.path(), "natural", -18.0, false).unwrap();
+        let bed = beds_of(removed.path());
+        assert_eq!(bed.len(), 1);
+        let mut project = Project::open(removed.path(), Access::Write).unwrap();
+        let clip_id = bed[0].clone();
+        project.edit(Action::RemoveAudioClip { clip_id }).unwrap();
+        drop(project);
+        with(removed.path(), "tight", -18.0, false).unwrap();
+        assert!(beds_of(removed.path()).is_empty());
+
+        let unrecorded = tempfile::tempdir().unwrap();
+        project_with_video(unrecorded.path());
+        with(unrecorded.path(), "natural", -18.0, false).unwrap();
+        let mut st = load_state(unrecorded.path());
+        st.done["music"].as_object_mut().unwrap().remove("owned");
+        save_state(unrecorded.path(), &st.signature, &st.done).unwrap();
+        assert!(with(unrecorded.path(), "natural", -12.0, false).is_err());
+        with(unrecorded.path(), "natural", -12.0, true).unwrap();
+        with(unrecorded.path(), "natural", -9.0, false).unwrap();
     }
 
     #[test]
