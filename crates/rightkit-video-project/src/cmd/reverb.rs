@@ -13,13 +13,13 @@ use std::time::Duration;
 
 use rightkit_engine_host::env::Env;
 use rightkit_ffmpeg::FfmpegCommand;
+use rightkit_fs::atomic::{AtomicWriteOptions, ReplaceMode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::engine::{bad, io_err, media_tools};
-use crate::worker::{
-    run_ffmpeg, spawn_ffmpeg, wait_with_output, RunOptions, StdioMode, StdioPolicy,
-};
+use crate::fsutil::owned_ffmpeg_output;
+use crate::worker::{capture_ffmpeg, run_ffmpeg, RunOptions};
 use crate::{MediaTools, ProjectError};
 
 pub const METHODS: &[&str] = &["audio.reverb_throw"];
@@ -36,6 +36,7 @@ const WET: f64 = 1.0;
 const PEAK_DB: f64 = -3.0;
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(300);
+const TEMP_OWNER: &str = "rightkit-video-project:reverb";
 
 #[derive(Deserialize)]
 struct Params {
@@ -102,6 +103,19 @@ fn throw_start(duration_s: f64, throw_s: f64) -> Result<(f64, i64), ProjectError
     Ok((start, (start * 1000.0).round_ties_even() as i64))
 }
 
+/// Puts the finished file at `output` whole, and never over a file that appeared meanwhile.
+fn publish(made: &Path, output: &Path) -> Result<(), ProjectError> {
+    let temp = owned_ffmpeg_output(output, TEMP_OWNER)?;
+    std::fs::copy(made, temp.path())
+        .map_err(io_err(format!("writing beside {}", output.display())))?;
+    let new_only = AtomicWriteOptions {
+        replace: ReplaceMode::NoReplace,
+        ..AtomicWriteOptions::default()
+    };
+    temp.publish(new_only)
+        .map_err(|e| ProjectError::io(format!("publishing {}", output.display()), e.into()))
+}
+
 /// `max_volume` in dB from a `volumedetect` report.
 fn parse_max_volume(report: &str) -> Option<f64> {
     report
@@ -118,8 +132,13 @@ fn reverb_throw(params: &Value, env: &Env, dry_run: bool) -> Result<Value, Proje
     if !q.input.is_file() {
         return Err(bad(format!("no input file {}", q.input.display())));
     }
-    if q.input == q.output {
-        return Err(bad("output must differ from input"));
+    // Only a new file is written: an existing one may be the input under another spelling, or
+    // something this command did not make.
+    if q.output.symlink_metadata().is_ok() {
+        return Err(bad(format!(
+            "output already exists: {}",
+            q.output.display()
+        )));
     }
     if dry_run {
         return Ok(json!({
@@ -227,7 +246,11 @@ fn render(
     // 5. Normalize the peak.
     let gain = PEAK_DB - max_volume(tools, &raw)?;
     let volume = format!("volume={gain:.2}dB");
-    step(tools, &[], &raw, &["-af", &volume], &q.output)?;
+    let normal = work
+        .join("out")
+        .with_extension(q.output.extension().unwrap_or_default());
+    step(tools, &[], &raw, &["-af", &volume], &normal)?;
+    publish(&normal, &q.output)?;
     Ok((gain * 100.0).round() / 100.0)
 }
 
@@ -311,21 +334,9 @@ fn max_volume(tools: &MediaTools, file: &Path) -> Result<f64, ProjectError> {
     for arg in ["-af", "volumedetect", "-f", "null", "-"] {
         cmd.text(arg);
     }
-    let child = spawn_ffmpeg(
-        &tools.ffmpeg,
-        &cmd,
-        StdioPolicy {
-            stdin: StdioMode::Null,
-            stdout: StdioMode::Null,
-            stderr: StdioMode::Piped,
-        },
-    )
-    .map_err(io_err(format!("running {}", tools.ffmpeg.display())))?;
-    let ran = wait_with_output(child).map_err(io_err("waiting for ffmpeg".into()))?;
-    parse_max_volume(&String::from_utf8_lossy(&ran.stderr)).ok_or_else(|| {
-        ProjectError::RenderFailed {
-            message: format!("ffmpeg reported no peak level for {}", file.display()),
-        }
+    let ran = capture_ffmpeg(&tools.ffmpeg, &cmd, STEP_TIMEOUT)?;
+    parse_max_volume(&ran.stderr).ok_or_else(|| ProjectError::RenderFailed {
+        message: format!("ffmpeg reported no peak level for {}", file.display()),
     })
 }
 
@@ -342,6 +353,33 @@ mod tests {
             (t.throw_s, t.reverb, t.tail_pad_s, t.wet),
             (0.7, 78.0, 4.0, 1.0)
         );
+    }
+
+    #[test]
+    fn an_existing_output_is_refused_however_it_is_spelled() {
+        let d = tempfile::tempdir().unwrap();
+        let input = d.path().join("a.wav");
+        std::fs::write(&input, b"x").unwrap();
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-reverb").unwrap();
+        let env = Env::new("windows", None, suite.app_root("app").unwrap(), None);
+        let run =
+            |output: PathBuf| reverb_throw(&json!({"input": input, "output": output}), &env, true);
+        assert!(run(input.clone()).is_err());
+        std::fs::create_dir(d.path().join("sub")).unwrap();
+        assert!(run(d.path().join("sub").join("..").join("a.wav")).is_err());
+        let link = d.path().join("link.wav");
+        std::fs::hard_link(&input, &link).unwrap();
+        assert!(run(link).is_err());
+        // The same file only where the filesystem folds case.
+        let upper = d.path().join("A.WAV");
+        if upper.exists() {
+            assert!(run(upper).is_err());
+        }
+        // Another file that is already there is not written over either.
+        let other = d.path().join("other.wav");
+        std::fs::write(&other, b"y").unwrap();
+        assert!(run(other).is_err());
+        assert!(run(d.path().join("b.wav")).is_ok());
     }
 
     #[test]
