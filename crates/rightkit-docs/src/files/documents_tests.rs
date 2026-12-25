@@ -111,6 +111,21 @@ fn a_pdf_larger_than_the_binary_limit_saves_over_its_own_source() {
     std::fs::remove_file(&path).unwrap();
 }
 
+#[test]
+fn a_save_of_bytes_alone_holds_the_pdf_limit_for_a_pdf_only() {
+    let larger = vec![1; super::MAX_BINARY_BYTES as usize + 1];
+    let pdf = fixture("bytes-alone.PDF");
+    super::write_raw_bytes_checked(pdf.to_str().unwrap(), &larger, None).unwrap();
+    assert_eq!(std::fs::metadata(&pdf).unwrap().len(), larger.len() as u64);
+    std::fs::remove_file(&pdf).unwrap();
+
+    let other = fixture("bytes-alone.docx");
+    std::fs::write(&other, b"kept").unwrap();
+    assert!(super::write_raw_bytes_checked(other.to_str().unwrap(), &larger, None).is_err());
+    assert_eq!(std::fs::read(&other).unwrap(), b"kept");
+    std::fs::remove_file(&other).unwrap();
+}
+
 /// A file that never ends. It fails once far past the limit under test, so an unbounded read
 /// ends the test instead of hanging it.
 struct Endless {

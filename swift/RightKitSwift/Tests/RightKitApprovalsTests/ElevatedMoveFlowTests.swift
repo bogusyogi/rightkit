@@ -12,5 +12,20 @@ final class ElevatedMoveFlowTests: XCTestCase {
         let gone = folder.appendingPathComponent("gone").path
         XCTAssertEqual(ElevatedMoveFlow.gone([kept, gone]), [gone])
     }
+
+    func testOnlyAMissingAnswerIsReportedAsStillRunning() {
+        let gone = "/nonexistent-\(UUID().uuidString)"
+        let late = ElevatedMoveFlow.report(id: 1, paths: [gone, "/"], approved: true, moved: nil)
+        XCTAssertEqual(late["stillRunning"] as? Bool, true)
+        XCTAssertEqual(late["moved"] as? [String], [gone])
+
+        let answered = ElevatedMoveFlow.report(id: 1, paths: [gone], approved: true, moved: [])
+        XCTAssertNil(answered["stillRunning"])
+        XCTAssertEqual(answered["moved"] as? [String], [])
+
+        let declined = ElevatedMoveFlow.report(id: 1, paths: [gone], approved: false, moved: nil)
+        XCTAssertNil(declined["stillRunning"])
+        XCTAssertEqual(declined["moved"] as? [String], [])
+    }
 }
 #endif

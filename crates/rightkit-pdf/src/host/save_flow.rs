@@ -580,7 +580,16 @@ pub fn commit_save(
         None => host.write(&write_path, &candidate_bytes),
     };
     if !written {
-        return Err(PdfEditError::VerificationFailed);
+        // A save over the source is also refused when the file no longer holds what was read.
+        let changed = replaced.as_deref().is_some_and(|expected| {
+            host.read_source(&source_path)
+                .is_ok_and(|now| document_sha256(&now) != expected)
+        });
+        return Err(if changed {
+            PdfEditError::ChangedElsewhere
+        } else {
+            PdfEditError::VerificationFailed
+        });
     }
     host.written(Path::new(&write_path));
     store.invalidate_source(&source_path);
@@ -830,7 +839,13 @@ mod tests {
         let store = PdfSaveTokenStore::default();
         let staged = fixture.stage(&store);
         fixture.host.changed_elsewhere = true;
-        assert!(commit_save(&store, &staged.token, None, &fixture.host, &silent).is_err());
+        let refusal =
+            commit_save(&store, &staged.token, None, &fixture.host, &silent).expect_err("refused");
+        assert_eq!(refusal.code(), "write_conflict");
+        assert_eq!(
+            refusal.to_string(),
+            "the file was changed by another program"
+        );
         assert_eq!(
             std::fs::read(&fixture.source).expect("read back"),
             b"theirs"

@@ -13,7 +13,7 @@ use rightkit_mesh::devicelink::host_support::{
 use rightkit_mesh::devicelink::{PairedDevice, RegistryStore, phone_service, policy};
 use rightkit_mesh::link_call::{read_line_request, refusal_answer};
 use rightkit_mesh::{BlockingStream, StreamService};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::consts::{MESH_CALL_WAIT, SLOW_REQUEST_MS};
 use crate::error::HostError;
@@ -234,8 +234,20 @@ impl PhoneService {
                 method,
                 params,
             )
-        } else if method == "ledger.history" {
-            ledger_history(p, record, request)
+        } else if let Some(answer) = guarded(
+            record,
+            method,
+            request,
+            now_ms(),
+            |cursor| p.work.history(cursor),
+            |client| p.app.lease(client),
+            |params| {
+                p.phone
+                    .browser(caller, method, params)
+                    .map_err(HostError::from)
+            },
+        ) {
+            answer
         } else if method == "usage.read" && !policy::is_phone_platform(&caller.platform) {
             serve_usage(p, record)
         } else if rightkit_chat_bridge::chat::mesh::METHODS.contains(&method) {
@@ -254,17 +266,6 @@ impl PhoneService {
             "task.relay" | "task.relay.result" | "task.relay.cancel"
         ) {
             serve_relay(p, record, method, request)
-        } else if method == "activity.lease" {
-            Ok(activity_lease_phone(p, caller))
-        } else if method.starts_with("browser.") {
-            let empty = json!({});
-            let params = request
-                .get("params")
-                .filter(|p| p.is_object())
-                .unwrap_or(&empty);
-            p.phone
-                .browser(caller, method, params)
-                .map_err(HostError::from)
         } else if method == "chat.send" {
             self.chat_send(caller, request)
         } else if method == "chat.read" {
@@ -388,27 +389,64 @@ fn history_gate(record: &PairedDevice, now_ms: u64) -> Result<(), HostError> {
     Ok(())
 }
 
-fn ledger_history(p: &Ports, record: &PairedDevice, request: &Value) -> Result<Value, HostError> {
-    history_gate(record, now_ms())?;
-    let cursor = match request.get("params").and_then(|p| p.get("cursor")) {
-        None | Some(Value::Null) => serde_json::Map::new(),
-        Some(Value::Object(map)) => map.clone(),
-        Some(_) => return Err(HostError::params("`cursor` is an object")),
-    };
-    p.work.history(&cursor)
+/// Who may call `activity.lease` and `browser.*`: a paired phone, a cloud agent the owner approved and
+/// a computer of the owner's that the owner check admitted. A device the owner took `admit` from is
+/// refused, as is a computer that only holds a grant. `browser.*` also needs the caller's approval key
+/// enrolled here (`Phone::browser`).
+pub(crate) fn admitted_gate(record: &PairedDevice, now_ms: u64) -> Result<(), HostError> {
+    // A guest's record is `admit_denied` from the start: the pass the owner approved is its right.
+    if record.is_guest()
+        || (!record.admit_denied
+            && (policy::is_phone(record) || policy::authorize(record, now_ms) == Ok("owner")))
+    {
+        return Ok(());
+    }
+    Err(HostError::new(
+        "not_granted",
+        "this is taken only from your phone, your cloud agent or a computer of yours admitted here",
+    ))
 }
 
-fn activity_lease_phone(p: &Ports, caller: &phone_service::Caller) -> Value {
-    let client = format!("phone-{}", caller.device_id);
-    json!({ "recorded": p.app.lease(&client) })
+/// The door's checks and answers for this computer's chat history, the activity lease and
+/// `browser.*`; `None` when another branch answers `method`. The door has no other way to any of them.
+fn guarded(
+    record: &PairedDevice,
+    method: &str,
+    request: &Value,
+    now_ms: u64,
+    history: impl FnOnce(&Map<String, Value>) -> Result<Value, HostError>,
+    lease: impl FnOnce(&str) -> bool,
+    browser: impl FnOnce(&Value) -> Result<Value, HostError>,
+) -> Option<Result<Value, HostError>> {
+    match method {
+        "ledger.history" => Some(history_gate(record, now_ms).and_then(|()| {
+            match request.get("params").and_then(|p| p.get("cursor")) {
+                None | Some(Value::Null) => history(&Map::new()),
+                Some(Value::Object(cursor)) => history(cursor),
+                Some(_) => Err(HostError::params("`cursor` is an object")),
+            }
+        })),
+        "activity.lease" => Some(admitted_gate(record, now_ms).map(|()| {
+            let client = format!("phone-{}", record.device.device_id);
+            json!({ "recorded": lease(&client) })
+        })),
+        _ if method.starts_with("browser.") => Some(admitted_gate(record, now_ms).and_then(|()| {
+            let empty = json!({});
+            let params = request.get("params").filter(|p| p.is_object());
+            browser(params.unwrap_or(&empty))
+        })),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
-mod history_gate_tests {
+mod guarded_tests {
+    use std::cell::RefCell;
+
     use rightkit_mesh::devicelink::PairedDevice;
     use serde_json::{Value, json};
 
-    use super::history_gate;
+    use super::guarded;
 
     fn record(platform: &str, grants: Value, admit: bool, denied: bool) -> PairedDevice {
         serde_json::from_value(json!({
@@ -428,27 +466,88 @@ mod history_gate_tests {
         .expect("a registry record")
     }
 
-    fn refusal(record: &PairedDevice) -> Option<String> {
-        history_gate(record, 2).err().map(|e| e.code)
+    fn guest() -> PairedDevice {
+        let mut record = record("linux", json!([]), false, true);
+        record.guest = Some(
+            serde_json::from_value(json!({
+                "minted_by": "d0",
+                "lease_expires_ms": 9,
+                "idle_ms": 9,
+                "check_code": "1234",
+            }))
+            .expect("a guest pass"),
+        );
+        record
+    }
+
+    /// Sends a request for `method` through the door: the refusal code, and what it reached here.
+    fn send(record: &PairedDevice, method: &str) -> (Option<String>, Vec<&'static str>) {
+        let reached: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
+        let request = json!({ "method": method, "params": {} });
+        let answer = guarded(
+            record,
+            method,
+            &request,
+            2,
+            |_| {
+                reached.borrow_mut().push("history");
+                Ok(json!({}))
+            },
+            |_| {
+                reached.borrow_mut().push("lease");
+                true
+            },
+            |_| {
+                reached.borrow_mut().push("browser");
+                Ok(json!({}))
+            },
+        )
+        .expect("a method the door guards");
+        (answer.err().map(|e| e.code), reached.into_inner())
     }
 
     #[test]
     fn history_is_read_only_by_an_admitted_computer() {
-        let not_granted = Some("not_granted".to_string());
-        assert_eq!(refusal(&record("mac", json!([]), true, false)), None);
-        assert_eq!(
-            refusal(&record("mac", json!([]), false, false)),
-            not_granted
-        );
-        assert_eq!(
-            refusal(&record("mac", json!(["reversible"]), false, false)),
-            not_granted
-        );
-        // `admit` removed (`set_admit(false)`).
-        assert_eq!(refusal(&record("mac", json!([]), false, true)), not_granted);
-        assert_eq!(
-            refusal(&record("ios", json!([]), true, false)),
-            Some("forbidden".to_string())
-        );
+        let admitted = record("mac", json!([]), true, false);
+        assert_eq!(send(&admitted, "ledger.history"), (None, vec!["history"]));
+        for (refused, code) in [
+            (record("mac", json!([]), false, false), "not_granted"),
+            (
+                record("mac", json!(["reversible"]), false, false),
+                "not_granted",
+            ),
+            // `admit` removed (`set_admit(false)`).
+            (record("mac", json!([]), false, true), "not_granted"),
+            (record("ios", json!([]), true, false), "forbidden"),
+        ] {
+            assert_eq!(
+                send(&refused, "ledger.history"),
+                (Some(code.to_string()), vec![])
+            );
+        }
+    }
+
+    #[test]
+    fn the_lease_and_the_browser_are_refused_without_admit() {
+        for (method, reached) in [("activity.lease", "lease"), ("browser.pending", "browser")] {
+            for allowed in [
+                record("mac", json!([]), true, false),
+                record("ios", json!([]), false, false),
+                guest(),
+            ] {
+                assert_eq!(send(&allowed, method), (None, vec![reached]));
+            }
+            for refused in [
+                record("mac", json!([]), false, false),
+                record("mac", json!(["reversible"]), false, false),
+                record("mac", json!([]), false, true),
+                record("ios", json!([]), false, true),
+            ] {
+                assert_eq!(
+                    send(&refused, method),
+                    (Some("not_granted".to_string()), vec![])
+                );
+            }
+        }
     }
 }

@@ -47,7 +47,7 @@ rightkit-pdf = { version = "0.3.10", features = ["host", "forms", "redact"], pat
 dirs = "7.0.0"
 rightkit-agent-tools = { version = "0.4.12", path = "../rightkit-agent-tools", default-features = false, optional = true }
 rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon", optional = true }
-rightkit-docs = { version = "0.1.9", path = "../rightkit-docs", features = ["files"], optional = true }
+rightkit-docs = { version = "0.1.10", path = "../rightkit-docs", features = ["files"], optional = true }
 rightkit-file-watch = { version = "0.4.4", default-features = false, path = "../rightkit-file-watch" }
 rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 serde = { version = "1", features = ["derive"] }

@@ -2,6 +2,7 @@
 
 ## 0.2.2
 
+- **Fixed: a 1PUX API credential without its token and an SSH key without its private key are marked and counted like a login without a password; notes, cards and identities are not.** Not compiled.
 - **Fixed: every 1PUX category takes its password from `details.password`, else the login field designated `password` (`type` or `fieldType`), else a concealed section field that says password; a login with none is marked `password_not_found` and the report notes how many came without one.** Not compiled.
 - **Fixed: a 1PUX Password item with no readable password is marked `password_not_found`; a 1PUX field that only mentions passkeys keeps its value; a note-only KeePass entry is a note and large KeePass XML files are read in linear time; Dashlane `payments`, `ids`, `personalInfo` and `otpUrl` are read; Proton extra one-time-code seeds are kept and attached files no longer refuse the export zip.** Not compiled.
 - **Fixed: a Keeper CSV was read one column off.** The file starts with the folder. The password was stored as the web address, a plain field that lists and searches show, the login name as the password, and notes were lost. Folder and shared folder are kept now, and `TFC:Keeper` is read as the seed of the one-time codes. Delete the items from an earlier Keeper import, which still hold the password in `source_url`, then import again. Not compiled. (audit 032-1)

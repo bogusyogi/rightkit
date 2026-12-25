@@ -25,7 +25,7 @@ class ChatThreadSendTest {
 
     private val chat = ChatSummary(
         "chat", ChatPeer("peer", "Desk", PeerPlatform.entries.first(), true), "Plan",
-        ChatHarness.entries.first(), 0, false,
+        ChatHarness.Claude, 0, false,
     )
 
     private fun draftAfterSending(typed: String?): String {

@@ -72,11 +72,22 @@ public final class ElevatedMoveFlow {
         }
     }
 
+    /// What the engine is told about request `id`; `moved` is the helper's answer. With none
+    /// (`nil`, after a timeout or a lost connection) `stillRunning` is true: the helper may still be
+    /// moving, so a path that is still in place may yet go.
+    nonisolated static func report(id: Int, paths: [String], approved: Bool, moved: [String]?) -> [String: Any] {
+        let done: [String] = approved ? moved ?? gone(paths) : []
+        var body: [String: Any] = ["id": id, "moved": done, "declined": !approved]
+        if approved, moved == nil { body["stillRunning"] = true }
+        return body
+    }
+
     private func serve() async {
         while let request = await engine.reply("apps.elevate.next").flatMap(Request.init) {
             let approved = confirm(request)
-            let moved = approved ? await move(request.paths) ?? Self.gone(request.paths) : []
-            let body: [String: Any] = ["id": request.id, "moved": moved, "declined": !approved]
+            var moved: [String]?
+            if approved { moved = await move(request.paths) }
+            let body = Self.report(id: request.id, paths: request.paths, approved: approved, moved: moved)
             guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
             _ = try? await engine.call("apps.elevate.complete", params: data)
         }

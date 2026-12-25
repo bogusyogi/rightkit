@@ -433,9 +433,16 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
         }
     }
 
-    // Only a login is expected to have a password. A note, card or identity has none by nature, and an API
-    // credential or SSH key holds a token or a private key instead.
-    if kind == ItemKind::Login && !work.secrets.contains_key("password") {
+    // Every category that signs something in is expected to have its secret: a login or Password item its
+    // password, an API credential its token, an SSH key its private key, or a password in either place. A
+    // note, card or identity has none by nature.
+    let expected: &[&str] = match kind {
+        ItemKind::Login => &["password"],
+        ItemKind::ApiCredential => &["token", "password"],
+        ItemKind::SshKey => &["private_key", "password"],
+        _ => &[],
+    };
+    if !expected.is_empty() && !expected.iter().any(|name| work.secrets.contains_key(*name)) {
         work.flag(PASSWORD_MARK);
         work.field(PASSWORD_MARK, PASSWORD_NOT_FOUND);
     }
@@ -799,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn logins_that_came_without_a_password_are_marked_and_counted() -> crate::error::Result<()> {
+    fn items_that_came_without_their_password_are_marked_and_counted() -> crate::error::Result<()> {
         let history = json!({ "passwordHistory": [{ "value": "made-up-earlier", "time": 1 }] });
         let shown = json!({ "sections": [{ "fields": [
             { "title": "Password", "id": "a", "value": { "string": "made-up-not-concealed" } }
@@ -817,8 +824,30 @@ mod tests {
 
     #[test]
     fn an_item_that_has_no_password_by_nature_is_not_counted() -> crate::error::Result<()> {
-        for category in ["002", "003", "004", "112", "114"] {
+        for category in ["002", "003", "004"] {
             let batch = one_item(category, json!({}))?;
+            assert!(!marked(&batch) && !says_without_password(&batch));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_api_credential_or_ssh_key_without_its_secret_is_counted() -> crate::error::Result<()> {
+        let batch = items_of(vec![("112", json!({})), ("114", json!({}))])?;
+        assert!(batch
+            .items
+            .iter()
+            .all(|item| item.fields.contains_key(PASSWORD_MARK)));
+        assert_eq!(batch.report.notes[0], "2 items came without a password.");
+
+        let token = json!({ "sections": [{ "fields": [
+            { "title": "credential", "id": "credential", "value": { "concealed": "made-up-token" } }
+        ] }] });
+        let key = json!({ "sections": [{ "fields": [
+            { "title": "private key", "id": "a", "value": { "sshKey": { "privateKey": "made-up-key" } } }
+        ] }] });
+        for (category, details) in [("112", token), ("114", key)] {
+            let batch = one_item(category, details)?;
             assert!(!marked(&batch) && !says_without_password(&batch));
         }
         Ok(())

@@ -23,6 +23,7 @@ use crate::consts::{
 use crate::error::HostError;
 use crate::live::cut_off_device;
 use crate::log;
+use crate::phone_door::admitted_gate;
 use crate::settings::relay_setting;
 use crate::shared::{Inbound, Peer};
 use crate::util::{audit, now_ms, short};
@@ -192,6 +193,7 @@ impl Inbound {
             .iter()
             .find(|d| d.is_active() && d.public_key == *key)
             .ok_or_else(|| HostError::new("forbidden", "not a paired device"))?;
+        admitted_gate(record, now_ms())?;
         let caller = Caller {
             device_id: record.device.device_id.clone(),
             pairing_id: record.pairing_id.clone(),

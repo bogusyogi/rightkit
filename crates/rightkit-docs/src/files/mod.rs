@@ -501,8 +501,8 @@ pub fn write_bytes_checked(
     )
 }
 
-/// Write already-decoded binary bytes back to a path with the same MAX_BINARY_BYTES cap and the
-/// same atomic temp-file + fsync + rename semantics as [`write_bytes`]. Used by
+/// Write already-decoded binary bytes back to a path with the same MAX_BINARY_BYTES cap (a `.pdf`:
+/// [`MAX_PDF_BYTES`]) and the same atomic temp-file + fsync + rename semantics as [`write_bytes`]. Used by
 /// `commit_pdf_save`, which already holds raw candidate bytes in-process — routing them through
 /// the base64 entry point would add a full-document encode+decode round-trip for no benefit.
 /// `MAX_BINARY_BASE64_CHARS` is irrelevant here: it only bounds the encoded IPC payload.
@@ -526,12 +526,19 @@ pub fn write_pdf_bytes(
     write_binary(path, bytes, expected_source_sha256, MAX_PDF_BYTES)
 }
 
-/// [`write_raw_bytes`] with the stale-save check of [`write_bytes_checked`].
+/// [`write_raw_bytes`] with the stale-save check of [`write_bytes_checked`]. A `.pdf` path is
+/// written by [`write_pdf_bytes`]: a save that has only the bytes holds the PDF limit too.
 pub fn write_raw_bytes_checked(
     path: &str,
     bytes: &[u8],
     expected_source_sha256: Option<&str>,
 ) -> Result<(), String> {
+    let pdf = Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+    if pdf {
+        return write_pdf_bytes(path, bytes, expected_source_sha256);
+    }
     if bytes.len() as u64 > MAX_BINARY_BYTES {
         return Err("binary document is too large to save through this build".into());
     }

@@ -9,6 +9,7 @@
 - No string or stream holds the removed text, except as text a page shows outside every mark. `verify_redacted` checks this from `RedactOptions::removed_text`, and also checks the two rules above.
 - New: `RedactOptions::removed_text`, `RedactOutcome::removed_text`, `RemovedText`.
 - New: `host::save_flow::SaveHost::write_over` (provided), so a host can refuse to write over a source changed during the save.
+- Fixed, not compiled: that refusal is `PdfEditError::ChangedElsewhere` (code `write_conflict`, "the file was changed by another program"), no longer a verification failure.
 - **Redact again, from the original, any file made with an earlier version.**
 
 ## 0.3.10

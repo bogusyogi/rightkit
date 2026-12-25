@@ -26,7 +26,7 @@ use rightkit_mesh::devicelink::pair_session::{
 };
 use rightkit_mesh::devicelink::relay_admit::{self, EnrolSlot};
 use rightkit_mesh::devicelink::{
-    GUEST_LEASE_DEFAULT_MS, GUEST_LEASE_MAX_MS, LinkError, PAIRING_TTL_MS,
+    GUEST_LEASE_DEFAULT_MS, GUEST_LEASE_MAX_MS, LinkError, PAIRING_TTL_MS, PairedDevice,
 };
 use rightkit_mesh::pair_stream::Redial;
 use rightkit_owner_approvals::approval_sig::OwnerCheckProof;
@@ -747,10 +747,8 @@ impl Shared {
             .get("allowed")
             .and_then(Value::as_bool)
             .ok_or_else(|| HostError::params("missing param `allowed`"))?;
-        let record = self.core()?.link.set_admit(device_id, allowed)?;
-        if !allowed {
-            close_live(&self.p, &record.public_key);
-        }
+        let stored = self.core()?.link.set_admit(device_id, allowed);
+        let record = ending_on_removal(allowed, stored, |key| close_live(&self.p, key))?;
         Ok(json!({ "deviceId": record.device.device_id, "admit": record.admit }))
     }
 
@@ -830,6 +828,21 @@ impl Shared {
     }
 }
 
+/// `end` gets the key of a device whose `admit` was just removed: not of one that was given it, and
+/// nothing after a refusal.
+fn ending_on_removal<E>(
+    allowed: bool,
+    stored: Result<PairedDevice, E>,
+    end: impl FnOnce(&str),
+) -> Result<PairedDevice, E> {
+    if let Ok(record) = &stored
+        && !allowed
+    {
+        end(&record.public_key);
+    }
+    stored
+}
+
 /// `changed` runs once the stored key did change, never after a refusal.
 fn announced<T, E>(stored: Result<T, E>, changed: impl FnOnce()) -> Result<T, E> {
     if stored.is_ok() {
@@ -852,5 +865,39 @@ mod key_change_tests {
             Err("refused")
         );
         assert_eq!(told, 1);
+    }
+}
+
+#[cfg(test)]
+mod admit_removal_tests {
+    use rightkit_mesh::devicelink::PairedDevice;
+    use serde_json::json;
+
+    use super::ending_on_removal;
+
+    fn ended(allowed: bool, stored: Result<PairedDevice, ()>) -> Vec<String> {
+        let mut keys = Vec::new();
+        let _ = ending_on_removal(allowed, stored, |key| keys.push(key.to_string()));
+        keys
+    }
+
+    #[test]
+    fn removing_admit_closes_that_devices_connections() {
+        let record: PairedDevice = serde_json::from_value(json!({
+            "schema_version": 1,
+            "pairing_id": "pairing-1",
+            "device": { "schema_version": 1, "device_id": "d1", "platform": "mac" },
+            "public_key": "ab",
+            "paired_at_ms": 1,
+            "revision": 1,
+            "state": { "state": "active" },
+            "grants": [],
+            "grants_expire_at_ms": null,
+            "manage_peers": false,
+        }))
+        .expect("a registry record");
+        assert_eq!(ended(false, Ok(record.clone())), ["ab"]);
+        assert!(ended(true, Ok(record)).is_empty());
+        assert!(ended(false, Err(())).is_empty());
     }
 }
