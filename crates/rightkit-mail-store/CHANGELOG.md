@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **Changed:** `db::fts_text::html_to_text` is now a re-export of `rightkit_search::html_text::html_to_text`, which had the same body. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C11)
+
 ## 0.4.0
 
 - **Fixed:** the search index could read "Indexing" for good after an older message changed; it now finishes. Not compiled. (audit viewright-004-1)

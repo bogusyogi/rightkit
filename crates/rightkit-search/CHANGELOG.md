@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.8
+
+- **Added:** `html_text::decode_entities(text)`: character references decoded, tags and whitespace kept. `rightkit-mail-store` now uses this module instead of its own copy. Not compiled.
+
 ## 0.4.7
 
 - **Added:** `Syntax::with_text_prefix(is_text)`: words before a colon that are text and not an unknown operator (bogusyogi/mailright#81).
