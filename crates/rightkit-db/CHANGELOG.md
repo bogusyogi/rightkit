@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.14 (unreleased)
+- Fixed (`encrypted-lifecycle`): an opener waiting for the exclusive guard to recover or rebuild looks again, instead of failing `Busy` behind an open store or returning its own stale `KeyMissing` / `NoKeyOpens`, once the database is there with no journal or move list owed and it is another file, a record it saw is gone, or the stored primary or pending key differs from what it saw. A recovery that leaves a journal owed, or that changes none of these, can still end `Busy`; so can one that leaves a pending key the ordinary open will not accept. Not compiled.
+- Fixed (Windows): `open_read_only` and `open_existing_writer` given a `file:` URI no longer fail with "filename syntax is incorrect"; the link refusal now applies to the file the URI names. Not compiled.
+- Changed (every system): `open_read_only` and `open_existing_writer` refuse a `file:` URI whose path does not decode to UTF-8. Not compiled.
+- Documentation in `src/backup.rs` only, no code change: it no longer says that a temp or staging file left by a crash is reclaimed by `rightkit_fs::sweep_stale_temps`; nothing removes it automatically. Not compiled.
+
 ## 0.5.13
 
 - The Windows test build links SQLCipher itself, so it links on a host with no system SQLite and compiles the encrypted store.

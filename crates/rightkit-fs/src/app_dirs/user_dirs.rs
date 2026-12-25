@@ -52,6 +52,20 @@ fn host_home_in(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<Path
         .find(|path| path.is_absolute())
 }
 
+/// `Downloads` under the profile the host process was given (`USERPROFILE`, when it is an
+/// absolute path). A relocated Downloads known folder is not followed and there is no fallback:
+/// this is for a host that reads the folder by that rule. [`downloads`] is the account's folder.
+pub fn profile_downloads() -> Option<PathBuf> {
+    profile_downloads_in(&|name| std::env::var_os(name))
+}
+
+fn profile_downloads_in(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    env("USERPROFILE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("Downloads"))
+}
+
 /// The Desktop folder.
 pub fn desktop() -> Option<PathBuf> {
     folder(Kind::Desktop)
@@ -165,4 +179,24 @@ fn parse_user_dirs(text: &str, key: &str, home: &std::path::Path) -> Option<Path
     }
     let path = PathBuf::from(&value);
     path.is_absolute().then_some(path)
+}
+
+#[cfg(test)]
+mod profile_downloads_tests {
+    use super::profile_downloads_in;
+
+    #[test]
+    fn downloads_sits_under_an_absolute_userprofile_and_nothing_else() {
+        let root = std::env::temp_dir();
+        let given = |wanted: &'static str, value: std::ffi::OsString| {
+            profile_downloads_in(&move |name| (name == wanted).then(|| value.clone()))
+        };
+        assert_eq!(
+            given("USERPROFILE", root.clone().into()),
+            Some(root.join("Downloads"))
+        );
+        assert_eq!(given("USERPROFILE", "relative".into()), None);
+        assert_eq!(given("USERPROFILE", "".into()), None);
+        assert_eq!(given("HOME", root.into()), None);
+    }
 }

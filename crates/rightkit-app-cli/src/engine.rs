@@ -2,6 +2,9 @@
 
 use serde_json::{Value, json};
 
+use crate::args::CliFailure;
+use crate::out;
+
 /// Why a call to the engine gave no answer.
 #[derive(Clone, Debug)]
 pub enum Failure {
@@ -46,11 +49,45 @@ impl Failure {
         }
     }
 
+    /// The error body and the exit code; a call that got no answer has its status after `prefix` as
+    /// the code.
+    fn coded(self, prefix: &str) -> (Value, u8) {
+        let parts = self.parts();
+        let code = parts
+            .code
+            .unwrap_or_else(|| format!("{prefix}{}", parts.status));
+        (out::error_body(&parts.reason, Some(&code)), parts.exit)
+    }
+
+    /// [`Failure::body`] with `engine_unreachable` and `engine_unknown` as the codes of a call that
+    /// got no answer.
+    pub fn engine_body(self) -> (Value, u8) {
+        self.coded("engine_")
+    }
+
     /// `{"error": …, "code": …}` and the exit code.
     pub fn body(self) -> (Value, u8) {
+        self.coded("")
+    }
+
+    /// The reason, led by the engine's code for a refusal, and the exit code.
+    pub fn coded_line(self) -> (String, u8) {
         let parts = self.parts();
-        let code = parts.code.unwrap_or_else(|| parts.status.to_string());
-        (json!({ "error": parts.reason, "code": code }), parts.exit)
+        let line = match parts.code {
+            Some(code) => format!("{code}: {}", parts.reason),
+            None => parts.reason,
+        };
+        (line, parts.exit)
+    }
+}
+
+impl From<Failure> for CliFailure {
+    fn from(failure: Failure) -> Self {
+        let (body, exit) = failure.body();
+        Self {
+            body: Some(body),
+            exit,
+        }
     }
 }
 
@@ -63,6 +100,102 @@ pub fn receipt(method: &str, status: &str, reason: &str, detail: Value) -> Value
     answer
 }
 
+/// The engine's answer: as it came for a program, indented for a person. Here and below, `label`
+/// is the name [`out::write`] reports a failed write under.
+pub fn print_answer(label: &str, machine: bool, answer: &Value) {
+    if machine {
+        out::write(label, format_args!("{answer}"), true);
+    } else {
+        let text = serde_json::to_string_pretty(answer).unwrap_or_else(|_| answer.to_string());
+        out::write(label, format_args!("{text}"), true);
+    }
+}
+
+/// The engine's answer as it came for a program; `human` for a person.
+pub fn print_said(label: &str, machine: bool, answer: &Value, human: &str) {
+    if machine {
+        print_answer(label, true, answer);
+    } else {
+        out::write(label, format_args!("{human}"), true);
+    }
+}
+
+/// [`receipt`] for a program; `<status>: <reason>` and a done result for a person.
+pub fn print_receipt(
+    label: &str,
+    machine: bool,
+    method: &str,
+    status: &str,
+    reason: &str,
+    detail: Value,
+) {
+    if machine {
+        let answer = receipt(method, status, reason, detail);
+        out::write(label, format_args!("{answer}"), true);
+    } else {
+        out::write(label, format_args!("{status}: {reason}"), true);
+        if status == "done"
+            && let Some(result) = detail.get("result")
+            && !result.is_null()
+        {
+            print_answer(label, false, result);
+        }
+    }
+}
+
+/// Prints a refusal made before the engine was asked; returns the exit code.
+pub fn refused(label: &str, machine: bool, method: &str, reason: &str) -> u8 {
+    print_receipt(label, machine, method, "refused", reason, json!({}));
+    REFUSED_EXIT
+}
+
+/// Prints a failed call's receipt; returns the exit code.
+pub fn failed(label: &str, machine: bool, method: &str, failure: Failure) -> u8 {
+    let parts = failure.parts();
+    let detail = parts
+        .code
+        .map_or_else(|| json!({}), |code| json!({ "code": code }));
+    print_receipt(label, machine, method, parts.status, &parts.reason, detail);
+    parts.exit
+}
+
+/// The receipt of a change not asked for with `yes`.
+pub fn dry_run(label: &str, machine: bool, method: &str, params: Value) {
+    print_receipt(
+        label,
+        machine,
+        method,
+        "dryRun",
+        "nothing was changed; add --yes to act",
+        json!({"params": params}),
+    );
+}
+
+/// A change: nothing is called without `yes`.
+pub fn act<E>(
+    label: &str,
+    machine: bool,
+    method: &str,
+    params: Value,
+    yes: bool,
+    call: impl FnOnce(&str, Value) -> Result<Value, E>,
+) -> Result<(), E> {
+    if !yes {
+        dry_run(label, machine, method, params);
+        return Ok(());
+    }
+    let answer = call(method, params)?;
+    print_receipt(
+        label,
+        machine,
+        method,
+        "done",
+        "done",
+        json!({"result": answer}),
+    );
+    Ok(())
+}
+
 /// What a command prints when one step of a request fails.
 #[derive(Debug)]
 pub struct StepFailure {
@@ -70,6 +203,21 @@ pub struct StepFailure {
     /// `<label> <status> (<code>): <reason>`.
     pub line: String,
     pub exit: u8,
+}
+
+impl StepFailure {
+    /// Prints the receipt for a program, or the line for a person, on stderr when `to_stderr`;
+    /// returns the exit code.
+    pub fn report(self, label: &str, machine: bool, to_stderr: bool) -> u8 {
+        if machine {
+            out::write(label, format_args!("{}", self.receipt), true);
+        } else if to_stderr {
+            eprintln!("{}", self.line);
+        } else {
+            out::write(label, format_args!("{}", self.line), true);
+        }
+        self.exit
+    }
 }
 
 /// `refused_exit` is the command's exit for a refusal.
@@ -109,6 +257,20 @@ mod tests {
         let (body, exit) = Failure::Unknown("late".into()).body();
         assert_eq!(body, json!({ "error": "late", "code": "unknown" }));
         assert_eq!(exit, UNKNOWN_EXIT);
+    }
+
+    #[test]
+    fn a_line_names_the_code_only_for_a_refusal() {
+        let refused = Failure::Refused {
+            code: "denied".into(),
+            message: "no".into(),
+        };
+        assert_eq!(
+            refused.coded_line(),
+            ("denied: no".to_string(), REFUSED_EXIT)
+        );
+        let lost = Failure::Unknown("late".into());
+        assert_eq!(lost.coded_line(), ("late".to_string(), UNKNOWN_EXIT));
     }
 
     #[test]

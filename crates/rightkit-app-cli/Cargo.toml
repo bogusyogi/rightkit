@@ -17,4 +17,4 @@ path = "src/lib.rs"
 serde_json = "1"
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "app-dirs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }

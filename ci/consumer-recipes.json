@@ -2828,12 +2828,12 @@
     "rightkit-db": {
       "pkId": "PK03",
       "id": "ci/consumers/rightkit-db/src/main.rs",
-      "dependency": "rightkit-db = { version = \"=0.5.13\", features = [\"bundled\"] }",
+      "dependency": "rightkit-db = { version = \"=0.5.14\", features = [\"bundled\"] }",
       "extraDependencies": [],
       "gateEvidence": "no OS keychain or SQLCipher key: bundled SQLite only; temp directory removed on exit; encrypted lifecycle (sqlcipher, ProtectedKeyStore, rotation, relocation) not exercised and needs its own PK03-3..6 gate rows",
       "consumes": "PK03 plan (docs/plans/2026-10-20-rightkit-implementation/01-packages.md:131-146) db 0.5.x surface; public items exercised: DbOptions::new, open_writer_migrated, open_read_pool_with (crates/rightkit-db/src/migrate.rs:788, src/lib.rs:217,383), write_txn (src/lib.rs:735), open_read_only, open_existing_writer, open_in_memory (src/lib.rs:524-534), ReadPoolOptions::with_read_only (src/lib.rs:823), migrate::Migration::sql (src/migrate.rs:31), MigrateOptions (src/migrate.rs:111), user_version (src/migrate.rs:191)",
       "files": {
-        "Cargo.toml": "4b20aea41ce05298b3228d74d543a11581bf2313f0b76d45db2d67b85dca3097",
+        "Cargo.toml": "a182f284e8d68248b5ef3e41c2bf53552348838d922fc4d1f392f862afb90484",
         "README.md": "2435f1ae580b70e8571c62e4bbc1bfc9bf49c1e81b513f6aca0574316ae13b00",
         "src/main.rs": "e226a1f357c4a1ffb121fede0a8e07757b68816f39a04e5847965b260e8c595b"
       },
@@ -3624,7 +3624,7 @@
       "pkId": "PK68",
       "id": "ci/consumers/rightkit-agent-engine-history/src/main.rs",
       "files": {
-        "Cargo.toml": "6f86c512619f65ee367ce6ef5ff6e9b0538b424e84046f887fccb898abccfa90",
+        "Cargo.toml": "013682db8c8db785c8f5d8f4a1cdad961a74f12bbf8d91d0cb3d92acecc63880",
         "README.md": "792d487a563eb985a94bf339938bc8f3d658eaa5d13c04fca0ade259cd1c49e3",
         "src/main.rs": "bf24f1c0a20ec358d107769d0f90cff46736a18304dcbe2543b8b419f300c452"
       }

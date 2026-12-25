@@ -2,8 +2,8 @@
 //! Narrowing or inspecting an existing file must not release locks this process holds on it.
 //!
 //! A POSIX record lock belongs to the process, and closing ANY descriptor the process has on the
-//! file releases it. `restrict_owner_only` and `private::is_owner_only` must not open and close
-//! the file to read its ACL. The lock is observed from a second process: the test binary
+//! file releases it. `restrict_owner_only`, `private::is_owner_only` and `FileKey::of_path` must
+//! not open and close the file. The lock is observed from a second process: the test binary
 //! runs itself as a child that tries the lock.
 
 use std::path::Path;
@@ -64,6 +64,13 @@ fn narrowing_and_inspecting_a_locked_file_keep_the_lock() {
         child_outcome(&path),
         REFUSED,
         "is_owner_only released the lock this process holds on the file"
+    );
+
+    rightkit_fs::FileKey::of_path(&path).unwrap();
+    assert_eq!(
+        child_outcome(&path),
+        REFUSED,
+        "FileKey::of_path released the lock this process holds on the file"
     );
 
     drop(held);

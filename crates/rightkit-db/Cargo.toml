@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-db"
-version = "0.5.13"
+version = "0.5.14"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Correct-by-default SQLite and SQLCipher connection bootstrap for Right Suite apps."
@@ -38,7 +38,7 @@ hooks = ["rusqlite/hooks"]
 [dependencies]
 rusqlite = { version = "0.41", default-features = false, features = ["backup"] }
 # Opts out of rightkit-fs `json` (serde) and `digest` (sha2): db needs atomic writes, sweeps, owner-only files, netfs and the store-wide advisory lock.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "transaction"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 thiserror = "2"
 zeroize = "1.9"
 # Only for `sqlcipher-libtomcrypt`: names the -sys crate so its `sqlcipher` link (against the library build.rs makes) is in the graph.

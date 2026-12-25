@@ -10415,7 +10415,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-history"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -11746,7 +11746,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "cc",
  "libc 0.2.191",
