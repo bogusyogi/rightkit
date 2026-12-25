@@ -11,7 +11,7 @@ use rightkit_repo_graph::store::open_store;
 
 use rightkit_repo_graph::api::{BlueprintApi, BlueprintRequest};
 use rightkit_repo_graph::graph_dir::{
-    findings_baselines_dir, graph_dir, prune_orphaned_graphs, set_state_root,
+    findings_baselines_dir, graph_dir, prune_orphaned_graphs, retire_legacy_graph, set_state_root,
     WORKFLOW_CHECKOUT_MARKER,
 };
 use rightkit_repo_graph::{model::Operation, native_blueprint_operation, CancellationToken};
@@ -476,4 +476,104 @@ fn a_set_aside_store_is_deleted_once_its_replacement_holds_what_it_held() {
         ],
         "an unreadable store, a newer one and one holding a snapshot the live store lacks stay"
     );
+}
+
+fn named(db: &Path) -> Vec<String> {
+    let connection = Connection::open(db).expect("open graph");
+    let mut statement = connection
+        .prepare("SELECT name FROM named_snapshot ORDER BY name")
+        .expect("prepare");
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("query");
+    rows.map(|row| row.expect("row")).collect()
+}
+
+#[test]
+fn retiring_a_legacy_graph_keeps_its_named_snapshots() {
+    shared_state();
+    let parent = scratch("legacy-repos");
+    let root = repository(&parent, "legacy");
+    build(&root);
+    let current = graph_dir(&root).join("graph.db");
+    let legacy = root.join(".agent").join("graph");
+    fs::create_dir_all(&legacy).expect("legacy dir");
+
+    // A snapshot only the legacy store holds moves to the current store.
+    name_a_snapshot(&root);
+    copy_store(&current, &legacy.join("graph.db"));
+    copy_store(&current, &legacy.join("graph.db.corrupt-1"));
+    fs::write(legacy.join("graph.db.replaced-2"), "not a database").expect("unreadable store");
+    Connection::open(&current)
+        .expect("open graph")
+        .execute("DELETE FROM named_snapshot", [])
+        .expect("forget it");
+
+    retire_legacy_graph(&root);
+
+    assert_eq!(named(&current), vec!["release"]);
+    assert!(
+        !legacy.join("graph.db").exists(),
+        "the legacy graph is gone"
+    );
+    assert!(!legacy.join("graph.db.corrupt-1").exists());
+    assert!(
+        legacy.join("graph.db.replaced-2").is_file(),
+        "what cannot be read stays"
+    );
+
+    // A name the current store uses for another snapshot keeps the legacy store.
+    copy_store(&current, &legacy.join("graph.db"));
+    Connection::open(&current)
+        .expect("open graph")
+        .execute("UPDATE named_snapshot SET generation_id='gen-y'", [])
+        .expect("same name, other snapshot");
+
+    retire_legacy_graph(&root);
+
+    assert_eq!(named(&legacy.join("graph.db")), vec!["release"]);
+}
+
+fn backdate(dir: &Path, at: std::time::SystemTime) {
+    for entry in fs::read_dir(dir).expect("read dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            backdate(&path, at);
+        } else {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(at))
+                .expect("backdate");
+        }
+    }
+}
+
+#[test]
+fn a_long_idle_graph_nothing_names_is_pruned() {
+    shared_state();
+    let state = scratch("idle-state");
+    let blueprint = state.join("blueprint");
+    let old = blueprint.join("old").join("graph");
+    let young = blueprint.join("young").join("graph");
+    let doubtful = blueprint.join("doubtful").join("graph");
+    for graph in [&old, &young, &doubtful] {
+        fs::create_dir_all(graph).expect("graph dir");
+        fs::write(graph.join("full-constructions.jsonl"), "{}").expect("receipts");
+    }
+    fs::write(doubtful.join("graph.db"), "not a database").expect("unreadable store");
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
+    backdate(&old, long_ago);
+    backdate(&doubtful, long_ago);
+
+    prune_orphaned_graphs(
+        &state,
+        Duration::MAX,
+        Duration::MAX,
+        &blueprint.join("kept"),
+    );
+
+    assert!(!blueprint.join("old").exists());
+    assert!(young.is_dir(), "a recent one stays");
+    assert!(doubtful.is_dir(), "a store that cannot be read stays");
 }

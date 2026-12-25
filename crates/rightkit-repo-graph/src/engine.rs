@@ -4651,9 +4651,9 @@ fn write_surface_and_refs(
 
 /// Sets an unusable store aside as `<db>.corrupt-<unix-ms>` (unreadable store) or
 /// `<db>.replaced-<unix-ms>` (newer or incompatible schema, which is never labelled corrupt,
-/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted here) and returns where it went. A
-/// `.replaced-*` store is deleted once a later build has published (`finish_build`) unless it cannot
-/// be read or holds a named snapshot the new store lacks. The caller's request id and the verified
+/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted here) and returns where it went.
+/// Either is deleted once a later build has published (`finish_build`) unless it cannot be read or
+/// holds a named snapshot the new store lacks. The caller's request id and the verified
 /// reason are recorded in `full-constructions.jsonl`.
 fn quarantine_unusable_store(
     db_path: &Path,

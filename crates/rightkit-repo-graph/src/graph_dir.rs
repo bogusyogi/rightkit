@@ -26,6 +26,10 @@ const ORPHAN_MIN_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// store holding a user-named snapshot is kept whole: neither can be rebuilt from source.
 const WORKFLOW_IDLE_AGE: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 
+/// A graph nothing can be said about (no readable repository root, or a root missing with no volume
+/// record to tell a deleted tree from an unmounted one) is kept this long after its last write.
+const ABANDONED_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+
 /// The file a tool that creates disposable workflow checkouts writes at the checkout's root. Only a
 /// checkout holding it is subject to the workflow idle prune; the folder name is never consulted.
 pub const WORKFLOW_CHECKOUT_MARKER: &str = ".rightkit-workflow-checkout";
@@ -140,12 +144,16 @@ pub fn retire_legacy_graph(root: &Path) {
             });
     });
     let legacy_dir = root.join(".agent").join("graph");
-    let legacy_db = legacy_dir.join("graph.db");
-    if !legacy_db.exists() {
+    if !legacy_dir.is_dir() {
         return;
     }
+    let legacy_db = legacy_dir.join("graph.db");
     let current = graph_db_path(root);
     if current == legacy_db || !current.exists() {
+        return;
+    }
+    let has_legacy_db = legacy_db.exists();
+    if !has_legacy_db && set_aside_stores(&legacy_dir).is_none_or(|stores| stores.is_empty()) {
         return;
     }
     let published = crate::store::open_store_read_only(&current)
@@ -157,6 +165,18 @@ pub fn retire_legacy_graph(root: &Path) {
         })
         .is_some();
     if !published {
+        return;
+    }
+    let options = rightkit_fs::LeaseOptions::new(PRUNE_LEASE_TTL).label(PRUNE_LEASE_LABEL);
+    let Ok(rightkit_fs::Acquire::Acquired(_lease)) =
+        rightkit_fs::Lease::try_acquire(&graph_dir(root).join(CONSTRUCTION_LEASE), &options)
+    else {
+        return;
+    };
+    // First, so that a set-aside store holding the same snapshots counts as superseded.
+    let adopted = !has_legacy_db || adopt_named_snapshots(&legacy_db, &current);
+    remove_set_aside_stores(&legacy_dir, &current, &mut PruneReport::default());
+    if !adopted {
         return;
     }
     for name in [
@@ -173,9 +193,37 @@ pub fn retire_legacy_graph(root: &Path) {
     let _ = std::fs::remove_dir(&legacy_dir);
 }
 
+/// Copy the user-named snapshots of the legacy store into `current`. `true` only when `current` then
+/// holds every one of them exactly: a legacy store that cannot be read, or holds a name `current`
+/// uses for something else, is kept.
+fn adopt_named_snapshots(legacy: &Path, current: &Path) -> bool {
+    let adopt = || -> Result<bool, crate::store::StoreError> {
+        let table: bool = crate::store::open_store_read_only(legacy)?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='named_snapshot')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !table {
+            return Ok(true);
+        }
+        let rows = crate::store::try_read_named_snapshots(legacy)?;
+        let held = crate::store::try_read_named_snapshots(current)?;
+        if rows.iter().all(|row| held.contains(row)) {
+            return Ok(true);
+        }
+        crate::store::add_named_snapshots(current, &rows)?;
+        let held = crate::store::try_read_named_snapshots(current)?;
+        Ok(rows.iter().all(|row| held.contains(row)))
+    };
+    adopt().unwrap_or_else(|error| {
+        stderr_line!("blueprint store.legacy_kept: {}: {error}", legacy.display());
+        false
+    })
+}
+
 /// Remove the derived graphs nobody needs, so the state root does not keep a multi-gigabyte store
 /// per deleted or idle checkout. Of a graph that stays, `keep` included, only the
-/// `graph.db.replaced-*` stores beside a complete generation are deleted, under the construction
+/// `graph.db.replaced-*` and `graph.db.corrupt-*` stores beside a complete generation are deleted, under the construction
 /// lease and only after `graph.db` is fully checkpointed; one that cannot be read, has a newer
 /// schema, or holds a named snapshot `graph.db` lacks stays. Otherwise
 /// only a state directory's `graph` subdirectory is ever removed: findings baselines stay, and a graph stays whole while its `graph.db` or any
@@ -189,6 +237,10 @@ pub fn retire_legacy_graph(root: &Path) {
 /// left by an interrupted prune is finished once it is older than the prune's lease time (a
 /// younger one may still be another prune's delete in progress). A removal that fails is logged
 /// and tried again by a later prune. The report lists what was removed.
+///
+/// A graph that is not `keep`, was not written for 90 days and either names no readable `repoRoot`
+/// or names a missing one without a volume record is removed the same way, unless a named snapshot
+/// or an unreadable `graph.db` or `graph.db.replaced-*` stands in the way.
 ///
 /// A root is confirmed absent when it is not found and, on Windows and macOS, the volume recorded in
 /// `volume.id` at build time is the volume of its nearest existing ancestor, so a whole deleted tree
@@ -211,9 +263,9 @@ pub fn prune_orphaned_graphs(
             continue;
         }
         finish_interrupted_prunes(&dir, &mut report);
-        let orphaned = dir != keep && is_orphaned(&dir, min_age);
+        let orphaned = dir != keep && (is_orphaned(&dir, min_age) || is_abandoned(&dir));
         if !orphaned && (dir == keep || !is_idle_workflow(&dir, workflow_idle)) {
-            sweep_replaced_stores(&dir.join("graph"), &mut report);
+            sweep_set_aside_stores(&dir.join("graph"), &mut report);
             continue;
         }
         let graph = dir.join("graph");
@@ -224,7 +276,7 @@ pub fn prune_orphaned_graphs(
             continue;
         };
         let still_prunable = if orphaned {
-            is_orphaned(&dir, min_age)
+            is_orphaned(&dir, min_age) || is_abandoned(&dir)
         } else {
             is_idle_workflow(&dir, workflow_idle)
         };
@@ -303,6 +355,23 @@ fn is_orphaned(dir: &Path, min_age: Duration) -> bool {
     is_deleted(&root, &graph)
         && holds_named_snapshots(&graph) == Some(false)
         && idle_for(dir, min_age)
+}
+
+fn is_abandoned(dir: &Path) -> bool {
+    let graph = dir.join("graph");
+    if !graph.is_dir() {
+        return false;
+    }
+    let unknown = match stored_repo_root(&graph.join("graph.db")) {
+        None => true,
+        Some(root) => {
+            matches!(
+                root.symlink_metadata(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            ) && matches!(graph.join(VOLUME_RECORD).try_exists(), Ok(false))
+        }
+    };
+    unknown && holds_named_snapshots(&graph) == Some(false) && idle_for(dir, ABANDONED_AGE)
 }
 
 fn is_deleted(root: &Path, graph: &Path) -> bool {
@@ -415,31 +484,52 @@ fn idle_for(dir: &Path, age: Duration) -> bool {
     }
 }
 
-/// Whether `graph.db` or any store set aside beside it as `graph.db.replaced-<ms>` (or
-/// `graph.db.replaced-<ms>-<n>` when that name was taken) holds a user-named snapshot. `None` when
-/// any of them cannot be read, which callers treat as doubt.
+/// Whether `graph.db` or any store set aside beside it (see [`set_aside_stores`]) holds a
+/// user-named snapshot. `None` when `graph.db` or a `replaced` store cannot be read, which callers
+/// treat as doubt. A `corrupt` store that cannot be read is passed over.
 fn holds_named_snapshots(graph: &Path) -> Option<bool> {
-    let mut stores = replaced_stores(graph)?;
-    stores.push(graph.join("graph.db"));
+    let mut stores = set_aside_stores(graph)?;
+    let db = graph.join("graph.db");
+    if !matches!(db.try_exists(), Ok(false)) {
+        stores.push(db);
+    }
     let mut holds = false;
     for store in stores {
-        let connection = crate::store::open_store_read_only(&store).ok()?;
-        let count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM named_snapshot", [], |row| row.get(0))
-            .ok()?;
-        holds |= count > 0;
+        let count = crate::store::open_store_read_only(&store)
+            .ok()
+            .and_then(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM named_snapshot", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .ok()
+            });
+        match count {
+            Some(count) => holds |= count > 0,
+            None if is_corrupt_store(&store) => {}
+            None => return None,
+        }
     }
     Some(holds)
 }
 
-fn replaced_stores(graph: &Path) -> Option<Vec<PathBuf>> {
+fn is_corrupt_store(store: &Path) -> bool {
+    store
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("graph.db.corrupt-"))
+}
+
+/// The stores the crate set aside in `graph`: `graph.db.replaced-<ms>` and `graph.db.corrupt-<ms>`
+/// (with `-<n>` when that name was taken). A file named otherwise is not one.
+fn set_aside_stores(graph: &Path) -> Option<Vec<PathBuf>> {
     let mut stores = Vec::new();
     for entry in std::fs::read_dir(graph).ok()? {
         let entry = entry.ok()?;
-        if entry
-            .file_name()
-            .to_string_lossy()
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name
             .strip_prefix("graph.db.replaced-")
+            .or_else(|| name.strip_prefix("graph.db.corrupt-"))
             .is_some_and(|stamp| {
                 stamp.split('-').count() <= 2
                     && stamp
@@ -453,8 +543,8 @@ fn replaced_stores(graph: &Path) -> Option<Vec<PathBuf>> {
     Some(stores)
 }
 
-fn sweep_replaced_stores(graph: &Path, report: &mut PruneReport) {
-    if replaced_stores(graph).is_none_or(|stores| stores.is_empty()) {
+fn sweep_set_aside_stores(graph: &Path, report: &mut PruneReport) {
+    if set_aside_stores(graph).is_none_or(|stores| stores.is_empty()) {
         return;
     }
     let options = rightkit_fs::LeaseOptions::new(PRUNE_LEASE_TTL).label(PRUNE_LEASE_LABEL);
@@ -467,14 +557,18 @@ fn sweep_replaced_stores(graph: &Path, report: &mut PruneReport) {
 }
 
 pub(crate) fn remove_replaced_stores(graph: &Path, report: &mut PruneReport) {
-    let Some(replaced) = replaced_stores(graph).filter(|stores| !stores.is_empty()) else {
+    remove_set_aside_stores(graph, &graph.join("graph.db"), report);
+}
+
+/// Delete the stores set aside in `folder` that the complete store `db` supersedes.
+fn remove_set_aside_stores(folder: &Path, db: &Path, report: &mut PruneReport) {
+    let Some(set_aside) = set_aside_stores(folder).filter(|stores| !stores.is_empty()) else {
         return;
     };
-    let db = graph.join("graph.db");
-    if !holds_complete_generation(&db) {
+    if !holds_complete_generation(db) {
         return;
     }
-    match crate::store::checkpoint_store(&db) {
+    match crate::store::checkpoint_store(db) {
         Ok(true) => {}
         Ok(false) => {
             stderr_line!("blueprint store.replaced_kept: {}: busy", db.display());
@@ -485,14 +579,14 @@ pub(crate) fn remove_replaced_stores(graph: &Path, report: &mut PruneReport) {
             return;
         }
     }
-    let current = match crate::store::try_read_named_snapshots(&db) {
+    let current = match crate::store::try_read_named_snapshots(db) {
         Ok(rows) => rows,
         Err(error) => {
             stderr_line!("blueprint store.replaced_kept: {}: {error}", db.display());
             return;
         }
     };
-    for store in replaced {
+    for store in set_aside {
         match is_superseded(&store, &current) {
             Ok(true) => remove_store(&store, report),
             Ok(false) => {}
@@ -527,6 +621,12 @@ fn is_superseded(
 ) -> Result<bool, crate::store::StoreError> {
     let connection = crate::store::open_store_read_only(store)?;
     crate::store::current_schema_version(&connection)?;
+    // A damaged store may answer with fewer rows than it held.
+    let sound: String =
+        connection.query_row("PRAGMA quick_check(named_snapshot)", [], |row| row.get(0))?;
+    if sound != "ok" {
+        return Ok(false);
+    }
     let newer_graph = crate::store::read_generation_envelope(&connection)?
         .and_then(|envelope| envelope.schema_version)
         .is_some_and(|version| version > crate::graph::GRAPH_SCHEMA_VERSION);
