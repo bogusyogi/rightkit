@@ -580,9 +580,53 @@ mod tests {
 
     const MINUTE: Duration = Duration::from_secs(60);
 
-    /// Not the temporary folder: the macOS sandbox lets every command write there.
+    /// Not the temporary folder: the macOS sandbox lets every command write there. On Windows the
+    /// user's profile, which the sandbox does not open by itself and which is on the system drive,
+    /// the only drive git can be written with on.
     fn scratch() -> tempfile::TempDir {
-        tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap()
+        let base = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("USERPROFILE").expect("a user profile"))
+        } else {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        };
+        tempfile::tempdir_in(base).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_write_on_another_drive_is_refused_and_changes_nothing() {
+        let drive = |path: &Path| {
+            path.components()
+                .next()
+                .map(|first| first.as_os_str().to_ascii_uppercase())
+        };
+        let system = std::env::var_os("SystemDrive").unwrap_or_else(|| "C:".into());
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        if drive(here) == drive(&PathBuf::from(system).join("\\")) {
+            eprintln!(
+                "not run: this checkout is on the system drive, so there is no other drive to try"
+            );
+            return;
+        }
+        let dir = tempfile::tempdir_in(here).unwrap();
+        let repo = dir.path().join("repo");
+        repository(&repo);
+        std::fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+        let state = || {
+            ["a.txt", "new.txt", ".git/index", ".git/HEAD"]
+                .map(|file| std::fs::read(repo.join(file)).unwrap())
+        };
+        let before = state();
+        let refused = run_git_write(&repo, &["add", "-A"], None, MINUTE).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::Other, "{refused}");
+        assert!(
+            refused
+                .to_string()
+                .contains("resolve the drive this folder is on"),
+            "{refused}"
+        );
+        assert_eq!(state(), before);
     }
 
     fn git(folder: &Path, args: &[&str]) {
