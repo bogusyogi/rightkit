@@ -50,7 +50,7 @@ export function assertOwnerDoc(doc) {
   assert.doesNotMatch(JSON.stringify(proof), /secrets\.|id-token|environment/, "the proof holds no key");
   assert.match(runOf(proof), /node scripts\/ci\/publish-npm-proof\.mjs "\$COMMIT" "\$PACKAGE" "\$\{runs\[@\]\}"/, "the proof is read before anything is published");
   assert.match(stepNamed(proof, "A passed check of this package on this commit's code").env.GITHUB_TOKEN, /github\.token/);
-  assert.equal(check.name, "check (${{ inputs.package }})", "the check's job is named as publish-npm-proof.mjs reads it");
+  assert.equal(check.name, "check (${{ inputs.package }}${{ inputs.system != 'linux' && format(', {0}', inputs.system) || '' }})", "the check's job is named as publish-npm-proof.mjs reads it: linux as before");
   assert.equal(doc.jobs["main-green"], undefined, "no main-green job: a publication never waits for a green ci run");
   assert.doesNotMatch(JSON.stringify(doc), /main-green/, "nothing in the workflow references main-green");
   assert.equal(String(doc.on.workflow_dispatch.inputs.check_only.default), "false", "a run publishes unless asked only to check");
@@ -76,9 +76,9 @@ export function assertOwnerDoc(doc) {
   for (const job of [proof, publish, check]) {
     assert.deepEqual(job.defaults, { run: { shell: "bash" } });
     for (const step of stepsOf(job)) {
-      const reported = job === check && ["pack", "integrity", "lint", "typecheck", "test"].includes(step.id); // the report ends the job red; the integrity step reads the pack
+      const reported = job === check && ["pack", "integrity", "consumer", "lint", "typecheck", "test", "tests-ran"].includes(step.id); // the report ends the job red; the integrity and consumer steps read the pack
       if (!reported) assert.equal(step["continue-on-error"], undefined);
-      const condition = job === check && step.name === REPORT ? "${{ always() && steps.guard.outcome == 'success' }}" : job === check && step.name === INTEGRITY_STEP ? "${{ steps.pack.outcome == 'success' }}" : undefined;
+      const condition = job === check && step.name === REPORT ? "${{ always() && steps.guard.outcome == 'success' }}" : job === check && step.name === INTEGRITY_STEP ? "${{ steps.pack.outcome == 'success' }}" : job === check && step.id === "consumer" ? "${{ steps.pack.outcome == 'success' }}" : job === check && step.id === "tests-ran" ? "${{ always() && steps.guard.outcome == 'success' }}" : undefined;
       assert.equal(step.if, condition, "no step is skipped except by its own condition");
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
     }
@@ -203,7 +203,7 @@ const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 const tmp = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); made.push(dir); return dir; };
 const SHA = "c".repeat(40);
-const INPUT_DEFAULTS = { package: "packages/fx-npm", commit: SHA, check_only: "false" };
+const INPUT_DEFAULTS = { package: "packages/fx-npm", commit: SHA, check_only: "false", system: "linux" };
 const CTX_SECRETS = { NPM_TOKEN: "stand-in-npm-token" };
 
 const evaluate = (text, ctx) => {

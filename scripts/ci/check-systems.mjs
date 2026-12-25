@@ -114,6 +114,49 @@ export function systemsFor(crate, root = ROOT) {
   return ["linux", ...(hasOwnCode(crateDirectory) ? ["macos", "windows"] : [])];
 }
 
+const NPM_PLATFORM_CODE = /\bprocess\.platform\b|\bos\.platform\s*\(|(["'])(?:win32|darwin)\1/;
+const NPM_SOURCE = /\.(?:m?[jt]sx?|cjs|cts|mts)$/;
+const NPM_TEST_FILE = /\.(?:test|spec)\.|(?:^|\/)(?:__tests__|tests?)\//;
+const NPM_SCRIPT_FILE = /\.(?:cmd|ps1|sh)$/;
+
+/** Source text without its comments (block and line comments; a // inside a URL is not a comment), so a platform name in a comment does not count. */
+function withoutComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'\\])\/\/.*$/gm, "$1");
+}
+
+/** Every file under a folder, as paths relative to it with / separators; node_modules is left out. */
+function folderFiles(folder, relative = "") {
+  const files = [];
+  for (const entry of fs.readdirSync(path.join(folder, relative), { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
+    const name = relative ? `${relative}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) files.push(...folderFiles(folder, name));
+    else files.push(name);
+  }
+  return files;
+}
+
+/**
+ * The systems one npm package must be checked on, in the order linux, macos, windows: linux for every package, and macos and windows as
+ * well when the package has own code for them. Own code is a platform check in its sources (process.platform, os.platform(), a quoted
+ * "win32" or "darwin", outside comments and outside test files), an "os" or "cpu" field in package.json, or a .cmd, .ps1 or .sh file.
+ * `pkg` is the folder name under packages/.
+ */
+export function npmSystemsFor(pkg, root = ROOT) {
+  if (!/^[A-Za-z0-9._-]+$/.test(pkg)) throw new Error(`not a package folder name: "${pkg}"`);
+  const folder = path.join(root, "packages", pkg);
+  if (!fs.existsSync(path.join(folder, "package.json"))) throw new Error(`unknown package "${pkg}": no packages/${pkg}/package.json`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+  if (manifest.os !== undefined || manifest.cpu !== undefined) return ["linux", "macos", "windows"];
+  for (const file of folderFiles(folder)) {
+    if (NPM_SCRIPT_FILE.test(file)) return ["linux", "macos", "windows"];
+    if (NPM_SOURCE.test(file) && !NPM_TEST_FILE.test(file) && NPM_PLATFORM_CODE.test(withoutComments(fs.readFileSync(path.join(folder, file), "utf8")))) {
+      return ["linux", "macos", "windows"];
+    }
+  }
+  return ["linux"];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const crates = process.argv.slice(2);
   if (crates.length === 0) throw new Error("usage: check-systems.mjs <crate>...");

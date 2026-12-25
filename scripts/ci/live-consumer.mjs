@@ -280,7 +280,15 @@ async function checkInstalled(p, dir, deps, rows) {
   const file = path.join(dir, `check-${p.name.replace(/[^A-Za-z0-9]+/g, "-")}.mjs`);
   fs.writeFileSync(file, importCheckSource(surface.imports));
   const run = await deps.exec(process.execPath, [file], { cwd: dir });
-  const lines = run.output.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+  const lines = [];
+  for (const text of run.output.split("\n").filter((line) => line.startsWith("{"))) {
+    try {
+      lines.push(JSON.parse(text));
+    } catch {
+      const head = run.output.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 3).join(" | ").slice(0, 400);
+      return rows.push(row("package", p.name, p.version, "fail", `the import check of ${p.name} printed a line that is not JSON: ${tail(text, 200)}; first lines of its output: ${head}`));
+    }
+  }
   if (lines.length !== surface.imports.length) return rows.push(row("package", p.name, p.version, "fail", `the import check stopped: ${tail(run.output)}`));
   const broken = lines.filter((line) => !line.ok);
   if (broken.length) return rows.push(row("package", p.name, p.version, "fail", broken.map((line) => `import of ${line.spec} failed: ${line.error}`).join("; ")));

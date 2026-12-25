@@ -144,27 +144,90 @@ function redEntryOf(root, commit, crate) {
   return JSON.stringify(Object.entries(doc).flatMap(([system, keys]) => Object.entries(keys ?? {}).filter(([key]) => redKeys(crate).includes(key)).map(([key, reason]) => [system, key, reason])));
 }
 
-/** What differs between two commits in the code this crate is built from, or null: its own crate and the crates it needs, the root steering files, its Cargo.lock entries. */
+/** The files under one folder at a commit, as git lists them. */
+function treeFiles(root, commit, dir) {
+  const result = spawnSync("git", ["-C", root, "ls-tree", "-r", "--name-only", commit, "--", dir], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
+  if (result.status !== 0) throw new Error(`git ls-tree ${commit} ${dir} failed: ${String(result.stderr).trim().slice(0, 300)}`);
+  return result.stdout.split("\n").filter(Boolean);
+}
+
+/** The text of every file under one folder at each of the commits (a file missing at one of them reads as empty). */
+function folderTexts(root, commits, dir) {
+  const texts = [];
+  for (const commit of commits) {
+    for (const file of treeFiles(root, commit, dir)) texts.push(gitFile(root, commit, file) ?? "");
+  }
+  return texts;
+}
+
+/** The folder a file lies in: crates/<name> or packages/<name>, or null for a file outside every such folder. */
+function folderOf(file) {
+  return /^((?:crates|packages)\/[^/]+)\//.exec(file)?.[1] ?? null;
+}
+
+/**
+ * Whether a changed file outside every crate and package folder counts for every crate. Docs, the markdown files at the root and the
+ * workflows other than the check's own do not: a test may read any other file outside its folder (a fixture at the repository root).
+ */
+function countsForEvery(file) {
+  if (file.startsWith("docs/")) return false;
+  if (!file.includes("/") && file.endsWith(".md")) return false;
+  if (file.startsWith(".github/workflows/") && file !== WORKFLOW) return false;
+  return true;
+}
+
+const STRING_LITERAL = /"((?:[^"\\\n]|\\.)*)"/g;
+
+/**
+ * Whether the sources of a crate name a path that leads into `folder`: a string literal read from the crate's files (a relative path such
+ * as "../x/data", a workspace path, or the join of CARGO_MANIFEST_DIR with one; include_str! and include_bytes! take such strings).
+ * Every string is read as a path both from the crate's folder and from the repository root, so the test is conservative.
+ */
+function namesFolder(texts, crateDir, folder) {
+  for (const text of texts) {
+    for (const match of text.matchAll(STRING_LITERAL)) {
+      for (const candidate of [path.posix.join(crateDir, match[1]), match[1].replace(/^\/+/, "")]) {
+        const named = path.posix.normalize(candidate);
+        if (named === "." || named.startsWith("..")) continue;
+        if (named === folder || named.startsWith(`${folder}/`) || folder.startsWith(`${named}/`)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** What differs between two commits in the code this crate is built from, or null: its own crate and the crates it needs, the root steering files, its Cargo.lock entries, and the files outside every folder or in another folder its sources name. */
 function codeDifference(root, from, to, crate) {
   const before = readWorkspace(root, from);
   const after = readWorkspace(root, to);
   const names = new Set([...closureOf(before, crate), ...closureOf(after, crate)]);
   const dirs = [...names].map((name) => after.get(name)?.dir ?? before.get(name)?.dir ?? `crates/${name}`);
   dirs.push(`crates/${crate}`);
+  let sources = null;
   for (const file of changedFiles(root, from, to)) {
     const dir = dirs.find((candidate) => file.startsWith(`${candidate}/`));
     if (dir) return `${file} is in ${dir}, the crate or a crate it needs`;
     if (TESTED_INPUTS.includes(file)) return `${file} is an input of the tests`;
     if (file === "ci/known-red.json") {
       if (redEntryOf(root, from, crate) !== redEntryOf(root, to, crate)) return `${file}: the entry of ${crate} differs`;
-    } else if (/^ci\/[^/]+\.json$/.test(file)) return `${file} is configuration of the tests`;
+      continue;
+    }
+    if (/^ci\/[^/]+\.json$/.test(file)) return `${file} is configuration of the tests`;
     if (file === "Cargo.lock") {
       const old = lockEntries(gitFile(root, from, "Cargo.lock"));
       const next = lockEntries(gitFile(root, to, "Cargo.lock"));
       const keys = [...new Set([...resolvedKeys(old, names), ...resolvedKeys(next, names)])];
       const changed = keys.filter((key) => old.get(key)?.text !== next.get(key)?.text).sort();
       if (changed.length) return `Cargo.lock: entries ${crate} resolves to differ: ${changed.join(", ")}`;
+      continue;
     }
+    const folder = folderOf(file);
+    if (folder === null) {
+      if (countsForEvery(file)) return `${file} is outside every crate and package folder, so it counts for every crate`;
+      continue;
+    }
+    sources ??= folderTexts(root, [from, to], `crates/${crate}`);
+    if (namesFolder(sources, `crates/${crate}`, folder)) return `${file} is in ${folder}, which the sources of ${crate} name`;
   }
   return null;
 }

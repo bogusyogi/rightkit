@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Publishes open npm packages one at a time, each after the packages it needs, through publish-npm-owner.yml. One run is open at a time:
 // the run started is the one whose title and start time match, never the newest. A red or cancelled run holds that package and every
-// package that needs it; the rest goes on. A version the registry already lists is skipped and named. A failure while waiting is asked
-// again once; a second failure, a title that never appears, or a run that never ends stops the batch: that package is held and no
-// later package is started.
+// package that needs it; the rest goes on. Every package is started, even one whose version is live: the publishing job compares the
+// registry's checksum with the packed file and says so. The manifests are read with git at the commit, never from the working tree.
+// A failure while waiting is asked again once; a second failure, a title that never appears, or a run that never ends stops the batch:
+// that package is held and no later package is started.
 //   publish-npm-batch.mjs [--dry-run] [--ref <branch>] <commit> <check-run-id>... <package>...
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { npmRegistryVersions, readNpmWorkspace } from "./publish.mjs";
+import { gitFile, resolveCommit } from "./publish-batch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const REPOSITORY = "bogusyogi/rightkit";
@@ -37,6 +38,25 @@ export function orderPackages(units, names) {
   };
   for (const name of [...names].sort()) visit(name, []);
   return order;
+}
+
+/** The npm packages of one commit, read with git: Map name -> { name, version, dir, private, deps } with dir "packages/<folder>". */
+export function readNpmAt(root, commit) {
+  const listed = spawnSync("git", ["-C", root, "ls-tree", "--name-only", "-d", commit, "packages/"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} packages/ failed: ${String(listed.stderr).trim().slice(0, 300)}`);
+  const units = new Map();
+  for (const dir of listed.stdout.split("\n").filter(Boolean)) {
+    const text = gitFile(root, commit, `${dir}/package.json`);
+    if (text === null) continue;
+    const manifest = JSON.parse(text);
+    if (!manifest?.name) continue;
+    const deps = [];
+    for (const kind of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      for (const [name, spec] of Object.entries(manifest[kind] ?? {})) deps.push({ name, spec, kind });
+    }
+    units.set(manifest.name, { name: manifest.name, version: manifest.version ?? "", dir, private: manifest.private === true, deps });
+  }
+  return units;
 }
 
 const defaultGh = (args) => execFileSync("gh", args, { encoding: "utf8" });
@@ -80,8 +100,8 @@ async function publishOne({ unit, commit, runIds, ref, gh, now, sleep, pollMs, p
   }
 }
 
-/** The command: prints the order and what is skipped, held or published. Returns the exit code (1 when anything is held). */
-export async function main(args, { root = ROOT, fetchImpl = fetch, gh = defaultGh, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), pollMs = POLL_MS, pollLimit = POLL_LIMIT, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+/** The command: prints the order and what is held or published. Returns the exit code (1 when anything is held). */
+export async function main(args, { root = ROOT, gh = defaultGh, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), pollMs = POLL_MS, pollLimit = POLL_LIMIT, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   let dryRun = false;
   let ref = DEFAULT_REF;
   const rest = [];
@@ -98,18 +118,11 @@ export async function main(args, { root = ROOT, fetchImpl = fetch, gh = defaultG
     return 2;
   }
   try {
-    const units = readNpmWorkspace(root);
+    const sha = resolveCommit(root, commit);
+    const units = readNpmAt(root, sha);
     const unknown = names.filter((name) => !units.has(name));
-    if (unknown.length) throw new Error(`not a package of this workspace: ${unknown.join(", ")}`);
-    const order = orderPackages(units, names);
-    const skipped = [];
-    const plan = [];
-    for (const name of order) {
-      const unit = units.get(name);
-      if ((await npmRegistryVersions(name, fetchImpl)).has(unit.version)) skipped.push(`${name}@${unit.version}`);
-      else plan.push(name);
-    }
-    for (const version of skipped) out(`skipped ${version}: already live\n`);
+    if (unknown.length) throw new Error(`not a package of this workspace at ${sha}: ${unknown.join(", ")}`);
+    const plan = orderPackages(units, names);
     out(`order: ${plan.join(" ") || "none"}\n`);
     if (dryRun) {
       out("dry run: starts nothing\n");

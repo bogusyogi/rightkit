@@ -134,9 +134,14 @@ jobs:
             test -n "$package" || { echo "::error::$manifest does not declare $crate"; exit 1; }
             jq -e '.publish == null or (.publish | index("crates-io"))' <<< "$package" >/dev/null || { echo "::error::$crate is not publishable"; exit 1; }
             systems=$(node scripts/ci/check-systems.mjs "$crate" | jq -c --arg c "$crate" '.[$c]')
-            if ! jq -e --arg s "$SYSTEM" 'index($s) != null' <<< "$systems" >/dev/null; then
-              # A publication is strict; a check names the crate it leaves out and checks the rest.
-              if [ "$CHECK_ONLY" != true ]; then echo "::error::$crate is not written for $SYSTEM (its systems: $systems)"; exit 1; fi
+            # A publication is not asked for linux: its proof is read for the systems the crate is written for (publish-proof.mjs). A crate
+            # with no linux is packed without building by the publishing job, which says so in its log.
+            linux=true
+            jq -e 'index("linux") != null' <<< "$systems" >/dev/null || linux=false
+            if [ "$CHECK_ONLY" != true ]; then
+              jq -e 'length > 0' <<< "$systems" >/dev/null || { echo "::error::$crate is written for no system"; exit 1; }
+            elif ! jq -e --arg s "$SYSTEM" 'index($s) != null' <<< "$systems" >/dev/null; then
+              # A check names the crate it leaves out and checks the rest.
               echo "left out: $crate is not written for $SYSTEM (its systems: $systems)"
               continue
             fi
@@ -155,10 +160,17 @@ jobs:
             esac
             # new_names is for the whole run: every crate of a publication is new, or none is.
             if [ "$CHECK_ONLY" != true ]; then
-              if [ "$NEW_NAMES" = true ] && [ "$status" != 404 ]; then echo "::error::$crate is already on crates.io: new_names=true takes only names never published"; exit 1; fi
+              # A run started again after it stopped halfway holds crates that are live and crates that are not. In either new_names mode a crate
+              # whose index shows this version goes on (the uploader compares its checksum); under new_names a live crate with other versions only
+              # is refused, and a crate not yet live goes on.
+              shows=false
+              if [ "$status" = 200 ] && jq -e --arg v "$version" 'select(.vers == $v)' "$RUNNER_TEMP/index" >/dev/null; then shows=true; fi
+              if [ "$NEW_NAMES" = true ] && [ "$status" != 404 ] && [ "$shows" != true ]; then
+                echo "::error::$crate is already on crates.io: new_names=true takes only names never published, or the version being published ($version)"; exit 1
+              fi
               if [ "$NEW_NAMES" != true ] && [ "$status" = 404 ]; then echo "::error::$crate is new on crates.io: start it with new_names=true"; exit 1; fi
             fi
-            entries+=$(jq -cn --arg crate "$crate" --arg name "$(label "$crate")" '{crate: $crate, name: $name}')$'\n'
+            entries+=$(jq -cn --arg crate "$crate" --arg name "$(label "$crate")" --argjson linux "$linux" '{crate: $crate, name: $name, linux: $linux}')$'\n'
             echo "$crate@$version"
           done
           [ -n "$entries" ] || { echo "::error::no crate is left to check on $SYSTEM: the plan has nothing to run"; exit 1; }
@@ -222,6 +234,7 @@ jobs:
           rustc --version | grep -F "rustc $channel "
       # The list publish-owner.yml installs for Tauri crates, plus the ALSA headers the audio crates build against.
       - name: Install the Linux system libraries RightKit crates build against
+        if: ${{ matrix.linux }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -229,6 +242,7 @@ jobs:
       # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
       # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
       - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
+        if: ${{ matrix.linux }}
         env:
           RIGHTKIT_CHECK_ONLY: ${{ inputs.check_only }}
         run: |
@@ -245,7 +259,13 @@ jobs:
           echo "core_pattern was: $(cat /proc/sys/kernel/core_pattern)"
           sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
+      # A crate with no linux is not linted or tested here: the proof of its checks on its own systems, for this commit's code, stands for them.
+      - name: A crate with no linux is not linted or tested on linux
+        if: ${{ !matrix.linux }}
+        run: |
+          echo "$CRATE is not written for linux: no lint or test runs on linux here; its proof from its own systems stands for this commit's code"
       - name: Lint and test the crate
+        if: ${{ matrix.linux }}
         run: |
           set -euo pipefail
           node scripts/ci/linux-feature-rows.mjs "$CRATE" > "$RUNNER_TEMP/rows"
@@ -265,6 +285,8 @@ jobs:
             echo "::endgroup::"
           done < "$RUNNER_TEMP/rows"
       - name: Package the crate once and check the archive against registry dependencies
+        env:
+          LINUX: ${{ matrix.linux }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/owner-publish"
@@ -273,18 +295,26 @@ jobs:
           metadata=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest")
           version=$(jq -er --arg n "$CRATE" '.packages[] | select(.name == $n) | .version' <<< "$metadata")
           target=$(jq -er '.target_directory | strings | select(startswith("/"))' <<< "$metadata")
-          cargo package --locked --manifest-path "$manifest" --target-dir "$target"
+          if [ "$LINUX" = true ]; then
+            cargo package --locked --manifest-path "$manifest" --target-dir "$target"
+          else
+            # Not written for linux: packed without building; the checks on its own systems are its proof for this commit's code.
+            echo "$CRATE is not written for linux: packed with --no-verify, without building"
+            cargo package --locked --no-verify --manifest-path "$manifest" --target-dir "$target"
+          fi
           archive="$target/package/$CRATE-$version.crate"
           jq -n --arg archive "$archive" --arg sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" --arg version "$version" '{archive: $archive, sha256: $sha256, version: $version}' > "$out/$CRATE.json"
-          extracted="$target/package/$CRATE-$version"
           tar -tzf "$archive" "$CRATE-$version/Cargo.lock" >/dev/null || { echo "::error::$CRATE: packaged archive lacks Cargo.lock"; exit 1; }
-          test -f "$extracted/Cargo.lock" || { echo "::error::$CRATE: package verification directory lacks Cargo.lock"; exit 1; }
-          while read -r _ set; do
-            args=()
-            [ -z "$set" ] || read -r -a args <<< "$set"
-            echo "cargo check $CRATE $set"
-            cargo check --locked --manifest-path "$extracted/Cargo.toml" ${args[@]+"${args[@]}"} < /dev/null
-          done < "$RUNNER_TEMP/rows"
+          if [ "$LINUX" = true ]; then
+            extracted="$target/package/$CRATE-$version"
+            test -f "$extracted/Cargo.lock" || { echo "::error::$CRATE: package verification directory lacks Cargo.lock"; exit 1; }
+            while read -r _ set; do
+              args=()
+              [ -z "$set" ] || read -r -a args <<< "$set"
+              echo "cargo check $CRATE $set"
+              cargo check --locked --manifest-path "$extracted/Cargo.toml" ${args[@]+"${args[@]}"} < /dev/null
+            done < "$RUNNER_TEMP/rows"
+          fi
       - name: Upload the exact checked archive and read the index checksum back
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -396,6 +426,8 @@ jobs:
             if [ "$status" -ne 0 ] && [ "$status" -ne 101 ]; then echo "::error::$label: no result: exit $status"; exit 1; fi
             return "$status"
           }
+          # The output of every test row, read after the rows: cargo's own "test result" lines count the tests that ran.
+          : > "$RUNNER_TEMP/test-output"
           while read -r kind features; do
             args=()
             [ -z "$features" ] || read -r -a args <<< "$features"
@@ -411,6 +443,7 @@ jobs:
               echo "::group::test $CRATE $features"
               run_step "test $CRATE $features" ${display[@]+"${display[@]}"} cargo test --locked --no-fail-fast --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"}
               status=$?
+              cat "$RUNNER_TEMP/step.log" >> "$RUNNER_TEMP/test-output"
               [ "$status" -eq 0 ] || echo "red: test${features:+ $features}" >> "$reds"
               echo "::endgroup::"
             else
@@ -425,6 +458,10 @@ jobs:
               done
             fi
           done < "$RUNNER_TEMP/rows"
+          # A full run in which no test ran is red, unless every file with a test is for another system (test-count.mjs decides and names them).
+          if [ -z "$ONLY" ]; then
+            node scripts/ci/test-count.mjs crate "$CRATE" "$SYSTEM" "$RUNNER_TEMP/test-output" || echo "red: no test ran on $SYSTEM" >> "$reds"
+          fi
           echo "reached=true" >> "$GITHUB_OUTPUT"
           if [ -s "$reds" ]; then cat "$reds"; exit 1; fi
       - name: Package the crate with the siblings crates.io lacks and check the archive

@@ -468,7 +468,7 @@ test("the crates of a run come from its job names: a title of 512 characters cut
 
 test("a rename out of a tested input is seen as its removal: the commit that renames clippy.toml is refused, and clippy.toml is named", async () => {
   const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "clippy.toml": "warn = true\n" });
-  fs.renameSync(path.join(dir, "clippy.toml"), path.join(dir, "clippy-renamed.toml"));
+  fs.renameSync(path.join(dir, "clippy.toml"), path.join(dir, "docs-clippy.md"));
   const second = commit(dir, {});
   await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes("clippy.toml"));
 });
@@ -477,6 +477,29 @@ test("a check run whose branch changed the check's workflow is refused, and the 
   const { dir, sha: wanted } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), [WORKFLOW]: "name: a\n" });
   const branch = commit(dir, { [WORKFLOW]: "name: b\n" });
   await assert.rejects(attempt({ root: dir, commit: wanted, runs: { 1: run(branch, { title: wanted }) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(WORKFLOW));
+});
+
+test("a changed file outside every crate and package folder counts for every crate: a fixture at the root that a test reads is refused", async () => {
+  const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "ax/skills/a.txt": "a\n" });
+  const second = commit(dir, { "ax/skills/a.txt": "b\n" });
+  await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes("ax/skills/a.txt"));
+});
+
+test("a changed docs file is not a change of the code: a pass is accepted", async () => {
+  const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "docs/guide.md": "a\n" });
+  const second = commit(dir, { "docs/guide.md": "b\n" });
+  assert.deepEqual(await attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), { commit: second, proofs: { linux: "1" } });
+});
+
+test("another crate's folder that this crate's sources read by a relative path is refused when it changes; one that is not read is accepted", async () => {
+  const reads = { ...base, ...crateFiles("x", { deps: X_DEPS }), ...crateFiles("other"), "crates/x/src/lib.rs": 'pub const DATA: &str = include_str!("../other/data.txt");\n', "crates/other/data.txt": "one\n" };
+  const { dir, sha: first } = repo(reads);
+  const second = commit(dir, { "crates/other/data.txt": "two\n" });
+  await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes("crates/other/data.txt"));
+
+  const quiet = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), ...crateFiles("other"), "crates/other/data.txt": "one\n" });
+  const next = commit(quiet.dir, { "crates/other/data.txt": "two\n" });
+  assert.deepEqual(await attempt({ root: quiet.dir, commit: next, runs: { 1: run(quiet.sha) }, jobs: { 1: [job("check (x)")] } }), { commit: next, proofs: { linux: "1" } });
 });
 
 test("a title in any other form is refused: the old form, a publish, or a run for only some crates", async () => {
