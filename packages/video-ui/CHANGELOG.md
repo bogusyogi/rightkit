@@ -2,6 +2,8 @@
 
 ## 0.3.1
 
+- **Fixed:** deleting words also removed the footage playing under an unlinked audio copy of the same source. Not built or run. (RightKit audit r12 V1)
+
 - **Fixed:** deleting a transcript selection that was placed in two or more places removed the wrong footage: each ripple delete shifted the next one. The spans are now merged and deleted latest first, in one undo step. Not built or run. (RightKit audit r12 V1)
 
 ## 0.3.0
