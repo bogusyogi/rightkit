@@ -147,21 +147,10 @@ pub(crate) fn strip_body_headers(headers: &mut Vec<(String, String)>) {
     headers.retain(|(name, _)| !BODY_HEADERS.iter().any(|b| name.eq_ignore_ascii_case(b)));
 }
 
-fn default_port(scheme: &str) -> u16 {
-    if scheme.eq_ignore_ascii_case("https") {
-        443
-    } else {
-        80
-    }
-}
-
-/// `(scheme, host, port)` of an absolute http(s) URL, lowercased, or `None`.
+/// Canonical `(scheme, host, port)` of an absolute http(s) URL, or `None`. A `None` on either
+/// side of a redirect is another origin.
 pub(crate) fn origin(url: &str) -> Option<(String, String, u16)> {
-    let uri: Uri = url.parse().ok()?;
-    let scheme = uri.scheme_str()?.to_ascii_lowercase();
-    let host = crate::netpolicy::normalize_host(uri.host()?);
-    let port = uri.port_u16().unwrap_or_else(|| default_port(&scheme));
-    Some((scheme, host, port))
+    crate::netpolicy::authority_origin(url).map(|(origin, _)| origin)
 }
 
 /// Scheme of an absolute URL, lowercased.
@@ -193,8 +182,11 @@ pub(crate) fn resolve_location(base: &str, location: &str) -> Option<String> {
     }
     let base_uri: Uri = base.parse().ok()?;
     let scheme = base_uri.scheme_str()?;
-    let authority = base_uri.authority()?.as_str();
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = base_uri.host()?;
+    let host_port = match base_uri.port() {
+        Some(port) => format!("{host}:{}", port.as_str()),
+        None => host.to_string(),
+    };
 
     let first_segment = location.split(['/', '?']).next().unwrap_or("");
     let absolute = if first_segment.contains(':') {

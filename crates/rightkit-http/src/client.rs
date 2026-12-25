@@ -2144,7 +2144,11 @@ impl Client {
             // Shape and approved-origin rules, after the scheme rules above so their errors
             // keep precedence. Nothing is sent to a refused target.
             redirect::vet_redirect(&req.url, &next_url, req.approved_redirect_origins.as_ref())?;
-            if redirect::origin(&url) != redirect::origin(&next_url) {
+            let same_origin = matches!(
+                (redirect::origin(&url), redirect::origin(&next_url)),
+                (Some(from), Some(to)) if from == to
+            );
+            if !same_origin {
                 redirect::strip_cross_origin(&mut headers, secrets);
             }
             if let Some(scope) = &req.credential_scope {
