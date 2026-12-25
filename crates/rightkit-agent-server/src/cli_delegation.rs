@@ -190,6 +190,7 @@ pub async fn dispatch_cli_spawn(
             parent_agent_id: &parent_agent_id,
         },
         &child_runtime_options,
+        &child_workspace_root,
     )
     .await
     {
@@ -553,6 +554,7 @@ async fn prepare_child_runtime(
     resolution: &RuntimeResolution,
     identity: ChildIdentity<'_>,
     child_options: &crate::api::SessionRuntimeOptions,
+    child_workspace_root: &std::path::Path,
 ) -> Result<PreparedChildRuntime, String> {
     let ChildIdentity {
         binding_id,
@@ -650,7 +652,8 @@ async fn prepare_child_runtime(
     let attestation = matched.row;
     let attestation_inputs = matched.inputs;
     let tools = child_options.allowed_tools.clone();
-    let workspace = std::fs::canonicalize(&parent.workspace_root)
+    // The gateway looks the lease up by the child session's own root, a worktree when it has one.
+    let workspace = std::fs::canonicalize(child_workspace_root)
         .map_err(|error| format!("child workspace: {error}"))?;
     let now = crate::api::now_iso();
     let lease_id = format!("lease-{}", crate::startup::request_token()?);
