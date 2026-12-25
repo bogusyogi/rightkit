@@ -117,3 +117,26 @@ fn ignore_entries() -> Vec<String> {
         ".audit/".to_string(),
     ]
 }
+
+#[cfg(test)]
+mod gitignore_tests {
+    use super::*;
+
+    #[test]
+    fn a_gitignore_that_is_not_text_is_left_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("rk-init-ignore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".gitignore");
+        std::fs::write(&path, b"keep\n\xff\n").unwrap();
+        let ran = run(InitArgs {
+            root: dir.clone(),
+            json: false,
+            write: true,
+            dry_run: false,
+        });
+        let kept = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(ran.is_err());
+        assert_eq!(kept, b"keep\n\xff\n");
+    }
+}
