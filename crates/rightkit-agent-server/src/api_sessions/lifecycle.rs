@@ -2698,3 +2698,44 @@ mod removed_session_shell_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tombstone_tests {
+    use super::*;
+    use crate::api::SessionRuntimeOptions;
+
+    fn marked(state: &DaemonState, id: &str) -> bool {
+        lock_recover(&state.deleted_session_ids, "deleted_session_ids").contains(id)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_deleted_id_can_be_used_again_and_an_unknown_one_is_not_marked() {
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().to_str().unwrap();
+        let delete = |id: &str| {
+            delete_session_handler(State(state.clone()), Path(id.to_string()), HeaderMap::new())
+        };
+        let create = || {
+            state.create_session_with_options(
+                "used-again",
+                None,
+                root,
+                "t",
+                None,
+                SessionRuntimeOptions::default(),
+            )
+        };
+
+        assert_eq!(
+            delete("never-was").await.err(),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert!(!marked(&state, "never-was"));
+
+        create();
+        delete("used-again").await.expect("deleted");
+        create();
+        assert!(!marked(&state, "used-again"));
+    }
+}
