@@ -853,8 +853,7 @@ impl KeywordSpotter {
             .map(|t| self.symbols.symbol(*t as i32).to_string())
             .collect();
         let keyword = if result.keyword.is_empty() {
-            let joined: String = tokens.concat();
-            joined.chars().skip(1).collect()
+            label_from_tokens(&tokens)
         } else {
             result.keyword.clone()
         };
@@ -1118,6 +1117,12 @@ impl KeywordStream {
     fn take_new_result(&mut self) -> Option<Detected> {
         self.result.take_unreported(&mut self.reported_last_frame)
     }
+}
+
+/// The text of a keyword that has no label of its own: its tokens joined, a word mark (`▁`) read
+/// as the space it stands for.
+fn label_from_tokens(tokens: &[String]) -> String {
+    tokens.concat().replace('\u{2581}', " ").trim().to_string()
 }
 
 #[cfg(test)]
