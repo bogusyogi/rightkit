@@ -32,6 +32,8 @@ mod mac {
 
     /// The app's own pages in an app window.
     const APP: &str = "tauri://localhost";
+    /// The origin the content window may open as a popup.
+    const POPUP: &str = "https://popup.example";
 
     /// Asks for one device (`video` or `audio`) and says what it got in the document's title.
     fn page(device: &str) -> String {
@@ -57,6 +59,7 @@ mod mac {
                     let knows: bool = msg_send![&*preferences, respondsToSelector: sel!(_setMockCaptureDevicesEnabled:)];
                     assert!(knows, "this WebKit has no mock capture devices");
                     let () = msg_send![&*preferences, _setMockCaptureDevicesEnabled: true];
+                    let () = msg_send![&*preferences, setJavaScriptCanOpenWindowsAutomatically: true];
                     let base = NSURL::URLWithString(&NSString::from_str(origin)).expect("base url");
                     let page = NSString::from_str(&page);
                     let _: Option<Retained<AnyObject>> =
@@ -97,6 +100,25 @@ mod mac {
         }
     }
 
+    /// The window whose label starts with `prefix`, once it is there.
+    fn opened(app: &AppHandle<Wry>, prefix: &str) -> WebviewWindow<Wry> {
+        let end = Instant::now() + DEADLINE;
+        loop {
+            let found = app
+                .webview_windows()
+                .into_iter()
+                .find(|(label, _)| label.starts_with(prefix));
+            if let Some((_, window)) = found {
+                return window;
+            }
+            assert!(
+                Instant::now() < end,
+                "the popup never opened as a window of the shell"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn app_window(app: &AppHandle<Wry>, label: &str) -> WebviewWindow<Wry> {
         windows::builder(app, label, WebviewUrl::App("index.html".into()))
             .visible(true)
@@ -107,6 +129,7 @@ mod mac {
     fn journey(app: &AppHandle<Wry>) {
         let spec = ContentWebviewSpec::new("content", &format!("{ORIGIN}/"))
             .allow_origin(ORIGIN)
+            .popup_origin(POPUP)
             .app_acl_manifest(true);
         let label = content_webview::open(app, &spec).expect("open the content window");
         let content = app.get_webview_window(&label).expect("the window");
@@ -114,6 +137,14 @@ mod mac {
             asked(&content, ORIGIN, "video"),
             "NotAllowedError",
             "a content window asking for the camera the host allowed its own pages"
+        );
+        content
+            .eval("window.open('https://popup.example/','','width=400,height=300')")
+            .expect("open a popup");
+        assert_eq!(
+            asked(&opened(app, "content-popup-"), POPUP, "video"),
+            "NotAllowedError",
+            "a popup of a content window asking for the camera"
         );
         assert_eq!(
             asked(&app_window(app, "allowed"), APP, "video"),
