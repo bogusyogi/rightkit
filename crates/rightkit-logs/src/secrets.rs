@@ -40,25 +40,48 @@ pub enum Shape {
 /// One secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
-    /// Where the word that names it starts (`Bearer`, the name of `name=value`), else `start`.
+    /// Where `Bearer` or `Basic` starts for a header credential, else `start`: the name of
+    /// `name=value` is never part of a span, so it stays whatever the caller does.
     pub from: usize,
     pub start: usize,
     pub end: usize,
     pub shape: Shape,
 }
 
-/// Names whose value is a secret whatever it looks like.
-const NAMES: &[&str] = &[
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "PASSWD",
-    "PASSPHRASE",
-    "API_KEY",
-    "APIKEY",
-    "PRIVATE_KEY",
-    "ACCESS_KEY",
-    "CREDENTIAL",
+/// Name words whose value a person chose, so digits alone are still the secret. `pin` is one
+/// too, but only as a whole word: `spin` is not.
+const LOGIN_NAMES: &[&str] = &["password", "passwd", "passphrase"];
+
+/// Name words of a generated secret: digits alone under one are a count or a lifetime.
+const KEY_NAMES: &[&str] = &[
+    "secret",
+    "token",
+    "apikey",
+    "privatekey",
+    "accesskey",
+    "secretkey",
+];
+
+/// The other name words whose value is a secret whatever it looks like.
+const OTHER_NAMES: &[&str] = &["credential"];
+
+/// Last words of a name that say its value is a count, a limit or a label (as is a last word that
+/// ends in `tokens`). Such a value still meets the shape rules.
+const PLAIN_LAST_WORDS: &[&str] = &["count", "limit", "expiry", "type", "id"];
+
+/// Values that say what kind of thing goes there, not the thing.
+const PLAIN_VALUES: &[&str] = &[
+    "true",
+    "false",
+    "null",
+    "string",
+    "number",
+    "boolean",
+    "required",
+    "optional",
+    "undefined",
+    "none",
+    "str",
 ];
 
 /// Names whose value is a secret only when it also looks random (see [`looks_random`]), so that
@@ -115,14 +138,15 @@ pub fn tokens(text: &[u8]) -> Vec<Found> {
 
 /// [`tokens`], and the values under secret names that `accept` takes. `accept` gets the value and
 /// whether it stands in quotes: how long or how random a named value must be is the caller's
-/// policy. Spans come in order and apart from each other, and start and end between characters
-/// when `text` is UTF-8.
+/// policy. A value that is a type or schema word is never reported, nor digits alone under a
+/// token, key or secret name. Spans come in order and apart from each other, and start and end
+/// between characters when `text` is UTF-8.
 pub fn find(text: &[u8], accept: impl Fn(&[u8], bool) -> bool) -> Vec<Found> {
     scan(text, Some(&accept))
 }
 
 /// `text` with each of `found` (as [`find`] returns them for this text) replaced by `marker`'s
-/// text. `whole` takes the word that names the secret with it.
+/// text. `whole` takes the `Bearer` or `Basic` of a header credential with it.
 pub fn replace(
     text: &str,
     found: &[Found],
@@ -143,14 +167,102 @@ pub fn replace(
 
 /// Whether a value under `name` is a secret whatever it looks like.
 pub fn is_secret_name(name: &[u8]) -> bool {
-    NAMES.iter().any(|word| has_word(name, word.as_bytes()))
+    !is_plain_name(name)
+        && (is_login_name(name) || names_any(name, KEY_NAMES) || names_any(name, OTHER_NAMES))
 }
 
 /// Whether a value under `name` is a secret when it also looks random.
 pub fn is_weak_secret_name(name: &[u8]) -> bool {
-    WEAK_NAMES
+    !is_plain_name(name)
+        && WEAK_NAMES
+            .iter()
+            .any(|word| has_word(name, word.as_bytes()))
+}
+
+/// The words of a name, lower-cased: split at `_`, `-`, `.` and at a change of case.
+fn name_words(name: &[u8]) -> Vec<Vec<u8>> {
+    let mut words: Vec<Vec<u8>> = Vec::new();
+    let mut open = false;
+    for (at, &b) in name.iter().enumerate() {
+        if !b.is_ascii_alphanumeric() {
+            open = false;
+            continue;
+        }
+        let hump = b.is_ascii_uppercase() && at > 0 && {
+            let before = name[at - 1];
+            before.is_ascii_lowercase()
+                || before.is_ascii_digit()
+                || (before.is_ascii_uppercase()
+                    && name.get(at + 1).is_some_and(u8::is_ascii_lowercase))
+        };
+        if !open || hump {
+            words.push(Vec::new());
+            open = true;
+        }
+        if let Some(word) = words.last_mut() {
+            word.push(b.to_ascii_lowercase());
+        }
+    }
+    words
+}
+
+/// Whether a word of `name`, or two words that follow each other, is one of `wanted`: as it
+/// stands, with digits or a plural `s` after it, or at the end of a compound (`PGPASSWORD`).
+/// A word that only starts with one (`secretary`) is not it.
+fn names_any(name: &[u8], wanted: &[&str]) -> bool {
+    let words = name_words(name);
+    let pairs = words.windows(2).map(|pair| pair.concat());
+    words.iter().cloned().chain(pairs).any(|word| {
+        let word = without_digits(&word);
+        let single = word.strip_suffix(b"s".as_slice()).unwrap_or(word);
+        wanted
+            .iter()
+            .any(|want| word.ends_with(want.as_bytes()) || single.ends_with(want.as_bytes()))
+    })
+}
+
+fn without_digits(word: &[u8]) -> &[u8] {
+    let end = word
         .iter()
-        .any(|word| has_word(name, word.as_bytes()))
+        .rposition(|b| !b.is_ascii_digit())
+        .map_or(0, |last| last + 1);
+    &word[..end]
+}
+
+fn is_login_name(name: &[u8]) -> bool {
+    names_any(name, LOGIN_NAMES)
+        || name_words(name)
+            .iter()
+            .any(|word| without_digits(word) == b"pin")
+}
+
+fn is_plain_name(name: &[u8]) -> bool {
+    name_words(name).last().is_some_and(|last| {
+        last.ends_with(b"tokens")
+            || PLAIN_LAST_WORDS
+                .iter()
+                .any(|word| last.as_slice() == word.as_bytes())
+    })
+}
+
+/// Whether `value` under `name` is plainly no secret: a type or schema word, or digits alone
+/// under a token, key or secret name. Code punctuation after it (`string)`, `null}`) is not part
+/// of it.
+fn is_plain_value(name: &[u8], value: &[u8]) -> bool {
+    let end = value
+        .iter()
+        .rposition(|b| !b"()[]{}<>|?.;:,".contains(b))
+        .map_or(0, |last| last + 1);
+    let word = &value[..end];
+    if word.is_empty() {
+        return false;
+    }
+    if word.iter().all(u8::is_ascii_digit) {
+        return !is_login_name(name) && names_any(name, KEY_NAMES);
+    }
+    PLAIN_VALUES
+        .iter()
+        .any(|plain| word.eq_ignore_ascii_case(plain.as_bytes()))
 }
 
 fn has_word(name: &[u8], word: &[u8]) -> bool {
@@ -303,12 +415,11 @@ fn header_credential(text: &[u8], start: usize, word_end: usize) -> Option<Found
     let ends_in = |end: usize, word: &[u8]| {
         end >= word.len() && text[end - word.len()..end].eq_ignore_ascii_case(word)
     };
+    // The quotes of `"Authorization": "Basic x"` stand between the name and the scheme.
     let under_authorization = |from: usize| {
-        let before = text[..from].trim_ascii_end();
-        before.strip_suffix(b":".as_slice()).is_some_and(|name| {
-            let name = name.trim_ascii_end();
-            ends_in_word(name, b"authorization")
-        })
+        without_quoting(&text[..from])
+            .strip_suffix(b":".as_slice())
+            .is_some_and(|name| ends_in_word(without_quoting(name), b"authorization"))
     };
     let from = if word_end - start >= 6 && ends_in(word_end, b"bearer") {
         word_end - 6
@@ -329,7 +440,15 @@ fn header_credential(text: &[u8], start: usize, word_end: usize) -> Option<Found
     while end > value && text[end - 1] == b'.' {
         end -= 1;
     }
-    let min = if under_authorization(from) { 12 } else { 16 };
+    // Under `Authorization: Basic` a short `user:pass` counts.
+    let min = match (
+        under_authorization(from),
+        from == start && word_end - start == 5,
+    ) {
+        (true, true) => 8,
+        (true, false) => 12,
+        (false, _) => 16,
+    };
     (end - value >= min).then(|| Found {
         from,
         start: value,
@@ -337,6 +456,15 @@ fn header_credential(text: &[u8], start: usize, word_end: usize) -> Option<Found
         // A token with a shape of its own keeps that name.
         shape: shape_in(&text[value..end]).map_or(Shape::Bearer, |(_, shape)| shape),
     })
+}
+
+/// `text` without the spaces, quotes and backslashes that end it.
+fn without_quoting(text: &[u8]) -> &[u8] {
+    let end = text
+        .iter()
+        .rposition(|b| !(b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'\\')))
+        .map_or(0, |last| last + 1);
+    &text[..end]
 }
 
 fn ends_in_word(text: &[u8], word: &[u8]) -> bool {
@@ -480,7 +608,9 @@ fn private_keys(text: &[u8]) -> Vec<Found> {
     found
 }
 
-fn url_passwords(text: &[u8], found: &mut Vec<Found>) {
+/// The password of each `scheme://user:password@host`, at any length.
+fn url_passwords(text: &[u8]) -> Vec<Found> {
+    let mut found = Vec::new();
     let mut at = 0;
     while let Some(next) = position(&text[at..], b"://") {
         let start = at + next + 3;
@@ -489,14 +619,24 @@ fn url_passwords(text: &[u8], found: &mut Vec<Found>) {
         });
         at = start;
         let authority = &text[start..end];
-        let Some(host) = authority.iter().position(|b| *b == b'@') else {
+        // The last `@`: a password may hold one.
+        let Some(host) = authority.iter().rposition(|b| *b == b'@') else {
             continue;
         };
         let Some(colon) = authority[..host].iter().position(|b| *b == b':') else {
             continue;
         };
+        let in_query = |b: &u8| matches!(b, b'?' | b'#');
         let password = &authority[colon + 1..host];
-        if password.len() >= 6 && !is_marker(password) {
+        // `host?a:b@c` has no user, and `host:8080?to=a@b` is a port and a query.
+        let port_then_query = password
+            .iter()
+            .position(in_query)
+            .is_some_and(|mark| mark > 0 && password[..mark].iter().all(u8::is_ascii_digit));
+        if authority[..colon].iter().any(in_query) || port_then_query {
+            continue;
+        }
+        if !password.is_empty() && !is_marker(password) {
             found.push(Found {
                 from: start + colon + 1,
                 start: start + colon + 1,
@@ -505,6 +645,7 @@ fn url_passwords(text: &[u8], found: &mut Vec<Found>) {
             });
         }
     }
+    found
 }
 
 fn is_marker(value: &[u8]) -> bool {
@@ -517,6 +658,7 @@ type Accept<'a> = dyn Fn(&[u8], bool) -> bool + 'a;
 
 fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
     let keys = private_keys(text);
+    let urls = url_passwords(text);
     let mut found = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -566,6 +708,10 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
         let Some(separator_end) = after_separator(text, end) else {
             continue;
         };
+        // `https://token:pw@host`: the URL's password is the secret, and the host stays.
+        if urls.iter().any(|url| url.start == separator_end) {
+            continue;
+        }
         let strong = is_secret_name(word);
         if !strong && !is_weak_secret_name(word) {
             continue;
@@ -574,9 +720,15 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
             continue;
         };
         let value = &text[value_start..value_end];
-        if !is_marker(value) && (strong || looks_random(value)) && accept(value, quoted) {
+        // `token: Bearer x`: the secret follows the scheme, and the next turn finds it.
+        if !is_marker(value)
+            && !value.eq_ignore_ascii_case(b"bearer")
+            && !is_plain_value(word, value)
+            && (strong || looks_random(value))
+            && accept(value, quoted)
+        {
             found.push(Found {
-                from: start,
+                from: value_start,
                 start: value_start,
                 end: value_end,
                 shape: Shape::Assigned,
@@ -584,7 +736,7 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
             i = value_end;
         }
     }
-    url_passwords(text, &mut found);
+    found.extend(urls);
     found.extend(keys);
     found.sort_by_key(|secret| (secret.start, std::cmp::Reverse(secret.end)));
     // `PRIVATE_KEY="-----BEGIN ..."` is both a named value and a key block. Callers slice between
@@ -672,10 +824,23 @@ mod tests {
         );
         let secret = format!("123456789:{body}");
         row(Shape::Telegram, format!("bot {secret}"), secret);
+        for (text, password) in [
+            ("postgres://app:hunter2x@db/main", "hunter2x"),
+            ("redis://:pw9@cache:6379", "pw9"),
+            ("https://token:x-oauth@github.com/org/repo", "x-oauth"),
+            ("mysql://app:p@ss99@db", "p@ss99"),
+        ] {
+            row(Shape::UrlPassword, text.into(), password.into());
+        }
         row(
-            Shape::UrlPassword,
-            "postgres://app:hunter2x@db/main".into(),
-            "hunter2x".into(),
+            Shape::Bearer,
+            r#"{"Authorization": "Basic dXNlcjpw"}"#.into(),
+            "dXNlcjpw".into(),
+        );
+        row(
+            Shape::Bearer,
+            format!("token: Bearer opaque~{body}"),
+            format!("opaque~{body}"),
         );
         for begin in ["PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"] {
             // With and without an END line.
@@ -699,7 +864,16 @@ mod tests {
             ("passphrase = abcdef123456", "abcdef123456"),
             ("x-api-key: abcdef123456", "abcdef123456"),
             ("APIKEY=abcdef123456", "abcdef123456"),
-            ("aws_access_key_id=abcdef123456", "abcdef123456"),
+            ("aws_access_key=abcdef123456", "abcdef123456"),
+            ("PGPASSWORD=abcdef123456", "abcdef123456"),
+            ("clientSecret: abcdef123456", "abcdef123456"),
+            ("secretKey=abcdef123456", "abcdef123456"),
+            ("password=12345678", "12345678"),
+            ("secrets:\n  password: hunter2secret", "hunter2secret"),
+            (
+                "token_type=bearer&access_token=abcdef123456",
+                "abcdef123456",
+            ),
             ("private_key: abcdef123456", "abcdef123456"),
             ("credential=abcdef123456", "abcdef123456"),
             (
@@ -751,20 +925,64 @@ mod tests {
             "cache_key=aaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "token=[redacted]",
             "password=[[CR_SECRET_ASSIGNED_1]]",
+            "GET http://localhost:3000?email=someone@example.com",
         ] {
             assert_eq!(found(text), Vec::new(), "{text}");
         }
     }
 
     #[test]
-    fn the_name_stays_or_goes_as_the_caller_says() {
-        let text = "export GITHUB_TOKEN=abcdef123456 now";
+    fn harmless_coding_lines_stay() {
+        for text in [
+            r#""max_tokens": 200000"#,
+            "input_tokens: 1234567",
+            "tokens = 128000",
+            "token: string",
+            "password: required",
+            "access_token_expiry: 3600000",
+            "TOKEN_LIMIT=1000000",
+            "secretary: Mr Smithson",
+            r#""token: string""#,
+            r#""password: required""#,
+            "login(token: String)",
+            "password=undefined;",
+            "api_key: optional",
+            "secret: 123456789",
+            "credential_type: service_account",
+            "api_key_id=abcdefgh",
+            "tokenCount: abcdefgh",
+        ] {
+            // The strictest caller: it takes every value it is asked about.
+            assert_eq!(find(text.as_bytes(), |_, _| true), Vec::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_value_goes_and_the_name_stays() {
+        for (text, want) in [
+            ("GITHUB_TOKEN=abc123def456", "GITHUB_TOKEN=X"),
+            (r#""password": "hunter2!""#, r#""password": "X""#),
+            ("client_secret=abcdef", "client_secret=X"),
+            (
+                "postgres://user:pw12345@host/db",
+                "postgres://user:X@host/db",
+            ),
+            ("password=12345678", "password=X"),
+        ] {
+            let secrets = find(text.as_bytes(), |value, quoted| quoted || value.len() >= 6);
+            for whole in [false, true] {
+                assert_eq!(replace(text, &secrets, whole, |_| "X"), want);
+            }
+        }
+        let text = "Authorization: Basic dXNlcjpwYXNzd29yZA==";
         let secrets = found(text);
         assert_eq!(
             replace(text, &secrets, false, |_| "X"),
-            "export GITHUB_TOKEN=X now"
+            "Authorization: Basic X"
         );
-        assert_eq!(replace(text, &secrets, true, |_| "X"), "export X now");
-        assert_eq!(tokens(text.as_bytes()), Vec::new());
+        assert_eq!(replace(text, &secrets, true, |_| "X"), "Authorization: X");
+        assert_eq!(tokens(b"export GITHUB_TOKEN=abcdef123456"), Vec::new());
+        let cut = concat!("PRIVATE_KEY=\"-----", "BEGIN PRIVATE KEY-----\nFAKEBODY");
+        assert_eq!(replace(cut, &found(cut), true, |_| "X"), "PRIVATE_KEY=\"X");
     }
 }
