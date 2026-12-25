@@ -2,6 +2,7 @@
 
 Remote pages shown as children of a Tauri window. `ContentViews` creates, places, shows, hides and closes one view per key,
 each with its own profile, and clears a profile's stored data. The page gets no IPC, no downloads and no DevTools.
+Device permissions are refused without a prompt. A pause request holds until the view is shown again. On macOS, frames inside an allowed page may come from other sites.
 
 The application supplies the parent window, the label prefixes, the popup cap (`ViewsConfig`), the rule for which URLs may
 load (`ViewSpec::allow`), whether a refusal blocks or is only reported (`OriginPolicy`), the profile folder, the user agent and

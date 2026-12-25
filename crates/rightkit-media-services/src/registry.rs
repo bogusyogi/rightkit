@@ -5,7 +5,7 @@
 //! into the binary, so web content or another program cannot edit it).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use url::Url;
 
@@ -81,6 +81,11 @@ pub struct Defaults {
     pub navigation_policy: NavigationPolicy,
     #[serde(default)]
     pub exclusive_audio: ExclusiveAudio,
+    /// macOS only: its web views leave out Safari's name and version, and services refuse them for it.
+    /// Must describe the real engine (Safari/WebKit); never another browser. The host puts the
+    /// installed Safari's version in place of `{safari}`.
+    #[serde(default)]
+    pub user_agent_mac: Option<String>,
 }
 
 fn default_warm_seconds() -> u64 {
@@ -99,13 +104,17 @@ pub struct Service {
     /// One to three characters for the rail button.
     #[serde(default)]
     pub short: Option<String>,
+    /// The service's own site icon (https). The letters stand in until it loads.
+    #[serde(default)]
+    pub icon: Option<String>,
     #[serde(default)]
     pub kind: Kind,
     pub home: String,
     /// Search URL template; `{q}` is replaced by the URL-encoded query.
     #[serde(default)]
     pub search: Option<String>,
-    /// Registrable domains this service may navigate to (subdomains included).
+    /// Registrable domains this service may navigate to (subdomains included). `@name` stands for
+    /// every domain of that group (`Registry::groups`).
     #[serde(default)]
     pub allow: Vec<String>,
     #[serde(default)]
@@ -124,10 +133,6 @@ pub struct Service {
     /// any credentials in the URL are dropped before it is stored.
     #[serde(default)]
     pub keep_query: Vec<String>,
-    /// macOS only, and only if M0 shows the default agent is rejected.
-    /// Must describe the real engine (Safari/WebKit); never another browser.
-    #[serde(default)]
-    pub user_agent_mac: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
     /// Path fragments (`|`-separated) that mark a page as a title page, for "recently opened".
@@ -143,13 +148,31 @@ pub struct Registry {
     #[serde(default)]
     pub schema: u32,
     pub defaults: Defaults,
+    /// Domains several services share, such as one company's country sign-in hosts.
+    #[serde(default)]
+    pub groups: HashMap<String, Vec<String>>,
     pub services: Vec<Service>,
 }
 
 impl Registry {
     pub fn parse(json: &str) -> Result<Self, String> {
-        let registry: Registry =
+        let mut registry: Registry =
             serde_json::from_str(json).map_err(|e| format!("services.json: {e}"))?;
+        for svc in &mut registry.services {
+            let mut allow = Vec::new();
+            for entry in &svc.allow {
+                match entry.strip_prefix('@') {
+                    None => allow.push(entry.clone()),
+                    Some(name) => allow.extend_from_slice(
+                        registry
+                            .groups
+                            .get(name)
+                            .ok_or_else(|| format!("{}: no group {name:?}", svc.id))?,
+                    ),
+                }
+            }
+            svc.allow = allow;
+        }
         registry.validate()?;
         Ok(registry)
     }
@@ -333,6 +356,26 @@ mod tests {
         assert!(!netflix.allows(&url("https://netflix.com.evil.example/")));
         assert!(!netflix.allows(&url("file:///etc/passwd")));
         assert!(!netflix.allows(&url("about:blank")));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_group_stands_for_its_domains() {
+        let json = |allow: &str| {
+            format!(
+                r#"{{"defaults":{{}},"groups":{{"google":["google.com","google.co.in"]}},"services":[
+                {{"id":"a","name":"A","home":"https://a.example/","allow":["a.example","{allow}"]}}]}}"#
+            )
+        };
+        let reg = Registry::parse(&json("@google")).unwrap();
+        let svc = reg.get("a").unwrap();
+        assert!(svc.allows(&url("https://accounts.google.co.in/accounts/SetSID")));
+        assert!(!svc.allows(&url("https://accounts.google.co.in.evil.example/")));
+        assert!(
+            Registry::parse(&json("@nope"))
+                .unwrap_err()
+                .contains("nope")
+        );
     }
 
     // rk-test: pure

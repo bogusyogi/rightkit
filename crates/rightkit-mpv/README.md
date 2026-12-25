@@ -6,3 +6,4 @@ The host supplies the verified mpv binary (`find_mpv`), the window title and any
 
 On Windows, `surface::{create_child, place, destroy}` makes and manages the child window passed to mpv as `--wid`.
 They act only on windows `create_child` made, on the thread that owns them.
+Keys and clicks in mpv's window pause and seek; the others the host needs are reported in `PlayerState::input`.

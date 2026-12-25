@@ -5,6 +5,7 @@
 //! - **Watchlist**: a local list keyed by the catalogue id (IMDb or TMDB).
 //! - **Progress**: native playback positions, written at pause, seek, stop and on a timer by the caller; the source of
 //!   "continue watching".
+//! - **Watched**: what was played to its end, with a play count, or marked by the user.
 //! - **Unified search**: merges catalogue results by id only, and adds TMDB watch providers for a region when the
 //!   user has set a TMDB key. Availability is indicative, never proof of entitlement.
 //!
@@ -38,6 +39,8 @@ pub struct Limits {
     pub history_page: u64,
     /// Most recent progress rows considered for "continue watching".
     pub progress_scan: u32,
+    /// Watched entries returned by `watched`, newest first.
+    pub watched_page: u32,
     /// Progress below this many seconds is not worth resuming.
     pub min_resume_sec: f64,
     /// Progress at or above this fraction of the duration counts as finished.
@@ -89,11 +92,12 @@ fn db_err(e: impl std::fmt::Display) -> LibraryError {
 
 pub type Result<T> = std::result::Result<T, LibraryError>;
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "history, watchlist, progress",
-    up: Step::Sql(
-        "CREATE TABLE history (
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "history, watchlist, progress",
+        up: Step::Sql(
+            "CREATE TABLE history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             service_id TEXT NOT NULL,
             url TEXT NOT NULL,
@@ -120,9 +124,32 @@ const MIGRATIONS: &[Migration] = &[Migration {
             PRIMARY KEY (media_id, video_id)
         );
         CREATE INDEX progress_updated ON progress(updated_at DESC);",
-    ),
-    down: Some("DROP TABLE progress; DROP TABLE watchlist; DROP TABLE history;"),
-}];
+        ),
+        down: Some("DROP TABLE progress; DROP TABLE watchlist; DROP TABLE history;"),
+    },
+    Migration {
+        version: 2,
+        name: "watched",
+        // What was already played to its end counts as watched.
+        up: Step::Sql(
+            "CREATE TABLE watched (
+            media_id TEXT NOT NULL,
+            video_id TEXT NOT NULL DEFAULT '',
+            type TEXT NOT NULL,
+            name TEXT NOT NULL,
+            poster TEXT,
+            plays INTEGER NOT NULL DEFAULT 1,
+            watched_at INTEGER NOT NULL,
+            PRIMARY KEY (media_id, video_id)
+        );
+        CREATE INDEX watched_at_idx ON watched(watched_at DESC);
+        INSERT INTO watched (media_id, video_id, type, name, poster, watched_at)
+            SELECT media_id, video_id, type, name, poster, updated_at FROM progress
+            WHERE duration_sec > 0 AND position_sec >= duration_sec * 0.95;",
+        ),
+        down: Some("DROP TABLE watched;"),
+    },
+];
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -332,9 +359,26 @@ impl Library {
                 "positionSec and durationSec must be non-negative",
             ));
         }
-        self.conn
-            .lock().unwrap_or_else(|p| p.into_inner())
-            .execute(
+        let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let before: Option<(f64, f64)> = conn
+            .query_row(
+                "SELECT position_sec, duration_sec FROM progress WHERE media_id = ?1 AND video_id = ?2",
+                params![media_id, video_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?;
+        // Reaching the end counts once; the positions saved after it do not count again.
+        if self.finished(position, duration) && !before.is_some_and(|(p, d)| self.finished(p, d)) {
+            conn.execute(
+                "INSERT INTO watched (media_id, video_id, type, name, poster, watched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(media_id, video_id) DO UPDATE SET plays = plays + 1, watched_at = excluded.watched_at",
+                params![media_id, video_id, kind, name, poster(input), now_ms()],
+            )
+            .map_err(db_err)?;
+        }
+        conn.execute(
                 "INSERT INTO progress (media_id, video_id, type, name, poster, position_sec, duration_sec, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(media_id, video_id) DO UPDATE SET type = excluded.type, name = excluded.name,
@@ -359,6 +403,76 @@ impl Library {
             .optional()
             .map_err(db_err)?;
         Ok(row.and_then(|(pos, dur)| self.resumable(pos, dur).then_some(pos)))
+    }
+
+    /// `{ mediaId, type, name, poster?, videoIds?, watched }`. Without `videoIds` it is the title itself (a film).
+    /// A saved position goes either way: a watched video has nothing to resume, and one that is not starts over.
+    pub fn set_watched(&self, input: &Value) -> Result<()> {
+        let media_id = req_text(input, "mediaId", self.limits.media_id_chars)?;
+        let kind = req_text(input, "type", self.limits.type_chars)?;
+        let name = req_text(input, "name", self.limits.name_chars)?;
+        let on = input
+            .get("watched")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| LibraryError::new("invalid_input", "watched must be true or false"))?;
+        let videos: Vec<String> = match input.get("videoIds").and_then(Value::as_array) {
+            Some(ids) => ids
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            None => vec![String::new()],
+        };
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction().map_err(db_err)?;
+        for video in &videos {
+            tx.execute(
+                "DELETE FROM progress WHERE media_id = ?1 AND video_id = ?2",
+                params![media_id, video],
+            )
+            .map_err(db_err)?;
+            if on {
+                tx.execute(
+                    "INSERT INTO watched (media_id, video_id, type, name, poster, watched_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(media_id, video_id) DO NOTHING",
+                    params![media_id, video, kind, name, poster(input), now_ms()],
+                )
+            } else {
+                tx.execute(
+                    "DELETE FROM watched WHERE media_id = ?1 AND video_id = ?2",
+                    params![media_id, video],
+                )
+            }
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)
+    }
+
+    /// `{ items: [{ mediaId, videoId?, type, name, poster?, plays, watchedAt }] }`, newest first.
+    pub fn watched(&self, media_id: Option<&str>) -> Result<Value> {
+        let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let mut stmt = conn
+            .prepare(
+                "SELECT media_id, video_id, type, name, poster, plays, watched_at FROM watched
+                 WHERE ?1 IS NULL OR media_id = ?1 ORDER BY watched_at DESC LIMIT ?2",
+            )
+            .map_err(db_err)?;
+        let items = stmt
+            .query_map(params![media_id, self.limits.watched_page], |r| {
+                Ok(json!({
+                    "mediaId": r.get::<_, String>(0)?,
+                    "videoId": Some(r.get::<_, String>(1)?).filter(|v| !v.is_empty()),
+                    "type": r.get::<_, String>(2)?,
+                    "name": r.get::<_, String>(3)?,
+                    "poster": r.get::<_, Option<String>>(4)?,
+                    "plays": r.get::<_, i64>(5)?,
+                    "watchedAt": r.get::<_, i64>(6)?,
+                }))
+            })
+            .map_err(db_err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        Ok(json!({ "items": items }))
     }
 
     /// Continue watching: unfinished items, newest first, one per title.
@@ -541,6 +655,10 @@ impl Library {
         json!({ "results": results, "providers": providers })
     }
 
+    fn finished(&self, position: f64, duration: f64) -> bool {
+        duration > 0.0 && position >= duration * self.limits.finished
+    }
+
     fn resumable(&self, position: f64, duration: f64) -> bool {
         position >= self.limits.min_resume_sec
             && (duration <= 0.0 || position < duration * self.limits.finished)
@@ -620,6 +738,7 @@ mod tests {
                 history_cap: 500,
                 history_page: 30,
                 progress_scan: 200,
+                watched_page: 5000,
                 min_resume_sec: 30.0,
                 finished: 0.95,
                 provider_lookups: 8,
@@ -721,6 +840,50 @@ mod tests {
 
     // rk-test: pure
     #[test]
+    fn what_was_watched_is_counted_once_and_can_be_changed() {
+        let (_d, lib) = lib();
+        let save = |pos: f64| {
+            lib.save_progress(&json!({"mediaId": "tt1", "type": "series", "videoId": "tt1:1:1", "name": "A", "positionSec": pos, "durationSec": 1000.0}))
+                .unwrap()
+        };
+        let list = || {
+            lib.watched(Some("tt1")).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        save(500.0);
+        assert!(list().is_empty());
+        save(960.0);
+        save(990.0);
+        assert_eq!(list().len(), 1);
+        assert_eq!(list()[0]["plays"], 1);
+        save(100.0);
+        save(970.0);
+        assert_eq!(list()[0]["plays"], 2);
+
+        let set = |ids: Value, on: bool| {
+            lib.set_watched(&json!({"mediaId": "tt1", "type": "series", "name": "A", "videoIds": ids, "watched": on}))
+                .unwrap()
+        };
+        set(json!(["tt1:1:1", "tt1:1:2"]), true);
+        assert_eq!(list().len(), 2);
+        set(json!(["tt1:1:1"]), false);
+        assert_eq!(list().len(), 1);
+        assert_eq!(list()[0]["videoId"], "tt1:1:2");
+        save(400.0);
+        set(json!(["tt1:1:1"]), true);
+        assert_eq!(lib.resume_position("tt1", Some("tt1:1:1")).unwrap(), None);
+        assert!(
+            lib.watched(Some("tt2")).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    // rk-test: pure
+    #[test]
     fn provider_answers_are_flattened_per_region() {
         let answer = json!({"results": {"IN": {
             "flatrate": [{"provider_id": 8, "provider_name": "Netflix"}],
@@ -759,6 +922,7 @@ mod tests {
                      VALUES ('a', 'https://x.example/1', 'One', 1);
                  INSERT INTO watchlist VALUES ('tt1', 'movie', 'A', 'https://x.example/p.jpg', 2);
                  INSERT INTO progress VALUES ('tt2', '', 'movie', 'B', NULL, 500.0, 1000.0, 3);
+                 INSERT INTO progress VALUES ('tt3', '', 'movie', 'C', NULL, 990.0, 1000.0, 1);
                  PRAGMA user_version = 1;",
             )
             .unwrap();
@@ -774,6 +938,10 @@ mod tests {
         );
         assert_eq!(lib.resume_position("tt2", None).unwrap(), Some(500.0));
         assert_eq!(lib.progress().unwrap()["items"][0]["mediaId"], "tt2");
+        // What the old database had played to its end is now in the watched list.
+        let watched = lib.watched(None).unwrap();
+        assert_eq!(watched["items"].as_array().unwrap().len(), 1);
+        assert_eq!(watched["items"][0]["mediaId"], "tt3");
     }
 
     // rk-test: pure

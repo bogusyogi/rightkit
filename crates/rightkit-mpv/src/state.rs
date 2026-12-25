@@ -33,6 +33,13 @@ pub struct Track {
     pub external: bool,
 }
 
+/// A named part of the file, from its start to the next one's.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Chapter {
+    pub title: String,
+    pub time: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerState {
@@ -47,6 +54,10 @@ pub struct PlayerState {
     pub title: Option<String>,
     pub audio_tracks: Vec<Track>,
     pub subtitle_tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+    /// The last key, click or pointer move in the picture, by the browser's key name. `input_count` grows with each.
+    pub input: String,
+    pub input_count: u64,
     /// What mpv reports it actually decodes with (`no` means software decode); not the option asked for.
     pub hwdec_current: Option<String>,
     /// A fixed error code: `load_failed`, `helper_exited`, `ipc_failed`.
@@ -66,6 +77,9 @@ impl Default for PlayerState {
             title: None,
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
+            chapters: Vec::new(),
+            input: String::new(),
+            input_count: 0,
             hwdec_current: None,
             error: None,
         }
@@ -91,7 +105,11 @@ pub struct Reducer {
     pending: bool,
     paused: bool,
     idle: bool,
+    pointer: Option<(Option<i64>, Option<i64>)>,
 }
+
+/// [`PlayerState::input`] for a pointer that moved over the picture.
+pub const POINTER_MOVE: &str = "PointerMove";
 
 impl Reducer {
     /// A new session starts: returns its id.
@@ -104,6 +122,7 @@ impl Reducer {
             status: Status::Loading,
             volume,
             speed,
+            input_count: self.state.input_count,
             ..PlayerState::default()
         };
         self.pending = true;
@@ -150,6 +169,7 @@ impl Reducer {
                 }
                 Publish::Now
             }
+            Incoming::Input(name) => self.input(name, Publish::Now),
             Incoming::Shutdown => {
                 self.fail("helper_exited");
                 Publish::Now
@@ -157,6 +177,12 @@ impl Reducer {
             Incoming::Property { name, data } => self.property(name, data),
             Incoming::Reply { .. } | Incoming::Other => Publish::No,
         }
+    }
+
+    fn input(&mut self, name: &str, publish: Publish) -> Publish {
+        self.state.input = name.to_owned();
+        self.state.input_count += 1;
+        publish
     }
 
     fn playing_status(&self) -> Status {
@@ -175,6 +201,21 @@ impl Reducer {
                     self.state.volume = v;
                 }
                 return Publish::Now;
+            }
+            // Only a move inside the picture counts; the first report says where the pointer already was.
+            "mouse-pos" => {
+                let at = data
+                    .get("hover")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    .then(|| (data["x"].as_i64(), data["y"].as_i64()));
+                let moved = at.is_some() && self.pointer.is_some() && at != self.pointer;
+                self.pointer = at.or(self.pointer);
+                return if moved {
+                    self.input(POINTER_MOVE, Publish::Tick)
+                } else {
+                    Publish::No
+                };
             }
             "speed" => {
                 if let Some(v) = data.as_f64() {
@@ -233,6 +274,10 @@ impl Reducer {
                 self.idle = data.as_bool().unwrap_or(false);
                 Publish::No
             }
+            "chapter-list" => {
+                self.state.chapters = parse_chapters(data);
+                Publish::Now
+            }
             "track-list" => {
                 let tracks = parse_tracks(data);
                 self.state.audio_tracks = tracks
@@ -247,6 +292,20 @@ impl Reducer {
             _ => Publish::No,
         }
     }
+}
+
+pub fn parse_chapters(data: &Value) -> Vec<Chapter> {
+    let Some(list) = data.as_array() else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|c| {
+            Some(Chapter {
+                title: c.get("title").and_then(Value::as_str)?.to_owned(),
+                time: c.get("time")?.as_f64()?,
+            })
+        })
+        .collect()
 }
 
 pub fn parse_tracks(data: &Value) -> Vec<Track> {
@@ -368,6 +427,37 @@ mod tests {
         assert_eq!(r.state.subtitle_tracks.len(), 1);
         assert!(r.state.audio_tracks[0].selected);
         assert_eq!(r.state.audio_tracks[1].title.as_deref(), Some("Original"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn chapters_belong_to_one_file() {
+        let mut r = Reducer::default();
+        r.begin();
+        r.apply(&Incoming::StartFile);
+        r.apply(&prop(
+            "chapter-list",
+            json!([{"title": "Intro", "time": 61.5}, {"time": 90.0}]),
+        ));
+        assert_eq!(r.state.chapters.len(), 1);
+        assert_eq!(r.state.chapters[0].time, 61.5);
+        r.begin();
+        assert!(r.state.chapters.is_empty());
+    }
+
+    // rk-test: pure
+    #[test]
+    fn input_in_the_picture_reaches_the_host() {
+        let mut r = Reducer::default();
+        let at = |x: i64, hover: bool| prop("mouse-pos", json!({"x": x, "y": 5, "hover": hover}));
+        assert_eq!(r.apply(&at(1, true)), Publish::No);
+        assert_eq!(r.apply(&at(1, true)), Publish::No);
+        assert_eq!(r.apply(&at(2, true)), Publish::Tick);
+        assert_eq!(r.apply(&at(2, false)), Publish::No);
+        assert_eq!(r.apply(&Incoming::Input("n".into())), Publish::Now);
+        assert_eq!((r.state.input.as_str(), r.state.input_count), ("n", 2));
+        r.begin();
+        assert_eq!(r.state.input_count, 2);
     }
 
     // rk-test: pure
