@@ -10,6 +10,7 @@ use crate::{
     SandboxPolicy, SignalScope, UnixSocketPolicy,
 };
 use rightkit_child_process::{git_program, run_git_read, CaptureOptions};
+use std::collections::BTreeSet;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -81,6 +82,11 @@ pub(crate) fn is_held(folder: &Path) -> bool {
 /// no network and, on Linux and macOS, no local sockets. On macOS launch services stay reachable.
 /// Hooks and the file monitor are off. `input` goes to its standard input.
 ///
+/// Windows: git runs a filter through a shell that cannot start in an app container. `Unsupported`,
+/// naming the filter, when a tracked file is under one, or a file of a branch that `switch`,
+/// `checkout` or `merge` names. Every configured filter is also required, so one met any other way
+/// stops git, which can leave the files part written.
+///
 /// `PermissionDenied`, with the reason in words, when the repository is not the one whose `.git` is
 /// nearest above `folder`, or its data lies elsewhere and does not name this folder as its worktree (a
 /// planted `.git` file, a submodule): git is then not started, in the sandbox or out of it.
@@ -93,16 +99,20 @@ pub fn run_git_write(
     let started = Instant::now();
     let places = granted(folder, timeout)?;
     let git = git_program(folder)?;
-    let settings = settings_out_of_reach(folder, timeout)?;
+    let listed = settings_out_of_reach(folder, timeout)?;
+    // Listed on Windows only, so empty elsewhere.
+    let filters = filter_names(&listed);
+    let top = &places[0];
+    let required = filters_required(top, &filters, timeout)?;
     let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    let command = SandboxCommand::new(&git)
-        .args(["-c", "core.fsmonitor=false", "-c"])
-        .arg(format!("core.hooksPath={nowhere}"))
-        .args(settings)
-        .args(args)
-        .cwd(crate::deny_read::strip_verbatim(folder.to_path_buf()))
-        .env("GIT_TERMINAL_PROMPT", "0");
-    let sandbox = Sandbox::new(ResourceAuthority::unlimited());
+    let command = |folder: &Path| {
+        SandboxCommand::new(&git)
+            .args(["-c", "core.fsmonitor=false", "-c"])
+            .arg(format!("core.hooksPath={nowhere}"))
+            .args(as_arguments(&listed))
+            .cwd(crate::deny_read::strip_verbatim(folder.to_path_buf()))
+            .env("GIT_TERMINAL_PROMPT", "0")
+    };
     let policy = policy(&places, &git);
     #[cfg(target_os = "linux")]
     let policy = users_config(folder, timeout)?
@@ -110,9 +120,32 @@ pub fn run_git_write(
         .filter(|file| file.is_file())
         .fold(policy, |policy, file| policy.allow_read(file));
     let _held = Held::new(&places);
+    let left = || timeout.saturating_sub(started.elapsed());
+    refuse_filtered_trees(top, args, &filters, timeout, |tree, paths| {
+        let source = format!("--source={tree}");
+        let asked = command(top).args(["check-attr", "-z", "--stdin", source.as_str(), "filter"]);
+        finished(&policy, asked, Some(paths), left())
+    })?;
+    finished(
+        &policy,
+        command(folder).args(required).args(args),
+        input,
+        left(),
+    )
+}
+
+/// Runs `command` under `policy` with `input` on its standard input, to the end.
+fn finished(
+    policy: &SandboxPolicy,
+    command: SandboxCommand,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> io::Result<SandboxOutput> {
+    let started = Instant::now();
+    let sandbox = Sandbox::new(ResourceAuthority::unlimited());
     let mut child = match input {
-        Some(_) => sandbox.spawn_piped(&policy, command),
-        None => sandbox.spawn(&policy, command),
+        Some(_) => sandbox.spawn_piped(policy, command),
+        None => sandbox.spawn(policy, command),
     }
     .map_err(crate::confine::to_io)?;
     // Beside the reads below, so that neither side waits for a full pipe.
@@ -133,8 +166,8 @@ pub fn run_git_write(
 }
 
 /// Windows: an app container cannot read the user's own git settings, and git goes on without them. The
-/// ones that decide what lands in the files, as arguments.
-fn settings_out_of_reach(folder: &Path, timeout: Duration) -> io::Result<Vec<String>> {
+/// ones that decide what lands in the files, as `config` lists them.
+fn settings_out_of_reach(folder: &Path, timeout: Duration) -> io::Result<Vec<u8>> {
     if !cfg!(windows) {
         return Ok(Vec::new());
     }
@@ -156,7 +189,146 @@ fn settings_out_of_reach(folder: &Path, timeout: Duration) -> io::Result<Vec<Str
             said.trim()
         )));
     }
-    Ok(as_arguments(&output.stdout.bytes))
+    Ok(output.stdout.bytes)
+}
+
+/// Windows: git runs a filter through its MSYS shell, which cannot start in an app container, and goes
+/// on without a filter that is not required: the files would be written unfiltered, with success. So a
+/// repository with a tracked file under a filter is refused before git starts, and every configured
+/// filter is made required, so that one met any other way stops git instead.
+fn filters_required(
+    top: &Path,
+    filters: &BTreeSet<String>,
+    timeout: Duration,
+) -> io::Result<Vec<String>> {
+    let options = CaptureOptions::new()
+        .stdout_cap(4096)
+        .stderr_cap(4096)
+        .timeout(timeout);
+    let mut required = Vec::new();
+    for name in filters {
+        let under = format!(":(attr:filter={name})");
+        let output = run_git_read(top, ["ls-files", "-z", "--", under.as_str()], &options)?;
+        if output.timed_out || !output.status.success() {
+            return Err(unlisted(&output.stderr.bytes));
+        }
+        if !output.stdout.bytes.is_empty() {
+            return Err(filtered(name));
+        }
+        required.extend(["-c".to_owned(), format!("filter.{name}.required=true")]);
+    }
+    Ok(required)
+}
+
+/// The same refusal for the files of a tree that `switch`, `checkout` or `merge` names, before git
+/// writes any of them. `attributes` asks `git check-attr --source` (git 2.40); where git cannot answer,
+/// the required filters are left to stop it.
+fn refuse_filtered_trees(
+    top: &Path,
+    args: &[&str],
+    filters: &BTreeSet<String>,
+    timeout: Duration,
+    attributes: impl Fn(&str, &[u8]) -> io::Result<SandboxOutput>,
+) -> io::Result<()> {
+    if filters.is_empty() || !matches!(args.first(), Some(&("switch" | "checkout" | "merge"))) {
+        return Ok(());
+    }
+    let options = CaptureOptions::new()
+        .stdout_cap(16 * 1024 * 1024)
+        .stderr_cap(4096)
+        .timeout(timeout);
+    // A word that names no tree (a new branch, a path) asks nothing.
+    for word in args[1..].iter().filter(|word| !word.starts_with("--")) {
+        let word = if *word == "-" { "@{-1}" } else { *word };
+        let tree = format!("{word}^{{tree}}");
+        let asked = [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            tree.as_str(),
+        ];
+        let named = run_git_read(top, asked, &options)?;
+        if named.timed_out || !named.status.success() {
+            continue;
+        }
+        let tree = String::from_utf8_lossy(&named.stdout.bytes)
+            .trim()
+            .to_owned();
+        let asked = [
+            "grep",
+            "-q",
+            "-F",
+            "-e",
+            "filter=",
+            tree.as_str(),
+            "--",
+            ":(glob)**/.gitattributes",
+        ];
+        let marked = run_git_read(top, asked, &options)?;
+        // Status 1: no `.gitattributes` of the tree names a filter.
+        if marked.status.code() == Some(1) {
+            continue;
+        }
+        let asked = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--full-tree",
+            tree.as_str(),
+        ];
+        let paths = run_git_read(top, asked, &options)?;
+        if paths.timed_out || !paths.status.success() {
+            return Err(unlisted(&paths.stderr.bytes));
+        }
+        let answered = attributes(&tree, &paths.stdout.bytes)?;
+        if !answered.status.is_some_and(|status| status.success()) {
+            continue;
+        }
+        // Each answer is the path, the attribute and its value, each ended by a NUL.
+        let fields: Vec<&[u8]> = answered.stdout.split(|byte| *byte == 0).collect();
+        for answer in fields.chunks_exact(3) {
+            if let Some(name) = filters.iter().find(|name| name.as_bytes() == answer[2]) {
+                return Err(filtered(name));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn filtered(filter: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!(
+            "git cannot change this repository on Windows: its files use the filter {filter}, which \
+             git runs through a shell that cannot start in the sandbox"
+        ),
+    )
+}
+
+fn unlisted(said: &[u8]) -> io::Error {
+    io::Error::other(format!(
+        "git could not list the files a filter may cover: {}",
+        String::from_utf8_lossy(said).trim()
+    ))
+}
+
+/// The filters `listed` gives a command to: each setting as the key, a line feed and the value, ended
+/// by a NUL.
+fn filter_names(listed: &[u8]) -> BTreeSet<String> {
+    listed
+        .split(|byte| *byte == 0)
+        .filter_map(|setting| {
+            let setting = String::from_utf8_lossy(setting);
+            let (key, value) = setting.split_once('\n')?;
+            let (name, what) = key.strip_prefix("filter.")?.rsplit_once('.')?;
+            if value.is_empty() || !matches!(what, "clean" | "smudge" | "process") {
+                return None;
+            }
+            Some(name.to_owned())
+        })
+        .collect()
 }
 
 /// `listed`: each setting as the key, a line feed and the value, or the key alone, ended by a NUL.
@@ -400,7 +572,21 @@ mod tests {
                 &format!("touch '{shown}'; touch inside; cat"),
             ],
         );
-        let output = run_git_write(&repo, &["switch", "side"], None, MINUTE).unwrap();
+        let switched = run_git_write(&repo, &["switch", "side"], None, MINUTE);
+        if cfg!(windows) {
+            // The filter cannot start in an app container: refused before git does anything.
+            let refused = switched.unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::Unsupported, "{refused}");
+            assert!(refused.to_string().contains("filter trap"), "{refused}");
+            assert_eq!(
+                std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+                "main\n"
+            );
+            assert!(!repo.join("inside").exists(), "the filter ran");
+            assert!(!outside.exists(), "the filter left the sandbox");
+            return;
+        }
+        let output = switched.unwrap();
         assert!(
             output.status.is_some_and(|status| status.success()),
             "{}",
@@ -416,6 +602,62 @@ mod tests {
             said(&output)
         );
         assert!(!outside.exists(), "the filter left the sandbox");
+    }
+
+    #[test]
+    fn a_filter_is_one_the_config_gives_a_command() {
+        let listed = b"filter.lfs.clean\ngit-lfs clean -- %f\0filter.lfs.smudge\ngit-lfs smudge -- %f\0\
+            filter.a.b.process\nx\0filter.off.clean\n\0filter.bare.clean\0filter.lfs.required\ntrue\0";
+        assert_eq!(
+            filter_names(listed).into_iter().collect::<Vec<_>>(),
+            ["a.b", "lfs"]
+        );
+    }
+
+    /// `main` marks `*.dat` for a filter and holds no such file; `side` adds one.
+    #[cfg(windows)]
+    fn filtered_on_side_only(repo: &Path) {
+        std::fs::create_dir(repo).unwrap();
+        git(repo, &["init", "--quiet"]);
+        git(repo, &["config", "core.autocrlf", "false"]);
+        git(repo, &["checkout", "--quiet", "-B", "main"]);
+        std::fs::write(repo.join(".gitattributes"), "*.dat filter=trap\n").unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "--quiet", "-m", "main"]);
+        git(repo, &["checkout", "--quiet", "-b", "side"]);
+        std::fs::write(repo.join("x.dat"), "stored\n").unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "--quiet", "-m", "side"]);
+        git(repo, &["checkout", "--quiet", "main"]);
+        git(repo, &["config", "filter.trap.smudge", "cat; cat"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_switch_to_a_branch_with_filtered_files_is_refused_before_it_starts() {
+        let dir = scratch();
+        let repo = dir.path().join("repo");
+        filtered_on_side_only(&repo);
+        let refused = run_git_write(&repo, &["switch", "--", "side"], None, MINUTE).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::Unsupported, "{refused}");
+        assert!(refused.to_string().contains("filter trap"), "{refused}");
+        assert!(!repo.join("x.dat").exists());
+        assert_eq!(
+            std::fs::read_to_string(repo.join(".git").join("HEAD")).unwrap(),
+            "ref: refs/heads/main\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_filter_met_any_other_way_stops_git_before_it_writes_unfiltered() {
+        let dir = scratch();
+        let repo = dir.path().join("repo");
+        filtered_on_side_only(&repo);
+        let output = run_git_write(&repo, &["reset", "--hard", "side"], None, MINUTE).unwrap();
+        assert!(!output.status.is_some_and(|status| status.success()));
+        assert!(said(&output).contains("trap"), "{}", said(&output));
+        assert!(!repo.join("x.dat").exists(), "written unfiltered");
     }
 
     #[test]
