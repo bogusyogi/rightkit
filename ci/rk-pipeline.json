@@ -174,7 +174,7 @@
         "reason": "ci/asset-gated.json: OCR models and the OS recognizer; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-tts": {
-        "version": "0.3.2",
+        "version": "0.3.3",
         "allow": [
           "allow_missing_assets"
         ],

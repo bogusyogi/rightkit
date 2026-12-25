@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-context-protocol"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Context protocol contract: typed scope-grant, candidate-set, packet, receipt and knowledge-emission shapes, their canonical JSON Schemas, and the canonical byte/digest contract."
@@ -18,4 +18,4 @@ rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightk
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
-rightkit-fs = { version = "0.5.0", features = ["digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.2.2
 
 - Additive patch (O30): every `^0.2` requirement accepts it. The planner's `BlockV1` does not gain `recovery_handle`: `BlockV1`, `ContextPacketV1`, `PlannerInput`, `PlannerOutput` and `PlannerError` are unchanged, and the packet `plan` emits stays v1 and serializes exactly as in 0.2.1.

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-engine-runtime-resources"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent engine runtime resources: resource discovery and limits for agent turns"
@@ -14,4 +14,4 @@ name = "rightkit_agent_engine_runtime_resources"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }

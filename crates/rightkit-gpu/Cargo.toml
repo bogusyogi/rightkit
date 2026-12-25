@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-gpu"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Shared wgpu device context for Right Suite apps: per-OS backend policy, a crash sentinel around device creation, adapter pick and limits, an exit gate for in-flight GPU work, and a device-memory budget that adapts to out-of-memory."
@@ -31,7 +31,7 @@ release = "the Permit drop, or admit returning None when the caller's stop closu
 
 [dependencies]
 log = "0.4"
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 
 # Native only: Metal, Vulkan and DX12 through wgpu. The browser build keeps its own path (WebGPU needs async device creation).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

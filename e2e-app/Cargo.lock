@@ -6207,7 +6207,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-approvals"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -6341,7 +6341,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-compose"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -6477,7 +6477,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-embed"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "objc2",
  "objc2-core-ml",
@@ -6945,7 +6945,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-signal"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rightkit-speech-client"
@@ -7054,7 +7054,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tts"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",
@@ -7131,7 +7131,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-workflow"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "blake3",
  "getrandom 0.4.3",

@@ -7,6 +7,6 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-memory-core = { version = "=0.2.2", features = ["embed"] }
+rightkit-memory-core = { version = "=0.2.3", features = ["embed"] }
 serde_json = "1"
 

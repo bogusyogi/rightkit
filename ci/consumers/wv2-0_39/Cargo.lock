@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-signal"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rightkit-sys"
