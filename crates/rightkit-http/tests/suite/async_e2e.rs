@@ -107,8 +107,7 @@ async fn retry_after_is_honored_and_capped() {
     let err = client(base(policy))
         .send(&Request::get(server.url("/")))
         .await
-        .err()
-        .expect("a Retry-After over the cap defers");
+        .expect_err("a Retry-After over the cap defers");
     assert!(matches!(
         err,
         HttpError::Status {

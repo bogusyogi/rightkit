@@ -103,8 +103,7 @@ async fn f5_huge_retry_after_does_not_panic() {
     let err = c
         .send(&Request::get(server.url("/")))
         .await
-        .err()
-        .expect("a Retry-After over the cap defers");
+        .expect_err("a Retry-After over the cap defers");
     match err {
         HttpError::Status {
             status: 503,
