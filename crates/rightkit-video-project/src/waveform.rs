@@ -174,9 +174,13 @@ fn open_waveform_cache_read_only(root: &Path) -> Result<DiskCache, ProjectError>
 }
 
 /// One waveform per (source, bars). Grouped by source so a source's peaks can be invalidated together.
+/// Raised when entries already on disk must no longer be served: 2, peaks may only come from the
+/// content the source was registered with.
+const WAVEFORM_VERSION: &str = "2";
+
 fn waveform_key(source_id: &str, bars: usize) -> CacheKey {
     let bars = bars.to_string();
-    CacheKey::grouped(&[source_id], &[bars.as_str()])
+    CacheKey::grouped(&[source_id], &[bars.as_str(), WAVEFORM_VERSION])
 }
 
 #[cfg(test)]
