@@ -21,6 +21,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 const QUIT_GRACE: Duration = Duration::from_secs(3);
 const REAPER_PERIOD: Duration = Duration::from_secs(15);
+/// Unreadable lines in a row after which the sidecar is taken to be broken.
+const MAX_BAD_LINES: u32 = 8;
 const QUIT: &[u8] = b"{\"id\":0,\"cmd\":\"shutdown\"}\n";
 
 /// The limits the application chooses for its sidecar.
@@ -311,6 +313,13 @@ impl StreamServer {
             .is_some_and(Running::alive)
     }
 
+    /// Whether what a lease names is still served: `false` once it was revoked or its sidecar stopped. Cheap; a player
+    /// asks it when its reads fail.
+    pub fn is_live(&self, lease: &Lease) -> bool {
+        let mut inner = locked(&self.inner);
+        inner.leases.contains(&lease.id) && inner.running.as_mut().is_some_and(Running::alive)
+    }
+
     pub fn active_leases(&self) -> usize {
         locked(&self.inner).leases.len()
     }
@@ -340,6 +349,8 @@ impl StreamServer {
 
     /// As [`Self::link`], starting a sidecar when there is none.
     fn connect(&self) -> Result<Link, StreamError> {
+        // Read before waiting for a start: a shutdown from here on means this caller starts nothing.
+        let shutdowns = locked(&self.inner).shutdowns;
         if let Some(link) = self.link() {
             return Ok(link);
         }
@@ -347,7 +358,9 @@ impl StreamServer {
         if let Some(link) = self.link() {
             return Ok(link);
         }
-        let shutdowns = locked(&self.inner).shutdowns;
+        if locked(&self.inner).shutdowns != shutdowns {
+            return Err(StreamError::Exited);
+        }
         let mut running = self.spawn()?;
         let mut inner = locked(&self.inner);
         if inner.shutdowns != shutdowns || !running.alive() {
@@ -565,14 +578,21 @@ fn parse_answer(v: &Value) -> Answer {
 fn read_answers(stdout: impl std::io::Read, ready: Sender<u16>, pending: &Pending) {
     let mut reader = BufReader::new(stdout);
     let mut buffer = Vec::new();
+    let mut bad = 0;
     loop {
         let answer = match read_json_line::<_, Value>(&mut reader, &mut buffer, MAX_LINE) {
-            Ok(Some(value)) => parse_answer(&value),
+            Ok(Some(value)) => {
+                bad = 0;
+                parse_answer(&value)
+            }
             // Not one frame of JSON within the bound: it is dropped and the next line starts clean.
             Err(
                 FrameError::Json(_) | FrameError::TooLarge { .. } | FrameError::InvalidUtf8 { .. },
-            ) => continue,
-            // Closed, unreadable, or a line with no end.
+            ) if bad < MAX_BAD_LINES => {
+                bad += 1;
+                continue;
+            }
+            // Closed, unreadable, a line with no end, or too many bad lines in a row.
             Ok(None) | Err(_) => break,
         };
         match answer {
@@ -688,6 +708,18 @@ mod tests {
         let (ready, _ready) = mpsc::channel();
         read_answers(output.as_slice(), ready, &pending);
         assert_eq!(rx.try_recv(), Ok(Ok(json!({}))));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn too_many_bad_lines_in_a_row_end_the_reader() {
+        let (tx, rx) = mpsc::channel();
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::from([(7, tx)]))));
+        let mut output = b"x\n".repeat(MAX_BAD_LINES as usize + 1);
+        output.extend(b"{\"id\":7,\"ok\":{}}\n");
+        let (ready, _ready) = mpsc::channel();
+        read_answers(output.as_slice(), ready, &pending);
+        assert!(rx.try_recv().is_err());
     }
 
     // rk-test: pure
