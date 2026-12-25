@@ -531,6 +531,9 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         micro_non_negative(actual_micro, "actual_micro")?;
         let tx = self.begin()?;
         self.require_channel(&tx, scope)?;
+        let res = self.settle_context(&tx, scope, reservation_id)?;
+        // Reports are stored and summed under the ledger's spelling of the id, not the caller's.
+        let reservation_id = res.reservation_id.as_str();
         if let Some((stored_id, actual)) = self.store.dispatch_report(&tx, engine_request_id)? {
             if stored_id != reservation_id || actual != actual_micro {
                 return Err(CostError::DispatchMismatch {
@@ -539,10 +542,8 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                     reservation_id: stored_id,
                 });
             }
-            let res = self.settle_context(&tx, scope, reservation_id)?;
             return self.outcome_of(&tx, scope, &res);
         }
-        let res = self.settle_context(&tx, scope, reservation_id)?;
         let committed = res.state == ReservationState::Committed;
         let counted = res.committed_micro.unwrap_or(0);
         // `None`: the ledger is left as it is.
