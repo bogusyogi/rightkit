@@ -299,18 +299,8 @@ jobs:
       - name: Show the failing test logs
         if: failure() && env.GATE_HOME != ''
         shell: bash
-        run: |
-          set +e
-          home=${GATE_HOME//\\//}
-          pattern='panicked at|\.\.\. FAILED|test result: FAILED|^error|gate: the program did not end'
-          mkdir -p "$RUNNER_TEMP/failed-logs"
-          shopt -s nullglob
-          logs=()
-          for log in "$home"/jobs/*/*.log; do
-            grep -qE "$pattern" "$log" && logs+=("$log") && cp "$log" "$RUNNER_TEMP/failed-logs/$(basename "$(dirname "$log")")-$(basename "$log")"
-          done
-          [ ${#logs[@]} -eq 0 ] || grep -HnE -A12 "$pattern" "${logs[@]}" | head -n 400
-          exit 0
+        timeout-minutes: 10
+        run: node scripts/ci/failed-test-logs.mjs "$GATE_HOME" "$RUNNER_TEMP/failed-logs"
       - name: Upload the failing test logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -481,18 +471,8 @@ jobs:
       - name: Show the failing test logs
         if: failure() && env.GATE_HOME != ''
         shell: bash
-        run: |
-          set +e
-          home=${GATE_HOME//\\//}
-          pattern='panicked at|\.\.\. FAILED|test result: FAILED|^error|gate: the program did not end'
-          mkdir -p "$RUNNER_TEMP/failed-logs"
-          shopt -s nullglob
-          logs=()
-          for log in "$home"/jobs/*/*.log; do
-            grep -qE "$pattern" "$log" && logs+=("$log") && cp "$log" "$RUNNER_TEMP/failed-logs/$(basename "$(dirname "$log")")-$(basename "$log")"
-          done
-          [ ${#logs[@]} -eq 0 ] || grep -HnE -A12 "$pattern" "${logs[@]}" | head -n 400
-          exit 0
+        timeout-minutes: 10
+        run: node scripts/ci/failed-test-logs.mjs "$GATE_HOME" "$RUNNER_TEMP/failed-logs"
       - name: Upload the failing test logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
