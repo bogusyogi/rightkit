@@ -347,6 +347,11 @@ const WRITE_ONLY_DEV: &[&str] = &[
 /// `write_paths` (realpath-resolved), the temporary locations and a few `/dev` nodes. With
 /// [`NetworkPolicy::Deny`] outbound network is denied and local unix sockets stay allowed.
 ///
+/// Also denied, because each has a process outside the profile act for the child: opening through
+/// LaunchServices (`lsopen`), sending Apple events (`appleevent-send`) and creating launchd jobs
+/// (`job-creation`). A command that needs one (opening a browser, say) asks its host, which puts
+/// it to the user. Other services reached over mach or a local socket are not covered.
+///
 /// Pure string construction apart from path resolution. Nothing in it hides a file from reads;
 /// add [`SandboxPolicy::deny_read()`] rules (see [`profile_for`]) for secrets.
 pub fn write_only_profile(write_paths: &[PathBuf], network: NetworkPolicy) -> String {
@@ -379,6 +384,8 @@ pub fn write_only_profile_with(
         p.push_str(&format!("    (subpath {})\n", quote(&resolved)));
     }
     p.push_str(")\n");
+    // Deny-default profiles refuse these already; default-allow has to name them.
+    p.push_str("(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n");
     if network == NetworkPolicy::Deny {
         p.push_str("(deny network-outbound)\n");
         p.push_str(&unix_socket_rules(sockets));
@@ -866,6 +873,23 @@ mod tests {
             "workspace is granted resolved:\n{profile}"
         );
         assert!(!profile.contains("network-outbound"), "{profile}");
+    }
+
+    #[test]
+    fn write_only_profile_denies_having_another_process_act() {
+        for network in [NetworkPolicy::Allow, NetworkPolicy::Deny] {
+            let profile = write_only_profile(&[], network);
+            for operation in ["lsopen", "appleevent-send", "job-creation"] {
+                assert!(
+                    profile.contains(&format!("\n(deny {operation})\n")),
+                    "{operation}\n{profile}"
+                );
+                assert!(
+                    !profile.contains(&format!("(allow {operation}")),
+                    "{profile}"
+                );
+            }
+        }
     }
 
     #[test]
