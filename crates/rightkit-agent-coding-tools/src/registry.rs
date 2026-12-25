@@ -914,12 +914,18 @@ mod registry_tests {
         assert_eq!(read_file.category, "files");
         assert!(read_file.read_only);
 
-        let shell = caps
-            .iter()
-            .find(|cap| cap.name == "shell")
-            .expect("shell capability");
-        assert_eq!(shell.category, "execution");
-        assert!(!shell.read_only);
+        // The shell tool exists only with the `host` feature.
+        #[cfg(feature = "host")]
+        {
+            let shell = caps
+                .iter()
+                .find(|cap| cap.name == "shell")
+                .expect("shell capability");
+            assert_eq!(shell.category, "execution");
+            assert!(!shell.read_only);
+        }
+        #[cfg(not(feature = "host"))]
+        assert!(caps.iter().all(|cap| cap.name != "shell"));
 
         assert!(caps.windows(2).all(|pair| {
             (pair[0].category.as_str(), pair[0].name.as_str())
