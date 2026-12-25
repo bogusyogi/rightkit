@@ -2762,9 +2762,8 @@ struct CloudProvisionWorkspaceRequest {
 }
 
 /// Provision (or re-fetch) a durable cloud workspace. See
-/// [`rightkit_agent_coding_tools::cloud_workspace::provision_workspace`]. The caller is
-/// expected to have already verified the endpoint (e.g.
-/// `cloud_endpoint::verify_endpoint`) — this does not re-verify reachability.
+/// [`rightkit_agent_coding_tools::cloud_workspace::provision_workspace`]. The endpoint is asked
+/// once, so this blocks until it answers or the request times out.
 ///
 /// # Safety
 /// `request_json` must be null or a valid NUL-terminated UTF-8 C string.
@@ -2777,10 +2776,19 @@ pub unsafe fn cloud_provision_workspace(request_json: *const c_char) -> *mut c_c
         base_url: request.base_url,
         credential: request.credential,
     };
-    let handle = rightkit_agent_coding_tools::cloud_workspace::provision_workspace(
-        &request.session_id,
-        request.target,
-        &config,
+    let asking = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let asking = match asking {
+        Ok(asking) => asking,
+        Err(error) => return ffi_err(format!("cannot ask the endpoint: {error}")),
+    };
+    let handle = asking.block_on(
+        rightkit_agent_coding_tools::cloud_workspace::provision_workspace(
+            &request.session_id,
+            request.target,
+            &config,
+        ),
     );
     ffi_ok(serde_json::to_value(handle).unwrap_or(serde_json::Value::Null))
 }
