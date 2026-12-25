@@ -1031,6 +1031,32 @@ fn ledger_entry_for(
 }
 
 #[test]
+fn polish_writes_no_payload_file_unless_switched_on() {
+    let _guard = global_state();
+    let path = data_root().join("polish-payloads.jsonl");
+    std::fs::create_dir_all(data_root()).expect("data root");
+    std::fs::write(&path, "left by an earlier version").expect("old ledger");
+    let body = r#"{"choices":[{"message":{"content":"Hi."},"finish_reason":"stop"}]}"#;
+    let (base_url, server) = serve_once("200 OK", body);
+    let spec = ProviderSpec {
+        provider: Provider::Groq,
+        base_url,
+        api_key: "test-key".to_string(),
+        model: "qwen/qwen3.6-27b".to_string(),
+    };
+    let answered = call_provider(
+        &spec,
+        "hi",
+        Duration::from_secs(5),
+        ledger_payload,
+        "ledger-test",
+    );
+    server.join().expect("join mock provider");
+    assert!(answered.is_ok());
+    assert!(!path.exists());
+}
+
+#[test]
 fn ledger_response_holds_raw_provider_body_on_success() {
     let body = r#"{"id":"x1","choices":[{"message":{"content":" Send the invoice today. "},"finish_reason":"stop"}],"usage":{"total_tokens":9}}"#;
     let (result, entry) = ledger_entry_for("200 OK", body);
