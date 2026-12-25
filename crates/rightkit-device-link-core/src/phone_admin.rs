@@ -234,6 +234,7 @@ fn sudo_once(
     cwd: &str,
     secret: &mut Secret,
     max: Duration,
+    cancel: &AtomicBool,
 ) -> Result<SudoRun, AdminFailure> {
     use std::io::{Read, Write};
     use std::process::Stdio;
@@ -329,8 +330,10 @@ fn sudo_once(
             Ok(None) => {}
             Err(_) => break None,
         }
-        if started.elapsed() >= max {
-            timed_out = true;
+        // Too long, or the owner switched the phone's administrator access off meanwhile.
+        let expired = started.elapsed() >= max;
+        if expired || cancel.load(Ordering::SeqCst) {
+            timed_out |= expired;
             match stopping {
                 None => {
                     if let Some(pid) = std::num::NonZeroU32::new(child.id())
@@ -385,20 +388,23 @@ fn sudo_once(
 pub struct SudoElevator(pub &'static PhoneNames);
 
 #[cfg(unix)]
-impl Elevator for SudoElevator {
-    fn mode(&self) -> &'static str {
-        "sudo"
-    }
-
-    fn needs_password(&self) -> bool {
-        true
-    }
-
-    fn run(
+impl SudoElevator {
+    /// [`Elevator::run`], asking `cancel` before each step and while the command runs.
+    fn run_until(
         &self,
         request: &AdminRequest,
         secret: Option<Secret>,
+        cancel: &AtomicBool,
     ) -> Result<AdminOutcome, AdminFailure> {
+        let revoked = |what: &str| {
+            AdminFailure::Failed(PhoneError::new(
+                "revoked",
+                format!("the owner switched this phone's administrator access off; {what}"),
+            ))
+        };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(revoked("nothing ran"));
+        }
         let fail = |code: &str, message: &str| AdminFailure::Failed(PhoneError::new(code, message));
         let mut secret = secret.ok_or_else(|| fail("password_required", "no password was sent"))?;
         let names = self.0;
@@ -419,6 +425,7 @@ impl Elevator for SudoElevator {
             "/",
             &mut secret,
             ADMIN_LIST_MAX,
+            cancel,
         )?;
         if listing.timed_out {
             return Err(fail("sudo_timeout", "sudo did not answer; nothing ran"));
@@ -459,7 +466,21 @@ impl Elevator for SudoElevator {
         let mut args = vec!["--".to_string()];
         args.extend(request.argv.iter().cloned());
         let cwd = request.cwd.as_deref().unwrap_or("/");
-        let mut run = sudo_once(names, &askpass, &args, cwd, &mut secret, ADMIN_RUN_MAX)?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(revoked("nothing ran"));
+        }
+        let mut run = sudo_once(
+            names,
+            &askpass,
+            &args,
+            cwd,
+            &mut secret,
+            ADMIN_RUN_MAX,
+            cancel,
+        )?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(revoked("the command was stopped and may have run in part"));
+        }
         if run.refused() {
             return Err(AdminFailure::WrongPassword);
         }
@@ -473,6 +494,34 @@ impl Elevator for SudoElevator {
             truncated: run.truncated,
             timed_out: run.timed_out,
         })
+    }
+}
+
+#[cfg(unix)]
+impl Elevator for SudoElevator {
+    fn mode(&self) -> &'static str {
+        "sudo"
+    }
+
+    fn needs_password(&self) -> bool {
+        true
+    }
+
+    fn run(
+        &self,
+        request: &AdminRequest,
+        secret: Option<Secret>,
+    ) -> Result<AdminOutcome, AdminFailure> {
+        self.run_until(request, secret, &AtomicBool::new(false))
+    }
+
+    fn run_bound(
+        &self,
+        request: &AdminRequest,
+        bound: &AdminBinding,
+        secret: Option<Secret>,
+    ) -> Result<AdminOutcome, AdminFailure> {
+        self.run_until(request, secret, &bound.cancel)
     }
 }
 

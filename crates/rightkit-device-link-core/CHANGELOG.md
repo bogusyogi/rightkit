@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- Security (not compiled), Unix: switching a phone's administrator access off now stops a command it approved, before the next step or while it runs. On Windows the elevated service already running a command is not stopped.
+
 - Fixed (not compiled): the files of one phone transfer together stay within its announced total; each was compared alone.
 
 - Security (not compiled): a phone counts as the owner's in the phone service only with an enrolled approval key, as the policy already said; a pairing alone could read all chats where the app allows the owner all chats.
