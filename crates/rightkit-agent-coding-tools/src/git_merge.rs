@@ -270,19 +270,78 @@ fn merge_continue(repo: &Repository, args: &Value) -> Result<Value, String> {
 
 /// Aborts a merge in progress by resetting the working tree/index to HEAD
 /// and clearing repository merge state. Never touches history.
+/// `git merge --abort`: what the merge changed goes back to HEAD; other work in the tree stays.
 fn merge_abort(repo: &Repository) -> Result<Value, String> {
+    if repo.state() != git2::RepositoryState::Merge {
+        return Err("There is no merge to abort.".to_string());
+    }
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| "The repository has no working tree.".to_string())?;
     let head_commit = repo
         .head()
         .and_then(|head| head.peel_to_commit())
         .map_err(|error| format!("Read HEAD commit: {error}"))?;
+    let head_tree = head_commit
+        .tree()
+        .map_err(|error| format!("Read HEAD tree: {error}"))?;
+    let mut index = repo
+        .index()
+        .map_err(|error| format!("Read index: {error}"))?;
+
+    // The merge starts from an index equal to HEAD, so what differs now is what it touched.
+    let mut touched = std::collections::BTreeSet::new();
+    let staged = repo
+        .diff_tree_to_index(Some(&head_tree), Some(&index), None)
+        .map_err(|error| format!("Read the merge's changes: {error}"))?;
+    for delta in staged.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            if let Some(path) = file.path() {
+                touched.insert(path.to_path_buf());
+            }
+        }
+    }
+
+    // A merged file edited since, without `git add`, would lose that edit.
+    let mut edited = Vec::new();
+    for path in &touched {
+        let Ok(status) = repo.status_file(path) else {
+            continue;
+        };
+        let unstaged = git2::Status::WT_MODIFIED | git2::Status::WT_TYPECHANGE;
+        if status.intersects(unstaged) && !status.is_conflicted() {
+            edited.push(path.display().to_string());
+        }
+    }
+    if !edited.is_empty() {
+        return Err(format!(
+            "Not aborted: {} changed after the merge and would be lost.",
+            edited.join(", ")
+        ));
+    }
+
+    index
+        .read_tree(&head_tree)
+        .and_then(|()| index.write())
+        .map_err(|error| format!("Restore the index: {error}"))?;
     let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.force();
-    repo.reset(
-        head_commit.as_object(),
-        git2::ResetType::Hard,
-        Some(&mut checkout),
-    )
-    .map_err(|error| format!("Reset to HEAD: {error}"))?;
+    checkout.force().disable_pathspec_match(true);
+    let mut restore = false;
+    for path in &touched {
+        if head_tree.get_path(path).is_ok() {
+            checkout.path(path.as_path());
+            restore = true;
+        } else if let Err(error) = std::fs::remove_file(workdir.join(path)) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("Remove '{}': {error}", path.display()));
+            }
+        }
+    }
+    // With no path given, a checkout would take every file.
+    if restore {
+        repo.checkout_head(Some(&mut checkout))
+            .map_err(|error| format!("Restore the merged files: {error}"))?;
+    }
     repo.cleanup_state()
         .map_err(|error| format!("Clear merge state: {error}"))?;
     Ok(json!({"aborted": true, "head": head_commit.id().to_string()}))
