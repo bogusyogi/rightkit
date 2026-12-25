@@ -1091,6 +1091,13 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_digest_under_a_name_that_holds_auth_is_no_secret() {
+        let record = br#"{"authority_manifest_sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}"#;
+        assert!(super::find(record, |_, _| true).is_empty());
+        assert!(!super::find(b"AUTH=Zq8vN2mXc4TbLp7RkW9sHd3J", |_, _| true).is_empty());
+    }
+
     use super::*;
 
     fn found(text: &str) -> Vec<Found> {
