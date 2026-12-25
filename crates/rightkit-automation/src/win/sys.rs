@@ -178,10 +178,11 @@ pub fn frontmost() -> Option<FrontApp> {
     })
 }
 
-/// The window to address for a pid: the requested id, else the largest visible top-level window.
+/// The window to address for a pid: the requested id when that process owns it, else (none
+/// requested) its largest visible top-level window.
 pub fn main_window(pid: i32, window_id: Option<u64>) -> Option<isize> {
     if let Some(w) = window_id {
-        return Some(w as isize);
+        return (pid_of(hwnd(w as isize)) == Some(pid)).then_some(w as isize);
     }
     list_windows(false)
         .into_iter()

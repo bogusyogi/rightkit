@@ -245,7 +245,7 @@ impl El {
         b(unsafe { self.0.CurrentIsPassword() })
     }
     pub fn is_password(&self) -> bool {
-        b(unsafe { self.0.CurrentIsPassword() }).unwrap_or(false)
+        is_secure(self.password_state())
     }
     pub fn pid(&self) -> Option<i32> {
         unsafe { self.0.CurrentProcessId() }.ok()
@@ -969,6 +969,11 @@ pub fn read_node_passive(el: &El) -> Option<RawNode> {
         caps.push("insert_text".into());
     }
     Some(raw_node(el, native, secure, value, caps))
+}
+
+/// A field counts as secure unless UIA says it is not.
+fn is_secure(password: Option<bool>) -> bool {
+    password != Some(false)
 }
 
 pub fn read_node(el: &El) -> Option<RawNode> {
