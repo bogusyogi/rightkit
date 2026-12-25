@@ -1096,3 +1096,198 @@ mod link_base_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod reply_address_tests {
+    use super::*;
+    use rightkit_social_analytics::protocol::{AttributionRow, Campaign, LinkVisit, TrackedLink};
+    use rightkit_social_publish::util::{ChannelLookup, WriteTxn};
+    use std::cell::RefCell;
+
+    /// Records where the reply was posted.
+    #[derive(Default)]
+    struct Recorder(RefCell<Vec<String>>);
+
+    impl Transport for Recorder {
+        fn base_url(&self, _platform: &str, _given: Option<&str>) -> Result<String, Fail> {
+            Ok("https://graph.example".to_string())
+        }
+        fn post(&self, url: &str, _token: &str, _body: &Value) -> Reply {
+            self.0.borrow_mut().push(url.to_string());
+            Reply::Ok(json!({ "message_id": "m1" }))
+        }
+    }
+
+    /// One open comment on one bound account, with one rule that matches it.
+    struct OneComment;
+
+    impl ChannelLookup for OneComment {
+        fn channel_known(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, Fail> {
+            Ok(true)
+        }
+    }
+    impl WriteTxn for OneComment {
+        fn write_txn(&self, body: &mut dyn FnMut() -> Result<(), Fail>) -> Result<(), Fail> {
+            body()
+        }
+    }
+    impl LinksStore for OneComment {
+        fn draft_only_platforms(&self) -> &[&str] {
+            &[]
+        }
+        fn entry_known(&self, _: &Scope, _: &str) -> Result<bool, Fail> {
+            unimplemented!()
+        }
+        fn load_campaign(&self, _: &Scope, _: &str) -> Result<Option<Campaign>, Fail> {
+            unimplemented!()
+        }
+        fn insert_campaign(&self, _: &Campaign) -> Result<(), Fail> {
+            unimplemented!()
+        }
+        fn update_campaign(&self, _: &Campaign, _: i64) -> Result<bool, Fail> {
+            unimplemented!()
+        }
+        fn list_campaigns(&self, _: &Scope) -> Result<Vec<Campaign>, Fail> {
+            unimplemented!()
+        }
+        fn load_link(&self, _: &Scope, _: &str) -> Result<Option<TrackedLink>, Fail> {
+            unimplemented!()
+        }
+        fn insert_link(&self, _: &TrackedLink) -> Result<(), Fail> {
+            unimplemented!()
+        }
+        fn list_links(
+            &self,
+            _: &Scope,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<Vec<TrackedLink>, Fail> {
+            unimplemented!()
+        }
+        fn load_visit(&self, _: &Scope, _: &str) -> Result<Option<LinkVisit>, Fail> {
+            unimplemented!()
+        }
+        fn insert_visit(&self, _: &LinkVisit) -> Result<(), Fail> {
+            unimplemented!()
+        }
+        fn attribution_rows(&self, _: &Scope, _: &str) -> Result<Vec<AttributionRow>, Fail> {
+            unimplemented!()
+        }
+    }
+    impl AutomationStore for OneComment {
+        fn require_role(&self) -> Result<(), Fail> {
+            Ok(())
+        }
+        fn public_link_prefix(&self) -> &str {
+            "/l/"
+        }
+        fn dm_event(&self, event_id: &str) -> Result<Option<DmEvent>, Fail> {
+            Ok(Some(DmEvent {
+                event_id: event_id.to_string(),
+                platform: "instagram".to_string(),
+                scope: Some(Scope {
+                    venture: "v".to_string(),
+                    channel: "c".to_string(),
+                    account: "a".to_string(),
+                }),
+                recipient: Some("acct-1".to_string()),
+                kind: "comment".to_string(),
+                comment_id: Some("comment-1".to_string()),
+                sender: Some("visitor".to_string()),
+                text: Some("hello".to_string()),
+                time: Some("2026-12-26T00:00:00Z".to_string()),
+                state: "open".to_string(),
+            }))
+        }
+        fn prev_by_event(&self, _: &str) -> Result<Option<DmPrev>, Fail> {
+            Ok(None)
+        }
+        fn prev_by_key(
+            &self,
+            _: &str,
+            _: &Scope,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<DmPrev>, Fail> {
+            Ok(None)
+        }
+        fn insert_outcome(&self, _: &NewOutcome<'_>) -> Result<bool, Fail> {
+            Ok(true)
+        }
+        fn delete_claim(&self, _: &str) -> Result<(), Fail> {
+            Ok(())
+        }
+        fn finish_claim(&self, _: &Finish<'_>) -> Result<(), Fail> {
+            Ok(())
+        }
+        fn insert_draft(&self, _: &NewDraft<'_>) -> Result<(), Fail> {
+            unimplemented!()
+        }
+        fn opted_out(&self, _: &Scope, _: &str) -> Result<bool, Fail> {
+            Ok(false)
+        }
+        fn insert_opt_out(&self, _: &Scope, _: &str, _: &str, _: &str) -> Result<bool, Fail> {
+            unimplemented!()
+        }
+        fn rules(&self, _: &Scope, _: Option<&str>) -> Result<Vec<DmRule>, Fail> {
+            Ok(vec![DmRule {
+                rule_id: "r".to_string(),
+                platform: "instagram".to_string(),
+                keyword: "hello".to_string(),
+                reply_text: "hi".to_string(),
+                link_id: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+            }])
+        }
+        fn rule_created_at(&self, _: &Scope, _: &str) -> Result<Option<String>, Fail> {
+            unimplemented!()
+        }
+        fn rule_count(&self, _: &Scope) -> Result<i64, Fail> {
+            unimplemented!()
+        }
+        fn upsert_rule(&self, _: &NewRule<'_>) -> Result<(), Fail> {
+            unimplemented!()
+        }
+        fn delete_rule(&self, _: &Scope, _: &str) -> Result<bool, Fail> {
+            unimplemented!()
+        }
+        fn put_rate(&self, _: &Scope, _: u32, _: &str) -> Result<(), Fail> {
+            unimplemented!()
+        }
+        fn rate(&self, _: &Scope) -> Result<Option<i64>, Fail> {
+            Ok(None)
+        }
+        fn claims_since(&self, _: &Scope, _: &str) -> Result<(i64, Option<String>), Fail> {
+            Ok((0, None))
+        }
+        fn unprocessed_comment_ids(&self, _: &Scope, _: i64) -> Result<Vec<String>, Fail> {
+            unimplemented!()
+        }
+        fn outcome_rows(&self, _: &Scope, _: Option<&str>, _: i64) -> Result<Vec<Value>, Fail> {
+            unimplemented!()
+        }
+        fn draft_rows(&self, _: &Scope, _: Option<&str>, _: i64) -> Result<Vec<Value>, Fail> {
+            unimplemented!()
+        }
+        fn dismiss_draft(&self, _: &Scope, _: &str, _: &str, _: &str) -> Result<bool, Fail> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn a_direct_message_reply_goes_to_the_graph_address_of_the_account() {
+        let transport = Recorder::default();
+        let input = json!({
+            "event_id": "e1", "token": "t", "now": "2026-12-26T00:01:00Z",
+        });
+        dispatch(&OneComment, &transport, "dm.process", input).expect("processed");
+        let version = rightkit_social_publish::api_versions::pinned("facebook")
+            .map(|p| p.version)
+            .unwrap_or("v25.0");
+        assert_eq!(
+            *transport.0.borrow(),
+            vec![format!("https://graph.example/{version}/acct-1/messages")]
+        );
+    }
+}
