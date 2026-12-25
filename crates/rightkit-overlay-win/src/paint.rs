@@ -19,8 +19,8 @@ use rightkit_overlay::Rect;
 use crate::color::{blend, blend_premul, Rgba};
 use crate::geometry::{scale_for_dpi, Size, MAX_SURFACE_SIDE};
 use crate::path::{self, PathCmd, Subpath};
-use crate::squircle::Squircle;
 use crate::text::{Mask, TextEngine};
+use rightkit_overlay::squircle::Squircle;
 
 /// Glass layers kept for reuse (one per distinct shape and look).
 const GLASS_CACHE_MAX: usize = 4;

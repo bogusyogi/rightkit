@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.4
+- Continuous corners are painted with `rightkit_overlay::squircle` (needs 0.2.5). A NaN radius now draws a plain rectangle; it drew the largest corner. Not compiled.
 - Additive, moved from a host, not compiled: `accent::AppliedAccent`.
 - Additive, moved from a host: `canvas::Canvas::draw_mask_in_room`, a text mask centred on a line and cut off at a width. Not compiled.
 - Additive, moved from a host. `question::yes_no`, a topmost yes or no system question. Not compiled or run.
