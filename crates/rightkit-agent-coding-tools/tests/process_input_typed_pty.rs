@@ -128,12 +128,14 @@ async fn a_catastrophic_command_typed_in_pieces_is_refused() {
         ("cat", &[])
     };
     // The calls, and text that only the refused last call holds.
-    let cases: [(&[&str], &str); 5] = [
+    let cases: [(&[&str], &str); 7] = [
         (&["rm -rf ", "~\r"], "~"),
         (&["q", "rm -rf ", "~\r"], "~"),
         (&["qrm -rf ~\r"], "~"),
         (&["rm -rf \u{16}", "\u{15} ~\r"], "~"),
         (&["echo \"\r", "\"; rm -rf /\r"], "rm -rf"),
+        (&["rm -rf \\\r", "~\r"], "~"),
+        (&["sudo reboot\r"], "reboot"),
     ];
     let dir = scratch("refused");
     for (calls, refused_text) in cases {
@@ -191,11 +193,19 @@ async fn an_editor_saves_and_quits() {
     )
     .await;
     terminal.wait_for("note.txt").await;
-    terminal.allowed(&["i", "hello", "\u{1b}", ":wq\r"]).await;
+    terminal
+        .allowed(&[
+            "i",
+            "We reboot the server on Monday.\r",
+            "fn shutdown() {",
+            "\u{1b}",
+            ":wq\r",
+        ])
+        .await;
     terminal.wait_for_exit().await;
     assert_eq!(
         std::fs::read_to_string(dir.join("note.txt")).unwrap(),
-        "hello\n"
+        "We reboot the server on Monday.\nfn shutdown() {\n"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

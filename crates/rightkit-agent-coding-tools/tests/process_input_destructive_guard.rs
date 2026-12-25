@@ -106,10 +106,11 @@ async fn keys_that_join_words_do_not_hide_a_catastrophic_command() {
 }
 
 #[tokio::test]
-async fn erase_keys_do_not_hide_a_catastrophic_command() {
+async fn erase_and_home_keys_do_not_hide_a_catastrophic_command() {
     for (name, input) in [
         ("backspace", "rm -rf /x\u{7f}\n"),
         ("kill-word", "rm -rf /x\u{17}\n"),
+        ("insert", "m -rf /\u{1}r\n"),
     ] {
         assert_refused(name, input, "Blocked by destructive guard").await;
     }
@@ -203,7 +204,7 @@ async fn type_in_calls(name: &str, chunks: &[&str]) -> Vec<ToolResult> {
 
 #[tokio::test]
 async fn the_guard_reads_what_was_typed_since_the_last_line_end() {
-    let cases: [(&str, &[&str], &str); 6] = [
+    let cases: [(&str, &[&str], &str); 9] = [
         ("line", &["rm -rf ", "/\n"], "Blocked by destructive guard"),
         (
             "line-backspace",
@@ -223,6 +224,21 @@ async fn the_guard_reads_what_was_typed_since_the_last_line_end() {
         (
             "line-quote",
             &["echo \"\n", "\"; rm -rf /\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "line-continued",
+            &["rm -rf \\\n", "/\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "line-insert",
+            &["m -rf /", "\u{1}", "r\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "line-sudo",
+            &["sudo ", "reboot\n"],
             "Blocked by destructive guard",
         ),
         (
@@ -248,7 +264,7 @@ async fn the_guard_reads_what_was_typed_since_the_last_line_end() {
 
 #[tokio::test]
 async fn an_unfinished_line_that_passes_the_guard_reaches_the_process() {
-    let cases: [&[&str]; 7] = [
+    let cases: [&[&str]; 9] = [
         &["ec", "ho hi\n"],
         &["rm -rf ", "build\n"],
         &["ls /", "\n"],
@@ -256,6 +272,8 @@ async fn an_unfinished_line_that_passes_the_guard_reaches_the_process() {
         &["rm -rf \\\n", "build\n"],
         &["rm -rf x\n", "cd /\n"],
         &["it's done\n", "\u{4}"],
+        &["We reboot the server on Monday.\n"],
+        &["fn shutdown() {\n"],
     ];
     for (index, chunks) in cases.into_iter().enumerate() {
         for result in type_in_calls(&format!("line-passes-{index}"), chunks).await {

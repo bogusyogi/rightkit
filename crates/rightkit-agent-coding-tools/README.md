@@ -49,11 +49,12 @@ The `lsp` tool starts a language server only after the user allowed it, because 
 A shell reads what is typed into it as commands, so `process` `input` refuses catastrophic commands in every permission mode. It is a guard rail; the sandbox and the approval of process input are the walls.
 
 - A key is never refused by itself. Input is judged when it holds a line end (CR, LF) or an end of input (Ctrl-D, or `eof`), and input held while a person types is judged again when it is written.
-- Judged is what the agent typed into that process since its last line end (the last 4 KB), followed by the new bytes. What a person types is not read.
-- It is refused when any reading is catastrophic: with control keys removed; with Backspace, Ctrl-U and Ctrl-W applied; or starting at a word, at a call, or after the first one or two keys of a line. Text that only mentions such a command (a message naming `reboot`) can therefore be refused.
+- Judged is what the agent typed into that process since its last line end (the last 4 KB), followed by the new bytes. A line end after an odd number of backslashes continues the line, and Ctrl-C drops it. What a person types is not read.
+- It is refused when any reading is catastrophic: with control keys removed; with Backspace, Ctrl-U and Ctrl-W applied; with what is typed after Ctrl-A or Home moved to the front of the line; or starting right after a control key, or at one of the first three characters of a line (a pager or a prompt may have taken the ones before).
+- `reboot`, `shutdown`, `halt` and `poweroff` are judged only in command position: at the start of a line, or after `;`, `&`, `|`, `&&`, `||`, `(` or `sudo`. Prose and code that name them inside a line pass.
 - A refused call writes nothing. Send the command as one line.
 
-It never covers variables, aliases, script files (beyond the checks the host turns on for the shell tool), completion or history. Nor does it cover other line-editor keys (cursor movement, Delete, Ctrl-K, yank), keys other than those above that run a line, a command spread over several line ends by a continuation or an open quote, or text older than the last 4 KB.
+It never covers: variables, aliases, script files (beyond the checks the host turns on for the shell tool), completion or history; arrow keys, Delete, Ctrl-K, Ctrl-O or any other line-editor key not named above; a command split by a line end inside an open quote; what a person typed; more than two characters taken by another program ahead of a command; or text older than the last 4 KB.
 
 ## Sandbox read and execute grants
 
