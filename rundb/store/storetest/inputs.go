@@ -66,13 +66,13 @@ func record(run, what string, second int, outcome string, data any) rundb.Record
 	}
 	return rundb.Record{
 		Schema: rundb.RecordVersion, Producer: "storetest", ProducerVersion: "1", OriginID: "here",
-		EventID: run + "-" + what, Kind: "run." + what, RunID: run, SessionID: "s",
+		EventID: run + "-" + what, Kind: "storetest.run." + what, RunID: run, SessionID: "s",
 		At: rundb.Stamp(began.Add(time.Duration(second) * time.Second)), Outcome: outcome, Evidence: rundb.Observed, Data: raw,
 	}
 }
 
 func start(run, name string, second int) rundb.Record {
-	return record(run, "start", second, "", Begun{Name: name})
+	return record(run, "started", second, "", Begun{Name: name})
 }
 
 func end(run, name string, second int, outcome string) rundb.Record {
@@ -80,7 +80,7 @@ func end(run, name string, second int, outcome string) rundb.Record {
 	if outcome == rundb.Fail {
 		says = "the check failed: " + Secrets
 	}
-	return record(run, "end", second, outcome, Ended{Name: name, Says: says})
+	return record(run, "finished", second, outcome, Ended{Name: name, Says: says})
 }
 
 // Records are the A3 records of an input. A product whose sources look
@@ -104,7 +104,7 @@ func Records(what Input) []rundb.Record {
 	case Interrupted:
 		// This process began at another time, so the one that is named is gone.
 		pid := os.Getpid()
-		return []rundb.Record{record("r7", "start", 50, "", Begun{"killed", pid, rundb.ProcessStart(pid) + 1})}
+		return []rundb.Record{record("r7", "started", 50, "", Begun{"killed", pid, rundb.ProcessStart(pid) + 1})}
 	case Unended:
 		return []rundb.Record{start("r8", "silent", 60)}
 	case Near:

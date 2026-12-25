@@ -45,8 +45,8 @@ func fill(ctx context.Context, db *sql.DB, journal rundb.Journal) error {
 			return err
 		}
 	}
-	rows, err := db.QueryContext(ctx, `select run, pid, process_start from event s where kind = 'run.start' and pid > 0
-		and not exists (select 1 from event e where e.run = s.run and e.kind = 'run.end')`)
+	rows, err := db.QueryContext(ctx, `select run, pid, process_start from event s where kind = 'storetest.run.started' and pid > 0
+		and not exists (select 1 from event e where e.run = s.run and e.kind = 'storetest.run.finished')`)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func feed(t *testing.T, folder string, what storetest.Input) {
 
 func facts(ctx context.Context, db *sql.DB) (storetest.Facts, error) {
 	var f storetest.Facts
-	err := db.QueryRowContext(ctx, `with ended as (select * from event where kind = 'run.end'),
+	err := db.QueryRowContext(ctx, `with ended as (select * from event where kind = 'storetest.run.finished'),
 			fault as (select name, max(at) as at from ended where outcome = 'fail' group by name)
 		select (select count(distinct run) from event),
 			(select count(*) from ended where outcome = 'pass'),
