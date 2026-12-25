@@ -463,6 +463,25 @@
         }
       ]
     },
+    "rightkit-mail-store": {
+      "featureSets": [
+        []
+      ],
+      "checkFeatureSets": [
+        {
+          "features": [
+            "--no-default-features",
+            "--features",
+            "sqlcipher-system"
+          ],
+          "hosts": [
+            "darwin",
+            "linux"
+          ],
+          "hostsReason": "sqlcipher-system links the system crypto provider; the default set covers Windows"
+        }
+      ]
+    },
     "rightkit-mcp": {
       "featureSets": [
         [

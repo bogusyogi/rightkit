@@ -190,13 +190,12 @@ impl<H: MeshHost> Mesh<H> {
             names,
             is_message,
         };
-        let judged = headless::decide(self.trust_of(&from.device_id), is_message, agent, &here).map_err(
+        let judged = headless::decide(self.trust_of(&from.device_id), is_message, agent, &here).inspect_err(
             |end| {
                 self.host.log(true,
                     "share.headless.ended",
                     json!({ "peer": from.device_id, "outcome": end.0.code(), "reason": end.1, "message": is_message }),
                 );
-                end
             },
         )?;
         if judged.auto {

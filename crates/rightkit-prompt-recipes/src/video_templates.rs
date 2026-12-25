@@ -2689,6 +2689,7 @@ mod family_renderer_tests {
         );
     }
 
+    #[cfg(feature = "commands")]
     #[test]
     fn wan_start_frame_becomes_image_url_and_end_frame_is_refused() {
         let route = resolve_route("wan-hd").unwrap();
@@ -2711,6 +2712,7 @@ mod family_renderer_tests {
         assert_eq!(err.code, "invalid_input");
     }
 
+    #[cfg(feature = "commands")]
     #[test]
     fn happy_start_frame_becomes_image_url_and_end_frame_is_refused() {
         let route = resolve_route("happy-horse").unwrap();
