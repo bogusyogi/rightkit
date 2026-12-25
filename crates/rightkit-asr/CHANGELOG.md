@@ -4,6 +4,7 @@ All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
+- `parakeet_core::tdt_beam::carry_predictor_cache` is the one predictor-cache rule, used by both CoreML Parakeet decoders. Not compiled. (RightKit audit C1)
 - One CoreML Whisper decode: `whisper::coreml::greedy` (loop), `whisper::coreml::log_mel` and the logits filters are now the only copy, shared with `rightkit-dictation-inference`. The CoreML decoder here now reuses its input buffers between windows and builds mel faster (same output). An exact tie between two language logits now picks the first, not the last. Not compiled; needs an ASR parity run on macOS. (RightKit audit C1)
 - `whisper::abi` declares the whisper.cpp v1.9.3 structs once, with compile-time layout checks on 64-bit targets. Not compiled. (RightKit audit C1)
 - `conditioning` is now a re-export of `rightkit-vad::conditioning`; paths and behaviour are unchanged. Not compiled. (RightKit audit.)
