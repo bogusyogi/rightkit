@@ -69,7 +69,7 @@ export function coveredOutputRanges(
   const out: { startS: number; endS: number }[] = [];
   const a = startMs / 1000;
   const b = endMs / 1000;
-  const footage = ranges.some((r) => !r.alone);
+  const footage = ranges.some((r) => r.alone === undefined);
   for (const r of ranges) {
     if (footage && r.alone) continue;
     const lo = Math.max(a, r.inS);
