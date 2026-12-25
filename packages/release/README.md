@@ -501,6 +501,33 @@ Optional `targets.win.requiredFiles` / `targets.mac.requiredFiles`: a non-empty 
 `postSign`: it packs the signed, stapled `.app` and signs the tarball. The default output is `<App>.app.tar.gz`, named after the
 app in `notarize.app`. Declare the file in `updater.artifacts` as before. See `docs/MAC-PACKAGE-RECIPE.md`.
 
+### Helper apps inside a macOS app (`macPackage.helperApps`)
+
+For another team's finished app (an mpv player, say) that ships inside yours. After the app build, before any signing:
+
+```js
+macPackage: {
+  helperApps: [{
+    from: "vendor/mpv.tar.gz",               // app-relative .tar.gz/.tgz holding one .app at its top, or a .app folder
+    to: "Contents/Helpers/mpv.app",          // only there: the signing search looks inside it
+    licence: "Contents/Resources/LICENSE",   // required: a file or folder inside the helper
+    entitlements: "src-tauri/mpv.plist",     // for the helper app (its main program)
+    archs: ["arm64"],                        // only when its makers ship one kind of Mac
+  }],
+}
+```
+
+- A zip from its makers needs no code here: a `remote` sidecar row with its `sha256` and `extract: "mpv.tar.gz"` delivers the
+  checked archive to the path `from` names.
+- The archive's member list is read before anything is unpacked. Hard links, a path through a link, a member name that leaves
+  the folder and anything but files, folders and symbolic links are refused; so is a link that points outside the helper.
+- The licence text is copied to `Contents/Resources/LICENSES/<HelperName>/`. A helper without it is refused.
+- The release signs the helper inside out, then the app. Inner programs get no entitlements: each one its makers gave them is
+  named in the build output, one line per file.
+- After signing, every Mach-O in the app (found by its magic) must carry our team, the hardened runtime and a secure timestamp,
+  and in a universal app both architectures. A helper with `archs: ["arm64"]` passes without `x86_64`; the app must then not
+  start it on an Intel Mac.
+
 ## QA receipts
 
 No release, upload or publish depends on a QA receipt (docs/design/SUITE-QA-ARCHITECTURE.md, section 4). A publisher prints whether the installed receipt passed and goes on. The rest of this section describes the older `rightkit-qa` runner, for apps that still use it.

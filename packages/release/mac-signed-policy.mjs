@@ -80,6 +80,9 @@ export function assertMacPolicyReceipt(receipt, target, root) {
     check(item, rel);
     byPath.set(rel, item);
   }
+  for (const helper of target.macPackage.helperApps ?? []) {
+    if (helper.entitlements) check(byPath.get(helper.to), helper.to, { entitlements: helper.entitlements });
+  }
   for (const helper of target.macPackage.nativeHelpers ?? []) {
     if (helper.kind !== "app" && !helper.entitlements) continue;
     const item = byPath.get(helper.embed);

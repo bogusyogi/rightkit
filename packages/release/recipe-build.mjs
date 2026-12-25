@@ -8,6 +8,7 @@ import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { buildLaunch } from "./build-launch.mjs";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
 import { buildAndEmbedNativeHelpers, validateNativeHelpers } from "./native-helpers.mjs";
+import { placeHelperApps, validateHelperApps } from "./helper-apps.mjs";
 import { nodeHostTriple } from "./node-host-triple.mjs";
 import { requiredPinsProblem, requiredPinsProblems } from "./required-files.mjs";
 import { lockedTauriArgs } from "./tauri-locked.mjs";
@@ -28,7 +29,7 @@ export class RecipeBuildError extends Error {
 const fail = (code, message, details) => { throw new RecipeBuildError(code, message, details); };
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const STEP_KEYS = new Set(["phase", "cmd", "args", "cwd", "env"]);
-const PLAN_KEYS = new Set(["version", "steps", "cleanup", "stability", "stage", "verifySidecars", "nativeHelpers", "boundTargets", "requiredFiles", "requiredPins"]);
+const PLAN_KEYS = new Set(["version", "steps", "cleanup", "stability", "stage", "verifySidecars", "nativeHelpers", "helperApps", "boundTargets", "requiredFiles", "requiredPins"]);
 const VERIFY_SIDECARS_KEYS = new Set(["receipt", "target"]);
 const NATIVE_HELPERS_KEYS = new Set(["app", "helpers", "version", "forceArch", "configuration"]);
 const UNIVERSAL_TRIPLE = "universal-apple-darwin";
@@ -170,6 +171,16 @@ function validateVerifySidecars(value, errors) {
   return receipt ? { receipt, target: UNIVERSAL_TRIPLE } : undefined;
 }
 
+function validateHelperAppsSection(value, errors, bound = []) {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) { errors.push("helperApps must be { app, helpers }"); return undefined; }
+  unknownKeys(value, new Set(["app", "helpers"]), "helperApps", errors);
+  const app = insideApp(value.app, "helperApps.app", errors, { strict: true, bound });
+  if (app && !app.replace(/\/+$/, "").endsWith(".app")) errors.push("helperApps.app must name the .app bundle");
+  let helpers;
+  try { helpers = validateHelperApps(value.helpers, { label: "helperApps.helpers" }); } catch (error) { errors.push(error.message); }
+  return app && helpers ? { app, helpers } : undefined;
+}
 function validateNativeHelpersSection(value, errors, bound = []) {
   if (value === undefined) return undefined;
   if (!isObject(value)) { errors.push("nativeHelpers must be { app, helpers, version?, forceArch?, configuration? }"); return undefined; }
@@ -216,12 +227,13 @@ export function validateRecipePlan(plan) {
   const stage = validateStage(plan.stage, errors);
   const verifySidecars = validateVerifySidecars(plan.verifySidecars, errors);
   const nativeHelpers = validateNativeHelpersSection(plan.nativeHelpers, errors, boundTargets ?? []);
+  const helperApps = validateHelperAppsSection(plan.helperApps, errors, boundTargets ?? []);
   const requiredFiles = validateRequiredFiles(plan.requiredFiles, errors);
   const requiredPins = plan.requiredPins;
   if (requiredPins !== undefined) errors.push(...requiredPinsProblems(requiredPins));
   if (boundTargets && stage && (stage.pre?.length || stage.post?.length)) errors.push("a plan that binds Cargo targets (a door split) plans no stage copies: the build output is read and signed in place (rightkit#924 copies are zero)");
   if (errors.length) fail("RECIPE_BUILD_PLAN_INVALID", `invalid recipe plan:\n${errors.map((line) => `- ${line}`).join("\n")}`, { errors });
-  return { version: RECIPE_BUILD_PLAN_VERSION, steps, ...(boundTargets ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(requiredFiles ? { requiredFiles } : {}), ...(requiredPins ? { requiredPins } : {}) };
+  return { version: RECIPE_BUILD_PLAN_VERSION, steps, ...(boundTargets ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(helperApps ? { helperApps } : {}), ...(requiredFiles ? { requiredFiles } : {}), ...(requiredPins ? { requiredPins } : {}) };
 }
 
 export const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
@@ -415,6 +427,7 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
   let stable = [];
   let staged = [];
   let nativeHelpers = null;
+  let helperApps = null;
   const stagePost = plan.stage?.post ?? [];
   const resolveEntry = (entry, appKey) => ({ ...entry, [appKey]: path.resolve(appRoot, entry[appKey]) });
   for (const [index, step] of plan.steps.entries()) {
@@ -468,8 +481,9 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
       const section = plan.nativeHelpers;
       nativeHelpers = buildAndEmbedNativeHelpers({ appRoot, app: path.resolve(appRoot, section.app), helpers: section.helpers, version: section.version, forceArch: section.forceArch, configuration: section.configuration ?? "release", env, spawn: spawnSync, log, ...(fs ? { fs } : {}) });
     }
+    if (step.phase === "build" && plan.helperApps) helperApps = placeHelperApps({ appRoot, app: path.resolve(appRoot, plan.helperApps.app), helpers: plan.helperApps.helpers, run: spawnSync, log });
   }
-  return { steps: done, cleaned, stable, staged, nativeHelpers };
+  return { steps: done, cleaned, stable, staged, nativeHelpers, helperApps };
 }
 
 export function verifyUniversalSidecars(section, { appRoot, spawnSync = nodeSpawnSync, readFile = readFileSync, env = process.env, log = () => {} } = {}) {
