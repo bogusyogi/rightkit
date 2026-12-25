@@ -74,7 +74,7 @@ func (s *Store) restore(ctx context.Context, found error, report *Report) error 
 	s.reach("built")
 	var in intent
 	in.Version = intentVersion
-	in.Quarantine = filepath.Join(filepath.Base(s.QuarantineDir()), s.now().UTC().Format("20060102T150405Z")+"-"+rundb.NewID()[:8])
+	in.Quarantine = filepath.Join(filepath.Base(s.QuarantineDir()), s.now().UTC().Format("20060102T150405Z")+"-"+rundb.NewID()[24:])
 	// A database that is gone gets an empty file, so that every restore moves one.
 	if f, err := os.OpenFile(s.Path, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return err

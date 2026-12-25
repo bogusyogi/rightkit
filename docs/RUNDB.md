@@ -18,6 +18,8 @@ A hook or a build may import `rundb`. It must never import `rundb/store`.
 
 `Append` adds one record with one write to an append-only file. It takes no lock, tries once and does not wait for the disk. The record stands between two line ends, so a record that was torn before it is lost alone. A record is at most 8 KiB, line ends included; a longer one is refused with `ErrTooLong`.
 
+`NewID` gives the id of a live event or a run: 48 bits of time in milliseconds, then 80 random bits, as 32 hex digits. An index on such an id grows at its end, so a sync writes few pages however large the database is. Nothing may read the time from an id; `at` holds it. Where a short form is needed, take the end of the id: the beginning is the same for ids of one moment.
+
 A start and its end are two records with one `run_id`. A run without an end is `interrupted` only when `StateOf` says that its process is gone. `StateOf` answers "gone" only when that is sure: with a start time that is not known, a process that has the number proves nothing. A process on another machine must not be asked for.
 
 `Redact` runs before anything is stored, and before `Excerpt` cuts a text to 2,048 bytes. It is a list of patterns: a secret of an unknown shape can pass, a value after a one-letter flag such as `-p` can, and so can the second word of a Windows account name with more text after it. Excerpts stay on the machine.
