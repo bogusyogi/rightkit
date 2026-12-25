@@ -390,6 +390,14 @@ mod tests {
         assert!(remove(&store, &files, &json!({ "id": "r1" })).is_ok());
         assert!(!files.is_log_only("r1"));
     }
+
+    #[test]
+    fn a_damaged_log_only_list_holds_every_rule_back() {
+        let files = files("damaged-log-only");
+        std::fs::create_dir_all(&files.dir).unwrap();
+        std::fs::write(files.dir.join(LOG_ONLY_FILE), b"{ not json").unwrap();
+        assert!(files.is_log_only("r1"));
+    }
 }
 
 // ---- the checks a host runs before a notice or a run --------------------------------------
