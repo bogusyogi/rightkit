@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import path, { basename, relative, resolve } from "node:path";
-import { contrastRatio, parseCssColor } from "./dist/index.js";
+import { contrastRatio, parseCssColor } from "@rightkit/qa";
 
 const collector = (appRoot) => {
   const violations = [];
