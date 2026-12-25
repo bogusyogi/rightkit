@@ -346,10 +346,62 @@ fn snapshot(project: &Project, ids: &[String]) -> Value {
     Value::Object(states.collect())
 }
 
-/// The clips of `ids` that are not as `record` says the recipe created them. A clip the record says
+/// The clips of others between the first and last clip of a recorded cut, with each one's frames
+/// from that first clip.
+fn between(project: &Project, record: &Value) -> Vec<(String, i64)> {
+    let own = recorded(record, "video");
+    let starts = project.timeline().video_starts();
+    let mut held = Vec::new();
+    for track in &project.timeline().video_tracks {
+        let first = track.clips.iter().position(|c| own.contains(&c.id));
+        let last = track.clips.iter().rposition(|c| own.contains(&c.id));
+        let (Some(first), Some(last)) = (first, last) else {
+            continue;
+        };
+        let from = starts.get(&track.clips[first].id).copied().unwrap_or(0);
+        let others = track.clips[first..=last]
+            .iter()
+            .filter(|c| !own.contains(&c.id));
+        held.extend(others.filter_map(|c| Some((c.id.clone(), starts.get(&c.id)? - from))));
+    }
+    held
+}
+
+/// Puts each held clip as long after the new cut's first clip as it was after the old one's, at the
+/// first clip boundary from that time on. Linked audio follows.
+fn keep_places(dir: &Path, cut: &[String], held: &[(String, i64)]) -> Result<(), ProjectError> {
+    for (id, offset) in held {
+        // Last first, so the others are counted without it.
+        move_to_end(dir, std::slice::from_ref(id))?;
+        let mut project = Project::open(dir, Access::Write)?;
+        let timeline = project.timeline();
+        let Some((track, _)) = timeline.find_video_clip(id) else {
+            continue;
+        };
+        let starts = timeline.video_starts();
+        let clips = &timeline.video_tracks[track].clips;
+        let new = clips.iter().filter(|c| cut.contains(&c.id));
+        let Some(from) = new.filter_map(|c| starts.get(&c.id)).next() else {
+            continue;
+        };
+        let at = from + offset;
+        let others = clips.iter().filter(|c| c.id != *id);
+        let to_index = others
+            .filter(|c| starts.get(&c.id).is_some_and(|start| *start < at))
+            .count();
+        let clip_id = id.clone();
+        project
+            .edit(rightkit_timeline::Action::MoveClip { clip_id, to_index })
+            .map_err(|e| bad(format!("cut: {e}")))?;
+    }
+    Ok(())
+}
+
+/// The clips of `ids` that are not as `record` says the recipe created them, and the clips of others
+/// inside the cut it records. A clip the record says
 /// nothing about counts as changed. A trim or a split changes the clip that keeps the id. Among
-/// themselves the cut's clips stay in the order it made them; clips of others around them do not
-/// count.
+/// themselves the cut's clips stay in the order it made them; clips of others before or after them
+/// do not count.
 fn edited(project: &Project, record: Option<&Value>, ids: &[String]) -> Vec<String> {
     let order = record.map(|r| recorded(r, "video")).unwrap_or_default();
     let tracks = project.timeline().video_tracks.iter();
@@ -365,6 +417,7 @@ fn edited(project: &Project, record: Option<&Value>, ids: &[String]) -> Vec<Stri
         .filter(|pair| *pair.0 != pair.1)
         .map(|pair| pair.0.to_string())
         .collect();
+    let inside = record.into_iter().flat_map(|r| between(project, r));
     ids.iter()
         .filter_map(|id| {
             let made = record.map(|r| &r["owned"][id.as_str()]);
@@ -375,6 +428,7 @@ fn edited(project: &Project, record: Option<&Value>, ids: &[String]) -> Vec<Stri
                 Some(_) => None,
             }
         })
+        .chain(inside.map(|(id, _)| format!("{id} (between the cut's clips)")))
         .collect()
 }
 
@@ -872,6 +926,11 @@ pub fn run<H: RecipeHost>(
         emit_stage(progress, "cut", "running", None, None);
         // A changed recipe replaces the cut it made before, as one undo step.
         let drop_bed = music_sel.as_deref().unwrap_or("").is_empty();
+        // With replace_edited, clips of others inside the old cut keep their time in the new one.
+        let held = match st.done.get("cut") {
+            Some(cut) => between(&Project::open(dir, Access::Read)?, cut),
+            None => Vec::new(),
+        };
         let removed = st
             .done
             .get("cut")
@@ -926,6 +985,9 @@ pub fn run<H: RecipeHost>(
                 .any(|id| !video.contains(id));
         if moved {
             move_to_end(dir, &video)?;
+        }
+        if replaced.is_some() {
+            keep_places(dir, &video, &held)?;
         }
         if replaced.is_some() || moved {
             // One undo step, so no undo leaves the cut in front of the user's clips.
@@ -1647,6 +1709,36 @@ mod tests {
                 assert!(after.iter().any(|c| c == survivor), "{name}: {after:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_clip_of_yours_inside_the_cut_stops_the_re_cut_and_keeps_its_time() {
+        let dir = tempfile::tempdir().unwrap();
+        project_with_video(dir.path());
+        cut(dir.path(), "natural");
+        let read = || clip_ids(&Project::open(dir.path(), Access::Read).unwrap()).0;
+        let mine = Action::InsertClip {
+            track_id: "V1".into(),
+            index: 1,
+            clip: VideoClip {
+                id: "mine".into(),
+                source: SourceId::new(&"a".repeat(64)).unwrap(),
+                source_in: Ticks::from_millis(0),
+                source_out: Ticks::from_millis(500),
+            },
+        };
+        let mut project = Project::open(dir.path(), Access::Write).unwrap();
+        project.edit(mine).unwrap();
+        drop(project);
+        let before = read();
+        let params = json!({"style": "tight"});
+        let stopped = run(&Host, dir.path(), &params, false, &mut |_| {}).map(|_| ());
+        let message = stopped.unwrap_err().to_string();
+        assert!(message.contains("mine (between"), "{message}");
+        assert_eq!(read(), before);
+        let replace = json!({"style": "tight", "replace_edited": true});
+        run(&Host, dir.path(), &replace, false, &mut |_| {}).unwrap();
+        assert_eq!(read(), ["tight-0", "mine", "tight-1", "tight-2"]);
     }
 
     #[test]
