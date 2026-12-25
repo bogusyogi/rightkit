@@ -3,6 +3,8 @@
 //! changes.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rightkit_captions::placement::{band_edges, band_text_rows, prefers_upper_band};
@@ -10,7 +12,7 @@ use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::Preset;
 use serde_json::{json, Value};
 
-use crate::worker::capture_ffmpeg;
+use crate::worker::capture_ffmpeg_until;
 use crate::{MediaTools, Project, ProjectError};
 
 // Keep UI glyph strokes connected after fitting (48 px text on a 1920x1200 screen becomes about
@@ -28,12 +30,19 @@ fn spread(len: usize, max: usize) -> impl Iterator<Item = usize> {
 }
 
 /// The caption style a YouTube render without one should use, and the measured evidence.
-/// Other presets keep their placement and give no evidence.
+/// Other presets keep their placement and give no evidence. The choice is one band for the whole
+/// render, so clips that were not sampled are captioned like the rest. Ends with
+/// [`ProjectError::RenderCancelled`] once `cancel` is set.
 pub fn choose(
     project: &Project,
     tools: &MediaTools,
     preset: Preset,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<(Option<String>, Value), ProjectError> {
+    let stop = || match cancel.load(Ordering::Relaxed) {
+        true => Err(ProjectError::RenderCancelled),
+        false => Ok(()),
+    };
     if preset != Preset::YouTube {
         return Ok((None, Value::Null));
     }
@@ -56,6 +65,7 @@ pub fn choose(
         let start = clip.source_in.to_units(1000);
         let duration = (clip.source_out.to_units(1000) - start).max(1);
         for fraction in [1, 2, 3] {
+            stop()?;
             let at = start + duration * fraction / 4;
             let mut command = FfmpegCommand::new();
             command
@@ -66,7 +76,7 @@ pub fn choose(
                     &format!("scale={SAMPLE_WIDTH}:{SAMPLE_HEIGHT}:force_original_aspect_ratio=decrease,pad={SAMPLE_WIDTH}:{SAMPLE_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24"),
                     "-f", "rawvideo", "-",
                 ]);
-            let output = capture_ffmpeg(&tools.ffmpeg, &command, FRAME_TIMEOUT)?;
+            let output = capture_ffmpeg_until(&tools.ffmpeg, &command, FRAME_TIMEOUT, cancel)?;
             if !output.status.success() {
                 return Err(ProjectError::BadInput(format!(
                     "caption frame sampling failed: {}",
@@ -96,6 +106,7 @@ pub fn choose(
             );
         }
     }
+    stop()?;
     let top = prefers_upper_band(total, text_rows);
     Ok((
         top.then(|| "screen-safe-top".into()),
@@ -108,7 +119,25 @@ pub fn choose(
 
 #[cfg(test)]
 mod tests {
-    use super::spread;
+    use super::{choose, spread};
+    use crate::{MediaTools, ProjectError};
+    use rightkit_timeline::Preset;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_cancelled_render_gets_no_caption_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (project, _) =
+            crate::testing::project_with_source(&dir.path().join("p"), b"audio").unwrap();
+        let tools = MediaTools {
+            ffmpeg: "no-such-ffmpeg".into(),
+            ffprobe: "no-such-ffprobe".into(),
+        };
+        let cancelled = Arc::new(AtomicBool::new(true));
+        let chosen = choose(&project, &tools, Preset::YouTube, &cancelled);
+        assert!(matches!(chosen, Err(ProjectError::RenderCancelled)));
+    }
 
     #[test]
     fn a_long_timeline_is_sampled_at_a_bounded_number_of_clips() {
