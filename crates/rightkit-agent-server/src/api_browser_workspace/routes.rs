@@ -1097,4 +1097,36 @@ mod paused_open_tests {
             Some(StatusCode::CONFLICT)
         );
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_block_written_with_a_port_is_refused() {
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = tempfile::tempdir().unwrap();
+        state.create_session_with_options(
+            "host-with-port",
+            None,
+            workspace.path().to_str().unwrap(),
+            "policy",
+            None,
+            SessionRuntimeOptions::default(),
+        );
+        let routes = RoutesState {
+            services: Arc::new(DaemonBrowserWorkspaceServices::new(state)),
+            state: BrowserWorkspaceState::new(),
+        };
+        let result = host_policy_set_handler(
+            State(routes),
+            Path("host-with-port".to_string()),
+            Json(HostPolicyRequest {
+                host: "example.com:8080".into(),
+                decision: HostPolicyDecision::Block,
+                trusted_private_network: None,
+            }),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|(status, _)| status),
+            Some(StatusCode::BAD_REQUEST)
+        );
+    }
 }
