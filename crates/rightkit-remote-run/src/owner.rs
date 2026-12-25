@@ -767,3 +767,76 @@ impl OwnerRuns {
         })
     }
 }
+
+#[cfg(test)]
+mod relative_script_tests {
+    use super::*;
+
+    struct Host {
+        shown: Mutex<Vec<String>>,
+    }
+
+    impl OwnerHost for Host {
+        fn words(&self) -> OwnerWords {
+            OwnerWords {
+                tool: "t",
+                origin: "o",
+                bind_domain: "b",
+                argv_domain: "a",
+                no_approval_channel: "none",
+            }
+        }
+        fn local_proof(&self) -> bool {
+            true
+        }
+        fn summary_max(&self) -> usize {
+            10_000
+        }
+        fn pending_valid(&self) -> Duration {
+            Duration::from_secs(60)
+        }
+        fn request_approval(&self, _: &str, summary: &str) -> Result<String, Refusal> {
+            lock(&self.shown).push(summary.to_string());
+            Ok("approval".into())
+        }
+        fn approval_state(&self, _: &str) -> Result<String, Refusal> {
+            Ok("pending".into())
+        }
+        fn take_approval(&self, _: &str, _: &str, _: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn decline_approval(&self, _: &str, _: &str, _: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn new_id(&self) -> String {
+            "id".into()
+        }
+        fn record_security(&self, _: &str, _: Value) {}
+        fn append_activity(&self, _: &Value) {}
+        fn warn(&self, _: &str, _: Value) {}
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_script_is_bound_in_the_folder_it_runs_in() {
+        let folder =
+            std::env::temp_dir().join(format!("rk-relative-script-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("only-here.sh"), "true\n").unwrap();
+        let host: &'static Host = Box::leak(Box::new(Host {
+            shown: Mutex::new(Vec::new()),
+        }));
+        let runs: &'static OwnerRuns = Box::leak(Box::new(OwnerRuns::new(host)));
+        let params = serde_json::json!({
+            "op": "submit",
+            "reason": "test",
+            "argv": ["sh", "only-here.sh"],
+            "cwd": folder.to_str().unwrap(),
+        });
+        let answer = runs.serve(&params, "machine", false, None);
+        assert!(answer.is_ok(), "{answer:?}");
+        let shown = lock(&host.shown).join("\n");
+        assert!(shown.contains("| script "), "{shown}");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
