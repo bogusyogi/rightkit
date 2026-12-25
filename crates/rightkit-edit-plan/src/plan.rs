@@ -685,8 +685,29 @@ fn already_applied(
     }
 }
 
+/// Why `group` is not the newest thing in the project, if it is not. Equal revision numbers are not
+/// enough: an undo followed by other edits uses the same numbers again, so each result hash is compared.
+pub(crate) fn group_buried(project: &Project, group: &RevisionGroup) -> Option<String> {
+    let last = group.last_seq?;
+    let cursor = project.store.cursor();
+    if cursor != last as usize {
+        return Some(format!("project is at revision {cursor}, not {last}"));
+    }
+    let log = project.store.revisions();
+    let replaced = group.revisions.iter().find(|r| {
+        (r.seq as usize)
+            .checked_sub(1)
+            .and_then(|i| log.get(i))
+            .is_none_or(|now| now.result_blake3 != r.result_blake3)
+    })?;
+    Some(format!(
+        "revision {} is no longer the plan's: it was undone and edited over",
+        replaced.seq
+    ))
+}
+
 /// Undoes a whole revision group (the plan's revisions) in one call, refusing
-/// when later revisions sit on top of it.
+/// when later revisions sit on top of it or have replaced it.
 pub(crate) fn undo_group(
     project: &mut Project,
     group: &RevisionGroup,
@@ -694,10 +715,9 @@ pub(crate) fn undo_group(
     let (Some(first), Some(last)) = (group.first_seq, group.last_seq) else {
         return Ok(0);
     };
-    let cursor = project.store.cursor();
-    if cursor != last as usize {
+    if let Some(why) = group_buried(project, group) {
         return Err(LedgerError::BadInput(format!(
-            "cannot undo group {first}..{last}: project is at revision {cursor}"
+            "cannot undo group {first}..{last}: {why}"
         )));
     }
     let n = (last - first + 1) as usize;
@@ -705,4 +725,73 @@ pub(crate) fn undo_group(
         project.undo(None)?;
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rightkit_timeline::{SourceId, SourceInfo, Ticks};
+    use rightkit_video_project::Access;
+
+    const PROFILE: Profile = Profile {
+        plan_schema: "test.edit-plan.v1",
+        intent_schema: "test.plan-intent.v1",
+        lock_label: "test ledger",
+        rollback_reason: "rolled back",
+        batch_reason: "one revision",
+    };
+
+    fn add_track(p: &mut Project, id: &str) {
+        p.edit(Action::AddVideoTrack {
+            track_id: id.into(),
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_group_undone_and_edited_over_is_not_undone_again() {
+        let dir = tempfile::tempdir().unwrap();
+        Project::init(dir.path(), Some("p"), Fps::new(30, 1).unwrap()).unwrap();
+        let mut p = Project::open(dir.path(), Access::Write).unwrap();
+        p.edit(Action::RegisterSource {
+            source: SourceInfo {
+                id: SourceId::new("a".repeat(64)).unwrap(),
+                duration: Ticks::from_millis(1_000),
+                video: None,
+                has_audio: true,
+            },
+        })
+        .unwrap();
+        let op = |id: &str| PlanOp {
+            kind: OpKind::Action {
+                action: Action::AddVideoTrack {
+                    track_id: id.into(),
+                },
+            },
+            rationale: None,
+            evidence: vec![],
+        };
+        let plan = EditPlan {
+            schema: PROFILE.plan_schema.into(),
+            plan_id: Some("p1".into()),
+            base_revision_hash: p.store.head_hash(),
+            rebase: RebasePolicy::Reject,
+            ops: vec![op("v1"), op("v2")],
+            rationale: "two tracks".into(),
+            actor: Actor::agent("test"),
+        };
+        let group = apply_plan(&PROFILE, &mut p, &plan, false, Utc::now())
+            .unwrap()
+            .group;
+
+        // The user undoes the plan and makes as many edits of their own.
+        p.undo(None).unwrap();
+        p.undo(None).unwrap();
+        add_track(&mut p, "mine1");
+        add_track(&mut p, "mine2");
+        let head = p.store.head_hash();
+
+        assert!(undo_group(&mut p, &group).is_err());
+        assert_eq!(p.store.head_hash(), head);
+    }
 }

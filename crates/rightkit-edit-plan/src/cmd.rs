@@ -30,7 +30,9 @@ use crate::error::LedgerError;
 use crate::ledger::{
     Actor, DecisionInput, DecisionKind, Evidence, Ledger, LedgerEntry, LedgerView, Verdict,
 };
-use crate::plan::{apply_plan, undo_group, EditPlan, RebasePolicy, RevisionGroup, RevisionRef};
+use crate::plan::{
+    apply_plan, group_buried, undo_group, EditPlan, RebasePolicy, RevisionGroup, RevisionRef,
+};
 use crate::Profile;
 
 /// Method names [`handle_method`] answers.
@@ -364,13 +366,10 @@ fn rollback(
 
     let group = group_of(&entries);
     // Same precondition `undo_group` enforces: only the newest revision group undoes.
-    if let Some(last) = group.last_seq {
-        let cursor = project.cursor();
-        if cursor != last as usize {
-            return Err(CommandError::bad(format!(
-                "cannot undo plan {plan_id}: project is at revision {cursor}, not {last}"
-            )));
-        }
+    if let Some(why) = group_buried(&project, &group) {
+        return Err(CommandError::bad(format!(
+            "cannot undo plan {plan_id}: {why}"
+        )));
     }
     if dry_run {
         return Ok(json!({
