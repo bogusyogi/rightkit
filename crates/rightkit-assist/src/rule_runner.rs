@@ -276,11 +276,8 @@ fn execute<H: RuleHost>(host: &H, key: &str, instruction_id: &str) -> Exec {
     match &instruction.action {
         Action::Notify { text } => {
             let now = host.now();
-            let digest: String = key
-                .chars()
-                .filter(char::is_ascii_alphanumeric)
-                .take(16)
-                .collect();
+            // A hash of the whole key: its first characters are the same for every firing.
+            let digest = &rightkit_fs::digest::sha256_bytes(key.as_bytes())[..32];
             let item = NewInboxItem {
                 id: format!("rule-{digest}"),
                 finding: text.clone(),
