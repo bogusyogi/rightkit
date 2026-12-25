@@ -56,12 +56,24 @@ impl RmsEnvelope {
     }
 }
 
-/// The largest absolute sample in each of `bars` equal buckets; a bucket past the end is 0.
-fn peaks(samples: &[f32], bars: usize) -> Vec<f32> {
-    let chunk = samples.len().div_ceil(bars);
+/// Samples per entry of the loudest-sample list: 1 ms at 16 kHz.
+const BLOCK: u64 = 16;
+
+/// The sample bar `i` starts at: `i / bars` of the way through, so edge `bars` is the end.
+fn bar_edge(i: usize, samples: u64, bars: usize) -> u64 {
+    (i as u128 * u128::from(samples) / bars as u128) as u64
+}
+
+/// The peak of each of `bars` equal spans of `samples` samples, from the loudest sample of each
+/// block. A block cut by an edge counts for both bars, so no bar is empty.
+fn peaks(loudest: &[f32], samples: u64, bars: usize) -> Vec<f32> {
     (0..bars)
         .map(|i| {
-            samples[(i * chunk).min(samples.len())..((i + 1) * chunk).min(samples.len())]
+            let start = bar_edge(i, samples, bars);
+            let end = bar_edge(i + 1, samples, bars).max(start + 1);
+            let from = (start / BLOCK) as usize;
+            let to = end.div_ceil(BLOCK) as usize;
+            loudest[from.min(loudest.len())..to.min(loudest.len())]
                 .iter()
                 .fold(0f32, |m, s| m.max(s.abs()))
         })
@@ -118,12 +130,13 @@ pub fn m_media_waveform(
     let tools = media_tools(env)?;
     // The loudest sample of each millisecond: enough for any bar count, without holding the audio.
     let mut loudest = Vec::new();
-    let (mut peak, mut count) = (0f32, 0usize);
+    let (mut peak, mut count, mut samples) = (0f32, 0u64, 0u64);
     stream_16k_mono(&tools.ffmpeg, ffmpeg_variants, &media, &mut |piece| {
         for s in piece {
             peak = peak.max(s.abs());
             count += 1;
-            if count == 16 {
+            samples += 1;
+            if count == BLOCK {
                 loudest.push(peak);
                 (peak, count) = (0.0, 0);
             }
@@ -133,7 +146,7 @@ pub fn m_media_waveform(
     if count > 0 {
         loudest.push(peak);
     }
-    let peaks = peaks(&loudest, bars);
+    let peaks = peaks(&loudest, samples, bars);
     if dry_run {
         return Ok(json!({
             "dry_run": true,
@@ -181,7 +194,7 @@ fn waveform_key(source_id: &str, bars: usize) -> CacheKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{m_media_waveform, peaks, rms_envelope};
+    use super::{bar_edge, m_media_waveform, peaks, rms_envelope, BLOCK};
     use crate::ProjectError;
     use rightkit_engine_host::env::Env;
     use serde_json::json;
@@ -219,8 +232,24 @@ mod tests {
     }
 
     #[test]
-    fn peaks_are_the_loudest_sample_of_each_bar_and_silent_past_the_end() {
-        assert_eq!(peaks(&[0.1, -0.9, 0.3, 0.2], 2), vec![0.9, 0.3]);
-        assert_eq!(peaks(&[0.4, 0.5], 4), vec![0.4, 0.5, 0.0, 0.0]);
+    fn peaks_are_the_loudest_sample_of_each_bar_and_silent_with_no_audio() {
+        assert_eq!(peaks(&[0.1, -0.9, 0.3, 0.2], 64, 2), vec![0.9, 0.3]);
+        assert_eq!(peaks(&[0.4, 0.5], 32, 4), vec![0.4, 0.4, 0.5, 0.5]);
+        assert_eq!(peaks(&[], 0, 2), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn every_bar_is_filled_and_the_last_edge_is_the_end() {
+        for seconds in [5u64, 3 * 60 * 60] {
+            let samples = seconds * 16_000;
+            let loudest = vec![0.5f32; samples.div_ceil(BLOCK) as usize];
+            for bars in [16, 600, 8192] {
+                assert_eq!(bar_edge(bars, samples, bars), samples);
+                assert!(
+                    (0..bars).all(|i| bar_edge(i, samples, bars) < bar_edge(i + 1, samples, bars))
+                );
+                assert!(peaks(&loudest, samples, bars).iter().all(|p| *p == 0.5));
+            }
+        }
     }
 }
