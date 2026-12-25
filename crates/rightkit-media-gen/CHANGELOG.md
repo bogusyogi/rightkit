@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- **Fixed** (not compiled): a stock picture whose download failed is tried again when the run is resumed; its page was counted as done.
+
 - Fixed, not compiled, money: a caller's `params.estimate_usd` of almost nothing passed every spend cap. It now counts no lower than the model's table price, and on Higgsfield, which has none, no lower than the provider's quote (asked for a new job, not on a dry run).
 - Fixed, not compiled, money: Stable Audio 2.5 was reserved at $0.05 a clip and bills $0.20, so a spend cap admitted four times what it allowed. Both music models took up to 600 seconds; they make 190 (2.5) and 47.
 - Fixed, not compiled: one unreadable entry ended the gallery walk of its folder and the rest was missing. The walk goes on, and each such entry counts in `skipped_path_count`. (audit mailright-015-3)

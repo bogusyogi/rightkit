@@ -925,8 +925,10 @@ pub fn acquire_with(
                     skipped.push(json!({"key": key, "reason": e.code, "message": e.message}));
                     done.push(key);
                 }
-                // Transport and provider errors are not final: the item is retried on resume.
+                // Transport and provider errors are not final: the item is retried on resume, so
+                // the page stays unfinished.
                 Err(e) => {
+                    finished_page = false;
                     skipped.push(json!({"key": key, "reason": e.code, "message": e.message}));
                 }
             }
