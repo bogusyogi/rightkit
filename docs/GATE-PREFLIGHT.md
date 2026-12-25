@@ -15,7 +15,8 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | Workflow | Job IDs | Checked before compilation | Evidence that needs a runner |
 | --- | --- | --- | --- |
 | ci.yml | private-repo-guard, plan | Dispatch only, SHA, parent, host selection, one-wave limits, command plans | Repository visibility, authenticated event, SHA and tree binding |
-| ci.yml | shards-windows, shards-macos, closure-windows, closure-macos | Unit selection, manifest and lock references, expected native command arguments | Actual target builds, tests, exit codes and command reports |
+| ci.yml | shards-windows, shards-macos | Unit selection, manifest and lock references, expected native command arguments | Actual target builds, tests, exit codes and command reports |
+| ci-closure.yml | private-repo-guard, plan, hygiene, closure-windows, closure-macos, summary | Same guard and hygiene as ci.yml, closure selection, one-wave limits, command plans | Dependent compiles, exit codes and command reports |
 | ci.yml | hygiene | EOL, script scope, dependency versions, selected secret scan | Cargo resolution, formatter, fresh patch output |
 | ci.yml | ownership, publish-route | Source copies, frozen content, publication route tests and recipe checks | Runner evidence of ownership and authorized publication route |
 | ci.yml | mark-green-windows, mark-green-macos, summary | Exact plan and runner command regression, summary and green marker contracts | Complete same-attempt reports, artifacts and green-marker writes |
