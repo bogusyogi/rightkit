@@ -1,6 +1,7 @@
 #![cfg(feature = "content")]
 #[path = "common/config.rs"]
 mod config;
+#[cfg(target_os = "macos")]
 #[path = "common/settled.rs"]
 mod settled;
 #[path = "common/static_config.rs"]
