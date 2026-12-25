@@ -483,29 +483,50 @@ impl Store {
     }
 
     fn settle_expired(&mut self, at: i64) -> Result<()> {
-        let due: Vec<(String, String, String, i64)> = {
+        let due: Vec<(String, String, String, i64, i64)> = {
             let mut statement = self.ledger.connection().prepare(
-                "SELECT id, budget_id, reservation_id, spent_micros FROM allowances \
+                "SELECT id, budget_id, reservation_id, spent_micros, amount_micros FROM allowances \
                  WHERE closed_at IS NULL AND expires_at <= ?1 AND reservation_id IS NOT NULL \
                  ORDER BY issued_at, id",
             )?;
-            let rows: Vec<(String, String, String, i64)> = statement
+            let rows: Vec<(String, String, String, i64, i64)> = statement
                 .query_map(params![at], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             rows
         };
-        for (allowance_id, budget_id, reservation, spent) in due {
+        for (allowance_id, budget_id, reservation, spent, granted) in due {
             let tx = self.ledger.begin()?;
-            close_in(&self.ledger, &tx, &allowance_id, &reservation, spent, at)?;
+            // No final report: what was granted may have been spent. It stays booked as billed with an
+            // unknown cost, unless the reports already passed it.
+            let unknown = spent < granted;
+            if unknown {
+                self.ledger.commit_unknown_in(
+                    &tx,
+                    &reservation,
+                    Some("allowance expired without a final report"),
+                )?;
+                tx.execute(
+                    "UPDATE allowances SET closed_at = ?2 WHERE id = ?1 AND closed_at IS NULL",
+                    params![allowance_id, at],
+                )?;
+            } else {
+                close_in(&self.ledger, &tx, &allowance_id, &reservation, spent, at)?;
+            }
             audit(
                 &tx,
                 at,
                 "expire",
                 Some(&budget_id),
                 Some(&allowance_id),
-                &json!({"spent": format_amount(spent)}),
+                &json!({"spent": format_amount(spent), "unknown": unknown}),
             )?;
             tx.commit()?;
         }
