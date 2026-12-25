@@ -49,6 +49,18 @@ impl BrowserCommands {
         }
     }
 
+    /// [`BrowserCommands::new`] for an app with more than one copy on a machine: only the installed copy owns the
+    /// host, so a tester copy cannot redirect the owner's extension.
+    pub fn for_copy<I: PartialEq>(
+        host_program: impl Into<String>,
+        windows_manifests: PathBuf,
+        copy: &I,
+        installed: &I,
+        refusal: impl Into<String>,
+    ) -> BrowserCommands {
+        BrowserCommands::new(host_program, windows_manifests, copy == installed, refusal)
+    }
+
     /// Whether this caller may also install and remove.
     pub fn serve_changes(mut self, changes: bool) -> BrowserCommands {
         self.changes = changes;
@@ -183,6 +195,28 @@ mod tests {
         }
         assert!(call(&set, STATUS, false).is_ok());
         assert!(call(&commands(true, true), REMOVE, false).is_ok());
+    }
+
+    #[test]
+    fn only_the_installed_copy_owns_the_browsers_host() {
+        let of = |copy: (&str, &str)| {
+            BrowserCommands::for_copy(
+                "rk-test-host",
+                PathBuf::from("unused"),
+                &copy,
+                &("app", "app"),
+                REFUSAL,
+            )
+            .serve_changes(true)
+            .locations(nowhere())
+        };
+        assert!(call(&of(("app", "app")), REMOVE, false).is_ok());
+        for other in [("app-dev", "app"), ("app", "app-dev")] {
+            assert_eq!(
+                code_of(call(&of(other), REMOVE, false)),
+                Some((REFUSED.to_string(), REFUSAL.to_string()))
+            );
+        }
     }
 
     #[test]

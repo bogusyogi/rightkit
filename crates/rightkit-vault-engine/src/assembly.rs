@@ -82,6 +82,19 @@ pub struct VaultFiles {
     pub ssh_dir: &'static str,
 }
 
+impl VaultFiles {
+    /// The layout an installed vault has: its file and field names are RightKit's (`rightkit_password_vault::names`), the
+    /// feature folders sit beside it.
+    pub const STANDARD: Self = Self {
+        vault_dir: rightkit_password_vault::names::VAULT_DIR,
+        vault_file: rightkit_password_vault::names::VAULT_FILE,
+        halt_file: "agents-stopped",
+        sync_dir: "sync",
+        workload_dir: "workload",
+        ssh_dir: "ssh",
+    };
+}
+
 /// The credential store namespaces of the vault and its features.
 #[derive(Debug, Clone)]
 pub struct VaultCredentials {
