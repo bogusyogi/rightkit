@@ -282,6 +282,17 @@ impl Service {
         Some(out)
     }
 
+    /// The form of `url` that may be remembered as the place to go back to: `safe_url`, and either
+    /// on the home page's own site or a title page. Another allowed host is a stop on the way, such
+    /// as an unfinished sign-in, which does not open again once its query is gone.
+    pub(crate) fn place_url(&self, url: &Url) -> Option<Url> {
+        let safe = self.safe_url(url)?;
+        let home = self.home_url().ok()?;
+        let home = home.host_str()?;
+        let site = home.strip_prefix("www.").unwrap_or(home);
+        (host_matches(safe.host_str()?, site) || self.is_title_page(&safe)).then_some(safe)
+    }
+
     pub fn search_url(&self, query: &str) -> Option<Url> {
         let template = self.search.as_deref()?;
         let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
