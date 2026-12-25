@@ -2,6 +2,8 @@
 
 ## 0.4.1 (unpublished)
 
+- Fixed (not compiled): the text of a file attached to an ACP prompt is passed to the agent; only its address was.
+
 - Security: the approval pipe's name and key come from the system's random source, not the time-based id generator. Not compiled.
 - `vendor_mcp_pipe` also works on macOS and Linux (a Unix socket in a folder only this user can enter), and reads its variable names from the host's prefix (default `RIGHTKIT`, as before). `VendorMcpHandler::pipe_app` names the Windows pipe (default `coderight`, as before). Moved from `rightkit-agent-server`, which now uses it. Not compiled.
 

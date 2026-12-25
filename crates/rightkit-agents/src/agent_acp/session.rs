@@ -148,6 +148,7 @@ pub fn prompt_to_text(blocks: &[ContentBlock]) -> String {
             }
             ContentBlock::Resource(resource) => {
                 parts.push(format!("[resource: {}]", resource.uri));
+                parts.extend(resource.text.clone());
             }
             ContentBlock::Image(_) => parts.push("[image attachment]".to_string()),
         }
