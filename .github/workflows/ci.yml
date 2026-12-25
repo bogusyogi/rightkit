@@ -295,6 +295,29 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps test ${SHARD_BASE:+--base "$SHARD_BASE"}
+      # Gate prints only the end of a step's log: a failing test program may not be in it.
+      - name: Show the failing test logs
+        if: failure() && env.GATE_HOME != ''
+        shell: bash
+        run: |
+          set +e
+          home=${GATE_HOME//\\//}
+          pattern='panicked at|\.\.\. FAILED|test result: FAILED|^error|gate: the program did not end'
+          mkdir -p "$RUNNER_TEMP/failed-logs"
+          shopt -s nullglob
+          logs=()
+          for log in "$home"/jobs/*/*.log; do
+            grep -qE "$pattern" "$log" && logs+=("$log") && cp "$log" "$RUNNER_TEMP/failed-logs/$(basename "$(dirname "$log")")-$(basename "$log")"
+          done
+          [ ${#logs[@]} -eq 0 ] || grep -HnE -A12 "$pattern" "${logs[@]}" | head -n 400
+          exit 0
+      - name: Upload the failing test logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: failed-logs-windows-${{ matrix.id }}
+          path: ${{ runner.temp }}/failed-logs
+          if-no-files-found: ignore
       # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
         if: ${{ !cancelled() && env.RK_GATE != '' }}
@@ -454,6 +477,29 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps test ${SHARD_BASE:+--base "$SHARD_BASE"}
+      # Gate prints only the end of a step's log: a failing test program may not be in it.
+      - name: Show the failing test logs
+        if: failure() && env.GATE_HOME != ''
+        shell: bash
+        run: |
+          set +e
+          home=${GATE_HOME//\\//}
+          pattern='panicked at|\.\.\. FAILED|test result: FAILED|^error|gate: the program did not end'
+          mkdir -p "$RUNNER_TEMP/failed-logs"
+          shopt -s nullglob
+          logs=()
+          for log in "$home"/jobs/*/*.log; do
+            grep -qE "$pattern" "$log" && logs+=("$log") && cp "$log" "$RUNNER_TEMP/failed-logs/$(basename "$(dirname "$log")")-$(basename "$log")"
+          done
+          [ ${#logs[@]} -eq 0 ] || grep -HnE -A12 "$pattern" "${logs[@]}" | head -n 400
+          exit 0
+      - name: Upload the failing test logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: failed-logs-macos-${{ matrix.id }}
+          path: ${{ runner.temp }}/failed-logs
+          if-no-files-found: ignore
       # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
         if: ${{ !cancelled() && env.RK_GATE != '' }}
