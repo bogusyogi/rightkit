@@ -3104,7 +3104,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3144,7 +3144,7 @@ version = "0.1.0"
 name = "rightkit-sys"
 version = "0.1.0"
 dependencies = [
- "libc 0.2.191",
+ "libc",
  "windows 0.62.2",
 ]
 

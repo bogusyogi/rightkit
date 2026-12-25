@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Windows: use the shared RightKit Windows SDK 0.62 feature inventory, preserving the crate’s API and platform activation.
+
 ## 0.1.3
 
 - Fixed (macOS): `cancel` no longer waits for as long as a reader is stalled. macOS completes a process's exit only once its terminal's pending output is drained, so a killed child whose output nobody was reading stayed unreapable until the streams were dropped. After `options.grace` plus 250 ms, `cancel` now discards the unread output until the leader is reaped. A reader that keeps reading loses nothing; a stalled one loses the unread tail of a child that was being killed.

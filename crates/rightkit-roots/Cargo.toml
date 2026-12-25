@@ -22,7 +22,7 @@ getrandom = "0.4"
 
 # Reparse-point tags of entries an app-root migration meets (`FindFirstFileW`).
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows = { workspace = true }
 
 [features]
 default = []
