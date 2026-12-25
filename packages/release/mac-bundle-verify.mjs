@@ -14,7 +14,7 @@ import { CommandSpecError, loadAppConfig, relativeInside } from "./command-spec.
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 
 const fail = (message) => { throw new CommandSpecError(message); };
-const capture = (cmd, args, env = {}) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
+const capture = (cmd, args, env = {}) => execFileSync(cmd, args, { windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
 
 function walk(directory) {
   return readdirSync(directory).flatMap((entry) => {
