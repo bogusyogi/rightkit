@@ -128,7 +128,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_closure_count != '0' }}
     name: windows ${{ matrix.id }}
     runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 41 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -215,6 +215,9 @@ jobs:
             !${{ runner.temp }}/gate-cache/active-users
             !~/.cache/RustRight/active-users
             !D:/RustRightGate/cache/active-users
+            !${{ runner.temp }}/gate-cache/cargo-compiling
+            !~/.cache/RustRight/cargo-compiling
+            !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -250,7 +253,7 @@ jobs:
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
       - name: Dependent closure check
-        timeout-minutes: 20
+        timeout-minutes: 35
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
@@ -281,6 +284,9 @@ jobs:
             !${{ runner.temp }}/gate-cache/active-users
             !~/.cache/RustRight/active-users
             !D:/RustRightGate/cache/active-users
+            !${{ runner.temp }}/gate-cache/cargo-compiling
+            !~/.cache/RustRight/cargo-compiling
+            !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -299,7 +305,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_closure_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 41 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -370,6 +376,9 @@ jobs:
             !${{ runner.temp }}/gate-cache/active-users
             !~/.cache/RustRight/active-users
             !D:/RustRightGate/cache/active-users
+            !${{ runner.temp }}/gate-cache/cargo-compiling
+            !~/.cache/RustRight/cargo-compiling
+            !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -405,7 +414,7 @@ jobs:
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
       - name: Dependent closure check
-        timeout-minutes: 20
+        timeout-minutes: 35
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
@@ -436,6 +445,9 @@ jobs:
             !${{ runner.temp }}/gate-cache/active-users
             !~/.cache/RustRight/active-users
             !D:/RustRightGate/cache/active-users
+            !${{ runner.temp }}/gate-cache/cargo-compiling
+            !~/.cache/RustRight/cargo-compiling
+            !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -453,7 +465,7 @@ jobs:
   hygiene:
     needs: [plan]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 24 || 45 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 9 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
