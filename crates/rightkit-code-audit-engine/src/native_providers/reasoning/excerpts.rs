@@ -2312,3 +2312,26 @@ mod tests {
         assert_eq!(partition.parts[0].excerpts.len(), 1);
     }
 }
+
+#[cfg(test)]
+mod every_pair_tests {
+    use super::redact_secrets;
+
+    #[test]
+    fn every_name_and_value_of_a_line_is_looked_at() {
+        // Built at run time so secret scanners do not flag test data.
+        let value = ["abc", "d3f!@#", "ghij", "klmnop"].concat();
+        for line in [
+            format!(r#"{{"user":"x","password":"{value}"}}"#),
+            format!(r#"let u = load(); let password = "{value}";"#),
+            format!(r#"let password: &str = "{value}";"#),
+        ] {
+            let (out, redacted) = redact_secrets(&line);
+            assert!(redacted, "{line}");
+            assert!(!out.contains(&value), "{out}");
+        }
+        for plain in ["let token = next_token(&mut input);", r#"{"user":"somebody"}"#] {
+            assert_eq!(redact_secrets(plain), (plain.to_string(), false));
+        }
+    }
+}
