@@ -28,7 +28,7 @@ use crate::client::{
     AttemptOutcomeObserver, ClientConfig, Method, Request, Response, RetryEvent,
 };
 use crate::error::{HttpError, Phase, MAX_ERROR_BODY_BYTES};
-use crate::netpolicy::{denial_in_chain, normalize_host, AddressPolicy};
+use crate::netpolicy::{denial_in_chain, AddressPolicy};
 use crate::redirect;
 use crate::retry::{parse_retry_after, AttemptBudgets};
 use crate::sse::{EofPolicy, SseDecoder, SseEvent};
@@ -876,8 +876,9 @@ type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 impl reqwest::dns::Resolve for VettingDns {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let policy = self.policy.clone();
-        let host = normalize_host(name.as_str());
+        let name = name.as_str().to_string();
         Box::pin(async move {
+            let host = policy.caller_host(&name)?;
             let vetted = vetted_addrs(&policy, &host).await?;
             let iter = vetted
                 .into_iter()

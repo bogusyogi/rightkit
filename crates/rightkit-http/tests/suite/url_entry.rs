@@ -96,6 +96,40 @@ fn check_sent(url: &str, host: &str, server: &MockServer, seen: &Seen) {
     }
 }
 
+/// An `allow_if` rule for an IDNA name is the only thing that lets it reach loopback.
+fn idna_rule() -> ClientConfig {
+    config(
+        AddressPolicy::default()
+            .with_resolver(|_| vec!["127.0.0.1".parse().unwrap()])
+            .allow_if(vec!["bücher.test".into()], |a| a.is_loopback()),
+    )
+}
+
+#[test]
+fn an_idna_rule_names_the_idna_host_for_the_blocking_client() {
+    let server = server();
+    for written in ["bücher.test", "xn--bcher-kva.test"] {
+        let url = format!("http://{written}:{}/x", server.port());
+        Client::new(idna_rule())
+            .send(&Request::get(url.as_str()))
+            .unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn an_idna_rule_names_the_idna_host_for_the_async_client() {
+    let server = server();
+    for written in ["bücher.test", "xn--bcher-kva.test"] {
+        let url = format!("http://{written}:{}/x", server.port());
+        AsyncClient::new(idna_rule())
+            .unwrap()
+            .send(&Request::get(url.as_str()))
+            .await
+            .unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+}
+
 fn check_legacy(server: &MockServer, seen: &Seen) {
     let request = server.requests().pop().expect("a request");
     assert_eq!(

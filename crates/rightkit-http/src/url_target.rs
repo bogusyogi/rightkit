@@ -66,8 +66,8 @@ impl UrlTarget {
         &self.scheme
     }
 
-    /// Lowercase ASCII (IDNA applied, percent escapes decoded), IPv6 without brackets, one
-    /// trailing dot removed. Compare it with a [`canonical_url_host`] result.
+    /// Lowercase ASCII (IDNA applied, percent escapes decoded), IPv6 without brackets, trailing
+    /// dots removed. Compare it with a [`canonical_url_host`] result.
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -147,13 +147,8 @@ pub fn canonical_url_host(host: &str) -> Option<String> {
 
 pub(crate) fn canonical<S: AsRef<str>>(host: &Host<S>) -> String {
     match host {
-        Host::Domain(domain) => {
-            let domain = domain.as_ref();
-            domain
-                .strip_suffix('.')
-                .unwrap_or(domain)
-                .to_ascii_lowercase()
-        }
+        // Every trailing dot: nothing behind the entry strips another.
+        Host::Domain(domain) => domain.as_ref().trim_end_matches('.').to_ascii_lowercase(),
         Host::Ipv4(addr) => addr.to_string(),
         Host::Ipv6(addr) => addr.to_string(),
     }

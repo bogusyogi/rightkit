@@ -4,7 +4,8 @@
 
 Security. Not compiled.
 
-- A host named in a rule (`allow_if`, `allow_host_of`, first-party, path prefix, private resolution) is read by the same parser as a URL's host, so another spelling of an address still names it; one that cannot be read matches nothing.
+- A host named in a rule (`allow_if`, `allow_host_of`, first-party, path prefix, private resolution) is read by the same parser as a URL's host, so another spelling of an address still names it; one that cannot be read is dropped. A first-party list left empty admits nothing.
+- The same holds for the host given to `resolve_vetted`, `resolve_vetted_async` and the transports' resolvers: the IPv4 spelling rule reads it as written, everything else reads it as the URL parser does (IDNA, percent escapes, every trailing dot), and one it cannot read (`""`, `.`, `not a host`) is `AddressDenied`.
 - Hosts were split out of URLs by hand, so a host the transport decodes (`allowed%2Eexample`, IDNA spellings) or a URL the splitter could not read skipped `first_party_path_prefix` and was still sent. Trust decisions on a URL now parse with the `url` crate (new dependency, no feature needed).
 - New `parse_url_target`, `UrlTarget`, `UrlRefusal` and `canonical_url_host`.
 - The rule in both clients: a URL is parsed once, when the request or a redirect hop is taken in; every decision (HTTPS only, address policy, path and credential scopes, proxy route, redirect origins, redaction) reads that `url::Url`, and that object, never the caller's string, is what reqwest or ureq is given. `https:metadata.goog` was judged as host `https` and sent to `metadata.goog`.
