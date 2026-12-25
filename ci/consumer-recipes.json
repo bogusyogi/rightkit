@@ -1321,6 +1321,7 @@
           "@rightkit/platform-ui": "0.4.7",
           "@rightkit/release": "0.6.52",
           "@rightkit/tauri-shell": "0.1.5",
+          "@rightkit/terminal-ui": "0.2.0",
           "@rightkit/tauri": "0.4.9"
         },
         "declaredOnly": [
@@ -2234,6 +2235,7 @@
       "surface": [
         ".",
         "./components/terminalSlot",
+        "./hooks/usePersistentTerminal",
         "./hooks/useTerminalOverlay",
         "./hooks/useTerminalPaneLayout",
         "./package.json"
