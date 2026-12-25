@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (unpublished)
+
+- The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths, now the same types as `rightkit-llm`'s). Not compiled.
+
 ## 0.2.0 (unpublished)
 - Fixed, not compiled: on Windows a Python plugin ran only where Python 3.11 was installed. It runs on the launcher's Python 3. (audit mailright-017-3)
 - Fixed, not compiled: updating a plugin the person had turned off could turn it on again, and the reverse. The new version keeps the installed `enabled` setting. (audit mailright-017-2)
