@@ -5,6 +5,7 @@
 - **Fixed:** `autoedit.beats` played up to 100 ms of source twice where two clips met. Not compiled. (RightKit audit r12 V8)
 
 - **Fixed:** `phrase.search` missed every transcript word that has a capital letter. Not compiled. (RightKit audit r12 V2)
+- **Changed:** the analysis envelope is built as the audio is decoded instead of from the whole file in memory. Not compiled. (RightKit audit r12 V10)
 
 ## 0.2.2
 - `cuts::beat_cut` and `cmd::beats` (`autoedit.beats`), moved from CutRight's cutaway skill (`build_wx.py`): the word-exact cut of an editor's keep list (gap 0.22 s, lead 0.04 s, tail 0.06 s, its filler list, 24000/1001). Word times come from the project transcript (the shared speech service), not a model run by the script (`whisperx_align.py`). Needs `rightkit_video_project::keeplist` (0.1.6). Not compiled.

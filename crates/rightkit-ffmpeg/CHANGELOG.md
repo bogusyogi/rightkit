@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Additive: `mono16k::stream_16k_mono`, the 16 kHz mono decode handed to the caller in pieces. Not compiled. (RightKit audit r12 V10)
+
 ## 0.3.6
 - Additive: module `mono16k` (`decode_16k_mono`, `mono16k_duration_ms`, `Mono16kError`): the first audio stream as 16 kHz mono `f32`, moved from CutRight's speech crate. `rightkit-autoedit` uses it. Not compiled.
 
