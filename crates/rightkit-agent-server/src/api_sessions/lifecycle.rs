@@ -679,6 +679,11 @@ pub(crate) async fn delete_session_handler(
         rightkit_agent_engine_core::retire_session_compaction_state(session_id);
     }
     if !deleted_persisted && !had_live {
+        // Nothing was there, so the id is not marked as deleted.
+        let mut tombstones = lock_recover(&state.deleted_session_ids, "deleted_session_ids");
+        for session_id in &newly_tombstoned {
+            tombstones.remove(session_id);
+        }
         return Err(StatusCode::NOT_FOUND);
     }
     // Storage rule 35: deleting a session also removes its files (shell-output copies, trace,
