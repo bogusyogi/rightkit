@@ -2867,3 +2867,83 @@ mod synced_snooze_tests {
         assert_eq!(here[0].snooze_until, Some(1_000));
     }
 }
+
+#[cfg(test)]
+mod revised_proof_tests {
+    use super::*;
+    use rightkit_agent_task_contract::human_request::{
+        ActionBinding, DeliveryPolicy, VersionedInputSchema, HUMAN_RECEIPT_SCHEMA_VERSION,
+    };
+
+    #[test]
+    fn a_revised_request_takes_a_new_proof() {
+        let context = HumanRequestContext {
+            tenant: "tenant".into(),
+            subject: PersonScope::new("person", None),
+            responder: "person".into(),
+            agent_id: "agent".into(),
+            task_id: "task".into(),
+            checkpoint_id: "checkpoint".into(),
+            step_id: "step".into(),
+            policy_epoch: 1,
+        };
+        let proposal = HumanRequestProposal {
+            kind: RequestKind::Question,
+            purpose: "Confirm".into(),
+            schema: VersionedInputSchema {
+                schema_id: "schema".into(),
+                version: 1,
+                fields: Vec::new(),
+            },
+            binding: ActionBinding {
+                operation_digest: None,
+                destination: None,
+                expected_revision: None,
+                resource: None,
+                effect_ref: None,
+            },
+            sensitivity: Sensitivity::Ordinary,
+            delivery: DeliveryPolicy::default(),
+            expires_at_ms: 100_000,
+        };
+        let policy = HumanPolicy {
+            trusted_verifiers: vec!["adapter".into()],
+            ..HumanPolicy::default()
+        };
+        let receipt = |id: &str, revision: u64, outcome: ReceiptOutcome| HumanReceipt {
+            schema_version: HUMAN_RECEIPT_SCHEMA_VERSION,
+            receipt_id: id.into(),
+            request_id: "request".into(),
+            request_revision: revision,
+            scope: PersonScope::new("person", None),
+            outcome,
+            verified: true,
+            verifier: Some("adapter".into()),
+            approval_ref: None,
+            handle: None,
+            masked_label: None,
+            granted_scope: Vec::new(),
+            evidence_ref: None,
+            committed_at_ms: 2_000,
+        };
+        let mut items = Vec::new();
+        raise_human_request(
+            &mut items,
+            &context,
+            proposal,
+            "request".into(),
+            &[7; 32],
+            &policy,
+            1_000,
+        )
+        .expect("raise");
+        let held = receipt("first", 1, ReceiptOutcome::NeedsReview);
+        commit_verified_human_receipt(&mut items, held, &policy, 2_000).expect("held");
+        revise_human_request(&mut items, "request", 200_000, &[8; 32], &policy, 3_000)
+            .expect("revise");
+        let proof = receipt("second", 2, ReceiptOutcome::Verified);
+        let report = commit_verified_human_receipt(&mut items, proof, &policy, 4_000)
+            .expect("the new proof");
+        assert_eq!(report.state, RequestState::Satisfied);
+    }
+}
