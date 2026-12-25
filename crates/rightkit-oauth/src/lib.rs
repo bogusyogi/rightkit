@@ -1340,3 +1340,26 @@ mod base64_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod callback_wait_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+
+    #[test]
+    fn a_connection_closed_without_a_request_does_not_end_the_wait() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let browser = std::thread::spawn(move || {
+            drop(TcpStream::connect(address).unwrap());
+            let mut second = TcpStream::connect(address).unwrap();
+            second
+                .write_all(b"GET /callback?code=c1&state=s HTTP/1.1\r\n\r\n")
+                .unwrap();
+            let _ = second.read_to_end(&mut Vec::new());
+        });
+        let waited = await_callback(&listener, "/callback", Duration::from_secs(10), None);
+        assert_eq!(waited.unwrap().code.as_deref(), Some("c1"));
+        browser.join().unwrap();
+    }
+}
