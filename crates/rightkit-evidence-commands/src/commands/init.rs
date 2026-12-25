@@ -54,6 +54,18 @@ pub fn run(args: InitArgs) -> CommandResult {
             "wouldWrite": would_write,
         }));
     }
+    // Read before anything is written. Only a missing file is empty: one that cannot be read, or is
+    // not UTF-8, would otherwise be replaced by the two entries.
+    let existing = match std::fs::read_to_string(&gitignore_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(super::io_error(format!(
+                "{} was left as it is: {error}",
+                gitignore_path.display()
+            )))
+        }
+    };
     // `wrote` lists only the files this call actually changed.
     let mut wrote = Vec::new();
     if !config_path.is_file() {
@@ -76,7 +88,6 @@ pub fn run(args: InitArgs) -> CommandResult {
         write_pretty_json(&config_path, &config)?;
         wrote.push(json!(config_path));
     }
-    let existing = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
     let entries = ignore_entries();
     let additions = entries
         .iter()
