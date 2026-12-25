@@ -1486,3 +1486,25 @@ pub fn run(subcommand: &str, args: Vec<String>, machine: bool) -> Result<(), Str
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod codex_hooks_tests {
+    use super::*;
+
+    #[test]
+    fn an_installed_and_approved_plugin_is_approved() {
+        let mut config = String::from("[plugins.\"x@x\"]\nenabled = true\n");
+        for event in ["post_tool_use", "stop", "user_prompt_submit"] {
+            config.push_str(&format!(
+                "\n[hooks.state.\"x@x:hooks/hooks.json:{event}:0:0\"]\ntrusted_hash = \"h\"\n"
+            ));
+        }
+        assert_eq!(codex_hooks_in(&config, "x", false), CodexHooks::Approved);
+        assert_eq!(codex_hooks_in("", "x", false), CodexHooks::Absent);
+        let registered = "[plugins.\"x@x\"]\n";
+        assert_eq!(
+            codex_hooks_in(registered, "x", false),
+            CodexHooks::AwaitingApproval
+        );
+    }
+}
