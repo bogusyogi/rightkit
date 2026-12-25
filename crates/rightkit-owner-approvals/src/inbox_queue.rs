@@ -114,6 +114,7 @@ pub struct InboxQueue {
     muted: Mutex<VecDeque<String>>,
     needs_inert: AtomicBool,
     approvals_inert: AtomicBool,
+    alerts_inert: AtomicBool,
     started: AtomicBool,
 }
 
@@ -130,6 +131,7 @@ impl InboxQueue {
             muted: Mutex::new(VecDeque::new()),
             needs_inert: AtomicBool::new(false),
             approvals_inert: AtomicBool::new(false),
+            alerts_inert: AtomicBool::new(false),
             started: AtomicBool::new(false),
         }
     }
@@ -157,6 +159,7 @@ impl InboxQueue {
         if !host.engine_running() {
             self.needs_inert.store(false, Ordering::Relaxed);
             self.approvals_inert.store(false, Ordering::Relaxed);
+            self.alerts_inert.store(false, Ordering::Relaxed);
             return;
         }
         let expired = locked(&self.showing)
@@ -201,6 +204,9 @@ impl InboxQueue {
     }
 
     fn poll_alert(&self, host: &impl InboxHost) -> bool {
+        if self.alerts_inert.load(Ordering::Relaxed) {
+            return false;
+        }
         match host.poll("duty.alert_next", json!({})) {
             Ok(reply) => {
                 if let Some(alert) = reply.get("alert").filter(|a| a.is_object()) {
@@ -209,6 +215,7 @@ impl InboxQueue {
             }
             Err(CallFailure::Refused { code, message }) => {
                 if code == UNKNOWN_METHOD {
+                    self.alerts_inert.store(true, Ordering::Relaxed);
                     host.log_error(
                         "inbox_alert_poll",
                         &[("reason", message.as_str()), ("code", code.as_str())],

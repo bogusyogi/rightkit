@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- Fix: against an engine without `duty.alert_next` the inbox queue asked every 2 s and logged each time; it now stops until the engine restarts. Not compiled.
 - Additive, moved from a host: `pending::{Asker, Heading, heading}`, who a card of waiting requests names and when it counts them. Tests for the grants of a narrow approval. Not compiled or run.
 - Changed before its first release, not compiled: `phone_held::ApprovalLists::ready` has no default. A host that left it out listed schedules and rules while switched off; now it does not compile.
 - Additive, moved from a host, not compiled: `phone_held::ApprovalLists::ready`, the host's switch, asked before every read of the schedule and rule lists.

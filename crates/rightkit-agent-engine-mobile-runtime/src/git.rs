@@ -916,13 +916,52 @@ fn commit_index(commit: &git2::Commit<'_>) -> Result<git2::Index, String> {
 /// `overwrite_ignored(false)` would not do; in a merge that flag would also drop the incoming file
 /// from the merge commit, because conflicts are allowed there.
 fn keep_ignored_files(repo: &Repository, incoming: &git2::Index) -> Result<(), String> {
+    // Stage 1 is a conflict's common ancestor, which is never written.
+    keep_ignored(
+        repo,
+        incoming
+            .iter()
+            .filter(|entry| (entry.flags >> 12) & 3 != 1)
+            .map(|entry| (entry.path, entry.id)),
+    )
+}
+
+/// [`keep_ignored_files`] for what replaying or applying `commit` writes: the files that differ from its first parent.
+fn keep_ignored_files_written_by(
+    repo: &Repository,
+    commit: &git2::Commit<'_>,
+) -> Result<(), String> {
+    let failed = |error: git2::Error| format!("Read commit files: {error}");
+    let before = commit
+        .parent(0)
+        .ok()
+        .map(|parent| parent.tree())
+        .transpose()
+        .map_err(failed)?;
+    let after = commit.tree().map_err(failed)?;
+    let diff = repo
+        .diff_tree_to_tree(before.as_ref(), Some(&after), None)
+        .map_err(failed)?;
+    let written = diff
+        .deltas()
+        .filter(|delta| delta.status() != git2::Delta::Deleted)
+        .filter_map(|delta| {
+            let file = delta.new_file();
+            Some((file.path_bytes()?.to_vec(), file.id()))
+        });
+    keep_ignored(repo, written)
+}
+
+fn keep_ignored(
+    repo: &Repository,
+    incoming: impl IntoIterator<Item = (Vec<u8>, git2::Oid)>,
+) -> Result<(), String> {
     let Some(root) = repo.workdir() else {
         return Ok(());
     };
     let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
-    // Stage 1 is a conflict's common ancestor, which is never written.
-    for entry in incoming.iter().filter(|entry| (entry.flags >> 12) & 3 != 1) {
-        let path = String::from_utf8_lossy(&entry.path);
+    for (path, id) in incoming {
+        let path = String::from_utf8_lossy(&path);
         let path = Path::new(&*path);
         // The path itself, or a file standing where one of its folders has to go.
         for at in path.ancestors().filter(|at| !at.as_os_str().is_empty()) {
@@ -944,7 +983,7 @@ fn keep_ignored_files(repo: &Repository, incoming: &git2::Index) -> Result<(), S
                 at == path
                     && found.is_file()
                     && git2::Oid::hash_file(git2::ObjectType::Blob, &file)
-                        .is_ok_and(|id| id == entry.id)
+                        .is_ok_and(|found| found == id)
             };
             if ignored && !same() {
                 return Err(format!(
@@ -1827,6 +1866,17 @@ fn rebase_start(repo: &Repository, request: &GitRequest) -> Result<Value, String
     let upstream = repo
         .reference_to_annotated_commit(upstream_branch.get())
         .map_err(|error| format!("Read branch commit: {error}"))?;
+    // A rebase checks out the new base, then replays each commit: ignored files are looked after for both.
+    let failed = |error: git2::Error| format!("Read the commits to rebase: {error}");
+    let base = repo.find_commit(upstream.id()).map_err(failed)?;
+    keep_ignored_files(repo, &commit_index(&base)?)?;
+    let mut replayed = repo.revwalk().map_err(failed)?;
+    replayed.push(head_commit.id()).map_err(failed)?;
+    replayed.hide(upstream.id()).map_err(failed)?;
+    for id in replayed {
+        let commit = repo.find_commit(id.map_err(failed)?).map_err(failed)?;
+        keep_ignored_files_written_by(repo, &commit)?;
+    }
     repo.reference(
         &format!("refs/{}/prerebase", rightkit_agent_config::host_slug()),
         head_commit.id(),
@@ -1851,6 +1901,17 @@ fn rebase_continue(repo: &Repository, request: &GitRequest) -> Result<Value, Str
         .map_err(|error| format!("Open index: {error}"))?;
     if index.has_conflicts() {
         return Err("Resolve all conflicts first.".into());
+    }
+    // An ignored file may have appeared since the rebase stopped.
+    let next = rebase.operation_current().map_or(0, |at| at + 1);
+    for at in next..rebase.len() {
+        let Some(id) = rebase.nth(at).map(|operation| operation.id()) else {
+            continue;
+        };
+        let commit = repo
+            .find_commit(id)
+            .map_err(|error| format!("Read the commits to rebase: {error}"))?;
+        keep_ignored_files_written_by(repo, &commit)?;
     }
     if rebase.operation_current().is_some() {
         match rebase.commit(None, &signature, None) {
@@ -1927,6 +1988,24 @@ fn stash_create(repo: &mut Repository, request: &GitRequest) -> Result<Value, St
 
 fn stash_apply(repo: &mut Repository, index: Option<usize>) -> Result<Value, String> {
     let index = index.ok_or_else(|| "stashApply requires stashIndex.".to_string())?;
+    let mut stashed = None;
+    repo.stash_foreach(|at, _, id| {
+        if at == index {
+            stashed = Some(*id);
+        }
+        at < index
+    })
+    .map_err(|error| format!("List stashes: {error}"))?;
+    if let Some(id) = stashed {
+        let stash = repo
+            .find_commit(id)
+            .map_err(|error| format!("Read stash: {error}"))?;
+        keep_ignored_files_written_by(repo, &stash)?;
+        // The third parent holds the untracked files a stash took.
+        if let Ok(untracked) = stash.parent(2) {
+            keep_ignored_files(repo, &commit_index(&untracked)?)?;
+        }
+    }
     repo.stash_apply(index, None)
         .map_err(|error| format!("Apply stash: {error}"))?;
     Ok(json!({"stashIndex": index}))
@@ -3859,6 +3938,68 @@ mod tests {
             assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
             assert_eq!(repo.head().unwrap().target(), before);
         }
+    }
+
+    #[test]
+    fn a_rebase_keeps_an_ignored_file_the_new_base_tracks() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        commit_files(&repo, &[("a.txt", "one\n")], "first");
+        let main = repo.head().unwrap().shorthand().unwrap().to_owned();
+        create_branch(&repo, Some("work")).unwrap();
+        commit_files(&repo, &[("local.env", "theirs\n")], "theirs");
+        switch_branch(&repo, Some(&main)).unwrap();
+        commit_files(&repo, &[("b.txt", "ours\n")], "ours");
+        ignore_on_this_device(&repo, "local.env\n");
+        let file = directory.path().join("local.env");
+        std::fs::write(&file, "mine\n").unwrap();
+        let before = repo.head().unwrap().target();
+
+        let done = run(&repo, json!({"operation": "rebase", "onto": "work"}));
+        assert!(
+            done["error"].as_str().unwrap().contains("local.env"),
+            "{done}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
+        assert_eq!(repo.head().unwrap().target(), before);
+    }
+
+    #[test]
+    fn a_rebase_keeps_an_ignored_file_a_replayed_commit_added_and_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        commit_files(&repo, &[("a.txt", "one\n")], "first");
+        let main = repo.head().unwrap().shorthand().unwrap().to_owned();
+        create_branch(&repo, Some("base")).unwrap();
+        commit_files(&repo, &[("b.txt", "base\n")], "base");
+        switch_branch(&repo, Some(&main)).unwrap();
+        commit_files(&repo, &[("local.env", "theirs\n")], "add");
+        let file = directory.path().join("local.env");
+        std::fs::remove_file(&file).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("local.env")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        let signature = git2::Signature::now("Test", "test@test.com").unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "drop",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+        ignore_on_this_device(&repo, "local.env\n");
+        std::fs::write(&file, "mine\n").unwrap();
+
+        let done = run(&repo, json!({"operation": "rebase", "onto": "base"}));
+        assert!(
+            done["error"].as_str().unwrap().contains("local.env"),
+            "{done}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine\n");
     }
 
     #[test]

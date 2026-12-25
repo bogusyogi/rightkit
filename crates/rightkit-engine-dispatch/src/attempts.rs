@@ -1,11 +1,12 @@
 //! Attempt rows as the dispatch uses them: the settle of dead `running` rows, the leftover sweep, and the in-process
 //! flight guard. The rows are read and written only through the `port` traits; the store owner decides how.
 //!
-//! A `running` row is dead when its owner process is gone, or when its age passes any possible run (by the `now`
-//! inputs, never the wall clock). A dead row's recorded engine is terminated only when a live process still matches
+//! A `running` row is dead when its owner process is gone, or when its age passes any possible run (by the earlier of
+//! the call's `now` and this computer's clock, so a caller's `now` cannot make a live run look old). A dead row's recorded engine is terminated only when a live process still matches
 //! the recorded identity (see `child`); where identity cannot be read nothing is killed and the row says so.
 use std::num::NonZeroU32;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rightkit_child_process::AdoptedProcess;
 use rightkit_social_publish::calendar_time as time;
@@ -25,7 +26,7 @@ const SWEEP_UNVERIFIED: &str = "sweep_unverified";
 const SWEEP_NO_ENGINE: &str = "sweep_no_engine";
 const SWEEP_KILL_FAILED: &str = "sweep_kill_failed";
 
-/// A `running` row older than this (by the `now` inputs) is dead whatever its owner pid says.
+/// A `running` row older than this (see [`age_secs`]) is dead whatever its owner pid says.
 const STALE_AFTER_SECS: i64 = MAX_TIMEOUT_SECS as i64 + 120;
 
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -103,7 +104,7 @@ pub fn settle_running(
     let mut dead = Vec::new();
     let mut live = Vec::new();
     for row in tx.running(scope, Some(request_id))? {
-        let age = now_secs.saturating_sub(time::parse_instant(&row.started_at, "started_at")?);
+        let age = age_secs(&row.started_at, now_secs)?;
         if age <= STALE_AFTER_SECS && owner_alive(row.owner_pid) {
             live.push(row.attempt_id);
         } else {
@@ -141,9 +142,20 @@ pub fn settle_outcome(delivered: bool) -> (&'static str, Value) {
     }
 }
 
+/// The age of an attempt by the earlier of `now_secs` (the caller's) and this computer's clock.
+fn age_secs(started_at: &str, now_secs: i64) -> Result<i64, Fail> {
+    let clock = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(now_secs);
+    let started = time::parse_instant(started_at, "started_at")?;
+    Ok(now_secs.min(clock).saturating_sub(started))
+}
+
 /// True when a `running` row is dead: its owner is gone, or its age passes any possible run.
 fn attempt_is_dead(owner_pid: i64, started_at: &str, now_secs: i64) -> Result<bool, Fail> {
-    let age = now_secs.saturating_sub(time::parse_instant(started_at, "started_at")?);
+    let age = age_secs(started_at, now_secs)?;
     Ok(age > STALE_AFTER_SECS || !owner_alive(owner_pid))
 }
 
@@ -301,4 +313,20 @@ pub fn sweep_dead(
     }
     tx.commit()?;
     Ok(swept)
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::*;
+
+    #[test]
+    fn a_later_now_from_the_caller_does_not_age_a_fresh_attempt() {
+        let clock = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let started = time::format_instant(clock);
+        assert!(age_secs(&started, clock + 10 * STALE_AFTER_SECS).unwrap() <= STALE_AFTER_SECS);
+        assert_eq!(age_secs(&started, clock - 5).unwrap(), -5);
+    }
 }

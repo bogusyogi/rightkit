@@ -74,6 +74,10 @@ const CANCELLED_EARLY_TTL: Duration = Duration::from_secs(600);
 /// Most such cancels held at once.
 const CANCELLED_EARLY_MAX: usize = 64;
 
+/// Held over a start's "was it cancelled?" and its submit, and over a cancel's "is there a task?" and its note, so
+/// that neither falls between the other's two steps.
+static START_OR_CANCEL: Mutex<()> = Mutex::new(());
+
 fn cancelled_early() -> &'static Mutex<Vec<(String, Instant)>> {
     static SET: OnceLock<Mutex<Vec<(String, Instant)>>> = OnceLock::new();
     SET.get_or_init(|| Mutex::new(Vec::new()))
@@ -245,6 +249,7 @@ mod service {
         let device_id = record.device.device_id.clone();
         let origin_device = device_id.clone();
         let key = ask_key(&device_id, client_id);
+        let _start = START_OR_CANCEL.lock().unwrap_or_else(|e| e.into_inner());
         if was_cancelled_early(&key) {
             return Err(JobError::new(
                 "cancelled",
@@ -323,6 +328,7 @@ mod service {
             let journal = need_journal(journal)?;
             let client_id = client_param(params).map_err(JobError::bad_input)?;
             let key = ask_key(&record.device.device_id, client_id);
+            let _cancel = START_OR_CANCEL.lock().unwrap_or_else(|e| e.into_inner());
             match journal.task_for_key(&key)? {
                 Some(id) => (journal, id),
                 None => {

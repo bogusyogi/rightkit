@@ -23,7 +23,8 @@
 //!   non-null envelope of its `deliverables` is accepted together through [`DispatchHost::accept_batch`]: if any is
 //!   refused none is stored and the outcome is `delivery_invalid`. `skipped` is recorded verbatim. No spend field is
 //!   ever passed to the engine.
-//! - `now` is an input and the only source of stored timestamps. The wall clock is read for the timeout alone.
+//! - `now` is an input and the only source of stored timestamps. The wall clock is read for the timeout, and to stop
+//!   a later `now` from making another process's live attempt look stale.
 //!
 //! Ports: the host implements [`DispatchHost`] (briefs, contract check, text gate, envelope acceptance, engine location,
 //! scratch directory) and [`AttemptStore`] (the attempt rows and the write lock they are written under). The store owner

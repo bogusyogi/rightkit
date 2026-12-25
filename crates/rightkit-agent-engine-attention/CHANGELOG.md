@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Fix: an `ask.cancel` by `clientMsgId` arriving while the question was being submitted answered "cancelled" and the question still ran. Not compiled.
 - Removed, from the integration branch only (never published): `inbox_api::{needs_gate, submit_gate}` are removed. The one agent-off refusal is `require_on` in `rightkit-agent-task-journal` (`src/request.rs`).
 - Changed before its first release, not compiled: `ActHost::peers` replaces `is_peer` (an unreadable list trusts no computer), and `ActHost::stamp` and `RelayHost::stamp` are told the submitter: a phone-signed act is the owner's, from no process.
 - Additive, moved from a host, not compiled: with feature `host`, `From<inbox::HumanWake>` for `rightkit_agent_task_journal::AnsweredWait`.
