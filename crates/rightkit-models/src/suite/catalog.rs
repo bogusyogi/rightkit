@@ -1653,3 +1653,71 @@ pub fn all_models() -> Vec<ModelSpec> {
 pub fn catalog() -> Vec<ModelSpec> {
     base_catalog()
 }
+
+/// The LLMLingua-2 small ONNX compression model, pinned to one upstream revision.
+pub const LLMLINGUA_2_SMALL: ModelSpec = ModelSpec {
+    id: "llmlingua-2-small-onnx",
+    label: "LLMLingua-2 small compression model",
+    tier: ModelTier::AddOn,
+    entitlement: false,
+    version: "d7070a9",
+    size_hint_bytes: 712_550_321,
+    files: &[
+        SpecFile {
+            path: "onnx/model.onnx",
+            sha256: Some("69d3f58e19e29161d1ade149b55f2a64d0fe86dae785802d8b2382d9143da72e"),
+            size: Some(709_630_959),
+        },
+        SpecFile {
+            path: "tokenizer.json",
+            sha256: Some("bf1b59b7b11c95f194f51708d918eea378e09d05f84c0e1656dc5180e8117088"),
+            size: Some(2_919_362),
+        },
+    ],
+    source: SpecSource::Files(&[
+        RemoteFile {
+            path: "onnx/model.onnx",
+            url: Some("https://huggingface.co/ldenoue/llmlingua-2-bert-base-multilingual-cased-meetingbank/resolve/d7070a9b381ca5297dd7bd5cf7704dde81470518/onnx/model.onnx"),
+            sha256: Some("69d3f58e19e29161d1ade149b55f2a64d0fe86dae785802d8b2382d9143da72e"),
+            size: Some(709_630_959),
+        },
+        RemoteFile {
+            path: "tokenizer.json",
+            url: Some("https://huggingface.co/ldenoue/llmlingua-2-bert-base-multilingual-cased-meetingbank/resolve/d7070a9b381ca5297dd7bd5cf7704dde81470518/tokenizer.json"),
+            sha256: Some("bf1b59b7b11c95f194f51708d918eea378e09d05f84c0e1656dc5180e8117088"),
+            size: Some(2_919_362),
+        },
+    ]),
+    legacy_dirs: &[],
+    retired_legacy_paths: &[],
+    retired_store_ids: &[],
+};
+
+#[cfg(test)]
+mod llmlingua_tests {
+    use super::*;
+
+    #[test]
+    fn llmlingua_is_an_add_on_with_every_file_pinned_to_one_revision() {
+        let spec = &LLMLINGUA_2_SMALL;
+        assert_eq!(spec.id, "llmlingua-2-small-onnx");
+        assert!(matches!(spec.tier, ModelTier::AddOn));
+        assert!(!spec.entitlement);
+        let SpecSource::Files(remote) = &spec.source else {
+            panic!("llmlingua is fetched file by file");
+        };
+        assert_eq!(remote.len(), spec.files.len());
+        for (file, remote) in spec.files.iter().zip(remote.iter()) {
+            assert_eq!(file.path, remote.path);
+            assert_eq!(file.sha256, remote.sha256);
+            assert_eq!(file.size, remote.size);
+            assert!(file.sha256.is_some_and(|hash| hash.len() == 64));
+            assert!(remote.url.is_some_and(|url| {
+                url.contains("/resolve/d7070a9b381ca5297dd7bd5cf7704dde81470518/")
+                    && url.ends_with(file.path)
+            }));
+        }
+        let total: u64 = spec.files.iter().filter_map(|file| file.size).sum();
+        assert_eq!(total, spec.size_hint_bytes);
+    }
+}

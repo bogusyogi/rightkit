@@ -1,5 +1,6 @@
 //! The JNI glue of a phone password provider: reading arguments, finding the vault file, and returning the
-//! `rightkit-vault-provider` envelope to Java. The app keeps its `#[no_mangle]` exports and its [`Layout`].
+//! `rightkit-vault-provider` envelope to Java. The `#[no_mangle]` exports are
+//! [`export_vault_jni!`](crate::export_vault_jni); the app keeps its [`Layout`].
 //!
 //! The root key and secrets are copied into zeroizing buffers. A Java `String` cannot be wiped, and the Java `byte[]` of
 //! a root key is the Kotlin side's to wipe.

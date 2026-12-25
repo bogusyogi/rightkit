@@ -12,6 +12,12 @@ public data class ChatThreadState(
     public val sending: Boolean = false,
 ) {
     public val canSend: Boolean get() = draft.isNotBlank() && !sending
+
+    /** Why the last send failed, else its receipt in the host's words; null when there is neither. */
+    public fun status(receiptWords: (SendReceipt) -> String): String? = failure ?: receipt?.let(receiptWords)
+
+    /** Whether [status] reports a send that failed or that the computer refused. */
+    public val statusIsError: Boolean get() = failure != null || receipt == SendReceipt.Refused
 }
 
 /**

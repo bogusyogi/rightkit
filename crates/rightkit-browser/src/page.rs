@@ -10,7 +10,9 @@ use crate::error::{cdp, BrowserError, Result};
 use crate::keys::{self, KeyDef};
 use crate::policy::{ActionKind, AdmissionRequest, BlockedRequest, Guard, LifecycleKind};
 use chromiumoxide::cdp::browser_protocol::accessibility::GetFullAxTreeParams;
-use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
+use chromiumoxide::cdp::browser_protocol::dom::{
+    BackendNodeId, DescribeNodeParams, ResolveNodeParams, SetFileInputFilesParams, ShadowRootType,
+};
 use chromiumoxide::cdp::browser_protocol::emulation::SetUserAgentOverrideParams;
 use chromiumoxide::cdp::browser_protocol::fetch::{
     EnableParams as FetchEnableParams, EventRequestPaused, FailRequestParams, RequestPattern,
@@ -25,13 +27,14 @@ use chromiumoxide::cdp::browser_protocol::inspector::{
 use chromiumoxide::cdp::browser_protocol::network::{
     ErrorReason, Headers, SetCookiesParams, SetExtraHttpHeadersParams,
 };
-use chromiumoxide::cdp::browser_protocol::page::CreateIsolatedWorldParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     CaptureScreenshotFormat, CaptureScreenshotParams, Viewport,
 };
+use chromiumoxide::cdp::browser_protocol::page::{CreateIsolatedWorldParams, FrameId};
 use chromiumoxide::cdp::js_protocol::runtime::{
-    AddBindingParams, EvaluateParams, EventBindingCalled, EventConsoleApiCalled,
-    EventExceptionThrown, ExecutionContextId,
+    AddBindingParams, CallFunctionOnParams, EvaluateParams, EventBindingCalled,
+    EventConsoleApiCalled, EventExceptionThrown, ExecutionContextId, ReleaseObjectGroupParams,
+    RemoteObject, RemoteObjectId,
 };
 use chromiumoxide::page::{Page, ScreenshotParams};
 use futures::StreamExt;
@@ -1640,12 +1643,46 @@ impl BrowserPage {
         mods: i64,
         with_text: bool,
     ) -> Result<()> {
-        if matches!(
+        let down = matches!(
             kind,
             DispatchKeyEventType::KeyDown | DispatchKeyEventType::RawKeyDown
-        ) {
-            self.design_gesture.stamp();
+        );
+        let consented = self.guard.consented.load(Ordering::SeqCst);
+        let text = with_text && d.text.is_some();
+        let mut sent = false;
+        for step in key_steps(kind, &d.key, text, consented) {
+            match step {
+                KeyStep::CheckFocus => {
+                    if let Err(refused) = self.refuse_password_input(&d.key).await {
+                        // Refused between the key going down and its text: let the key up, so the
+                        // page does not see it held.
+                        if sent {
+                            let _ = self
+                                .send_key(DispatchKeyEventType::KeyUp, d, mods, false)
+                                .await;
+                        }
+                        return Err(refused);
+                    }
+                }
+                KeyStep::Event(kind, with_text) => {
+                    if down {
+                        self.design_gesture.stamp();
+                    }
+                    self.send_key(kind, d, mods, with_text).await?;
+                    sent = true;
+                }
+            }
         }
+        Ok(())
+    }
+
+    async fn send_key(
+        &self,
+        kind: DispatchKeyEventType,
+        d: &KeyDef,
+        mods: i64,
+        with_text: bool,
+    ) -> Result<()> {
         let mut p = DispatchKeyEventParams::new(kind);
         p.modifiers = Some(mods);
         p.key = Some(d.key.clone());
@@ -1660,6 +1697,159 @@ impl BrowserPage {
         }
         self.inner.execute(p).await.map_err(cdp)?;
         Ok(())
+    }
+
+    /// In a consented real-profile session, refuses a key that could write into the element that
+    /// has focus now when that element is a password field or cannot be seen into. Asked before
+    /// every key, because an earlier key or the page can move the focus.
+    async fn refuse_password_input(&self, key: &str) -> Result<()> {
+        if !self.guard.consented.load(Ordering::SeqCst) || keeps_field(key) {
+            return Ok(());
+        }
+        if self.focus_takes_input().await? {
+            return Ok(());
+        }
+        Err(BrowserError::Denied(
+            "typing into a password field, or a field that cannot be checked, is refused".into(),
+        ))
+    }
+
+    /// False when the element that has focus is a password field. DevTools follows the focus
+    /// through closed shadow roots and frames, and the questions are put in an isolated world,
+    /// where the page's scripts cannot answer them. A frame DevTools cannot show is not allowed.
+    async fn focus_takes_input(&self) -> Result<bool> {
+        // A frame or the page can navigate under the walk, which ends its contexts and nodes.
+        let mut answer = self.walk_focus().await;
+        if answer.is_err() {
+            answer = self.walk_focus().await;
+        }
+        let _ = self
+            .inner
+            .execute(ReleaseObjectGroupParams::new(FOCUS_WORLD))
+            .await;
+        answer
+    }
+
+    async fn walk_focus(&self) -> Result<bool> {
+        let frame = self
+            .inner
+            .mainframe()
+            .await
+            .map_err(cdp)?
+            .ok_or_else(|| BrowserError::Invalid("the page has no main frame".into()))?;
+        let mut context = self.focus_world(frame).await?;
+        let mut document = EvaluateParams::new("document");
+        document.context_id = Some(context);
+        document.object_group = Some(FOCUS_WORLD.into());
+        let document = self.inner.execute(document).await.map_err(cdp)?;
+        let document =
+            document.result.result.object_id.clone().ok_or_else(|| {
+                BrowserError::Invalid("the page's document cannot be read".into())
+            })?;
+        let Some(mut element) = self.active_element(document).await? else {
+            return Ok(true);
+        };
+        // Each turn goes one shadow root or frame deeper, so it ends with the document.
+        'deeper: loop {
+            let node = self
+                .inner
+                .execute(DescribeNodeParams {
+                    object_id: Some(element.clone()),
+                    depth: Some(1),
+                    pierce: Some(true),
+                    ..Default::default()
+                })
+                .await
+                .map_err(cdp)?
+                .result
+                .node
+                .clone();
+            if let Some(inside) = &node.content_document {
+                let frame = node
+                    .frame_id
+                    .clone()
+                    .ok_or_else(|| BrowserError::Invalid("the focused frame has no id".into()))?;
+                context = self.focus_world(frame).await?;
+                let inside = self.node_in(inside.backend_node_id, context).await?;
+                match self.active_element(inside).await? {
+                    Some(next) => {
+                        element = next;
+                        continue;
+                    }
+                    None => return Ok(true),
+                }
+            }
+            // A frame owner (`iframe`, `object`, `embed`) whose document is in another process.
+            // The root element names its own frame and owns none.
+            if (node.frame_id.is_some() && node.local_name != "html")
+                || matches!(node.local_name.as_str(), "iframe" | "frame")
+            {
+                return Ok(false);
+            }
+            for root in node.shadow_roots.iter().flatten() {
+                if root.shadow_root_type == Some(ShadowRootType::UserAgent) {
+                    continue;
+                }
+                let root = self.node_in(root.backend_node_id, context).await?;
+                if let Some(next) = self.active_element(root).await? {
+                    element = next;
+                    continue 'deeper;
+                }
+            }
+            let password = self.call_on(element, IS_PASSWORD_FIELD_JS, true).await?;
+            return Ok(password.value.as_ref().and_then(Value::as_bool) == Some(false));
+        }
+    }
+
+    async fn focus_world(&self, frame: FrameId) -> Result<ExecutionContextId> {
+        let mut world = CreateIsolatedWorldParams::new(frame);
+        world.world_name = Some(FOCUS_WORLD.into());
+        world.grant_univeral_access = Some(false);
+        let made = self.inner.execute(world).await.map_err(cdp)?;
+        Ok(made.result.execution_context_id)
+    }
+
+    async fn node_in(
+        &self,
+        node: BackendNodeId,
+        context: ExecutionContextId,
+    ) -> Result<RemoteObjectId> {
+        let resolved = self
+            .inner
+            .execute(ResolveNodeParams {
+                backend_node_id: Some(node),
+                object_group: Some(FOCUS_WORLD.into()),
+                execution_context_id: Some(context),
+                ..Default::default()
+            })
+            .await
+            .map_err(cdp)?;
+        resolved
+            .result
+            .object
+            .object_id
+            .clone()
+            .ok_or_else(|| BrowserError::Invalid("a focused node cannot be read".into()))
+    }
+
+    async fn call_on(
+        &self,
+        object: RemoteObjectId,
+        function: &str,
+        by_value: bool,
+    ) -> Result<RemoteObject> {
+        let mut call = CallFunctionOnParams::new(function);
+        call.object_id = Some(object);
+        call.object_group = Some(FOCUS_WORLD.into());
+        call.return_by_value = Some(by_value);
+        let answered = self.inner.execute(call).await.map_err(cdp)?;
+        Ok(answered.result.result.clone())
+    }
+
+    /// `activeElement` of a document or shadow root.
+    async fn active_element(&self, scope: RemoteObjectId) -> Result<Option<RemoteObjectId>> {
+        let active = self.call_on(scope, ACTIVE_ELEMENT_JS, false).await?;
+        Ok(active.object_id)
     }
 
     async fn press_locked(&self, spec: &str) -> Result<()> {
@@ -2078,6 +2268,85 @@ async fn push_capped(sink: &Arc<Mutex<Vec<ConsoleLine>>>, line: ConsoleLine) {
     g.push(line);
 }
 
+/// Keys that move, submit or modify and never change the focused field's value.
+fn keeps_field(key: &str) -> bool {
+    matches!(
+        key,
+        "Shift"
+            | "Control"
+            | "Alt"
+            | "Meta"
+            | "Tab"
+            | "Enter"
+            | "Escape"
+            | "ArrowLeft"
+            | "ArrowUp"
+            | "ArrowRight"
+            | "ArrowDown"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+    )
+}
+
+/// One part of sending a key event.
+#[derive(Debug, PartialEq)]
+enum KeyStep {
+    /// Refuse unless the element that has focus now may be written into.
+    CheckFocus,
+    /// Send the event, with the key's text or without it.
+    Event(DispatchKeyEventType, bool),
+}
+
+/// How a key event is sent. In a consented session a key that writes text goes as two events: the
+/// key going down without text, which runs the page's `keydown` handlers, then, after the focus is
+/// checked again, the text. So a `keydown` handler that moves the focus to a password field gets
+/// nothing typed into it. Chrome still drops the text when the handler cancels the key.
+///
+/// Limit: DevTools has no step that checks the focus and writes at once. The page's `keypress` or
+/// `beforeinput` handlers, or a timer, can still move the focus between the second check and the
+/// write. A key that edits without text (`Backspace`, `Delete`, a paste chord) acts in the same
+/// event as its `keydown` handlers, so those handlers can redirect it. The next key is checked
+/// again, but a page that moves the focus back after each write can do this on every key.
+fn key_steps(
+    kind: DispatchKeyEventType,
+    key: &str,
+    with_text: bool,
+    consented: bool,
+) -> Vec<KeyStep> {
+    use KeyStep::{CheckFocus, Event};
+    match kind {
+        // A tab or a return inside `type_text` goes as one event: its `keydown` may move the focus,
+        // and no text of the owner's follows it.
+        DispatchKeyEventType::KeyDown
+            if consented && with_text && !keeps_field(key) && !matches!(key, "\t" | "\r") =>
+        {
+            vec![
+                CheckFocus,
+                Event(DispatchKeyEventType::RawKeyDown, false),
+                CheckFocus,
+                Event(DispatchKeyEventType::Char, true),
+            ]
+        }
+        DispatchKeyEventType::KeyDown | DispatchKeyEventType::RawKeyDown => {
+            vec![CheckFocus, Event(kind, with_text)]
+        }
+        _ => vec![Event(kind, with_text)],
+    }
+}
+
+/// Name of the isolated world, and of the object group, of the password field check.
+const FOCUS_WORLD: &str = "rightkit-focus-check";
+
+/// The prototype's getter: a page element named `activeElement` shadows the document's property.
+const ACTIVE_ELEMENT_JS: &str = "function(){\
+    const owner=this instanceof ShadowRoot?ShadowRoot.prototype:Document.prototype;\
+    return Object.getOwnPropertyDescriptor(owner,'activeElement').get.call(this)}";
+
+const IS_PASSWORD_FIELD_JS: &str = "function(){return this.localName==='input'&&\
+    (this.type==='password'||/password/i.test(this.getAttribute('autocomplete')||''))}";
+
 fn describe(t: &Target) -> String {
     match t {
         Target::Ref(r) => format!("ref:{r}"),
@@ -2197,6 +2466,8 @@ impl BrowserPage {
     /// of `current-password`, `new-password` or `cc-*`. The audit record carries only the character count
     /// (as for `fill`). The secret is a [`rightkit_crypto::Secret`], wiped when dropped; it is typed one
     /// key event at a time, and the per-key event descriptors this makes are not wiped (a limit).
+    /// In a consented real-profile session a password field is refused here too (`Denied`): passwords
+    /// there come from the browser's own password manager.
     pub async fn fill_secret(
         &self,
         target: &Target,
@@ -2368,5 +2639,43 @@ impl BrowserPage {
             ));
         }
         self.fill_secret_checked(target, secret, clear).await
+    }
+}
+
+#[cfg(test)]
+mod key_step_tests {
+    use super::*;
+
+    #[test]
+    fn a_consented_session_checks_the_focus_between_keydown_and_the_text() {
+        use DispatchKeyEventType::{Char, KeyDown, KeyUp, RawKeyDown};
+        use KeyStep::{CheckFocus, Event};
+        assert_eq!(
+            key_steps(KeyDown, "a", true, true),
+            [
+                CheckFocus,
+                Event(RawKeyDown, false),
+                CheckFocus,
+                Event(Char, true)
+            ]
+        );
+        // Outside a consented session, and for keys that write no text, one event as before.
+        assert_eq!(
+            key_steps(KeyDown, "a", true, false),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(KeyDown, "Enter", true, true),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(KeyDown, "\t", true, true),
+            [CheckFocus, Event(KeyDown, true)]
+        );
+        assert_eq!(
+            key_steps(RawKeyDown, "Backspace", false, true),
+            [CheckFocus, Event(RawKeyDown, false)]
+        );
+        assert_eq!(key_steps(KeyUp, "a", false, true), [Event(KeyUp, false)]);
     }
 }

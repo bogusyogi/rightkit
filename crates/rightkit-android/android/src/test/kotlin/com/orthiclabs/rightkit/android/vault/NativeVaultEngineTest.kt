@@ -1,0 +1,14 @@
+package com.orthiclabs.rightkit.android.vault
+
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+// A JVM test has no native library, which is the case to refuse.
+class NativeVaultEngineTest {
+    @Test
+    fun withoutTheLibraryEveryCallIsARefusal() {
+        assertFalse(NativeVaultEngine.abiMatches)
+        assertFalse(NativeVaultEngine.listLogins(ByteArray(32), "{}").ok)
+        assertFalse(NativeVaultEngine.relyingParty(1, "{}").ok)
+    }
+}

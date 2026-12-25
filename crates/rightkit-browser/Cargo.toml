@@ -18,7 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "sync", "time", "net", "io-util", "macros"] }
+tokio = { workspace = true }
 url = "2"
 # The loopback relay between chromiumoxide and Chrome's DevTools pipe (every platform).
 async-tungstenite = { version = "0.35", default-features = false, features = ["tokio-runtime"] }
@@ -27,7 +27,7 @@ rightkit-child-process = { path = "../rightkit-child-process", version = "0.5.15
 sha2 = "0.11"
 # Installer (feature `install`): vetted download via rightkit-models, SHA-256 + lock via rightkit-fs, zip extraction.
 rightkit-models = { path = "../rightkit-models", version = "0.7.0", default-features = false, optional = true }
-rightkit-fs = { path = "../rightkit-fs", version = "0.5.0", default-features = false, features = ["digest", "lock"], optional = true }
+rightkit-fs = { path = "../rightkit-fs", version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 zip = { version = "9.1", default-features = false, features = ["deflate"], optional = true }
 # Encrypted profile vault (feature `profile-vault`): key from the OS credential store, AEAD via ring.
 rightkit-credentials = { path = "../rightkit-credentials", version = "0.5.13", optional = true }
@@ -67,7 +67,7 @@ host-env = []
 
 [dev-dependencies]
 # `#[tokio::test(flavor = "multi_thread")]` in the e2e tests; production code needs no multi-thread runtime.
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { workspace = true }
 
 [package.metadata.rightkit]
 continuous = "held-resource"

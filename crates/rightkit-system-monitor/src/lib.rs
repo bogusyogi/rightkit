@@ -7,9 +7,11 @@
 //! drives. Without one nothing is written.
 
 pub mod child_cap;
+pub mod cli;
 pub mod drive_health;
 #[cfg(windows)]
 pub mod drive_health_windows;
+pub mod drive_service;
 pub mod drive_watch;
 pub mod gpu_temp;
 pub mod history_worker;
@@ -20,6 +22,7 @@ pub mod monitor;
 pub mod process_details_windows;
 pub mod process_inspect;
 pub mod process_sampler;
+pub mod process_watch;
 pub mod process_window;
 pub mod processes;
 pub mod smartctl;
@@ -1038,4 +1041,16 @@ fn memory_pressure_metric() -> Metric<String> {
         value,
         label: label.into(),
     }
+}
+
+/// The `count` processes of `list` using the most memory, largest first.
+pub fn top_by_memory(mut list: Vec<ProcessInfo>, count: usize) -> Vec<ProcessInfo> {
+    list.sort_by(|a, b| {
+        b.memory
+            .value
+            .unwrap_or(0)
+            .cmp(&a.memory.value.unwrap_or(0))
+    });
+    list.truncate(count);
+    list
 }

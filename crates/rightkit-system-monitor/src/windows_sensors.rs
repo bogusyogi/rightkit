@@ -125,6 +125,22 @@ impl Machine {
     pub fn disk_fraction(&self) -> Option<f32> {
         self.system_drive().map(Drive::used_fraction)
     }
+
+    /// The share used of the first external disk.
+    pub fn external_fraction(&self) -> Option<f32> {
+        self.drives
+            .iter()
+            .find(|d| d.external)
+            .map(Drive::used_fraction)
+    }
+
+    /// The share used of the first further internal disk.
+    pub fn second_internal_fraction(&self) -> Option<f32> {
+        self.drives
+            .iter()
+            .find(|d| !d.system && !d.external)
+            .map(Drive::used_fraction)
+    }
 }
 
 pub struct Sampler {
@@ -377,6 +393,18 @@ fn extras_loop(host: &'static Host) {
             EXTRAS_IDLE_PACE
         });
     }
+}
+
+/// How the helper is run: `program`'s `gpu-temperature` verb, a reading every three seconds, with
+/// its input and output piped.
+pub fn gpu_helper_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = rightkit_child_process::command_std(program);
+    command
+        .args(["gpu-temperature", "--every", "3"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    command
 }
 
 fn log_transition(host: &Host, transition: Transition, op: &str, ctx: &str) {
@@ -867,6 +895,19 @@ fn with_cpu_temperature(host: &'static Host, gpu: Reading<Vec<Temp>>) -> Reading
     Reading::Value(temps)
 }
 
+/// Windows PowerShell in the system folder: a bare name could start a program of that name from
+/// this app's folder or `PATH`.
+fn system_powershell() -> Option<std::path::PathBuf> {
+    let mut buffer = [0u16; 260];
+    // SAFETY: Windows writes at most the buffer's length and returns how much it wrote.
+    let length = unsafe {
+        windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buffer))
+    } as usize;
+    let folder = String::from_utf16(buffer.get(..length)?).ok()?;
+    (length > 0)
+        .then(|| std::path::Path::new(&folder).join("WindowsPowerShell\\v1.0\\powershell.exe"))
+}
+
 fn cpu_temperature_loop(host: &Host) {
     const SCRIPT: &str = "$ErrorActionPreference='Stop'; \
         (Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature | \
@@ -879,15 +920,18 @@ fn cpu_temperature_loop(host: &Host) {
         let options = rightkit_child_process::RunOptions::new(Duration::from_secs(20))
             .stdout_cap(4096)
             .stderr_cap(0);
-        let tenths_kelvin = rightkit_child_process::run(
-            "powershell.exe",
-            ["-NoProfile", "-NonInteractive", "-Command", SCRIPT],
-            &options,
-        )
-        .ok()
-        .filter(|done| !done.timed_out && done.status.success())
-        .and_then(|done| String::from_utf8(done.stdout.bytes).ok())
-        .and_then(|t| t.trim().parse::<f32>().ok());
+        let tenths_kelvin = system_powershell()
+            .and_then(|program| {
+                rightkit_child_process::run(
+                    program,
+                    ["-NoProfile", "-NonInteractive", "-Command", SCRIPT],
+                    &options,
+                )
+                .ok()
+            })
+            .filter(|done| !done.timed_out && done.status.success())
+            .and_then(|done| String::from_utf8(done.stdout.bytes).ok())
+            .and_then(|t| t.trim().parse::<f32>().ok());
         let celsius = tenths_kelvin.map(|t| t / 10.0 - 273.15);
         match celsius.filter(|c| (1.0..150.0).contains(c)) {
             Some(c) => {
@@ -915,6 +959,89 @@ fn cpu_temperature_loop(host: &Host) {
 
 const CPU_TEMPERATURE_PACE: Duration = Duration::from_secs(120);
 
+/// The published JSON object of one machine sample and battery reading: what is unavailable is
+/// left out, a number that is not finite is written as 0. `fan_name` words the n-th fan, from 1.
+pub fn published_json(
+    machine: Option<&Machine>,
+    battery: Reading<crate::monitor::WindowsBattery>,
+    fan_name: impl Fn(usize) -> String,
+) -> String {
+    let number = |value: f64| if value.is_finite() { value } else { 0.0 };
+    let quoted = |text: &str| {
+        let mut out = String::new();
+        rightkit_app_settings::push_json_string(&mut out, text);
+        out
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(machine) = machine {
+        if let Reading::Value(rate) = &machine.network {
+            let kind = quoted(&rate.kind);
+            parts.push(format!(
+                "\"network\":{{\"interface\":{kind},\"kind\":{kind},\"down\":{},\"up\":{}}}",
+                number(rate.down),
+                number(rate.up)
+            ));
+        }
+        if let Reading::Value(fans) = &machine.fans
+            && !fans.is_empty()
+        {
+            let rows: Vec<String> = fans
+                .iter()
+                .enumerate()
+                .map(|(n, fan)| {
+                    let name = quoted(&fan_name(n + 1));
+                    match fan {
+                        Fan::Rpm(rpm) => format!("{{\"name\":{name},\"rpm\":{rpm}}}"),
+                        Fan::Percent(pct) => format!("{{\"name\":{name},\"percent\":{pct}}}"),
+                    }
+                })
+                .collect();
+            parts.push(format!("\"fans\":[{}]", rows.join(",")));
+        }
+        if let Reading::Value(temps) = &machine.temperature
+            && !temps.is_empty()
+        {
+            let rows: Vec<String> = temps
+                .iter()
+                .map(|t| {
+                    format!(
+                        "{{\"name\":{},\"celsius\":{:.1}}}",
+                        quoted(t.source),
+                        number(f64::from(t.celsius))
+                    )
+                })
+                .collect();
+            parts.push(format!("\"temperatures\":[{}]", rows.join(",")));
+        }
+        if let Some(pressure) = machine.memory.as_ref().and_then(|m| m.pressure()) {
+            parts.push(format!("\"memoryPressure\":\"{pressure}\""));
+        }
+    }
+    if let Reading::Value(battery) = battery {
+        let mut extra = String::new();
+        if let Some(watts) = battery.watts {
+            extra.push_str(&format!(",\"watts\":{:.1}", number(f64::from(watts))));
+        }
+        if let Some(celsius) = battery.celsius {
+            extra.push_str(&format!(",\"celsius\":{:.1}", number(f64::from(celsius))));
+        }
+        if let Some(minutes) = battery.minutes {
+            extra.push_str(&format!(",\"minutes\":{minutes},\"toFull\":false"));
+        }
+        if let Some(health) = battery.health {
+            extra.push_str(&format!(",\"health\":{:.3}", number(f64::from(health))));
+        }
+        if let Some(cycles) = battery.cycles {
+            extra.push_str(&format!(",\"cycles\":{cycles}"));
+        }
+        parts.push(format!(
+            "\"battery\":{{\"percent\":{},\"charging\":{}{extra}}}",
+            battery.percent, battery.charging
+        ));
+    }
+    format!("{{{}}}", parts.join(","))
+}
+
 #[cfg(test)]
 mod latch_tests {
     use super::{Latch, Transition};
@@ -927,5 +1054,18 @@ mod latch_tests {
         assert!(latch.observe(true) == Transition::Unchanged);
         assert!(latch.observe(false) == Transition::Recovered);
         assert!(latch.observe(false) == Transition::Unchanged);
+    }
+}
+
+#[cfg(test)]
+mod helper_command_tests {
+    use super::gpu_helper_command;
+
+    #[test]
+    fn the_helper_is_asked_for_a_reading_every_three_seconds() {
+        let command = gpu_helper_command("helper.exe");
+        assert_eq!(command.get_program(), "helper.exe");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["gpu-temperature", "--every", "3"]);
     }
 }

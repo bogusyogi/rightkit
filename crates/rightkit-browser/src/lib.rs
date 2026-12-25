@@ -12,8 +12,9 @@
 //!   (redirects, subresources, and every proxied connection included) before they
 //!   reach the network; denials are typed ([`BrowserError::Blocked`]).
 //! * [`DestinationFilter`] (installed with [`NetworkPolicy::with_destination_filter`]) closes the list
-//!   by resource class, so script, worker, fetch, XHR and socket destinations are filtered, not only
-//!   page addresses.
+//!   by resource class, so script, fetch, XHR and socket destinations are filtered, not only page
+//!   addresses. Gap: a worker can reach a `host:port` the page check allowed for another class,
+//!   because page interception does not see a worker's requests.
 //! * [`AdmissionHook`] then gates every effect before it happens.
 //! * [`BrowserEvent`] reports start/stop/crash/denied with session id, reason, and time.
 //! * [`BrowserPage::set_request_interceptor`] lets the caller continue, rewrite, fulfil or fail

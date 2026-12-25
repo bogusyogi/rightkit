@@ -2,6 +2,8 @@ package com.orthiclabs.rightkit.android.applock
 
 import android.content.Context
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 
 /** Whether the lock is on, released, and whether the last prompt failed. */
 public data class AppLockState(
@@ -40,6 +42,18 @@ public class AppLockController(
     }
 
     public fun lock() { if (state.enabled) state = state.copy(unlocked = false) }
+
+    /**
+     * Ties the lock to [activity]: it locks when the activity stops, and asks without being tapped once for
+     * each time it locks, when the activity is next in front. Call it once, from `onCreate`.
+     */
+    public fun follow(activity: FragmentActivity) {
+        val cycle = LockCycle(locked = { state.locked }, lock = ::lock, ask = { unlock(activity) })
+        activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) = cycle.resumed()
+            override fun onStop(owner: LifecycleOwner) = cycle.stopped()
+        })
+    }
 
     public fun unlock(activity: FragmentActivity) {
         if (!state.enabled) { state = state.copy(unlocked = true); return }

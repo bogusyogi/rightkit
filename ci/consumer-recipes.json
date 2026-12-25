@@ -3042,12 +3042,12 @@
     "rightkit-android": {
       "pkId": "PK09",
       "id": "ci/consumers/rightkit-android/src/main.rs",
-      "dependency": "rightkit-android = { version = \"=0.3.9\" }",
+      "dependency": "rightkit-android = { version = \"=0.3.10\" }",
       "extraDependencies": [],
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "c2bb9d567b9dbbcbfe6463cb1ad1d10f37abd5cc12deb62d65d1374eade082db",
+        "Cargo.toml": "235913079b925df55e9ad4053b270ea01eb207642d06b049af3cd5cc82d39599",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
         "src/main.rs": "0753109093b9d045cdd485b669731915d79d50ee3c694ffa9cd121dea6370415"
       },
