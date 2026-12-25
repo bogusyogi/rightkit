@@ -2,6 +2,7 @@
 
 ## 0.5.14 (unreleased)
 - Fixed (Windows): `open_read_only` and `open_existing_writer` given a `file:` URI no longer fail with "filename syntax is incorrect"; the link refusal now applies to the file the URI names. Not compiled.
+- Changed (every system): `open_read_only` and `open_existing_writer` refuse a `file:` URI whose path does not decode to UTF-8. Not compiled.
 - Documentation in `src/backup.rs` only, no code change: it no longer says that a temp or staging file left by a crash is reclaimed by `rightkit_fs::sweep_stale_temps`; nothing removes it automatically. Not compiled.
 
 ## 0.5.13

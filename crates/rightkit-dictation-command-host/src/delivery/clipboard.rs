@@ -223,7 +223,13 @@ mod tests {
         let renders = promised.receipt().count;
         let after_close = clipboard_sequence_number();
         let _ = restore_general_clipboard_if_unchanged(saved, restore_over);
-        assert_eq!(text.as_deref(), Some("on demand"));
+        // Never print `text`: a failure may be holding the host's own clipboard.
+        assert!(
+            text.as_deref() == Some("on demand"),
+            "the read did not return the staged text: present {}, length {:?}",
+            text.is_some(),
+            text.as_ref().map(String::len)
+        );
         assert_ne!(
             restore_over, seen,
             "the read did not render the copy: renders {renders}, sequence after close {after_close}"
