@@ -1096,6 +1096,25 @@ mod tests {
     use rightkit_timeline::{Action, Fps, SourceInfo, TimelineStore, VideoClip, VideoStreamInfo};
 
     #[test]
+    fn a_render_that_fails_its_check_leaves_the_older_delivery() {
+        // Unit test: a real render that misses the loudness tolerance cannot be made on demand.
+        let d = tempfile::tempdir().unwrap();
+        let (partial, dest) = (d.path().join("new.mp4"), d.path().join("out.mp4"));
+        std::fs::write(&dest, "old").unwrap();
+        std::fs::write(&partial, "new").unwrap();
+        let refused = deliver(&partial, &dest, |_| {
+            Err::<(), _>(ProjectError::RenderFailed {
+                message: "out of tolerance".into(),
+            })
+        });
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "old");
+        let (bytes, ()) = deliver(&partial, &dest, |_| Ok(())).unwrap();
+        assert_eq!(bytes, 3);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
+    }
+
+    #[test]
     fn only_the_output_of_a_command_is_retargeted() {
         let mut command = FfmpegCommand::new();
         command.input("in.mp4").text("part").path("part");
