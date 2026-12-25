@@ -6,6 +6,7 @@ import { ArtifactPathError, SPLIT_TARGET_UNRESOLVED_CODE, isSplitArtifactEnv } f
 import { defaultManagedRoots, isUnderManagedRoot } from "./managed-target-stage.mjs";
 import { resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { NativeHelpersError, nativeHelperNestedCode, validateNativeHelpers } from "./native-helpers.mjs";
+import { HelperAppsError, helperAppNestedCode, validateHelperApps } from "./helper-apps.mjs";
 import { validateWinPackage, WinPackageConfigError } from "./win-package-recipe.mjs";
 import { IOS_SIGNING_CONTRACT, IosPackageError, validateIosPackageConfig } from "./ios-package-recipe.mjs";
 import { IosUploadError, validateIosDistribution } from "./ios-upload.mjs";
@@ -76,13 +77,13 @@ function buildExtras(spec, label, { postBuild }) {
 const buildCargoArgs = (extras, jobs) => ["--", ...(extras.profile ? ["--profile", extras.profile] : []), ...(jobs ? ["--jobs", String(jobs)] : []), "--locked"];
 const configArgs = (extras, appRoot, cwd) => (extras.tauriConfig ? ["--config", path.relative(path.resolve(appRoot, cwd), path.resolve(appRoot, extras.tauriConfig)).split(path.sep).join("/")] : []);
 
-function recipeBuildCommand({ extras, build, env, cleanup, stability, stage, timeoutMs, verifySidecars, nativeHelpers, boundTargets, requiredFiles, requiredPins }) {
+function recipeBuildCommand({ extras, build, env, cleanup, stability, stage, timeoutMs, verifySidecars, nativeHelpers, helperApps, boundTargets, requiredFiles, requiredPins }) {
   const steps = [
     ...extras.prepare.map((step) => ({ phase: "prepare", ...step })),
     { phase: "build", cmd: build.cmd, args: build.args, cwd: build.cwd },
     ...extras.postBuild.map((step) => ({ phase: "postBuild", ...step })),
   ];
-  const plan = { version: 1, steps, ...(boundTargets?.length ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage && (stage.pre?.length || stage.post?.length) ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(requiredFiles?.length ? { requiredFiles } : {}), ...(requiredPins ? { requiredPins } : {}) };
+  const plan = { version: 1, steps, ...(boundTargets?.length ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage && (stage.pre?.length || stage.post?.length) ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(helperApps ? { helperApps } : {}), ...(requiredFiles?.length ? { requiredFiles } : {}), ...(requiredPins ? { requiredPins } : {}) };
   return { cmd: process.execPath, args: [RECIPE_BUILD, "--plan", JSON.stringify(plan)], env, ...(timeoutMs ? { timeoutMs } : {}) };
 }
 
@@ -252,7 +253,7 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   };
 }
 
-const MAC_KEYS = new Set(["universal", "triple", "tauriCwd", "features", "profile", "tauriConfig", "prepare", "postBuild", "cleanup", "cargoTargetRoot", "updater", "stageSidecars", "nativeHelpers", "prebuilt", "devEntry"]);
+const MAC_KEYS = new Set(["universal", "triple", "tauriCwd", "features", "profile", "tauriConfig", "prepare", "postBuild", "cleanup", "cargoTargetRoot", "updater", "stageSidecars", "nativeHelpers", "helperApps", "prebuilt", "devEntry"]);
 const MAC_TAURI_ONLY_KEYS = ["features", "profile", "tauriConfig", "tauriCwd", "stageSidecars", "cargoTargetRoot", "universal", "triple"];
 const STAGE_SIDECARS_KEYS = new Set(["config", "receipt"]);
 const UNIVERSAL_PREBUILT = "prebuilt";
@@ -347,6 +348,16 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
     if (collisions.length) fail(`targets.mac.macPackage.nativeHelpers: sign.nestedCode must not redeclare ${collisions.join(", ")}; declare entitlements on the helper entry`);
     if (isObject(target.sign?.entitlements) ? helpers.some((helper) => Object.hasOwn(target.sign.entitlements, helper.embed)) : false) fail("targets.mac.macPackage.nativeHelpers: sign.entitlements must not redeclare a helper's embed path; declare entitlements on the helper entry");
   }
+  let helperApps;
+  if (spec.helperApps !== undefined) {
+    try { helperApps = validateHelperApps(spec.helperApps, { label: "targets.mac.macPackage.helperApps" }); } catch (error) {
+      if (error instanceof HelperAppsError) fail(error.message);
+      throw error;
+    }
+    const taken = [...Object.keys(target.sign?.nestedCode ?? {}), ...(helpers ?? []).map((helper) => helper.embed), ...Object.keys(isObject(target.sign?.entitlements) ? target.sign.entitlements : {})].map((key) => key.toLowerCase());
+    const collisions = helperApps.filter((helper) => taken.includes(helper.to.toLowerCase()));
+    if (collisions.length) fail(`targets.mac.macPackage.helperApps: ${collisions.map((helper) => helper.to).join(", ")} is declared again in sign.nestedCode, sign.entitlements or nativeHelpers; declare entitlements on the helper entry`);
+  }
   const args = ["exec", "tauri", "build", "--target", triple, "--bundles", "app", "--no-sign", ...configArgs(extras, appRoot, cwd), "--config", JSON.stringify(override)];
   if (spec.features?.length) args.push("--features", spec.features.join(","));
   args.push(...buildCargoArgs(extras));
@@ -376,9 +387,10 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
   const macStage = macEntries.length ? { post: macEntries.map((entry) => ({ ...entry, fresh: true })), resolve: mapPath.resolve() } : undefined;
   const requiredFiles = requiredFilesSpec(target.requiredFiles, "targets.mac");
   const requiredPins = requiredPinsSpec(target.requiredPins, "targets.mac");
-  const wrapped = extras.prepare.length || extras.postBuild.length || cleanup || macStage || helpers || requiredFiles || requiredPins;
+  const wrapped = extras.prepare.length || extras.postBuild.length || cleanup || macStage || helpers || helperApps || requiredFiles || requiredPins;
   const forceArch = helpers && triple !== "universal-apple-darwin" ? (triple === "aarch64-apple-darwin" ? "arm64" : "x86_64") : undefined;
   const nativeHelpersPlan = helpers ? { app, helpers, ...(config?.version ? { version: config.version } : {}), ...(forceArch ? { forceArch } : {}), configuration: "release" } : undefined;
+  const helperAppsPlan = helperApps ? { app, helpers: helperApps } : undefined;
   const verifySidecars = sidecars && triple === "universal-apple-darwin" ? { receipt: sidecars.receipt, target: triple } : undefined;
   const { macPackage, recipe: _ignoredMac, ...rest } = target;
   const updaterOutput = spec.updater === true ? `${productName}.app.tar.gz` : typeof spec.updater === "string" ? relativeInside(spec.updater, "targets.mac.macPackage.updater") : undefined;
@@ -392,12 +404,12 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
     ...rest,
     ...postSign,
     prePackage: prebuilt
-      ? (wrapped ? recipeBuildCommand({ extras, build: { cmd: target.prePackage.cmd, args: target.prePackage.args ?? [], ...(target.prePackage.cwd === undefined ? {} : { cwd: target.prePackage.cwd }) }, env: target.prePackage.env ?? {}, cleanup, stage: macStage, boundTargets: mapPath.bound, requiredFiles, requiredPins }) : target.prePackage)
-      : wrapped ? recipeBuildCommand({ extras, build: { cmd: "pnpm", args, cwd }, env: QUIET_TAURI_ENV, cleanup, stage: macStage, verifySidecars, nativeHelpers: nativeHelpersPlan, boundTargets: mapPath.bound, requiredFiles, requiredPins }) : { cmd: "pnpm", args, cwd, env: QUIET_TAURI_ENV },
-    sign: { ...(target.sign ?? {}), ...(helpers ? { nestedCode: { ...nativeHelperNestedCode(helpers), ...(target.sign?.nestedCode ?? {}) } } : {}), prePackageFiles },
+      ? (wrapped ? recipeBuildCommand({ extras, build: { cmd: target.prePackage.cmd, args: target.prePackage.args ?? [], ...(target.prePackage.cwd === undefined ? {} : { cwd: target.prePackage.cwd }) }, env: target.prePackage.env ?? {}, cleanup, stage: macStage, helperApps: helperAppsPlan, boundTargets: mapPath.bound, requiredFiles, requiredPins }) : target.prePackage)
+      : wrapped ? recipeBuildCommand({ extras, build: { cmd: "pnpm", args, cwd }, env: QUIET_TAURI_ENV, cleanup, stage: macStage, verifySidecars, nativeHelpers: nativeHelpersPlan, helperApps: helperAppsPlan, boundTargets: mapPath.bound, requiredFiles, requiredPins }) : { cmd: "pnpm", args, cwd, env: QUIET_TAURI_ENV },
+    sign: { ...(target.sign ?? {}), ...(helpers || helperApps ? { nestedCode: { ...(helpers ? nativeHelperNestedCode(helpers) : {}), ...(helperApps ? helperAppNestedCode(helperApps) : {}), ...(target.sign?.nestedCode ?? {}) } } : {}), prePackageFiles },
     notarize: { ...target.notarize, app, appBeforePackage: true },
     dmg: isObject(target.dmg) ? target.dmg : {},
-    recipe: { kind: "macPackage", universal: triple === "universal-apple-darwin", ...(prebuilt ? { prebuilt: true } : {}) },
+    recipe: { kind: "macPackage", universal: triple === "universal-apple-darwin", ...(prebuilt ? { prebuilt: true } : {}), ...(helperApps ? { helperApps } : {}) },
   };
 }
 
