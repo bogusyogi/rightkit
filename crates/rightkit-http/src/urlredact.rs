@@ -3,12 +3,24 @@
 //! Apps carry API keys in query strings (`?key=...`) and occasionally in userinfo, so no
 //! error, event or log line from this crate may echo either. URLs are rendered as
 //! `scheme://host[:port]/path`, with a query replaced by `?[redacted]` and userinfo and
-//! fragment dropped.
+//! fragment dropped. A string the `url` crate reads as a URL with a host is rendered from that
+//! object, the one the clients send, so `https:user:pw@host` hides its userinfo too. Only text
+//! it cannot read that way is split as written.
+
+use url::Url;
 
 const QUERY_MARK: &str = "?[redacted]";
 
 /// Render one URL string without userinfo, query or fragment.
 pub(crate) fn redact_url(url: &str) -> String {
+    // Prose that merely starts with a URL is split as written, so that a second URL after the
+    // space is still there for `redact_urls_in_text` to find.
+    let prose = url.contains("://") && url.chars().any(char::is_whitespace);
+    if !prose {
+        if let Some(parsed) = Url::parse(url).ok().filter(Url::has_host) {
+            return render(&parsed, url);
+        }
+    }
     let (before_fragment, _) = url.split_once('#').unwrap_or((url, ""));
     let (head, has_query) = match before_fragment.split_once('?') {
         Some((head, _)) => (head, true),
@@ -28,6 +40,25 @@ pub(crate) fn redact_url(url: &str) -> String {
         None => out.push_str(head),
     }
     if has_query {
+        out.push_str(QUERY_MARK);
+    }
+    out
+}
+
+fn render(parsed: &Url, written: &str) -> String {
+    let mut out = format!("{}://{}", parsed.scheme(), parsed.host_str().unwrap_or(""));
+    if let Some(port) = parsed.port() {
+        out.push_str(&format!(":{port}"));
+    }
+    // The parser writes `/` for an empty path; keep what was written.
+    let head = written.split(['?', '#']).next().unwrap_or(written);
+    let no_path = head
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.contains(['/', '\\']));
+    if !(no_path && parsed.path() == "/") {
+        out.push_str(parsed.path());
+    }
+    if parsed.query().is_some() {
         out.push_str(QUERY_MARK);
     }
     out
@@ -100,6 +131,17 @@ pub(crate) fn url_secret_parts(url: &str) -> Vec<String> {
         }
         None => push_userinfo(no_fragment, &mut parts),
     }
+    // Also as the parsed object holds them: `https:u:pw@host` has no `://` to split at.
+    if let Ok(parsed) = Url::parse(url) {
+        match parsed.password() {
+            Some(password) => parts.push(format!("{}:{password}", parsed.username())),
+            None if !parsed.username().is_empty() => parts.push(parsed.username().to_string()),
+            None => {}
+        }
+        if let Some(query) = parsed.query().filter(|q| !q.is_empty()) {
+            parts.push(query.to_string());
+        }
+    }
     parts
 }
 
@@ -134,6 +176,22 @@ mod tests {
             "http://example.com?[redacted]"
         );
         assert_eq!(redact_url("not a url?key=KEYVAL"), "not a url?[redacted]");
+    }
+
+    #[test]
+    fn userinfo_is_hidden_however_the_url_is_written() {
+        for url in [
+            "https:user:PASSWORD@h.example/p",
+            "https:/user:PASSWORD@h.example/p",
+            "https:\\\\user:PASSWORD@h.example/p",
+            "https:\tuser:PASSWORD@h.example/p",
+        ] {
+            assert_eq!(redact_url(url), "https://h.example/p", "{url:?}");
+            assert!(
+                url_secret_parts(url).contains(&"user:PASSWORD".to_string()),
+                "{url:?}"
+            );
+        }
     }
 
     #[test]
