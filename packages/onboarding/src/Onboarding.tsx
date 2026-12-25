@@ -389,7 +389,7 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
         await persist({ legalAccepted: true, legalReopened: false, eligibilityBasis, legalAcceptance, ...progress });
         createdReceipt.current = null;
         if (onLegalAccepted) await runCallback(() => onLegalAccepted(legalAcceptance, reacceptance));
-        if (!reacceptance && builtins.length === 1) await onComplete(resultOf(["legal"], []));
+        if (builtins.length === 1) await onComplete(resultOf(["legal"], []));
       } finally {
         if (onLegalAccepted) { legalCallbackLock.current = false; setLegalCallbackPending(false); }
       }
