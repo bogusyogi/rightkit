@@ -196,6 +196,46 @@ fn a_hand_written_manifest_of_an_older_schema_restores_and_migrates() {
     assert_eq!(count(&live, "proofs"), 1);
 }
 
+// The backup holds an approval for an entry that was posted afterwards: publishing needs `approved`.
+#[test]
+fn a_restored_old_backup_does_not_keep_an_approval_to_post() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("backup");
+    let (conn, _) = BACKUPS.store.open(root.path()).unwrap();
+    add_channel(&conn, "a");
+    conn.execute_batch(
+        "INSERT INTO briefs (venture, channel, account, brief_id, revision, brief_type, title, payload_json,
+             created_at)
+         VALUES ('v', 'c', 'a', 'b1', 1, 't', 't', '{}', 'n');
+         INSERT INTO calendar_entries (venture, channel, account, entry_id, brief_id, brief_revision, platform,
+             format, caption, media_json, scheduled_at, timezone, local_time, state, revision, approval_state,
+             approved_entry_revision, approved_by, updated_at)
+         VALUES ('v', 'c', 'a', 'e1', 'b1', 1, 'p', 'f', 'x', '[]', 'n', 'UTC', 'n', 'scheduled', 1, 'approved',
+             1, 'me', 'n');",
+    )
+    .unwrap();
+    drop(conn);
+    BACKUPS
+        .dispatch(
+            root.path(),
+            "store.backup",
+            json!({ "dir": dir, "now": NOW }),
+        )
+        .unwrap();
+
+    restore(root.path(), &dir);
+
+    let live = BACKUPS.store.db_path(root.path());
+    let conn = DbOptions::new(&live).open_read_only().unwrap();
+    let approval: String = conn
+        .query_row("SELECT approval_state FROM calendar_entries", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(approval, "invalidated");
+}
+
 #[test]
 fn a_restore_needs_the_exact_confirmation() {
     let root = tempfile::tempdir().unwrap();

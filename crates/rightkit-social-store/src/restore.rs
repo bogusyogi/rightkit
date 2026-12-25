@@ -278,6 +278,14 @@ impl StoreBackups {
                 "the staged copy is at schema {schema_after}, this engine expects {SCHEMA_VERSION}"
             ));
         }
+        // What was approved when the backup was made may have been posted since, and the backup cannot say. No
+        // approval is carried over: a queued job is cancelled before it writes and nothing new is queued until a
+        // person approves the entry again.
+        conn.execute(
+            "UPDATE calendar_entries SET approval_state = 'invalidated' WHERE approval_state = 'approved'",
+            [],
+        )
+        .map_err(|e| format!("withdraw the approvals in the staged copy: {e}"))?;
         let counts = table_counts(&conn).map_err(|(_, m)| m)?;
         let _ = rightkit_db::checkpoint_truncate(&conn);
         drop(conn);
