@@ -300,19 +300,19 @@ impl<'a> crate::daemon::handoff_saga::HandoffCallbacks for DaemonHandoffCallback
     }
 
     fn stop_source(&self, session_id: &str) -> Result<(), String> {
-        if let Ok(messages) = self
+        // An unread list is not an empty one: the handoff is refused and the source keeps the session.
+        let messages = self
             .store
             .pending_handoff_gap_messages(session_id, self.epoch)
-        {
-            let delivered_at = now_iso();
-            for message in messages {
-                let _ = self.store.mark_handoff_gap_delivered(
-                    session_id,
-                    self.epoch,
-                    &message.message_key,
-                    &delivered_at,
-                );
-            }
+            .map_err(|error| format!("read the messages held during the handoff: {error}"))?;
+        let delivered_at = now_iso();
+        for message in messages {
+            let _ = self.store.mark_handoff_gap_delivered(
+                session_id,
+                self.epoch,
+                &message.message_key,
+                &delivered_at,
+            );
         }
         Ok(())
     }
