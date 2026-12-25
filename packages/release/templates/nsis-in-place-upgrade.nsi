@@ -765,9 +765,10 @@ Section Install
   StrCpy $RkWasRunning ""
   !insertmacro RkLog "install ${VERSION} begin"
   !insertmacro RK_CLAIM_INSTALL "Local\rk-install-${BUNDLEID}" rk_busy
-  !insertmacro RK_RECOVER_PREVIOUS "${MAINBINARYNAME}.exe"
-  !insertmacro RK_REFUSE_OLDER SHCTX "${UNINSTKEY}" "${VERSION}" "${MAINBINARYNAME}.exe" rk_older
-  !insertmacro RK_REQUIRE_OWN_FOLDER "${PRODUCTNAME}" "${MAINBINARYNAME}.exe" rk_foreign
+  !insertmacro RK_FIND_INSTALLED_EXE SHCTX "${UNINSTKEY}" "${MAINBINARYNAME}.exe"
+  !insertmacro RK_RECOVER_PREVIOUS "$RkInstalledExe"
+  !insertmacro RK_REFUSE_OLDER SHCTX "${UNINSTKEY}" "${VERSION}" "$RkInstalledExe" rk_older
+  !insertmacro RK_REQUIRE_OWN_FOLDER "${PRODUCTNAME}" "$RkInstalledExe" rk_foreign
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
@@ -810,7 +811,7 @@ Section Install
     !insertmacro RK_APP_BEFORE_COPY
   !endif
 
-  !insertmacro RK_SWAP_STAGED "${MAINBINARYNAME}.exe" "uninstall.exe" rk_swap_failed rk_lost
+  !insertmacro RK_SWAP_STAGED "$RkInstalledExe" "uninstall.exe" rk_swap_failed rk_lost
   !insertmacro RkLog "swap ok"
   Goto rk_installed
 
@@ -832,7 +833,10 @@ rk_held:
   !endif
   Goto rk_refuse
 rk_lost:
-  Push "${PRODUCTNAME} could not be replaced or put back. Nothing was deleted: the previous copy is in $INSTDIR.nsis-previous."
+  StrCpy $0 "$INSTDIR.nsis-previous"
+  StrCmp $RkKept "" +2
+  StrCpy $0 "$RkKept"
+  Push "${PRODUCTNAME} could not be replaced or put back. Nothing was deleted: the previous copy is in $0."
   Goto rk_refuse
 rk_stage_failed:
 rk_swap_failed:
@@ -1113,8 +1117,8 @@ rk_un_free:
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
 
     SetShellVarContext current
-    RmDir /r "$APPDATA\${BUNDLEID}"
-    RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    !insertmacro RK_REMOVE_TREE "$APPDATA\${BUNDLEID}"
+    !insertmacro RK_REMOVE_TREE "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
   !endif
 

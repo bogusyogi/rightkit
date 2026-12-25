@@ -22,6 +22,10 @@ Var RkPs
 Var RkWasRunning
 Var RkRestartHint
 Var RkStaged
+; The folder of kept files that a swap moved aside, to move back when the swap fails.
+Var RkKept
+; The program name of the installed copy: an update can rename the program.
+Var RkInstalledExe
 
 ; Deletes the per-user uninstall entries an earlier installer left under DISPLAY_NAME.
 !macro RK_REMOVE_LEGACY_UNINSTALL_ENTRY DISPLAY_NAME
@@ -36,6 +40,9 @@ Var RkStaged
     StrCmp $R2 "${DISPLAY_NAME}" 0 rk_legacy_entry_next
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R1"
     DetailPrint "Removed legacy uninstall entry: ${DISPLAY_NAME}"
+    ; The next entry now has this index. One that cannot be deleted is passed over.
+    EnumRegKey $R2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall" $R0
+    StrCmp $R2 $R1 0 rk_legacy_entry_loop
   rk_legacy_entry_next:
     IntOp $R0 $R0 + 1
     Goto rk_legacy_entry_loop
@@ -48,7 +55,7 @@ Var RkStaged
     !error "RK_REMOVE_LEGACY_INSTALL_DIR needs a folder name; an empty one would remove the whole parent"
   !endif
   ${If} ${FileExists} "${PARENT}\${NAME}\*.*"
-    RMDir /r "${PARENT}\${NAME}"
+    !insertmacro RK_REMOVE_TREE "${PARENT}\${NAME}"
     DetailPrint "Removed legacy install root: ${PARENT}\${NAME}"
   ${EndIf}
 !macroend
@@ -79,7 +86,7 @@ Var RkStaged
     ${If} $R0 = 0
       RMDir "${DIR}"
     ${Else}
-      RMDir /r "${DIR}"
+      !insertmacro RK_REMOVE_TREE "${DIR}"
     ${EndIf}
     ${If} ${FileExists} "${DIR}\*.*"
       Abort "${FAILURE_MESSAGE}"
@@ -188,6 +195,17 @@ Var RkStaged
   StrCmp $0 "10" 0 ${onError}
 !macroend
 
+; Starts a program as the person. A per-machine installer is elevated, and the app must not be.
+!macro RK_RUN_AS_PERSON PATH ARGS
+  !ifndef INSTALLMODE
+    Exec '"${PATH}" ${ARGS}'
+  !else if "${INSTALLMODE}" == "currentUser"
+    Exec '"${PATH}" ${ARGS}'
+  !else
+    nsis_tauri_utils::RunAsUser "${PATH}" "${ARGS}"
+  !endif
+!macroend
+
 ; An install that stopped the app starts it again; an in-app update also passes restart intent.
 !macro RK_DEFINE_RESTART_STOPPED EXE
   Function RkRestartStopped
@@ -195,7 +213,7 @@ Var RkStaged
       ${If} $RkRestartHint == "1"
       ${OrIf} $RkWasRunning == "1"
         SetOutPath "$INSTDIR"
-        Exec '"$INSTDIR\${EXE}"'
+        !insertmacro RK_RUN_AS_PERSON "$INSTDIR\${EXE}" ""
       ${EndIf}
     ${EndIf}
   FunctionEnd
@@ -208,6 +226,18 @@ Var RkStaged
   System::Call 'kernel32::CreateMutexW(p 0, i 0, t "${MUTEX}") p .r0 ?e'
   Pop $1
   StrCmp $1 "183" ${busy}
+!macroend
+
+; Leaves in $RkInstalledExe the installed program's name: NEW, or, when the folder holds no NEW, the name the uninstall
+; entry records from before an update that renames the program. Uses $1.
+!macro RK_FIND_INSTALLED_EXE ROOT KEY NEW
+  StrCpy $RkInstalledExe "${NEW}"
+  ${IfNot} ${FileExists} "$INSTDIR\${NEW}"
+    ReadRegStr $1 ${ROOT} "${KEY}" "MainBinaryName"
+    ${If} $1 != ""
+      StrCpy $RkInstalledExe "$1"
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 ; A swap cut off between its two moves left only the previous folder: put it back.
@@ -300,6 +330,7 @@ Var RkStaged
 ; belongs to right-release and is never touched. failed: the installed copy is in place. lost: both moves failed.
 !macro RK_SWAP_STAGED EXE SECOND_MARKER failed lost
   SetOutPath "$TEMP"
+  StrCpy $RkKept ""
   IfFileExists "$INSTDIR\${EXE}" rk_replace
   RMDir "$INSTDIR"
   IfFileExists "$INSTDIR\*.*" 0 rk_move_new
@@ -310,21 +341,34 @@ Var RkStaged
   ClearErrors
   Rename "$INSTDIR" "$INSTDIR.kept-$1"
   IfErrors ${failed}
+  StrCpy $RkKept "$INSTDIR.kept-$1"
   Goto rk_move_new
 rk_replace:
   IfFileExists "$INSTDIR.nsis-previous\*.*" 0 rk_rotation_done
-  IfFileExists "$INSTDIR.nsis-previous\${EXE}" 0 ${failed}
   IfFileExists "$INSTDIR.nsis-previous\${SECOND_MARKER}" 0 ${failed}
+  ; A copy from before a rename holds the old program name; its .rk-files says it is ours.
+  IfFileExists "$INSTDIR.nsis-previous\${EXE}" rk_previous_ours
+  IfFileExists "$INSTDIR.nsis-previous\.rk-files" 0 ${failed}
+rk_previous_ours:
   !insertmacro RK_REMOVE_TREE "$INSTDIR.nsis-previous"
 rk_rotation_done:
   !insertmacro RK_CARRY_KEPT ${failed}
   ClearErrors
   Rename "$INSTDIR" "$INSTDIR.nsis-previous"
   IfErrors ${failed}
+  ; A copy installed before there was a manifest gets an empty one, which reads like none.
+  FileOpen $1 "$INSTDIR.nsis-previous\.rk-files" a
+  FileClose $1
 rk_move_new:
   ClearErrors
   Rename "$INSTDIR.new" "$INSTDIR"
   IfErrors 0 rk_swapped
+  StrCmp $RkKept "" rk_restore_previous
+  ClearErrors
+  Rename "$RkKept" "$INSTDIR"
+  IfErrors ${lost}
+  Goto ${failed}
+rk_restore_previous:
   IfFileExists "$INSTDIR.nsis-previous\${EXE}" 0 ${failed}
   ClearErrors
   Rename "$INSTDIR.nsis-previous" "$INSTDIR"
@@ -452,10 +496,12 @@ rk_setting_off:
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\.rk-files"
   ; What an interrupted setup of an earlier installer left aside is program files of this app.
-  RMDir /r "$INSTDIR\.rk-install-backup"
+  !insertmacro RK_REMOVE_TREE "$INSTDIR\.rk-install-backup"
   RMDir "$INSTDIR"
-  IfFileExists "$INSTDIR.nsis-previous\${EXE}" 0 rk_previous_kept
   IfFileExists "$INSTDIR.nsis-previous\${SECOND_MARKER}" 0 rk_previous_kept
+  IfFileExists "$INSTDIR.nsis-previous\${EXE}" rk_previous_remove
+  IfFileExists "$INSTDIR.nsis-previous\.rk-files" 0 rk_previous_kept
+rk_previous_remove:
   !insertmacro RK_REMOVE_TREE "$INSTDIR.nsis-previous"
 rk_previous_kept:
 !macroend

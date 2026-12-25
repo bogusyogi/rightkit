@@ -352,3 +352,22 @@ test("a new box gets its token, users, permissions and admission unit before the
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
   assert.match(setup, /^Environment=TOOL_RELAY_ADMIT_FILE=\$GRANTS$/m);
 });
+test("the engine script acts on the old account's state only as that account", (t) => {
+  const user = render(t, "engine", ENGINE).text("tool-user.sh");
+  assert.ok(user.indexOf('require_own_path "$OLD_USER" "$OLD_STATE"') < user.indexOf('cp -a "$OLD_STATE"'));
+  const asRoot = user.split(/\n|\|/).map((line) => line.trim()).filter((line) => /^(rm|cp|chown|chmod|install|rsync|tar) .*\$OLD_STATE/.test(line));
+  assert.deepEqual(asRoot, []);
+});
+test("a link or another account's folder on the way to the old state stops the engine script", linuxOnly, (t) => {
+  const user = render(t, "engine", ENGINE).text("tool-user.sh");
+  const check = user.slice(user.indexOf("require_own_path() {"), user.indexOf('require_own_path "$OLD_USER" "$OLD_STATE"'));
+  const home = scratch(t);
+  const me = os.userInfo().username;
+  const run = (target, owner = me) => bash(`set -eu\ngetent() { echo "x:x:0:0::${home}:/bin/sh"; }\n${check}\nrequire_own_path ${owner} "${target}"`, {});
+  fs.mkdirSync(path.join(home, "real", "state"), { recursive: true });
+  fs.symlinkSync(scratch(t), path.join(home, "linked"));
+  assert.equal(run(path.join(home, "real", "state")).status, 0);
+  assert.equal(run(path.join(home, "real", "absent")).status, 0);
+  assert.match(run(path.join(home, "linked", "state")).stdout, /is a link/);
+  if (process.getuid() !== 0) assert.match(run(path.join(home, "real", "state"), "nobody").stdout, /belongs to/);
+});

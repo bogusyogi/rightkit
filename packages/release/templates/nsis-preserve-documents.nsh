@@ -62,7 +62,7 @@ Var RkLockTries
       StrCpy $RkSetupResume "1"
       StrCpy $RkWasRunning "1"
       DetailPrint "${RK_TEXT_PRESERVING}"
-      Exec '"$INSTDIR\${RK_MAIN_EXE}" --prepare-setup'
+      !insertmacro RK_RUN_AS_PERSON "$INSTDIR\${RK_MAIN_EXE}" "--prepare-setup"
       StrCpy $R2 0
     !endif
 
@@ -123,7 +123,7 @@ Var RkLockTries
     StrCmp $RkSetupResume "1" 0 rk_setup_quit_${RkSetupGateId}
     StrCpy $RkSetupResume "0"
     IfFileExists "$INSTDIR\${RK_MAIN_EXE}" 0 rk_setup_quit_${RkSetupGateId}
-    Exec '"$INSTDIR\${RK_MAIN_EXE}"'
+    !insertmacro RK_RUN_AS_PERSON "$INSTDIR\${RK_MAIN_EXE}" ""
   rk_setup_quit_${RkSetupGateId}:
     SetErrorLevel 32
     Quit

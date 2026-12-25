@@ -80,8 +80,8 @@ def frontmatter(text: str) -> dict:
             value = value.strip()
             if value in ("", "|", ">"):
                 out[key] = []
-            elif value == "[]":
-                out[key] = []
+            elif value.startswith("[") and value.endswith("]"):
+                out[key] = [item.strip().strip("\"'") for item in value[1:-1].split(",") if item.strip()]
             else:
                 out[key] = value.strip("\"'")
         elif key is not None and line.strip().startswith("- ") and isinstance(out.get(key), list):
@@ -92,6 +92,8 @@ def frontmatter(text: str) -> dict:
 def placement(meta: dict) -> list[str]:
     reasons = []
     effects = meta.get("effects") or []
+    if isinstance(effects, str):
+        effects = [effects]  # one effect written without a list; its letters are not effects
     for effect in sorted(PHONE_BLOCKING_EFFECTS.intersection(effects)):
         reasons.append(f"needs the {effect} effect (iOS starts no processes)")
     for requirement in meta.get("hostRequirements") or []:
