@@ -54,9 +54,7 @@ export const WORKLOAD_MIN_WINDOW_MS = Object.freeze({
   "rightkit-qa/budget": 30_000,
   "rightkit-daemon/local": 30_000,
   "rightkit-daemon/remote-loopback": 30_000,
-  "rightkit-tauri-shell/native-shell-wv2-0_38": 35_000,
   "rightkit-tauri-shell/native-shell-wv2-0_39": 35_000,
-  "rightkit-tauri-shell/native-host-wv2-0_38": 35_000,
   "rightkit-tauri-shell/native-host-wv2-0_39": 35_000,
 });
 /** The least window duration admitted for one workload: the larger of the policy floor and the trusted idle observation. */

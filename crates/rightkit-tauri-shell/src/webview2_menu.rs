@@ -24,7 +24,7 @@
 //! event name, [`CustomItem::new`] / [`CustomItem::emit`]).
 //!
 //! Compiled on every platform (the planning is pure); the WebView2 calls are `#[cfg(windows)]` and
-//! use the `windows` / `webview2-com` generation the `wv2-0_38` / `wv2-0_39` features select. Not run
+//! use the `windows` / `webview2-com` generation the `wv2-0_39` feature selects. Not run
 //! against a live WebView2 by this change: right-click a link in a claimed frame, in an editable
 //! field, and on an app frame to see the three paths.
 
