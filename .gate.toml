@@ -247,7 +247,7 @@ extra_tests = [
 features = "llmlingua-onnx"
 
 [workspace.rightkit-agents]
-features = "driver_host,session,agent_acp"
+features = "driver_host,session,agent_acp,agent_host"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
