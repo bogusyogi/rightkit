@@ -44,9 +44,10 @@ pub fn run(
         scope_grant_present: false,
         consumer_resolvers: Vec::new(),
         reserved_lanes: None,
+        overlay_identity_unreadable: overlay_unreadable,
     };
     match plan(&input) {
-        Ok(out) => print_output(&out, overlay_unreadable),
+        Ok(out) => print_output(&out),
         Err(err) => print_error(&err),
     }
 }
@@ -61,7 +62,7 @@ fn read_input(path: &Path) -> io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-fn print_output(out: &PlannerOutput, overlay_unreadable: bool) -> Result<(), String> {
+fn print_output(out: &PlannerOutput) -> Result<(), String> {
     let mut payload = serde_json::json!({
         "packet": out.packet,
         "receipts": out.receipts,
@@ -71,8 +72,8 @@ fn print_output(out: &PlannerOutput, overlay_unreadable: bool) -> Result<(), Str
         "sourceGeneration": out.source_generation,
         "structuredEvent": out.structured_event,
     });
-    if overlay_unreadable {
-        payload["overlayIdentityDiagnostic"] = serde_json::Value::String("unreadable".to_owned());
+    if let Some(diagnostic) = &out.overlay_identity_diagnostic {
+        payload["overlayIdentityDiagnostic"] = serde_json::Value::String(diagnostic.clone());
     }
     crate::cli::emit_stdout(format_args!(
         "{}",
