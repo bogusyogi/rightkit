@@ -346,7 +346,10 @@ mod tests {
 
     /// Not the temporary folder: the macOS sandbox lets every command write there.
     fn scratch() -> tempfile::TempDir {
-        tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap()
+        // Check branch only: the finished test program also runs on another machine.
+        let at = std::env::var_os("RK_SCRATCH")
+            .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+        tempfile::tempdir_in(at).unwrap()
     }
 
     fn git(folder: &Path, args: &[&str]) {
