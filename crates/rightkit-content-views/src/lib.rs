@@ -29,7 +29,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::{
     DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionKind,
     PermissionResponse, WebviewBuilder,
@@ -52,11 +54,15 @@ window[k]=true;document.querySelectorAll('video,audio').forEach(function(m){try{
 pub const RELEASE_MEDIA: &str = "if(window.__rkMediaHeld){window.__rkMediaHeld=false}";
 
 /// Puts back the white a browser gives a page that declares no background and no dark scheme, whose dark text would
-/// otherwise sit on the view's own colour. Changes nothing on any other page, and reads nothing back.
-const PLAIN_PAGE_WHITE: &str = "(function(){var d=document.documentElement,b=document.body;\
+/// otherwise sit on the view's own colour. Changes nothing on any other page, and reads nothing back. It looks when the
+/// document is parsed, and again when its stylesheets have loaded, taking its own white back first.
+const PLAIN_PAGE_WHITE: &str = "(function(){var ours=false;\
 function bare(e){var s=getComputedStyle(e);return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage==='none'}\
-if(d&&bare(d)&&(!b||bare(b))&&!/dark/.test(getComputedStyle(d).colorScheme)&&\
-!document.querySelector('meta[name=color-scheme][content*=dark]')){d.style.backgroundColor='#fff'}})();";
+function apply(){var d=document.documentElement,b=document.body;if(!d)return;\
+if(ours&&d.style.backgroundColor==='rgb(255, 255, 255)'){d.style.backgroundColor=''}ours=false;\
+if(bare(d)&&(!b||bare(b))&&!/dark/.test(getComputedStyle(d).colorScheme)&&\
+!document.querySelector('meta[name=color-scheme][content*=dark]')){d.style.backgroundColor='#fff';ours=true}}\
+document.addEventListener('DOMContentLoaded',apply);window.addEventListener('load',apply);})();";
 
 static POPUP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -86,14 +92,22 @@ pub type OffListHook = Arc<dyn Fn(&str, &Url, bool) + Send + Sync>;
 /// Called with the view key and the new document title.
 pub type TitleHook = Arc<dyn Fn(&str, String) + Send + Sync>;
 
-/// Callbacks a view reports through. `on_title` is called on the UI thread, so it must not wait for a lock;
-/// `on_off_list` is called from the async runtime.
+/// Called with a view key.
+pub type KeyHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Callbacks a view reports through. `on_title` is called on the UI thread, so it must not wait for a lock; the others
+/// are called from the async runtime.
 #[derive(Clone)]
 pub struct ViewHooks {
     /// A navigation or popup the allow function refused (host recorded, URL not stored).
     pub on_off_list: OffListHook,
     /// The document title changed.
     pub on_title: TitleHook,
+    /// The engine would not freeze a parked view, and the later tries are used up: it is hidden, silent and paused,
+    /// but its scripts still run.
+    pub on_still_running: KeyHook,
+    /// A view was closed because its page's process died while it was out of sight. The next `create` makes it anew.
+    pub on_gone: KeyHook,
 }
 
 impl Default for ViewHooks {
@@ -101,6 +115,8 @@ impl Default for ViewHooks {
         Self {
             on_off_list: Arc::new(|_, _, _| {}),
             on_title: Arc::new(|_, _| {}),
+            on_still_running: Arc::new(|_| {}),
+            on_gone: Arc::new(|_| {}),
         }
     }
 }
@@ -264,6 +280,176 @@ fn backgrounds(
     pairs.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// How long after each refusal a parked view's freeze is asked for again.
+const FREEZE_AGAIN: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+];
+
+/// What is known of views out of sight, by label.
+#[derive(Default)]
+struct Away {
+    hidden: HashSet<String>,
+    /// Views to be kept frozen, each with the turn it was parked in: an engine answer or a later try from an earlier
+    /// turn is ignored.
+    parked: HashMap<String, u64>,
+    turns: u64,
+    silenced: HashSet<String>,
+    /// Views whose page process died.
+    dead: HashSet<String>,
+}
+
+impl Away {
+    fn park(&mut self, label: &str) -> u64 {
+        self.turns += 1;
+        self.parked.insert(label.to_owned(), self.turns);
+        self.turns
+    }
+
+    fn forget(&mut self, label: &str) {
+        self.hidden.remove(label);
+        self.parked.remove(label);
+        self.silenced.remove(label);
+        self.dead.remove(label);
+    }
+}
+
+/// The part of a set of views that engine callbacks and later tries reach after the call that started them returned.
+struct Shared<R: Runtime> {
+    app: AppHandle<R>,
+    prefix: String,
+    hooks: ViewHooks,
+    popups: Popups,
+    /// The colour pair of each view that has one, by label.
+    backgrounds: Arc<Mutex<HashMap<String, ViewBackground>>>,
+    away: Mutex<Away>,
+}
+
+impl<R: Runtime> Shared<R> {
+    fn away(&self) -> MutexGuard<'_, Away> {
+        self.away.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn label(&self, key: &str) -> String {
+        format!("{}{}", self.prefix, key)
+    }
+
+    fn turn_of(&self, label: &str) -> Option<u64> {
+        self.away().parked.get(label).copied()
+    }
+
+    /// Whether a popup opened from the view under `key` is open, `closing` being one on its way out.
+    fn popup_open(&self, key: &str, closing: Option<&str>) -> bool {
+        let labels = self
+            .popups
+            .views()
+            .get(key)
+            .map(|view| view.labels.clone())
+            .unwrap_or_default();
+        labels.iter().any(|label| {
+            Some(label.as_str()) != closing && self.app.get_webview_window(label).is_some()
+        })
+    }
+
+    /// Freeze the view under `key`, parked in `turn` and refused `tried` times. Not while it has a popup open (a
+    /// sign-in half way): the popup's closing asks again.
+    fn freeze(self: &Arc<Self>, key: String, turn: u64, tried: usize, closing: Option<&str>) {
+        let label = self.label(&key);
+        if self.turn_of(&label) != Some(turn) || self.popup_open(&key, closing) {
+            return;
+        }
+        let Some(wv) = self.app.get_webview(&label) else {
+            return;
+        };
+        let (asked, told) = (Arc::clone(self), Arc::clone(self));
+        let wanted = move || asked.turn_of(&label) == Some(turn);
+        let answer = move |frozen: bool| {
+            if !frozen {
+                told.refused(key, turn, tried);
+            }
+        };
+        if let Err(e) = engine::freeze(&wv, wanted, answer) {
+            eprintln!("freeze {}: {e}", wv.label());
+        }
+    }
+
+    /// The engine would not freeze a parked view: ask again later, and when the tries are used up, tell the host.
+    fn refused(self: &Arc<Self>, key: String, turn: u64, tried: usize) {
+        if self.turn_of(&self.label(&key)) != Some(turn) {
+            return;
+        }
+        let shared = Arc::clone(self);
+        match FREEZE_AGAIN.get(tried) {
+            Some(&gap) => {
+                std::thread::spawn(move || {
+                    std::thread::sleep(gap);
+                    shared.freeze(key, turn, tried + 1, None);
+                });
+            }
+            None => {
+                tauri::async_runtime::spawn(async move { (shared.hooks.on_still_running)(&key) });
+            }
+        }
+    }
+
+    /// The page process of the view `label` died. Out of sight, the view is closed and reported gone, so that it is
+    /// made anew when next wanted. In sight it is left for the user to reload, and closed if it is hidden first.
+    fn died(self: &Arc<Self>, label: &str) {
+        let out_of_sight = {
+            let mut away = self.away();
+            away.dead.insert(label.to_owned());
+            away.hidden.contains(label)
+        };
+        if out_of_sight {
+            self.discard(label.to_owned());
+        }
+    }
+
+    /// Close a dead view on its own turn, never from inside a web view callback.
+    fn discard(self: &Arc<Self>, label: String) {
+        let shared = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            // A view made anew under the label meanwhile is not dead.
+            if !shared.away().dead.contains(&label) {
+                return;
+            }
+            let Some(key) = label.strip_prefix(shared.prefix.as_str()) else {
+                return;
+            };
+            match shared.close(key) {
+                Ok(()) => (shared.hooks.on_gone)(key),
+                Err(e) => eprintln!("close {label}: {e}"),
+            }
+        });
+    }
+
+    fn close(&self, key: &str) -> Result<(), String> {
+        let label = self.label(key);
+        // The view goes first: a popup being built meanwhile is then either refused or in the list taken next.
+        let view_closed = self
+            .app
+            .get_webview(&label)
+            .map_or(Ok(()), |wv| wv.close().map_err(|e| e.to_string()));
+        backgrounds(&self.backgrounds).remove(&label);
+        if view_closed.is_ok() {
+            self.away().forget(&label);
+        }
+        let popups = self.popups.close(key);
+        // Every popup is asked to close; the view's failure is reported before the first of theirs.
+        let mut popup_error = None;
+        for label in popups {
+            if let Some(w) = self.app.get_webview_window(&label)
+                && let Err(e) = w.close()
+            {
+                popup_error.get_or_insert_with(|| format!("popup {label}: {e}"));
+            }
+        }
+        view_closed.and(popup_error.map_or(Ok(()), Err))
+    }
+}
+
 /// The embedded views of one parent window.
 pub struct ContentViews<R: Runtime> {
     app: AppHandle<R>,
@@ -272,10 +458,9 @@ pub struct ContentViews<R: Runtime> {
     popups: Popups,
     /// Labels asked to stay paused. A page that finishes loading while its label is here is paused too.
     held: Arc<Mutex<HashSet<String>>>,
-    /// The colour pair of each view that has one, by label.
-    backgrounds: Arc<Mutex<HashMap<String, ViewBackground>>>,
     /// Whether the parent window's theme changes are being listened to.
     following_theme: AtomicBool,
+    shared: Arc<Shared<R>>,
 }
 
 fn held(set: &Mutex<HashSet<String>>) -> MutexGuard<'_, HashSet<String>> {
@@ -284,14 +469,23 @@ fn held(set: &Mutex<HashSet<String>>) -> MutexGuard<'_, HashSet<String>> {
 
 impl<R: Runtime> ContentViews<R> {
     pub fn new(app: AppHandle<R>, config: ViewsConfig, hooks: ViewHooks) -> Self {
+        let popups = Popups::default();
+        let shared = Arc::new(Shared {
+            app: app.clone(),
+            prefix: config.prefix.clone(),
+            hooks: hooks.clone(),
+            popups: popups.clone(),
+            backgrounds: Arc::default(),
+            away: Mutex::default(),
+        });
         Self {
             app,
             config,
             hooks,
-            popups: Popups::default(),
+            popups,
             held: Arc::default(),
-            backgrounds: Arc::default(),
             following_theme: AtomicBool::new(false),
+            shared,
         }
     }
 
@@ -328,20 +522,26 @@ impl<R: Runtime> ContentViews<R> {
             let theme = window.theme().map_err(|e| e.to_string())?;
             builder = builder.background_color(pair.of(theme));
         }
-        window
+        // Nothing known of an earlier view under this label applies to the new one.
+        self.shared.away().forget(&label);
+        let webview = window
             .add_child(
                 builder,
                 LogicalPosition::new(rect.x, rect.y),
                 LogicalSize::new(rect.width, rect.height),
             )
             .map_err(|e| e.to_string())?;
+        let (shared, watched) = (Arc::clone(&self.shared), label.clone());
+        if let Err(e) = engine::watch(&webview, move || shared.died(&watched)) {
+            eprintln!("watch {label}: {e}");
+        }
         match background {
             Some(pair) => {
-                backgrounds(&self.backgrounds).insert(label, pair);
+                backgrounds(&self.shared.backgrounds).insert(label, pair);
                 self.follow_theme(&window);
             }
             None => {
-                backgrounds(&self.backgrounds).remove(&label);
+                backgrounds(&self.shared.backgrounds).remove(&label);
             }
         }
         Ok(())
@@ -352,7 +552,7 @@ impl<R: Runtime> ContentViews<R> {
         if self.following_theme.swap(true, Ordering::SeqCst) {
             return;
         }
-        let (app, pairs) = (self.app.clone(), Arc::clone(&self.backgrounds));
+        let (app, pairs) = (self.app.clone(), Arc::clone(&self.shared.backgrounds));
         window.on_window_event(move |event| {
             let WindowEvent::ThemeChanged(theme) = event else {
                 return;
@@ -386,30 +586,32 @@ impl<R: Runtime> ContentViews<R> {
             popup_prefix: self.config.popup_prefix.clone(),
             max_popups: self.config.max_popups,
             popup_title: spec.popup_title,
+            shared: Arc::clone(&self.shared),
         });
         let guard_popup = guard.clone();
         let guard_page = guard.clone();
         let closing = AtomicBool::new(false);
         let held_labels = Arc::clone(&self.held);
         held(&held_labels).remove(&label);
-        let painted = spec.background.is_some();
+        let shared = Arc::clone(&self.shared);
 
         let mut builder = WebviewBuilder::new(label, WebviewUrl::External(spec.url))
             .devtools(false)
             .focused(true)
+            // macOS 14 and later; a view out of the window is suspended.
+            .background_throttling(BackgroundThrottlingPolicy::Suspend)
             .on_permission_request(|_wv, kind| permission(kind))
             .on_navigation(move |url| guard.before_load(url))
             .on_page_load(move |wv, page| {
                 if page.event() != PageLoadEvent::Started {
-                    if painted && let Err(e) = wv.eval(PLAIN_PAGE_WHITE) {
-                        eprintln!("background of {}: {e}", wv.label());
-                    }
                     if held(&held_labels).contains(wv.label()) && wv.eval(PAUSE_MEDIA).is_err() {
                         // A page that cannot be paused must not play unseen.
                         close_later(&guard_page.app, guard_page.view_label.clone());
                     }
                     return;
                 }
+                // A page that loads has a process again.
+                shared.away().dead.remove(wv.label());
                 guard_page.committed(page.url(), &guard_page.view_label, &closing);
             })
             .on_new_window(move |url, features| guard_popup.new_window(url, features))
@@ -433,6 +635,9 @@ impl<R: Runtime> ContentViews<R> {
         if let Some(ua) = spec.user_agent.as_deref() {
             builder = builder.user_agent(ua);
         }
+        if spec.background.is_some() {
+            builder = builder.initialization_script(PLAIN_PAGE_WHITE);
+        }
         builder
     }
 
@@ -443,8 +648,19 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(rect.width, rect.height))
             .map_err(|e| e.to_string())?;
-        engine::freeze(&wv, false)?;
-        let pair = backgrounds(&self.backgrounds).get(wv.label()).copied();
+        let silenced = {
+            let mut away = self.shared.away();
+            away.hidden.remove(wv.label());
+            away.parked.remove(wv.label());
+            away.silenced.remove(wv.label())
+        };
+        engine::thaw(&wv)?;
+        if silenced {
+            engine::silence(&wv, false)?;
+        }
+        let pair = backgrounds(&self.shared.backgrounds)
+            .get(wv.label())
+            .copied();
         if let Some(pair) = pair {
             let theme = self.parent()?.theme().map_err(|e| e.to_string())?;
             wv.set_background_color(Some(pair.of(theme)))
@@ -469,7 +685,16 @@ impl<R: Runtime> ContentViews<R> {
 
     pub fn hide(&self, key: &str) -> Result<(), String> {
         let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
-        wv.hide().map_err(|e| e.to_string())
+        wv.hide().map_err(|e| e.to_string())?;
+        let dead = {
+            let mut away = self.shared.away();
+            away.hidden.insert(wv.label().to_owned());
+            away.dead.contains(wv.label())
+        };
+        if dead {
+            self.shared.discard(wv.label().to_owned());
+        }
+        Ok(())
     }
 
     /// The fixed pause request, in force until the view is shown again. Nothing is read back.
@@ -479,40 +704,46 @@ impl<R: Runtime> ContentViews<R> {
         wv.eval(PAUSE_MEDIA).map_err(|e| e.to_string())
     }
 
-    /// Park a view that was left: hide it, pause its media, and where the engine can, freeze its scripts and
-    /// timers until [`ContentViews::resume`] or [`ContentViews::show`]. The document stays loaded.
+    /// Park a view that was left: silence it, hide it, pause its media, and where the engine can, freeze its scripts
+    /// and timers until [`ContentViews::show`] or [`ContentViews::resume`]. The document stays loaded.
     ///
-    /// A view with a popup open (a sign-in half way) is only hidden and paused. An engine that refuses to freeze
-    /// is not an error. Windows: the view is muted and `TrySuspend` is asked. macOS and elsewhere: WebKit has no
-    /// call that stops a hidden view's scripts, so this hides and pauses, and the engine's own throttling of
-    /// hidden views is all that applies.
+    /// Windows: the view is muted and `TrySuspend` is asked. A view with a popup open (a sign-in half way) is frozen
+    /// when the popup closes. A refusal is tried again after growing gaps, and after the last one
+    /// `ViewHooks::on_still_running` is called. macOS: all media playback of the view is suspended (macOS 12 and
+    /// later); WebKit has no call that stops a hidden view's scripts, timers or requests, so they run, slowed as far
+    /// as the engine slows hidden views. Elsewhere: hidden and paused only.
     pub fn suspend(&self, key: &str) -> Result<(), String> {
+        let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
+        // Silence first: whatever else fails or waits, a parked view makes no sound.
+        self.shared.away().silenced.insert(wv.label().to_owned());
+        engine::silence(&wv, true)?;
         self.request_pause(key)?;
         self.hide(key)?;
-        if self.popup_open(key) {
-            return Ok(());
-        }
-        let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
-        engine::freeze(&wv, true)
+        let turn = self.shared.away().park(wv.label());
+        self.shared.freeze(key.to_owned(), turn, 0, None);
+        Ok(())
     }
 
-    /// Thaw a suspended view. It stays hidden and paused until it is shown.
+    /// Thaw a suspended view. It stays hidden, silent and paused until it is shown.
     pub fn resume(&self, key: &str) -> Result<(), String> {
         let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
-        engine::freeze(&wv, false)
+        self.shared.away().parked.remove(wv.label());
+        engine::thaw(&wv)
     }
 
-    /// Whether a popup opened from the view under `key` is still open.
-    fn popup_open(&self, key: &str) -> bool {
-        let labels = self
-            .popups
-            .views()
-            .get(key)
-            .map(|view| view.labels.clone())
-            .unwrap_or_default();
-        labels
-            .iter()
-            .any(|label| self.app.get_webview_window(label).is_some())
+    /// Whether a popup opened from the view under `key` is still open: a sign-in half way, which a host releasing
+    /// parked views for memory keeps to the last.
+    pub fn popup_open(&self, key: &str) -> bool {
+        self.shared.popup_open(key, None)
+    }
+
+    /// The page process of a web view ended. Windows is watched by this crate. macOS tells only the application
+    /// (`tauri::Builder::on_web_content_process_terminate`): pass the web view's label here. A label that is not one
+    /// of these views is ignored.
+    pub fn process_gone(&self, label: &str) {
+        if self.key_of(label).is_some() && self.app.get_webview(label).is_some() {
+            self.shared.died(label);
+        }
     }
 
     pub fn back(&self, key: &str) -> Result<(), String> {
@@ -545,22 +776,7 @@ impl<R: Runtime> ContentViews<R> {
 
     /// Destroy the view and its popups. Ok means it is gone.
     pub fn close(&self, key: &str) -> Result<(), String> {
-        // The view goes first: a popup being built meanwhile is then either refused or in the list taken next.
-        let view_closed = self
-            .view(key)
-            .map_or(Ok(()), |wv| wv.close().map_err(|e| e.to_string()));
-        backgrounds(&self.backgrounds).remove(&self.label(key));
-        let popups = self.popups.close(key);
-        // Every popup is asked to close; the view's failure is reported before the first of theirs.
-        let mut popup_error = None;
-        for label in popups {
-            if let Some(w) = self.app.get_webview_window(&label)
-                && let Err(e) = w.close()
-            {
-                popup_error.get_or_insert_with(|| format!("popup {label}: {e}"));
-            }
-        }
-        view_closed.and(popup_error.map_or(Ok(()), Err))
+        self.shared.close(key)
     }
 
     /// Clear a slot's stored data (cookies, storage, cache): the slot is opened hidden at
@@ -622,46 +838,189 @@ impl<R: Runtime> ContentViews<R> {
     }
 }
 
-/// Freezing and thawing a hidden view. Nothing the engine answers is an error: a runtime too old for a call, or a
-/// refusal, leaves the view paused and hidden.
+/// What the engine is asked of a view out of sight. Nothing it answers is an error: a runtime too old for a call, or a
+/// refusal, leaves the view hidden and paused.
 #[cfg(windows)]
 mod engine {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use tauri::{Runtime, Webview};
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, ICoreWebView2_8};
-    use webview2_com::TrySuspendCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2, ICoreWebView2_3,
+        ICoreWebView2_8,
+    };
+    use webview2_com::{ProcessFailedEventHandler, TrySuspendCompletedHandler};
     use windows_core::Interface;
 
-    pub(super) fn freeze<R: Runtime>(view: &Webview<R>, on: bool) -> Result<(), String> {
+    /// Hands the view's engine object to `with`, on the view's UI thread.
+    fn on_view<R: Runtime>(
+        view: &Webview<R>,
+        with: impl FnOnce(windows_core::Result<ICoreWebView2>) + Send + 'static,
+    ) -> Result<(), String> {
         view.with_webview(move |platform| {
             // SAFETY: runs on the web view's UI thread, with the controller the view owns.
-            let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
-                return;
-            };
-            if let Ok(core) = core.cast::<ICoreWebView2_8>() {
-                // SAFETY: as above.
+            with(unsafe { platform.controller().CoreWebView2() })
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn silence<R: Runtime>(view: &Webview<R>, on: bool) -> Result<(), String> {
+        on_view(view, move |core| {
+            if let Ok(core) = core.and_then(|c| c.cast::<ICoreWebView2_8>()) {
+                // SAFETY: on the UI thread, a live engine object.
                 unsafe { core.SetIsMuted(on) }.ok();
             }
-            let Ok(core) = core.cast::<ICoreWebView2_3>() else {
+        })
+    }
+
+    /// Asks the engine to freeze a hidden view, unless `wanted` says no by then. `answer` is told whether it did.
+    pub(super) fn freeze<R: Runtime>(
+        view: &Webview<R>,
+        wanted: impl FnOnce() -> bool + Send + 'static,
+        answer: impl FnOnce(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        on_view(view, move |core| {
+            if !wanted() {
+                return;
+            }
+            let Ok(core) = core.and_then(|c| c.cast::<ICoreWebView2_3>()) else {
+                answer(false);
                 return;
             };
-            if on {
-                let done = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
-                // SAFETY: as above; the handler is owned by the engine until it answers.
-                unsafe { core.TrySuspend(&done) }.ok();
-            } else {
-                // SAFETY: as above.
+            // The engine calls the handler only when it took the request.
+            let answer = Rc::new(Cell::new(Some(answer)));
+            let told = Rc::clone(&answer);
+            let done = TrySuspendCompletedHandler::create(Box::new(move |result, frozen| {
+                if let Some(answer) = told.take() {
+                    answer(result.is_ok() && frozen);
+                }
+                Ok(())
+            }));
+            // SAFETY: on the UI thread; the engine owns the handler until it answers.
+            if unsafe { core.TrySuspend(&done) }.is_err()
+                && let Some(answer) = answer.take()
+            {
+                answer(false);
+            }
+        })
+    }
+
+    pub(super) fn thaw<R: Runtime>(view: &Webview<R>) -> Result<(), String> {
+        on_view(view, |core| {
+            if let Ok(core) = core.and_then(|c| c.cast::<ICoreWebView2_3>()) {
+                // SAFETY: on the UI thread, a live engine object.
                 unsafe { core.Resume() }.ok();
+            }
+        })
+    }
+
+    /// Calls `died` when the view's page process, or its whole browser process, exits.
+    pub(super) fn watch<R: Runtime>(
+        view: &Webview<R>,
+        died: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
+        on_view(view, move |core| {
+            let Ok(core) = core else {
+                return;
+            };
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                // SAFETY: the engine's own arguments, during its event.
+                unsafe { args.ProcessFailedKind(&mut kind) }?;
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                    || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                {
+                    died();
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            // SAFETY: on the UI thread; the view keeps the handler for its own life.
+            if unsafe { core.add_ProcessFailed(&handler, &mut token) }.is_err() {
+                eprintln!("a view's process exit cannot be watched");
+            }
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod engine {
+    use block2::Block;
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    use tauri::{Runtime, Webview};
+
+    /// Suspends or restores all media playback of the view, Web Audio and unattached players included.
+    pub(super) fn silence<R: Runtime>(view: &Webview<R>, on: bool) -> Result<(), String> {
+        view.with_webview(move |platform| {
+            // SAFETY: on the main thread, `inner` is the view's WKWebView, alive for this call.
+            let webview = unsafe { &*platform.inner().cast::<AnyObject>() };
+            // macOS 12 and later.
+            // SAFETY: every object answers respondsToSelector:.
+            let known: bool = unsafe {
+                msg_send![webview, respondsToSelector: sel!(setAllMediaPlaybackSuspended:completionHandler:)]
+            };
+            if known {
+                let nobody: *const Block<dyn Fn()> = std::ptr::null();
+                // SAFETY: the selector exists, takes a flag and an optional block, and returns nothing.
+                let () = unsafe {
+                    msg_send![webview, setAllMediaPlaybackSuspended: on, completionHandler: nobody]
+                };
             }
         })
         .map_err(|e| e.to_string())
     }
+
+    /// WebKit has no call that freezes a view's scripts.
+    pub(super) fn freeze<R: Runtime>(
+        _view: &Webview<R>,
+        _wanted: impl FnOnce() -> bool + Send + 'static,
+        _answer: impl FnOnce(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub(super) fn thaw<R: Runtime>(_view: &Webview<R>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The application hears of a dead page process: see `ContentViews::process_gone`.
+    pub(super) fn watch<R: Runtime>(
+        _view: &Webview<R>,
+        _died: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod engine {
     use tauri::{Runtime, Webview};
 
-    pub(super) fn freeze<R: Runtime>(_view: &Webview<R>, _on: bool) -> Result<(), String> {
+    pub(super) fn silence<R: Runtime>(_view: &Webview<R>, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub(super) fn freeze<R: Runtime>(
+        _view: &Webview<R>,
+        _wanted: impl FnOnce() -> bool + Send + 'static,
+        _answer: impl FnOnce(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub(super) fn thaw<R: Runtime>(_view: &Webview<R>) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub(super) fn watch<R: Runtime>(
+        _view: &Webview<R>,
+        _died: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
         Ok(())
     }
 }
@@ -678,6 +1037,7 @@ struct Guard<R: Runtime> {
     popup_prefix: String,
     max_popups: usize,
     popup_title: String,
+    shared: Arc<Shared<R>>,
 }
 
 /// macOS asks before every frame's navigation and does not say which frame.
@@ -780,6 +1140,22 @@ impl<R: Runtime> Guard<R> {
             // Messages ran during the build, so the view may be gone: its popup must not outlive it.
             Ok(window) => {
                 if self.app.get_webview(&self.view_label).is_some() && build.commit(label) {
+                    // A view parked while it was signing in is frozen once this window has gone.
+                    let shared = Arc::clone(&self.shared);
+                    let (key, opener) = (self.key.clone(), self.view_label.clone());
+                    let popup = window.label().to_owned();
+                    window.on_window_event(move |event| {
+                        if matches!(event, WindowEvent::Destroyed)
+                            && let Some(turn) = shared.turn_of(&opener)
+                        {
+                            let (shared, key) = (Arc::clone(&shared), key.clone());
+                            let popup = popup.clone();
+                            // Off this callback: freezing calls back into the window system.
+                            tauri::async_runtime::spawn(async move {
+                                shared.freeze(key, turn, 0, Some(&popup));
+                            });
+                        }
+                    });
                     NewWindowResponse::Create { window }
                 } else {
                     close_later(&self.app, window.label().to_owned());

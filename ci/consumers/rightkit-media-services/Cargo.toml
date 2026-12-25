@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-media-services = { version = "=0.2.1" }
+rightkit-media-services = { version = "=0.3.0" }
