@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Security (not compiled): the engine's `hello` reached the webview as sent. It is scrubbed like the rest of the lifecycle state, and left out when the build has no scrubber (`logs` off).
+
 ## 0.8.24
 - Additive, moved from a host, not compiled: `ResidentAttach::route_ticketed`, `route` for local work that takes a ticket before it is queued (feature `resident-attach`).
 - Additive, moved from a host, not compiled: `first_run::published_done`.

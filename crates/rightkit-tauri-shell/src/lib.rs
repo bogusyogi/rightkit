@@ -1506,6 +1506,17 @@ fn webview_text(_: &str) -> String {
     String::new()
 }
 
+/// An engine-authored value on its way to the webview, as [`webview_text`].
+#[cfg(all(feature = "engine", feature = "logs"))]
+fn webview_value(value: &mut serde_json::Value) {
+    rightkit_logs::scrub_value(value);
+}
+
+#[cfg(all(feature = "engine", not(feature = "logs")))]
+fn webview_value(value: &mut serde_json::Value) {
+    *value = serde_json::Value::Null;
+}
+
 /// A failed engine call as the webview may see it: its message is scrubbed, or left out when this
 /// build has no scrubber. `details` is protocol data a host may need intact (a sign-in address, a
 /// revision to compare), so it passes through.
@@ -1535,6 +1546,10 @@ fn webview_lifecycle_state(mut state: serde_json::Value) -> serde_json::Value {
         if let Some(serde_json::Value::String(text)) = state.get_mut(key) {
             *text = webview_text(text);
         }
+    }
+    // The engine's greeting is its own free-form object.
+    if let Some(hello) = state.get_mut("hello") {
+        webview_value(hello);
     }
     state
 }
@@ -2378,8 +2393,11 @@ mod webview_lifecycle_tests {
             restart_on_demand: false,
             message: raw.into(),
         });
-        let state =
-            super::webview_lifecycle_state(serde_json::json!({"message": raw, "last_error": raw}));
+        let state = super::webview_lifecycle_state(serde_json::json!({
+            "message": raw,
+            "last_error": raw,
+            "hello": {"note": raw},
+        }));
         let out = format!("{event:?} {state}");
         assert!(!out.contains("S1") && !out.contains("ada@"), "{out}");
         assert_eq!(cfg!(feature = "logs"), event.stderr_tail.is_some());
