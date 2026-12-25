@@ -14,7 +14,7 @@ name = "rightkit_content_plan"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-social-analytics = { version = "0.3.0", path = "../rightkit-social-analytics" }
+rightkit-social-analytics = { version = "0.3.2", path = "../rightkit-social-analytics" }
 rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
 rightkit-platform-rules = { version = "0.2.0", path = "../rightkit-platform-rules" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }

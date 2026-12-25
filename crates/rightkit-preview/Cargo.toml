@@ -20,7 +20,7 @@ tauri = ["dep:tauri", "dep:rightkit-playback", "dep:rightkit-child-process"]
 
 [dependencies]
 rightkit-audio = { version = "0.4.7", path = "../rightkit-audio", default-features = false, features = ["playback"] }
-rightkit-compose = { version = "0.2.4", path = "../rightkit-compose", default-features = false, features = ["native"] }
+rightkit-compose = { version = "0.2.5", path = "../rightkit-compose", default-features = false, features = ["native"] }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
 rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project" }

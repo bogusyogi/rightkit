@@ -17,7 +17,7 @@ path = "src/lib.rs"
 clap = { version = "4.6.7", features = ["derive"] }
 hex = { version = "0.4.3" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
-rightkit-code-audit-engine = { version = "0.2.0", path = "../rightkit-code-audit-engine" }
+rightkit-code-audit-engine = { version = "0.2.2", path = "../rightkit-code-audit-engine" }
 rightkit-evidence-application = { version = "0.3.0", path = "../rightkit-evidence-application" }
 rightkit-evidence-contracts = { version = "0.1.0", path = "../rightkit-evidence-contracts" }
 rightkit-evidence-decisions = { version = "0.1.0", path = "../rightkit-evidence-decisions" }

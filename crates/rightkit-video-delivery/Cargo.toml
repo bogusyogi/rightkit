@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-contracts = { version = "0.1.11", path = "../rightkit-contracts" }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"] }
-rightkit-review = { version = "0.6.1", path = "../rightkit-review", features = ["render-qa"] }
+rightkit-review = { version = "0.6.2", path = "../rightkit-review", features = ["render-qa"] }
 rightkit-timeline = { version = "0.1.2", path = "../rightkit-timeline" }
 rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", features = ["engine-commands"] }
 serde = { version = "1.0", features = ["derive"] }

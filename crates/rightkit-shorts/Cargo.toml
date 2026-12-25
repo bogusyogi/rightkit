@@ -28,7 +28,7 @@ rightkit-review = { version = "0.6.2", path = "../rightkit-review", optional = t
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-features = false, optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-captions = { version = "0.1.0", path = "../rightkit-captions" }
-rightkit-autoedit = { version = "0.2.0", path = "../rightkit-autoedit" }
+rightkit-autoedit = { version = "0.2.3", path = "../rightkit-autoedit" }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }
 serde = { version = "1.0", features = ["derive"] }

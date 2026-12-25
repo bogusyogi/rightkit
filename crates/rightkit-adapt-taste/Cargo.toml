@@ -14,7 +14,7 @@ name = "rightkit_adapt_taste"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-adapt = { version = "0.2.0", path = "../rightkit-adapt" }
+rightkit-adapt = { version = "0.2.2", path = "../rightkit-adapt" }
 
 [dev-dependencies]
 rightkit-agent-transcript = { version = "0.2.0", path = "../rightkit-agent-transcript" }

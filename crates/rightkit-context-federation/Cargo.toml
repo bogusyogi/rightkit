@@ -19,7 +19,7 @@ rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-logs = { version = "0.4.9", default-features = false, path = "../rightkit-logs" }
 rightkit-context-core = { version = "0.3.0", path = "../rightkit-context-core" }
 rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
-rightkit-context-provider-sdk = { version = "0.2.0", path = "../rightkit-context-provider-sdk" }
+rightkit-context-provider-sdk = { version = "0.2.1", path = "../rightkit-context-provider-sdk" }
 rightkit-repo-graph = { version = "0.5.0", path = "../rightkit-repo-graph" }
 async-trait = { version = "0.1" }
 gix = { version = "0.90", default-features = false, features = ["sha1"] }

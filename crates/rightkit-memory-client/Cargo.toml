@@ -23,7 +23,7 @@ agent_host = ["dep:axum", "dep:rightkit-agent-engine-runtime-resources", "dep:ri
 [dependencies]
 axum = { version = "0.8", optional = true }
 rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightkit-agent-engine-runtime-resources", optional = true }
-rightkit-agent-policy = { version = "0.2.4", path = "../rightkit-agent-policy", optional = true }
+rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy", optional = true }
 rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools", features = ["os-keyring"], optional = true }
 tracing = { version = "0.1", optional = true }
 rightkit-agent-transcript = { version = "0.2.0", path = "../rightkit-agent-transcript", optional = true }

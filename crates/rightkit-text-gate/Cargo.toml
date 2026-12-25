@@ -17,7 +17,7 @@ path = "src/lib.rs"
 rightkit-content-proof = { version = "0.1.2", path = "../rightkit-content-proof" }
 rightkit-db = { version = "0.5.3", features = ["bundled"], path = "../rightkit-db" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
-rightkit-review = { version = "0.6.1", path = "../rightkit-review" }
+rightkit-review = { version = "0.6.2", path = "../rightkit-review" }
 rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
