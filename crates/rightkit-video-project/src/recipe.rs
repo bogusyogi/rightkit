@@ -232,6 +232,46 @@ fn missing_stages(project: &Project, done: &Map<String, Value>) -> Vec<&'static 
         .collect()
 }
 
+/// Clip ids on the video tracks, then on the audio tracks.
+fn clip_ids(project: &Project) -> (Vec<String>, Vec<String>) {
+    let timeline = project.timeline();
+    let video = timeline.video_tracks.iter().flat_map(|t| &t.clips);
+    let audio = timeline.audio_tracks.iter().flat_map(|t| &t.clips);
+    (
+        video.map(|c| c.id.clone()).collect(),
+        audio.map(|c| c.id.clone()).collect(),
+    )
+}
+
+/// The clips a recorded cut put on the video (`"video"`) or audio (`"audio"`) tracks.
+fn recorded(record: &Value, key: &str) -> Vec<String> {
+    let ids = record[key].as_array().into_iter().flatten();
+    ids.filter_map(|id| id.as_str().map(String::from)).collect()
+}
+
+/// Takes off the clips an earlier cut added, and the recipe's music bed when this run places none,
+/// as one revision. Returns the cursor before it.
+fn remove_added(dir: &Path, record: &Value, drop_bed: bool) -> Result<usize, ProjectError> {
+    let mut project = Project::open(dir, Access::Write)?;
+    let (video, audio) = (recorded(record, "video"), recorded(record, "audio"));
+    let (on_video, on_audio) = clip_ids(&project);
+    // Audio first: removing a video clip unlinks its audio and leaves it on the timeline.
+    let mut actions: Vec<_> = on_audio
+        .into_iter()
+        .filter(|id| audio.contains(id) || (drop_bed && id.starts_with(MUSIC_PREFIX)))
+        .map(|clip_id| rightkit_timeline::Action::RemoveAudioClip { clip_id })
+        .collect();
+    let gone = on_video.into_iter().filter(|id| video.contains(id));
+    actions.extend(gone.map(|clip_id| rightkit_timeline::Action::RemoveClip { clip_id }));
+    let start = project.cursor();
+    if !actions.is_empty() {
+        project
+            .edit(rightkit_timeline::Action::Batch { actions })
+            .map_err(|e| bad(format!("cut: {e}")))?;
+    }
+    Ok(start)
+}
+
 /// Whether anything was edited after the recipe's own last edit.
 fn edited_since(project: &Project, done: &Map<String, Value>) -> bool {
     TIMELINE_STAGES
@@ -491,15 +531,33 @@ pub fn run<H: RecipeHost>(
                 missing.join(", ")
             )));
         }
-        if st.signature != signature && st.done.contains_key("cut") && edited_since(&p, &st.done) {
-            return Err(bad("recipe.run stopped: the recipe changed and the timeline was edited since the last run, so cutting again would put the new cut in front of those edits. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+        let stale = st.done.get("cut").is_some_and(|r| r["stale"] == true);
+        if let Some(cut) = st
+            .done
+            .get("cut")
+            .filter(|_| stale || st.signature != signature)
+        {
+            if edited_since(&p, &st.done) {
+                return Err(bad("recipe.run stopped: the recipe changed and the timeline was edited since the last run, so cutting again would put the new cut in front of those edits. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+            }
+            if recorded(cut, "video").is_empty() && recorded(cut, "audio").is_empty() {
+                return Err(bad("recipe.run stopped: the recipe changed and the clips of the earlier cut were not recorded, so it cannot be replaced. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+            }
         }
     }
     if st.signature != signature {
+        // The earlier cut stays on the timeline, and on record, until the new one replaces it.
+        let earlier = st.done.remove("cut");
         st = RunState {
             signature: signature.clone(),
             done: Map::new(),
         };
+        if let Some(mut cut) = earlier {
+            cut["stale"] = json!(true);
+            cut["cursor"] = json!(p.cursor());
+            cut["head"] = json!(p.store.head_hash());
+            st.done.insert("cut".into(), cut);
+        }
     }
     if q.keep_timeline {
         for stage in TIMELINE_STAGES {
@@ -581,7 +639,7 @@ pub fn run<H: RecipeHost>(
 
     // --- analyse + cut --------------------------------------------------
     bail_if_cancelled(&cancel, progress, "analyse")?;
-    if st.done.contains_key("cut") {
+    if st.done.get("cut").is_some_and(|r| r["stale"] != true) {
         emit_stage(progress, "analyse", "skipped", None, None);
         emit_stage(progress, "takes", "skipped", None, None);
         emit_stage(progress, "cut", "skipped", None, None);
@@ -631,6 +689,14 @@ pub fn run<H: RecipeHost>(
 
         bail_if_cancelled(&cancel, progress, "cut")?;
         emit_stage(progress, "cut", "running", None, None);
+        // A changed recipe replaces the cut it made before, as one undo step.
+        let drop_bed = music_sel.as_deref().unwrap_or("").is_empty();
+        let replaced = st
+            .done
+            .get("cut")
+            .map(|cut| remove_added(dir, cut, drop_bed))
+            .transpose()?;
+        let before = clip_ids(&Project::open(dir, Access::Read)?);
         let applied = host.call(
             "autoedit.apply",
             &json!({"dir": dir, "preset": style, "sources": sources, "job": stage_job}),
@@ -639,17 +705,33 @@ pub fn run<H: RecipeHost>(
         let applied = match applied {
             Ok(v) => v,
             Err(e) => {
+                if let Some(start) = replaced {
+                    let mut project = Project::open(dir, Access::Write)?;
+                    project.store.rewind(start)?;
+                    project.save_timeline()?;
+                }
                 emit_stage(progress, "cut", "failed", None, Some(e.to_string()));
                 return Err(e);
             }
         };
+        if let Some(start) = replaced {
+            let mut project = Project::open(dir, Access::Write)?;
+            project.store.squash(start)?;
+            project.save_timeline()?;
+        }
         emit_stage(progress, "cut", "done", None, None);
         let p = Project::open(dir, Access::Read)?;
-        mark(
-            &mut st,
-            "cut",
-            json!({"cursor": p.cursor(), "head": p.store.head_hash(), "applied": applied}),
-        )?;
+        let (mut video, mut audio) = clip_ids(&p);
+        video.retain(|id| !before.0.contains(id));
+        audio.retain(|id| !before.1.contains(id));
+        let record = json!({
+            "cursor": p.cursor(),
+            "head": p.store.head_hash(),
+            "applied": applied,
+            "video": video,
+            "audio": audio,
+        });
+        mark(&mut st, "cut", record)?;
     }
 
     // --- framing ----------------------------------------------------------
@@ -963,7 +1045,179 @@ fn place_music_bed<H: RecipeHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rightkit_timeline::{Action, Fps};
+    use crate::{SourceMode, SourceRecord};
+    use rightkit_timeline::{
+        Action, AudioClip, Fps, MilliDb, SourceId, SourceInfo, Ticks, UnderAudio, VideoClip,
+        VideoStreamInfo,
+    };
+
+    /// Cuts two clips for `natural` and three otherwise, each with linked audio.
+    struct Host;
+
+    impl RecipeHost for Host {
+        type ActivityGuard = ();
+        type MusicAsset = ();
+
+        fn defaults(&self) -> RecipeDefaults {
+            RecipeDefaults {
+                style: "natural",
+                format: "16:9",
+                music_level_db: -18.0,
+                max_card_ms: 5000,
+                card_colour: "#000000",
+            }
+        }
+
+        fn call(
+            &self,
+            method: &str,
+            params: &Value,
+            _: &mut dyn FnMut(&Value),
+        ) -> Result<Value, ProjectError> {
+            if method != "autoedit.apply" {
+                return Ok(json!({"speech": {"ready": false}, "output": "out.mp4"}));
+            }
+            let style = params["preset"].as_str().unwrap();
+            let source = SourceId::new(params["sources"][0].as_str().unwrap()).unwrap();
+            let count = if style == "natural" { 2 } else { 3 };
+            let mut project =
+                Project::open(Path::new(params["dir"].as_str().unwrap()), Access::Write)?;
+            for i in 0..count {
+                let id = format!("{style}-{i}");
+                let (from, to) = (
+                    Ticks::from_millis(i * 1000),
+                    Ticks::from_millis(i * 1000 + 500),
+                );
+                project.edit(Action::InsertClip {
+                    track_id: "V1".into(),
+                    index: i as usize,
+                    clip: VideoClip {
+                        id: id.clone(),
+                        source: source.clone(),
+                        source_in: from,
+                        source_out: to,
+                    },
+                })?;
+                project.edit(Action::AddAudioClip {
+                    track_id: "A1".into(),
+                    clip: AudioClip {
+                        id: format!("{id}-a"),
+                        source: source.clone(),
+                        trim_in: from,
+                        trim_out: to,
+                        start: Ticks::from_millis(i * 500),
+                        gain: MilliDb::ZERO,
+                        link: Some(id),
+                        under: UnderAudio::Keep,
+                    },
+                })?;
+            }
+            Ok(json!({"status": "applied"}))
+        }
+
+        fn register_job(&self, _: &str) -> Result<((), Arc<AtomicBool>), ProjectError> {
+            Ok(((), Arc::new(AtomicBool::new(false))))
+        }
+
+        fn library_styles(&self) -> Result<StyleCatalog, ProjectError> {
+            Ok(StyleCatalog::builtin())
+        }
+
+        fn finishing(&self, _: &Path) -> Result<RecipeFinishing, ProjectError> {
+            Ok(RecipeFinishing {
+                burn_captions: false,
+                caption_style: None,
+            })
+        }
+
+        fn automatic_framing(&self, _: &Path) -> Result<bool, ProjectError> {
+            Ok(false)
+        }
+
+        fn delivery_reframe_plan(
+            &self,
+            _: &Path,
+            _: &str,
+            _: &str,
+            _: &mut dyn FnMut(&Value),
+        ) -> Result<(), ProjectError> {
+            Ok(())
+        }
+
+        fn reframe_approval(
+            &self,
+            _: &Path,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<bool>, ProjectError> {
+            Ok(Some(true))
+        }
+
+        fn music_bed(&self, _: &Path, _: &str) -> Result<MusicBed<()>, ProjectError> {
+            Err(bad("no music in this test"))
+        }
+
+        fn place_music(
+            &self,
+            _: &mut Project,
+            _: &(),
+            _: &str,
+            _: f64,
+            _: &Arc<AtomicBool>,
+        ) -> Result<Value, ProjectError> {
+            Err(bad("no music in this test"))
+        }
+    }
+
+    fn project_with_video(dir: &Path) {
+        Project::init(dir, Some("p"), Fps::new(30, 1).unwrap()).unwrap();
+        let mut project = Project::open(dir, Access::Write).unwrap();
+        let id = SourceId::new(&"a".repeat(64)).unwrap();
+        let file = dir.join("take.mp4");
+        std::fs::write(&file, b"take").unwrap();
+        project.meta.sources.push(SourceRecord {
+            id: id.clone(),
+            name: "take.mp4".into(),
+            mode: SourceMode::Reference,
+            path: file.to_string_lossy().into_owned(),
+            size: 4,
+            added: "2026-01-01T00:00:00Z".into(),
+        });
+        project.save_meta().unwrap();
+        project
+            .edit(Action::RegisterSource {
+                source: SourceInfo {
+                    id,
+                    duration: Ticks::from_millis(10_000),
+                    video: Some(VideoStreamInfo {
+                        width: 1920,
+                        height: 1080,
+                        duration: None,
+                    }),
+                    has_audio: true,
+                },
+            })
+            .unwrap();
+    }
+
+    fn cut(dir: &Path, style: &str) -> (Vec<String>, Vec<String>) {
+        run(&Host, dir, &json!({"style": style}), false, &mut |_| {}).unwrap();
+        clip_ids(&Project::open(dir, Access::Read).unwrap())
+    }
+
+    #[test]
+    fn a_changed_recipe_replaces_its_own_cut_in_one_undo_step() {
+        let (changed, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        project_with_video(changed.path());
+        project_with_video(fresh.path());
+        let first = cut(changed.path(), "natural");
+        let second = cut(changed.path(), "tight");
+        assert_eq!(second, cut(fresh.path(), "tight"));
+        assert_eq!((second.0.len(), second.1.len()), (3, 3));
+        let mut project = Project::open(changed.path(), Access::Write).unwrap();
+        project.undo(None).unwrap();
+        assert_eq!(clip_ids(&project), first);
+    }
 
     #[test]
     fn only_the_stages_that_are_gone_are_reported() {
