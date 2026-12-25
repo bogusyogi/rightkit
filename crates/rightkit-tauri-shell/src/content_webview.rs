@@ -376,6 +376,7 @@ pub fn open(app: &AppHandle<Wry>, spec: &ContentWebviewSpec) -> Result<String, S
         .min_inner_size(320.0, 240.0)
         .visible(false)
         .focused(focused)
+        .on_permission_request(|_, kind| crate::permissions::content_window(kind))
         .on_navigation(move |url| nav_spec.allows_navigation(url))
         .on_new_window(move |url, features| {
             let from = popup_app

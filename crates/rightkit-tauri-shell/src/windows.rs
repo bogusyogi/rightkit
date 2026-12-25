@@ -387,8 +387,18 @@ pub fn builder<'a>(
     let router = state.new_window_router.clone();
     let consent = state.protocol_consent.clone();
     let (opener_app, opener_label) = (app.clone(), label.to_owned());
+    let allowed = state.capture_allowed.clone();
+    let dev_url = tauri::is_dev()
+        .then(|| app.config().build.dev_url.clone())
+        .flatten();
     let b = WebviewWindowBuilder::new(app, label, url)
         .visible(false)
+        .on_permission_request(move |webview, kind| {
+            let own_page = webview
+                .url()
+                .is_ok_and(|url| crate::permissions::is_app_page(&url, dev_url.as_ref()));
+            crate::permissions::app_window(kind, own_page, &allowed)
+        })
         .on_new_window(move |url, features| {
             // The app's router first: a request it handled never reaches the shell's policy.
             if router.as_ref().is_some_and(|route| route(url.as_str())) {

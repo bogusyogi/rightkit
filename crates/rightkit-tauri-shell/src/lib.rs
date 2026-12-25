@@ -183,6 +183,7 @@ pub(crate) mod winapi {
     #[cfg(feature = "wv2-0_39")]
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
+mod permissions;
 pub mod windows;
 #[cfg(all(feature = "companion", windows))]
 pub mod windows_notices;
@@ -343,6 +344,8 @@ pub struct ShellState {
     pub main_label: String,
     pub nav: Arc<NavPolicy>,
     pub opener: Arc<dyn ExternalOpener>,
+    /// Capture kinds the host allowed its own pages ([`ShellBuilder::allow_capture`]).
+    pub(crate) capture_allowed: Vec<tauri::webview::PermissionKind>,
     pub frameless: bool,
     /// WebView2 user data folder for windows built through `windows::builder`/`open` (see
     /// [`ShellBuilder::webview_data_directory`]).
@@ -430,6 +433,7 @@ pub struct ShellBuilder {
     policy_main_only: bool,
     devtools_policy: DevToolsPolicy,
     content_webviews: Vec<ContentWebview>,
+    capture_allowed: Vec<tauri::webview::PermissionKind>,
     nav: NavPolicy,
     broker_only_navigation: bool,
     extra_internal_schemes: Vec<String>,
@@ -508,6 +512,7 @@ impl Shell {
             policy_main_only: false,
             devtools_policy: DevToolsPolicy::default(),
             content_webviews: Vec::new(),
+            capture_allowed: Vec::new(),
             nav: NavPolicy::default(),
             broker_only_navigation: false,
             extra_internal_schemes: Vec::new(),
@@ -611,6 +616,13 @@ impl ShellBuilder {
     /// with a typed [`DevToolsError`] when the content webview could reach the app's IPC.
     pub fn content_webview(mut self, c: ContentWebview) -> Self {
         self.content_webviews.push(c);
+        self
+    }
+    /// Lets the app's own pages use `kind` (camera, microphone or display capture) in the app windows
+    /// the shell builds. Each is refused otherwise, and a content window is always refused. A window
+    /// declared in `tauri.conf.json` is Tauri's and is not covered.
+    pub fn allow_capture(mut self, kind: tauri::webview::PermissionKind) -> Self {
+        self.capture_allowed.push(kind);
         self
     }
     pub fn nav_policy(mut self, p: NavPolicy) -> Self {
@@ -1737,6 +1749,7 @@ fn setup(
         main_label: cfg.main_label.clone(),
         nav,
         opener,
+        capture_allowed: cfg.capture_allowed.clone(),
         frameless: cfg.frameless && cfg.modules.contains(Module::Frameless),
         webview_data_directory: cfg.webview_data_directory.clone(),
         close_to_tray: cfg.close_to_tray,

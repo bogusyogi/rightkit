@@ -83,7 +83,7 @@ menubar-helper = []
 image-pixels = ["dep:image"]
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri = { version = "2.12.4", features = ["tray-icon", "image-png", "image-ico"] }
 rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
