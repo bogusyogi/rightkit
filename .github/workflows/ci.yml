@@ -351,7 +351,8 @@ jobs:
     needs: [plan, hygiene]
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_shard_count != '0' }}
     name: macos ${{ matrix.id }}
-    runs-on: xcode-27
+    # Trial: only the Swift shards need Xcode 27, whose runners GitHub hands out slowly.
+    runs-on: ${{ matrix.swift && 'xcode-27' || 'macos-26' }}
     timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
     strategy:
       fail-fast: false
@@ -427,10 +428,10 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -507,7 +508,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
