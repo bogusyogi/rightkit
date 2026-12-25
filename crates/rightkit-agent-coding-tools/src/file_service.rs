@@ -3106,6 +3106,19 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_workspace_folder_itself_is_never_deleted() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("a")).unwrap();
+        std::fs::write(root.path().join("kept.txt"), "kept").unwrap();
+        for path in [".", "./", "a/.."] {
+            let args = json!({"operation": "delete", "path": path, "recursive": true});
+            let result = FileLifecycleTool.execute(args, &ctx(root.path())).await;
+            assert!(result.is_error, "{path}: {}", result.content);
+        }
+        assert!(root.path().join("kept.txt").exists());
+    }
+
     #[test]
     fn typed_create_never_overwrites_existing_path() {
         let root = tempfile::tempdir().unwrap();
