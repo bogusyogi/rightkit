@@ -836,6 +836,21 @@ mod secret_grep_tests {
     use super::*;
 
     #[test]
+    fn a_folder_search_leaves_secret_files_out() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["credentials.json", ".env", "server.pem", "notes.txt"] {
+            std::fs::write(dir.path().join(name), "KEY=1\n").unwrap();
+        }
+        let root = dir.path().canonicalize().unwrap();
+        let args = ["--hidden".to_string(), "KEY".to_string(), ".".to_string()];
+        let answer = grep(&root.to_string_lossy(), &args).unwrap().to_string();
+        assert!(answer.contains("notes.txt"), "{answer}");
+        for name in ["credentials.json", ".env", "server.pem"] {
+            assert!(!answer.contains(name), "{name}: {answer}");
+        }
+    }
+
+    #[test]
     fn grep_refuses_a_secret_file_as_read_does() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".env"), "KEY=1\n").unwrap();
