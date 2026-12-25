@@ -767,9 +767,30 @@ impl Drop for Owned {
     }
 }
 
+/// System32, the Windows folder and the absolute entries of `PATH`, as `SearchPathW` takes them.
+fn search_folders() -> Vec<u16> {
+    let windows = std::env::var_os("SystemRoot").map_or_else(
+        || std::path::PathBuf::from(r"C:\Windows"),
+        std::path::PathBuf::from,
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<String> = [windows.join("System32"), windows]
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        // A relative entry names a folder under the current one.
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .collect();
+    folders
+        .join(";")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
 /// Resolve a launch spec to `(absolute exe path, app id)` WITHOUT running anything,
 /// so admission can decide before the first effect. A bare name is resolved with
-/// `SearchPathW` (PATH + system dirs) once; the resolved path is what gets launched,
+/// `SearchPathW` (system dirs + PATH, never the current folder) once; the resolved path is what gets launched,
 /// so what was admitted is exactly what runs. A network or device path is refused as text: the
 /// allowlist knows only the file name, so `\\server\share\notepad.exe` would pass as Notepad.
 pub fn resolve_launch(spec: &str) -> Result<(String, String)> {
@@ -789,9 +810,12 @@ pub fn resolve_launch(spec: &str) -> Result<(String, String)> {
         let name: Vec<u16> = spec.encode_utf16().chain(std::iter::once(0)).collect();
         let ext: Vec<u16> = ".exe".encode_utf16().chain(std::iter::once(0)).collect();
         let mut buf = vec![0u16; 1024];
+        // The default search looks in the current folder, where anyone can have put a program
+        // of a trusted name: the folders are given, Windows' own first.
+        let folders = search_folders();
         let n = unsafe {
             SearchPathW(
-                PCWSTR::null(),
+                PCWSTR(folders.as_ptr()),
                 PCWSTR(name.as_ptr()),
                 PCWSTR(ext.as_ptr()),
                 Some(&mut buf),
