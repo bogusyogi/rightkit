@@ -2,6 +2,8 @@
 
 ## 0.1.5
 
+- Not compiled: harmless coding text is no longer masked (type and schema words; digits under token, key and secret names; names ending in `tokens`, `_count`, `_limit`, `_expiry`, `_type`, `_id`; `secretary`, which is not the word `secret`). A masked value keeps its name. Added: URL passwords, `Authorization: Basic`, `pin` as a name.
+- Security (not compiled): a transcript is stored with secrets masked under more shapes: named values with a prefix or in JSON, more key prefixes, and a private key that was cut off.
 - Additive, moved from a host: `peer_mirror`, other devices' chat history mirrored as Codex rollout files, with the pull and deletion rules supplied by the host. Written, not compiled.
 
 ## 0.1.4
