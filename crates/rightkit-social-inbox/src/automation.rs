@@ -600,11 +600,14 @@ struct Ctx<'a> {
 /// The public base a tracked link is served from: https, or loopback http for a development daemon.
 fn link_base_ok(raw: &str) -> Result<String, Fail> {
     let base = raw.trim().trim_end_matches('/').to_string();
+    let loopback = base.strip_prefix("http://").is_some_and(|rest| {
+        let authority = rest.split('/').next().unwrap_or("");
+        !authority.contains(['@', '\\'])
+            && matches!(authority.split(':').next(), Some("127.0.0.1" | "localhost"))
+    });
     let ok = base.chars().count() <= 200
         && !base.chars().any(|c| c.is_control() || c.is_whitespace())
-        && (base.starts_with("https://")
-            || base.starts_with("http://127.0.0.1")
-            || base.starts_with("http://localhost"))
+        && (base.starts_with("https://") || loopback)
         && !base.contains('?')
         && !base.contains('#');
     if ok {
@@ -1059,5 +1062,21 @@ mod tests {
     fn dry_run_drops_the_token() {
         let shown = dry_run_input(&json!({ "token": "x", "event_id": "e" }));
         assert_eq!(shown, json!({ "event_id": "e" }));
+    }
+}
+
+#[cfg(test)]
+mod link_base_tests {
+    use super::link_base_ok;
+
+    #[test]
+    fn a_cleartext_link_base_is_loopback_only() {
+        assert!(link_base_ok("http://localhost:8080/l").is_ok());
+        for base in [
+            "http://localhost.evil.example",
+            "http://localhost:80@evil.example",
+        ] {
+            assert!(link_base_ok(base).is_err(), "{base}");
+        }
     }
 }

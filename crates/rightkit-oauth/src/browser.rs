@@ -145,8 +145,10 @@ pub fn check_authorization_url(url: &str) -> Result<(), OAuthError> {
         return Ok(());
     }
     if let Some(rest) = lower.strip_prefix("http://") {
-        let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("");
-        if matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+        let host = authority.split(':').next().unwrap_or("");
+        // With user data the host is what follows `@`, not what the text starts with.
+        if !authority.contains('@') && matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
             return Ok(());
         }
     }
@@ -163,6 +165,7 @@ mod tests {
             check_authorization_url("https://accounts.google.com/o/oauth2/v2/auth?a=b").is_ok()
         );
         assert!(check_authorization_url("http://127.0.0.1:8080/authorize").is_ok());
+        assert!(check_authorization_url("http://localhost:80@evil.example/").is_err());
         assert!(check_authorization_url("http://localhost/authorize").is_ok());
     }
 

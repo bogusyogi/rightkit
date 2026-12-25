@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Security (not compiled): `http://localhost.evil.example` passed as a development link base, so a cleartext link went out in messages.
 - Requires `rightkit-social-publish` 0.3.0.
 
 ## 0.3.1

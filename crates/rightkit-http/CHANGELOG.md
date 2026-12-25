@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Security (not compiled): a URL with a backslash skipped `first_party_path_prefix` and was still sent. A URL the scope cannot read is now refused.
+
 ## 0.4.3
 
 - A caller that needs HTTP/2 could not have it; `ClientConfig::http2` with the new `http2` feature now offers it on the async client, off by default. A `ClientConfig` literal without `..` must add the field. Not compiled.

@@ -633,8 +633,15 @@ impl AddressPolicy {
         if self.path_prefixes.is_empty() {
             return Ok(());
         }
+        // A URL the scope cannot read is refused: the transport may still send it, as it does one
+        // with a backslash in its query, and its path would go unchecked.
         let Some(parts) = url_authority_parts(url) else {
-            return Ok(());
+            return Err(denial(
+                "",
+                None,
+                None,
+                "URL cannot be read against the first-party path scope",
+            ));
         };
         if !self.path_prefixes.iter().any(|(h, _)| *h == parts.host) {
             return Ok(());
@@ -2074,6 +2081,26 @@ mod loopback_tests {
             .refuse_mixed_loopback()
             .resolve_vetted("svc.test", 80)
             .is_err());
+    }
+}
+
+#[cfg(test)]
+mod path_scope_tests {
+    use super::AddressPolicy;
+
+    #[test]
+    fn a_url_the_path_scope_cannot_read_is_refused() {
+        let policy = AddressPolicy::first_party(["allowed.example"])
+            .first_party_path_prefix("allowed.example", "/api");
+        assert!(policy
+            .check_url_path("https://allowed.example/api/a")
+            .is_ok());
+        for url in [
+            "https://allowed.example/forbidden",
+            "https://allowed.example/forbidden?x=\\",
+        ] {
+            assert!(policy.check_url_path(url).is_err(), "{url}");
+        }
     }
 }
 

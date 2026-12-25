@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.9
+
+- Security (not compiled): `http://localhost:80@evil.example` passed as loopback and logs went to evil.example in cleartext.
+
 ## 0.4.8
 - Additive, moved from a host, not compiled: `activity::Moves::from_runs`.
 - Security: signature, token and credential query values (`?X-Amz-Signature=`, `&sig=`) are now redacted on a path with no scheme, and URLs written with escaped slashes (`https:\/\/`) are redacted like other URLs. Not compiled or run.

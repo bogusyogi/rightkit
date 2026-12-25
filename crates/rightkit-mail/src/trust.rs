@@ -266,17 +266,14 @@ fn host_of_url(url: &str) -> String {
     } else {
         return String::new();
     };
-    // Strip path, query, fragment
-    let host_part = after_scheme
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .split('?')
-        .next()
-        .unwrap_or("")
-        .split('#')
+    // Strip path, query, fragment (a browser ends the host at a backslash too), then user data.
+    let authority = after_scheme
+        .split(['/', '?', '#', '\\'])
         .next()
         .unwrap_or("");
+    let host_part = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     // Strip port
     let host = if host_part.starts_with('[') {
         // IPv6 literal — leave as-is
@@ -557,5 +554,11 @@ mod tests {
     #[test]
     fn host_of_url_strips_path_and_port() {
         assert_eq!(host_of_url("https://Evil.COM:8080/path?q=1"), "evil.com");
+        for url in [
+            "https://203.0.113.5\\login",
+            "https://good.example@203.0.113.5/",
+        ] {
+            assert_eq!(host_of_url(url), "203.0.113.5", "{url}");
+        }
     }
 }

@@ -173,7 +173,11 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), EndpointError> {
         return Ok(());
     }
     if let Some(rest) = endpoint.strip_prefix("http://") {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+        // With user data the host is what follows `@`, not what the text starts with.
+        if authority.contains('@') {
+            return Err(EndpointError::NotHttps(endpoint.to_string()));
+        }
         let host = if let Some(stripped) = authority.strip_prefix('[') {
             stripped.split(']').next().unwrap_or("")
         } else {
@@ -480,5 +484,17 @@ impl Telemetry {
     pub fn revoke(&self) -> std::io::Result<()> {
         self.consent.revoke()?;
         self.outbox.purge()
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::validate_endpoint;
+
+    #[test]
+    fn cleartext_goes_only_to_loopback() {
+        assert!(validate_endpoint("http://localhost:80/logs").is_ok());
+        assert!(validate_endpoint("http://localhost:80@evil.example/").is_err());
+        assert!(validate_endpoint("http://localhost.evil.example/").is_err());
     }
 }

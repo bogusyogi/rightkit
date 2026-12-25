@@ -12659,7 +12659,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "bytes",
  "futures-util",
@@ -12946,7 +12946,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "getrandom 0.4.3",
  "libc 0.2.191",
@@ -12966,7 +12966,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-search",
  "serde",
@@ -13487,7 +13487,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-oauth"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "axum",
  "base64 0.23.1",

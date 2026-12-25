@@ -222,13 +222,36 @@ fn inferred_mcp_trust(
 }
 
 fn is_local_mcp_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("http://127.0.0.1")
-        || lower.starts_with("http://localhost")
-        || lower.starts_with("http://[::1]")
-        || lower.starts_with("https://127.0.0.1")
-        || lower.starts_with("https://localhost")
-        || lower.starts_with("https://[::1]")
+    url::Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    })
+}
+
+#[cfg(test)]
+mod local_url_tests {
+    use super::is_local_mcp_url;
+
+    #[test]
+    fn only_a_loopback_host_is_local() {
+        for url in [
+            "http://localhost:8000/mcp",
+            "https://127.0.0.1",
+            "http://[::1]:1/",
+        ] {
+            assert!(is_local_mcp_url(url), "{url}");
+        }
+        for url in [
+            "https://localhost.evil.example/mcp",
+            "http://127.0.0.1.evil.example",
+            "http://localhost:80@evil.example/",
+            "ftp://localhost/",
+        ] {
+            assert!(!is_local_mcp_url(url), "{url}");
+        }
+    }
 }
 
 fn normalize_mcp_trust_preset(preset: &str) -> Option<String> {
