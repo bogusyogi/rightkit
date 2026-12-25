@@ -266,3 +266,40 @@ fn a_snapshot_with_an_invalid_policy_is_refused() {
         Err(LadderError::InvalidPolicy("approvals_to_review_light"))
     ));
 }
+
+#[test]
+fn a_rejection_mid_streak_at_review_light_restarts_from_reviewed() {
+    let mut ladder = ladder();
+    let key = shorts();
+    record_n(&mut ladder, &key, OK, 8);
+    assert_eq!(ladder.state(&key), at(Level::ReviewLight, 3));
+    assert_eq!(ladder.record(&key, REJECT), at(Level::Reviewed, 0));
+    record_n(&mut ladder, &key, OK, 4);
+    assert_eq!(ladder.state(&key), at(Level::Reviewed, 4));
+}
+
+#[test]
+fn an_override_restarts_the_streak_and_new_thresholds_keep_the_state() {
+    let mut ladder = ladder();
+    let key = shorts();
+    record_n(&mut ladder, &key, OK, 3);
+    assert_eq!(
+        ladder.set_level(&key, Level::Autonomous),
+        at(Level::Autonomous, 0)
+    );
+    let policy = LadderPolicy {
+        approvals_to_review_light: 1,
+        approvals_to_autonomous: 1,
+    };
+    ladder.set_policy(policy).expect("valid policy");
+    assert_eq!(ladder.state(&key), at(Level::Autonomous, 0));
+}
+
+#[test]
+fn a_ladder_inside_another_document_is_checked_the_same_way() {
+    let newer =
+        format!(r#"{{"schema":"{LADDER_SCHEMA}","version":"2.0.0","policy":{{}},"pairings":[]}}"#);
+    assert!(serde_json::from_str::<Ladder>(&newer).is_err());
+    let untagged = r#"{"policy":{},"pairings":[]}"#;
+    assert!(serde_json::from_str::<Ladder>(untagged).is_ok());
+}

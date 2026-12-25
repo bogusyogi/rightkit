@@ -169,7 +169,8 @@ pub enum Final {
 }
 
 /// Autonomy ladder state for every pairing that has recorded a final.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Snapshot", into = "Snapshot")]
 pub struct Ladder {
     policy: LadderPolicy,
     states: BTreeMap<LadderKey, LadderState>,
@@ -198,6 +199,20 @@ impl Ladder {
     }
 
     /// Applies one final to a pairing and returns its new state.
+    /// Overrides a pairing's level and starts a fresh approval streak.
+    pub fn set_level(&mut self, key: &LadderKey, level: Level) -> LadderState {
+        let state = LadderState { level, streak: 0 };
+        self.states.insert(key.clone(), state);
+        state
+    }
+
+    /// Applies current app thresholds without discarding recorded pairing state.
+    pub fn set_policy(&mut self, policy: LadderPolicy) -> Result<(), LadderError> {
+        validate(&policy)?;
+        self.policy = policy;
+        Ok(())
+    }
+
     pub fn record(&mut self, key: &LadderKey, result: Final) -> LadderState {
         let next = apply(&self.policy, self.state(key), result);
         self.states.insert(key.clone(), next);
@@ -207,53 +222,68 @@ impl Ladder {
     /// Serialises the policy and every touched pairing, in key order, tagged with
     /// [`LADDER_SCHEMA`] and [`LADDER_VERSION`].
     pub fn to_json(&self) -> Result<String, LadderError> {
-        let snapshot = Snapshot {
-            schema: Some(LADDER_SCHEMA.to_owned()),
-            version: Some(LADDER_VERSION.to_owned()),
-            policy: self.policy,
-            pairings: self
-                .states
-                .iter()
-                .map(|(key, state)| Pairing {
-                    content_type: key.content_type.clone(),
-                    platform: key.platform.clone(),
-                    level: state.level,
-                    streak: state.streak,
-                })
-                .collect(),
-        };
-        Ok(serde_json::to_string_pretty(&snapshot)?)
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     /// Restores a ladder written by [`Ladder::to_json`]. Checks schema and version
     /// first (an untagged snapshot is CutRight's legacy format and is read as 1.0.0).
     /// Refuses an invalid policy, an empty pairing part or a pairing listed twice.
     pub fn from_json(json: &str) -> Result<Self, LadderError> {
+        // The tag is checked first, so a newer format is named as such and not as a bad field.
         let raw: serde_json::Value = serde_json::from_str(json)?;
-        let schema = raw.get("schema").and_then(|v| v.as_str());
-        let version = raw.get("version").and_then(|v| v.as_str());
-        match (schema, version) {
-            (None, None) => {}
-            (Some(schema), Some(version)) => {
-                let parts: Vec<u64> = version
-                    .split('.')
-                    .filter_map(|part| part.parse().ok())
-                    .collect();
-                if schema != LADDER_SCHEMA || parts.len() != 3 || parts[0] != 1 || parts[1] > 0 {
-                    return Err(LadderError::UnsupportedSnapshot {
-                        schema: schema.to_owned(),
-                        version: version.to_owned(),
-                    });
-                }
-            }
-            _ => {
-                return Err(LadderError::UnsupportedSnapshot {
-                    schema: schema.unwrap_or_default().to_owned(),
-                    version: version.unwrap_or_default().to_owned(),
-                })
-            }
+        let text = |name: &str| raw.get(name).and_then(|v| v.as_str());
+        check_tag(text("schema"), text("version"))?;
+        Self::try_from(serde_json::from_value::<Snapshot>(raw)?)
+    }
+}
+
+/// Accepts an untagged snapshot (the original format) or this schema at major 1, minor 0.
+fn check_tag(schema: Option<&str>, version: Option<&str>) -> Result<(), LadderError> {
+    let supported = match (schema, version) {
+        (None, None) => true,
+        (Some(schema), Some(version)) => {
+            let parts: Vec<u64> = version
+                .split('.')
+                .filter_map(|part| part.parse().ok())
+                .collect();
+            schema == LADDER_SCHEMA && parts.len() == 3 && parts[0] == 1 && parts[1] == 0
         }
-        let snapshot: Snapshot = serde_json::from_value(raw)?;
+        _ => false,
+    };
+    if supported {
+        return Ok(());
+    }
+    Err(LadderError::UnsupportedSnapshot {
+        schema: schema.unwrap_or_default().to_owned(),
+        version: version.unwrap_or_default().to_owned(),
+    })
+}
+
+impl From<Ladder> for Snapshot {
+    fn from(ladder: Ladder) -> Self {
+        Self {
+            schema: Some(LADDER_SCHEMA.to_owned()),
+            version: Some(LADDER_VERSION.to_owned()),
+            policy: ladder.policy,
+            pairings: ladder
+                .states
+                .into_iter()
+                .map(|(key, state)| Pairing {
+                    content_type: key.content_type,
+                    platform: key.platform,
+                    level: state.level,
+                    streak: state.streak,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl TryFrom<Snapshot> for Ladder {
+    type Error = LadderError;
+
+    fn try_from(snapshot: Snapshot) -> Result<Self, Self::Error> {
+        check_tag(snapshot.schema.as_deref(), snapshot.version.as_deref())?;
         validate(&snapshot.policy)?;
         let mut states = BTreeMap::new();
         for pairing in snapshot.pairings {
