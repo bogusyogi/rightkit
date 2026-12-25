@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::consts::{MESH_DIAL_WAIT, MESH_PAIR_PORT};
 use crate::error::{HostError, channel_error, str_param};
-use crate::live::cut_off_device;
+use crate::live::{close_live, cut_off_device};
 use crate::log;
 use crate::ports::{Ports, Say};
 use crate::relay_admission::GUEST_ENROL;
@@ -748,6 +748,9 @@ impl Shared {
             .and_then(Value::as_bool)
             .ok_or_else(|| HostError::params("missing param `allowed`"))?;
         let record = self.core()?.link.set_admit(device_id, allowed)?;
+        if !allowed {
+            close_live(&self.p, &record.public_key);
+        }
         Ok(json!({ "deviceId": record.device.device_id, "admit": record.admit }))
     }
 

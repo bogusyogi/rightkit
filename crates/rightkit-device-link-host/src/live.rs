@@ -72,8 +72,21 @@ pub(crate) fn cut_off_device(p: &Ports, device_id: &str, public_key: &str) {
     let Ok(key) = unhex::<32>(public_key) else {
         return;
     };
-    if let Some(mesh) = p.live.mesh() {
-        mesh.close_peer(&key);
-    }
+    close_connections(p, &key);
     p.mail.forget(&key);
+}
+
+/// End the open connections of a device whose rights were reduced. An SSH tunnel is checked only
+/// before it opens, so it ends with its connection; a device still paired dials again and is
+/// checked against the new record.
+pub(crate) fn close_live(p: &Ports, public_key: &str) {
+    if let Ok(key) = unhex::<32>(public_key) {
+        close_connections(p, &key);
+    }
+}
+
+fn close_connections(p: &Ports, key: &[u8; 32]) {
+    if let Some(mesh) = p.live.mesh() {
+        mesh.close_peer(key);
+    }
 }

@@ -24,7 +24,7 @@ use crate::peer_calls::{
 };
 use crate::ports::{Ports, Say};
 use crate::settings;
-use crate::util::{audit, short};
+use crate::util::{audit, now_ms, short};
 
 /// Serves [`HostNames::alpn_phone`](crate::HostNames::alpn_phone).
 pub(crate) struct PhoneService {
@@ -235,7 +235,7 @@ impl PhoneService {
                 params,
             )
         } else if method == "ledger.history" {
-            ledger_history(p, caller, request)
+            ledger_history(p, record, request)
         } else if method == "usage.read" && !policy::is_phone_platform(&caller.platform) {
             serve_usage(p, record)
         } else if rightkit_chat_bridge::chat::mesh::METHODS.contains(&method) {
@@ -368,17 +368,28 @@ fn guest_may_call(method: &str) -> bool {
             || method.starts_with("browser."))
 }
 
-fn ledger_history(
-    p: &Ports,
-    caller: &phone_service::Caller,
-    request: &Value,
-) -> Result<Value, HostError> {
-    if policy::is_phone_platform(&caller.platform) {
+/// Who may read this computer's chat history: the gate of `sync.*`. A pairing alone, a reversible
+/// grant and a computer whose `admit` the owner removed are refused.
+fn history_gate(record: &PairedDevice, now_ms: u64) -> Result<(), HostError> {
+    if !policy::is_own_computer(record) {
         return Err(HostError::new(
             "forbidden",
             "history is shared with paired computers only",
         ));
     }
+    let rule =
+        policy::authorize(record, now_ms).map_err(|why| HostError::new("not_granted", why))?;
+    if rule != "owner" {
+        return Err(HostError::new(
+            "not_granted",
+            "history is shared with your own computers only",
+        ));
+    }
+    Ok(())
+}
+
+fn ledger_history(p: &Ports, record: &PairedDevice, request: &Value) -> Result<Value, HostError> {
+    history_gate(record, now_ms())?;
     let cursor = match request.get("params").and_then(|p| p.get("cursor")) {
         None | Some(Value::Null) => serde_json::Map::new(),
         Some(Value::Object(map)) => map.clone(),
@@ -390,4 +401,54 @@ fn ledger_history(
 fn activity_lease_phone(p: &Ports, caller: &phone_service::Caller) -> Value {
     let client = format!("phone-{}", caller.device_id);
     json!({ "recorded": p.app.lease(&client) })
+}
+
+#[cfg(test)]
+mod history_gate_tests {
+    use rightkit_mesh::devicelink::PairedDevice;
+    use serde_json::{Value, json};
+
+    use super::history_gate;
+
+    fn record(platform: &str, grants: Value, admit: bool, denied: bool) -> PairedDevice {
+        serde_json::from_value(json!({
+            "schema_version": 1,
+            "pairing_id": "pairing-1",
+            "device": { "schema_version": 1, "device_id": "d1", "platform": platform },
+            "public_key": "00",
+            "paired_at_ms": 1,
+            "revision": 1,
+            "state": { "state": "active" },
+            "grants": grants,
+            "grants_expire_at_ms": null,
+            "manage_peers": false,
+            "admit": admit,
+            "admit_denied": denied,
+        }))
+        .expect("a registry record")
+    }
+
+    fn refusal(record: &PairedDevice) -> Option<String> {
+        history_gate(record, 2).err().map(|e| e.code)
+    }
+
+    #[test]
+    fn history_is_read_only_by_an_admitted_computer() {
+        let not_granted = Some("not_granted".to_string());
+        assert_eq!(refusal(&record("mac", json!([]), true, false)), None);
+        assert_eq!(
+            refusal(&record("mac", json!([]), false, false)),
+            not_granted
+        );
+        assert_eq!(
+            refusal(&record("mac", json!(["reversible"]), false, false)),
+            not_granted
+        );
+        // `admit` removed (`set_admit(false)`).
+        assert_eq!(refusal(&record("mac", json!([]), false, true)), not_granted);
+        assert_eq!(
+            refusal(&record("ios", json!([]), true, false)),
+            Some("forbidden".to_string())
+        );
+    }
 }
