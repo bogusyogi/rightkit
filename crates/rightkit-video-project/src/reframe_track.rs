@@ -641,6 +641,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn keeping_text_in_frame_stays_within_the_acceleration_bound() {
+        let params = SmoothingParams::default();
+        let samples: Vec<TrackSample> = (0..30)
+            .map(|i| {
+                let mut s = sample(i * 100, vec![face(0.5, 0.5, 0.9)]);
+                // Text that the crop on the face would cut.
+                if i >= 5 {
+                    s.ocr_boxes = vec![OcrBox {
+                        x0: 0.72,
+                        y0: 0.4,
+                        x1: 0.9,
+                        y1: 0.6,
+                    }];
+                }
+                s
+            })
+            .collect();
+        let track = build_temporal_track(&samples, &params, 0.2, 0.2);
+        let dt = 0.1;
+        let allowed = params.max_acceleration * dt * 1.05;
+        let mut before = (0.0, 0.0);
+        for pair in track.windows(2) {
+            let now = (
+                (pair[1].center_x - pair[0].center_x) / dt,
+                (pair[1].center_y - pair[0].center_y) / dt,
+            );
+            let change = ((now.0 - before.0).powi(2) + (now.1 - before.1).powi(2)).sqrt();
+            assert!(change <= allowed, "speed changed by {change} at {pair:?}");
+            before = now;
+        }
+    }
+
     fn sample(ms: i64, observations: Vec<ModalityObservation>) -> TrackSample {
         TrackSample {
             output_ms: ms,
