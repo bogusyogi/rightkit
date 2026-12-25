@@ -2828,3 +2828,32 @@ mod wake_tests {
         assert_eq!(wait.answer, serde_json::json!({ "status": "denied" }));
     }
 }
+
+#[cfg(test)]
+mod synced_snooze_tests {
+    use super::*;
+
+    #[test]
+    fn a_snooze_reaches_the_other_copy() {
+        let mut here = Vec::new();
+        let new = NewInboxItem {
+            id: "one".to_string(),
+            finding: "a finding".to_string(),
+            rule: "rule".to_string(),
+            check_id: "check".to_string(),
+            fact_ids: vec!["fact".to_string()],
+            evidence_ids: Vec::new(),
+            proposed_actions: Vec::new(),
+            confidence: None,
+            missing_information: Vec::new(),
+            urgent: false,
+            expires_at: None,
+        };
+        raise(&mut here, new, 100).expect("raise");
+        let mut there = here.clone();
+        assert_eq!(snooze(&mut there, "one", 1_000, 200), Transition::Applied);
+        merge_synced_items(&mut here, there);
+        assert_eq!(here[0].state, InboxState::Snoozed);
+        assert_eq!(here[0].snooze_until, Some(1_000));
+    }
+}
