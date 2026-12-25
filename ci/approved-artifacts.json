@@ -1176,6 +1176,14 @@
       "reviewRef": "agent-review:/Volumes/D/scratch/deps-1284/qa-chrome/rightkit-qa-chrome-0.1.12.tgz"
     },
     {
+      "registry": "npm",
+      "name": "@rightkit/qa-chrome",
+      "version": "0.2.0",
+      "sha256": "6f400e25542a67210e1a9c14a318690a22d6184d70e6f0490584354bfd9462a6",
+      "reviewer": "Oracle (exact archive and source review, by reading)",
+      "reviewRef": "agent-review:/Volumes/D/scratch/deps-2960/qa-chrome/rightkit-qa-chrome-0.2.0.tgz"
+    },
+    {
       "registry": "crates",
       "name": "rightkit-logs",
       "version": "0.3.5",
