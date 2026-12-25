@@ -100,7 +100,6 @@
     "rust:rightkit-send": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
     "rust:rightkit-mail-store": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
     "rust:rightkit-logs": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
-    "rust:rightkit-context-runtime": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
-    "rust:rightkit-sandbox": "The sandboxed git cannot resolve a folder on a drive other than the system drive (rightkit#2960); five git_write tests fail there."
+    "rust:rightkit-context-runtime": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry."
   }
 }
