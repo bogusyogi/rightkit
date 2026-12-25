@@ -16,7 +16,7 @@ use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-use windows::Win32::System::Com::STREAM_SEEK_END;
+use windows::Win32::System::Com::STREAM_SEEK_SET;
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::UI::Shell::{
     CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, FD_ATTRIBUTES, FD_FILESIZE, FD_UNICODE,
@@ -405,9 +405,9 @@ unsafe extern "system" fn data_get_data(
             let Some(stream) = SHCreateMemStream(Some(bytes)) else {
                 return E_OUTOFMEMORY;
             };
-            // GetData transfers bytes from zero through the returned cursor. This is a
-            // fresh stream for each request. A failed seek drops its reference here.
-            if let Err(error) = stream.Seek(0, STREAM_SEEK_END, None) {
+            // The receiver reads from the stream's cursor, so it is handed out at the start. This is
+            // a fresh stream for each request. A failed seek drops its reference here.
+            if let Err(error) = stream.Seek(0, STREAM_SEEK_SET, None) {
                 return error.code().0;
             }
             stream.into_raw()
