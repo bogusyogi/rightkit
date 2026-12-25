@@ -591,8 +591,13 @@ fn origin(url: &str) -> Option<String> {
 /// Whether the bearer token may go to `upload_url`: `Some(true)` on the platform's own origin (`base`) or on
 /// https linkedin.com or a subdomain, `Some(false)` for another https host (the bytes are sent without the
 /// token), `None` (refused) for any other scheme on another origin. The upload URL is named by the answer of
-/// the platform, so the token never follows it to a host that is not LinkedIn's.
+/// the platform, so the token never follows it to a host that is not LinkedIn's. A URL that is not
+/// [`crate::media::plain_url`] (one with a user name, password or backslash, among others) is
+/// refused: the client would call another host than the one compared here.
 pub fn upload_token_policy(base: &str, upload_url: &str) -> Option<bool> {
+    if !crate::media::plain_url(upload_url) {
+        return None;
+    }
     let target = origin(upload_url)?;
     if origin(base).is_some_and(|own| own == target) {
         return Some(true);
@@ -1452,6 +1457,18 @@ mod tests {
         assert_eq!(upload_token_policy(base, "http://other.example/x"), None);
         assert_eq!(upload_token_policy(base, "http://127.0.0.1:9001/x"), None);
         assert_eq!(upload_token_policy(base, "nonsense"), None);
+    }
+
+    #[test]
+    fn an_upload_url_the_client_would_read_otherwise_is_refused() {
+        let base = "http://127.0.0.1:9000/linkedin/acct";
+        for url in [
+            "https://x.linkedin.com:@evil.example/",
+            "https://user@www.linkedin.com/x",
+            "https://evil.example\\.linkedin.com/x",
+        ] {
+            assert_eq!(upload_token_policy(base, url), None, "{url}");
+        }
     }
 
     #[test]

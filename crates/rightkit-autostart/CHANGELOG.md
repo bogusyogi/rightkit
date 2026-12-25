@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.1.3
-- Security (not compiled): `RIGHTKIT_SHELL_HOME` is read only with the new `host-env` feature. A shipped app ignores it, so setting its environment no longer moves its login entry. A QA or sandbox entry that redirects through the variable turns the feature on.
+- Security (not compiled): `RIGHTKIT_SHELL_HOME` is read only with the new `host-env` feature. A shipped app ignores it, so that variable no longer moves its login entry; `HOME` (macOS and Linux) and `XDG_CONFIG_HOME` (Linux) still do. A QA or sandbox entry that redirects through the variable turns the feature on.
 
 ## 0.1.2
 - Additive, moved from a host: `windows_run::RunStatus::permission_state`, the status as a settings permission row's word. Not compiled.

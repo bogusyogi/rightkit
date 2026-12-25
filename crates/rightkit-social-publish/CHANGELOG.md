@@ -2,6 +2,7 @@
 
 ## 0.3.0 (unpublished)
 
+- Security: `platforms::linkedin::upload_token_policy` refuses a URL with a user name, password or backslash. It could answer that the token may go to a URL whose real host is not LinkedIn's. Not compiled.
 - Security: a write whose token was refused is sent again after a refresh only if the role, the approval, the account pause, the text gate and the claim check still allow it (Bluesky included); `lookup::lookup_unknown` calls `require_role` before it can refresh; the Mastodon first-comment repeat honours the account pause. Not compiled.
 - Breaking: `refresh::refresh` is crate-private.
 - Added: `queue` (`publish.enqueue`, `publish.get`, `publish.list`, `publish.cancel` over the host ports `PublishQueueStore`, `CalendarReader` and `PublishGate`), `drive` (`prepare_drive`, `publish.run`) and `check::check_post`, moved from PostRight. Changed from the PostRight code: `enqueue` runs the host's text gate and claim check and writes nothing without a pass from both; a non-blank `first_comment` on the calendar entry refuses the enqueue (`comment_unsupported`) on every platform (PostRight dropped it silently), because a lost comment answer would leave a `published` job `outcome_unknown`. Not compiled.

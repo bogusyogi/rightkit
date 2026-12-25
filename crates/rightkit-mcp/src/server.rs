@@ -2240,6 +2240,38 @@ mod token_tests {
         assert_hex_token(srv.token());
         srv.shutdown();
     }
+
+    /// Each foreign value here names a loopback host to a reader that cuts the text at `]` or at
+    /// the last `:`.
+    #[test]
+    fn a_header_that_only_starts_like_loopback_is_forbidden() {
+        let srv = host()
+            .serve_http(HttpServeOptions {
+                port: 0,
+                token: None,
+            })
+            .unwrap();
+        let status = |headers: &str| {
+            let mut stream = TcpStream::connect(srv.addr()).unwrap();
+            let request = format!(
+                "DELETE /mcp HTTP/1.1\r\n{headers}\r\nAuthorization: Bearer {}\r\n\r\n",
+                srv.token()
+            );
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer.lines().next().unwrap_or_default().to_string()
+        };
+        assert_eq!(status("Host: [::1]:9000"), "HTTP/1.1 200 OK");
+        for headers in [
+            "Host: [::1].evil.example",
+            "Host: localhost:evil.example",
+            "Host: localhost\r\nOrigin: http://[::1].evil.example",
+        ] {
+            assert_eq!(status(headers), "HTTP/1.1 403 Forbidden", "{headers}");
+        }
+        srv.shutdown();
+    }
 }
 
 #[cfg(test)]
