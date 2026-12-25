@@ -676,7 +676,8 @@ fn complete_ledger(run: &Run, part: usize, findings: &Value) -> Value {
             })
         })
         .collect();
-    json!({"entries": entries})
+    let matched = entries.len();
+    json!({"entries": entries, "matched": matched})
 }
 
 /// The variant result for one packet (or one numbered part of it).

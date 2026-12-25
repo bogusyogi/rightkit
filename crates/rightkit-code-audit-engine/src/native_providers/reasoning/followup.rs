@@ -1688,3 +1688,24 @@ fn check(
 pub fn exists(run_dir: &Path) -> bool {
     fs::metadata(run_dir.join(FOLLOWUP_DIR).join("plan.json")).is_ok()
 }
+
+#[cfg(test)]
+mod missing_count_tests {
+    use super::*;
+
+    #[test]
+    fn a_ledger_with_entries_and_no_matched_count_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = json!({"followupOf": {"analysisPaths": ["src/a.rs"]}});
+        let entry = |id: &str| {
+            json!({
+                "id": id, "path": "src/a.rs", "anchor": "x",
+                "disposition": "confirmed", "reason": "same shape",
+            })
+        };
+        let result = json!({"variantLedger": {"entries": [entry("one"), entry("two")]}});
+        let refused = record_variant_pass(dir.path(), &plan, &json!({}), &result, None)
+            .expect_err("a missing count must not read as zero");
+        assert!(refused.to_string().contains("matched"), "{refused}");
+    }
+}
