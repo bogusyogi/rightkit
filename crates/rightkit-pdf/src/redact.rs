@@ -2262,6 +2262,36 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_with_no_finite_position_is_not_reported_redacted() {
+        use crate::test_fixtures::custom_page_pdf;
+        // Thirty scalings by 10^12 overflow the matrix, so no letter has a position.
+        let content = format!(
+            "q {}BT /F1 100 Tf 100 500 Td (ABC) Tj ET Q",
+            "1000000000000 0 0 1000000000000 0 0 cm ".repeat(30)
+        );
+        let doc = custom_page_pdf(
+            |doc| {
+                let font = doc.add_object(dictionary! {
+                    "Type" => "Font",
+                    "Subtype" => "Type1",
+                    "BaseFont" => "Helvetica",
+                    "Encoding" => "WinAnsiEncoding",
+                });
+                vec![("F1", font)]
+            },
+            &[content.as_bytes()],
+            false,
+        );
+        let bytes = save(doc);
+        let outcome = apply_marks(
+            &bytes,
+            &[mark(1, 0.0, 0.0, 612.0, 792.0)],
+            &RedactOptions::default(),
+        );
+        assert!(outcome.is_err(), "reported as redacted");
+    }
+
+    #[test]
     fn redaction_reads_a_referenced_width_like_a_direct_one() {
         use crate::test_fixtures::custom_page_pdf;
         let redacted = |referenced: bool| -> Result<String, String> {
