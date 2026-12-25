@@ -23,7 +23,7 @@
       "types": "./dist/journeys/index.d.ts",
       "import": "./dist/journeys/index.js"
     },
-    "./ui-checks": "./ui-checks.mjs",
+    "./ui-checks": "./dist/ui-checks.mjs",
     "./ts-register": "./ts-register.mjs",
     "./ts-hooks": "./ts-hooks.mjs"
   },
@@ -38,8 +38,8 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test test/page-probe.test.mjs test/ui-checks.test.mjs",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').copyFileSync('ui-checks.mjs','dist/ui-checks.mjs')\"",
+    "test": "pnpm run build && node --test test/page-probe.test.mjs test/ui-checks.test.mjs test/ui-checks-export.test.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
