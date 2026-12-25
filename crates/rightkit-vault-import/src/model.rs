@@ -233,7 +233,7 @@ pub struct RegisterAgain {
 pub struct Flagged {
     pub item: SourceRef,
     /// `no_url`, `url_not_https`, `url_no_scheme`, `url_invalid`, `multiple_urls`, `deleted_in_source`, `archived_in_source`,
-    /// `match_rule_dropped`, `passkey_unrecognised_algorithm`, `passkey_origin_unusable`.
+    /// `match_rule_dropped`, `passkey_unrecognised_algorithm`, `passkey_origin_unusable`, `password_not_found`.
     pub flags: Vec<String>,
 }
 

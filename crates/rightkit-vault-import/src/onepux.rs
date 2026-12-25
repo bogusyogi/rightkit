@@ -24,6 +24,11 @@ const FIELD_PRESENTATION: [&str; 6] = [
 ];
 /// Metadata 1Password derives from the item (display subtitle, strength, icons). Not stored; named once in a note.
 const DERIVED: [&str; 5] = ["ainfo", "pbi", "pgrp", "ps", "icons"];
+/// The category code of a Password item.
+const PASSWORD_CATEGORY: &str = "005";
+/// Kept on a Password item whose password was in no field that is read. The published format
+/// (<https://support.1password.com/1pux-format/>) names no field of its own for it.
+const PASSWORD_NOT_FOUND: &str = "No password was found for this item in the 1PUX export. Copy it from 1Password before deleting the item there.";
 
 fn read_export_data(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
     if bytes.len() > limits.max_bytes {
@@ -400,6 +405,11 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
         }
     }
 
+    if category == PASSWORD_CATEGORY && !work.secrets.contains_key("password") {
+        work.flag("password_not_found");
+        work.field("password_not_found", PASSWORD_NOT_FOUND);
+    }
+
     if saw_passkey {
         let host = first_url.as_deref().and_then(host_of);
         c.register_again(
@@ -411,20 +421,22 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
     c.accept(work)
 }
 
-/// Map one section field. Returns true when the field is a passkey (never mapped: it cannot be exported).
+/// Map one section field. Returns true when the field stands for a passkey: its value is of a passkey type (never
+/// mapped: it cannot be exported), or it is named just `passkey`. A field that only mentions passkeys, such as a
+/// backup code, is data and is mapped like any other.
 fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefix: &str) -> bool {
     let title = f.text("title").unwrap_or("").trim().to_string();
     let id = f.text("id").unwrap_or("").to_string();
-    if format!("{title} {id}").to_lowercase().contains("passkey") {
-        return true;
-    }
+    let mut passkey = [title.as_str(), id.trim()]
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("passkey"));
     f.skip(&FIELD_PRESENTATION);
     let value = f.obj("value");
     for left in f.leftover(&format!("{prefix}.")) {
         work.unmapped(left);
     }
     let Some(value) = value.and_then(Value::as_object) else {
-        return false;
+        return passkey;
     };
     let label = {
         let base = if !title.is_empty() {
@@ -463,6 +475,10 @@ fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefi
     };
     for (key, v) in value {
         if is_empty_value(v) {
+            continue;
+        }
+        if key.to_lowercase().contains("passkey") {
+            passkey = true;
             continue;
         }
         let name = format!("{prefix}.value.{key}");
@@ -545,7 +561,7 @@ fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefi
             _ => work.unmapped(name),
         }
     }
-    false
+    passkey
 }
 
 /// Every scalar entry of an object, marking them consumed.
@@ -572,6 +588,100 @@ mod tests {
         assert!(
             matches!(&refused, Err(Error::Format { reason, .. }) if reason.contains("same name"))
         );
+    }
+
+    /// One made-up item of `category` with `details`, imported from a 1PUX built in memory.
+    fn one_item(category: &str, details: Value) -> crate::error::Result<ImportBatch> {
+        use std::io::Write;
+        let data = json!({ "accounts": [{ "vaults": [{ "items": [{
+            "categoryUuid": category,
+            "overview": { "title": "Made up" },
+            "details": details,
+        }] }] }] });
+        let failed = |_| Error::Crypto("writing the test zip");
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("export.data", zip::write::SimpleFileOptions::default())
+            .map_err(failed)?;
+        writer
+            .write_all(data.to_string().as_bytes())
+            .map_err(|_| Error::Crypto("writing the test zip"))?;
+        let bytes = writer.finish().map_err(failed)?.into_inner();
+        import(&bytes, &Limits::default())
+    }
+
+    fn flagged(batch: &ImportBatch, flag: &str) -> bool {
+        batch
+            .report
+            .flagged
+            .iter()
+            .any(|f| f.flags.iter().any(|x| x == flag))
+    }
+
+    #[test]
+    fn a_password_item_without_a_readable_password_says_so() -> crate::error::Result<()> {
+        let batch = one_item("005", json!({ "unknownKey": "made-up-value" }))?;
+        let item = &batch.items[0];
+        assert!(!item.secrets.contains_key("password"));
+        assert_eq!(
+            item.fields.get("password_not_found").map(String::as_str),
+            Some(PASSWORD_NOT_FOUND)
+        );
+        assert!(flagged(&batch, "password_not_found"));
+        assert!(batch.report.unmapped[0]
+            .fields
+            .iter()
+            .any(|f| f == "details.unknownKey"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_password_that_was_read_and_a_login_without_one_carry_no_warning(
+    ) -> crate::error::Result<()> {
+        let designated = json!({ "loginFields": [
+            { "value": "made-up-pw", "designation": "password" }
+        ] });
+        for batch in [one_item("005", designated)?, one_item("001", json!({}))?] {
+            assert!(!batch.items[0].fields.contains_key("password_not_found"));
+            assert!(!flagged(&batch, "password_not_found"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_field_that_mentions_passkeys_keeps_its_value() -> crate::error::Result<()> {
+        let batch = one_item(
+            "001",
+            json!({ "sections": [{ "title": "Security", "fields": [
+                { "title": "Passkey backup code", "id": "a", "value": { "concealed": "made-up-code" } }
+            ] }] }),
+        )?;
+        assert_eq!(
+            batch.items[0]
+                .secrets
+                .get("custom.Security.Passkey backup code")
+                .map(|s| s.expose()),
+            Some("made-up-code")
+        );
+        assert!(batch.report.must_register_again.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_passkey_value_is_not_imported_and_is_to_be_registered_again() -> crate::error::Result<()> {
+        let batch = one_item(
+            "001",
+            json!({ "sections": [{ "fields": [
+                { "title": "Sign in", "id": "a", "value": { "passkey": { "made": "up" } } }
+            ] }] }),
+        )?;
+        assert!(batch.items[0].secrets.is_empty());
+        assert!(!batch.items[0]
+            .fields
+            .keys()
+            .any(|k| k.starts_with("custom.")));
+        assert_eq!(batch.report.must_register_again.len(), 1);
+        Ok(())
     }
 
     #[test]
