@@ -5,6 +5,7 @@
 
 use rightkit_sandbox::{
     confine_command, is_landlock_available, signal_scope_enforced, SandboxPolicy, SignalScope,
+    SystemRoots,
 };
 use std::fs;
 use std::io;
@@ -163,6 +164,47 @@ fn deny_read_blocks_a_secret_inside_a_granted_root() {
         text(&key.stderr)
     );
     assert!(!text(&key.stdout).contains("KEY-MATERIAL"));
+}
+
+#[test]
+fn a_root_granted_inside_a_denied_folder_stays_denied() {
+    if !landlock_or_skip("a_root_granted_inside_a_denied_folder_stays_denied") {
+        return;
+    }
+    let scratch = Scratch::new("deny-outer");
+    let root = scratch.path();
+    fs::create_dir_all(root.join("secret/inner")).unwrap();
+    fs::write(root.join("secret/inner/key"), "KEY-MATERIAL").unwrap();
+    let policy = SandboxPolicy::new()
+        .allow_read(root.join("secret/inner"))
+        .deny_read(root.join("secret"));
+    let out = run_confined("cat secret/inner/key", root, &policy).unwrap();
+    assert!(!text(&out.stdout).contains("KEY-MATERIAL"));
+    assert!(!out.status.success());
+}
+
+#[test]
+fn deny_read_holds_inside_a_system_root() {
+    if !landlock_or_skip("deny_read_holds_inside_a_system_root") {
+        return;
+    }
+    let scratch = Scratch::new("deny-system");
+    let root = scratch.path();
+    fs::write(root.join("ok.txt"), "ok-content").unwrap();
+    fs::write(root.join("key"), "KEY-MATERIAL").unwrap();
+    let mut roots: Vec<PathBuf> = ["/usr", "/bin", "/lib", "/lib64"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    roots.push(root.to_path_buf());
+    let policy = SandboxPolicy::new()
+        .system_roots(SystemRoots::Minimal(roots))
+        .deny_read(root.join("key"));
+    let ok = run_confined("cat ok.txt", root, &policy).unwrap();
+    assert_eq!(text(&ok.stdout), "ok-content", "{}", text(&ok.stderr));
+    let key = run_confined("cat key", root, &policy).unwrap();
+    assert!(!text(&key.stdout).contains("KEY-MATERIAL"));
+    assert!(!key.status.success());
 }
 
 #[test]

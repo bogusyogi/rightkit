@@ -10,6 +10,7 @@
 //! |-----------|-------------------------------------------------------------------|
 //! | `model`   | wire types: commands, islands, locators, typed `PdfEditError`     |
 //! | `inspect` | page graph walk: text islands with quads, fonts, source locators  |
+//! | `inspect::text` | bounded plain text per page, forms included, no pdf-extract |
 //! | `font`    | bundled + system font catalog, subsetting, ToUnicode              |
 //! | `compose` | sparse-write composition of edit commands onto fresh bytes        |
 //! | `save`    | candidate verification, single-use save tokens, commit resolution |

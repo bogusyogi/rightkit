@@ -13838,7 +13838,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -13857,6 +13857,7 @@ dependencies = [
  "rightkit-pty",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "windows 0.62.2",
