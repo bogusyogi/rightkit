@@ -516,3 +516,18 @@ fn write_many(ids: &[String]) -> bool {
     mark_own(open);
     true
 }
+
+#[cfg(test)]
+mod temporary_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_dismissed_burst_leaves_no_decrypted_image_behind() {
+        let dir = burst_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("left-behind.png");
+        std::fs::write(&png, b"png").unwrap();
+        burst_dismiss();
+        assert!(!png.exists(), "{}", png.display());
+    }
+}
