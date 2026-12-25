@@ -5,8 +5,8 @@
 //   1. the hygiene job installs the pinned cargo-deny, cargo-audit, checksum-verified actionlint and checksum- and
 //      version-verified ShellCheck (the version class A accepts: PINNED_SCAN_TOOLS) before it scans;
 //   2. no hosted job runs Class A (orthic G17): Class A runs in the gate's own local run before dispatch, so no job of the
-//      workflow runs the gate's check door. Only the shard and closure jobs build the pinned RustRight gate and keep its
-//      home, for their crates, and no job stores or restores the gate's pass records;
+//      workflow runs the gate's check door. Only shard and closure jobs stage the verified RustRight Gate release and allocate fresh proof homes.
+//      No hosted cache stores or restores a Gate proof home; compiler outputs may be reused but are not pass records;
 //   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
 //      that did not run the scans can only proceed on the hygiene job's success.
 import fs from "node:fs";
@@ -20,8 +20,8 @@ export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256:
 export const SHELLCHECK_ENV = { SHELLCHECK_VERSION: "0.11.0", SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198" };
 const isClassAStep = (s) => /rightkit-gate/.test(s.run ?? "") && /--to(?:\s+|=)(?:check|preflight|ci-only|ci)\b/.test(s.run ?? "");
 const gateHomeText = (s) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
-const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\b|\bGATE_HOME\b|\.rustright-gate|gate-bin\b/.test(gateHomeText(s));
-/** Where the gate keeps its pass records. A record from a cache could stand in for a step that never ran in this job. */
+const isGateHomeStep = (s) => /rk-gate-class-a-|gate-home\b|\bGATE_HOME\b|\.rustright-gate|gate-bin\b|gate-release-bootstrap\.py\b/.test(gateHomeText(s));
+/** Legacy pass-record path, retained as a check alongside the randomized proof-home contract. */
 export const PASS_RECORDS = "${{ runner.temp }}/gate-home/cache";
 /**
  * True when an actions/cache path list archives `file`. The action resolves each pattern without descending, the last matching line
@@ -42,8 +42,25 @@ export function cacheArchives(paths, file) {
   const parts = file.split("/");
   return parts.some((_, i) => rules.findLast((rule) => matches(rule, parts.slice(0, i + 1)))?.keep === true);
 }
-const cachesPassRecords = (s) => (s.uses ?? "").startsWith("actions/cache") && (/rk-gate-class-a-/.test(gateHomeText(s)) || /GATE_HOME|[?[]|!!/.test(String(s.with?.path))
-  || cacheArchives(String(s.with?.path ?? "").replace(/\$\{\{\s*runner\.temp\s*\}\}/g, "${{ runner.temp }}"), `${PASS_RECORDS}/ab/record.json`));
+const RUNNER_TEMP = "${{ runner.temp }}";
+const TEMP_LITERAL = /\$\{\{\s*(?:runner\.temp|env\.RUNNER_TEMP)\s*\}\}|\$\{RUNNER_TEMP\}|\$env:RUNNER_TEMP\b|\$RUNNER_TEMP\b|%RUNNER_TEMP%/gi;
+const TEMP_CACHE_ONLY = new Set(["gate-bin", "gate-bin/gate", "gate-bin/gate.exe", "gate-cache/cargo-build",
+  "gate-cache/cargo-unfinished", "gate-cache/cargo-compiling"].map((path) => RUNNER_TEMP + "/" + path));
+const normalizeCachePaths = (paths) => String(paths ?? "").replace(TEMP_LITERAL, RUNNER_TEMP).replaceAll("\\", "/");
+/** Randomized Gate homes cannot be modeled by one concrete zip path. Fail closed on any positive temporary-root cache
+ * other than exact executable/compiler entries; globbing or later exclusions are not evidence that a proof home is absent. */
+export function cachesProofHome(paths) {
+  const cleaned = normalizeCachePaths(paths);
+  const includesUnsafePath = cleaned.split("\n").map((line) => line.trim().replace(/\/+$/, "")).filter(Boolean)
+    .filter((line) => !line.startsWith("!") && !line.startsWith("#"))
+    .some((line) => {
+      if (line.includes(RUNNER_TEMP) || /runner\s*\.\s*temp|RUNNER_TEMP/i.test(line)) return !TEMP_CACHE_ONLY.has(line);
+      return /(?:^|\/)gate-home(?=[\-*/]|$)/i.test(line);
+    });
+  return includesUnsafePath || cacheArchives(cleaned, PASS_RECORDS + "/ab/record.json");
+}
+const cachesPassRecords = (s) => (s.uses ?? "").startsWith("actions/cache") && (/rk-gate-class-a-/.test(gateHomeText(s))
+  || /GATE_HOME|[?[]|!!/.test(String(s.with?.path)) || cachesProofHome(s.with?.path));
 export const SCANS_RESULT_ENV = "${{ needs.hygiene.result }}";
 export const CLASS_B_JOBS = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
 
@@ -69,8 +86,8 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
 
   for (const [jobName, job] of Object.entries(jobs)) {
     check(!stepsOf(job).some(isClassAStep), `${jobName} must not run the gate's check door (--to check): Class A runs in the gate's local run before dispatch (G17)`);
-    check(CLASS_B_JOBS.includes(jobName) || !stepsOf(job).some(isGateHomeStep), `${jobName} must not build the RustRight gate or keep a gate home: only the shard and closure jobs do`);
-    check(!stepsOf(job).some(cachesPassRecords), `${jobName} must not store or restore the gate's pass records (gate-home/cache): list the entries of gate-home (gate-home/*) and leave cache out`);
+    check(CLASS_B_JOBS.includes(jobName) || !stepsOf(job).some(isGateHomeStep), `${jobName} must not stage RustRight Gate or allocate a proof home: only shard and closure jobs do`);
+    check(!stepsOf(job).some(cachesPassRecords), `${jobName} must not store or restore a Gate proof home or broad runner temporary paths: cache only exact executable/compiler paths`);
   }
   check(!steps.some((s) => /gate\.mjs/.test(s.run ?? "") && /--steps\s+[^\s]*scans/.test(s.run ?? "")), "hygiene must not run the old scan runner (gate.mjs --steps scans)");
   check(same(needsOf(hygiene), ["plan"]) && hygiene?.if === undefined, "hygiene must need plan only and run unconditionally");
@@ -94,6 +111,14 @@ export function assertCiScansDoc(doc, name = "ci.yml") {
 const edit = (fn) => (doc) => { fn(doc.jobs, doc); };
 const hyg = (j) => j.hygiene.steps;
 const classAStep = { name: "Class A through the gate", run: 'node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"' };
+// Locate the real Gate cache actions even though the current workflow correctly has no gate-home entry.
+const gateCache = (jobs, name, verb) => jobs[name].steps.find((step) =>
+  (step.uses ?? "").startsWith("actions/cache/" + verb + "@") && normalizeCachePaths(step.with?.path).includes(RUNNER_TEMP + "/gate-bin"));
+const withGatePath = (name, verb, change) => edit((jobs) => {
+  const step = gateCache(jobs, name, verb);
+  if (!step) throw new Error("missing " + name + " Gate cache " + verb + " step");
+  step.with.path = change(step.with.path);
+});
 export const MUTATIONS = [
   ["cargo-deny and cargo-audit are no longer installed", edit((j) => { j.hygiene.steps = hyg(j).filter((s) => !(s.uses ?? "").startsWith("taiki-e/")); })],
   ["the scan tools are unpinned", edit((j) => { hyg(j).find((s) => (s.uses ?? "").startsWith("taiki-e/")).with.tool = "cargo-deny,cargo-audit"; })],
@@ -111,6 +136,7 @@ export const MUTATIONS = [
   ["hosted Class A comes back on a push only", edit((j) => { j.hygiene.steps.push({ ...structuredClone(classAStep), if: "${{ github.event_name == 'push' }}" }); })],
   ["the gate's Class A cache is restored again", edit((j) => { j.hygiene.steps.push({ uses: "actions/cache/restore@x", with: { path: "${{ runner.temp }}/gate-home/cache", key: "rk-gate-class-a-Linux-x" } }); })],
   ["the RustRight gate is staged on the runner again", edit((j) => { j.hygiene.steps.push({ run: 'cp .rustright-gate/gate "$RUNNER_TEMP/gate-bin/gate"' }); })],
+  ["hygiene stages the release bootstrap helper", edit((j) => { j.hygiene.steps.push({ run: "python3 -I scripts/ci/gate-release-bootstrap.py" }); })],
   ["the old scan runner comes back beside the gate", edit((j) => { j.hygiene.steps.push({ run: 'node scripts/ci/gate.mjs --select "$HYGIENE_TOKENS" --steps scans' }); })],
   ["hygiene becomes conditional", edit((j) => { j.hygiene.if = "${{ needs.plan.outputs.hygiene_tokens != '' }}"; })],
   ...CLASS_B_JOBS.flatMap((name) => [
@@ -118,14 +144,16 @@ export const MUTATIONS = [
     [`${name} runs even when hygiene failed`, edit((j) => { j[name].if = `\${{ always() && ${String(j[name].if).replace(/^\$\{\{\s*|\s*\}\}$/g, "")} }}`; })],
     [`${name} stops receiving the hygiene result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); delete g.env.RK_SCANS_JOB_RESULT; })],
     [`${name} receives another result`, edit((j) => { const g = j[name].steps.find((s) => /gate\.mjs/.test(s.run ?? "")); g.env.RK_SCANS_JOB_RESULT = "success"; })],
-    ...["restore", "save"].flatMap((verb) => {
-      const path = (change) => edit((j) => { const s = j[name].steps.find((x) => (x.uses ?? "").startsWith(`actions/cache/${verb}@`) && /gate-home/.test(x.with.path)); s.with.path = change(s.with.path); });
-      return [
-        [`${name} ${verb}s the pass records: no exclusion`, path((p) => p.replace(`!${PASS_RECORDS}\n`, ""))],
-        [`${name} ${verb}s the pass records: gate-home listed itself`, path((p) => p.replace("/gate-home/*", "/gate-home"))],
-        [`${name} ${verb}s the pass records: a later line takes them in again`, path((p) => `${p}\n${PASS_RECORDS}`)],
-      ];
-    }),
+    ...["restore", "save"].flatMap((verb) => [
+      ["legacy proof cache restored explicitly", PASS_RECORDS],
+      ["current randomized proof homes archived whole", RUNNER_TEMP + "/gate-home-v0.6.37-*"],
+      ["one literal randomized proof home result", RUNNER_TEMP + "/gate-home-v0.6.37-8f6d0a/results/receipt.json"],
+      ["the temporary root itself with a misleading proof-home exclusion", RUNNER_TEMP + "\n!" + RUNNER_TEMP + "/gate-home-*"],
+      ["a broad temporary-root glob", RUNNER_TEMP + "/**/*"],
+      ["an expression-composed temporary path", "${{ format(\x27{0}/gate-home-v0.6.37-*\x27, runner.temp) }}"],
+      ["a Windows path to one randomized proof home", RUNNER_TEMP + "\\gate-home-v0.6.37-a79\\jobs"],
+      ["a later line restores an explicitly excluded proof home", "!" + RUNNER_TEMP + "/gate-home-v0.6.37-*\n" + RUNNER_TEMP + "/gate-home-v0.6.37-*"],
+    ].map(([label, path]) => [name + " " + verb + ": " + label, withGatePath(name, verb, (p) => p + "\n" + path)])),
     [`${name} runs Class A through the gate`, edit((j) => { j[name].steps.push(structuredClone(classAStep)); })],
   ]),
   ["a new job runs class B without hygiene", edit((j) => { j.extra = { needs: ["plan"], "runs-on": "ubuntu-24.04", steps: [{ run: 'node scripts/ci/gate.mjs --select "x" --steps test' }] }; })],
@@ -134,6 +162,14 @@ export const MUTATIONS = [
 /** Returns the names of mutations assertCiScansDoc failed to reject. */
 export function proveCiScanMutations(doc) {
   assertCiScansDoc(doc);
+  // Explicit compiler entries stay legal both in known cache roots and under a literal runner temporary prefix.
+  const compilerOnly = structuredClone(doc);
+  for (const name of CLASS_B_JOBS) for (const verb of ["restore", "save"]) {
+    withGatePath(name, verb, (p) => p + "\n" + RUNNER_TEMP + "/gate-cache/cargo-build/\n" +
+      RUNNER_TEMP + "/gate-cache/cargo-compiling\n~/.cache/RustRight/cargo-build/\nD:/RustRightGate/cache/cargo-unfinished\n" +
+      "~/.cargo/registry/cache/")(compilerOnly);
+  }
+  assertCiScansDoc(compilerOnly, "compiler-only plus released binary positive control");
   const survivors = [];
   for (const [name, mutate] of MUTATIONS) {
     const copy = structuredClone(doc);
