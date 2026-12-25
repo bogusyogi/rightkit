@@ -725,3 +725,16 @@ mod tests {
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }
+
+#[cfg(test)]
+mod svg_check_tests {
+    use super::is_safe_svg;
+
+    #[test]
+    fn a_handler_after_a_slash_and_an_encoded_script_link_are_refused() {
+        assert!(!is_safe_svg(b"<svg/onload=alert(1)>"));
+        assert!(!is_safe_svg(b"<svg><a href=\"&#106;avascript:x\"/></svg>"));
+        assert!(!is_safe_svg(b"<svg><a href=\"javascript&colon;x\"/></svg>"));
+        assert!(is_safe_svg(b"<svg><text>&#169; 2026</text></svg>"));
+    }
+}
