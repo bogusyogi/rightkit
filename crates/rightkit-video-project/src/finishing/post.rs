@@ -407,7 +407,8 @@ impl Finishing {
         let track = captions::burn_track(&p.dir, tl, preset, captions_burn(&settings))?;
         let mut caption_style = caption_style_in_force(&settings);
         let mut caption_placement = Value::Null;
-        if place_captions && !track.cues.is_empty() && caption_style.is_none() {
+        // A dry run starts no media tool, so it reports no placement.
+        if place_captions && write && !track.cues.is_empty() && caption_style.is_none() {
             (caption_style, caption_placement) = captions::placement::choose(p, tools, preset)?;
         }
         let face_tracks = face_tracks(framing_auto_approves(&p.dir, env, !write)?)?;
