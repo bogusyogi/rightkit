@@ -48,7 +48,7 @@ func Export(folder string, m Manifest, records iter.Seq2[Record, error], missing
 	file := filepath.Join(folder, ExportRecords)
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, os.Remove(file), os.Remove(folder))
+			err = errors.Join(err, os.RemoveAll(folder)) // this made it
 		}
 	}()
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -83,11 +83,8 @@ func Export(folder string, m Manifest, records iter.Seq2[Record, error], missing
 	if err = errors.Join(write(), f.Close()); err != nil {
 		return m, err
 	}
-	m.SHA256, m.Missing = hex.EncodeToString(sum.Sum(nil)), []string{}
-	for _, what := range missing() {
-		m.Missing = append(m.Missing, HidePaths(what))
-	}
-	raw, err := json.MarshalIndent(m, "", "  ")
+	m.SHA256, m.Missing = hex.EncodeToString(sum.Sum(nil)), append([]string{}, missing()...)
+	raw, err := withoutPaths(m, "")
 	if err != nil {
 		return m, err
 	}
@@ -99,7 +96,12 @@ func portable(r Record) ([]byte, error) {
 	if err := r.Check(); err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(r)
+	raw, err := withoutPaths(r, r.Repo)
+	return append(raw, '\n'), err
+}
+
+func withoutPaths(v any, known string) ([]byte, error) {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
@@ -109,11 +111,7 @@ func portable(r Record) ([]byte, error) {
 	if err := read.Decode(&all); err != nil {
 		return nil, err
 	}
-	if r.Repo != "" {
-		all["repo"] = pathRef(r.Repo)
-	}
-	raw, err = json.Marshal(hidden(all, r.Repo))
-	return append(raw, '\n'), err
+	return json.Marshal(hidden(all, known))
 }
 
 func hidden(v any, known string) any {
@@ -125,22 +123,28 @@ func hidden(v any, known string) any {
 			v[i] = hidden(v[i], known)
 		}
 	case map[string]any:
+		clean := make(map[string]any, len(v))
 		for k := range v {
-			v[k] = hidden(v[k], known)
+			clean[HidePaths(k, known)] = hidden(v[k], known)
 		}
+		return clean
 	}
 	return v
 }
 
-// In a path a space is taken in when a slash comes a few words later.
+// part is a character of a name in a path. In a path a space is taken in when a
+// slash comes a few words later.
+const part = `[^\s"'` + "`" + `<>|?,;:()\[\]{}\\/\x1b]`
+
 var (
-	drivePath = lazy(`(?i)(?:\b[a-z]:[\\/]|\\\\[\w.$-]+\\)(?:[^\s"'<>|*?,;:)\]]|(?: [^\s"'<>|*?,;:)\]\\/]+){1,4}[\\/])*`)
-	rootPath  = lazy(`(^|[\s"'=(\[:,])(/[\w.@%+~-]+(?:(?: [\w.@%+~-]+){0,4}/[\w.@%+~-]*)+)`)
+	drivePath = lazy(`(?i)(?:[a-z]:\\|(?:\b|-[a-z])[a-z]:/|\\\\` + part + `+\\)(?:` + part + `|[\\/]|(?: ` + part + `+){1,4}[\\/])*`)
+	rootPath  = lazy(`(^|-[A-Za-z]|file://|\x1b\[[0-9;]*m|[^\w.~/%*-])(//?` + part + `+(?:(?: ` + part + `+){0,4}/` + part + `*)*)`)
 )
 
 // HidePaths replaces the absolute paths in a text by references that say nothing
 // but are the same for the same path. known are paths to look for as they are.
-// Where the last part of another one has a space in it, what follows stays.
+// Any word after a slash that stands alone counts as a path, such as /c. Where
+// the last part of a path has a space in it, what follows the space stays.
 func HidePaths(text string, known ...string) string {
 	for _, path := range known {
 		if path != "" {
@@ -149,10 +153,18 @@ func HidePaths(text string, known ...string) string {
 			}
 		}
 	}
-	text = drivePath().ReplaceAllStringFunc(text, pathRef)
+	text = drivePath().ReplaceAllStringFunc(text, func(found string) string {
+		if found[0] == '-' { // a flag with its path, -LC:/x
+			return found[:2] + pathRef(found[2:])
+		}
+		return pathRef(found)
+	})
 	return rootPath().ReplaceAllStringFunc(text, func(found string) string {
-		at := strings.Index(found, "/")
-		return found[:at] + pathRef(found[at:])
+		in := rootPath().FindStringSubmatch(found)
+		if in[1] == ":" && strings.HasPrefix(in[2], "//") {
+			return found // the address of a web page
+		}
+		return in[1] + pathRef(in[2])
 	})
 }
 

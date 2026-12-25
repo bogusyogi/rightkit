@@ -20,6 +20,18 @@ func TestPathsAreHidden(t *testing.T) {
 		`file=/Volumes/My Zebra Disk/a/b`:                     "file=#",
 		`/zebra/a:3:5: undefined: x`:                          "#:3:5: undefined: x",
 		`see https://example.com/a/b and either/or, 3/4, n/a`: `see https://example.com/a/b and either/or, 3/4, n/a`,
+		"--> `/zebra/x/a.rs`:3":                               "--> `#`:3",
+		`file:///zebra/x/a.rs`:                                `file://#`,
+		`cc -L/zebra/x/lib`:                                   `cc -L#`,
+		`cc -LC:/zebra/l`:                                     `cc -L#`,
+		`cc -L/zebra/lib -I/zebra/i`:                          `cc -L#`, // as if "lib -I" were a folder; too much is better than too little
+		`a;/zebra/a|/zebra/b {/zebra/c}`:                      `a;#|# {#}`,
+		"\x1b[31m/zebra/x/a.go\x1b[0m bad":                    "\x1b[31m#\x1b[0m bad",
+		`from //zebra/share/x`:                                `from #`,
+		`in /zebra`:                                           `in #`,
+		`/Users/***/zebra/a.rs and C:\Users\***\zebra\a.rs`:   `# and #`,
+		`/zébra/zebra/a.go`:                                   `#`,
+		`~/x, 5 / 6, a//b, http://example.com//a and 50%/h`:   `~/x, 5 / 6, a//b, http://example.com//a and 50%/h`,
 		`go test ./internal/... and ../x/y.go`:                `go test ./internal/... and ../x/y.go`,
 	} {
 		got := HidePaths(text)
@@ -54,11 +66,11 @@ func each(all []Record, end error) iter.Seq2[Record, error] {
 
 func TestAnExportHasItsRecordsAndNoPaths(t *testing.T) {
 	one := Record{Schema: RecordVersion, Producer: "p", ProducerVersion: "1", OriginID: "o", EventID: "e1", Kind: "p.ended", RunID: "r", At: "2026-01-02T00:00:02.000Z", Evidence: Observed,
-		Repo: `D:\My Zebra`, Data: json.RawMessage(`{"n":12345678901234567890,"says":["in D:\\My Zebra\\x.go:7","/zebra/two/three"]}`)}
+		Repo: `D:\My Zebra`, Data: json.RawMessage(`{"n":12345678901234567890,"/zebra/key":1,"says":["in D:\\My Zebra\\x.go:7","/zebra/two/three"]}`)}
 	two := one
 	two.EventID, two.At, two.Repo, two.Data = "e2", "2026-01-02T00:00:01.000Z", "", nil
 	folder := filepath.Join(t.TempDir(), "out")
-	m, err := Export(folder, Manifest{Producer: "p", ProducerVersion: "1"}, each([]Record{one, two}, nil), func() []string { return []string{`C:\zebra\j is gone`} })
+	m, err := Export(folder, Manifest{Producer: "p", ProducerVersion: "1", Scope: map[string]any{"repo": `D:\zebra`}}, each([]Record{one, two}, nil), func() []string { return []string{`C:\zebra\j is gone`} })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +102,18 @@ func TestAnExportHasItsRecordsAndNoPaths(t *testing.T) {
 }
 
 func TestAnExportThatFailsLeavesNothing(t *testing.T) {
+	late := filepath.Join(t.TempDir(), "late")
+	if _, err := Export(late, Manifest{}, each(nil, nil), func() []string {
+		if err := os.Mkdir(filepath.Join(late, ExportManifest), 0o700); err != nil { // so that it cannot be written
+			t.Error(err)
+		}
+		return nil
+	}); err == nil {
+		t.Error("an export without a manifest is no fault")
+	}
+	if _, err := os.Lstat(late); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("without its manifest the folder is still there: %v", err)
+	}
 	folder, broken := filepath.Join(t.TempDir(), "out"), errors.New("broken")
 	if _, err := Export(folder, Manifest{}, each(nil, broken), func() []string { return nil }); !errors.Is(err, broken) {
 		t.Error(err)
