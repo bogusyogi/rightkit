@@ -188,7 +188,10 @@ fn display_path(path: &Path, cwd: &Path) -> String {
 /// graphemes into lines while carrying each span's style, hard-breaking
 /// over-wide words rather than letting the terminal wrap desynchronize row
 /// accounting. Newline inside a span forces a break.
-fn wrap_styled_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
+pub(super) fn wrap_styled_spans(
+    spans: Vec<Span<'static>>,
+    width: usize,
+) -> Vec<Vec<Span<'static>>> {
     let width = width.max(1);
     let mut lines: Vec<Vec<Span<'static>>> = vec![Vec::new()];
     let mut used = 0usize;

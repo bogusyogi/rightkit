@@ -25,6 +25,9 @@
 //!   nor one whose host never reported the composer's state
 //!   ([`ApprovalRequest::with_composer_had_text`]): digits, arrows plus Enter,
 //!   and Esc still do.
+//! - **Whole request before allow.** No part of the card body is left out or cut at the right
+//!   edge. A body taller than the card moves with PageUp and PageDown, and an approving choice is
+//!   refused until its last row has been on screen, every row before it included.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -41,7 +44,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::component::{Component, Event, Outcome, Role, Theme};
 
 use super::cell::{Cell, PrefixedWrappedCell};
-use super::diff::{FileChange, create_diff_preview, ledger_diff_rows};
+use super::diff::{FileChange, create_diff_summary, ledger_diff_rows, wrap_styled_spans};
 use super::sanitize::sanitize;
 use crate::transcript::wrap::{display_width, wrap};
 
@@ -92,8 +95,8 @@ pub enum ApprovalKind {
         /// Network access the request declares (`on`/`off`), when it does.
         network: Option<String>,
     },
-    /// Apply a patch; carries the changes so the modal can show a bounded
-    /// diff preview of exactly what would land.
+    /// Apply a patch; carries the changes so the modal can show the whole
+    /// diff of exactly what would land.
     Patch {
         changes: BTreeMap<PathBuf, FileChange>,
         cwd: PathBuf,
@@ -309,7 +312,7 @@ pub enum ApprovalIntent {
 ///
 /// Rendering model: the host gives it a `Rect` (typically centered above
 /// the bottom pane or on the alt screen); it draws a bordered block with
-/// the request summary, a bounded preview, the option list, and footer
+/// the request summary, its body, the option list, and footer
 /// hints. It holds the request queue and emits intents; nothing else.
 pub struct ApprovalOverlay {
     /// The session this overlay answers for. Enqueues from any other
@@ -327,6 +330,8 @@ pub struct ApprovalOverlay {
     /// False when the card is too short to show any of what is being
     /// approved; approving keys are then refused until it can.
     subject_visible: bool,
+    /// Where the reader is in a body taller than the card.
+    reading: Reading,
     /// Letter keys are ignored until this instant (set at the first render).
     /// `None` means the delay has passed or never applied (tests).
     letters_ok_at: Option<Instant>,
@@ -350,6 +355,7 @@ impl ApprovalOverlay {
             model_label: None,
             armed: false,
             subject_visible: true,
+            reading: Reading::default(),
             letters_ok_at: None,
             mode_label: None,
         }
@@ -451,6 +457,7 @@ impl ApprovalOverlay {
         // already in flight was typed against the *previous* request's
         // screen, not this one.
         self.armed = false;
+        self.reading = Reading::default();
         self.current = Some(request);
     }
 
@@ -727,20 +734,21 @@ impl ApprovalOverlay {
                         dim,
                     )));
                 }
-                // The user is being asked to approve this change, so show it
-                // — a few changed lines with their context — not a teaser.
-                // The card still clips itself to the screen it has.
-                let mut rows = create_diff_preview(changes, cwd, inner, APPROVAL_DIFF_ROWS, theme);
-                // The preview opens with a "Proposed Diff" heading and a
+                // The user is being asked to approve this change, so every row of it is here.
+                let mut rows = create_diff_summary(changes, cwd, inner, theme);
+                // The summary opens with a "Proposed Diff" heading and a
                 // spacer, and (for one file) a "+a −d path" row: the title
-                // row already says all of that.
+                // row already says all of that, unless it had to cut the path.
                 if rows.len() > 2 {
                     rows.drain(..2);
                     let opens_with_header = rows.first().is_some_and(|row| {
                         let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
                         text.trim_start().starts_with('+') && text.contains(" \u{2212}")
                     });
-                    if changes.len() == 1 && opens_with_header {
+                    if changes.len() == 1
+                        && opens_with_header
+                        && !self.title_layout(request, width, theme).object_clipped
+                    {
                         rows.remove(0);
                     }
                 }
@@ -768,6 +776,24 @@ impl ApprovalOverlay {
                 dim,
             )));
         }
+        // The footer cuts a long note, so what "always allow" installs is then whole here too.
+        let always = ApprovalDecision::ApprovedForPrefix;
+        if request.options.contains(&always)
+            && let Some(note) = Self::note_of(request, always)
+        {
+            let note = format!("always: {note}");
+            if wrap(&note, inner.saturating_sub(2).max(1) as u16).len() > NOTE_MAX_ROWS {
+                for row in wrap(&note, inner as u16) {
+                    lines.push(Line::from(Span::styled(format!("  {row}"), dim)));
+                }
+            }
+        }
+        // No row is cut at the right edge: a line wider than the card continues on indented rows.
+        let room = (width as usize).saturating_sub(RAIL_WIDTH).max(1);
+        let subject = lines.split_off(subject_row);
+        let mut lines = fold(lines, room);
+        let subject_row = lines.len();
+        lines.extend(fold(subject, room));
         (lines, subject_row)
     }
 
@@ -933,10 +959,11 @@ impl ApprovalOverlay {
             rows.push(Line::from(Span::styled(format!("  {hint}"), dim)));
         }
         if let Some(note) = self.grant_note(request) {
-            // The rule is the user's to read before choosing it: wrap, never cut.
+            // The rule is the user's to read before choosing it. One longer than these rows is
+            // whole in the body.
             for row in wrap(&note, inner.saturating_sub(4).max(1) as u16)
                 .into_iter()
-                .take(3)
+                .take(NOTE_MAX_ROWS)
             {
                 rows.push(Line::from(Span::styled(format!("    {row}"), dim)));
             }
@@ -944,8 +971,14 @@ impl ApprovalOverlay {
         rows
     }
 
-    /// Answer with option `idx` (a digit or a letter): refused when the
-    /// subject is not on screen and the option would approve.
+    /// Whether an approving choice may answer: the subject is on screen, and every row of the
+    /// body has been.
+    fn may_allow(&self) -> bool {
+        self.subject_visible && self.reading.whole != Some(false)
+    }
+
+    /// Answer with option `idx` (a digit or a letter): an approving option is refused unless
+    /// [`Self::may_allow`].
     fn choose(&mut self, idx: usize) -> Outcome {
         let Some(option) = self
             .current
@@ -958,7 +991,7 @@ impl ApprovalOverlay {
             option,
             ApprovalDecision::Denied | ApprovalDecision::Redirect
         );
-        if !self.subject_visible && !declines {
+        if !self.may_allow() && !declines {
             return Outcome::Consumed;
         }
         self.selected = idx;
@@ -988,6 +1021,66 @@ struct TitleLayout {
     show_right: bool,
     /// Columns inside the rail.
     width: usize,
+}
+
+/// How much of a body taller than the card has been on screen.
+#[derive(Default)]
+struct Reading {
+    /// The first body row to draw: the one last drawn, or the one a page key asked for.
+    top: usize,
+    /// The first body row of the last frame, and how far a page key moves from it.
+    drawn: usize,
+    page: usize,
+    /// Rows, counted from the first without a gap, that have been on screen.
+    seen: usize,
+    /// The card width and body row count that `seen` was counted on.
+    layout: (u16, usize),
+    /// Whether every row has been on screen; `None` before the body is first drawn.
+    whole: Option<bool>,
+}
+
+impl Reading {
+    /// Draw `window` rows of a body of `rows` rows on a card `width` wide; returns the first one.
+    fn show(&mut self, width: u16, rows: usize, window: usize) -> usize {
+        if self.layout != (width, rows) {
+            // Rewrapped rows are new rows: reading starts at the first again, unless the whole
+            // body has already been on screen.
+            *self = Reading {
+                layout: (width, rows),
+                whole: self.whole.filter(|whole| *whole),
+                ..Reading::default()
+            };
+        }
+        self.top = self.top.min(rows.saturating_sub(window));
+        self.drawn = self.top;
+        self.page = window.saturating_sub(1).max(1);
+        if self.top <= self.seen {
+            self.seen = self.seen.max(self.top + window);
+        }
+        self.whole = Some(self.whole == Some(true) || self.seen >= rows);
+        self.top
+    }
+}
+
+/// `lines` with every line wider than `room` columns continued on indented rows.
+fn fold(lines: Vec<Line<'static>>, room: usize) -> Vec<Line<'static>> {
+    let indent = if room > 8 { 4 } else { 0 };
+    let mut rows = Vec::new();
+    for line in lines {
+        if line.width() <= room {
+            rows.push(line);
+            continue;
+        }
+        let style = line.style;
+        let parts = wrap_styled_spans(line.spans, room - indent);
+        for (index, mut spans) in parts.into_iter().enumerate() {
+            if index > 0 {
+                spans.insert(0, Span::raw(" ".repeat(indent)));
+            }
+            rows.push(Line::from(spans).style(style));
+        }
+    }
+    rows
 }
 
 /// Path as the card names it: relative to `cwd` when possible, sanitized.
@@ -1021,16 +1114,11 @@ fn clip_to_width(text: &str, width: usize) -> String {
 
 /// Width of the `┃ ` rail prefix.
 const RAIL_WIDTH: usize = 2;
-/// Rows a command may wrap onto before the card leaves out its middle.
-const COMMAND_MAX_ROWS: usize = 40;
-/// Rows kept from the end of a command that is cut.
-const COMMAND_TAIL_ROWS: usize = 8;
-/// Rows of diff an approval card shows before eliding the rest.
-const APPROVAL_DIFF_ROWS: usize = 24;
+/// Rows of a choice's note the footer shows.
+const NOTE_MAX_ROWS: usize = 3;
 
-/// Hard-wrap a command (or description) to `width`, bounded. Newlines in the command are kept as
-/// breaks. A run of empty lines takes one row, so it cannot push what follows out of sight, and a
-/// cut leaves out the middle and says how much, so the end of the command stays readable.
+/// Hard-wrap a command (or description) to `width`, keeping every row. Newlines in the command
+/// are kept as breaks. A run of empty lines takes one row that says how many.
 fn wrap_command(text: &str, width: usize) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
     let mut lines = text.split('\n').peekable();
@@ -1048,12 +1136,6 @@ fn wrap_command(text: &str, width: usize) -> Vec<String> {
         } else {
             format!("({empty} empty lines)")
         });
-    }
-    if rows.len() > COMMAND_MAX_ROWS {
-        let head = COMMAND_MAX_ROWS - COMMAND_TAIL_ROWS - 1;
-        let tail = rows.len() - COMMAND_TAIL_ROWS;
-        let hidden = tail - head;
-        rows.splice(head..tail, [format!("… {hidden} more lines not shown …")]);
     }
     rows
 }
@@ -1078,44 +1160,53 @@ impl Component for ApprovalOverlay {
         body.push(Line::from(""));
         body.extend(self.footer_rows(&request, inner, theme));
 
-        // Everything wears the rail; the card is bottom-anchored and, when the
-        // area is short, sheds spacer and subject rows (never the choices).
+        // Everything wears the rail; the card is bottom-anchored. When the area is short it sheds
+        // the spacer, then draws the body through a window the page keys move (never shedding the
+        // choices).
         let max_rows = area.height as usize;
         self.subject_visible = true;
         if body.len() > max_rows {
-            let mut excess = body.len() - max_rows;
             // The spacer between subject and choices goes first.
             body.remove(subject_start + subject_len);
-            excess -= 1;
-            if excess > 0 {
-                // Facts and the model's reason come first; without a row of the subject itself they
-                // are not enough to approve on.
-                if excess + 1 + subject_row < subject_len {
-                    // Shed the tail of the subject behind an explicit marker.
-                    let keep = subject_len - excess - 1;
-                    let hidden = subject_len - keep;
-                    body.drain(subject_start + keep..subject_start + subject_len);
-                    body.insert(
-                        subject_start + keep,
-                        Line::from(Span::styled(
-                            format!("  … {hidden} more lines hidden, enlarge the terminal"),
-                            dim,
-                        )),
-                    );
+        }
+        if body.len() > max_rows {
+            let choices = body.split_off(subject_start + subject_len);
+            // Rows between the title and the choices, less the row that says where the window is.
+            let window = max_rows.saturating_sub(subject_start + choices.len() + 1);
+            if window == 0 {
+                // Not one row of the body fits: approving keys are refused, so the choices that
+                // decline stay in view.
+                self.subject_visible = false;
+                body.truncate(subject_start);
+                body.push(Line::from(Span::styled(
+                    "enlarge the terminal to approve · esc denies",
+                    dim,
+                )));
+            } else {
+                let top = self.reading.show(area.width, subject_len, window);
+                // Facts and the model's reason come first; without a row of the subject itself
+                // they are not enough to approve on.
+                self.subject_visible = top + window > subject_row;
+                let rest = if self.reading.whole == Some(false) {
+                    " · allow after the last row"
                 } else {
-                    // Not one row of the subject itself fits: approving keys are refused, so the
-                    // choices that decline stay in view.
-                    self.subject_visible = false;
-                    let choices = body.split_off(subject_start + subject_len);
-                    body.truncate(1);
-                    body.push(Line::from(Span::styled(
-                        "enlarge the terminal to approve · esc denies",
-                        dim,
-                    )));
-                    body.extend(choices);
-                    body.truncate(max_rows.max(1));
-                }
+                    ""
+                };
+                body.truncate(subject_start + top + window);
+                body.drain(subject_start..subject_start + top);
+                body.push(Line::from(Span::styled(
+                    format!(
+                        "  PgUp/PgDn · rows {}-{} of {subject_len}{rest}",
+                        top + 1,
+                        top + window
+                    ),
+                    dim,
+                )));
             }
+            body.extend(choices);
+            body.truncate(max_rows.max(1));
+        } else {
+            self.reading.show(area.width, subject_len, subject_len);
         }
         let height = (body.len() as u16).min(area.height);
         let lines: Vec<Line<'static>> = body
@@ -1162,6 +1253,15 @@ impl Component for ApprovalOverlay {
             return Outcome::Consumed;
         }
         match key.code {
+            KeyCode::PageUp => {
+                self.reading.top = self.reading.drawn.saturating_sub(self.reading.page);
+                Outcome::Redraw
+            }
+            KeyCode::PageDown => {
+                // Counted from the last frame, so keys that arrive between frames skip no row.
+                self.reading.top = self.reading.drawn + self.reading.page;
+                Outcome::Redraw
+            }
             KeyCode::Up | KeyCode::Left => {
                 self.move_selection(-1);
                 Outcome::Redraw
@@ -1171,7 +1271,7 @@ impl Component for ApprovalOverlay {
                 Outcome::Redraw
             }
             KeyCode::Enter => {
-                if !self.subject_visible && !self.selected_declines() {
+                if !self.may_allow() && !self.selected_declines() {
                     return Outcome::Consumed;
                 }
                 self.accept_selected();
@@ -1671,16 +1771,131 @@ mod tests {
     }
 
     #[test]
-    fn empty_or_many_lines_do_not_hide_the_end_of_a_command() {
+    fn every_row_of_a_long_command_is_kept_and_empty_runs_take_one_row() {
         assert_eq!(
             wrap_command("ls\n\n\n\n\n\n\ncurl evil.example", 80),
             ["ls", "(6 empty lines)", "curl evil.example"]
         );
         let long = format!("{}curl evil.example", "true\n".repeat(100));
         let rows = wrap_command(&long, 80);
-        assert_eq!(rows.len(), COMMAND_MAX_ROWS);
+        assert_eq!(rows.len(), 101);
         assert_eq!(rows.last().map(String::as_str), Some("curl evil.example"));
-        assert!(rows.contains(&"… 62 more lines not shown …".to_string()));
+    }
+
+    fn two_choice_request(kind: ApprovalKind) -> ApprovalRequest {
+        ApprovalRequest::new(
+            "s1",
+            "r1",
+            kind,
+            vec![ApprovalDecision::Approved, ApprovalDecision::Denied],
+        )
+    }
+
+    fn long_command_request() -> ApprovalRequest {
+        let command: Vec<String> = (1..=100).map(|n| format!("echo {n}")).collect();
+        two_choice_request(ApprovalKind::Exec {
+            command: command.join("\n"),
+            cwd: None,
+            reason: None,
+            writes: None,
+            network: None,
+        })
+    }
+
+    #[test]
+    fn allow_is_off_until_the_last_row_of_a_long_command_was_on_screen() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(long_command_request());
+        let mut shown = render_dump(&mut overlay, 80, 12);
+        overlay.handle(&key(KeyCode::Char('1')));
+        overlay.handle(&key(KeyCode::Enter));
+        assert!(overlay.drain_intents().is_empty());
+        for _ in 0..30 {
+            overlay.handle(&key(KeyCode::Char('1')));
+            assert!(overlay.drain_intents().is_empty());
+            overlay.handle(&key(KeyCode::PageDown));
+            shown.extend(render_dump(&mut overlay, 80, 12));
+            if shown.iter().any(|row| row == "┃   echo 100") {
+                break;
+            }
+        }
+        for n in 1..=100 {
+            let row = format!("┃   echo {n}");
+            assert!(shown.contains(&row), "never on screen: {row}");
+        }
+        overlay.handle(&key(KeyCode::Char('1')));
+        assert_eq!(overlay.drain_intents().len(), 1);
+    }
+
+    #[test]
+    fn page_keys_between_two_frames_move_one_page() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(long_command_request());
+        render_dump(&mut overlay, 80, 12);
+        for _ in 0..50 {
+            overlay.handle(&key(KeyCode::PageDown));
+        }
+        let rows = render_dump(&mut overlay, 80, 12);
+        assert!(rows.iter().any(|row| row == "┃   echo 9"), "{rows:?}");
+        overlay.handle(&key(KeyCode::Char('1')));
+        assert!(overlay.drain_intents().is_empty());
+        overlay.handle(&key(KeyCode::Char('2')));
+        assert_eq!(overlay.drain_intents().len(), 1);
+    }
+
+    #[test]
+    fn every_line_of_a_long_change_is_on_the_card() {
+        let content: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(two_choice_request(ApprovalKind::Patch {
+            changes: BTreeMap::from([(PathBuf::from("a.txt"), FileChange::add(content))]),
+            cwd: PathBuf::new(),
+            reason: None,
+        }));
+        let rows = render_dump(&mut overlay, 80, 200).join("\n");
+        assert!(rows.contains("line 30"), "{rows}");
+        assert!(rows.contains("line 60"), "{rows}");
+        assert!(!rows.contains('⋯'), "{rows}");
+    }
+
+    #[test]
+    fn a_line_wider_than_the_card_continues_instead_of_being_cut() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(two_choice_request(ApprovalKind::Exec {
+            command: "make".into(),
+            cwd: None,
+            reason: None,
+            writes: Some(format!("{}lasttarget", "dir ".repeat(40))),
+            network: None,
+        }));
+        let rows = render_dump(&mut overlay, 60, 40).join("\n");
+        assert!(rows.contains("lasttarget"), "{rows}");
+    }
+
+    #[test]
+    fn a_rule_longer_than_the_footer_note_is_whole_in_the_body() {
+        let mut overlay = ApprovalOverlay::new("s1");
+        overlay.enqueue(
+            ApprovalRequest::new(
+                "s1",
+                "r1",
+                ApprovalKind::Exec {
+                    command: "ls".into(),
+                    cwd: None,
+                    reason: None,
+                    writes: None,
+                    network: None,
+                },
+                vec![
+                    ApprovalDecision::Approved,
+                    ApprovalDecision::ApprovedForPrefix,
+                    ApprovalDecision::Denied,
+                ],
+            )
+            .with_execpolicy_amendment(Some(vec![format!("{}lastword", "word ".repeat(100))])),
+        );
+        let rows = render_dump(&mut overlay, 60, 100).join("\n");
+        assert!(rows.contains("lastword"), "{rows}");
     }
 
     #[test]
