@@ -5,6 +5,7 @@
 //! - [`Multipart`]: `multipart/form-data` bodies with exact framing.
 //! - [`netpolicy`]: the outbound address policy (SSRF guard) every request passes: resolve once,
 //!   classify every address, connect only to checked addresses, on every redirect hop.
+//! - [`url_target`]: [`parse_url_target`], the one reader for a trust decision on a URL.
 //! - [`CancelToken`]: cooperative cancellation for calls and streams.
 //! - [`sse`]: WHATWG-compliant Server-Sent Events decoding.
 //! - `untrusted` (feature, off by default): tamper-evident wrapping of external text for model input.
@@ -34,6 +35,7 @@ mod system_proxy;
 mod trust;
 #[cfg(feature = "untrusted")]
 pub mod untrusted;
+pub mod url_target;
 pub mod urlguard;
 mod urlredact;
 
@@ -63,6 +65,7 @@ pub use untrusted::{
     wrap_untrusted_envelope, wrap_untrusted_web_text, wrap_untrusted_web_text_with,
     EnvelopeOptions, WrapOptions,
 };
+pub use url_target::{canonical_url_host, parse_url_target, UrlRefusal, UrlTarget};
 
 #[cfg(feature = "async")]
 pub use async_client::{AsyncClient, AsyncStreamResponse, BodyStream, SseStream};
