@@ -224,13 +224,13 @@ impl Hub {
         now: Instant,
     ) -> Result<Opened, String> {
         let svc = self.service(id)?;
-        if svc.backend == Backend::External {
-            return Ok(Opened::External);
-        }
         if let Some(t) = &target
             && !svc.allows(t)
         {
             return Err(format!("{id}: target is not on the service's allow-list"));
+        }
+        if svc.backend == Backend::External {
+            return Ok(Opened::External);
         }
         if self.native {
             host.stop_native()
@@ -665,6 +665,22 @@ mod tests {
     }
 
     // rk-test: pure
+    #[test]
+    fn an_external_service_is_refused_a_target_off_its_allow_list() {
+        let json = FIXTURE.replacen(r#""backend": "embedded""#, r#""backend": "external""#, 1);
+        let mut h = Hub::new(Registry::parse(&json).unwrap());
+        let mut host = FakeHost::default();
+        let off = Url::parse("https://elsewhere.example/").unwrap();
+        assert!(
+            h.open(&mut host, "netflix", Some(off), Instant::now())
+                .is_err()
+        );
+        assert!(matches!(
+            h.open(&mut host, "netflix", None, Instant::now()),
+            Ok(Opened::External)
+        ));
+    }
+
     #[test]
     fn nothing_exists_until_opened() {
         let h = hub();
