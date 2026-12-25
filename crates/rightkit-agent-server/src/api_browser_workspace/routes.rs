@@ -1043,3 +1043,55 @@ async fn profile_get_handler<S: BrowserWorkspaceServices>(
         .collect();
     Ok(Json(json!({ "profiles": profiles })))
 }
+
+#[cfg(test)]
+mod paused_open_tests {
+    use super::*;
+    use crate::api::{lock_recover, SessionRuntimeOptions};
+    use crate::api_browser_workspace::services::DaemonBrowserWorkspaceServices;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_workspace_refuses_to_open_a_browser() {
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().to_str().unwrap();
+        lock_recover(&state.workspace_trust_store, "test.trust")
+            .projects
+            .insert(
+                crate::api::workspace_trust_key(root),
+                crate::api_stores::WorkspaceTrustRecord {
+                    trust: "trusted".to_string(),
+                    approved_by: Some("--trust-workspace".to_string()),
+                    updated_at: String::new(),
+                },
+            );
+        state.create_session_with_options(
+            "paused-open",
+            None,
+            root,
+            "paused",
+            None,
+            SessionRuntimeOptions {
+                permission_mode: Some(rightkit_agent_policy::PermissionMode::Bypass),
+                ..SessionRuntimeOptions::default()
+            },
+        );
+        let services = Arc::new(DaemonBrowserWorkspaceServices::new(state));
+        services.set_paused("paused-open", true).await;
+        let routes = RoutesState {
+            services,
+            state: BrowserWorkspaceState::new(),
+        };
+        // An empty address is refused before any browser starts, so nothing is launched here.
+        let result = open_session_handler(
+            State(routes),
+            Path("paused-open".to_string()),
+            Json(OpenWorkspaceRequest { url: String::new() }),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|(status, _)| status),
+            Some(StatusCode::CONFLICT)
+        );
+    }
+}
