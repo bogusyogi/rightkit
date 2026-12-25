@@ -288,6 +288,10 @@ jobs:
       - name: Give app containers the Windows 11 device permissions
         shell: pwsh
         run: ./scripts/ci/appcontainer-devices.ps1
+      - name: Switch Windows Search on for rightkit-fsindex
+        if: ${{ contains(matrix.tokens, 'rightkit-fsindex') }}
+        shell: powershell
+        run: ./scripts/ci/windows-search.ps1
       - name: Gate shard
         timeout-minutes: 20
         shell: bash
