@@ -70,18 +70,18 @@ func TestTwentyProcessesAppendToOneFileAndEveryRecordIsWhole(t *testing.T) {
 	const writers, each = 20, 60
 	file := filepath.Join(t.TempDir(), "day", "session.ndjson")
 	var all []*exec.Cmd
-	var says bytes.Buffer
+	var says [writers]bytes.Buffer // one each: a buffer takes one writer at a time
 	for w := range writers {
 		c := child(t, "append", "RUNDB_FILE="+file, "RUNDB_COUNT="+strconv.Itoa(each), "RUNDB_WRITER="+string(rune('a'+w))+"w")
-		c.Stderr = &says
+		c.Stderr = &says[w]
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
 		all = append(all, c)
 	}
-	for _, c := range all {
+	for w, c := range all {
 		if err := c.Wait(); err != nil {
-			t.Fatal(err, says.String())
+			t.Fatal(err, says[w].String())
 		}
 	}
 	seen := map[string]bool{}
