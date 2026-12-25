@@ -107,6 +107,7 @@ pub mod main_reveal;
 pub mod menu;
 #[cfg(all(feature = "menubar-helper", target_os = "macos"))]
 pub mod menubar_helper;
+pub mod mini_window;
 pub mod modules;
 pub mod nav;
 pub mod notify;

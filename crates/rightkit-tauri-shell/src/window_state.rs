@@ -5,7 +5,7 @@
 //! clamp, maximised-state memory). Changes: no tokio (debounce on a thread), the state file lives
 //! under the shell's per-app directory, and every label is tracked, not only `main`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -338,6 +338,8 @@ pub struct WindowStateStore {
     /// thread and an exit save, or two labels) can each load, insert only their own entry and
     /// publish, silently dropping the other's; an older scheduled save can also win the rename.
     io: Mutex<()>,
+    /// Labels whose geometry is a passing one (mini mode) and is not saved.
+    held: Mutex<HashSet<String>>,
 }
 
 impl WindowStateStore {
@@ -346,6 +348,7 @@ impl WindowStateStore {
             dir,
             generations: Mutex::new(HashMap::new()),
             io: Mutex::new(()),
+            held: Mutex::default(),
         }
     }
     fn io_lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -353,6 +356,19 @@ impl WindowStateStore {
     }
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stop saving `label`'s geometry until [`Self::release`]; what was saved before stays.
+    pub fn hold(&self, label: &str) {
+        self.held().insert(label.to_owned());
+    }
+
+    pub fn release(&self, label: &str) {
+        self.held().remove(label);
     }
     fn generation(&self, label: &str) -> Arc<AtomicU64> {
         Arc::clone(
@@ -587,7 +603,7 @@ impl WindowStateStore {
         geometry: Option<(f64, f64, f64, f64)>,
     ) -> Result<(), String> {
         let _io = self.io_lock();
-        if self.generation(label).load(Ordering::SeqCst) != token {
+        if self.generation(label).load(Ordering::SeqCst) != token || self.held().contains(label) {
             return Ok(());
         }
         let mut store = load_store(&self.dir);
@@ -757,6 +773,38 @@ fn apply_visibility<T: RestoreTarget>(
 #[cfg(test)]
 mod publication_order_tests {
     use super::*;
+
+    // rk-test: pure
+    #[test]
+    fn a_held_window_keeps_what_was_saved_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WindowStateStore::new(dir.path().to_owned());
+        let publish = |x: f64| {
+            let token = store.begin_save("main");
+            let monitor = MonitorSnapshot {
+                x: 0.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1080.0,
+                scale: 1.0,
+                work_x: 0.0,
+                work_y: 0.0,
+                work_width: 1920.0,
+                work_height: 1080.0,
+            };
+            let geometry = Some((x, 2.0, 300.0, 400.0));
+            store
+                .publish_generation("main", token, monitor, false, false, geometry)
+                .unwrap();
+        };
+        publish(1.0);
+        store.hold("main");
+        publish(50.0);
+        assert_eq!(store.saved("main").unwrap().x, 1.0);
+        store.release("main");
+        publish(70.0);
+        assert_eq!(store.saved("main").unwrap().x, 70.0);
+    }
 
     #[test]
     fn newer_immediate_save_invalidates_paused_same_label_snapshot() {
