@@ -2788,7 +2788,7 @@
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-tauri-shell/src/main.rs",
       "files": {
-        "Cargo.toml": "8db9a8b28615b4b0ad9101c73e5238c7b815f849a43d4b32d3ce73f95342606f",
+        "Cargo.toml": "9173835e7de2fb60b94d9118a40a3f39080a04d5e9cf94d1a26330b938614c03",
         "README.md": "94cc0718b25d9863e15d87fb9a50c0ce71bc35774afe6e8aa27510fe0f52dec0",
         "src/main.rs": "2a559b53f5487b04891cb7eb57fe0812f37c4d423aba9bd30854f449c73f4f3f"
       },
@@ -4423,7 +4423,7 @@
       "pkId": "PK163",
       "id": "ci/consumers/rightkit-agent-demo/src/main.rs",
       "files": {
-        "Cargo.toml": "66e3b478e2d941a87833ab2d420d6042013c5a03712f816afd0afb811e62ff85",
+        "Cargo.toml": "d59aae98a27cf0ac921eb5a135b8fb643d5f60211455cf986e43999423f7ea34",
         "README.md": "07e2070360e741e4947d7b18f47f48ce0353ccb8cbc1a26a5ae2e28de449551a",
         "src/main.rs": "8362bb912ee7a30b930d01b7af7d11228e38b241e2f3161b64a6a2afa29a7768"
       }
