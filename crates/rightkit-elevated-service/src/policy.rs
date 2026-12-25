@@ -17,7 +17,7 @@ use windows::Win32::Security::{
 };
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_READ, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
     GetFinalPathNameByHandleW, VOLUME_NAME_DOS, VOLUME_NAME_GUID,
 };
 use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
@@ -465,16 +465,20 @@ fn may_open_as_thread() -> bool {
     read.is_ok() && level.0 >= SecurityImpersonation.0
 }
 
-/// Opens a file or a folder for reading, held so that nobody can write, delete or rename it meanwhile.
+/// Opens a file or a folder for reading, held so that nobody can delete or rename it meanwhile, nor write a file.
+/// A folder still takes writes: refusing them would stop renames into it, in System32 too, for as long as a run lasts.
 fn hold(path: &Path, is_dir: bool, flags: u32) -> Option<File> {
-    let folder = if is_dir {
-        FILE_FLAG_BACKUP_SEMANTICS.0
+    let (folder, share) = if is_dir {
+        (
+            FILE_FLAG_BACKUP_SEMANTICS.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
     } else {
-        0
+        (0, FILE_SHARE_READ)
     };
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .share_mode(FILE_SHARE_READ.0)
+        .share_mode(share.0)
         .custom_flags(flags | folder)
         .open(path)
         .ok()?;
@@ -848,6 +852,11 @@ fn holds_launcher(arg: &str) -> bool {
     })
 }
 
+/// An argument that would have the program start something nobody pinned.
+fn starts_something(arg: &str, verb: bool) -> bool {
+    arg.starts_with('@') || (!verb && holds_launcher(arg)) || arg.contains("://")
+}
+
 pub fn resolve(argv: &[String], cwd: Option<&str>, who: LookUp) -> Result<Resolved, Refusal> {
     let folder_unsafe = || {
         refuse(
@@ -971,19 +980,22 @@ pub fn resolve(argv: &[String], cwd: Option<&str>, who: LookUp) -> Result<Resolv
         return Err(interpreter());
     }
     let rest = &argv[1..];
+    let cannot_pin = || {
+        refuse(
+            "unsupported_interpreter",
+            &format!(
+                "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
+                config().app_name
+            ),
+        )
+    };
     let mut run = vec![program_text];
     let mut pins: Vec<Pin> = Vec::new();
     let row = allowed_command(&program, &folder, rest);
     for (at, arg) in rest.iter().enumerate() {
         let verb = at == 0 && row.is_some_and(|row| row.first_is_verb);
-        if arg.starts_with('@') || (!verb && holds_launcher(arg)) || arg.contains("://") {
-            return Err(refuse(
-                "unsupported_interpreter",
-                &format!(
-                    "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
-                    config().app_name
-                ),
-            ));
+        if starts_something(arg, verb) {
+            return Err(cannot_pin());
         }
     }
     // A row fixes every argument to something that is not a path, so there is nothing to prove.
@@ -996,11 +1008,23 @@ pub fn resolve(argv: &[String], cwd: Option<&str>, who: LookUp) -> Result<Resolv
         }
         for (arg, given) in rest.iter().zip(&mut given) {
             if let Some(path) = prove_argument(who, arg, &folder, &mut pins)? {
+                // `run` reads this path back as the argument: what it would refuse there is refused now, before the
+                // owner is asked.
+                if starts_something(&path, false) {
+                    return Err(cannot_pin());
+                }
+                shape(&path)?;
                 *given = path;
             }
         }
     }
     run.extend(given);
+    if !run.iter().all(|a| text_ok(a)) {
+        return Err(refuse(
+            "invalid",
+            "a control or invisible character in a path of the command",
+        ));
+    }
     pins.sort_by(|a, b| a.path.cmp(&b.path));
     pins.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.hash == b.hash);
     let program_id = pins_digest(&program_pin, &pins);
@@ -1780,6 +1804,32 @@ mod tests {
         assert!(File::open(&path).is_ok());
         drop(held);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_held_folder_still_takes_writes_but_stays_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("f10-held-dir-{}", std::process::id()));
+        let outside = dir.with_extension("outside");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&outside, "a").unwrap();
+        let held = hold(&dir, true, 0).unwrap();
+        std::fs::write(dir.join("new"), "a").unwrap();
+        std::fs::rename(&outside, dir.join("moved-in")).unwrap();
+        assert!(std::fs::rename(&dir, dir.with_extension("moved")).is_err());
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_check_answers_is_accepted_again_as_run_sends_it() {
+        crate::install_test_config();
+        let first = resolve(&args(&["hostname", r"drivers\etc\hosts"]), None)
+            .unwrap_or_else(|r| panic!("{}", r.message));
+        assert!(Path::new(&first.argv[1]).is_absolute(), "{}", first.argv[1]);
+        let again =
+            resolve(&first.argv, Some(&first.cwd)).unwrap_or_else(|r| panic!("{}", r.message));
+        assert_eq!(again.argv, first.argv);
+        assert_eq!(again.program_id, first.program_id);
     }
 
     #[test]
