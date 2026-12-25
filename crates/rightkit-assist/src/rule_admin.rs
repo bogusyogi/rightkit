@@ -874,4 +874,52 @@ mod job_error_tests {
             "not_found"
         );
     }
+
+    impl crate::rule_runner::RuleHost for Host {
+        type Store = Shared;
+        fn store(&self) -> Shared {
+            self.store.clone()
+        }
+        fn now(&self) -> i64 {
+            10
+        }
+        fn raise_notice(
+            &self,
+            item: rightkit_agent_engine_attention::inbox::NewInboxItem,
+        ) -> Result<rightkit_agent_engine_attention::inbox::RaiseOutcome, String> {
+            self.seen.borrow_mut().push(format!("notice:{}", item.id));
+            Ok(rightkit_agent_engine_attention::inbox::RaiseOutcome::Created { id: item.id })
+        }
+        fn notice_raised(&self, _: &str) {}
+        fn start_run(
+            &self,
+            _: &crate::instruction::StandingInstruction,
+            _: &str,
+            _: &mut dyn FnMut() -> bool,
+        ) -> crate::rule_runner::RunStart {
+            crate::rule_runner::RunStart::Skipped
+        }
+        fn warn(&self, event: &str, _: Value) {
+            self.seen.borrow_mut().push(event.to_string());
+        }
+    }
+
+    #[test]
+    fn the_same_schedule_on_two_days_raises_two_notices() {
+        let host = host("two-days");
+        let rule = json!({
+            "id": "r1",
+            "trigger": { "type": "schedule", "schedule_id": "morning-brief" },
+            "action": { "type": "notify", "text": "hello" },
+        });
+        assert!(call(&host, RULE_PROPOSE, &rule).is_ok());
+        assert!(call(&host, RULE_APPROVE, &json!({ "id": "r1", "revision": 1 })).is_ok());
+        let first = 1_796_000_000;
+        crate::rule_runner::fire_schedule(&host, "morning-brief", first);
+        crate::rule_runner::fire_schedule(&host, "morning-brief", first + 24 * 60 * 60);
+        let seen = host.seen.borrow();
+        let notices: Vec<&String> = seen.iter().filter(|e| e.starts_with("notice:")).collect();
+        assert_eq!(notices.len(), 2, "{seen:?}");
+        assert_ne!(notices[0], notices[1]);
+    }
 }
