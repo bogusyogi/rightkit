@@ -714,7 +714,10 @@ impl RetainedPublish {
         let Some(previous) = self.previous else {
             return Ok(());
         };
-        let report = crate::tree::remove_tree(&previous, &crate::tree::RemoveOptions::new());
+        let report = crate::tree::remove_tree(
+            &previous,
+            &crate::tree::RemoveOptions::new().remove_read_only(true),
+        );
         match report {
             Ok(r) if r.retained == 0 => Ok(()),
             Ok(_) => Err(FsError::ReplacedButPostStepFailed {
@@ -747,9 +750,9 @@ impl RetainedPublish {
                 if std::fs::symlink_metadata(&self.dest).is_ok() {
                     std::fs::rename(&self.dest, &failed).map_err(|e| FsError::io(&self.dest, e))?;
                 }
-                if let Err(e) = crate::atomic::rename_exclusive(previous, &self.dest) {
+                if let Err(e) = rename_dir_exclusive(previous, &self.dest) {
                     if failed.exists() {
-                        let _ = crate::atomic::rename_exclusive(&failed, &self.dest);
+                        let _ = rename_dir_exclusive(&failed, &self.dest);
                     }
                     return Err(e);
                 }
@@ -811,7 +814,7 @@ pub fn publish_dir_retaining(src: &Path, dest: &Path) -> Result<RetainedPublish>
         Ok(meta) if meta.file_type().is_symlink() => Err(FsError::Symlink(dest.to_path_buf())),
         Ok(meta) if !meta.is_dir() => Err(FsError::NotADirectory(dest.to_path_buf())),
         Ok(_) => {
-            crate::atomic::rename_exclusive(dest, &marker)?;
+            rename_dir_exclusive(dest, &marker)?;
             match rename_dir_exclusive(src, dest) {
                 Ok(()) => {
                     sync_parents(src, dest)?;

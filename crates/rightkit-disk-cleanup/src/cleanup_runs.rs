@@ -32,6 +32,18 @@ pub fn drop_developer_items(report: &mut cs::Report, is_developer: &dyn Fn(&str)
     totals(report);
 }
 
+/// A saved report as it may be shown now: without developer findings while those are off.
+pub fn cached_report(
+    mut report: cs::Report,
+    developer_on: bool,
+    is_developer: &dyn Fn(&str) -> bool,
+) -> cs::Report {
+    if !developer_on {
+        drop_developer_items(&mut report, is_developer);
+    }
+    report
+}
+
 /// Adds the host's own items (`items`, read only when `developer_on`) when developer items are on,
 /// or drops every developer item when they are off, then sorts the report the way the core scan
 /// does (category, then largest first) and recomputes the totals.
@@ -209,7 +221,7 @@ fn deleted_secs(entry: &rightkit_fs::TrashEntry) -> i64 {
 /// read is unknown, never missing.
 #[cfg(windows)]
 pub fn bin_lookup(item: &cs::ActivityItem) -> cs::BinLookup {
-    let Ok(bin) = rightkit_fs::trash::list() else {
+    let Ok(bin) = rightkit_fs::trash::list_for(std::path::Path::new(&item.path)) else {
         return cs::BinLookup::Unknown;
     };
     let wanted = std::path::PathBuf::from(&item.path);
@@ -246,7 +258,8 @@ pub fn restore_from_bin(home: &std::path::Path, id: &str) -> Result<cs::RestoreR
         .into_iter()
         .find(|a| a.id == id)
         .ok_or("No such action")?;
-    let bin = rightkit_fs::trash::list().map_err(|e| e.to_string())?;
+    // Only items under `home` are restored, so only that drive's bin is read.
+    let bin = rightkit_fs::trash::list_for(home).map_err(|e| e.to_string())?;
     let mut journal = cs::RestoreJournal::open(home, id)?;
     let mut restored_items = Vec::new();
     let mut result = cs::RestoreResult::default();
@@ -334,4 +347,248 @@ pub fn restore_from_bin(home: &std::path::Path, id: &str) -> Result<cs::RestoreR
     }
     journal.close();
     Ok(result)
+}
+
+impl<T: Clone + Send + 'static> ScanFlight<Result<T, String>> {
+    /// [`ScanFlight::run`] with the scan on its own thread named `name`; `panicked` is the error
+    /// when that thread dies.
+    pub fn run_on_thread(
+        &self,
+        name: &str,
+        scan: fn() -> Result<T, String>,
+        panicked: &str,
+    ) -> Result<T, String> {
+        self.run(|| {
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(scan)
+                .map_err(|e| e.to_string())?
+                .join()
+                .map_err(|_| panicked.to_string())?
+        })
+    }
+}
+
+/// One full scan: the rules, the host's own findings merged by `merge`, the identity stamps on
+/// Windows, then `save`. Timings and a failed save go to `log`.
+pub fn scan_and_save<E: std::fmt::Display>(
+    home: &std::path::Path,
+    merge: impl FnOnce(&mut cs::Report),
+    save: impl FnOnce(&cs::Report) -> Result<(), E>,
+    log: &dyn Fn(&str),
+) -> Result<cs::Report, String> {
+    let started = Instant::now();
+    let running = cs::running_process_names();
+    let mut report = cs::scan(home, &running)?;
+    merge(&mut report);
+    #[cfg(windows)]
+    stamp_identities(&mut report);
+    let scan_ms = started.elapsed().as_millis();
+    let saved = Instant::now();
+    if let Err(error) = save(&report) {
+        log(&format!("saving cleanup findings failed: {error}"));
+    }
+    log(&format!(
+        "cleanup scan done: scan {scan_ms} ms, {} findings, save {} ms",
+        report.findings.len(),
+        saved.elapsed().as_millis(),
+    ));
+    Ok(report)
+}
+
+/// [`scan_and_save`] as background work: the calling thread drops to low priority, what
+/// `exclusive` returns (the host's guard against other disk scans) is held until the scan is saved,
+/// and on macOS the memory the scan freed is handed back to the system.
+pub fn background_scan_and_save<G, E: std::fmt::Display>(
+    home: &std::path::Path,
+    exclusive: impl FnOnce() -> G,
+    merge: impl FnOnce(&mut cs::Report),
+    save: impl FnOnce(&cs::Report) -> Result<(), E>,
+    log: &dyn Fn(&str),
+) -> Result<cs::Report, String> {
+    rightkit_sys::thread::low_priority();
+    let _exclusive = exclusive();
+    let report = scan_and_save(home, merge, save, log)?;
+    #[cfg(target_os = "macos")]
+    rightkit_sysmem::release_free_memory();
+    Ok(report)
+}
+
+#[cfg(windows)]
+fn trashed(_home: &std::path::Path, item: &cs::ActivityItem) -> cs::BinLookup {
+    bin_lookup(item)
+}
+
+#[cfg(not(windows))]
+fn trashed(home: &std::path::Path, item: &cs::ActivityItem) -> cs::BinLookup {
+    cs::trash_lookup(home, item)
+}
+
+/// Applies the requests: on Windows their identities are confirmed first, and what the host or
+/// that check refused is listed with the skipped items.
+pub fn apply(
+    home: &std::path::Path,
+    items: Vec<cs::Request>,
+    extra: &[cs::CleanupRule],
+    refused: Vec<cs::Skipped>,
+    plan: Option<&str>,
+    run: Option<&str>,
+    trasher: &mut dyn FnMut(&std::path::Path) -> Result<(), String>,
+) -> Result<cs::ApplyResult, String> {
+    #[cfg(windows)]
+    let mut refused = refused;
+    #[cfg(windows)]
+    let (items, confirmed) = confirm_identities(items);
+    #[cfg(windows)]
+    refused.extend(confirmed);
+    let mut result = cs::apply_run_with_rules(
+        home,
+        &items,
+        &mut cs::running_process_list,
+        extra,
+        plan,
+        run,
+        trasher,
+        &mut |item| trashed(home, item),
+    )?;
+    result.skipped.extend(refused);
+    Ok(result)
+}
+
+/// The counts a host logs for one apply or restore.
+pub fn run_fields(
+    requested: usize,
+    done: usize,
+    bytes: u64,
+    skipped: &[cs::Skipped],
+) -> serde_json::Value {
+    serde_json::json!({
+        "requested": requested,
+        "moved": done,
+        "bytes": bytes,
+        "skipped": skipped.len(),
+        "skipped_by_reason": skipped_by_reason(skipped),
+    })
+}
+
+/// The counts a host logs for one restore: every item of the run was asked for, so the request is
+/// what came back and what was skipped.
+pub fn restore_fields(result: &cs::RestoreResult) -> serde_json::Value {
+    run_fields(
+        result.restored_items + result.skipped.len(),
+        result.restored_items,
+        result.restored_bytes,
+        &result.skipped,
+    )
+}
+
+/// The Trash move of a cleanup. Only on macOS and Windows, where [`restore`] and [`history`] can
+/// find the item again; every other system refuses.
+///
+/// # Errors
+///
+/// Why the item was not moved.
+#[cfg(any(target_os = "macos", windows))]
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    rightkit_fs::move_to_trash(path)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The Trash move of a cleanup. Only on macOS and Windows, where [`restore`] and [`history`] can
+/// find the item again; every other system refuses.
+///
+/// # Errors
+///
+/// Always, on this system.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn move_to_trash(_path: &std::path::Path) -> Result<(), String> {
+    Err("moving to the Trash is available on macOS and Windows only".to_string())
+}
+
+#[derive(serde::Serialize)]
+pub struct CleanupHistory {
+    pub actions: Vec<cs::Activity>,
+    pub warnings: Vec<String>,
+}
+
+pub fn history(home: &std::path::Path) -> Result<CleanupHistory, String> {
+    let (actions, warnings) = cs::history_warned(home, &mut |item| trashed(home, item))?;
+    Ok(CleanupHistory { actions, warnings })
+}
+
+#[cfg(not(windows))]
+pub fn restore(home: &std::path::Path, id: &str) -> Result<cs::RestoreResult, String> {
+    cs::restore(home, id)
+}
+
+#[cfg(windows)]
+pub fn restore(home: &std::path::Path, id: &str) -> Result<cs::RestoreResult, String> {
+    restore_from_bin(home, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(category: &str, bytes: u64) -> cs::Finding {
+        serde_json::from_value(serde_json::json!({
+            "id": category, "rule_id": category, "category": category, "name": category,
+            "path": "/x", "bytes": bytes, "partial": false, "eligible": true, "risk": "safe",
+            "preselected": false, "reason": "", "action": "", "dev": "0", "ino": "0",
+        }))
+        .unwrap()
+    }
+
+    fn saved() -> cs::Report {
+        cs::Report {
+            findings: vec![finding("developer", 4), finding("caches", 1)],
+            safe_bytes: 5,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_saved_report_loses_developer_findings_only_while_they_are_off() {
+        let developer = |category: &str| category == "developer";
+        let off = cached_report(saved(), false, &developer);
+        assert_eq!(off.findings.len(), 1);
+        assert_eq!(off.safe_bytes, 1);
+        let on = cached_report(saved(), true, &developer);
+        assert_eq!(on.findings.len(), 2);
+        assert_eq!(on.safe_bytes, 5);
+    }
+
+    #[test]
+    fn a_restore_asked_for_what_came_back_and_what_was_skipped() {
+        let fields = restore_fields(&cs::RestoreResult {
+            restored_items: 2,
+            restored_bytes: 9,
+            skipped: vec![cs::Skipped {
+                path: "/x".into(),
+                reason: "gone: /x".into(),
+            }],
+            warnings: Vec::new(),
+        });
+        assert_eq!(fields["requested"], 3);
+        assert_eq!(fields["moved"], 2);
+        assert_eq!(fields["skipped"], 1);
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    #[test]
+    fn a_system_without_a_cleanup_restore_moves_nothing_to_the_trash() {
+        let refused = move_to_trash(std::path::Path::new("/nowhere"));
+        assert_eq!(
+            refused,
+            Err("moving to the Trash is available on macOS and Windows only".to_string())
+        );
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_path_that_is_not_there_is_not_moved_to_the_trash() {
+        let missing = std::env::temp_dir().join("rightkit-cleanup-no-such-item");
+        assert!(move_to_trash(&missing).is_err());
+    }
 }

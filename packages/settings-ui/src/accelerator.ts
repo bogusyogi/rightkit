@@ -1,6 +1,6 @@
 // Accelerator strings as a desktop host stores them ("Ctrl+Shift+V"): split, compare, and record one from the keyboard.
 // Imports only `react`.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const chordKeys = (chord: string): string[] => (chord === "+" ? ["+"] : chord.split(/\+(?=.)/).filter(Boolean));
 
@@ -60,4 +60,79 @@ export function useAcceleratorCapture(active: boolean, meta: string, onChord: (c
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [active]);
+}
+
+/** The shortcuts the system refused, as the dictation host reports them. */
+export interface HotkeyConflict {
+  shortcuts: string[];
+  message: string;
+}
+
+export interface ShortcutBinding<Id extends string, Key extends string> {
+  id: Id;
+  /** The setting that holds a chosen chord; null for a fixed shortcut. */
+  key: Key | null;
+  fallback: string;
+}
+
+/** The saved chord of a shortcut, else its default. */
+export const chordOf = <Key extends string>(def: { key: Key | null; fallback: string }, values: Partial<Record<Key, string>> | null): string =>
+  (def.key && values?.[def.key]) || def.fallback;
+
+/** Whether a chord of the person's own is saved for a shortcut. */
+export const isCustomChord = <Key extends string>(def: { key: Key | null }, values: Partial<Record<Key, string>> | null): boolean =>
+  !!def.key && !!values?.[def.key];
+
+export type ShortcutProblem<Id extends string> = { kind: "inUse"; chord: string; by: Id } | { kind: "failed"; reason: unknown };
+
+/** Rebinding a table of shortcuts: which one is recording, refusing a chord another one has, saving, and what went wrong. */
+export function useShortcutBindings<Id extends string, Key extends string>({ table, values, meta, save, saved }: {
+  table: readonly ShortcutBinding<Id, Key>[];
+  values: Partial<Record<Key, string>> | null;
+  /** The name of the meta key in a chord. */
+  meta: string;
+  save(key: Key, chord: string): Promise<unknown>;
+  /** Runs after a chord was saved. */
+  saved(): void;
+}) {
+  const [recording, setRecording] = useState<Id | null>(null);
+  const [problem, setProblem] = useState<ShortcutProblem<Id> | null>(null);
+  const [applying, setApplying] = useState(false);
+
+  const apply = async (key: Key, chord: string) => {
+    setProblem(null);
+    setApplying(true);
+    try {
+      await save(key, chord);
+      saved();
+    } catch (reason) {
+      setProblem({ kind: "failed", reason });
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  useAcceleratorCapture(
+    recording !== null,
+    meta,
+    (chord) => {
+      const def = table.find((d) => d.id === recording);
+      setRecording(null);
+      if (!def?.key) return;
+      const other = table.find((d) => d.id !== def.id && sameChord(chordOf(d, values), chord));
+      if (other) setProblem({ kind: "inUse", chord, by: other.id });
+      else void apply(def.key, chord);
+    },
+    () => setRecording(null),
+  );
+
+  return {
+    recording,
+    toggle: (id: Id) => setRecording((current) => (current === id ? null : id)),
+    stop: (id: Id) => setRecording((current) => (current === id ? null : current)),
+    problem,
+    setProblem,
+    applying,
+    reset: (def: ShortcutBinding<Id, Key>) => { if (def.key) void apply(def.key, def.fallback); },
+  };
 }

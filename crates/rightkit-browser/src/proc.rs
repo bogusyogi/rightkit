@@ -70,8 +70,27 @@ impl ChromeChild {
         }
     }
 
+    /// The exit status once the leader has exited. Unix looks without reaping, then lets
+    /// `wait_or_kill` signal the helpers while the unreaped leader still holds the group id, and
+    /// reap. A plain `try_wait` would reap first and leave the helpers running.
     fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         match self {
+            #[cfg(unix)]
+            Self::Owned(child) => {
+                use rightkit_child_process::WaitOutcome;
+                if !child
+                    .process_handle()?
+                    .wait_exited_timeout(Duration::ZERO)?
+                {
+                    return Ok(None);
+                }
+                match child.wait_or_kill(Duration::ZERO)? {
+                    WaitOutcome::Exited(status) | WaitOutcome::Terminated(status) => {
+                        Ok(Some(status))
+                    }
+                }
+            }
+            #[cfg(not(unix))]
             Self::Owned(child) => child.try_wait(),
             #[cfg(windows)]
             Self::Confined(child) => child.try_wait(),
@@ -163,9 +182,9 @@ impl ChromeProc {
         self.begin_transport_shutdown();
         #[cfg(unix)]
         {
-            if !matches!(self.child.try_wait(), Ok(Some(_))) {
-                self.child.wait_or_kill(grace)?;
-            }
+            // Also for a leader that already exited: its helpers are still in the group. After a
+            // reap this signals nothing.
+            self.child.wait_or_kill(grace)?;
         }
         // Windows: always terminate the retained job, even when the browser process has
         // already exited: its renderer/GPU/utility helpers outlive it and keep the profile
@@ -1074,6 +1093,37 @@ mod tests {
         assert!(!session.contains("fixture_chrome_args"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_leader_that_exits_on_its_own_takes_its_helpers_with_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("helper.pid");
+        let mut command = OwnedCommand::new("/bin/sh");
+        command
+            .command_mut()
+            .args(["-c", "sleep 30 & echo $! > \"$1\"", "leader"])
+            .arg(&file);
+        let mut leader = ChromeChild::Owned(command.spawn().unwrap());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while leader.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "leader did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let helper = std::fs::read_to_string(&file).unwrap();
+        let alive = || {
+            std::process::Command::new("/bin/kill")
+                .args(["-0", helper.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        while alive() {
+            assert!(std::time::Instant::now() < deadline, "helper survived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn profile_path_is_one_native_argv_element() {
         let temp = tempfile::tempdir().unwrap();
@@ -1085,7 +1135,16 @@ mod tests {
         let pipe = devtools_pipe().unwrap();
         let mut cmd = chrome_command(Path::new("unused-chrome"), &[arg], &pipe);
         let argv: Vec<_> = cmd.command_mut().get_args().map(|a| a.to_owned()).collect();
-        assert_eq!(argv, vec![expected]);
+        // Windows names the two inherited handles ahead of the caller's arguments.
+        #[cfg(windows)]
+        let expected_argv = {
+            let (read, write) = pipe.child_values;
+            let flag = format!("--remote-debugging-io-pipes={read},{write}");
+            vec![OsString::from(flag), expected]
+        };
+        #[cfg(not(windows))]
+        let expected_argv = vec![expected];
+        assert_eq!(argv, expected_argv);
     }
 
     // APFS (macOS) rejects non-UTF-8 file names with EILSEQ; Linux filesystems accept them.

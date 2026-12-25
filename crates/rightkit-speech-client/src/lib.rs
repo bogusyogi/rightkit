@@ -11,24 +11,30 @@
 //! HeardRight's engine. The API is a superset of `orthic-speech-client` 0.1, so
 //! HeardRight/CutRight swap the dependency only. See `API.md`.
 
+mod batch;
 mod capture;
+pub mod card_feed;
 mod cues;
 #[cfg(feature = "dictation")]
 pub mod dictation;
-mod host;
+pub mod host;
 mod preflight;
 mod protocol;
 mod route;
 mod session_watch;
 mod stage;
+pub mod voice_card;
 
+pub use batch::batch_stall_timeout;
 pub use capture::{
     decide as decide_capture, AcquireOutcome, CaptureArbiter, CaptureCommand, CaptureDecision,
     CaptureOwner, CapturePhase, CaptureReply, CaptureRole, CaptureStatus, HeartbeatOutcome,
     ReleaseOutcome, CAPTURE_HEARTBEAT_MS, CAPTURE_LEASE_MS, CAPTURE_RESERVATION_MS,
 };
 pub use cues::{parse_srt_cues, Cue};
-pub use host::{answers_handshake, ensure_host, HostLaunch, Stance};
+pub use host::{
+    answers_handshake, ensure_host, ensure_installed_host, HostLaunch, InstalledHost, Stance,
+};
 pub use preflight::preflight_file;
 pub use route::{transcribe_via_running_host, LocalReason, RouteOutcome, ServiceRoute};
 pub use session_watch::{
@@ -200,6 +206,13 @@ pub fn read_live_record(suite_root: &Path) -> Option<ServiceRecord> {
         endpoint: r.endpoint.clone(),
         engine_version: r.host_version().to_string(),
     })
+}
+
+/// True when a speech service is live under the machine's suite root right now.
+pub fn service_running() -> bool {
+    default_suite_root()
+        .ok()
+        .is_some_and(|root| read_live_record(&root).is_some())
 }
 
 fn read_installed(suite_root: &Path) -> Option<InstalledEngine> {

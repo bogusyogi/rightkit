@@ -24,7 +24,7 @@ db-adapter = ["dep:rightkit-db", "rightkit-db/encrypted-lifecycle", "dep:sha2"]
 # OS-bound keys (`protected_key`): a Secure Enclave P-256 key on macOS, a Windows Hello key credential
 # on Windows, typed `Unsupported` elsewhere; sign, seal and unseal after OS user verification, plus a
 # PIN-derived wrap. Needs a signed app with the keychain-access-groups entitlement on macOS.
-protected-key = ["dep:rightkit-crypto", "dep:windows"]
+protected-key = ["dep:windows"]
 
 [[bin]]
 name = "rightkit-credentials"
@@ -39,7 +39,7 @@ zeroize = "1.9"
 rightkit-child-process = { version = "0.5.12", path = "../rightkit-child-process" }
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", optional = true, default-features = false }
 sha2 = { version = "0.11", optional = true }
-rightkit-crypto = { version = "0.1.2", path = "../rightkit-crypto", optional = true }
+rightkit-crypto = { version = "0.1.2", path = "../rightkit-crypto" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
@@ -47,8 +47,8 @@ block2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", optional = true, features = ["NSError", "NSString", "NSObject"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", optional = true, features = ["Foundation", "Security_Credentials", "Security_Credentials_UI", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Threading"] }
+windows = { workspace = true, optional = true }
+windows-sys = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }

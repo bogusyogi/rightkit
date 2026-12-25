@@ -450,7 +450,7 @@ test("[T6] mirror-root-artifact in a split mirrors a file from the bound target 
 
 /** A Tauri-shaped fixture app, a snapshot of its commit and a LIVE door run naming them; `targetExtra` shapes the mac target. */
 function splitApp(t, { targetExtra = {}, files = {} } = {}) {
-  const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" }, targetExtra, files });
+  const config = fixture({ platform: "mac", macSigning: true, targetExtra: { macPackage: {}, notarize: { app: "Fixture.app", file: "fixture.dmg" }, sign: { prePackageFiles: ["Fixture.app"] }, prePackage: undefined, package: undefined, ...targetExtra }, files });
   const repo = fs.realpathSync(path.dirname(config));
   const c1 = fixtureGit(repo, "rev-parse", "HEAD"); const tree = fixtureGit(repo, "rev-parse", `${c1}^{tree}`);
   const snap = path.join(tmp(t, "rk-art-snap-"), "snapshot");
@@ -462,8 +462,10 @@ function splitApp(t, { targetExtra = {}, files = {} } = {}) {
   fs.writeFileSync(path.join(runsDir, `${nonce}.json`), JSON.stringify({ pid: process.pid, commit: c1, tree, stage: "package", source: { checkout: repo, snapshot: fs.realpathSync(snap), commit: c1, tree, appDir: "." }, run: { pid: process.pid, commit: c1, tree, stage: "package", source: { checkout: repo, snapshot: fs.realpathSync(snap), commit: c1, tree, appDir: "." } } }));
   const toolLog = path.join(tmp(t, "rk-art-log-"), "tools.log");
   const bound = path.join(tmp(t, "rk-art-bound-"), "target");
-  const env = { ...managedEnv(config, { platform: "mac" }), RK_GATE_RUN: nonce, RK_GATE_CHECKOUT: repo, CARGO_TARGET_DIR: bound, RIGHT_RELEASE_TEST_TOOL_LOG: toolLog };
-  const run = (e = env) => spawnSync(process.execPath, [path.join(HERE, "build-release.mjs"), "--platform", "mac", "--config", path.join(fs.realpathSync(snap), path.basename(config))], { cwd: fs.realpathSync(snap), env: e, encoding: "utf8" });
+  const env = { ...managedEnv(config, { platform: "mac" }), RK_GATE_RUN: nonce, RK_GATE_CHECKOUT: repo, CARGO_TARGET_DIR: bound, RIGHT_RELEASE_TEST_TOOL_LOG: toolLog,
+    // These rules belong to the half that compiles, which runs only as a gate step.
+    GATE_COMMIT: c1, GATE_HOME: tmp(t, "rk-art-gate-"), GATE_WORKSPACE: "app", GATE_LANE: "build", GATE_TARGET_DIR: tmp(t, "rk-art-out-") };
+  const run = (e = env) => spawnSync(process.execPath, [path.join(HERE, "build-release.mjs"), "--build-app", "--platform", "mac", "--config", path.join(fs.realpathSync(snap), path.basename(config))], { cwd: fs.realpathSync(snap), env: e, encoding: "utf8" });
   const tools = () => (fs.existsSync(toolLog) ? fs.readFileSync(toolLog, "utf8").split("\n").filter(Boolean) : []);
   return { config, repo, snap: fs.realpathSync(snap), bound, env, run, tools, toolLog };
 }
@@ -477,7 +479,8 @@ test("[N1 real] a split build whose config has a non-RightKit step naming src-ta
   assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /RK_SPLIT_TARGET_PATH: postSign \(node\) names the target-relative path src-tauri\/target\/release\/bundle\/macos\/Fixture\.app\.tar\.gz/);
   assert.match(r.stderr, /resolveTargetRoot/, "the message names the fix");
-  const launched = fx.tools().filter((line) => !/^(?:(?:pnpm|cargo|rustc|sccache|xcrun|rightkit-credentials)(?: --version| -vV| metadata)?|security find-(?:identity|generic-password).*)$/.test(line));
+  const discovery = `cargo metadata --offline --format-version 1 --no-deps --manifest-path ${path.join(fx.snap, "src-tauri", "Cargo.toml")}`;
+  const launched = fx.tools().filter((line) => line !== discovery && !/^(?:(?:pnpm|cargo|rustc|sccache|xcrun|rightkit-credentials)(?: --version| -vV)?|security find-(?:identity|generic-password).*)$/.test(line));
   assert.deepEqual(launched, [], `no build tool ran: ${fx.tools().join(" | ")}`);
   assert.ok(!fx.tools().some((line) => /^(pnpm (install|run|exec)|cargo build|tauri)/.test(line)), "no pnpm install, cargo build or tauri");
   assert.equal(fs.existsSync(path.join(fx.snap, "src-tauri", "target")), false);
@@ -494,7 +497,7 @@ test("[N8 real] a split whose Cargo metadata answers a target inside the snapsho
   const env = { ...fx.env }; delete env.CARGO_TARGET_DIR;
   const r = fx.run(env);
   assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
-  assert.match(r.stderr, /RK_SPLIT_TARGET_UNRESOLVED: .*resolves inside the snapshot/);
+  assert.match(r.stderr, /RK_SPLIT_TARGET_UNRESOLVED: .*inside the snapshot/);
   assert.ok(!fx.tools().some((line) => /^(pnpm (install|run|exec)|cargo build|tauri)/.test(line)));
   assert.equal(fs.existsSync(path.join(fx.snap, "src-tauri", "target")), false);
 });

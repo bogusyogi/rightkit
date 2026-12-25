@@ -103,6 +103,43 @@ export function useNearbyShareState(source: NearbyShareSource): { state: ShareSt
   return { state, load };
 }
 
+/** One command of a row at a time: `busy` is the id of the row it runs for, `message` why the last one failed. */
+export function useRowCommand() {
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const run = (work: () => Promise<unknown>, id: string | null = null) => {
+    setMessage(null);
+    setBusy(id);
+    work()
+      .catch((e: unknown) => setMessage(String(e)))
+      .finally(() => setBusy(null));
+  };
+  return { message, busy, run };
+}
+
+/** The agent-chat rows: `send` reports a switch the host refused, `install` installs the skill and keeps its report. */
+export function useChatSettings(installSkill: () => Promise<ChatSkillReport>) {
+  const [message, setMessage] = useState<string | null>(null);
+  const [report, setReport] = useState<ChatSkillReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const send = (work: Promise<unknown>) => void work.catch((e: unknown) => setMessage(String(e)));
+  const install = () => {
+    setBusy(true);
+    setMessage(null);
+    installSkill()
+      .then(setReport)
+      .catch((e: unknown) => {
+        setReport(null);
+        setMessage(String(e));
+      })
+      .finally(() => setBusy(false));
+  };
+  return { message, report, busy, send, install };
+}
+
+/** The sends that failed and can be tried again. */
+export const failedSends = (share: ShareState): NonNullable<ShareState["transfers"]> => (share.transfers ?? []).filter((x) => x.retryable);
+
 /** The whole seconds, minutes, hours or days since `ms`, short: `12s`, `3min`, `2h`, `4d`. */
 export function ageText(ms: number): string {
   const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -235,6 +272,8 @@ export interface TrustRowFacts {
   what: string;
   when: string;
   refused: string | null;
+  unverified: boolean;
+  canForget: boolean;
 }
 
 /** The name, proof, kind, last seen and refusals of one trusted device, as the row shows them. */
@@ -255,7 +294,13 @@ export function trustRowFacts(d: TrustDevice, t: TrustFactLabels): TrustRowFacts
   const what = [d.kind ? kindNames[d.kind] ?? t.kindDevice : null, d.model].filter(Boolean).join(" · ");
   const when = d.present ? t.nearbyNow : t.lastSeen(ageText(d.lastSeenMs));
   const refused = d.refused > 0 ? t.refused(d.refused, d.refused === 1 ? t.timeSingular : t.timePlural) : null;
-  return { name, proof, proofStatus: d.proof === "certificate" ? "granted" : "unknown", what, when, refused };
+  return {
+    name, proof, proofStatus: d.proof === "certificate" ? "granted" : "unknown", what, when, refused,
+    /** Allowed although nothing proved which device it is. */
+    unverified: !d.verified && d.state === "allow",
+    /** Only a device that is not nearby can be forgotten. */
+    canForget: !d.present,
+  };
 }
 
 export interface SharingStatusLabels {
@@ -293,3 +338,16 @@ export function localNetworkStatus(nearby: boolean, localNetwork: ShareState["lo
   const text = !nearby ? t.statusOff : blocked ? t.needsApproval : granted ? t.granted : t.checking;
   return { status, text, granted };
 }
+
+export type ChatSwitch =
+  | "enabled" | "terminalChats" | "chatClaudeProfiles" | "chatMuse" | "stampUserWords" | "codexWakeIdle"
+  | "claudeWakeIdle" | "codexHiddenDelivery" | "chatReceiptNotices" | "chatSocketFallback";
+
+/** A chat switch reads on until the hub says it is off. */
+export const chatSwitchOn = (chat: ShareState["chat"], name: ChatSwitch): boolean => chat?.[name] !== false;
+
+/** Which chat switches a platform has: the socket fallback exists only where there are Unix sockets. */
+export const chatSwitchOffered = (name: ChatSwitch, platform: string): boolean => name !== "chatSocketFallback" || platform !== "windows";
+
+/** How hook delivery is chosen while none is stored. */
+export const hookDeliveryMode = (chat: ShareState["chat"]): "auto" | "on" | "off" => chat?.claudeHookDeliveryMode ?? "auto";

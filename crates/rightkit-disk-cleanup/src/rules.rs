@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub const RULE_SCHEMA_VERSION: u32 = 1;
 
+/// The initial report-only rule pack: age, liveness, route and risk for each family.
+pub const INITIAL_PACK_JSON: &str = include_str!("../rules/initial.json");
+
 /// Process/use state used by the report and cleanup safety boundary.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -884,7 +887,7 @@ mod evidence_tests {
     }
 
     fn pack() -> RulePack {
-        serde_json::from_str(include_str!("../rules/initial.json")).expect("pack parses")
+        serde_json::from_str(INITIAL_PACK_JSON).expect("pack parses")
     }
 
     fn rule(id: &str) -> Rule {

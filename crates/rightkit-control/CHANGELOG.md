@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.6.13
+Added `isolated_engine`, the dev entry's precheck (its own suite folder, an engine that is a file), moved from a host app. Not compiled.
+
+Added `Control::attach_in_owner_session`, moved from a host app. Not compiled.
 
 Fixed answers a tester needs that a picture cannot give. No order takes a script.
 

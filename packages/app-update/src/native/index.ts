@@ -564,7 +564,8 @@ function bootDecision(value: unknown): BootProbationDecision {
     const failedVersion = text(source.failedVersion, 256);
     const fromVersion = text(source.fromVersion, 256);
     const bootAttempts = numeric(source.bootAttempts);
-    return { kind: 'reinstall_required', failedVersion, fromVersion, bootAttempts, guidance: 'reinstall' };
+    const lastStage = source.lastStage === undefined ? {} : { lastStage: text(source.lastStage, 64) };
+    return { kind: 'reinstall_required', failedVersion, fromVersion, bootAttempts, ...lastStage, guidance: 'reinstall' };
   }
   return invalid();
 }
@@ -603,6 +604,12 @@ export interface RelaunchForUpdateOptions {
    * the caller logs here). Without it the rejection is rethrown.
    */
   fallback?: (error: unknown) => Promise<void> | void;
+  /**
+   * The shell has no restart helper on Linux: when the command fails and `platform()` answers `linux`, `relaunch` (a
+   * plugin `relaunch()`) restarts the app instead. On every other platform the rejection is rethrown. `fallback`, when
+   * given, decides alone and this is not read.
+   */
+  linux?: { platform: () => string; relaunch: () => Promise<void> | void };
 }
 
 /**
@@ -615,8 +622,9 @@ export async function relaunchForUpdate(transport: Pick<NativeUpdateTransport, '
   try {
     await transport.invoke<void>(RELAUNCH_FOR_UPDATE_COMMAND);
   } catch (error) {
-    if (!options.fallback) throw error;
-    await options.fallback(error);
+    if (options.fallback) await options.fallback(error);
+    else if (options.linux?.platform() === 'linux') await options.linux.relaunch();
+    else throw error;
   }
 }
 
@@ -679,6 +687,8 @@ export interface UpdateFlow {
   createUpdatesAdapter(onChange?: () => void): {
     check(): Promise<AutoUpdateStatus>;
     install(): Promise<AutoUpdateStatus>;
+    /** The staged manual download, for a settings section to offer. */
+    manualDownload: { pending(): boolean; open(): Promise<void> };
   };
 }
 
@@ -931,6 +941,11 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     return 'install-failed';
   };
 
+  const openPendingExternalUpdate = async (): Promise<void> => {
+    if (pendingExternalUpdateUrl) await options.openExternal(pendingExternalUpdateUrl);
+  };
+  const hasPendingExternalUpdate = (): boolean => pendingExternalUpdateUrl !== null;
+
   const createUpdatesAdapter: UpdateFlow['createUpdatesAdapter'] = (onChange) => {
     let version = '';
     let tier: UpdateTier | null = null;
@@ -974,6 +989,7 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
           onChange?.();
         }
       },
+      manualDownload: { pending: hasPendingExternalUpdate, open: openPendingExternalUpdate },
     };
   };
 
@@ -981,10 +997,8 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     appVersion,
     checkForUpdate,
     installPendingUpdate,
-    async openPendingExternalUpdate() {
-      if (pendingExternalUpdateUrl) await options.openExternal(pendingExternalUpdateUrl);
-    },
-    hasPendingExternalUpdate: () => pendingExternalUpdateUrl !== null,
+    openPendingExternalUpdate,
+    hasPendingExternalUpdate,
     async checkForBackgroundUpdate() {
       let view: UpdateCheckView;
       try {
@@ -999,4 +1013,30 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
     },
     createUpdatesAdapter,
   };
+}
+
+export interface AppUpdateClientOptions extends NativeAutoUpdateOptions {
+  /** The running app's version. */
+  currentVersion: string;
+  /** Told why the restart after an install failed. */
+  onRelaunchError?: (error: unknown) => void;
+}
+
+/**
+ * The update client a Right Suite app runs: the Pro version from the host's release status, a restart after an
+ * explicit install, and a restart that fails leaves the update `ready`. Any other option overrides these.
+ */
+export function createAppUpdateClient(native: NativeUpdateClient, options: AppUpdateClientOptions): AutoUpdateClient {
+  const { currentVersion, onRelaunchError, ...rest } = options;
+  return createNativeAutoUpdateClient(native, {
+    proUpdateVersion: () => proUpdateVersion({ readStatus: () => native.releaseStatus(), currentVersion }),
+    // On Windows the installer ends this process before the restart is reached.
+    relaunch: () =>
+      native.relaunch().catch((error: unknown) => {
+        onRelaunchError?.(error);
+        throw error;
+      }),
+    keepReadyOnRelaunchFailure: true,
+    ...rest,
+  });
 }

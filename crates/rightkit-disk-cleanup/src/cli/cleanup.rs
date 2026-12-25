@@ -1,11 +1,34 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use super::{CliFailure, require_empty, take_flag, take_option};
 use crate::cleanup_scan as cs;
+
+/// How long a `cleanup_scan` or `cleanup_apply` call waits for its answer.
+pub const LONG_CALL_WAIT: Duration = Duration::from_secs(420);
+
+/// Whether the engine takes long enough over `method` to need [`LONG_CALL_WAIT`].
+pub fn is_long_call(method: &str) -> bool {
+    matches!(method, "cleanup_scan" | "cleanup_apply")
+}
+
+/// `home` where the cleanup commands run: macOS and Windows.
+pub fn supported_home(home: PathBuf) -> Result<PathBuf, String> {
+    if cfg!(target_os = "macos") || cfg!(windows) {
+        Ok(home)
+    } else {
+        Err("cleanup from the CLI is available on macOS and Windows only".into())
+    }
+}
+
+/// The engine's `cleanup_scan` answer as a report.
+pub fn scan_report(answer: Value) -> Result<cs::Report, String> {
+    serde_json::from_value(answer)
+        .map_err(|e| format!("the engine's cleanup_scan answer could not be read: {e}"))
+}
 
 /// What the app supplies to the cleanup commands.
 pub struct CleanupCli<'a> {

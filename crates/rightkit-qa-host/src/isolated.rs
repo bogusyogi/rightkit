@@ -2,6 +2,9 @@
 //! installed app's data or keys and there is nothing of the owner's to set aside or move back. `right-ctl qa close`
 //! still asks it to confirm that, with `--qa-restore`.
 
+use crate::OwnerSession;
+use std::ffi::OsString;
+
 /// The first argument `right-ctl qa close` starts the dev program with, to learn that the session left nothing behind.
 pub const RESTORE_ARG: &str = "--qa-restore";
 /// The answer of an isolated copy.
@@ -16,6 +19,54 @@ pub fn restore_answer(args: impl IntoIterator<Item = String>) -> Option<&'static
         .next()
         .is_some_and(|arg| arg == RESTORE_ARG);
     asked.then_some(RESTORE_ANSWER)
+}
+
+/// The data folder of one QA run of an isolated copy: `root` itself when `value` is unset, else `<root>/<name>`, so a
+/// new name starts on a new folder and the same name opens the same folder again. `value` is what the app read from its
+/// variable `var`. Only `run-` followed by lower-case letters, digits and inner hyphens, at most 64 bytes, is taken, so
+/// no value can name a folder outside `root`. No folder is ever cleared or deleted. A run's folder name is leaked: the
+/// identity that holds it lives as long as the process, so call this once.
+pub fn run_folder(
+    root: &'static str,
+    var: &str,
+    value: Option<OsString>,
+) -> Result<&'static str, String> {
+    let Some(value) = value else {
+        return Ok(root);
+    };
+    let name = value
+        .into_string()
+        .map_err(|_| format!("{var} is not text"))?;
+    let tail = name.strip_prefix("run-").unwrap_or_default();
+    let plain = !tail.is_empty()
+        && name.len() <= 64
+        && !tail.ends_with('-')
+        && tail
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !plain {
+        return Err(format!("{var} is not the name of a tester run"));
+    }
+    Ok(Box::leak(format!("{root}/{name}").into_boxed_str()))
+}
+
+/// What the dev entry must have before it runs, or the end of the process with 3: running on without its tester
+/// identity would open the owner's data. `program` is the name the message starts with.
+pub fn or_exit<T>(program: &str, taken: Result<T, String>) -> T {
+    taken.unwrap_or_else(|error| {
+        eprintln!("{program}: {error}");
+        std::process::exit(3)
+    })
+}
+
+/// Admits this launch as the one `right-ctl qa open` started, or ends the process with 3. Hold the result until the app
+/// ends: it is the tester's admission, for this launch only.
+pub fn admit_or_exit(program: &str) -> OwnerSession {
+    or_exit(
+        program,
+        rightkit_control::admit_dev_entry()
+            .map_err(|error| format!("{error}; open it with `right-ctl qa open`")),
+    )
 }
 
 #[cfg(test)]
@@ -34,5 +85,26 @@ mod tests {
         assert_eq!(restore_answer(["--engine".to_string()]), None);
         assert_eq!(restore_answer(Vec::new()), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_run_names_one_folder_under_the_tester_root_and_nothing_else() {
+        let folder = |name: &str| run_folder("app-dev", "APP_DEV_RUN", Some(name.into()));
+        assert_eq!(folder("run-18f-42"), Ok("app-dev/run-18f-42"));
+        assert_eq!(run_folder("app-dev", "APP_DEV_RUN", None), Ok("app-dev"));
+        for refused in [
+            "",
+            "run-",
+            "run-a-",
+            "data",
+            "..",
+            "run-..",
+            "run-a/../..",
+            "run-a\\b",
+            "/run-a",
+            "run-A",
+        ] {
+            assert!(folder(refused).is_err(), "{refused}");
+        }
     }
 }

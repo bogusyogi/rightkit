@@ -597,12 +597,56 @@ pub fn pick_changes(mut rows: Vec<Change>, up: bool, take: usize) -> Vec<Change>
         .collect()
 }
 
+/// The copy of a finished scan to keep in history. On Windows a scan that
+/// [`comparable`](crate::folder_index::comparable) accepts is recorded as complete, since a home
+/// there always holds links that are skipped by design.
+pub fn history_copy(report: &crate::model::ScanReport) -> crate::model::ScanReport {
+    let record_complete = cfg!(windows) && crate::folder_index::comparable(report);
+    slim_for_history(report, record_complete)
+}
+
 /// History saves running off the caller's thread. A read waits for them, up to a minute.
 pub struct BackgroundSaves(std::sync::atomic::AtomicUsize);
 
 impl BackgroundSaves {
     pub const fn new() -> Self {
         BackgroundSaves(std::sync::atomic::AtomicUsize::new(0))
+    }
+
+    /// Saves the [`history_copy`] of `report` in the folder `dir` answers, off the caller's thread,
+    /// keeping the newest `keep` snapshots of the same roots.
+    pub fn save_history(
+        &'static self,
+        report: &crate::model::ScanReport,
+        keep: usize,
+        dir: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+        failed: fn(&str),
+    ) {
+        let copy = history_copy(report);
+        self.spawn(
+            move || dir().and_then(|dir| save_and_prune(&dir, copy, keep)),
+            failed,
+        );
+    }
+
+    /// [`latest_scan_in`] the folder `dir` answers, once the saves under way are done.
+    pub fn latest_scan(
+        &self,
+        dir: impl FnOnce() -> Option<PathBuf>,
+        root: &Path,
+    ) -> Option<(crate::model::ScanReport, u64)> {
+        self.wait();
+        latest_scan_in(&dir()?, root)
+    }
+
+    /// [`growth_in`] the folder `dir` answers, once the saves under way are done.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no folder or its snapshots cannot be read.
+    pub fn growth(&self, dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<Growth, String> {
+        self.wait();
+        growth_in(&dir()?)
     }
 
     pub fn wait(&self) {
@@ -634,5 +678,49 @@ impl BackgroundSaves {
 impl Default for BackgroundSaves {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod save_order_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn reads_after_the_save(read: impl FnOnce(&BackgroundSaves, Arc<AtomicBool>)) {
+        let saves: &'static BackgroundSaves = Box::leak(Box::new(BackgroundSaves::new()));
+        let saved = Arc::new(AtomicBool::new(false));
+        let done = saved.clone();
+        saves.spawn(
+            move || {
+                rightkit_wait::named("growth test save")
+                    .settle(std::time::Duration::from_millis(300));
+                done.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            |_| {},
+        );
+        read(saves, saved);
+    }
+
+    #[test]
+    fn a_snapshot_read_waits_for_the_save_under_way() {
+        reads_after_the_save(|saves, saved| {
+            let read = saves.growth(|| {
+                assert!(saved.load(Ordering::SeqCst));
+                Err("no folder".to_string())
+            });
+            assert!(read.is_err());
+        });
+        reads_after_the_save(|saves, saved| {
+            let read = saves.latest_scan(
+                || {
+                    assert!(saved.load(Ordering::SeqCst));
+                    None
+                },
+                Path::new("/"),
+            );
+            assert!(read.is_none());
+        });
     }
 }

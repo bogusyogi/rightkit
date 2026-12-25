@@ -2,7 +2,7 @@
 //! the offline / partial-failure / replay paths resume without loss.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::memory::{MemoryBackend, MemoryStorage};
@@ -252,14 +252,123 @@ fn desktop_style_local_deletion_inference_writes_one_tombstone() {
     let zone = MemoryBackend::new();
     let (mut a, mut b) = (device(&zone, true), device(&zone, false));
     a.local.put("x", "v", 1, 1);
+    a.local.put("y", "v", 2, 2);
     a.pass();
     b.pass();
-    assert_eq!(b.local.len(), 1);
+    assert_eq!(b.local.len(), 2);
     a.local.0.lock().unwrap().remove("x"); // app deleted without telling the engine
     let r = a.pass();
     assert_eq!(r.tombstones_written, 1);
     b.pass();
-    assert_eq!(b.local.len(), 0);
+    assert_eq!(b.local.len(), 1);
+}
+
+#[test]
+fn a_store_that_lost_every_item_deletes_nothing_elsewhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    for id in ["x", "y"] {
+        a.local.put(id, "v", 1, 1);
+    }
+    a.pass();
+    b.pass();
+    // Its own uploads come back in this pass; after it nothing is left to download.
+    a.pass();
+    a.local.0.lock().unwrap().clear();
+    assert_eq!(a.pass().tombstones_written, 0);
+    // A new item in the emptied store does not turn the lost ones into deletions later.
+    a.local.put("z", "v", 3, 3);
+    for _ in 0..2 {
+        assert_eq!(a.pass().tombstones_written, 0);
+        b.pass();
+    }
+    assert_eq!(b.local.len(), 3);
+    // Said explicitly, the deletion travels.
+    a.engine.note_deleted("x").unwrap();
+    a.pass();
+    b.pass();
+    assert_eq!(b.local.text("x"), None);
+    assert_eq!(b.local.len(), 2);
+}
+
+/// A store that loses everything it held just before downloaded items are written to it.
+/// With `fail_next`, the first listing after that fails.
+struct LostWhileApplying {
+    held: Local,
+    fail_next: bool,
+    lost: AtomicBool,
+}
+impl LocalStore<Note> for LostWhileApplying {
+    fn all(&self) -> SyncResult<Vec<Note>> {
+        if self.fail_next && self.lost.swap(false, Ordering::SeqCst) {
+            return Err(SyncError::Persistence("not readable now".into()));
+        }
+        self.held.all()
+    }
+    fn remove(&self, id: &str) -> SyncResult<()> {
+        LocalStore::remove(&self.held, id)
+    }
+    fn apply_remote(&self, items: &[Note]) -> SyncResult<Vec<ApplyOutcome>> {
+        self.held.0.lock().unwrap().clear();
+        self.lost.store(true, Ordering::SeqCst);
+        self.held.apply_remote(items)
+    }
+}
+
+fn store_lost_while_a_known_item_arrives(fail_next: bool) {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    for id in ["x", "y"] {
+        a.local.put(id, "v", 1, 1);
+    }
+    a.pass();
+    b.pass();
+    a.pass();
+    a.engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(LostWhileApplying {
+            held: a.local.clone(),
+            fail_next,
+            lost: AtomicBool::new(false),
+        }),
+        Box::new(a.storage.clone()),
+    )
+    .clock(a.clock.clone())
+    .config(SyncConfig {
+        infer_local_deletions: true,
+        ..SyncConfig::default()
+    })
+    .build()
+    .unwrap();
+    b.local.put("x", "edited", 1, 5);
+    b.pass();
+    assert_eq!(a.pass().downloaded, 1);
+    assert_eq!(a.local.len(), 1, "y is lost here");
+    assert_eq!(a.pass().tombstones_written, 0);
+    b.pass();
+    assert_eq!(b.local.len(), 2);
+}
+
+#[test]
+fn a_store_lost_while_a_known_item_arrives_deletes_nothing_elsewhere() {
+    store_lost_while_a_known_item_arrives(false);
+    store_lost_while_a_known_item_arrives(true);
+}
+
+#[test]
+fn an_item_deleted_right_after_it_arrived_is_deleted_everywhere() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, true), device(&zone, true));
+    a.local.put("x", "v", 1, 1);
+    a.local.put("y", "v", 2, 2);
+    a.pass();
+    b.pass();
+    b.local.0.lock().unwrap().remove("x");
+    assert_eq!(b.pass().tombstones_written, 1);
+    a.pass();
+    assert_eq!(a.local.text("x"), None);
+    assert_eq!(a.local.len(), 1);
 }
 
 /// Answers each unseen "Req" record with one "Resp" record and remembers the
@@ -335,6 +444,267 @@ fn failed_foreign_response_write_replays_the_request_instead_of_acknowledging_it
         .record("resp-req-1")
         .expect("response must land after retry");
     assert_eq!(resp.text("answer").as_deref(), Some("ok"));
+    assert!(engine.ledger().change_token.is_some());
+}
+
+fn full_drive() -> SyncError {
+    SyncError::Unavailable("drive full".into())
+}
+
+#[test]
+fn a_device_whose_drive_is_full_still_receives_and_sends_the_rest_later() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, false), device(&zone, false));
+    for id in ["edited", "deleted"] {
+        a.local.put(id, "v1", 100, 100);
+    }
+    a.pass();
+    b.pass();
+    a.local.put("deleted", "v2", 100, 200);
+    a.local.put("theirs", "new", 300, 300);
+    a.pass();
+    b.local.put("edited", "from-b", 100, 500);
+    b.local.put("mine", "new", 400, 400);
+    b.local.0.lock().unwrap().remove("deleted");
+    b.engine.note_deleted("deleted").unwrap();
+
+    zone.refuse_saves(Some((0, full_drive())));
+    let refused = b.pass();
+    assert_eq!(
+        refused.outcome,
+        PassOutcome::Unavailable("drive full".into())
+    );
+    assert_eq!(refused.downloaded, 1);
+    assert_eq!(b.local.text("theirs").as_deref(), Some("new"));
+    assert_eq!(b.local.text("edited").as_deref(), Some("from-b"));
+    assert_eq!(b.local.text("deleted"), None);
+    assert!(zone.record("mine").is_none());
+
+    zone.refuse_saves(None);
+    assert_eq!(b.pass().outcome, PassOutcome::Synced);
+    a.pass();
+    assert_eq!(a.local.text("edited").as_deref(), Some("from-b"));
+    assert_eq!(a.local.text("mine").as_deref(), Some("new"));
+    assert_eq!(a.local.text("deleted"), None);
+}
+
+#[test]
+fn a_drive_that_fills_up_while_a_conflict_is_settled_still_receives() {
+    let zone = MemoryBackend::new();
+    let (mut a, mut b) = (device(&zone, false), device(&zone, false));
+    a.local.put("edited", "v1", 100, 100);
+    a.pass();
+    b.pass();
+    a.local.put("theirs", "new", 300, 300);
+    a.pass();
+    b.local.put("edited", "from-b", 100, 500);
+    // Another device writes the same item just before; then there is no room for the second try.
+    let mut other = zone.record("edited").unwrap();
+    other.set("text", FieldValue::Text("older".into()));
+    other.set("updatedAt", FieldValue::Date(200));
+    zone.concurrent_write_before_next_save(other);
+    zone.refuse_saves(Some((1, full_drive())));
+    let refused = b.pass();
+    assert!(matches!(refused.outcome, PassOutcome::Unavailable(_)));
+    assert_eq!(b.local.text("theirs").as_deref(), Some("new"));
+    assert_eq!(b.local.text("edited").as_deref(), Some("from-b"));
+
+    zone.refuse_saves(None);
+    assert_eq!(b.pass().outcome, PassOutcome::Synced);
+    a.pass();
+    assert_eq!(a.local.text("edited").as_deref(), Some("from-b"));
+}
+
+/// Sends the local text whenever it differs, whatever the dates say.
+struct LocalTextWins;
+impl ConflictPolicy<Note> for LocalTextWins {
+    fn upload_local_over_remote(
+        &self,
+        _: &ItemHeader,
+        local: &Note,
+        _: &ItemHeader,
+        remote: &Note,
+    ) -> bool {
+        local.text != remote.text
+    }
+    fn accept_remote_over_local(&self, _: &ItemHeader, _: &ItemHeader) -> bool {
+        false
+    }
+}
+
+#[test]
+fn an_upload_the_full_drive_refused_is_sent_later_also_when_the_dates_are_equal() {
+    let zone = MemoryBackend::new();
+    let mut a = device(&zone, false);
+    a.local.put("n", "from-a", 100, 100);
+    a.pass();
+    let local = Local::default();
+    local.put("n", "from-b", 100, 100);
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let mut engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(local),
+        Box::new(MemoryStorage::default()),
+    )
+    .clock(clock.clone())
+    .policy(Box::new(LocalTextWins))
+    .build()
+    .unwrap();
+    zone.refuse_saves(Some((0, full_drive())));
+    let refused = engine.run_pass();
+    assert!(matches!(refused.outcome, PassOutcome::Unavailable(_)));
+
+    zone.refuse_saves(None);
+    clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+    assert_eq!(engine.run_pass().outcome, PassOutcome::Synced);
+    let sent = zone.record("n").unwrap();
+    assert_eq!(sent.text("text").as_deref(), Some("from-b"));
+}
+
+/// A store that defers every download while it is busy.
+struct BusyStore(Local, Arc<AtomicBool>);
+impl LocalStore<Note> for BusyStore {
+    fn all(&self) -> SyncResult<Vec<Note>> {
+        self.0.all()
+    }
+    fn remove(&self, id: &str) -> SyncResult<()> {
+        self.0.remove(id)
+    }
+    fn apply_remote(&self, items: &[Note]) -> SyncResult<Vec<ApplyOutcome>> {
+        if self.1.load(Ordering::SeqCst) {
+            let busy = |_: &Note| ApplyOutcome::Deferred("busy".into());
+            return Ok(items.iter().map(busy).collect());
+        }
+        self.0.apply_remote(items)
+    }
+}
+
+#[test]
+fn a_deferred_download_does_not_replace_a_newer_edit_the_full_drive_refused() {
+    let zone = MemoryBackend::new();
+    let mut a = device(&zone, false);
+    a.local.put("n", "from-a", 100, 100);
+    a.pass();
+    let (local, busy) = (Local::default(), Arc::new(AtomicBool::new(true)));
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let mut engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(BusyStore(local.clone(), busy.clone())),
+        Box::new(MemoryStorage::default()),
+    )
+    .clock(clock.clone())
+    .build()
+    .unwrap();
+    let mut pass = || {
+        clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+        engine.run_pass().outcome
+    };
+    assert!(matches!(pass(), PassOutcome::Pending(_)));
+
+    busy.store(false, Ordering::SeqCst);
+    local.put("n", "from-b", 100, 500);
+    zone.refuse_saves(Some((0, full_drive())));
+    assert!(matches!(pass(), PassOutcome::Unavailable(_)));
+    assert_eq!(local.text("n").as_deref(), Some("from-b"));
+
+    zone.refuse_saves(None);
+    assert_eq!(pass(), PassOutcome::Synced);
+    let sent = zone.record("n").unwrap();
+    assert_eq!(sent.text("text").as_deref(), Some("from-b"));
+}
+
+#[test]
+fn an_upload_the_full_drive_refused_never_replaces_a_newer_version_in_the_zone() {
+    let zone = MemoryBackend::new();
+    let mut a = device(&zone, false);
+    a.local.put("n", "v1", 100, 100);
+    a.pass();
+    let (local, busy) = (Local::default(), Arc::new(AtomicBool::new(false)));
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let mut engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(BusyStore(local.clone(), busy.clone())),
+        Box::new(MemoryStorage::default()),
+    )
+    .clock(clock.clone())
+    .build()
+    .unwrap();
+    let mut pass = || {
+        clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+        engine.run_pass().outcome
+    };
+    assert_eq!(pass(), PassOutcome::Synced);
+    local.put("n", "older", 100, 500);
+    zone.refuse_saves(Some((0, full_drive())));
+    assert!(matches!(pass(), PassOutcome::Unavailable(_)));
+
+    // The other device writes a later version, which this store cannot take yet.
+    zone.refuse_saves(None);
+    a.local.put("n", "newer", 100, 600);
+    a.pass();
+    busy.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert!(matches!(pass(), PassOutcome::Pending(_)));
+        let kept = zone.record("n").unwrap();
+        assert_eq!(kept.text("text").as_deref(), Some("newer"));
+    }
+    busy.store(false, Ordering::SeqCst);
+    assert_eq!(pass(), PassOutcome::Synced);
+    assert_eq!(local.text("n").as_deref(), Some("newer"));
+}
+
+/// Announces the device in every pass, and answers requests as [`ReqHooks`] does.
+struct AnnouncingHooks;
+impl PassHooks for AnnouncingHooks {
+    fn outbound(&self, extras: &mut Extras) -> Vec<RawRecord> {
+        extras.insert("announced".into(), true.into());
+        vec![RawRecord::new("Device", "device-b")]
+    }
+    fn on_foreign_records(&self, records: &[RawRecord], extras: &mut Extras) -> Vec<RawRecord> {
+        ReqHooks.on_foreign_records(records, extras)
+    }
+}
+
+#[test]
+fn a_full_drive_that_takes_no_announcement_still_receives_and_answers_the_request_later() {
+    let zone = MemoryBackend::new();
+    let mut a = device(&zone, false);
+    a.local.put("theirs", "new", 100, 100);
+    a.pass();
+    zone.put_record(RawRecord::new("Req", "req-1"));
+    let local = Local::default();
+    let clock = Arc::new(TestClock(AtomicI64::new(1_000_000)));
+    let mut engine = SyncEngineBuilder::new(
+        Arc::new(NoteMapper),
+        Arc::new(zone.clone()),
+        Arc::new(local.clone()),
+        Box::new(MemoryStorage::default()),
+    )
+    .clock(clock.clone())
+    .hooks(Arc::new(AnnouncingHooks))
+    .build()
+    .unwrap();
+
+    // No room for the announcement; then room for that one, but not for the answer.
+    for calls in [0, 1] {
+        zone.refuse_saves(Some((calls, full_drive())));
+        let refused = engine.run_pass();
+        assert!(matches!(refused.outcome, PassOutcome::Unavailable(_)));
+        assert_eq!(local.text("theirs").as_deref(), Some("new"));
+        let ledger = engine.ledger();
+        assert_eq!(ledger.extras.contains_key("announced"), calls == 1);
+        assert!(!ledger.extras.contains_key("answered"));
+        assert!(ledger.change_token.is_none(), "the request must come again");
+        clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+    }
+
+    zone.refuse_saves(None);
+    assert_eq!(engine.run_pass().outcome, PassOutcome::Synced);
+    assert!(zone.record("device-b").is_some());
+    assert!(zone.record("resp-req-1").is_some());
     assert!(engine.ledger().change_token.is_some());
 }
 

@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 334 (57 with fingerprints, 277 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -219,6 +219,7 @@ Capabilities: 334 (57 with fingerprints, 277 declaration-only). Internal owners 
 | media-pipelines | `rightkit-ffmpeg` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-ffmpeg: published 0.3.5 (crates.io) |
 | media-playback | `rightkit-playback` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-playback: published 0.3.2 (crates.io) |
 | media-production-pipelines | `rightkit-media-pipeline` | none | declaration-only | 0 | rightkit-media-pipeline: published 0.2.2 (crates.io) |
+| media-services | `rightkit-media-services` | none | declaration-only | 0 | rightkit-media-services: staged 0.1.0, not published |
 | media-session-control | `rightkit-media-control` | none | declaration-only | 0 | rightkit-media-control: published 0.1.3 (crates.io) |
 | media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.13 (npm) |
 | memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.3.1 (crates.io) |

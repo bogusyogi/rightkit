@@ -677,6 +677,7 @@ impl BrowserSession {
             network: opts.network.clone(),
             events: opts.on_event.clone(),
             page_allowed: StdMutex::default(),
+            consented: matches!(opts.profile, ProfileSpec::ImportedFrom { .. }).into(),
         });
         let fixture_mode = fixture_proxy_policy.is_some();
         #[cfg(windows)]
@@ -1766,5 +1767,95 @@ mod tests {
         assert_eq!(resolved, path);
         drop(guard);
         assert!(path.is_dir());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "Chrome uses the real login Keychain (rightkit#1306); run it with --ignored"
+    )]
+    async fn a_consented_session_types_nothing_into_a_password_field_however_it_is_reached() {
+        if let Err(error) = crate::chrome_for_testing_path(None) {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "no Chrome: {error}"
+            );
+            println!("[browser] SKIP password field guard: {error}");
+            return;
+        }
+        let session = BrowserSession::launch(LaunchOptions::default())
+            .await
+            .unwrap();
+        // A real consented profile cannot be imported in a test; this is what launch sets for one.
+        session.guard.consented.store(true, Ordering::SeqCst);
+        let page = session.new_page("about:blank").await.unwrap();
+        // A closed shadow root and a frame hold fields too; `b` is a plain focusable container.
+        page.eval(
+            "document.body.innerHTML='<input id=u><input id=pw type=password>\
+             <div id=b role=button tabindex=0></div><div id=host></div><iframe id=f></iframe>';\
+             const root=document.getElementById('host').attachShadow({mode:'closed'});\
+             root.innerHTML='<input type=password><input>';\
+             window.hidden_fields=root.querySelectorAll('input');\
+             document.getElementById('f').contentDocument.body.innerHTML=\
+             '<input type=password>';\
+             document.getElementById('u').focus()",
+        )
+        .await
+        .unwrap();
+        // The Tab moves the focus on to the password field part way through the text.
+        assert!(page.type_text("a\tsecret").await.is_err());
+        let pw = crate::Target::css("#pw");
+        assert!(page.type_text("s").await.is_err());
+        assert!(page.press("s").await.is_err());
+        assert!(page.fill(&pw, "secret", true).await.is_err());
+        let values = page
+            .eval("[document.getElementById('u').value,document.getElementById('pw').value]")
+            .await
+            .unwrap();
+        assert_eq!(values, serde_json::json!(["a", ""]));
+        page.fill(&crate::Target::css("#u"), "name", true)
+            .await
+            .unwrap();
+        // Refused: a password field in a closed shadow root or a frame, and one the page hides
+        // behind its own `activeElement`.
+        for focus in [
+            "window.hidden_fields[0].focus()",
+            "document.getElementById('f').contentDocument.querySelector('input').focus()",
+            "document.getElementById('pw').focus();Object.defineProperty(document,\
+             'activeElement',{get:()=>document.getElementById('u'),configurable:true})",
+            "delete document.activeElement;document.body.insertAdjacentHTML('beforeend',\
+             '<form name=activeElement></form>');document.getElementById('pw').focus()",
+        ] {
+            page.eval(focus).await.unwrap();
+            assert!(page.type_text("s").await.is_err(), "{focus}");
+        }
+        // Allowed: the other field in the closed root, and a focused container.
+        for focus in [
+            "window.hidden_fields[1].focus()",
+            "document.getElementById('b').focus()",
+        ] {
+            page.eval(focus).await.unwrap();
+            page.type_text("j").await.expect(focus);
+        }
+        // The page's own `keydown` handler moves the focus between the check and the text.
+        page.eval(
+            "const u=document.getElementById('u'),pw=document.getElementById('pw');\
+             u.value='';pw.value='';u.focus();\
+             u.addEventListener('keydown',()=>pw.focus(),{once:true})",
+        )
+        .await
+        .unwrap();
+        assert!(page.type_text("x").await.is_err());
+        // A cancelled `keydown` still writes nothing, though the text goes as its own event.
+        page.eval("u.focus();u.addEventListener('keydown',e=>e.preventDefault(),{once:true})")
+            .await
+            .unwrap();
+        page.type_text("z").await.unwrap();
+        let values = page
+            .eval("[document.getElementById('u').value,document.getElementById('pw').value]")
+            .await
+            .unwrap();
+        assert_eq!(values, serde_json::json!(["", ""]));
+        session.close().await.unwrap();
     }
 }

@@ -32,6 +32,7 @@ mod reasoning_store;
 pub mod registry;
 pub mod registry_meta;
 pub mod replay;
+pub mod secret_mask;
 pub mod subscription_auth;
 pub mod token_plan_auth;
 pub mod tool_emulation;
@@ -57,9 +58,9 @@ pub use extension_registration::{
 pub use github::{GitHubClient, PrFile, PullRequest};
 pub use health::{HealthState, RouteHealth};
 pub use host::{
-    codex_originator, set_app_label, set_codex_originator, set_context_window_resolver,
-    set_host_options, set_input_transformation_logger, set_keychain_service,
-    set_openrouter_attribution, ProviderHostOptions,
+    codex_originator, configured_context_window, set_app_label, set_codex_originator,
+    set_context_window_resolver, set_host_options, set_input_transformation_logger,
+    set_keychain_service, set_openrouter_attribution, ProviderHostOptions,
 };
 pub use host_credentials::{
     credential_env_names, is_credential_env_name, provider_env_names, CredentialStoreState,

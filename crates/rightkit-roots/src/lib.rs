@@ -30,11 +30,16 @@
 //! resolvers still overlap.
 
 mod app_root;
+mod cached_root;
+pub use cached_root::CachedAppRoot;
+pub mod helper;
 pub mod injected_root;
 pub mod lock;
 pub mod mode;
 pub mod process;
 mod root_cutover;
+mod settled;
+pub use settled::SettledAppRoot;
 mod suite;
 
 /// The `rightkit-fs` per-user folder resolver, re-exported beside [`Suite`] and [`AppRoot`]. Not

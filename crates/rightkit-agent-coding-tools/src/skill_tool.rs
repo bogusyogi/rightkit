@@ -154,36 +154,11 @@ impl Tool for SkillTool {
                         "invoke_skill: skill '{slug}' exceeds the {limit}-byte skill size limit"
                     ));
                 }
-                // Manifest parsing belongs to the host. Plain markdown without frontmatter
-                // stays a valid skill, but a declared frontmatter cannot be shown to enable
-                // the skill without a catalog to read it, or when it does not parse, so
-                // both fail closed.
-                let has_frontmatter = {
-                    let head = content.trim_start_matches(['\n', '\r', ' ']);
-                    head.starts_with("---") || head.starts_with("+++")
-                };
-                match rightkit_agent_host_traits::skill_catalog() {
-                    Some(catalog) => match catalog.parse_manifest(&content) {
-                        Some(manifest) if !manifest.active => {
-                            record_skill_asset_observation(&slug, &content, false);
-                            return ToolResult::error(format!(
-                                "invoke_skill: skill '{slug}' is not active (lifecycle: {})",
-                                manifest.lifecycle
-                            ));
-                        }
-                        None if has_frontmatter => {
-                            return ToolResult::error(format!(
-                                "invoke_skill: skill '{slug}' has invalid frontmatter"
-                            ));
-                        }
-                        _ => {}
-                    },
-                    None if has_frontmatter => {
-                        return ToolResult::error(format!(
-                            "invoke_skill: skill '{slug}' declares frontmatter and no skill catalog is installed to check it, so it is not served"
-                        ));
+                if let Some((refusal, retired)) = skill_refusal(&slug, &content) {
+                    if retired {
+                        record_skill_asset_observation(&slug, &content, false);
                     }
-                    None => {}
+                    return ToolResult::error(refusal);
                 }
                 record_skill_asset_observation(&slug, &content, true);
                 let skill_args = &args["args"];
@@ -206,6 +181,38 @@ impl Tool for SkillTool {
             ));
         }
         ToolResult::ok(format!("Skill not found: {slug}"))
+    }
+}
+
+/// Why the skill whose source is `content` may not be served, and whether that is because it is
+/// not active. Manifest parsing belongs to the host. Plain markdown without frontmatter stays a
+/// valid skill, but a declared frontmatter cannot be shown to enable the skill without a catalog
+/// to read it, or when it does not parse, so both fail closed.
+fn skill_refusal(slug: &str, content: &str) -> Option<(String, bool)> {
+    let head = content.trim_start_matches(['\n', '\r', ' ']);
+    let has_frontmatter = head.starts_with("---") || head.starts_with("+++");
+    match rightkit_agent_host_traits::skill_catalog() {
+        Some(catalog) => match catalog.parse_manifest(content) {
+            Some(manifest) if !manifest.active => Some((
+                format!(
+                    "invoke_skill: skill '{slug}' is not active (lifecycle: {})",
+                    manifest.lifecycle
+                ),
+                true,
+            )),
+            None if has_frontmatter => Some((
+                format!("invoke_skill: skill '{slug}' has invalid frontmatter"),
+                false,
+            )),
+            _ => None,
+        },
+        None if has_frontmatter => Some((
+            format!(
+                "invoke_skill: skill '{slug}' declares frontmatter and no skill catalog is installed to check it, so it is not served"
+            ),
+            false,
+        )),
+        None => None,
     }
 }
 
@@ -287,11 +294,32 @@ fn serve_skill_file(dirs: &[PathBuf], slug: &str, file: &str) -> ToolResult {
         return ToolResult::error(INVALID);
     }
 
+    // The source `invoke_skill` would serve decides about the skill's files too.
+    if let Some(source) = candidate_paths(dirs, slug)
+        .into_iter()
+        .find(|path| path.is_file())
+    {
+        let Some(content) = read_bounded_skill_source(&source) else {
+            return ToolResult::error(format!(
+                "invoke_skill: skill '{slug}' cannot be read, so its files are not served"
+            ));
+        };
+        if let Some((refusal, _)) = skill_refusal(slug, &content) {
+            return ToolResult::error(refusal);
+        }
+    }
+
     let limit = MAX_SKILL_SOURCE_BYTES;
     for dir in dirs {
         let skill_dir = dir.join(slug);
         // Only directory skills have reference files.
         if !skill_dir.join("SKILL.md").is_file() {
+            continue;
+        }
+        // A later folder's copy may be retired when the first one is not.
+        if read_bounded_skill_source(&skill_dir.join("SKILL.md"))
+            .is_none_or(|content| skill_refusal(slug, &content).is_some())
+        {
             continue;
         }
         let Ok(candidate) = skill_dir.join(file).canonicalize() else {
@@ -338,6 +366,8 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
     };
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut hits: Vec<(String, String)> = Vec::new();
+    // The first folder that has a skill decides about it, also when it is not active there.
+    let mut known = std::collections::HashSet::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
@@ -346,7 +376,9 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
             let (slug, file) = if path.is_dir() {
                 let file = path.join("SKILL.md");
                 match path.file_name().and_then(|n| n.to_str()) {
-                    Some(name) if file.is_file() => (name.to_string(), file),
+                    Some(name) if file.is_file() && !dir.join(format!("{name}.md")).is_file() => {
+                        (name.to_string(), file)
+                    }
                     _ => continue,
                 }
             } else if path.extension().is_some_and(|e| e == "md") {
@@ -358,13 +390,14 @@ fn search_skills(dirs: &[PathBuf], query: &str) -> String {
                 continue;
             };
             if normalize_skill_slug(&slug).as_deref() != Some(slug.as_str())
-                || hits.iter().any(|(seen, _)| *seen == slug)
+                || known.contains(&slug)
             {
                 continue;
             }
             let Some(raw) = read_bounded_skill_source(&file) else {
                 continue;
             };
+            known.insert(slug.clone());
             let Some(manifest) = catalog.parse_manifest(&raw) else {
                 continue;
             };
@@ -515,6 +548,38 @@ mod tests {
     fn ctx(root: &std::path::Path, skills_dir: std::path::PathBuf) -> ToolContext {
         ToolContext::new("s1", root, PermissionMode::Bypass, WorkspaceTrust::Trusted)
             .with_skill_dirs(vec![skills_dir])
+    }
+
+    #[test]
+    fn a_retired_skill_serves_none_of_its_files() {
+        install_skill_catalog(Arc::new(QuarantineAwareCatalog));
+        let tmp = tempfile::tempdir().unwrap();
+        let skill = tmp.path().join("old");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nlifecycle: quarantined\n---\n").unwrap();
+        std::fs::write(skill.join("steps.md"), "secret recipe").unwrap();
+        let result = serve_skill_file(&[tmp.path().to_path_buf()], "old", "steps.md");
+        assert!(result.is_error);
+        assert!(!result.content.contains("secret recipe"));
+    }
+
+    #[test]
+    fn a_retired_copy_in_a_later_folder_serves_none_of_its_files() {
+        install_skill_catalog(Arc::new(QuarantineAwareCatalog));
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        std::fs::create_dir_all(first.join("tool")).unwrap();
+        std::fs::create_dir_all(second.join("tool")).unwrap();
+        std::fs::write(first.join("tool/SKILL.md"), "# Tool").unwrap();
+        std::fs::write(
+            second.join("tool/SKILL.md"),
+            "---\nlifecycle: quarantined\n---\n",
+        )
+        .unwrap();
+        std::fs::write(second.join("tool/steps.md"), "secret recipe").unwrap();
+        let result = serve_skill_file(&[first, second], "tool", "steps.md");
+        assert!(!result.content.contains("secret recipe"));
     }
 
     #[tokio::test]

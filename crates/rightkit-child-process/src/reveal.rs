@@ -42,6 +42,13 @@ const RUNNABLE_EXTENSIONS: &[&str] = &[
     "lnk", "url", "scf", "cpl", "dll", "jar", "desktop", "sh", "run", "appimage",
 ];
 
+/// More extensions that are refused on a macOS exFAT or FAT volume only, where every file carries
+/// the execute bit, so macOS may run these. Elsewhere they open as text.
+const FAT_SCRIPT_EXTENSIONS: &[&str] = &[
+    "bash", "csh", "fish", "ksh", "ph3", "ph4", "php", "php3", "php4", "phtml", "pl", "pm", "py",
+    "pyc", "pyw", "rb", "rbw", "tcsh", "term", "terminal", "zsh",
+];
+
 /// What to do with a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevealAction {
@@ -187,8 +194,18 @@ pub fn plan(
 }
 
 /// Whether the system would run `canonical` rather than show it: a runnable extension, an
-/// execute permission bit on a Unix file, or an application bundle directory.
+/// execute permission bit on a Unix file, or an application bundle directory. On a macOS exFAT or
+/// FAT volume every file carries the bit, so a file with an extension is judged by
+/// [`is_fat_script`] instead.
 fn is_runnable(canonical: &Path) -> bool {
+    #[cfg(unix)]
+    let fat_volume = on_fat_volume(canonical);
+    #[cfg(not(unix))]
+    let fat_volume = false;
+    is_runnable_on(canonical, fat_volume)
+}
+
+fn is_runnable_on(canonical: &Path, fat_volume: bool) -> bool {
     if canonical.is_dir() {
         // A folder is runnable only when it is a real application or workflow bundle. A folder
         // named `chart.js`, `highlight.js` or `Foo.app` without a bundle is opened as a folder.
@@ -202,11 +219,67 @@ fn is_runnable(canonical: &Path) -> bool {
     #[cfg(unix)]
     let mode_runs = std::fs::metadata(canonical).is_ok_and(|meta| {
         use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        let has_extension = canonical.extension().is_some_and(|ext| !ext.is_empty());
+        meta.is_file() && execute_bit_runs(meta.permissions().mode(), has_extension, fat_volume)
     });
     #[cfg(not(unix))]
     let mode_runs = false;
-    extension_runs || mode_runs
+    extension_runs || mode_runs || (fat_volume && canonical.is_file() && is_fat_script(canonical))
+}
+
+/// A script by its extension or a leading `#!`. A file that cannot be read counts as one.
+fn is_fat_script(path: &Path) -> bool {
+    use std::io::Read;
+    let listed = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| FAT_SCRIPT_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
+    if listed {
+        return true;
+    }
+    let mut head = Vec::new();
+    match std::fs::File::open(path).and_then(|file| file.take(2).read_to_end(&mut head)) {
+        Ok(_) => head == b"#!",
+        Err(_) => true,
+    }
+}
+
+#[cfg(unix)]
+fn execute_bit_runs(mode: u32, has_extension: bool, fat_volume: bool) -> bool {
+    mode & 0o111 != 0 && !(fat_volume && has_extension)
+}
+
+/// Whether a `statfs` type name is a file system that stores no permissions.
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn is_fat_type(name: &[u8]) -> bool {
+    matches!(name, b"exfat" | b"msdos")
+}
+
+/// `false` when the volume cannot be read, so the execute bit still counts.
+#[cfg(target_os = "macos")]
+fn on_fat_volume(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `statfs` is plain data, so all zeroes is a valid value.
+    let mut volume: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the path is NUL-terminated and `volume` is writable for the whole call.
+    if unsafe { libc::statfs(path.as_ptr(), &mut volume) } != 0 {
+        return false;
+    }
+    let name: Vec<u8> = volume
+        .f_fstypename
+        .iter()
+        .map(|&c| c as u8)
+        .take_while(|&c| c != 0)
+        .collect();
+    is_fat_type(&name)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn on_fat_volume(_path: &Path) -> bool {
+    false
 }
 
 /// A macOS application or workflow bundle: a directory with the bundle extension and a
@@ -347,6 +420,26 @@ pub fn open_installer(path: &Path, scope: &PathScope) -> io::Result<()> {
     run_checked(path, scope, RevealAction::Open, true)
 }
 
+/// Shows `path`, scoped to itself: a folder the host wants opened is opened, anything else is
+/// revealed in its parent folder. `open_directory` says whether `path` is such a folder.
+pub fn show(path: &Path, open_directory: bool) -> io::Result<()> {
+    let scope = PathScope::new([path])?;
+    if open_directory {
+        return open_folder(path, &scope);
+    }
+    reveal(path, &scope)
+}
+
+/// [`show`] for a path the person picked: Windows opens a folder, every other system and every file
+/// reveals it in its parent folder.
+pub fn show_item(path: &Path) -> io::Result<()> {
+    show(path, item_opens(path))
+}
+
+fn item_opens(path: &Path) -> bool {
+    cfg!(windows) && path.is_dir()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,6 +451,14 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_picked_folder_is_opened_on_windows_only() {
+        let dir = std::env::temp_dir();
+        assert_eq!(item_opens(&dir), cfg!(windows));
+        assert!(!item_opens(&dir.join("rightkit-no-such-item")));
+        assert!(show_item(&dir.join("rightkit-no-such-item")).is_err());
     }
 
     #[test]
@@ -548,6 +649,61 @@ mod tests {
         if !cfg!(windows) {
             let error = open_installer(&setup, &scope).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_execute_bit_of_a_fat_volume_counts_only_without_an_extension() {
+        assert!(is_fat_type(b"exfat"));
+        assert!(is_fat_type(b"msdos"));
+        assert!(!is_fat_type(b"apfs"));
+        assert!(!execute_bit_runs(0o755, true, true));
+        assert!(execute_bit_runs(0o755, false, true));
+        assert!(execute_bit_runs(0o755, true, false));
+        assert!(!execute_bit_runs(0o644, false, false));
+    }
+
+    #[test]
+    fn a_fat_volume_refuses_scripts_and_not_documents() {
+        let root = temp("fat-script");
+        let file = |name: &str, body: &[u8]| {
+            let path = root.join(name);
+            fs::write(&path, body).unwrap();
+            path
+        };
+        for name in [
+            "a.terminal",
+            "a.term",
+            "a.ZSH",
+            "a.bash",
+            "a.pl",
+            "a.py",
+            "a.fish",
+            "a.pm",
+            "a.rbw",
+            "a.php",
+            "a.php3",
+            "a.php4",
+            "a.ph3",
+            "a.ph4",
+            "a.PHTML",
+        ] {
+            let script = file(name, b"x");
+            assert!(is_runnable_on(&script, true), "{name}");
+            assert!(!is_runnable_on(&script, false), "{name}");
+        }
+        let shebang = file("notes.txt", b"#!/bin/sh\n");
+        assert!(is_runnable_on(&shebang, true));
+        assert!(!is_runnable_on(&shebang, false));
+        let documents: [(&str, &[u8]); 3] = [
+            ("photo.jpg", b"\xff\xd8"),
+            ("empty.txt", b""),
+            ("one.txt", b"#"),
+        ];
+        for (name, body) in documents {
+            assert!(!is_runnable_on(&file(name, body), true), "{name}");
         }
         let _ = fs::remove_dir_all(&root);
     }

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,9 +38,11 @@ macro_rules! need_chrome {
 /// time so parallel browsers cannot starve each other.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// A loopback server this file starts. `hits` counts the requests that reached it, per path.
+/// A loopback server this file starts. `hits` counts the requests that reached it, per path;
+/// `accepted` counts its TCP connections, whether or not they carried a request.
 struct Fixture {
     port: u16,
+    accepted: Arc<AtomicUsize>,
     hits: Arc<Mutex<HashMap<String, usize>>>,
 }
 
@@ -51,14 +53,25 @@ impl Fixture {
         let port = listener.local_addr().unwrap().port();
         let hits: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
         let counted = hits.clone();
+        let accepted: Arc<AtomicUsize> = Arc::default();
+        let connections = accepted.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                connections.fetch_add(1, Ordering::SeqCst);
                 let (counted, redirect_to, secret) =
                     (counted.clone(), redirect_to.clone(), secret.clone());
                 std::thread::spawn(move || serve_one(stream, &counted, redirect_to, secret));
             }
         });
-        Fixture { port, hits }
+        Fixture {
+            port,
+            accepted,
+            hits,
+        }
+    }
+
+    fn accepted(&self) -> usize {
+        self.accepted.load(Ordering::SeqCst)
     }
 
     fn base(&self) -> String {
@@ -113,9 +126,14 @@ fn body_for(path: &str, secret: &str) -> (&'static str, String) {
                 .to_string(),
         ),
         // A `rel=preconnect` hint is a connection Chrome makes on its own, with no page request.
+        // Through an HTTP proxy only the `https` hint names its target (CONNECT): for the `http`
+        // one Chrome opens a socket to the proxy and sends nothing until a request needs it.
         "/preconnect" => (
             "text/html",
-            format!("<title>Pre</title><link rel=preconnect href='{secret}/'>"),
+            format!(
+                "<title>Pre</title><link rel=preconnect href='{secret}/'><link rel=preconnect href='{}/'>",
+                secret.replacen("http:", "https:", 1)
+            ),
         ),
         "/worker-page" => (
             "text/html",
@@ -283,6 +301,7 @@ async fn chrome_preconnect_to_a_denied_port_never_connects() {
     let connected = pinned_to(&s, hinted.port);
     s.shutdown().await;
     assert!(!connected, "the refused preconnect connected upstream");
+    assert_eq!(hinted.accepted(), 0, "the refused port was connected to");
 
     let (events, opts) = recording(LaunchOptions::default().network(policy_allowing(&[
         ("127.0.0.1", page.port),
@@ -290,7 +309,7 @@ async fn chrome_preconnect_to_a_denied_port_never_connects() {
     ])));
     let s = BrowserSession::launch(opts).await.unwrap();
     let _p = s.new_page(&page_url).await.unwrap();
-    let connected = wait_until(|| pinned_to(&s, hinted.port)).await;
+    let connected = wait_until(|| pinned_to(&s, hinted.port) && hinted.accepted() > 0).await;
     s.shutdown().await;
     assert!(connected, "the allowed preconnect never connected");
     assert_eq!(denials_naming(&events, hinted.port), 0);

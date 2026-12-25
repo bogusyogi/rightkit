@@ -168,6 +168,120 @@ pub fn leading(gauges: &[Gauge], count: usize) -> Vec<String> {
     gauges.iter().take(count).map(|g| g.id.clone()).collect()
 }
 
+/// `base` with up to `cap` rows of each group inserted after every row `at` accepts.
+pub fn insert_after<T: Clone>(
+    base: impl IntoIterator<Item = T>,
+    at: impl Fn(&T) -> bool,
+    groups: &[Vec<T>],
+    cap: usize,
+) -> Vec<T> {
+    let mut all = Vec::new();
+    for row in base {
+        let here = at(&row);
+        all.push(row);
+        if here {
+            for group in groups {
+                all.extend(group.iter().take(cap).cloned());
+            }
+        }
+    }
+    all
+}
+
+/// The rows named by `saved` first, in that order, then the rest as they were.
+pub fn in_saved_order<T>(mut rest: Vec<T>, saved: &[String], id: impl Fn(&T) -> &str) -> Vec<T> {
+    let mut arranged = Vec::with_capacity(rest.len());
+    for wanted in saved {
+        if let Some(index) = rest.iter().position(|row| id(row) == wanted) {
+            arranged.push(rest.remove(index));
+        }
+    }
+    arranged.extend(rest);
+    arranged
+}
+
+/// Every id of `known` once: those `saved` names first, then the others.
+pub fn known_order<'a>(saved: &[String], known: &[&'a str]) -> Vec<&'a str> {
+    let mut ids: Vec<&'a str> = Vec::new();
+    for wanted in saved {
+        let found = known.iter().copied().find(|id| *id == wanted.as_str());
+        if let Some(id) = found.filter(|id| !ids.contains(id)) {
+            ids.push(id);
+        }
+    }
+    for id in known {
+        if !ids.contains(id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// Shows or hides `wanted` in the hidden list. False for an unknown id, and when hiding it would
+/// leave none shown (the list then already names it: the caller discards it).
+pub fn set_shown(hidden: &mut Vec<String>, known: &[&str], wanted: &str, shown: bool) -> bool {
+    let Some(id) = known.iter().find(|id| **id == wanted) else {
+        return false;
+    };
+    hidden.retain(|held| held != id);
+    if !shown {
+        hidden.push(id.to_string());
+        if known.iter().all(|id| hidden.iter().any(|held| held == id)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Saves a new order: the known ids of `wanted` once each, then the saved ids it did not name,
+/// which may be for rows that are not there now.
+pub fn save_order(saved: &mut Vec<String>, known: &[&str], wanted: &[String]) {
+    let mut named: Vec<String> = Vec::new();
+    for id in wanted {
+        if known.iter().any(|row| row == id) && !named.contains(id) {
+            named.push(id.clone());
+        }
+    }
+    let kept: Vec<String> = saved
+        .iter()
+        .filter(|id| !named.contains(id))
+        .cloned()
+        .collect();
+    *saved = named.into_iter().chain(kept).collect();
+}
+
+pub fn is_hidden(hidden: &[String], id: &str) -> bool {
+    hidden.iter().any(|held| held == id)
+}
+
+/// The rows not named by `hidden`, in the order of [`in_saved_order`].
+pub fn shown_in_saved_order<T>(
+    rows: Vec<T>,
+    saved: &[String],
+    hidden: &[String],
+    id: impl Fn(&T) -> &str,
+) -> Vec<T> {
+    let mut arranged = in_saved_order(rows, saved, &id);
+    arranged.retain(|row| !is_hidden(hidden, id(row)));
+    arranged
+}
+
+/// A value as a question to the owner names it: a switch as `on` or `off`, text and lists in
+/// quotation marks, and `unknown` for what has no short form.
+pub fn quoted_value(value: &Value, on: &str, off: &str, unknown: &str) -> String {
+    match value {
+        Value::Bool(true) => on.to_string(),
+        Value::Bool(false) => off.to_string(),
+        Value::String(text) => format!("\u{201c}{text}\u{201d}"),
+        Value::Array(items) => {
+            let items: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+            format!("\u{201c}{}\u{201d}", items.join(", "))
+        }
+        Value::Number(number) => number.to_string(),
+        Value::Null | Value::Object(_) => unknown.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +309,22 @@ mod tests {
     fn a_refusal_is_not_waited_for() {
         let outcome = settle_value(&answered("rejected"), &json!(1), || true, || json!(1));
         assert!(matches!(outcome, ChangeOutcome::Refused { .. }));
+    }
+
+    #[test]
+    fn a_hidden_row_is_left_out_of_the_saved_order() {
+        let saved = vec!["c".to_string(), "b".to_string()];
+        let hidden = vec!["b".to_string()];
+        let shown = shown_in_saved_order(vec!["a", "b", "c"], &saved, &hidden, |id| id);
+        assert_eq!(shown, ["c", "a"]);
+    }
+
+    #[test]
+    fn a_value_is_quoted_for_a_question() {
+        let quoted = |value| quoted_value(&value, "on", "off", "unknown");
+        assert_eq!(quoted(json!(true)), "on");
+        assert_eq!(quoted(json!(["a", "b"])), "\u{201c}a, b\u{201d}");
+        assert_eq!(quoted(json!(null)), "unknown");
     }
 
     #[test]

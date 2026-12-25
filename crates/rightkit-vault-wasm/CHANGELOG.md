@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Security, not compiled: `reveal` refuses the secrets the vault uses itself (one-time code seeds, the passkey record, attachment keys), by the same rule as the native engine.
+- Fixed, not compiled: `totp` accepts the same seed fields as the native engine (`totp_seed`, else `totp`).
+- **Breaking:** the ABI is 5. A draft takes `keepSecrets`, the stored secrets of the item to carry over, read inside the core. An item's view has `hasCode`.
+
 ## 0.2.0
 
 - **Breaking:** the ABI is 4. A pass report carries `roster`: the verified entries as JSON after an `ok` or `self_revoked` pass, otherwise null.

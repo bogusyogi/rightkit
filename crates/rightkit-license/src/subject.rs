@@ -338,6 +338,8 @@ struct CacheRecord {
 struct State {
     loaded: bool,
     record: Option<CacheRecord>,
+    /// Counts `invalidate` calls: an answer asked for before one is not stored after it.
+    epoch: u64,
 }
 
 #[derive(Deserialize)]
@@ -460,7 +462,8 @@ impl SubjectEntitlementSource {
         let mut state = lock(&self.state);
         state.loaded = true;
         state.record = None;
-        drop(state);
+        state.epoch += 1;
+        // Cleared under the lock, so an answer being stored cannot land after the clear.
         self.store.clear();
     }
 
@@ -513,10 +516,11 @@ impl SubjectEntitlementSource {
         body: serde_json::Value,
     ) -> Result<SubjectDecision, SubjectEntitlementError> {
         let url = format!("{}{}", self.base(), path);
+        let epoch = self.epoch();
         match self.call(Method::Post, &url, Some(&body)) {
             Ok(entitlement) => {
                 let now = (self.now)();
-                Ok(self.accept(entitlement, now))
+                Ok(self.accept(entitlement, now, epoch))
             }
             Err(e) => {
                 if e == SubjectEntitlementError::Unauthorized {
@@ -532,6 +536,7 @@ impl SubjectEntitlementSource {
         cached: Option<CacheRecord>,
         now: i64,
     ) -> Result<SubjectDecision, SubjectEntitlementError> {
+        let epoch = self.epoch();
         let url = format!(
             "{}{}?app={}",
             self.base(),
@@ -539,7 +544,7 @@ impl SubjectEntitlementSource {
             percent_encode(&self.config.app)
         );
         match self.call(Method::Get, &url, None) {
-            Ok(entitlement) => Ok(self.accept(entitlement, now)),
+            Ok(entitlement) => Ok(self.accept(entitlement, now, epoch)),
             Err(e) if e.is_transient() => match cached {
                 Some(record) if self.usable(&record, now) => {
                     let grace_ends_at = record.fetched_at.saturating_add(self.config.grace());
@@ -571,19 +576,25 @@ impl SubjectEntitlementSource {
             && now >= record.fetched_at
     }
 
-    fn accept(&self, entitlement: SubjectEntitlement, now: i64) -> SubjectDecision {
+    fn epoch(&self) -> u64 {
+        lock(&self.state).epoch
+    }
+
+    fn accept(&self, entitlement: SubjectEntitlement, now: i64, epoch: u64) -> SubjectDecision {
         let record = CacheRecord {
             v: CACHE_RECORD_VERSION,
             entitlement,
             fetched_at: now,
         };
-        if let Ok(text) = serde_json::to_string(&record) {
-            self.store.save(&text);
-        }
         let decision = decide(&record, Freshness::Fresh, now);
         let mut state = lock(&self.state);
-        state.loaded = true;
-        state.record = Some(record);
+        if state.epoch == epoch {
+            if let Ok(text) = serde_json::to_string(&record) {
+                self.store.save(&text);
+            }
+            state.loaded = true;
+            state.record = Some(record);
+        }
         decision
     }
 
@@ -830,5 +841,45 @@ mod tests {
         ] {
             assert_eq!(parse_rfc3339(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn an_answer_in_flight_across_invalidate_is_not_cached() {
+        use std::io::{Read, Write};
+        use std::sync::{OnceLock, Weak};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = ClientConfig {
+            address_policy: rightkit_http::AddressPolicy::default()
+                .allow_if(vec!["127.0.0.1".into()], |ip| ip.is_loopback()),
+            ..Default::default()
+        };
+        let source = Arc::new(
+            SubjectEntitlementSource::new(
+                SubjectEntitlementConfig::new(format!("http://{address}"), "viewright"),
+                |_: bool| -> Result<String, TokenError> { Ok("token".into()) },
+            )
+            .with_client(Client::new(client)),
+        );
+        let handle: Arc<OnceLock<Weak<SubjectEntitlementSource>>> = Arc::new(OnceLock::new());
+        assert!(handle.set(Arc::downgrade(&source)).is_ok());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request).unwrap();
+            // Sign-out lands while the request is in flight.
+            handle.get().and_then(Weak::upgrade).unwrap().invalidate();
+            let body = r#"{"app":"viewright","pro":true,"source":"play","checked_at":"2026-10-16T00:00:00Z"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        source.refresh().unwrap();
+        server.join().unwrap();
+        assert!(source.cached_decision().is_none());
     }
 }

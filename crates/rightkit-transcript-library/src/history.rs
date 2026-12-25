@@ -170,6 +170,31 @@ pub trait HistoryStore: Send {
     fn upsert_draft(&mut self, session_id: &str, text: String) -> Result<(), HistoryError>;
     fn delete(&mut self, delivery_id: &str) -> Result<bool, HistoryError>;
     fn query(&self, query: &HistoryQuery) -> Result<HistoryPage, HistoryError>;
+    /// Words dictated since `since_ms`, over every stored row and not only the recent ones.
+    /// Cancelled dictations and drafts are not counted.
+    fn words_since(&self, since_ms: u64) -> Result<u64, HistoryError> {
+        let mut query = HistoryQuery {
+            filter: HistoryFilter {
+                from_ms: Some(since_ms),
+                ..HistoryFilter::default()
+            },
+            offset: 0,
+            limit: MAX_HISTORY_PAGE_SIZE,
+        };
+        let mut words = 0;
+        loop {
+            let page = self.query(&query)?;
+            words += page
+                .items
+                .iter()
+                .map(|record| record.transcript.split_whitespace().count() as u64)
+                .sum::<u64>();
+            if !page.has_more || page.items.is_empty() {
+                return Ok(words);
+            }
+            query.offset = query.offset.saturating_add(page.items.len() as u32);
+        }
+    }
     /// Return the default history query's total for a recovery replay receipt.
     fn default_total(&self) -> Result<u32, HistoryError> {
         let total = self.query(&HistoryQuery::default())?.total;
@@ -486,10 +511,8 @@ pub fn record_matches(record: &DeliveryRecord, filter: &HistoryFilter) -> bool {
     if search.is_empty() {
         return true;
     }
-    let haystack = serde_json::to_string(record)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    haystack.contains(&search)
+    let has_words = |text: &str| text.to_ascii_lowercase().contains(&search);
+    has_words(&record.transcript) || record.raw_transcript.as_deref().is_some_and(has_words)
 }
 
 pub fn history_target_label(record: &DeliveryRecord) -> String {

@@ -253,6 +253,7 @@ Commands:
   icons ico|icns --out <file> --frame <PNG>... [--dir <folder>]  Pack hand-tuned per-size PNG frames into an ICO or ICNS
   init --name <Product Name> --id <reverse.dns.bundle.id> [--slug <lowercase>] [--dir <root>] [--dry-run]  Rename the desktop app template into a real app, in place
   stage-xcframework --crate <dir> --targets <triple,...> [--headers <dir>] --out <Name.xcframework>  Build a Rust staticlib crate through the broker and assemble an iOS xcframework
+  install-channels facts --config <release config> --host <origin> --download-host <origin> --mac-dmg <path> --out <facts.json>  Write the release facts from the app's configs and installers
   install-channels --facts <facts.json> --out <dir> [--check | --approve <manifest sha256>]  Generate (--approve uploads the scripts) install.sh, install.ps1, the Homebrew cask and the winget manifests from the verified release facts
   linux-publish publish --app <slug> --out-dir <dir> --approve <manifest sha256> [--dry-run] | presign --app <slug> --version <v> --arch <x86_64|aarch64> [--expires <s>]  Private Linux R2 publication and one-artifact presigned URLs
   plugin-install --app <slug> --plugin-dir <installed plugin folder> [--version <v>] [--claude-root <dir>]...  Register the installed app's Claude plugin in every Claude config root and read the version back
@@ -312,6 +313,9 @@ Commands:
                                                       Developer ID sign already-qualified files in an artifact directory per file with fixed identifiers; never builds, notarizes or publishes (macOS)
   sign-candidate --platform win|mac --artifact <dir> --candidate-receipt <receipt.json> --out <binding.json> [--manifest <sign.json>] [--publisher <subject>] [--dry-run]
                                                       Sign the exact unsigned candidate bytes (sha256 checked against the candidate receipt) instead of rebuilding; writes a candidate-sha -> signed-sha binding receipt
+  corresponding-source --manifest <rows.json> [--out <dir>] [--repo-root <dir>] [--component <name>]
+                                                      Deterministic corresponding-source archive and manifest per shipped binary row; local snapshots only
+  schema-check <schema.json> <instance.json>...       Validate JSON files against a JSON Schema (draft-07 subset)
   engine-locate --engine cutright|genright [--sha256 <hex>] [--json]
                                                       Print the verified path of the installed CutRight/GenRight engine (fixed route, signature and identity checked, no override)
   identity-scan --target <path> [--identifier <id>] [--team <OU>] [--cdhash <hex>] [--arch <arch>]...

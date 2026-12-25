@@ -25,7 +25,7 @@ import {
 } from "./types.js";
 
 /** The boundary version. The app's wasm build must report the same number, or the vault is refused. */
-export const WASM_ABI_VERSION = 4;
+export const WASM_ABI_VERSION = 5;
 
 /** Ceiling on the wasm heap, in bytes. The Argon2id working set at the recommended cost is 64 MiB; the rest is the vault. */
 export const WASM_HEAP_CEILING_BYTES = 256 * 1024 * 1024;
@@ -181,10 +181,10 @@ export interface CreateResult {
 export interface VaultCoreAdapter {
   list(): ItemSummary[];
   get(itemId: string): ItemSummary;
-  /** One secret field of one item. The only call that returns a secret value. */
+  /** One secret field of one item. The only call that returns a secret value; the core refuses the names it uses itself. */
   reveal(itemId: string, field: string): string;
   totp(itemId: string, nowSeconds: number): { code: string; validForSeconds: number };
-  save(draft: ItemDraft, nowSeconds: number): SaveResult;
+  save(draft: ItemDraft & { readonly keepSecrets?: readonly string[] }, nowSeconds: number): SaveResult;
   remove(itemId: string, nowSeconds: number): RemoveResult;
   /** The server took a queued revision: returns the delta that dequeues it and deletes its row when no head needs it. */
   acknowledge(revisionId: string): PersistDelta;

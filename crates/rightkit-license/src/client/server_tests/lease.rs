@@ -103,12 +103,41 @@ fn a_lease_that_does_not_verify_is_never_stored() {
 }
 
 #[test]
+fn another_key_over_a_held_lease_starts_its_own_generation_count() {
+    let f = fixture();
+    let client = f.client();
+    client.lease_activate(key(), None).unwrap();
+    client.refresh().unwrap();
+    assert_eq!(f.envelope()["record"]["lease"]["generation"], 2);
+    let other = f.service.lease_of("another-licence", "lease-2", 0);
+    f.service
+        .answer(LEASE, 200, json!({"ok": true, "lease": other}));
+    client.lease_activate(key(), None).unwrap();
+    assert_eq!(f.envelope()["record"]["lease"]["leaseId"], "lease-2");
+}
+
+#[test]
 fn an_older_lease_generation_is_refused_and_the_record_stands() {
     let f = fixture();
     let client = f.client();
     client.lease_activate(key(), None).unwrap();
     let before = f.record();
     f.service.renew_generation.store(0, SeqCst);
+    assert_eq!(client.lease_renew().unwrap_err(), LicenseError::Verify);
+    assert_eq!(f.record(), before);
+}
+
+#[test]
+fn an_older_generation_is_refused_under_a_new_lease_id_too() {
+    // The server gives every renewal a new lease id, so the id cannot tell a replay from a renewal.
+    let f = fixture();
+    let client = f.client();
+    client.lease_activate(key(), None).unwrap();
+    client.refresh().unwrap();
+    let before = f.record();
+    let older = f.service.lease_of(LICENSE_ID, "lease-2", 0);
+    f.service
+        .answer(RENEW, 200, json!({"ok": true, "lease": older}));
     assert_eq!(client.lease_renew().unwrap_err(), LicenseError::Verify);
     assert_eq!(f.record(), before);
 }

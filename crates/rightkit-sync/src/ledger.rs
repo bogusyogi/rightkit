@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{SyncError, SyncResult};
 use crate::record::RawRecord;
 use crate::storage::LedgerStorage;
-use crate::traits::Extras;
+use crate::traits::{Extras, UnreadableRecord};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemoteVersion {
@@ -44,12 +44,19 @@ pub struct Ledger {
     pub pending_tombstones: BTreeSet<String>,
     /// Last version known to exist remotely (survives cursor-only deltas).
     pub remote_versions: BTreeMap<String, RemoteVersion>,
+    /// Ids the local store itself returned when it was last listed in full. Only these can be
+    /// inferred as deleted here (`SyncConfig::infer_local_deletions`).
+    pub listed: BTreeSet<String>,
     /// Logical id -> every record name seen for it (legacy duplicates).
     pub aliases: BTreeMap<String, BTreeSet<String>>,
     /// Offline queue: ids with local changes not yet confirmed uploaded.
     pub pending_uploads: BTreeSet<String>,
     /// Downloaded records whose local apply was deferred.
     pub pending_apply: BTreeMap<String, RawRecord>,
+    /// By record name: records of the zone sealed under a key this device does not hold. The
+    /// cursor has passed them, so this is what brings them back once the key arrives, and what
+    /// keeps them from being written over.
+    pub unreadable: BTreeMap<String, UnreadableRecord>,
     /// Wall-clock ms before which no pass runs (backoff / server hint).
     pub retry_after_ms: Option<i64>,
     pub consecutive_failures: u32,
@@ -65,6 +72,7 @@ impl Ledger {
         self.tombstones.insert(id.to_string(), deleted_at_ms);
         self.pending_uploads.remove(id);
         self.pending_apply.remove(id);
+        self.listed.remove(id);
     }
 }
 

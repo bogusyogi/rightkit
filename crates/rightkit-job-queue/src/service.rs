@@ -10,6 +10,18 @@ use serde_json::Value;
 use crate::contract::Dispatcher;
 use crate::sched::Gate;
 
+impl From<crate::JobError> for ServiceError {
+    fn from(e: crate::JobError) -> Self {
+        let details = e.details().cloned().map(Box::new);
+        Self {
+            code: e.code,
+            message: e.message,
+            retryable: e.retryable,
+            details,
+        }
+    }
+}
+
 /// Adapter: `Dispatcher` -> `rightkit_daemon::Handler`. Pass the runner's
 /// [`Gate`] so a takeover pauses batch work at its next step boundary.
 pub struct DispatcherHandler {
@@ -40,15 +52,7 @@ impl Handler for DispatcherHandler {
     ) -> Result<Value, ServiceError> {
         self.dispatcher
             .call_conn(cx.conn_id(), method, params, false, emit)
-            .map_err(|e| {
-                let details = e.details().cloned();
-                ServiceError {
-                    code: e.code,
-                    message: e.message,
-                    retryable: e.retryable,
-                    details,
-                }
-            })
+            .map_err(ServiceError::from)
     }
     fn on_handoff(&self) {
         if let Some(g) = &self.gate {

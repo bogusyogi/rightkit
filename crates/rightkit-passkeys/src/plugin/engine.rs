@@ -7,7 +7,8 @@
 //!
 //! ## Wire contract
 //!
-//! The app names the four methods in [`Methods`] and carries them over its connection. Binary values are
+//! The app names the four methods in [`Methods`] ([`Methods::VAULT`] for the vault engine's) and carries them over its
+//! connection. Binary values are
 //! base64url without padding. Each method takes and returns JSON:
 //!
 //! * status: params `{}`, result `{unlocked: bool}`. No credential data.
@@ -36,7 +37,7 @@ use crate::AAGUID;
 /// The only proof this package sends: the platform verified the user for this operation.
 pub const PROOF_VERIFICATION: &str = "verification";
 
-/// The four method names of the signing service. The app supplies them; the package never names them. An
+/// The four method names of the signing service. The app chooses them ([`Methods::VAULT`] for a vault). An
 /// implementation of [`Engine`] must refuse any other name before it reaches the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Methods {
@@ -51,6 +52,14 @@ pub struct Methods {
 }
 
 impl Methods {
+    /// The passkey methods `rightkit-vault-engine` serves (its `passkey::METHODS`, in the same order).
+    pub const VAULT: Methods = Methods {
+        status: "vault.passkey.status",
+        list: "vault.passkey.list",
+        create: "vault.passkey.create",
+        get: "vault.passkey.get",
+    };
+
     /// The four names, in the order of the fields.
     pub fn all(&self) -> [&'static str; 4] {
         [self.status, self.list, self.create, self.get]
@@ -328,6 +337,15 @@ mod tests {
             classify("unsupported_algorithm"),
             EngineFailure::UnsupportedAlgorithm
         );
+    }
+
+    #[test]
+    fn the_vault_methods_are_the_names_on_the_wire() {
+        let vault = Methods::VAULT;
+        assert_eq!(vault.status, "vault.passkey.status");
+        assert_eq!(vault.list, "vault.passkey.list");
+        assert_eq!(vault.create, "vault.passkey.create");
+        assert_eq!(vault.get, "vault.passkey.get");
     }
 
     #[test]

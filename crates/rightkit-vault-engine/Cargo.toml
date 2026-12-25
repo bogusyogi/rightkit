@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-engine"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "What an app's engine process adds around the vault command set: import and export, vault health, a passkey provider service, a browser lock signal and one SSH agent endpoint per paired agent."
@@ -17,6 +17,8 @@ default = []
 assembly = [
     "rightkit-password-vault/os-keystore",
     "rightkit-password-vault/protected-unlock",
+    # `contract` takes the command line's statuses and exit codes from `client`.
+    "rightkit-password-vault/client",
     "dep:rightkit-agent-tools",
     "dep:rightkit-crash",
     "dep:rightkit-credentials",
@@ -28,7 +30,7 @@ assembly = [
 ]
 
 [dependencies]
-rightkit-agent-tools = { version = "0.4.9", path = "../rightkit-agent-tools", default-features = false, optional = true }
+rightkit-agent-tools = { version = "0.4.11", path = "../rightkit-agent-tools", default-features = false, optional = true }
 rightkit-crash = { version = "0.4.4", path = "../rightkit-crash", default-features = false, optional = true }
 rightkit-credentials = { version = "0.5.17", path = "../rightkit-credentials", optional = true }
 rightkit-job-queue = { version = "0.6.5", path = "../rightkit-job-queue", default-features = false, features = ["contract"], optional = true }
@@ -36,7 +38,7 @@ rightkit-vault-connectors = { version = "0.2.0", path = "../rightkit-vault-conne
 rightkit-vault-native-host = { version = "0.1.6", path = "../rightkit-vault-native-host", features = ["commands"], optional = true }
 rightkit-vault-sync = { version = "0.1.7", path = "../rightkit-vault-sync", features = ["driver"], optional = true }
 rightkit-vault-workload = { version = "0.1.1", path = "../rightkit-vault-workload", features = ["owner"], optional = true }
-rightkit-password-vault = { version = "0.3.3", path = "../rightkit-password-vault", features = ["engine", "broker"] }
+rightkit-password-vault = { version = "0.3.5", path = "../rightkit-password-vault", features = ["engine", "broker"] }
 rightkit-vault-import = { version = "0.2.1", path = "../rightkit-vault-import" }
 rightkit-vault-health = { version = "0.2.0", path = "../rightkit-vault-health", features = ["pwned-http"] }
 rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
@@ -45,7 +47,7 @@ rightkit-vault-agent = { version = "0.2.1", path = "../rightkit-vault-agent" }
 rightkit-power = { version = "0.2.0", path = "../rightkit-power" }
 rightkit-vault-ssh = { version = "0.2.0", path = "../rightkit-vault-ssh" }
 rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
-rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs"] }
+rightkit-fs = { version = "0.5.4", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"
 serde_json = "1"

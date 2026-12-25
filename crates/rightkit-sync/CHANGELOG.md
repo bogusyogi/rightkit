@@ -1,6 +1,15 @@
 # Changelog
 
 ## 0.4.7
+
+- Additive, moved from a host, not compiled: `HistoryRecovery::{replay_if_recorded, finish_after_synced_pass}` and `TranscriptSyncSlot::delete_everywhere_for_renderer`.
+- Data loss fixed: with `infer_local_deletions`, a queued deletion was written although the row had been made again, for example while the pass was fetching; every device then erased it. The store is now listed again just before queued deletions are written: one whose row is listed is withdrawn, and when the store cannot be listed none is written. Such a host calls `note_deleted` only after the row is gone. Not compiled.
+- Requires `rightkit-child-process` 0.5.20: an older version has no `run_git_read` and the build failed against it. Not compiled.
+- Security: checking a memory export against its repository could start a program the repository's git config names. That read now starts none. Not compiled.
+- A device whose cloud storage is full still receives. A save the zone refuses as a whole (`Unavailable`, `RetryAfter`, `Transient`) used to end the pass before the downloads, also when only the device record of a `PassHooks::outbound` was refused. Now the pass sends nothing more, applies what it fetched, queues the changes it did not send and ends with that same error and back-off. The change token does not pass a request whose answer was refused. A download that the store deferred no longer replaces a local item that was edited since.
+- Data loss fixed: `infer_local_deletions` took every published row the local store did not list for one the owner had deleted here, and deleted it on every device. Now only a row this store listed itself in an earlier pass counts (`Ledger::listed`, new), and when none of those is left the store is taken for lost or emptied: nothing is inferred (event `local_deletions_held`) and only `note_deleted` deletes the rows elsewhere. So the deletion of a store's last row no longer travels by itself, and that row can come back here. A row deleted while a newer version of it waited, or after a save whose answer was lost, is now deleted everywhere instead of coming back. In the first pass after the update no deletion is inferred.
+- Additive: `adapter::Rows::land`, `put` with one answer per row, so a store without room can ask for the row again later. The default calls `put` and settles every row, as before.
+- `memory_rows`: an export line that cannot be read fails the pass, instead of counting as a deleted memory, and a Membrane that lost its memories is seen as lost also when the book holds refused rows.
 - `swift_native_observer!`: a `NativeObserver` over a Swift library's three CloudKit wake symbols under the host's prefix (feature `transcript-host`). Moved from a host app. Additive.
 
 - `transcript_host::TranscriptSyncSlot`: the lazily built process sync, its fail-closed answers when it cannot be built, the download notifier and the wake calls. Moved from a host app. Additive. Written, not compiled. (bogusyogi/heardright#349)
@@ -8,6 +17,7 @@
 - New feature `memory-rows`, module `memory_rows` (`MemoryRows`, `MemoryHost`): Membrane memories as a sync family, with the same book file and row ids. The host gives its state folder, the Membrane locator, its secret detector and its log. Additive. Written, not compiled.
 
 - `copy_zone` and `ZoneCopy`: copy every record of one `Backend` zone into another, for a move between sync providers. Records are matched by record name, so a repeat adds nothing; where both sides hold a record, the later `updatedAt` stays. Tombstones travel. The source is not changed. Additive.
+- A record sealed with a key this device does not hold no longer stops its zone. It used to fail every pass, so nothing after it arrived: after a key was replaced, and on a device approved after a rotation. Now the other records apply, the cursor moves, the record is kept in `Ledger::unreadable` (new, event `records_unreadable`, counted in `PassReport::quarantined` when first met), is never written over by a local item or deletion, and applies once the key arrives. A device that may be behind a rotation (a record not older than its own key) still sends nothing. A server record that cannot be decoded no longer holds back newer items. New defaulted `Backend::fetch_readable_changes` and `unreadable_key`: a wrapper around an `EncryptingBackend` forwards both. New `cipher::sealed_version`: the key version a record says it is sealed under, which a replacement key has to start above. Not compiled.
 
 ## 0.4.6
 

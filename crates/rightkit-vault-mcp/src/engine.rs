@@ -66,6 +66,10 @@ pub enum EngineFailure {
     Transport,
     /// The connection closed or was replaced, so the engine's session is gone.
     SessionLost,
+    /// The owner has halted agent access. Retrying does not help until the owner resumes it.
+    Halted,
+    /// Too many requests; nothing was done.
+    RateLimited,
 }
 
 /// The engine as the tools see it.
@@ -80,13 +84,13 @@ pub trait EngineLink: Send + Sync {
 }
 
 /// Map a wire error to a failure. The host's code selects; its message is dropped.
-fn classify(error: &ServiceError) -> EngineFailure {
+pub(crate) fn classify(error: &ServiceError) -> EngineFailure {
     match error.code.as_str() {
-        ERROR_FORBIDDEN
-        | ERROR_NOT_ALLOWED
-        | ERROR_UNAUTHENTICATED
-        | ERROR_RATE_LIMITED
-        | "denied" => EngineFailure::Denied,
+        ERROR_FORBIDDEN | ERROR_NOT_ALLOWED | ERROR_UNAUTHENTICATED | "denied" => {
+            EngineFailure::Denied
+        }
+        ERROR_RATE_LIMITED => EngineFailure::RateLimited,
+        "halted" => EngineFailure::Halted,
         "approval_required" => EngineFailure::ApprovalRequired,
         "expired" => EngineFailure::Expired,
         "locked" | "no_vault" | "agent_unavailable" | "agent_state" | ERROR_UNAVAILABLE => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Additive: `assembly::VaultFiles::STANDARD`. Moved from RightPass. Not compiled.
+- New `contract` (feature `assembly`): `contract::declaration` is the whole command-line contract for agents (exit codes, tool effects, arguments and output shapes) over the names, version, conventions and tool summaries the app gives. Moved from an app.
+- `assembly` also enables `rightkit-password-vault/client`; requires `rightkit-agent-tools` 0.4.11.
+
 ## 0.2.1
 
 - New `host`: starts the vault host, refuses to start without a running idle lock, and shuts down in order (lock the keys, close SSH, stop the sibling services, then the exit code).

@@ -72,7 +72,7 @@ pub enum RejectReason {
     KeyNotAccepted,
     Revoked,
     Expired,
-    /// `device_limit` or `limit_reached` (the exact server names are unverified).
+    /// `device_limit`, `limit_reached` or `seat_limit_reached` (the server sends the last with 409).
     DeviceLimit,
     /// `rate_limited` or HTTP 429.
     RateLimited,
@@ -90,7 +90,7 @@ impl RejectReason {
             Some("invalid" | "not_found") => Self::KeyNotAccepted,
             Some("revoked" | "removed") => Self::Revoked,
             Some("expired") => Self::Expired,
-            Some("device_limit" | "limit_reached") => Self::DeviceLimit,
+            Some("device_limit" | "limit_reached" | "seat_limit_reached") => Self::DeviceLimit,
             Some("rate_limited") => Self::RateLimited,
             _ => Self::Other,
         }
@@ -632,6 +632,7 @@ mod tests {
             (Some("expired"), 400, RejectReason::Expired),
             (Some("device_limit"), 409, RejectReason::DeviceLimit),
             (Some("limit_reached"), 409, RejectReason::DeviceLimit),
+            (Some("seat_limit_reached"), 409, RejectReason::DeviceLimit),
             (Some("rate_limited"), 400, RejectReason::RateLimited),
             (Some("something_new"), 400, RejectReason::Other),
             (None, 400, RejectReason::Other),

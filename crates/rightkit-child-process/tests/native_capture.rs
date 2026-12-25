@@ -64,14 +64,17 @@ fn capture_child() {
                 .lock()
                 .write_all(b"probe\n")
                 .and_then(|_| std::io::stdout().flush());
+            // The parent reads "done" as soon as it exists, so publish it complete: a plain
+            // write is visible as an empty file between its create and its write.
             let _ = std::fs::write(
-                dir.join("done"),
+                dir.join("done.partial"),
                 if result.is_err() {
                     b"closed".as_slice()
                 } else {
                     b"open".as_slice()
                 },
             );
+            let _ = std::fs::rename(dir.join("done.partial"), dir.join("done"));
         }
         other => panic!("unknown fixture mode {other}"),
     }

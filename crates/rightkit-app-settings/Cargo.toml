@@ -13,6 +13,9 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 default = []
+# `bridge::SettingsBridge`: the settings bridge (key allowlist, size caps, revision check, change
+# subscriptions) that a desktop shell and an engine both call. Adds no dependency.
+bridge = []
 # `SqlSettings`: settings in a SQL table through a borrowed `rusqlite::Connection` or
 # `Transaction` (SQLCipher works when the app enables a rightkit-db `sqlcipher*` feature).
 sql = ["dep:rightkit-db"]
@@ -25,8 +28,9 @@ rightkit-db = { version = "0.5.3", path = "../rightkit-db", default-features = f
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 thiserror = "2"
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 
 [dev-dependencies]
 tempfile = "3"

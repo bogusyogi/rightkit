@@ -1,6 +1,17 @@
 # Changelog
 
+## 0.3.10
+- Added, not compiled (bogusyogi/rightkit#2960): `mesh.ChatHarness.displayName`, `SendReceipt.displayName`, `ChatsEmptyReason` with `MeshState.chatsEmptyReason`, and `PairingInput.code`. `MeshModel.pair` ignores a blank code.
+
+- Fix: two live screens asking for one permission shared a registry key, so the later one took the earlier one's answer. `PermissionRequest.register` takes a `caller` that names the screen. Not compiled.
+- Added, not compiled (bogusyogi/rightkit#2960): `applock.AppLockController.follow(activity)` locks on stop and asks once for each lock; `mesh.ChatThreadState.status(receiptWords)` and `statusIsError`; new `permission.PermissionRequest` with `PermissionState`, one runtime permission with its refusal. Moved out of an app; the words and views stay there. The gate now also runs the unit tests with `-Prightkit.mesh=true`.
+- `dictation`: new `Context.hasRecordPermission`, `Context.copyPlainText`, `DictationController.requestRecordFrom(intent, extra)` and `DictationController.follow(owner)`, moved out of HeardRight; the extra name and clip label come from the app. Not compiled or run yet.
+- Fixed: the autofill and Credential Manager activities now keep their windows out of screenshots, screen recordings and the recents thumbnail. A dialog has its own window: show it with the new `unlock.ScreenProtection.show`.
+- `unlock.SecretFields.harden` sets the password input type after single line, so the field stays masked.
+- New `vault.NativeVaultEngine` and, with `vault-jni`, `export_vault_jni!(layout)`: the vault's JNI surface and its exports, under `com.orthiclabs.rightkit.android.vault.NativeVault`. New `provider.VaultBinding` and `VaultBound`, so an app says its configuration once; the members it defaults are now `open` instead of `abstract`. New `RightKitApplication`, and an opt-in `launcher` package (`-Prightkit.launcher=true`, adds `androidx.appcompat` 1.7.0) with `VaultLauncherActivity`. Moved out of the app; names, views and wording come from the app. Not compiled or run yet.
+
 ## 0.3.9
+- `android-agent-client`: the live answer did not appear while it was being written, and a stored event could be lost after it. `TranscriptReducer` now reads the event kind from `$kind`, as the daemon sends it, and live events no longer move the cursor. Not compiled.
 - `mesh`: new `MeshChatClient` (with `MeshChatConfiguration` and `MeshChatWording`), the `MeshClient` over `MeshLink` and `MeshPhoneClient`; `ChatThread`, `PairingNumber`, `MeshModel.openLink`, `MeshState.chatsOn` and `chat`, and `MeshDevice.appVersion`. `applock`: new `AppLockController`. Moved out of the app; names, keys and wording come from the app. Not compiled or run yet.
 - `mesh`: new `MeshModel`, `MeshState`, `MeshClient` and the chat types (`ChatPeer`, `ChatSummary`, `ChatMessage`, `ChatHarness`, `PeerPlatform`, `SendReceipt`, `PairingStep`, `ChatException`), moved out of the app; wording comes from the app. Adds `lifecycle-viewmodel-ktx` 2.8.7. `qr`: new `QrCamera`; adds `camera-view`, `camera-lifecycle` and `camera-camera2` 1.4.2. Not compiled or run yet.
 - `android-agent-client`: plain Kotlin state holders for the host's screens, moved out of the app (`StateHolder`, `SessionModel`, `SessionListModel`, `PairingModel`, `AgentNavigation`, `loadNativeLibrary`, `SessionSummary.details` and `TranscriptRow.awaitsDecision`); wording comes from the app. Not compiled or run yet.

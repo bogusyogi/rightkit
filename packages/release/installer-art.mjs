@@ -1,3 +1,7 @@
+import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+
 const HEADER_BYTES = 54;
 
 export function rgbaToBmp24({ pixels, width, height, background }) {
@@ -27,4 +31,24 @@ export function rgbaToBmp24({ pixels, width, height, background }) {
     }
   }
   return out;
+}
+
+/**
+ * Renders an app's installer art from its SVG: each `bmp` entry to a 24-bit BMP over `background`, each `png` entry to
+ * a preview PNG. Entries are `{ file, svg, width }`. Only `fontFiles` are loaded, so the art does not depend on the
+ * machine's fonts. Resvg is the app's own `@resvg/resvg-js`.
+ */
+export function renderInstallerArt({ appRoot, fontFiles, background, bmp = [], png = [] }) {
+  const { Resvg } = createRequire(path.join(appRoot, "package.json"))("@resvg/resvg-js");
+  const render = (svg, width) => new Resvg(svg, { fitTo: { mode: "width", value: width }, font: { fontFiles, loadSystemFonts: false } }).render();
+  for (const { file, svg, width } of bmp) {
+    const rendered = render(svg, width);
+    const bytes = rgbaToBmp24({ pixels: rendered.pixels, width: rendered.width, height: rendered.height, background });
+    writeFileSync(file, bytes);
+    console.log(`${path.basename(file)}: ${rendered.width}x${rendered.height}, ${bytes.length} bytes`);
+  }
+  for (const { file, svg, width } of png) {
+    writeFileSync(file, render(svg, width).asPng());
+    console.log(`preview: ${path.relative(appRoot, file).split(path.sep).join("/")}`);
+  }
 }

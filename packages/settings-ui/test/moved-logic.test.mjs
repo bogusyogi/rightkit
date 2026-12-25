@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { movedId } from "../dist/order-rows-logic.js";
+import { formatFileSize } from "../dist/primitives.js";
 import { claudeWindows } from "../dist/account-logins-logic.js";
 import { aliasProblem, hotkeyTakenBy, parseLauncherConfig } from "../dist/launcher-lists-logic.js";
 import { asSettingList, listInShapeOf } from "../dist/rows-logic.js";
@@ -32,4 +33,10 @@ test("launcher lists parse with defaults and report clashes", () => {
   assert.equal(aliasProblem(labels, [{ shortcut: "s", alias: "a b" }], 0), "format");
   assert.equal(aliasProblem(labels, [{ shortcut: "s", alias: "x" }, { shortcut: "t", alias: "X" }], 1), "taken");
   assert.equal(hotkeyTakenBy([{ shortcut: "s", hotkey: "cmd+1" }], "t", "cmd+1"), "s");
+});
+
+test("a file size is 1024-based and a small file is never 0 KB", () => {
+  assert.deepEqual([formatFileSize(0), formatFileSize(1536)], ["1 KB", "2 KB"]);
+  assert.equal(formatFileSize(1024 * 1024), "1.0 MB");
+  assert.equal(formatFileSize(1.5 * 1024 ** 3), "1.50 GB");
 });

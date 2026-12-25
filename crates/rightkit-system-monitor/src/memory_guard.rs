@@ -24,6 +24,8 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use rightkit_logs::Level;
+
 /// How often the footprint is read while it is small and steady.
 pub const TICK: Duration = Duration::from_secs(60);
 /// How often it is read once it is large (at or above half of the cap) or growing fast.
@@ -50,6 +52,12 @@ pub const MARKER_WHY: &str = "memory_cap";
 /// The cap in bytes for a configured figure in MB, raised to [`MIN_CAP_MB`].
 pub fn cap_bytes(configured_mb: f64) -> u64 {
     (configured_mb.max(MIN_CAP_MB) as u64).saturating_mul(MB)
+}
+
+/// The cap a guard holds a process to, [`cap_bytes`] of the configured figure: `None` while the
+/// guard is off, when the figure is not read.
+pub fn cap_when_on(on: bool, configured_mb: impl FnOnce() -> f64) -> Option<u64> {
+    on.then(|| cap_bytes(configured_mb()))
 }
 
 /// What one footprint reading calls for.
@@ -162,6 +170,109 @@ pub fn take_marker(path: &Path) -> Option<Restarted> {
     parse_marker(&bytes, now_ms())
 }
 
+/// What the application supplies to [`run`] and [`take_restart`].
+pub struct Host {
+    /// Read on every pass; while off nothing is measured.
+    pub enabled: fn() -> bool,
+    /// The configured cap in MB; asked with [`DEFAULT_CAP_MB`] in mind, floored by [`cap_bytes`].
+    pub cap_mb: fn() -> f64,
+    /// The code the process ends with when it is over the cap.
+    pub exit_code: i32,
+    /// Where the restart marker is kept; `None` writes and reads none.
+    pub marker: fn() -> Option<std::path::PathBuf>,
+    pub log: fn(Level, &str, serde_json::Value),
+    /// Runs after the marker is written and before the process ends: footprint and cap in MB.
+    pub before_exit: fn(u64, u64),
+}
+
+/// The guard loop. Never returns: over the cap it logs, writes the marker and ends the process.
+/// The host gives it a thread of its own.
+pub fn run(host: &Host) -> ! {
+    let mut last_logged: Option<Instant> = None;
+    let mut unreadable_logged: Option<Instant> = None;
+    let mut level = 0usize;
+    let mut previous: Option<u64> = None;
+    loop {
+        let mut wait = TICK;
+        if (host.enabled)() {
+            match footprint_bytes() {
+                Some(bytes) => {
+                    unreadable_logged = None;
+                    let cap = cap_bytes((host.cap_mb)());
+                    match judge(bytes, cap, &mut level, last_logged) {
+                        Verdict::Fine => {}
+                        Verdict::Log => {
+                            last_logged = Some(Instant::now());
+                            (host.log)(
+                                Level::Info,
+                                "engine.memory",
+                                serde_json::json!({ "footprintMb": bytes / MB, "capMb": cap / MB }),
+                            );
+                        }
+                        Verdict::Exceeded => exit_over_cap(host, bytes, cap),
+                    }
+                    wait = next_wait(bytes, cap, previous);
+                    previous = Some(bytes);
+                }
+                None => {
+                    if unreadable_logged.is_none_or(|at| at.elapsed() >= UNREADABLE_LOG_EVERY) {
+                        unreadable_logged = Some(Instant::now());
+                        (host.log)(
+                            Level::Warn,
+                            "engine.memory.unreadable",
+                            serde_json::json!({ "pid": std::process::id() }),
+                        );
+                    }
+                    previous = None;
+                }
+            }
+        } else {
+            level = 0;
+            last_logged = None;
+            previous = None;
+        }
+        rightkit_wait::named("memory_guard run pause").settle(wait);
+    }
+}
+
+fn exit_over_cap(host: &Host, bytes: u64, cap: u64) -> ! {
+    let fields = serde_json::json!({
+        "footprintMb": bytes / MB,
+        "capMb": cap / MB,
+        "pid": std::process::id(),
+        "exitCode": host.exit_code,
+    });
+    (host.log)(Level::Error, "engine.memory.cap", fields.clone());
+    eprintln!("engine.memory.cap {fields}");
+    if let Some(path) = (host.marker)()
+        && let Err(error) = write_marker(&path, bytes / MB, cap / MB)
+    {
+        (host.log)(
+            Level::Warn,
+            "engine.memory.marker_failed",
+            serde_json::json!({ "error": error }),
+        );
+    }
+    (host.before_exit)(bytes / MB, cap / MB);
+    std::process::exit(host.exit_code)
+}
+
+/// Takes the marker a capped predecessor left and logs the restart.
+pub fn take_restart(host: &Host) -> Option<Restarted> {
+    let restarted = take_marker(&(host.marker)()?)?;
+    (host.log)(
+        Level::Warn,
+        "engine.memory.restarted",
+        serde_json::json!({
+            "footprintMb": restarted.footprint_mb,
+            "capMb": restarted.cap_mb,
+            "previousPid": restarted.previous_pid,
+            "ago_s": restarted.ago_s,
+        }),
+    );
+    Some(restarted)
+}
+
 /// The restarts a memory cap has caused, so a host can stop restarting a process that keeps
 /// outgrowing it. The host sets the window and the limit.
 #[derive(Debug, Default)]
@@ -190,5 +301,17 @@ mod cap_restarts_tests {
         restarts.note();
         assert_eq!(restarts.recent(Duration::from_secs(60)), 2);
         assert_eq!(restarts.recent(Duration::ZERO), 0);
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    #[test]
+    fn there_is_a_cap_only_while_the_guard_is_on() {
+        assert_eq!(cap_when_on(false, || panic!("read while off")), None);
+        assert_eq!(cap_when_on(true, || 2048.0), Some(2048 * MB));
+        assert_eq!(cap_when_on(true, || 1.0), Some(cap_bytes(MIN_CAP_MB)));
     }
 }

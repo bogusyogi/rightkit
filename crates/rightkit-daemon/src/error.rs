@@ -61,7 +61,7 @@ pub struct ServiceError {
     /// or `null` on the wire reads as `None`; written only when present, so
     /// older peers see the frame they always saw. Set with
     /// [`ServiceError::with_details`], read with [`ServiceError::details`].
-    pub details: Option<Value>,
+    pub details: Option<Box<Value>>,
 }
 
 impl Eq for ServiceError {}
@@ -88,13 +88,13 @@ impl ServiceError {
         self.details = if details.is_null() {
             None
         } else {
-            Some(details)
+            Some(Box::new(details))
         };
         self
     }
     /// Structured data attached with [`ServiceError::with_details`], or `None`.
     pub fn details(&self) -> Option<&Value> {
-        self.details.as_ref()
+        self.details.as_deref()
     }
     pub fn handoff() -> Self {
         Self::retryable(
@@ -106,7 +106,7 @@ impl ServiceError {
         let mut v =
             json!({"code": self.code, "message": self.message, "retryable": self.retryable});
         if let (Some(d), Some(o)) = (&self.details, v.as_object_mut()) {
-            o.insert("details".to_string(), d.clone());
+            o.insert("details".to_string(), Value::clone(d));
         }
         v
     }
@@ -115,7 +115,11 @@ impl ServiceError {
             code: v["code"].as_str().unwrap_or("error").into(),
             message: v["message"].as_str().unwrap_or("").into(),
             retryable: v["retryable"].as_bool().unwrap_or(false),
-            details: v.get("details").filter(|d| !d.is_null()).cloned(),
+            details: v
+                .get("details")
+                .filter(|d| !d.is_null())
+                .cloned()
+                .map(Box::new),
         }
     }
 }

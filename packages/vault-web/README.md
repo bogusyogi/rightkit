@@ -7,9 +7,9 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 | Item | Value |
 | --- | --- |
 | Package | `@rightkit/vault-web` |
-| Version | 0.3.0 |
+| Version | 0.4.0 |
 | Module | ESM, `dist/index.js`, types in `dist/index.d.ts` |
-| Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 4: `VaultCore`, `VaultSync`, `RecoveryNew` |
+| Core | `rightkit-vault-wasm` (wasm-bindgen package), ABI 5: `VaultCore`, `VaultSync`, `RecoveryNew` |
 | Test | `pnpm run test` (compiles `dist-test/`, then `node --test`) |
 
 ## What it provides
@@ -54,9 +54,11 @@ the ciphertext-only store. It has no copy, theme, screens or UI; an app supplies
 - **`createVaultSession(options)`** (`session.ts`): the page's five phases, the lock order and the unlock. The app calls
   `start()` and runs the function it returns. It passes `beforeLock`, which ends the exposure of anything shown or copied,
   `recovery`, which holds the vault back while a recovery is unfinished, the idle time, the channel name and `idleReason`.
-  `needsSecretKey(error)` is true when the unlock was refused only because this browser holds no Secret Key.
+  `needsSecretKey(error)` is true when the unlock was refused only because this browser holds no Secret Key. An app with
+  an enroll client passes it as `enroll` instead of wiring `onLock` and `recovery`.
 - **`runSyncPass({ pass, revocation, lock })`** (`sync-pass.ts`): one `sync.pass`, with the roster checked before the rest
-  of the answer is read. Resolves with a `SyncOutcome`; the app words it.
+  of the answer is read. Resolves with a `SyncOutcome`; the app words it. `createSyncPass` takes the session's `call` in
+  place of `pass`.
 - **`buildItemDraft(input)`** (`draft.ts`): what a save sends. Every secret not replaced is named in `keepSecrets`, and a
   refused origin line gives `ok: false`.
 - **`enrollPrf(steps)`** (`enroll/prf.ts`): turns passkey unlock on. Nothing is stored unless a second fresh output opens
@@ -87,11 +89,19 @@ left. `readVault` returns the queue with the rows, and the core rebuilds its que
 
 ## Sync records
 
-The `sync` store holds four records under explicit keys: `syncState` (the core's sync state, as text), `deviceKeys`
+The `sync` store holds these records under explicit keys: `syncState` (the core's sync state, as text), `deviceKeys`
 (this browser's device keys, sealed under the root key), `pin` (the roster position verified at join) and
-`recoveryRecord` (the old and new codes' devices, sealed under the root key). None is a plaintext secret. A sync
+`recoveryRecord` (the old and new codes' devices, sealed under the root key), and `generation` (a random mark that every
+write of the vault renews). None is a plaintext secret. A sync
 step (`sync.pass`, or a `recovery.finish` step) writes the state and the whole vault in one storage write, so a
 state never lands without the vault it describes.
+
+## Tabs
+
+Every tab has its own worker with its own open vault on the same storage. One tab at a time reads the vault, writes it or
+runs a sync step; a save in another tab waits for the step to end. A sync step replaces the stored vault, so it is refused
+as `stale`, before it sends anything, when another tab wrote since this one read. The page then locks, and the next unlock
+reads what the other tab saved.
 
 ## Recovery
 

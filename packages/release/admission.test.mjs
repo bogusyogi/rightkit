@@ -430,18 +430,42 @@ test("host-signing-mac: one Developer ID identity and a notary profile the Keych
   const target = { notarize: { file: "a.dmg" } };
   const healthy = mac({ "security find-identity": ok(identity), "security find-generic-password": ok("") });
   assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target, ...healthy })).details, []);
-  assert.ok(healthy.calls.some((call) => call.includes("com.apple.gke.notary.tool.saved-creds.apple-dev-notary") || call.startsWith("security find-generic-password")));
+  assert.ok(healthy.calls.includes("xcrun notarytool history"), "Apple is asked even when the Keychain holds the profile");
   assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target, ...mac({ "security find-identity": ok("     0 valid identities found\n"), "security find-generic-password": ok("") }) })).details, ["no Developer ID Application signing identity found in Keychain"]);
   const two = identity.replace("     1 valid", '  2) BBBB "Developer ID Application: Other Inc (TEAM654321)"\n     2 valid');
   assert.match((await unit("host-signing-mac", { platform: "mac", target, ...mac({ "security find-identity": ok(two), "security find-generic-password": ok("") }) })).details[0], /^multiple Developer ID Application signing identities found in Keychain; set APPLE_DEVELOPER_ID explicitly/);
   // a profile the Keychain does not hold: notarytool is asked, and says so
   const missing = mac({ "security find-identity": ok(identity), "security find-generic-password": { status: 44, stdout: "", stderr: "" }, xcrun: { status: 1, stdout: "", stderr: "Error: No Keychain password item found for profile: apple-dev-notary" } });
   assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target, ...missing })).details, ["notarytool keychain profile apple-dev-notary is not stored in the Keychain; store it once with: xcrun notarytool store-credentials apple-dev-notary"]);
-  // notarytool cannot be asked (offline): NOT RUN, never a pass
-  const offline = mac({ "security find-identity": ok(identity), "security find-generic-password": { status: 44, stdout: "", stderr: "" }, xcrun: { status: 1, stdout: "", stderr: "Error: The Internet connection appears to be offline" } });
-  const inconclusive = await unit("host-signing-mac", { platform: "mac", target, ...offline });
-  assert.equal(inconclusive.row.status, "not-run");
-  assert.match(inconclusive.row.detail, /notarytool could not be asked about keychain profile apple-dev-notary/);
+  // stored but refused by Apple, or Apple unreachable: refused, never a pass
+  const revoked = mac({ "security find-identity": ok(identity), "security find-generic-password": ok(""), xcrun: { status: 1, stdout: "", stderr: "Error: HTTP status code: 401. Unable to authenticate." } });
+  assert.match((await unit("host-signing-mac", { platform: "mac", target, ...revoked })).details[0], /^Apple did not confirm the notary keychain profile apple-dev-notary \(.*401/s);
+  // the pinned certificate must be the one in the Keychain
+  const pinned = "Developer ID Application: Suite Test (TEAM123456)";
+  const pin = (answers, extra = {}) => ({ ...mac(answers), ...extra });
+  const withIdentity = { "security find-identity": ok(`  1) AAAA "${pinned}"\n     1 valid identities found\n`) };
+  assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target: { ...target, signingIdentity: pinned }, ...pin(withIdentity) })).details, []);
+  assert.match((await unit("host-signing-mac", { platform: "mac", target: { ...target, signingIdentity: "Developer ID Application: Someone Else (TEAM000000)" }, ...pin(withIdentity) })).details[0], /is not a valid identity in the Keychain/);
+  assert.match((await unit("host-signing-mac", { platform: "mac", target: { ...target, signingIdentity: pinned }, ...pin(withIdentity), env: { PATH: "/bin", APPLE_DEVELOPER_ID: "other" } })).details[0], /^APPLE_DEVELOPER_ID names "other"/);
+  assert.match((await unit("host-signing-mac", { platform: "mac", target: { signingIdentity: "Suite Test" }, ...pin(withIdentity) })).details[0], /must be the full certificate name/);
+  // a target that signs updater artifacts needs the key in the Keychain, and it is never read out
+  const updater = { ...target, updater: { artifacts: [{ file: "a.tar.gz" }] } };
+  const keyless = mac({ "security find-identity": ok(identity), "security find-generic-password": { status: 44, stdout: "", stderr: "" } });
+  assert.match((await unit("host-signing-mac", { platform: "mac", target: updater, ...keyless })).details[0], /^the updater signing key is not in the login keychain/);
+  const seen = [];
+  const keyed = mac({ "security find-identity": ok(identity) });
+  const spawn = keyed.spawn;
+  keyed.spawn = (file, args, options) => { seen.push([file, ...args]); return spawn(file, args, options); };
+  assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target: updater, ...keyed })).details, []);
+  assert.ok(seen.some((call) => call.includes("rightsuite-updater-key")));
+  assert.ok(seen.every((call) => !call.includes("-w")));
+  // before-compile asks all of it, so nothing is caught later than it was: the pin, Apple and the updater key
+  seen.length = 0;
+  const early = await unit("host-signing-mac", { platform: "mac", target: { ...updater, signingIdentity: pinned }, ...keyed, env: { PATH: "/bin", RK_ADMISSION_STAGE: "before-compile" } });
+  assert.match(early.details[0], /is not a valid identity in the Keychain/);
+  assert.ok(seen.some((call) => call[1] === "find-identity"), "the pin is asked");
+  assert.ok(seen.some((call) => call[0] === "xcrun" && call[2] === "history"), "Apple is asked");
+  assert.ok(seen.some((call) => call.includes("rightsuite-updater-key")), "the updater key is asked");
   // a named profile is the one probed; API variables alone are the notary-auth.mjs rule
   const named = mac({ "security find-identity": ok(identity), "security find-generic-password": ok("") });
   assert.deepEqual((await unit("host-signing-mac", { platform: "mac", target: { notarize: { file: "a.dmg", profile: "team" } }, ...named })).details, []);

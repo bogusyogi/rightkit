@@ -3003,9 +3003,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-app-cli"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-wait",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-automation"
 version = "0.7.15"
 dependencies = [
+ "rightkit-wait",
  "serde_json",
  "windows 0.62.2",
 ]
@@ -3038,6 +3049,7 @@ version = "0.5.18"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
+ "rightkit-crypto",
  "secret-service",
  "serde",
  "serde_json",
@@ -3057,15 +3069,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -3091,6 +3105,8 @@ name = "rightkit-fs"
 version = "0.5.6"
 dependencies = [
  "libc",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "zeroize",
@@ -3126,7 +3142,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -3142,6 +3158,14 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows 0.62.2",
 ]
 
 [[package]]

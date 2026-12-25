@@ -4,17 +4,89 @@
 //! The application is a [`ResidentHost`]: it names the engine, proves which program may answer,
 //! starts its own services for the fallback and supplies every sentence in [`ResidentOptions`].
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rightkit_daemon::single_instance::Claim;
 use rightkit_daemon::{
     pid_alive, Client, ClientConfig, ClientPool, ConnectError, HostExpectation, RetryPolicy,
-    ServiceError, ERROR_CONNECTION_CLOSED, ERROR_HOST_IDENTITY, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
+    ServiceError, ENGINE_SHUTTING_DOWN, ENGINE_STARTING, ERROR_CONNECTION_CLOSED,
+    ERROR_HOST_IDENTITY, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
 };
+use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime};
+
+/// Device and remote-gateway methods that answer within `quick_deadline` in every application.
+pub const STANDARD_QUICK: &[&str] = &[
+    "device.list",
+    "device.guest.list",
+    "device.peer_run.grants",
+    "device.pair.pending",
+    "device.phone.asks",
+    "remote.approvals.pending",
+    "remote.unlock.pin.status",
+    "remote.secure.list",
+];
+
+/// The pairing, PIN, recovery and sync error codes every application gets coded.
+pub const STANDARD_CODED: &[&str] = &[
+    "listen_off",
+    "pin_not_set",
+    "pin_wrong",
+    "pin_locked",
+    "pin_invalid",
+    "approval_changed",
+    "unlock_needs_auth",
+    "pin_lost",
+    "recovery_needs_proof",
+    "recovery_unavailable",
+    "recovery_challenge_unknown",
+    "sync_key_elsewhere",
+];
+
+/// How long before a failed hand-over is tried again.
+pub const HANDOVER_RETRY: Duration = Duration::from_secs(10);
+
+/// The argument a launcher passes when it has started an engine for this window process.
+pub const ENGINE_EXPECTED_ARG: &str = "--engine-expected";
+
+/// Where an application ships its engine `program`: how many folders above the window program,
+/// and the path from there.
+fn bundled_engine(program: &str) -> (usize, PathBuf) {
+    #[cfg(windows)]
+    {
+        (1, Path::new("Helpers").join(format!("{program}.exe")))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        (4, PathBuf::from(program))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        (1, PathBuf::from(program))
+    }
+}
+
+/// The program that may answer as the engine: the one at `given`, else the bundled `program`.
+///
+/// # Errors
+///
+/// The window program's own path cannot be read.
+pub fn engine_expectation(given: Option<&Path>, program: &str) -> std::io::Result<HostExpectation> {
+    if let Some(engine) = given {
+        return Ok(HostExpectation::executable(engine));
+    }
+    let (up, path) = bundled_engine(program);
+    HostExpectation::relative_to_current_exe(up, path)
+}
+
+/// Whether an engine was promised to this process: one was `given`, or `args` say so.
+pub fn engine_promised(given: Option<&Path>, mut args: impl Iterator<Item = String>) -> bool {
+    given.is_some() || args.any(|arg| arg == ENGINE_EXPECTED_ARG)
+}
 
 /// The words, names and limits of one application.
 #[derive(Clone, Copy)]
@@ -32,7 +104,8 @@ pub struct ResidentOptions {
     pub connections: usize,
     pub probe_deadline: Duration,
     pub quick_deadline: Duration,
-    /// Methods that answer within `quick_deadline`; every other call has no deadline.
+    /// The application's methods that answer within `quick_deadline`, beside [`STANDARD_QUICK`];
+    /// every other call has no deadline.
     pub quick: &'static [&'static str],
     /// The error while the engine is not there yet.
     pub starting: &'static str,
@@ -40,8 +113,19 @@ pub struct ResidentOptions {
     pub lost: &'static str,
     /// The error when every pooled connection is in use.
     pub busy: &'static str,
-    /// Error codes returned as `"code: message"`; every other error returns its message.
+    /// The application's error codes returned as `"code: message"`, beside [`STANDARD_CODED`];
+    /// every other error returns its message.
     pub coded: &'static [&'static str],
+}
+
+impl ResidentOptions {
+    fn is_quick(&self, method: &str) -> bool {
+        STANDARD_QUICK.contains(&method) || self.quick.contains(&method)
+    }
+
+    fn is_coded(&self, code: &str) -> bool {
+        STANDARD_CODED.contains(&code) || self.coded.contains(&code)
+    }
 }
 
 /// What happened, for the application's log.
@@ -93,6 +177,47 @@ pub enum Handover {
     Engine(u64),
 }
 
+/// Runs `work` on the blocking pool.
+pub async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A command's answer: this process's own value, or the engine's reply passed through.
+pub enum Reply<T> {
+    Local(T),
+    Remote(Value),
+}
+
+impl<T: Serialize> Serialize for Reply<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Reply::Local(value) => value.serialize(serializer),
+            Reply::Remote(value) => value.serialize(serializer),
+        }
+    }
+}
+
+/// What came of one try of [`ResidentAttach::hand_over`].
+pub enum HandoverNote<'a> {
+    Provided { to_engine: bool },
+    Failed(&'a str),
+}
+
+/// A number no earlier hand-over of this process used, seeded by the clock.
+fn handover_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    NEXT.fetch_add(1, Ordering::Relaxed).wrapping_add(seed)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
     Local,
@@ -110,6 +235,19 @@ enum Probe {
     Starting,
     Absent,
     Refused(String),
+}
+
+fn route_secret(
+    frame: &str,
+    to_engine: bool,
+    engine: impl FnOnce(&[u8]) -> Result<(), String>,
+    local: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if to_engine {
+        engine(frame.as_bytes())
+    } else {
+        local(frame)
+    }
 }
 
 /// One per process: keep it in a `static`.
@@ -135,8 +273,8 @@ fn millis(duration: Duration) -> u64 {
 
 /// The caller's error for a failed call, and whether the connection is to be treated as lost.
 fn classify(options: &ResidentOptions, error: ServiceError) -> (String, bool) {
-    let starting = error.code == "engine_starting"
-        || error.code == "engine_shutting_down"
+    let starting = error.code == ENGINE_STARTING
+        || error.code == ENGINE_SHUTTING_DOWN
         || error.code == ERROR_UNAVAILABLE
         || error.code == ERROR_HOST_IDENTITY
         || error.code == "host_unknown";
@@ -152,7 +290,7 @@ fn classify(options: &ResidentOptions, error: ServiceError) -> (String, bool) {
         };
         return (message.to_string(), true);
     }
-    if options.coded.contains(&error.code.as_str()) {
+    if options.is_coded(&error.code) {
         return (format!("{}: {}", error.code, error.message), false);
     }
     (error.message, false)
@@ -203,8 +341,7 @@ impl<H: ResidentHost> ResidentAttach<H> {
             give_up_after: Duration::MAX,
             request_deadline: self
                 .options
-                .quick
-                .contains(&method)
+                .is_quick(method)
                 .then_some(self.options.quick_deadline),
             ..RetryPolicy::default()
         }
@@ -212,6 +349,19 @@ impl<H: ResidentHost> ResidentAttach<H> {
 
     pub fn resident(&self) -> bool {
         self.lock().mode == Mode::Resident
+    }
+
+    /// `refusal` unless an engine does this process's work.
+    ///
+    /// # Errors
+    ///
+    /// This process runs the work itself.
+    pub fn require_resident(&self, refusal: &str) -> Result<(), String> {
+        if self.resident() {
+            Ok(())
+        } else {
+            Err(refusal.to_string())
+        }
     }
 
     /// Block until the work of this process is local, or an engine connection other than `served`
@@ -371,6 +521,78 @@ impl<H: ResidentHost> ResidentAttach<H> {
             });
             Begin::Local
         })
+    }
+
+    /// [`ResidentAttach::begin`] for a process that may also run the work itself: when `claim_taken`
+    /// says another process holds the instance claim, look for that engine, and without one be its
+    /// duplicate.
+    pub fn begin_unless_claimed(&self, claim_taken: impl FnOnce() -> bool) -> Begin {
+        match self.begin() {
+            Begin::Local if claim_taken() => match self.begin_after_claim_taken() {
+                Begin::Local => Begin::Duplicate,
+                found => found,
+            },
+            found => found,
+        }
+    }
+
+    /// Hands something over with `send(id, to_engine)`: to every new engine connection, or once to
+    /// this process's own work, after which it returns. A failed try is repeated after `retry`.
+    pub fn hand_over(
+        &self,
+        retry: Duration,
+        send: impl Fn(u64, bool) -> Result<(), String>,
+        note: impl Fn(HandoverNote<'_>),
+    ) {
+        let mut served: Option<u64> = None;
+        let attempt = |to_engine: bool| {
+            let sent = send(handover_id(), to_engine);
+            if let Err(reason) = &sent {
+                note(HandoverNote::Failed(reason));
+                rightkit_wait::named("the hand-over to retry").settle(retry);
+            }
+            sent.is_ok()
+        };
+        loop {
+            match self.wait_for_handover(served) {
+                Handover::InProcess => {
+                    // The mode is not read again: the retries of this process's own work stay here.
+                    while !attempt(false) {}
+                    note(HandoverNote::Provided { to_engine: false });
+                    return;
+                }
+                Handover::Engine(epoch) => {
+                    if attempt(true) && self.connected_epoch() == Some(epoch) {
+                        served = Some(epoch);
+                        note(HandoverNote::Provided { to_engine: true });
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`ResidentAttach::hand_over`] of a secret frame, retried every [`HANDOVER_RETRY`]:
+    /// `frame(id)` goes to an engine as the secret body of `method`, else to `local`. The frame is
+    /// kept in the host's own type, so one that wipes itself on drop still does.
+    pub fn hand_over_secret<F: std::ops::Deref<Target = String>>(
+        &'static self,
+        method: &str,
+        frame: impl Fn(u64) -> Result<F, String>,
+        local: impl Fn(&str) -> Result<(), String>,
+        note: impl Fn(HandoverNote<'_>),
+    ) {
+        self.hand_over(
+            HANDOVER_RETRY,
+            |id, to_engine| {
+                route_secret(
+                    &frame(id)?,
+                    to_engine,
+                    |frame| self.call_secret(method, frame),
+                    &local,
+                )
+            },
+            note,
+        );
     }
 
     fn note_lost(&'static self, epoch: u64, reason: &str) {
@@ -548,6 +770,159 @@ impl<H: ResidentHost> ResidentAttach<H> {
             Err(error) => Err(self.failed(epoch, error)),
         }
     }
+
+    /// [`ResidentAttach::remote`] for a command only an engine can answer: `refusal` without one.
+    pub async fn remote_only<T: Send + 'static>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+        refusal: &str,
+    ) -> Result<Reply<T>, String> {
+        self.require_resident(refusal)?;
+        self.remote(method, params).await
+    }
+
+    /// Call the engine for a command, on the blocking pool.
+    pub async fn remote<T: Send + 'static>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Reply<T>, String> {
+        blocking(move || self.call(method, params).map(Reply::Remote)).await
+    }
+
+    /// Answer a command from the engine while there is one, else with `local`.
+    pub async fn route<T, F>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+        local: F,
+    ) -> Result<Reply<T>, String>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, String> + Send + 'static,
+    {
+        if self.resident() {
+            return self.remote(method, params).await;
+        }
+        blocking(local).await.map(Reply::Local)
+    }
+
+    /// [`ResidentAttach::route`] for local work that must hold a ticket before it is queued:
+    /// `begin` runs on the calling task, only without an engine, and `run` takes its ticket to
+    /// the blocking pool.
+    pub async fn route_ticketed<K, T, B, F>(
+        &'static self,
+        method: &'static str,
+        params: Value,
+        begin: B,
+        run: F,
+    ) -> Result<Reply<T>, String>
+    where
+        K: Send + 'static,
+        T: Send + 'static,
+        B: FnOnce() -> Result<K, String> + Send,
+        F: FnOnce(K) -> Result<T, String> + Send + 'static,
+    {
+        ticketed(self.resident(), self.remote(method, params), begin, run).await
+    }
+}
+
+/// `remote` does nothing until it is awaited, so local work never calls the engine.
+async fn ticketed<K, T>(
+    resident: bool,
+    remote: impl std::future::Future<Output = Result<Reply<T>, String>>,
+    begin: impl FnOnce() -> Result<K, String>,
+    run: impl FnOnce(K) -> Result<T, String> + Send + 'static,
+) -> Result<Reply<T>, String>
+where
+    K: Send + 'static,
+    T: Send + 'static,
+{
+    if resident {
+        return remote.await;
+    }
+    let ticket = begin()?;
+    blocking(move || run(ticket)).await.map(Reply::Local)
+}
+
+/// A child this process runs itself while no engine does. Keep it in a `static`.
+pub struct LocalChild<T>(Mutex<Option<T>>);
+
+impl<T> Default for LocalChild<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> LocalChild<T> {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<T>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Runs `start` and keeps what it returns, unless a child is already held.
+    pub fn start(&self, start: impl FnOnce() -> Option<T>) {
+        let mut slot = self.slot();
+        if slot.is_none() {
+            *slot = start();
+        }
+    }
+
+    /// Runs `work` while the child cannot be taken; `false` when there is none.
+    pub fn with_held(&self, work: impl FnOnce(&T)) -> bool {
+        self.slot().as_ref().map(work).is_some()
+    }
+
+    pub fn take(&self) -> Option<T> {
+        self.slot().take()
+    }
+}
+
+impl<T> LocalChild<T> {
+    /// [`LocalChild::start`] only in the process that owns the instance claim.
+    pub fn start_if_owner(&self, claim: Claim, start: impl FnOnce() -> Option<T>) {
+        if claim == Claim::Owned {
+            self.start(start);
+        }
+    }
+}
+
+/// What restarting a child came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildRestart {
+    /// This process held it and restarted it.
+    Local,
+    /// The engine took the request.
+    Engine,
+    /// Neither: the engine call failed.
+    Failed,
+}
+
+impl<H: ResidentHost> ResidentAttach<H> {
+    /// Restarts the child this process holds, else asks the engine to with `method`.
+    pub fn restart_child<T>(
+        &'static self,
+        child: &LocalChild<T>,
+        restart: impl FnOnce(&T),
+        method: &str,
+    ) -> ChildRestart {
+        if child.with_held(restart) {
+            return ChildRestart::Local;
+        }
+        match self.call(method, serde_json::json!({})) {
+            Ok(_) => ChildRestart::Engine,
+            Err(_) => ChildRestart::Failed,
+        }
+    }
+}
+
+/// Whether this process may run the local fallback: no other process holds the instance claim.
+pub fn may_fall_back(claim: Claim) -> bool {
+    claim != Claim::Taken
 }
 
 /// An engine topic as a webview event name: what Tauri refuses in a name becomes `:`.
@@ -588,9 +963,95 @@ pub fn wait_until_hidden<R: Runtime>(
     }
 }
 
+/// Ends the application once no window has been visible for `after`, looking every `every`.
+/// `before_exit` hears how long they were hidden.
+pub fn exit_when_hidden<R: Runtime>(
+    app: AppHandle<R>,
+    every: Duration,
+    after: Duration,
+    before_exit: impl FnOnce(Duration) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        before_exit(wait_until_hidden(&app, every, after));
+        app.exit(0);
+    });
+}
+
+/// [`exit_when_hidden`] for a window process that stands in for the engine: it stays while the
+/// application `held` it resident for another reason, and unless it owns the instance claim.
+pub fn exit_when_hidden_if_owner<R: Runtime>(
+    app: AppHandle<R>,
+    held: bool,
+    claim: impl FnOnce() -> Claim,
+    every: Duration,
+    after: Duration,
+    before_exit: impl FnOnce(Duration) + Send + 'static,
+) {
+    if held || claim() != Claim::Owned {
+        return;
+    }
+    exit_when_hidden(app, every, after, before_exit);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_child_starts_once_until_it_is_taken() {
+        let child = LocalChild::new();
+        assert!(!child.with_held(|_: &u8| {}));
+        child.start(|| Some(1));
+        child.start(|| Some(2));
+        assert!(child.with_held(|held| assert_eq!(*held, 1)));
+        assert_eq!(child.take(), Some(1));
+        assert_eq!(child.take(), None);
+    }
+
+    #[test]
+    fn ticketed_work_takes_its_ticket_only_without_an_engine_and_before_it_runs() {
+        fn outcome(
+            resident: bool,
+            begun: Result<u8, String>,
+        ) -> (Result<Value, String>, Vec<&'static str>) {
+            static STEPS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+            let step =
+                |name: &'static str| STEPS.lock().unwrap_or_else(|e| e.into_inner()).push(name);
+            let reply = tauri::async_runtime::block_on(ticketed(
+                resident,
+                async move {
+                    step("remote");
+                    Ok(Reply::Remote(json!("engine")))
+                },
+                move || {
+                    step("begin");
+                    begun
+                },
+                move |ticket: u8| {
+                    step("run");
+                    Ok(ticket)
+                },
+            ));
+            let value = reply.map(|reply| serde_json::to_value(reply).unwrap_or_default());
+            let steps = std::mem::take(&mut *STEPS.lock().unwrap_or_else(|e| e.into_inner()));
+            (value, steps)
+        }
+
+        assert_eq!(outcome(true, Ok(7)), (Ok(json!("engine")), vec!["remote"]));
+        assert_eq!(outcome(false, Ok(7)), (Ok(json!(7)), vec!["begin", "run"]));
+        assert_eq!(
+            outcome(false, Err("refused".to_string())),
+            (Err("refused".to_string()), vec!["begin"])
+        );
+    }
+
+    #[test]
+    fn a_reply_is_the_bare_value_either_way() {
+        let local: Reply<u8> = Reply::Local(3);
+        let remote: Reply<u8> = Reply::Remote(json!({ "a": 1 }));
+        assert_eq!(serde_json::to_value(local).ok(), Some(json!(3)));
+        assert_eq!(serde_json::to_value(remote).ok(), Some(json!({ "a": 1 })));
+    }
 
     const OPTIONS: ResidentOptions = ResidentOptions {
         record_file: "resident.json",
@@ -624,6 +1085,50 @@ mod tests {
             ("lost".to_string(), true)
         );
         assert_eq!(seen(ERROR_TIMEOUT, "request"), ("lost".to_string(), true));
+    }
+
+    #[test]
+    fn the_standard_methods_and_codes_need_no_entry_of_their_own() {
+        assert!(OPTIONS.is_quick("status"));
+        assert!(OPTIONS.is_quick("remote.unlock.pin.status"));
+        assert!(!OPTIONS.is_quick("scan"));
+        assert_eq!(
+            seen("unlock_needs_auth", "no"),
+            ("unlock_needs_auth: no".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn a_secret_frame_goes_to_one_side_only() {
+        let engine = route_secret(
+            "f",
+            true,
+            |frame| Err(format!("engine {}", frame.len())),
+            |_| panic!("not local"),
+        );
+        assert_eq!(engine, Err("engine 1".to_string()));
+        let local = route_secret(
+            "f",
+            false,
+            |_| panic!("not the engine"),
+            |frame| Err(format!("local {frame}")),
+        );
+        assert_eq!(local, Err("local f".to_string()));
+    }
+
+    #[test]
+    fn an_engine_is_promised_by_its_path_or_the_argument() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|arg| arg.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert!(engine_promised(Some(Path::new("engine")), args(&[])));
+        assert!(engine_promised(None, args(&["app", ENGINE_EXPECTED_ARG])));
+        assert!(!engine_promised(None, args(&["app"])));
+        let (_, path) = bundled_engine("engine");
+        assert_eq!(path.file_stem().and_then(|s| s.to_str()), Some("engine"));
     }
 
     #[test]

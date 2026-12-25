@@ -70,11 +70,13 @@ mod tests {
         store.save(b"one").unwrap();
         store.save(b"two").unwrap();
         assert_eq!(store.load().unwrap().as_deref(), Some(&b"two"[..]));
-        let names: Vec<_> = std::fs::read_dir(dir.join("nested"))
+        let mut names: Vec<_> = std::fs::read_dir(dir.join("nested"))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec!["ledger.json".to_string()]);
+        names.sort();
+        // The lock file stays by design: deleting it would let two writers lock different files.
+        assert_eq!(names, ["ledger.json", "ledger.json.lock"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

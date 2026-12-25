@@ -42,6 +42,8 @@
 //                         workspace meet without a conflict); the steps of one of the two would never run
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
+//   mandatory-floors P9   an entry of packages/release/ownership-mandatory-set.json whose registryMax differs from its min: the header
+//                         says the two are one recorded version, raised together (F15, rightkit#2111)
 //
 // Ratchet: ci/app-check-baseline.json (this checkout's) lists, per repository key (lowercased --repo basename; "rightkit" for
 // this one), the identities `${rule}|${file}|${subject}` (no line numbers) of findings that exist today. A listed finding prints
@@ -70,7 +72,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
+import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readObjects, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
 import { writePerformanceDiagnostic } from "../packages/release/performance-diagnostic.mjs";
 import { cargoRecipe } from "./ci/consumer-recipes.mjs";
 import { satisfies } from "./generate-index.mjs";
@@ -484,6 +486,28 @@ const SHARED_BEHAVIOR = new Set([
   "packages/video-ui/src/app/lib/progressViewModel.ts",
   "packages/video-ui/src/workspace.ts",
   "packages/video-ui/src/editor/useVideoTimelineEditor.ts",
+  "packages/video-ui/src/editor/colour.ts",
+  "packages/video-ui/src/editor/useColourGrade.ts",
+  "packages/video-ui/src/editor/gesture.ts",
+  "packages/video-ui/src/editor/useTimelineGestures.ts",
+  "packages/video-ui/src/editor/useClipMedia.ts",
+  "packages/video-ui/src/editor/transcript.ts",
+  "packages/video-ui/src/editor/useTranscriptEditor.ts",
+  "packages/video-ui/src/editor/inspector.ts",
+  "packages/video-ui/src/editor/useInspectorDrafts.ts",
+  "packages/video-ui/src/editor/commit.ts",
+  "packages/video-ui/src/editor/changes.ts",
+  "packages/video-ui/src/editor/useChangeReview.ts",
+  "packages/video-ui/src/editor/caption.ts",
+  "packages/video-ui/src/editor/useCaptionCorrections.ts",
+  "packages/video-ui/src/hooks/usePlayback.ts",
+  "packages/video-ui/src/hooks/useRangePlayback.ts",
+  "packages/video-ui/src/lib/projectCard.ts",
+  "packages/video-ui/src/app/demo/view.ts",
+  "packages/video-ui/src/lib/renderCard.ts",
+  "packages/video-ui/src/lib/retention.ts",
+  "packages/video-ui/src/lib/presets.ts",
+  "packages/video-ui/src/lib/readiness.ts",
 ]);
 const PRODUCT_NAME = /\b(?:HeardRight|ViewRight|Pulse|CodeRight|GenRight|CutRight|ScrapeRight|MailRight|PostRight)\b/;
 const PRODUCT_CLASS = /["'`](?:hr|vr|cr|gr|sr|mr|pr|pulse)-[a-z][\w-]*/i;
@@ -714,11 +738,45 @@ function feedLegacy({ root, files = [] }) {
 /** G29: a published crate's manifest is frozen at its version (scripts/ci/published-manifest.mjs). Compares the push's base (RK_PUSH_BEFORE, else the
  * merge base with origin/main) with the checked commit: a crate whose RightKit requirements changed, directly or through the root's
  * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
-/** The push a G29/G34 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
- * and head, with git helpers bound to the repository. null when there is nothing to compare. */
-export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
+function rangeGit(repo) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   const one = (args) => { const r = run(args); return r.status === 0 ? r.stdout.trim() : null; };
+  // A git path listing, NUL-split so git never quotes a path. A failed listing must not read as "nothing changed", and a path with a
+  // line break would shift the line-based batch reads below onto the wrong file, so both refuse.
+  const list = (args) => {
+    const r = run([args[0], "-z", ...args.slice(1)]); // before any "--", after which -z would be a path
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed`);
+    const paths = r.stdout.split("\0").filter(Boolean);
+    if (paths.some((file) => /[\n\r\u2028\u2029]/.test(file))) throw new Error(`git ${args[0]}: a path under ${args.at(-1)} has a line break in its name`);
+    return paths;
+  };
+  return { run, one, list };
+}
+
+function contentRange(repo, base, head) {
+  if (!base || base === head) return null;
+  const { run, one, list } = rangeGit(repo);
+  // One git process per revision: `cat-file --batch` answers every file in order.
+  const readAll = (rev, files) => {
+    const r = spawnSync("git", ["cat-file", "--batch"], { cwd: repo, env: gitEnv(), input: files.map((f) => `${rev}:${f}`).join("\n") + "\n", maxBuffer: 256 * 1024 * 1024 });
+    const bytes = r.stdout ?? Buffer.alloc(0); const out = new Map(); let at = 0;
+    for (const f of files) {
+      const nl = bytes.indexOf(0x0a, at); if (nl < 0) break;
+      const header = bytes.subarray(at, nl).toString("utf8"); at = nl + 1;
+      if (/ missing$/.test(header)) continue;
+      const size = Number(header.split(" ")[2]);
+      out.set(f, bytes.subarray(at, at + size).toString("utf8")); at += size + 1;
+    }
+    return out;
+  };
+  let published = {};
+  try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
+  return { run, one, list, head, base, readAll, published };
+}
+
+/** Committed push range: use its previous tip when appropriate, otherwise the merge base with origin/main. */
+export function pushRange({ repo, commit, trunk = "origin/main", env = process.env, parentFallback = false }) {
+  const { run, one } = rangeGit(repo);
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
   if (!head) return null;
   const named = String(env.RK_PUSH_BEFORE ?? "").trim();
@@ -742,37 +800,20 @@ export function pushRange({ repo, commit, trunk = "origin/main", env = process.e
       return { noBase: true, head, published: feed };
     }
   }
-  if (!from || from === head) return null;
-  // One git process per revision: `cat-file --batch` answers every file in order.
-  const readAll = (rev, files) => {
-    const r = spawnSync("git", ["cat-file", "--batch"], { cwd: repo, env: gitEnv(), input: files.map((f) => `${rev}:${f}`).join("\n") + "\n", maxBuffer: 256 * 1024 * 1024 });
-    const bytes = r.stdout ?? Buffer.alloc(0); const out = new Map(); let at = 0;
-    for (const f of files) {
-      const nl = bytes.indexOf(0x0a, at); if (nl < 0) break;
-      const header = bytes.subarray(at, nl).toString("utf8"); at = nl + 1;
-      if (/ missing$/.test(header)) continue;
-      const size = Number(header.split(" ")[2]);
-      out.set(f, bytes.subarray(at, at + size).toString("utf8")); at += size + 1;
-    }
-    return out;
-  };
-  let published = {};
-  try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
-  return { run, one, head, base: from, readAll, published };
+  return contentRange(repo, from, head);
 }
 
-function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
-  const range = pushRange({ repo, commit, parentFallback: true });
+function publishedManifestFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit, parentFallback: true }) }) {
   if (!range) return [];
   if (range.noBase) {
     if (!Object.keys(range.published).length) return [];
     return [{ subject: "published-manifest-frozen", problem: "no base to compare: neither RK_PUSH_BEFORE, origin/main nor a parent commit exists, so a published crate's manifest could not be compared", fix: "set RK_PUSH_BEFORE to the push's previous tip, or run it in a checkout that has origin/main or history" }];
   }
-  const { one, head, base, readAll, published } = range;
-  const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
+  const { list, head, base, readAll, published } = range;
+  const changed = list(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]);
   if (!changed.length) return [];
   const rootChanged = changed.includes("Cargo.toml");
-  const dirsAt = (rev) => (one(["ls-tree", "-d", "--name-only", `${rev}:crates`]) ?? "").split("\n").filter(Boolean).map((d) => `crates/${d}`);
+  const dirsAt = (rev) => list(["ls-tree", "-d", "--full-tree", "--name-only", rev, "--", "crates/"]);
   const dirs = rootChanged ? dirsAt(head) : changed.filter((f) => f !== "Cargo.toml").map((f) => f.slice(0, -"/Cargo.toml".length));
   const files = ["Cargo.toml", ...dirs.map((d) => `${d}/Cargo.toml`)];
   const before = readAll(base, files); const after = readAll(head, files);
@@ -783,12 +824,11 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
 
 /** G34: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
  * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
-function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
-  const range = pushRange({ repo, commit });
+function publishedContentsFrozen({ repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }) }) {
   if (!range) return [];
-  const { one, head, base, readAll } = range;
+  const { list, run, head, base, readAll } = range;
   const changes = new Map();
-  for (const f of (one(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"]) ?? "").split("\n").filter(Boolean)) {
+  for (const f of list(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"])) {
     const m = /^(crates\/[^/]+)\/(.+)$/.exec(f); if (!m) continue;
     if (!changes.has(m[1])) changes.set(m[1], []);
     changes.get(m[1]).push(m[2]);
@@ -810,31 +850,66 @@ function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
       Object.assign(byName.get(name), { [`${side}Dir`]: dir, [side]: text });
     }
   }
-  const pairs = [];
-  for (const pair of byName.values()) {
-    if (pair.before === undefined || pair.after === undefined) continue;
-    const files = pair.beforeDir === pair.afterDir ? changes.get(pair.afterDir)
-      : (one(["diff", "--no-renames", "--name-only", `${base}:${pair.beforeDir}`, `${head}:${pair.afterDir}`]) ?? "").split("\n").filter(Boolean);
-    pairs.push({ ...pair, files });
+  const matched = [...byName.values()].filter((pair) => pair.before !== undefined && pair.after !== undefined);
+  // The two committed trees answer every moved-crate diff. Keep modes as well as object IDs (mode-only changes
+  // are part of git diff), and keep NUL-delimited names so spaces or non-ASCII do not become lost paths.
+  const trees = new Map();
+  const treeAt = (rev) => {
+    if (trees.has(rev)) return trees.get(rev);
+    const r = run(["ls-tree", "-rz", "--full-tree", rev, "--", "crates/"]);
+    if (r.status !== 0) throw new Error(`git ls-tree failed for ${rev}`);
+    const byDir = new Map();
+    for (const line of r.stdout.split("\0").filter(Boolean)) {
+      const tab = line.indexOf("\t");
+      const m = /^(crates\/[^/]+)\/([\s\S]+)$/.exec(line.slice(tab + 1));
+      if (!m) continue;
+      if (!byDir.has(m[1])) byDir.set(m[1], new Map());
+      byDir.get(m[1]).set(m[2], line.slice(0, tab));
+    }
+    trees.set(rev, byDir);
+    return byDir;
+  };
+  const pairs = matched.map((pair) => {
+    if (pair.beforeDir === pair.afterDir) return { ...pair, files: changes.get(pair.afterDir) };
+    const was = treeAt(base).get(pair.beforeDir); const now = treeAt(head).get(pair.afterDir);
+    if (!was || !now) throw new Error(`missing committed tree for moved crate ${pair.beforeDir} -> ${pair.afterDir}`);
+    const files = [...new Set([...was.keys(), ...now.keys()])].filter((rel) => was.get(rel) !== now.get(rel));
+    return { ...pair, files };
+  });
+  // Test-only changes need no version: judge changed Rust files and Cargo.toml without test code, and read their possible
+  // module declarations. A Rust file under tests/ needs a scan of src and build.rs: reuse the committed trees when already read.
+  const sourced = pairs.some((pair) => pair.files.some(isOwnTestFile));
+  if (sourced) {
+    for (const rev of [base, head]) {
+      for (const [dir, files] of treeAt(rev)) {
+        if (/[\n\r\u2028\u2029]/.test(dir) || [...files.keys()].some((rel) => /[\n\r\u2028\u2029]/.test(rel))) {
+          throw new Error("git ls-tree: a path under crates/ has a line break in its name");
+        }
+      }
+    }
   }
-  // Test-only changes need no version: the rule compares each changed Rust file and Cargo.toml with its test code taken out, and reads
-  // the files that can declare a changed file as a test module.
-  for (const pair of pairs) {
+  const sourcesAt = (rev, dir) => [...(treeAt(rev).get(dir)?.keys() ?? [])]
+    .filter((f) => f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs"))).map((f) => `${dir}/${f}`);
+  const plans = pairs.map((pair) => {
     const wanted = new Set();
     for (const rel of pair.files) {
       if (rel !== "Cargo.toml" && !rel.endsWith(".rs")) continue;
       wanted.add(rel);
       for (const parent of moduleParents(rel)?.parents ?? []) wanted.add(parent);
     }
-    const texts = { before: readAll(base, [...wanted].map((rel) => `${pair.beforeDir}/${rel}`)), after: readAll(head, [...wanted].map((rel) => `${pair.afterDir}/${rel}`)) };
-    pair.read = (side, rel) => (wanted.has(rel) ? texts[side].get(`${pair[`${side}Dir`]}/${rel}`) : undefined);
-    // A changed Rust file under tests/ is test code unless src or build.rs pulls it in: read those only when such a file changed.
-    if (pair.files.some(isOwnTestFile)) {
-      const sourcesAt = (rev, dir) => {
-        const names = (one(["ls-tree", "-r", "--name-only", `${rev}:${dir}`]) ?? "").split("\n").filter((f) => f === "build.rs" || (f.startsWith("src/") && f.endsWith(".rs")));
-        return [...readAll(rev, names.map((f) => `${dir}/${f}`)).values()];
-      };
-      const held = { before: sourcesAt(base, pair.beforeDir), after: sourcesAt(head, pair.afterDir) };
+    const own = pair.files.some(isOwnTestFile);
+    return { pair, wanted, sources: own ? { before: sourcesAt(base, pair.beforeDir).map((path) => `${base}:${path}`), after: sourcesAt(head, pair.afterDir).map((path) => `${head}:${path}`) } : null };
+  });
+  const objects = readObjects(repo, plans.flatMap(({ pair, wanted, sources }) => [
+    ...[...wanted].flatMap((rel) => [`${base}:${pair.beforeDir}/${rel}`, `${head}:${pair.afterDir}/${rel}`]),
+    ...(sources ? [...sources.before, ...sources.after] : []),
+  ]));
+  const textOf = (spec) => objects.get(spec)?.bytes.toString("utf8");
+  for (const { pair, wanted, sources } of plans) {
+    const rev = { before: base, after: head };
+    pair.read = (side, rel) => (wanted.has(rel) ? textOf(`${rev[side]}:${pair[`${side}Dir`]}/${rel}`) : undefined);
+    if (sources) {
+      const held = { before: sources.before.map(textOf).filter((text) => text !== undefined), after: sources.after.map(textOf).filter((text) => text !== undefined) };
       pair.sources = (side) => held[side];
     }
   }
@@ -879,6 +954,27 @@ function breakingVersion({ root }) {
     ...[...workspacePackages(root)].map(([name, pkg]) => unit(name, pkg.manifest.version, pkg.dir)),
   ];
   return breakingVersionProblems({ units, published: { ...feed.registry?.cargo, ...feed.registry?.npm } });
+}
+
+const MANDATORY_SET = "packages/release/ownership-mandatory-set.json";
+
+/** The mandatory set's header says registryMax records the version its `min` floor was taken from, and that both are raised
+ * together. A file with no such entry is refused too, so a renamed key cannot pass unread. */
+function mandatoryFloors({ root, files }) {
+  if (!files.includes(MANDATORY_SET)) return [];
+  const out = [];
+  let seen = 0;
+  const walk = (value) => {
+    if (value === null || typeof value !== "object") return;
+    if (Object.hasOwn(value, "registryMax")) {
+      seen++;
+      if (value.min !== value.registryMax) out.push({ file: MANDATORY_SET, subject: value.name, problem: `${MANDATORY_SET}: ${value.name} has min ${value.min} and registryMax ${value.registryMax}`, fix: "set both to the same version: the floor and the version it was taken from are raised together" });
+    }
+    Object.values(value).forEach(walk);
+  };
+  walk(readJson(root, MANDATORY_SET));
+  if (!seen) out.push({ file: MANDATORY_SET, subject: "registryMax", problem: `${MANDATORY_SET} is not valid JSON or has no registryMax entry, so its floors cannot be checked`, fix: "restore the file, or change this rule with the shape" });
+  return out;
 }
 
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
@@ -992,6 +1088,7 @@ export const RULES = Object.freeze([
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
   { id: "breaking-version", gap: "G39", run: breakingVersion },
+  { id: "mandatory-floors", gap: "P9", run: mandatoryFloors },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),
@@ -1064,11 +1161,23 @@ export function rulesFor(rules, folders, changed = null) {
   };
 }
 
+// Local Gate checks the current source. Keep artifact/version and workflow guards
+// using its explicit content range, but do not treat a local build as a push.
+const SOURCE_RANGE_RULES = new Set(["published-manifest-frozen", "published-contents-frozen", "publish-route-contract"]);
+const COMMITTED_HISTORY_RULES = new Set(["commit-citations"]);
+export function sourceRulesFor(base, rules = RULES) {
+  return rules.filter((rule) => !COMMITTED_HISTORY_RULES.has(rule.id)).map((rule) => SOURCE_RANGE_RULES.has(rule.id)
+    ? { ...rule, run: (input) => rule.run({ ...input, range: contentRange(input.repo, base, input.commit) }) }
+    : rule.id === "lint-waiver-added" ? { ...rule, run: (input) => rule.run({ ...input, sourceBase: base }) }
+      : rule);
+}
+
 export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
-  const { folders = null, changed = null, ...rest } = io;
+  const { folders = null, changed = null, sourceBase = null, ...rest } = io;
   const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...rest };
+  if (sourceBase) options.rules = sourceRulesFor(sourceBase, options.rules);
   // A build that names its workspaces is stopped only by what is about them or about no unit at all (OD-31). Publish and push name none.
   let elsewhere = 0;
   if (folders) {

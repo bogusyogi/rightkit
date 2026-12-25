@@ -13,14 +13,18 @@ pub mod cli;
 #[cfg(feature = "encode")]
 pub mod compress_run;
 pub mod compression;
+pub mod drive_list;
 pub mod duplicates;
 #[cfg(windows)]
 pub mod eject_windows;
 pub mod excluded_scan;
+pub mod export;
 pub mod find_answer;
 pub mod folder_growth;
 pub mod folder_index;
 pub mod history;
+#[cfg(windows)]
+pub mod installer_card;
 pub mod item_actions;
 pub mod live_refresh;
 pub mod managed_sources;

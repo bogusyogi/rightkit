@@ -23,7 +23,7 @@ ring = "0.17"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2", optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-daemon = { version = "0.9.2", path = "../rightkit-daemon", optional = true }
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots", optional = true }
 rightkit-automation = { version = "0.7.12", path = "../rightkit-automation", optional = true }

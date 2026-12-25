@@ -16,6 +16,8 @@ export interface ToastRowContext {
   /** True while the exit animation runs (`exitMs`). */
   leaving: boolean;
   dismiss: () => void;
+  /** Runs `toast.action` and dismisses the row. Does nothing while the row is leaving, so the action cannot run twice. */
+  act: () => void;
   /** Resolved role for this kind (see `roles`), undefined when the kind has none. */
   role: "alert" | "status" | "log" | undefined;
   /** The classes the built-in row would carry (rk classes, state, `rowClassName`, `exitClassName`, `slots.toast`). */
@@ -40,7 +42,12 @@ function ToastRow({ toast, leaving, onDismiss, options }: { toast: Toast; leavin
   const role = configured === undefined ? (toast.kind === "error" ? "alert" : "status") : configured ?? undefined;
   const extra = typeof rowClassName === "function" ? rowClassName(toast, { leaving }) : rowClassName;
   const className = cx("rk-toast", `rk-toast--${toast.kind}`, leaving && "is-leaving", leaving && exitClassName, extra, slots?.toast);
-  if (renderRow) return <>{renderRow({ toast, leaving, dismiss: onDismiss, role, className })}</>;
+  const act = () => {
+    if (leaving) return;
+    toast.action?.run();
+    onDismiss();
+  };
+  if (renderRow) return <>{renderRow({ toast, leaving, dismiss: onDismiss, act, role, className })}</>;
   return (
     <div role={role} data-kind={toast.kind} className={className}>
       {renderGlyph ? renderGlyph(toast) : <span className={cx("rk-toast__glyph", slots?.glyph)} aria-hidden="true">{GLYPH[toast.kind]}</span>}

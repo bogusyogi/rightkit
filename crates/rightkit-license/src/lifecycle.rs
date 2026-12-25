@@ -115,6 +115,22 @@ impl Lifecycle {
     }
 }
 
+/// The first second a device lease no longer covers: its own expiry plus its grace.
+pub(crate) fn lease_end(expires_at: i64, grace_seconds: i64) -> i64 {
+    expires_at.saturating_add(grace_seconds.max(0))
+}
+
+/// A lease is good until its own expiry plus grace, whatever the nested token says. The status
+/// view and every engine verifier apply this one rule. `None` for `lease_end` is a record
+/// without lease metadata, which this rule never limits.
+pub(crate) fn lease_capped(lifecycle: Lifecycle, lease_end: Option<i64>, now: i64) -> Lifecycle {
+    if lifecycle.grants_access() && lease_end.is_some_and(|end| now >= end) {
+        Lifecycle::Expired
+    } else {
+        lifecycle
+    }
+}
+
 /// Tunable classification policy. The default is what every shipping app does today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LifecyclePolicy {

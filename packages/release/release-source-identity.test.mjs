@@ -310,11 +310,14 @@ const passingEvidence = () => ({ schemaVersion: 4, runId: "r1", status: "passed"
 
 test("[7.04] qa --stage installed from a split seals the selected commit's receipt: config and QA plan come from the snapshot, HEAD ahead and a dirty checkout change nothing, and no status or HEAD is read", NATIVE_GIT, async () => {
   const fx = fixture();
-  const evidenceFile = path.join(fx.dir, "evidence.json"); fs.writeFileSync(evidenceFile, JSON.stringify(passingEvidence()));
+  const evidenceFile = path.join(fx.dir, "evidence.json"); // The runner names the executable it launched; installed QA refuses evidence that does not.
+  fs.writeFileSync(evidenceFile, JSON.stringify({ ...passingEvidence(), identity: { launched: [{ name: "demo", sha256: "1".repeat(64) }] } }));
   const rec = recorder();
   const seen = [];
   const deps = (extra = {}) => ({
     verifySealedRelease: sealedStub(fx), env: { ...process.env, ...fx.env }, gitRunner: rec.run, quiet: true, credentialStore: store, policyBundleDigest: "b".repeat(64), runnerFile: path.join(fx.snapshot, "rightkit-qa"),
+    // The sealed DMG here is a stub row, so the mount step is handed in; under test is where the config and QA plan come from.
+    prepareInstalled: () => ({ kind: "dmg", artifact: "demo.dmg", artifactSha256: "a".repeat(64), sealed: [{ name: "demo", sha256: "1".repeat(64) }], env: {}, cleanup: () => {} }),
     spawnRunner: (_command, args, options) => { seen.push({ args, cwd: options.cwd, commit: options.env.RIGHT_RELEASE_QA_COMMIT }); return { status: 0, stdout: `[qa] 3 passed, 0 failed, 0 skipped; evidence ${evidenceFile}\n`, stderr: "" }; },
     ...extra,
   });

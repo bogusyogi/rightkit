@@ -29,7 +29,7 @@ export { ENROLL_LIMITS, type PairStep, type RosterState } from "./enroll/types.j
 export type { EnrollCommandMap, EnrollCommandName, EnrollReply, EnrollReady, EnrollRequest, EnrollStatus, PrfCreateOptions } from "./enroll/protocol.js";
 export { bindEnrollWasm, type EnrollCoreHandle, type EnrollCoreStatic, type EnrollWasm, type EnrollWasmBindings, type PairingHandle, type ProofHandle, type RosterVerdict } from "./enroll/wasm.js";
 export { type EnrollDatabase } from "./enroll/store.js";
-export { normalizeSyncOrigin } from "./enroll/transport.js";
+export { normalizeSyncOrigin, requireSyncOrigin } from "./enroll/transport.js";
 export { assertPrf, createPrfCredential, webauthnAvailable } from "./enroll/webauthn.js";
 export { EnrollCallError, EnrollClient, type EnrollClientOptions } from "./enroll/client.js";
 export { createRevocation, type Reconciled, type ReconcileReply, type Revocation } from "./enroll/revocation.js";

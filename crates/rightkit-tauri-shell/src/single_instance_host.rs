@@ -9,6 +9,7 @@
 
 use crate::SingleInstanceGuard;
 use crate::{ClaimFailure, ClaimOptions, ClaimOutcome, InstanceMessage, SingleInstance};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// Take the primary claim for a process that runs beside the app (a QA or developer session) and
@@ -121,6 +122,115 @@ pub fn claim_or_exit_with(
     }
 }
 
+/// The launch argument that follows `flag`.
+fn argument_after(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+fn launch_args() -> Vec<String> {
+    std::env::args().collect()
+}
+
+/// A `flag value` launch argument that is handed out once.
+pub struct OnceArgument {
+    flag: &'static str,
+    taken: AtomicBool,
+}
+
+impl OnceArgument {
+    pub const fn new(flag: &'static str) -> Self {
+        Self {
+            flag,
+            taken: AtomicBool::new(false),
+        }
+    }
+
+    pub fn take(&self) -> Option<String> {
+        if self.taken.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        argument_after(&launch_args(), self.flag)
+    }
+}
+
+/// The page of the app a launch asks for, and how a later launch passes it to the running copy.
+pub struct LaunchRoute {
+    /// `flag page` on the command line.
+    pub flag: &'static str,
+    /// A launch with this argument asks for no page.
+    pub background_flag: &'static str,
+    pub pages: &'static [&'static str],
+    /// The page of a launch that names none, or one that is not in `pages`.
+    pub default: &'static str,
+    /// The action and argument name of the forwarded message.
+    pub action: &'static str,
+    pub argument: &'static str,
+}
+
+impl LaunchRoute {
+    fn known(&self, page: Option<&str>) -> String {
+        page.filter(|page| self.pages.contains(page))
+            .unwrap_or(self.default)
+            .to_string()
+    }
+
+    pub fn background(&self) -> bool {
+        launch_args().iter().any(|a| a == self.background_flag)
+    }
+
+    /// The page as this process's arguments name it, not checked.
+    pub fn named(&self) -> Option<String> {
+        argument_after(&launch_args(), self.flag)
+    }
+
+    pub fn requested(&self) -> String {
+        self.known(self.named().as_deref())
+    }
+
+    /// The page this launch asks a running copy to show: none for a background launch.
+    pub fn asked(&self) -> Option<String> {
+        self.asked_by(&launch_args())
+    }
+
+    fn asked_by(&self, args: &[String]) -> Option<String> {
+        (!args.iter().any(|a| a == self.background_flag))
+            .then(|| self.known(argument_after(args, self.flag).as_deref()))
+    }
+
+    fn of_message(&self, message: &InstanceMessage) -> Option<String> {
+        (message.action.as_deref() == Some(self.action)).then(|| {
+            self.known(
+                message
+                    .args
+                    .get(self.argument)
+                    .and_then(serde_json::Value::as_str),
+            )
+        })
+    }
+
+    /// Claims `identifier`, or forwards this launch and its page to the copy that holds it. While
+    /// the claim is held `on_page` hears the page each later launch asks for.
+    pub fn claim(
+        &'static self,
+        identifier: &str,
+        on_page: impl Fn(String) + Send + Sync + 'static,
+    ) -> ClaimOutcome {
+        let mut message = InstanceMessage::from_process();
+        if let Some(page) = self.asked() {
+            message = message
+                .with_action(self.action)
+                .with_arg(self.argument, page);
+        }
+        SingleInstance::claim_with(identifier, message, move |message| {
+            if let Some(page) = self.of_message(&message) {
+                on_page(page);
+            }
+        })
+    }
+}
+
 /// Where a forwarded launch waits until the app can show itself. One `static` per app.
 pub struct ForwardedLaunch<T = ()> {
     state: Mutex<ForwardState<T>>,
@@ -210,6 +320,12 @@ impl ForwardedLaunch {
             .startup_ready
     }
 
+    /// Whether a page load may present the main window: only macOS waits for
+    /// [`Self::mark_startup_ready`].
+    pub fn page_load_ready(&self) -> bool {
+        !cfg!(target_os = "macos") || self.startup_ready()
+    }
+
     /// macOS: the native startup continuation is ready. Shows the app now when a launch was parked.
     /// Call from the native continuation on the macOS main thread.
     pub fn mark_startup_ready(&self, app: &tauri::AppHandle, show: fn(&tauri::AppHandle)) {
@@ -290,5 +406,47 @@ impl<T> ForwardedLaunch<T> {
             // overtaking this one or starting a competing drain at the setup boundary.
             deliver(&delivered.0, delivered.1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROUTE: LaunchRoute = LaunchRoute {
+        flag: "--page",
+        background_flag: "--background",
+        pages: &["home", "files"],
+        default: "home",
+        action: "show-page",
+        argument: "page",
+    };
+
+    #[test]
+    fn an_argument_is_the_word_after_its_flag() {
+        let args = ["app", "--page", "files"].map(str::to_owned);
+        assert_eq!(argument_after(&args, "--page").as_deref(), Some("files"));
+        assert_eq!(argument_after(&args[..2], "--page"), None);
+        assert_eq!(argument_after(&args, "--other"), None);
+    }
+
+    #[test]
+    fn a_background_launch_asks_the_running_copy_for_no_page() {
+        let args = ["app", "--page", "files", "--background"].map(str::to_owned);
+        assert_eq!(ROUTE.asked_by(&args), None);
+        assert_eq!(ROUTE.asked_by(&args[..3]).as_deref(), Some("files"));
+        assert_eq!(ROUTE.asked_by(&args[..1]).as_deref(), Some("home"));
+    }
+
+    #[test]
+    fn a_forwarded_launch_opens_a_known_page_or_the_default() {
+        let message = InstanceMessage::from_process();
+        assert_eq!(ROUTE.of_message(&message), None);
+        let message = message.with_action("show-page");
+        assert_eq!(ROUTE.of_message(&message).as_deref(), Some("home"));
+        let named = message.clone().with_arg("page", "files");
+        assert_eq!(ROUTE.of_message(&named).as_deref(), Some("files"));
+        let unknown = message.with_arg("page", "../x");
+        assert_eq!(ROUTE.of_message(&unknown).as_deref(), Some("home"));
     }
 }

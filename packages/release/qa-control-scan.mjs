@@ -1,4 +1,4 @@
-import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
@@ -344,11 +344,26 @@ export function assertNoQaControl(paths, label = "release", { requireBinary = fa
 
 // Refuses the private dev entry point where bytes leave the machine: notarization, Windows production signing and every
 // upload. Items are paths (files or bundles) or Buffers; zip and gzip archives and, on a Mac, disk images are opened.
-// An NSIS installer cannot be opened: its EXE is scanned before it is packed. A missing path is the caller's own check.
+// An NSIS installer is not opened here: the release opens it when it packs it (inspectNsisContents). A missing path is the
+// caller's own check.
 const DEV_ENTRY = Buffer.from(PRIVATE_DEV_ENTRY_MARKER, "latin1");
 const DEV_ENTRY_REASON = QA_RULES.find((rule) => rule.id === "private-dev-entry").label;
+const isDiskImageBytes = (bytes) => bytes.length >= 512 && bytes.toString("latin1", bytes.length - 512, bytes.length - 508) === "koly";
+// A disk image is compressed, so it has to be mounted: these bytes, not a path read again, are what the caller sends.
+function devEntryInImageBytes(bytes, name) {
+  const folder = mkdtempSync(path.join(tmpdir(), "rk-dev-entry-image-"));
+  const image = path.join(folder, "image.dmg");
+  try {
+    writeFileSync(image, bytes, { mode: 0o600 });
+    return devEntryInDiskImage(image).map((finding) => ({ file: name, reason: finding.reason }));
+  } finally {
+    if (existsSync(image)) unlinkSync(image);
+    rmdirSync(folder);
+  }
+}
 function devEntryInBytes(bytes, name) {
   if (bytes.includes(DEV_ENTRY)) return [{ file: name, reason: DEV_ENTRY_REASON }];
+  if (isDiskImageBytes(bytes)) return devEntryInImageBytes(bytes, name);
   if (isZipHeader(bytes.subarray(0, 4))) return bufferQaFindings(bytes).filter((f) => f.rule === "private-dev-entry" || f.rule === "unscannable").map((f) => ({ file: name, reason: f.reason }));
   if (bytes.length < 3 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || bytes[2] !== 8) return [];
   try { return devEntryInBytes(gunzipSync(bytes), name); }

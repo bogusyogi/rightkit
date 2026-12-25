@@ -134,7 +134,10 @@ export function useProviderKeys<P extends string, S>(port: ProviderKeysPort<P, S
     [updateError, updateStatus],
   );
 
-  return { status, drafts, setDraft, error, notice, saving, save, clear };
+  /** A key is typed for `provider` and it is not being saved. */
+  const canSave = (provider: P) => saving !== provider && Boolean(drafts[provider]);
+
+  return { status, drafts, setDraft, error, notice, saving, canSave, save, clear };
 }
 
 /**

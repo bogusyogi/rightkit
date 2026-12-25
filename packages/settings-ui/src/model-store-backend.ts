@@ -22,6 +22,16 @@ export interface ModelStoreBackendOptions {
   text: ModelStoreBackendText;
 }
 
+/** `status` and `ensure` over the model store commands of a Tauri shell. */
+export function modelStoreCommands(
+  invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>,
+): Pick<ModelStoreBackendOptions, "status" | "ensure"> {
+  return {
+    status: () => invoke<ModelStoreStatus>("model_store_status", { deep: false }),
+    ensure: (id) => invoke<ModelStoreStatus>("model_store_ensure", { modelId: id }),
+  };
+}
+
 function toEntry(model: ModelStatus, text: ModelStoreBackendText): ModelEntry {
   return {
     id: model.id,

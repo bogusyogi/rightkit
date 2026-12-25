@@ -45,6 +45,8 @@
 //! It has no background task: the caller invokes `refresh` when it wants one. It does not own the
 //! device identity (a [`DeviceIdSource`]), the renderer bridge, or the updater transport.
 
+use crate::time;
+
 mod account;
 mod account_store;
 mod bridge;
@@ -61,7 +63,6 @@ mod release_queue;
 #[cfg(test)]
 mod server_tests;
 mod snapshot;
-mod time;
 mod types;
 mod unavailable_device;
 #[cfg(feature = "update-auth")]
@@ -128,6 +129,10 @@ impl LicenseClient {
                 invalidation: LicenseInvalidation::new(),
             }),
             LicenseSetup::Configured(config) => {
+                // Owner-only, and an existing wider folder is tightened. Best effort: when it
+                // cannot be (another owner, a symlink) the folder stays as it was and the client
+                // behaves as before, so this never locks a licence out.
+                let _ = rightkit_fs::ensure_private_dir(&config.license_dir);
                 let invalidation = config.invalidation.clone().unwrap_or_default();
                 Ok(Self {
                     core: Some(Arc::new(Core::new(*config, device, invalidation.clone())?)),

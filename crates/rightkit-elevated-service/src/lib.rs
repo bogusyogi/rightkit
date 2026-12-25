@@ -192,53 +192,212 @@ mod tests {
 
     #[test]
     fn every_required_text_field_must_be_non_empty() {
-        refused("app_name", ServiceConfig { app_name: "", ..TEST_CONFIG });
-        refused("display_name", ServiceConfig { display_name: "", ..TEST_CONFIG });
-        refused("description", ServiceConfig { description: "", ..TEST_CONFIG });
-        refused("request_id_prefix", ServiceConfig { request_id_prefix: "", ..TEST_CONFIG });
-        refused("device_id_prefix", ServiceConfig { device_id_prefix: "", ..TEST_CONFIG });
-        refused("command_hash_tag", ServiceConfig { command_hash_tag: "", ..TEST_CONFIG });
-        refused("approval_tag", ServiceConfig { approval_tag: "", ..TEST_CONFIG });
-        refused("pins_tag", ServiceConfig { pins_tag: "", ..TEST_CONFIG });
-        refused("enrol_command", ServiceConfig { enrol_command: "", ..TEST_CONFIG });
+        refused(
+            "app_name",
+            ServiceConfig {
+                app_name: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "display_name",
+            ServiceConfig {
+                display_name: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "description",
+            ServiceConfig {
+                description: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "request_id_prefix",
+            ServiceConfig {
+                request_id_prefix: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "device_id_prefix",
+            ServiceConfig {
+                device_id_prefix: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "command_hash_tag",
+            ServiceConfig {
+                command_hash_tag: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "approval_tag",
+            ServiceConfig {
+                approval_tag: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "pins_tag",
+            ServiceConfig {
+                pins_tag: "",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "enrol_command",
+            ServiceConfig {
+                enrol_command: "",
+                ..TEST_CONFIG
+            },
+        );
     }
 
     #[test]
     fn names_with_path_separators_colons_quotes_control_text_or_dot_segments_are_refused() {
-        refused("service_name with a backslash", ServiceConfig { service_name: r"a\b", ..TEST_CONFIG });
-        refused("service_name with a slash", ServiceConfig { service_name: "a/b", ..TEST_CONFIG });
-        refused("service_name with a colon", ServiceConfig { service_name: "a:b", ..TEST_CONFIG });
-        refused("service_name with a quote", ServiceConfig { service_name: "a\"b", ..TEST_CONFIG });
-        refused("service_name with a newline", ServiceConfig { service_name: "a\nb", ..TEST_CONFIG });
-        refused("service_name dot", ServiceConfig { service_name: ".", ..TEST_CONFIG });
-        refused("service_name dot-dot", ServiceConfig { service_name: "..", ..TEST_CONFIG });
-        refused("exe_name with a backslash", ServiceConfig { exe_name: r"x\testapp.exe", ..TEST_CONFIG });
+        refused(
+            "service_name with a backslash",
+            ServiceConfig {
+                service_name: r"a\b",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "service_name with a slash",
+            ServiceConfig {
+                service_name: "a/b",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "service_name with a colon",
+            ServiceConfig {
+                service_name: "a:b",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "service_name with a quote",
+            ServiceConfig {
+                service_name: "a\"b",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "service_name with a newline",
+            ServiceConfig {
+                service_name: "a\nb",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "service_name dot",
+            ServiceConfig {
+                service_name: ".",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "service_name dot-dot",
+            ServiceConfig {
+                service_name: "..",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "exe_name with a backslash",
+            ServiceConfig {
+                exe_name: r"x\testapp.exe",
+                ..TEST_CONFIG
+            },
+        );
     }
 
     #[test]
     fn the_program_must_be_an_exe_name() {
-        refused("exe_name without .exe", ServiceConfig { exe_name: "testapp-elevated", ..TEST_CONFIG });
-        refused("exe_name ending in .dll", ServiceConfig { exe_name: "testapp.dll", ..TEST_CONFIG });
+        refused(
+            "exe_name without .exe",
+            ServiceConfig {
+                exe_name: "testapp-elevated",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "exe_name ending in .dll",
+            ServiceConfig {
+                exe_name: "testapp.dll",
+                ..TEST_CONFIG
+            },
+        );
     }
 
     #[test]
     fn the_pipe_must_be_a_single_local_pipe_name() {
-        refused("pipe without its prefix", ServiceConfig { pipe_name: "TestappElevated", ..TEST_CONFIG });
-        refused("pipe with an empty name", ServiceConfig { pipe_name: r"\\.\pipe\", ..TEST_CONFIG });
-        refused("pipe with a nested path", ServiceConfig { pipe_name: r"\\.\pipe\a\b", ..TEST_CONFIG });
+        refused(
+            "pipe without its prefix",
+            ServiceConfig {
+                pipe_name: "TestappElevated",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "pipe with an empty name",
+            ServiceConfig {
+                pipe_name: r"\\.\pipe\",
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "pipe with a nested path",
+            ServiceConfig {
+                pipe_name: r"\\.\pipe\a\b",
+                ..TEST_CONFIG
+            },
+        );
     }
 
     #[test]
     fn the_folders_must_be_present_and_single_plain_names() {
-        refused("no folders", ServiceConfig { folder: &[], ..TEST_CONFIG });
-        refused("a parent-directory folder", ServiceConfig { folder: &["Testapp", ".."], ..TEST_CONFIG });
-        refused("a folder with a colon", ServiceConfig { folder: &["a:b"], ..TEST_CONFIG });
-        refused("an empty folder", ServiceConfig { folder: &[""], ..TEST_CONFIG });
+        refused(
+            "no folders",
+            ServiceConfig {
+                folder: &[],
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "a parent-directory folder",
+            ServiceConfig {
+                folder: &["Testapp", ".."],
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "a folder with a colon",
+            ServiceConfig {
+                folder: &["a:b"],
+                ..TEST_CONFIG
+            },
+        );
+        refused(
+            "an empty folder",
+            ServiceConfig {
+                folder: &[""],
+                ..TEST_CONFIG
+            },
+        );
     }
 
     #[test]
     fn an_invalid_configuration_stops_run_before_any_command_is_read() {
-        let bad = ServiceConfig { exe_name: "testapp-elevated", ..TEST_CONFIG };
+        let bad = ServiceConfig {
+            exe_name: "testapp-elevated",
+            ..TEST_CONFIG
+        };
         assert_eq!(
             run(bad, &["bogus-command".to_string()]),
             Err("the service configuration is not valid".to_string())

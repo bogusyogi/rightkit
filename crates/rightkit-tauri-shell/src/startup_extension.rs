@@ -11,6 +11,14 @@ pub struct Presentation {
     pub pill_capturable: bool,
 }
 
+impl Presentation {
+    /// The answer for [`crate::lifecycle::set_owner_reveal`]: a hidden session holds back both
+    /// reveals.
+    pub fn owner_reveal(self) -> (bool, bool) {
+        (self.hidden, self.hidden)
+    }
+}
+
 pub trait StartupExtension {
     fn attach(&self, builder: Builder) -> Builder;
 
@@ -35,6 +43,32 @@ pub fn try_set_presentation(extension: &dyn StartupExtension) -> bool {
         extension.presentation()
     });
     first
+}
+
+/// [`try_set_presentation`] for an app's `start`: when the first presentation is hidden (a test
+/// session), the shell's reveals are also held back from the owner
+/// ([`crate::lifecycle::set_owner_reveal`]). `false` when a presentation was already recorded.
+///
+/// A hidden session must not answer for the installed app: start no command service in it.
+pub fn begin_session(extension: &dyn StartupExtension) -> bool {
+    if !try_set_presentation(extension) {
+        return false;
+    }
+    if hidden() {
+        crate::lifecycle::set_owner_reveal(|| (true, true));
+    }
+    true
+}
+
+/// Call from the app's `setup`: a hidden session runs under the macOS Accessory policy (no Dock
+/// icon, no menu bar). Nothing otherwise, and nothing on other platforms.
+pub fn apply_hidden_session(app: &mut tauri::App<tauri::Wry>) {
+    #[cfg(target_os = "macos")]
+    if hidden() {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// Whether the recorded presentation hides the windows: `false` before [`set_presentation`] or when

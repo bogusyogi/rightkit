@@ -83,6 +83,19 @@ impl EngineSpec {
             call_timeout: Some(Duration::from_secs(60)),
         }
     }
+
+    /// The spec of an engine sidecar that serves its protocol on stdio (`rightkit-engine-host`'s convention):
+    /// `program <args> --stdio`, with no console window.
+    pub fn stdio(program: impl Into<std::path::PathBuf>, args: &[&str]) -> Self {
+        let program = program.into();
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        Self::new(move || {
+            let mut command = OwnedCommand::new(&program);
+            command.command_mut().args(&args).arg("--stdio");
+            command.windows_hide();
+            command
+        })
+    }
 }
 
 /// Who needs the engine, and when it may leave. See [`EngineHost::hold`].
@@ -168,6 +181,19 @@ impl EnginePolicy {
 
     pub fn method_timeout(mut self, method: impl Into<String>, timeout: Duration) -> Self {
         self.method_timeouts.insert(method.into(), timeout);
+        self
+    }
+
+    /// A deadline class: [`EnginePolicy::method_timeout`] for each of `methods`. A method named
+    /// again, here or later, takes the later deadline.
+    pub fn timeout_class(
+        mut self,
+        timeout: Duration,
+        methods: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        for method in methods {
+            self = self.method_timeout(method, timeout);
+        }
         self
     }
 
@@ -1265,6 +1291,21 @@ mod policy_tests {
     }
 
     #[test]
+    fn a_deadline_class_covers_its_methods_and_a_later_class_wins() {
+        let policy = EnginePolicy::default()
+            .timeout_class(Duration::from_secs(600), ["render", "edit"])
+            .timeout_class(Duration::from_secs(300), ["edit", "undo"]);
+        let fallback = Some(Duration::from_secs(10));
+        for (method, seconds) in [("render", 600), ("edit", 300), ("undo", 300), ("other", 10)] {
+            assert_eq!(
+                policy.timeout_for(method, fallback),
+                Some(Duration::from_secs(seconds)),
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
     fn denial_precedes_client_acquisition_and_spawn() {
         let host = EngineHost::with_policy(
             EngineSpec::new(|| panic!("denied method spawned engine")),
@@ -1778,16 +1819,12 @@ mod engine_integration_tests {
             let host = Arc::clone(&host);
             std::thread::spawn(move || host.revoke_snapshot("auth", json!({"signed_in": false})))
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match call(&host, "echo") {
-                Err(e) if e.code == ERROR_REVOCATION_PENDING => break,
-                _ => {
-                    assert!(Instant::now() < deadline, "never saw revocation_pending");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            }
-        }
+        // A call made before it began is not new: it waits behind the slow one and answers after it.
+        wait_for("the revocation to begin", || {
+            host.revoking.load(Ordering::SeqCst) == 1
+        });
+        let refused = call(&host, "echo").unwrap_err();
+        assert_eq!(refused.code, ERROR_REVOCATION_PENDING);
         revoker.join().unwrap().unwrap();
         // Acknowledged, so the same engine carries on.
         assert_eq!(pid(&host), first_pid);

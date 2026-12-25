@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OLD_USER="${OLD_USER:-@SITE_USER@}"
+OLD_STATE="${OLD_STATE:-$(getent passwd "$OLD_USER" | cut -d: -f6)/.local/share/@VENDOR@/@PRODUCT@}"
+@NAME_UPPER@_INSTALL_SRC="${@NAME_UPPER@_INSTALL_SRC:-}"
+OLD_UNIT="${OLD_UNIT:-@NAME@-engine}"
+HOOK_MODE="${HOOK_MODE:-bridge}"
+[[ "$HOOK_MODE" != sudo ]] || HOOK_MODE=bridge
+HOOK_USER="${HOOK_USER:-$OLD_USER}"
+LOOPBACK_ALLOW_PORTS="${LOOPBACK_ALLOW_PORTS:-}"
+RELAY_HOST="${RELAY_HOST:-@RELAY_HOST@}"
+HIDDEN_PATHS="${HIDDEN_PATHS:-@HIDDEN_PATHS@}"
+
+NEW_USER=@NAME@
+NEW_HOME=/var/lib/@NAME@
+NEW_STATE="$NEW_HOME/.local/share/@VENDOR@/@PRODUCT@"
+BIN_DIR=/usr/local/lib/@NAME@
+INBOX=/var/lib/@NAME@-inbox
+UNIT=@NAME@-engine.service
+NFT_FILE=/etc/nftables.d/@NAME@-engine.nft
+DATE=$(date +%F)
+BACKUP=/var/backups/@NAME@-$DATE
+
+[[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
+[[ -n "$@NAME_UPPER@_INSTALL_SRC" && -x "$@NAME_UPPER@_INSTALL_SRC/@NAME@-engine" && -x "$@NAME_UPPER@_INSTALL_SRC/@NAME@" ]] \
+  || { echo "set @NAME_UPPER@_INSTALL_SRC to the folder holding the Linux @NAME@ and @NAME@-engine"; exit 1; }
+PLUGIN_SRC="$@NAME_UPPER@_INSTALL_SRC/agent-plugins"
+[[ -d "$PLUGIN_SRC" ]] || PLUGIN_SRC="$@NAME_UPPER@_INSTALL_SRC/../agent-plugins"
+[[ -x "$@NAME_UPPER@_INSTALL_SRC/right-plugin" && -f "$PLUGIN_SRC/@NAME@.json" ]] \
+  || { echo "@NAME_UPPER@_INSTALL_SRC needs right-plugin, and agent-plugins inside or beside it"; exit 1; }
+id "$OLD_USER" >/dev/null || { echo "no user $OLD_USER: set OLD_USER"; exit 1; }
+[[ "$HOOK_MODE" == none || "$HOOK_MODE" == bridge ]] || { echo "HOOK_MODE is none or bridge"; exit 1; }
+[[ "$OLD_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$HOOK_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "invalid account name"; exit 1; }
+[[ "$HOOK_USER" == "$OLD_USER" ]] || { echo "chat session owner must match OLD_USER"; exit 1; }
+HOOK_HOME=$(getent passwd "$HOOK_USER" | cut -d: -f6)
+[[ "$HOOK_HOME" == /* && "$HOOK_HOME" != *$'\n'* ]] || { echo "invalid session home"; exit 1; }
+for required in rsync diff nft python3 visudo runuser; do command -v "$required" >/dev/null || { echo "missing $required"; exit 1; }; done
+if [[ -f "$NEW_HOME/.chat-state-separated" && ! -d "$NEW_STATE" ]]; then
+  echo "ERROR: split-state marker exists but engine state is missing; restore engine backup before rerunning"; exit 1
+fi
+if [[ "$HOOK_MODE" == bridge ]]; then
+  runuser -u "$HOOK_USER" -- "$@NAME_UPPER@_INSTALL_SRC/@NAME@" chat bridge-capabilities \
+    | python3 -c 'import json,sys; assert json.load(sys.stdin)["chatBridgeProtocol"] == 1'
+fi
+
+if ! id "$NEW_USER" >/dev/null 2>&1; then
+  useradd --system --user-group --home-dir "$NEW_HOME" --create-home --shell /usr/sbin/nologin "$NEW_USER"
+fi
+for g in sudo docker adm; do
+  if id -nG "$NEW_USER" | tr ' ' '\n' | grep -qx "$g"; then gpasswd -d "$NEW_USER" "$g"; fi
+done
+install -d -m 0700 -o "$NEW_USER" -g "$NEW_USER" "$NEW_HOME"
+
+OLD_UID=$(id -u "$OLD_USER")
+if [[ -d /run/user/$OLD_UID ]]; then
+  runuser -u "$OLD_USER" -- env XDG_RUNTIME_DIR="/run/user/$OLD_UID" \
+    systemctl --user disable --now "$OLD_UNIT" 2>&1 || echo "note: could not stop user unit $OLD_UNIT (confirm its name/kind)"
+fi
+systemctl disable --now "$OLD_UNIT.service" 2>/dev/null || true
+sleep 2
+if pgrep -u "$OLD_UID" -f '(^|/)@NAME@-engine( |$)' >/dev/null; then
+  echo "ERROR: a @NAME@-engine still runs as $OLD_USER; stop it (unit name?) and rerun"; pgrep -u "$OLD_UID" -a -f '(^|/)@NAME@-engine( |$)'; exit 1
+fi
+
+for service in @NAME@-chat.service "$UNIT"; do
+  if systemctl cat "$service" >/dev/null 2>&1; then systemctl stop "$service"; fi
+done
+
+if [[ "$HOOK_MODE" == bridge ]]; then
+  install -d -m 0750 -o "$NEW_USER" -g "$(id -gn "$HOOK_USER")" "$INBOX"
+  chmod 2750 "$INBOX"
+fi
+
+install -d -m 0755 "$BIN_DIR"
+install -m 0755 "$@NAME_UPPER@_INSTALL_SRC/@NAME@" "$@NAME_UPPER@_INSTALL_SRC/@NAME@-engine" "$@NAME_UPPER@_INSTALL_SRC/right-plugin" "$BIN_DIR/"
+rm -rf --one-file-system "$BIN_DIR/agent-plugins"
+cp -R "$PLUGIN_SRC" "$BIN_DIR/agent-plugins"
+chmod -R u=rwX,go=rX "$BIN_DIR/agent-plugins"
+chmod 0755 "$BIN_DIR/agent-plugins/plugin/hooks/run-@NAME@"
+rm -f /usr/local/bin/@NAME@
+ln -s "$BIN_DIR/@NAME@" /usr/local/bin/@NAME@
+
+if [[ -f "$NEW_HOME/.chat-state-separated" && -d "$NEW_STATE" ]]; then
+  echo "engine and chat state already separated; retaining both"
+elif [[ -d "$OLD_STATE" ]]; then
+  if [[ -n "$(ls -A "$NEW_STATE" 2>/dev/null)" ]]; then
+    echo "ERROR: both $OLD_STATE and a non-empty $NEW_STATE exist. Refusing to merge or overwrite newer state."
+    echo "Decide which is current, empty or remove the other by hand, and rerun."; exit 1
+  fi
+  install -d -m 0700 -o root -g root "$BACKUP"
+  if [[ ! -d "$BACKUP/state" ]]; then cp -a "$OLD_STATE" "$BACKUP/state"; fi
+  chmod -R go-rwx "$BACKUP"
+  install -d -m 0700 -o "$NEW_USER" -g "$NEW_USER" "$NEW_HOME/.local" "$NEW_HOME/.local/share" "$NEW_HOME/.local/share/@VENDOR@"
+  install -d -m 0700 -o "$NEW_USER" -g "$NEW_USER" "$NEW_STATE"
+  rsync -a --exclude 'resident.json' --exclude '*.sock' "$OLD_STATE"/ "$NEW_STATE"/
+  chown -R "$NEW_USER:$NEW_USER" "$NEW_HOME/.local"
+  chmod -R go-rwx "$NEW_HOME/.local"
+  if diff -rq --exclude resident.json --exclude '*.sock' "$OLD_STATE" "$NEW_STATE" >/dev/null; then
+    rm -rf --one-file-system "$OLD_STATE"
+    echo "state moved: $OLD_STATE -> $NEW_STATE (backup $BACKUP/state)"
+  else
+    echo "ERROR: copy differs from the original; old state left in place, backup at $BACKUP"; exit 1
+  fi
+elif [[ -d "$NEW_STATE" ]]; then
+  echo "state already at $NEW_STATE (old folder absent): nothing to move"
+else
+  echo "note: no state at $OLD_STATE or $NEW_STATE; the engine starts fresh (a new device identity needs re-pairing)"
+fi
+
+INBOX_RW=""
+[[ "$HOOK_MODE" != bridge ]] || INBOX_RW="$INBOX"
+cat >/etc/systemd/system/$UNIT <<EOF
+[Unit]
+Description=@PRODUCT@ engine (own unprivileged user, @ISSUE@)
+After=network-online.target @NAME@-engine-nft.service
+Wants=network-online.target
+Requires=@NAME@-engine-nft.service
+
+[Service]
+Type=simple
+User=$NEW_USER
+Group=$NEW_USER
+Environment=HOME=$NEW_HOME
+WorkingDirectory=$NEW_HOME
+ExecStart=$BIN_DIR/@NAME@-engine --resident
+Restart=on-failure
+RestartSec=5
+# 0027: files and folders the engine makes in the shared inbox (a folder send) are group-readable by
+# the chat user's group, which the setgid inbox gives them. Everything else it writes is under
+# $NEW_HOME (0700, group @NAME@ only) or PrivateTmp, so nothing becomes readable to another user.
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$NEW_HOME $INBOX_RW
+PrivateTmp=yes
+InaccessiblePaths=$HIDDEN_PATHS
+ProtectProc=invisible
+ProcSubset=pid
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# Not set on purpose: MemoryDenyWriteExecute and a stricter syscall filter. Whether the engine (Rust,
+# iroh) and the agent CLIs it starts tolerate them is unverified; add them once a run proves it.
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+@NAME_UPPER@_UID=$(id -u "$NEW_USER")
+install -d -m 0755 /etc/nftables.d
+ALLOW=""
+if [[ -n "$LOOPBACK_ALLOW_PORTS" ]]; then
+  ALLOW="    oifname \"lo\" meta skuid ${@NAME_UPPER@_UID} th dport { ${LOOPBACK_ALLOW_PORTS} } accept"
+fi
+ALLOW+=$'\n'"    oifname \"lo\" meta skuid ${@NAME_UPPER@_UID} ip daddr { 127.0.0.53, 127.0.0.54 } th dport 53 accept"
+for addr in $(getent ahostsv4 "$RELAY_HOST" | awk '{print $1}' | sort -u); do
+  ALLOW+=$'\n'"    oifname \"lo\" meta skuid ${@NAME_UPPER@_UID} ip daddr ${addr} tcp dport { 443, 8443 } accept"
+  ALLOW+=$'\n'"    oifname \"lo\" meta skuid ${@NAME_UPPER@_UID} ip daddr ${addr} udp dport 7842 accept"
+done
+cat >"$NFT_FILE" <<EOF
+table inet @NAME@_engine {
+  chain output {
+    type filter hook output priority -5; policy accept;
+${ALLOW}
+    oifname "lo" meta skuid ${@NAME_UPPER@_UID} ct state new drop
+  }
+}
+EOF
+nft delete table inet @NAME@_engine 2>/dev/null || true
+nft -f "$NFT_FILE"
+cat >/etc/systemd/system/@NAME@-engine-nft.service <<EOF
+[Unit]
+Description=nftables loopback limit for the @PRODUCT@ engine user (@ISSUE@)
+After=nftables.service ufw.service
+Before=$UNIT
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/nft delete table inet @NAME@_engine
+ExecStart=/usr/sbin/nft -f $NFT_FILE
+[Install]
+WantedBy=multi-user.target
+EOF
+
+rm -f /etc/sudoers.d/@NAME@-hook-user
+if [[ "$HOOK_MODE" == bridge ]]; then
+  if [[ ! -f "$NEW_HOME/.chat-state-separated" ]]; then
+    install -d -m 0700 -o "$HOOK_USER" -g "$(id -gn "$HOOK_USER")" "$OLD_STATE"
+    if [[ -d "$NEW_STATE/chat" ]]; then
+      cp -a "$NEW_STATE/chat" "$OLD_STATE/chat"
+      chown -R "$HOOK_USER:$(id -gn "$HOOK_USER")" "$OLD_STATE/chat"
+      chmod -R go-rwx "$OLD_STATE/chat"
+      rm -rf --one-file-system "$NEW_STATE/chat"
+    fi
+    touch "$NEW_HOME/.chat-state-separated"
+    chown root:root "$NEW_HOME/.chat-state-separated"
+  fi
+  install -d -m 0755 -o root -g root /etc/@NAME@
+  python3 - "$(id -u "$NEW_USER")" "$(id -u "$HOOK_USER")" <<'CONFIG' >/etc/@NAME@/chat-bridge.json
+import json, sys
+print(json.dumps({"engine_uid": int(sys.argv[1]), "chat_uid": int(sys.argv[2])}))
+CONFIG
+  chown root:root /etc/@NAME@/chat-bridge.json
+  chmod 0644 /etc/@NAME@/chat-bridge.json
+  echo "$HOOK_USER ALL=($NEW_USER) NOPASSWD: $BIN_DIR/@NAME@ chat bridge-engine" >/etc/sudoers.d/@NAME@-hook-user
+  chmod 0440 /etc/sudoers.d/@NAME@-hook-user
+  visudo -cf /etc/sudoers.d/@NAME@-hook-user || { rm -f /etc/sudoers.d/@NAME@-hook-user; exit 1; }
+  cat >/etc/systemd/system/@NAME@-chat.service <<EOF
+[Unit]
+Description=@PRODUCT@ chat sessions (original session uid)
+After=network-online.target
+[Service]
+Type=simple
+User=$HOOK_USER
+Group=$NEW_USER
+Environment="HOME=$HOOK_HOME"
+WorkingDirectory=$HOOK_HOME
+RuntimeDirectory=@NAME@-chat
+RuntimeDirectoryMode=0750
+UMask=0077
+ExecStart=$BIN_DIR/@NAME@ chat bridge-serve
+Restart=on-failure
+RestartSec=5
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+  HOOK_PATH=$(runuser -u "$HOOK_USER" -- env HOME="$HOOK_HOME" bash -lic 'printf "\n%s" "$PATH"' 2>/dev/null | tail -n 1 || true)
+  runuser -u "$HOOK_USER" -- env HOME="$HOOK_HOME" PATH="$HOOK_HOME/.local/bin:$HOOK_HOME/.npm-global/bin:${HOOK_PATH:-$PATH}:/usr/local/bin:/usr/bin:/bin" "$BIN_DIR/@NAME@" chat install --claude --codex
+else
+  rm -f /etc/@NAME@/chat-bridge.json
+  systemctl disable --now @NAME@-chat.service 2>/dev/null || true
+fi
+
+systemctl daemon-reload
+systemctl enable @NAME@-engine-nft.service
+systemctl restart @NAME@-engine-nft.service
+systemctl enable --now "$UNIT"
+if [[ "$HOOK_MODE" == bridge ]]; then systemctl enable --now @NAME@-chat.service; fi
+sleep 8
+
+echo "--- unit"
+systemctl is-active "$UNIT"
+journalctl -u "$UNIT" -n 15 --no-pager || true
+echo "--- @NAME@ user has no privileged groups (expect only: @NAME@)"
+id -nG "$NEW_USER"
+echo "--- state folder owner and mode (expect @NAME@:@NAME@ 700)"
+stat -c '%U:%G %a %n' "$NEW_HOME" "$NEW_STATE" 2>/dev/null || true
+echo "--- @NAME@ user cannot read @BLOCKED_NOTE@"
+echo "(these listings run OUTSIDE the unit's sandbox: they prove Unix permissions only)"
+for p in @BLOCKED_PATHS@; do
+  runuser -u "$NEW_USER" -- ls "$p" >/dev/null 2>&1 && echo "WARNING: @NAME@ user can list $p" || echo "ok: blocked by permissions $p"
+done
+echo "--- inside the unit's sandbox (expect empty or no such file)"
+systemd-run --quiet --wait --pipe -p User=$NEW_USER -p InaccessiblePaths="$HIDDEN_PATHS" -p NoNewPrivileges=yes \
+  /bin/sh -c 'ls @SANDBOX_PATHS@ 2>&1 | head -3; echo "sandbox listing done"' || echo "sandbox check could not run"
+systemctl show "$UNIT" -p InaccessiblePaths --value
+runuser -u "$NEW_USER" -- timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/@BLOCKED_PORT@' 2>/dev/null \
+  && echo "WARNING: @NAME@ user reached @BLOCKED_SERVICE@" || echo "ok: @NAME@ user blocked from @BLOCKED_SERVICE@"
+echo "--- engine answers (as @NAME@)"
+runuser -u "$NEW_USER" -- env HOME="$NEW_HOME" "$BIN_DIR/@NAME@" chat status || echo "FAILED: engine not answering as @NAME@"
+echo "--- website-user chats (HOOK_MODE=$HOOK_MODE)"
+if [[ "$HOOK_MODE" == bridge ]]; then
+  runuser -u "$HOOK_USER" -- env HOME="$HOOK_HOME" /usr/local/bin/@NAME@ chat peers --json
+  systemctl is-active @NAME@-chat.service
+else
+  echo "none: $HOOK_USER's @NAME@ CLI has no engine (expected; see README)"
+fi
+echo "--- nothing of @PRODUCT@ left running as $OLD_USER (expect none)"
+pgrep -u "$OLD_UID" -a -f @NAME@-engine || echo "ok: none"
+echo "--- @SITES_NOTE@ still answer on 443"
+curl -fsS -o /dev/null -w "@SITE@ %{http_code}\n" https://@SITE@/ || echo "@SITE@ FAILED"
+echo "--- exposure score (lower is better)"
+systemd-analyze security "$UNIT" --no-pager | tail -1

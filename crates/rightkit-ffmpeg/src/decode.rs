@@ -389,8 +389,7 @@ mod s16_tests {
             .is_ok_and(|o| o.status.success());
         if !present {
             eprintln!(
-                "skipped: {} not found; looked in {}",
-                "FFmpeg on PATH for the s16 round-trip", "PATH (ffmpeg -version)"
+                "skipped: FFmpeg on PATH for the s16 round-trip not found; looked in PATH (ffmpeg -version)"
             );
             return;
         }

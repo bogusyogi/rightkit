@@ -2,7 +2,15 @@
 
 ## 0.7.1
 
+- **Security:** `run_git_write` could be given write access to the repository above the project, through a `.git` file, worktree data and `core.worktree` an agent wrote. The repository must now be the one whose `.git` is nearest above the folder. Not compiled.
+- **Security (Linux, macOS):** a repository folder swapped for a link after `run_git_write` had checked it took the write access with it. The access is now for the checked name only. Not compiled.
+- **Security:** under `run_git_write` a program the config names could reach local sockets (D-Bus, Docker) and, on Linux, signal other processes. Both are now closed; on macOS launch services stay reachable. Not compiled.
+- Fixed (Linux): `run_git_write` failed for a user whose git config includes another file. The files the user's and the system's config include are now readable; a file only the repository's config includes is not. Not compiled.
+- **Security (Linux): a folder that is swapped for a link while the Landlock rules are made is not granted.** The rule was made for whatever the name led to at that moment. Not compiled.
 - **Fixed (feature `execution`): a process that a command leaves running in its process group is stopped when the command exits.** `LocalEffectPerformer` saw the exit first and then signalled nothing, so the leftover kept running and the caller got `Internal` for a command that had succeeded. The result now carries the command's own status with `cleanup_attempted`.
+- **Fixed (macOS): a secret under `deny_read` could be read after moving a folder above it.** The rules name paths, so renaming a parent took the secret out of the rule. Those folders can no longer be renamed or removed by the child; files beside the secret still can. For a glob this covers its literal folders and every folder pattern below them, after `**` too. A folder that only `**` (alone or with one `*`) matches can still be renamed, because it still matches anywhere under the glob's literal folders. Below a name that sits between two `**` (`**/secrets/**/key`) no folder can be renamed. What remains: such a freely renamed folder moved into another writable root outside the literal folders, and a `**` inside a longer name (`a**b`).
+- **Fixed (Linux): `deny_read` wins over a root granted inside it, and holds in the system roots.** Both got a full grant before.
+- **Fixed: `process_tree::kill_tree` checks who a process is before each signal.** It remembered numbers across its waits, so a number given to another process in between could be signalled.
 
 ## 0.7.0
 

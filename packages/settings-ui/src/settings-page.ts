@@ -11,6 +11,11 @@ export interface UseSettingsPageOptions {
   revealRequest?: { id: string };
   /** The tab that holds a row, or undefined when the row is in no tab (the request is then ignored). */
   sectionFor(settingId: string): string | undefined;
+  /**
+   * Sections that declare their own rows in `entries` (the standard set). A row `sectionFor` does not place is looked up
+   * in them.
+   */
+  entrySections?: readonly SettingsSection[];
   /** Scrolls to and flashes the row inside the page element. Default `revealSetting` from `SettingsPanel`. */
   reveal?: (root: ParentNode, settingId: string) => void;
 }
@@ -39,7 +44,7 @@ export interface SettingsPageState<T extends HTMLElement = HTMLDivElement> {
  * pending frame is cancelled when the request changes or the page unmounts), Escape-clears-search and tab selection.
  */
 export function useSettingsPage<T extends HTMLElement = HTMLDivElement>(options: UseSettingsPageOptions): SettingsPageState<T> {
-  const { initialSectionId, revealRequest, sectionFor, reveal = revealSetting } = options;
+  const { initialSectionId, revealRequest, sectionFor, entrySections, reveal = revealSetting } = options;
   const pageRef = useRef<T | null>(null);
   const [activeId, setActiveId] = useState(initialSectionId);
   const [query, setQuery] = useState("");
@@ -47,11 +52,15 @@ export function useSettingsPage<T extends HTMLElement = HTMLDivElement>(options:
   sectionForRef.current = sectionFor;
   const revealRef = useRef(reveal);
   revealRef.current = reveal;
+  const entrySectionsRef = useRef(entrySections);
+  entrySectionsRef.current = entrySections;
 
   useEffect(() => {
     const id = revealRequest?.id;
     if (!id) return;
-    const section = sectionForRef.current(id);
+    const section =
+      sectionForRef.current(id) ??
+      entrySectionsRef.current?.find((candidate) => candidate.entries?.some((entry) => entry.id === id))?.id;
     if (!section) return;
     setActiveId(section);
     const frame = window.requestAnimationFrame(() => {

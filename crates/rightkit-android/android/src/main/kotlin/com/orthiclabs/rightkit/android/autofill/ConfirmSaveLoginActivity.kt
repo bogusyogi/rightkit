@@ -3,6 +3,7 @@ package com.orthiclabs.rightkit.android.autofill
 import android.app.Activity
 import android.os.Bundle
 import com.orthiclabs.rightkit.android.provider.VaultEngine
+import com.orthiclabs.rightkit.android.provider.vaultBinding
 import com.orthiclabs.rightkit.android.unlock.VerifiedActivity
 
 /**
@@ -10,13 +11,13 @@ import com.orthiclabs.rightkit.android.unlock.VerifiedActivity
  * ([confirm]), and on "save" the person is verified before one new item is written.
  */
 public abstract class ConfirmSaveLoginActivity : VerifiedActivity() {
-    protected abstract val engine: VaultEngine
+    protected open val engine: VaultEngine get() = vaultBinding.engine
 
     protected abstract val savePromptTitle: String
 
     protected abstract val saveFailedMessage: String
 
-    /** Shows [label] (never the password). Exactly one of [onSave] and [onDismiss] is to be called. */
+    /** Shows [label] (never the password). Show a dialog with `ScreenProtection.show`. Exactly one of [onSave] and [onDismiss] is to be called. */
     protected abstract fun confirm(label: String, onSave: () -> Unit, onDismiss: () -> Unit)
 
     override fun onCreate(savedInstanceState: Bundle?) {

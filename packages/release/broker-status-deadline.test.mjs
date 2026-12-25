@@ -1,12 +1,15 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { wireStatus } from "./broker-admission.mjs";
 
-const endpointOf = (name) => (process.platform === "win32" ? `\\\\.\\pipe\\rk-status-deadline-${process.pid}-${name}` : path.join(os.tmpdir(), `rk-status-deadline-${process.pid}-${name}.sock`));
+// A Unix socket path holds 104 bytes on macOS and the suite's TMPDIR is already near that, so sockets go under /tmp.
+const sockets = process.platform === "win32" ? null : fs.mkdtempSync("/tmp/rk-");
+after(() => { if (sockets) fs.rmSync(sockets, { recursive: true, force: true }); });
+const endpointOf = (name) => (sockets ? path.join(sockets, `${name}.sock`) : `\\\\.\\pipe\\rk-status-deadline-${process.pid}-${name}`);
 
 // 2026-12-02 pack18: an in-process scan held the gate's event loop for 14 s; the STATUS answer was on the pipe when the
 // loop came free, but the overdue 15 s timer ran first and the probe reported the broker silent.

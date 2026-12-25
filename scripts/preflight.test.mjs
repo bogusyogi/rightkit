@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { addDays } from "../packages/release/app-check.mjs";
+import { addDays, readObjects } from "../packages/release/app-check.mjs";
 import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules } from "./preflight.mjs";
 
 const tree = (t, files) => {
@@ -103,6 +103,14 @@ test("a rule that throws is a FAIL, never a pass", (t) => {
   const { failures } = runRules({ root, files, commit: "not-a-commit", only: ["eol-policy"] });
   assert.equal(failures.length, 1);
   assert.match(failures[0].problem, /^the rule itself failed/);
+});
+
+test("mandatory-floors refuses a registryMax that left its min, and a set with no entry to check (rightkit#2111)", (t) => {
+  const file = "packages/release/ownership-mandatory-set.json";
+  const problems = (data) => run("mandatory-floors", t, { [file]: JSON.stringify(data) }).map((f) => f.subject);
+  const owner = (name, min, registryMax) => ({ name, min, registryMax });
+  assert.deepEqual(problems({ rows: [{ owners: [owner("same", "0.2.0", "0.2.0"), owner("raised", "0.3.0", "0.2.0")] }], pending: [{ name: "floor-only", min: "0.1.0" }] }), ["raised"]);
+  assert.deepEqual(problems({ rows: [] }), ["registryMax"]);
 });
 
 test("every rule names its scan-gap family or the invariant it enforces", () => {
@@ -449,7 +457,7 @@ test("shell contract: --print-baseline prints the identities of the shell findin
 
 test("preflight keeps its rule order: the app rules sit where they always did among RightKit's own", () => {
   assert.deepEqual(RULES.map((r) => `${r.id} (${r.gap})`), [
-    "eol-policy (G04)", "eol-pinned (G25)", "consumer-recipe (G01)", "npm-recipe (G01)", "npm-surface (G02)", "npm-surface-self-check (G02)", "version-pins (G03)", "feed-legacy (G27)", "published-manifest-frozen (G29)", "published-contents-frozen (G34)", "consumer-locks (G08)", "file-url (G12)", "generated-docs (G10)", "shared-behavior-presentation (G40)", "tmpdir-realpath (G26)", "gate-table-twice (G41)", "release-switch-reads (G32)", "build-script-scope (G35)", "class-a-coverage (G36)", "publish-route-contract (G37)", "consumer-copies (G38)", "breaking-version (G39)", "retired-alias (P11)", "journey-enforcement (EN1–EN7)", "lint-waiver-added (G30)", "sidecar-config (G33)", "cargo-profile-extra (GC-A15)", "qa-stash-ignored (G29)",
+    "eol-policy (G04)", "eol-pinned (G25)", "consumer-recipe (G01)", "npm-recipe (G01)", "npm-surface (G02)", "npm-surface-self-check (G02)", "version-pins (G03)", "feed-legacy (G27)", "published-manifest-frozen (G29)", "published-contents-frozen (G34)", "consumer-locks (G08)", "file-url (G12)", "generated-docs (G10)", "shared-behavior-presentation (G40)", "tmpdir-realpath (G26)", "gate-table-twice (G41)", "release-switch-reads (G32)", "build-script-scope (G35)", "class-a-coverage (G36)", "publish-route-contract (G37)", "consumer-copies (G38)", "breaking-version (G39)", "mandatory-floors (P9)", "retired-alias (P11)", "journey-enforcement (EN1–EN7)", "lint-waiver-added (G30)", "sidecar-config (G33)", "cargo-profile-extra (GC-A15)", "qa-stash-ignored (G29)",
     "qa-platform (G13)", "test-harness (G14)", "scenario-skip (G15)", "release-config (G16)", "skip-checks (G17)", "qa-dev-server (G18)", "ffmpeg-release-escape (G19)", "switches-inventory (G20)", "source-switch-inventory (G31)", "speech-link (G21)", "e2e-under-cargo-test (G22)", "scratch-checkout (G23)", "trust-policy-exclude (G24)", "commit-citations (G28)", "suite-key-literal (C3-04)", "suite-updater-key (C3-14)", "engine-record-store (C3-05)", "version-already-sealed (EC-01)", "sign-receipt-in-snapshot (EC-02)", "qa-runner-pin-mismatch (EC-03)", "lint-table-not-adopted (EC-04)", "rightkit-pin-behind-feed (EC-05)", "preseal-script-missing (EC-06)",
     "shell-window-hidden (SC-R1)", "shell-plugin-order (SC-R2)", "shell-handler (SC-R3)", "shell-csp (SC-R4)", "shell-grants (SC-R5)", "qa-window-label (SC-R6)", "devtools-declaration (SC-R7)", "shell-lifecycle-external (SC-R8)", "legal-receipt-native (SC-R9)", "autostart-owner (SC-R10)", "tauri-contract (SC-R11)",
     "release-config-identity (CA-01)", "pnpm-node-floor (CA-05)", "rust-dependency-msrv (CA-05)", "release-age (CA-06)", "notice-lock-digest (CA-14)", "doc-comment-bare-cr (CA-15)",
@@ -476,4 +484,146 @@ test("scripts/retire-rightkit-alias.mjs still finds what it takes from preflight
   const dry = spawnSync(process.execPath, [fileURLToPath(new URL("./retire-rightkit-alias.mjs", import.meta.url)), "--dry-run", "--repo", fileURLToPath(new URL("../desktop-app-template", import.meta.url))], { encoding: "utf8" });
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /invocation\(s\) in \d+ file\(s\) would move to rustright/);
+});
+
+// git quotes a non-ASCII path unless the listing is NUL-split; a quoted path matched no crate folder and was never judged.
+test("published-contents-frozen judges a changed file whose path git would quote", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-frozen-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const save = (file, text) => { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); };
+  const commit = (message) => { git(repo, "add", "-A"); git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message); };
+  git(repo, "init", "-q", "-b", "main");
+  save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+  save("packages/release/rightkit-versions.json", '{"registry":{"cargo":{"rightkit-a":"0.1.0"}}}\n');
+  save("crates/rightkit-a/Cargo.toml", '[package]\nname = "rightkit-a"\nversion = "0.1.0"\n');
+  save("crates/rightkit-a/src/é.rs", "pub fn one() {}\n");
+  commit("start");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+  save("crates/rightkit-a/src/é.rs", "pub fn two() {}\n");
+  commit("change");
+  const saved = process.env.RK_PUSH_BEFORE;
+  t.after(() => { if (saved === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved; });
+  delete process.env.RK_PUSH_BEFORE;
+  const rule = RULES.find((r) => r.id === "published-contents-frozen");
+  assert.deepEqual(rule.run({ repo, commit: "HEAD" }).map((f) => f.subject), ["rightkit-a"]);
+  if (process.platform === "win32") return; // NTFS has no line breaks in names
+  save("crates/rightkit-a/src/a\nb.rs", "\n");
+  commit("line break in a name");
+  assert.throws(() => rule.run({ repo, commit: "HEAD" }), /line break/);
+});
+
+// The batched readers must answer what one git process per name answered: a lost object or path is a finding lost.
+test("batched git reads: names with spaces, non-ASCII, a folder, a missing or outside path, and each commit's own message and files", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-batch-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const as = ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false"];
+  git(repo, "init", "-q", "-b", "main");
+  fs.mkdirSync(path.join(repo, "docs"));
+  fs.writeFileSync(path.join(repo, "docs", "é c.md"), "# C\n\n## One\n");
+  fs.writeFileSync(path.join(repo, "docs", "C.md"), "# C\n\n## One\n");
+  git(repo, "add", "-A");
+  git(repo, ...as, "commit", "-q", "-m", "start (#1)");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+  const commit = (message, file, text) => {
+    if (file) { fs.writeFileSync(path.join(repo, file), text); git(repo, "add", "-A"); }
+    git(repo, ...as, "commit", "-q", "--allow-empty", "--allow-empty-message", "-m", message);
+    return git(repo, "rev-parse", "HEAD").trim();
+  };
+  const specs = ["HEAD:docs/é c.md", "HEAD:docs", "HEAD:docs/none.md", "HEAD:../none.md", "HEAD:./docs/C.md"];
+  const read = readObjects(repo, specs, { batchBytes: 1 });
+  assert.deepEqual(specs.map((spec) => read.get(spec)?.type), ["blob", "tree", undefined, undefined, "blob"]);
+  assert.equal(read.get("HEAD:docs/é c.md").bytes.toString("utf8"), "# C\n\n## One\n");
+  const unnamed = commit("", "a b é.mjs", "1\n");
+  const empty = commit("changes nothing");
+  const absent = commit("x (#1)\n\nContract: docs/none.md#One", "b.mjs", "1\n");
+  const outside = commit("y (#1)\n\nContract: ../none.md#One", "b.mjs", "2\n");
+  commit("good (#1)\n\nContract: docs/C.md#One", "b.mjs", "3\n");
+  const saved = process.env.RK_PUSH_BEFORE;
+  t.after(() => { if (saved === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved; });
+  delete process.env.RK_PUSH_BEFORE;
+  const found = RULES.find((rule) => rule.id === "commit-citations").run({ repo, commit: "HEAD" }).map((f) => f.problem);
+  const at = (sha, subject) => `commit ${sha.slice(0, 12)} (${subject}) `;
+  assert.deepEqual(found, [
+    `${at(unnamed, "")}cites no issue`,
+    `${at(unnamed, "")}changes code or behaviour but has no \`Contract: <file>#<section>\` line`,
+    `${at(empty, "changes nothing")}cites no issue`,
+    `${at(absent, "x (#1)")}cites the contract file docs/none.md, which that commit does not hold`,
+    `${at(outside, "y (#1)")}cites the contract file ../none.md, which that commit does not hold`,
+  ]);
+});
+
+test("G34 batches moved crates' Git reads independent of crate count and keeps package policy", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-moved-crates-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const save = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), text);
+  };
+  const commit = (message) => {
+    git(repo, "add", "-A");
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
+  };
+  const count = 30;
+  const pkg = (i) => `rightkit-${String(i).padStart(2, "0")}`;
+  const old = (i) => `crates/old-${pkg(i)}`;
+  const moved = (i) => `crates/new-${pkg(i)}`;
+  const version = "0.1.0";
+  const original = "#[cfg(test)]\nmod tests {\n    // old tests\n}\n";
+  git(repo, "init", "-q", "-b", "main");
+  save("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+  save("packages/release/rightkit-versions.json", JSON.stringify({ registry: { cargo: Object.fromEntries(Array.from({ length: count }, (_, i) => [pkg(i), version])) } }));
+  for (let i = 0; i < count; i++) {
+    save(`${old(i)}/Cargo.toml`, `[package]\nname = "${pkg(i)}"\nversion = "${version}"\ninclude = ["src/**", "tests/**"]\n`);
+    save(`${old(i)}/src/quoted é.rs`, original);
+    save(`${old(i)}/tests/case.rs`, "// before\n");
+    save(`${old(i)}/notes.md`, "before\n");
+    if (i === 1) save(`${old(i)}/src/lib.rs`, 'include_str!("../tests/case.rs");\n');
+    if (i === 2) save(`${old(i)}/src/removed.rs`, "pub fn removed() {}\n");
+  }
+  commit("baseline");
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "checkout", "-q", "--detach");
+
+  const move = (i) => {
+    fs.renameSync(path.join(repo, old(i)), path.join(repo, moved(i)));
+    // A pure move, excluded-file changes and Rust tests alone need no bump.
+    save(`${moved(i)}/notes.md`, "after\n");
+    save(`${moved(i)}/src/quoted é.rs`, i === 0 ? `pub fn new() {}\n${original}` : original.replace("old tests", "new tests"));
+    save(`${moved(i)}/tests/case.rs`, "// after\n");
+    if (i === 2) {
+      fs.rmSync(path.join(repo, moved(i), "src/removed.rs"));
+      save(`${moved(i)}/src/added.rs`, "pub fn added() {}\n");
+    }
+  };
+  const runTraced = (name) => {
+    const trace = path.join(repo, ".git", `trace-${name}.jsonl`);
+    const saved = { before: process.env.RK_PUSH_BEFORE, trace: process.env.GIT_TRACE2_EVENT };
+    delete process.env.RK_PUSH_BEFORE;
+    process.env.GIT_TRACE2_EVENT = trace;
+    let findings;
+    try {
+      findings = RULES.find((r) => r.id === "published-contents-frozen").run({ repo, commit: "HEAD" });
+    } finally {
+      if (saved.before === undefined) delete process.env.RK_PUSH_BEFORE; else process.env.RK_PUSH_BEFORE = saved.before;
+      if (saved.trace === undefined) delete process.env.GIT_TRACE2_EVENT; else process.env.GIT_TRACE2_EVENT = saved.trace;
+    }
+    const commands = fs.readFileSync(trace, "utf8").trim().split("\n").map(JSON.parse).filter((row) => row.event === "start");
+    return { findings, starts: commands.length };
+  };
+
+  move(0);
+  commit("one move");
+  const one = runTraced("one");
+  for (let i = 1; i < count; i++) move(i);
+  commit("thirty moves");
+  const many = runTraced("many");
+  assert.deepEqual(one.findings.map((p) => p.subject), [pkg(0)]);
+  assert.match(one.findings[0].problem, /\(src\/quoted é\.rs\)/);
+  assert.deepEqual(many.findings.map((p) => p.subject).sort(), [pkg(0), pkg(1), pkg(2)]);
+  assert.match(many.findings.find((p) => p.subject === pkg(1)).problem, /\(tests\/case\.rs\)/);
+  assert.match(many.findings.find((p) => p.subject === pkg(2)).problem, /\(src\/added\.rs, src\/removed\.rs\)/);
+  assert.equal(many.starts, one.starts, `1 moved crate started ${one.starts} Git processes; ${count} moved crates started ${many.starts}`);
+  t.diagnostic(`G34 Git starts: 1 moved crate = ${one.starts}; ${count} moved crates = ${many.starts}`);
 });

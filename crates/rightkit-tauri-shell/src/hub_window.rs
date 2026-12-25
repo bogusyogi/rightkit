@@ -479,6 +479,21 @@ pub struct NativeWindowOptions {
     pub background_throttling: Option<tauri::utils::config::BackgroundThrottlingPolicy>,
 }
 
+impl NativeWindowOptions {
+    /// A hidden session's window is never on screen, so its webview is not throttled for that.
+    pub fn awake_in_hidden_session(self) -> Self {
+        self.awake_when(crate::lifecycle::qa_hidden())
+    }
+
+    fn awake_when(mut self, hidden: bool) -> Self {
+        if hidden {
+            self.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+        self
+    }
+}
+
 fn route_ok(route: &str) -> bool {
     route.starts_with('/')
         && !route.starts_with("//")
@@ -647,4 +662,20 @@ pub fn retire_overlay<R: Runtime>(
     })?;
     sink("aux_overlay_retired", &format!("label={label}"));
     Ok(())
+}
+
+#[cfg(test)]
+mod hidden_session_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_hidden_session_turns_throttling_off() {
+        let shown = NativeWindowOptions::default().awake_when(false);
+        assert!(shown.background_throttling.is_none());
+        let hidden = NativeWindowOptions::default().awake_when(true);
+        assert!(matches!(
+            hidden.background_throttling,
+            Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        ));
+    }
 }

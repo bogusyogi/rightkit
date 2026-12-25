@@ -4,6 +4,7 @@
 import type { Revocation } from "./enroll/revocation.js";
 import { createStore, type Observable } from "./observable.js";
 import type { CommandMap } from "./protocol.js";
+import type { VaultSession } from "./session.js";
 import { syncRefusal } from "./types.js";
 
 export type SyncOutcome =
@@ -57,18 +58,36 @@ export interface SyncPassState {
   readonly error: string;
 }
 
-export interface SyncPassOptions extends SyncPassSteps {
+export type SyncPassOptions = Pick<SyncPassSteps, "revocation" | "lock"> & {
   /** The app's wording for a failure of the worker. */
   readonly describe: (error: unknown) => string;
-}
+} & (
+  /** The session's `call`: the pass is its `sync.pass` command. */
+  | { readonly call: VaultSession["call"] }
+  | Pick<SyncPassSteps, "pass">
+);
 
 export interface SyncPass extends Observable<SyncPassState> {
   /** One pass. A second call while one runs does nothing. */
   readonly run: () => Promise<void>;
 }
 
+function passOf(source: { readonly call: VaultSession["call"] } | Pick<SyncPassSteps, "pass">): SyncPassSteps["pass"] {
+  if ("call" in source) {
+    const { call } = source;
+    return () => call("sync.pass", {});
+  }
+  const { pass } = source;
+  return () => pass();
+}
+
 export function createSyncPass(options: SyncPassOptions): SyncPass {
   const store = createStore<SyncPassState>({ busy: false, outcome: undefined, error: "" });
+  const steps: SyncPassSteps = {
+    revocation: options.revocation,
+    lock: (why) => options.lock(why),
+    pass: passOf(options),
+  };
   return {
     getState: store.getState,
     subscribe: store.subscribe,
@@ -76,7 +95,7 @@ export function createSyncPass(options: SyncPassOptions): SyncPass {
       if (store.getState().busy) return;
       store.set({ busy: true, outcome: undefined, error: "" });
       try {
-        store.set({ outcome: await runSyncPass(options) });
+        store.set({ outcome: await runSyncPass(steps) });
       } catch (e) {
         store.set({ error: options.describe(e) });
       } finally {

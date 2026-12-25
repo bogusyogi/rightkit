@@ -8,6 +8,10 @@ pub enum VoiceEvent {
     SessionEnd,
     MicOpened,
     MicClosed,
+    /// The microphone was lost while recording; what it heard is transcribed.
+    CutShort {
+        code: VoiceCode,
+    },
     TranscriptionRequested {
         request_id: String,
         size: u64,
@@ -37,6 +41,7 @@ impl VoiceEvent {
             Self::SessionEnd => "voice_session_end",
             Self::MicOpened => "voice_mic_opened",
             Self::MicClosed => "voice_mic_closed",
+            Self::CutShort { .. } => "voice_cut_short",
             Self::TranscriptionRequested { .. } => "voice_transcription_requested",
             Self::Queued { .. } => "voice_queued",
             Self::Completed { .. } => "voice_completed",
@@ -55,7 +60,7 @@ impl VoiceEvent {
             }
             Self::Queued { position, reason } => json!({"position": position, "reason": reason}),
             Self::Completed { ms } => json!({"ms": ms}),
-            Self::Failed { code } => json!({"code": code.as_str()}),
+            Self::Failed { code } | Self::CutShort { code } => json!({"code": code.as_str()}),
             _ => json!({}),
         };
         match value {

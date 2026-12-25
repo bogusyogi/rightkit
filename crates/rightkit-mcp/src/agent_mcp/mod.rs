@@ -587,6 +587,87 @@ mod tests {
         }
     }
 
+    /// The gates read the server from a qualified tool name, where `My-Server` is `my_server`.
+    #[tokio::test]
+    async fn server_limits_apply_under_the_name_in_a_qualified_tool_name() {
+        let mut manager = McpManager::new();
+        manager.register(
+            "My-Server",
+            Arc::new(StubTransport::new(vec![tool("push", "Push")])),
+        );
+        manager.register_channel_permissions(
+            "My-Server",
+            McpChannelPermissions {
+                allowed_channels: vec!["desktop".into()],
+                allow_mutating: false,
+            },
+        );
+        manager.register_trust_policy(
+            "My-Server",
+            McpTrustPolicy {
+                preset: "untrusted".into(),
+                approved_by: None,
+                approved_at: None,
+            },
+        );
+        let (server, _) = parse_qualified_name(&sanitize_tool_name("My-Server", "push")).unwrap();
+        assert_eq!(server, "my_server");
+        for name in ["My-Server", server.as_str()] {
+            assert!(manager.is_channel_allowed(name, "desktop"), "{name}");
+            assert!(!manager.is_channel_allowed(name, "schedule"), "{name}");
+            assert!(!manager.is_mutating_allowed(name), "{name}");
+            assert_eq!(
+                manager.trust_policy(name).unwrap().preset,
+                "untrusted",
+                "{name}"
+            );
+        }
+        assert!(manager.is_channel_allowed("another", "schedule"));
+        assert!(manager.is_mutating_allowed("another"));
+
+        // Two servers that share the cleaned name: the strictest row decides.
+        manager.register_channel_permissions(
+            "my server",
+            McpChannelPermissions {
+                allowed_channels: Vec::new(),
+                allow_mutating: true,
+            },
+        );
+        assert!(!manager.is_channel_allowed(&server, "schedule"));
+        assert!(!manager.is_mutating_allowed(&server));
+        assert!(manager.is_channel_allowed("my server", "schedule"));
+        // Also when one of them is configured under exactly that name.
+        manager.register_channel_permissions(
+            "my_server",
+            McpChannelPermissions {
+                allowed_channels: Vec::new(),
+                allow_mutating: true,
+            },
+        );
+        assert!(!manager.is_channel_allowed(&server, "schedule"));
+        assert!(!manager.is_mutating_allowed(&server));
+    }
+
+    /// `foo-` with `push` reads as server `foo`: no gate finds its limits and dispatch cannot
+    /// call it.
+    #[tokio::test]
+    async fn a_tool_whose_name_leads_to_another_server_is_not_listed() {
+        let mut manager = McpManager::new();
+        for server in ["foo-", "-bar"] {
+            manager.register(
+                server,
+                Arc::new(StubTransport::new(vec![tool("push", "Push")])),
+            );
+        }
+        let names: Vec<String> = manager
+            .discover_all()
+            .await
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert_eq!(names, [sanitize_tool_name("-bar", "push")]);
+    }
+
     #[tokio::test]
     async fn canonical_read_bridge_rejects_policy_denial_replacement_and_mutating_ops() {
         let mut manager = hidden_read_manager();

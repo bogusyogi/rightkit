@@ -40,6 +40,8 @@
 //! editable and fails at compose time with `PdfEditError::MissingGlyphs` naming the characters.
 #![cfg_attr(not(feature = "edit"), allow(dead_code))]
 
+pub mod text;
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -184,6 +186,31 @@ impl DecodeBudget {
         self.glyphs -= 1;
         self.bytes -= unicode_bytes;
         Ok(())
+    }
+}
+
+/// What all fonts one page uses may spend: their number, the work of building them, and the text
+/// they decode. The forms a page paints draw on the page's own.
+struct PageFontBudget {
+    fonts: usize,
+    work: FontWork,
+    decode: SharedDecodeBudget,
+    /// For reading text only: a code with no width in the file gets [`GUESSED_WIDTH_1000`], where
+    /// the page graph refuses the string.
+    guess_widths: bool,
+}
+
+/// About the mean width of a Latin text font.
+const GUESSED_WIDTH_1000: f64 = 500.0;
+
+impl PageFontBudget {
+    fn new() -> PageFontBudget {
+        PageFontBudget {
+            fonts: MAX_FONTS_PER_PAGE,
+            work: FontWork::new(),
+            decode: SharedDecodeBudget::new(),
+            guess_widths: false,
+        }
     }
 }
 
@@ -369,7 +396,7 @@ pub fn walk_page_graph(
 
     let stream_ids = page_content_stream_ids(doc, page_id)?;
     let fonts = resolve_page_fonts(doc, page_id);
-    let ext_gstates = page_ext_gstates(doc, page_dict);
+    let ext_gstates = ext_gstates(doc, page_resources(doc, page_dict));
 
     let mut glyphs: Vec<PositionedGlyph> = Vec::new();
     let mut painted_bounds: Vec<PaintedBoundsEntry> = Vec::new();
@@ -427,20 +454,20 @@ pub fn walk_page_graph(
     })
 }
 
-/// The page's `/Resources /ExtGState` entries, each mapped to whether it carries a `/Font`
-/// (which switches the text font without a `Tf`). Resources are inherited like any page
-/// attribute, through the bounded [`resolve_inherited`].
-fn page_ext_gstates(doc: &Document, page_dict: &Dictionary) -> HashMap<Vec<u8>, bool> {
-    let mut out = HashMap::new();
-    let Some(resources) = resolve_inherited(doc, page_dict, b"Resources")
+/// The page's `/Resources`, inherited like any page attribute, through the bounded
+/// [`resolve_inherited`].
+fn page_resources<'a>(doc: &'a Document, page_dict: &'a Dictionary) -> Option<&'a Dictionary> {
+    resolve_inherited(doc, page_dict, b"Resources")
         .and_then(|o| deref_obj(doc, o))
         .and_then(|o| o.as_dict().ok())
-    else {
-        return out;
-    };
+}
+
+/// The `/ExtGState` entries of `resources`, each mapped to whether it carries a `/Font`
+/// (which switches the text font without a `Tf`).
+fn ext_gstates(doc: &Document, resources: Option<&Dictionary>) -> HashMap<Vec<u8>, bool> {
+    let mut out = HashMap::new();
     let Some(states) = resources
-        .get(b"ExtGState")
-        .ok()
+        .and_then(|r| r.get(b"ExtGState").ok())
         .and_then(|o| deref_obj(doc, o))
         .and_then(|o| o.as_dict().ok())
     else {
@@ -625,7 +652,7 @@ pub(crate) fn page_content_stream_ids(
 
 /// Deepest `/Parent` chain followed when looking up an inherited page attribute. Real page trees
 /// are a handful of levels; a chain longer than this is hostile or corrupt.
-const MAX_INHERIT_DEPTH: usize = 64;
+pub(crate) const MAX_INHERIT_DEPTH: usize = 64;
 
 /// Looks `key` up on `dict`, then up its `/Parent` chain. Bounded two ways: a visited set stops a
 /// cycle (a page whose `/Parent` is itself, two nodes pointing at each other) and
@@ -1390,18 +1417,35 @@ fn parent_chain_is_bounded(doc: &Document, page_id: ObjectId) -> bool {
 }
 
 fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
-    let mut out = HashMap::new();
+    page_fonts(doc, page_id, &mut PageFontBudget::new())
+}
+
+/// The fonts of a page, as far as `budget` goes.
+fn page_fonts(
+    doc: &Document,
+    page_id: ObjectId,
+    budget: &mut PageFontBudget,
+) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
     if !parent_chain_is_bounded(doc, page_id) {
-        return out; // no fonts: every show operator becomes a typed unresolved-font island
+        // no fonts: every show operator becomes a typed unresolved-font island
+        return HashMap::new();
     }
-    let Ok(fonts) = doc.get_page_fonts(page_id) else {
-        return out;
-    };
-    let budget = SharedDecodeBudget::new();
-    let mut work = FontWork::new();
+    match doc.get_page_fonts(page_id) {
+        Ok(fonts) => build_fonts(doc, fonts, budget),
+        Err(_) => HashMap::new(),
+    }
+}
+
+/// Builds the fonts of one set of resources, as far as `budget` goes.
+fn build_fonts(
+    doc: &Document,
+    fonts: BTreeMap<Vec<u8>, &Dictionary>,
+    budget: &mut PageFontBudget,
+) -> HashMap<Vec<u8>, Rc<BuiltFont>> {
+    let mut out = HashMap::new();
 
     for (name, font_dict) in fonts.into_iter() {
-        if out.len() >= MAX_FONTS_PER_PAGE {
+        if budget.fonts == 0 {
             break;
         }
         let subtype = font_dict
@@ -1428,7 +1472,7 @@ fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<
         let Some(width) = code_width else { continue };
         let font_id = String::from_utf8_lossy(&name).into_owned();
 
-        let built = if width == 1 {
+        let mut built = if width == 1 {
             let encoding = font_dict
                 .get_font_encoding_with_limit(doc, MAX_FONT_ENCODING_BYTES)
                 .ok();
@@ -1515,12 +1559,12 @@ fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<
                 reject_missing_metrics,
                 unicode,
                 reverse,
-                budget: budget.clone(),
+                budget: budget.decode.clone(),
             }
         } else {
-            let (unicode, cmap_complete) = parse_to_unicode(doc, font_dict, &mut work);
+            let (unicode, cmap_complete) = parse_to_unicode(doc, font_dict, &mut budget.work);
             let (default_width_1000, widths_1000, widths_complete) =
-                parse_cid_widths_charged(doc, font_dict, &mut work);
+                parse_cid_widths_charged(doc, font_dict, &mut budget.work);
             // Identity-H: the 2-byte code is the CID, `ToUnicode` is the only character table.
             // A CMap with any entry or form this reader does not understand is not an exact
             // table: the font is not reversibly encoded, whatever the entries it did read say.
@@ -1542,10 +1586,17 @@ fn resolve_page_fonts(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, Rc<
                 reject_missing_metrics: default_width_1000 <= 0.0 || !widths_complete,
                 unicode,
                 reverse,
-                budget: budget.clone(),
+                budget: budget.decode.clone(),
             }
         };
 
+        budget.fonts -= 1;
+        if budget.guess_widths {
+            built.reject_missing_metrics = false;
+            if built.default_width_1000 <= 0.0 {
+                built.default_width_1000 = GUESSED_WIDTH_1000;
+            }
+        }
         out.insert(name, Rc::new(built));
     }
 

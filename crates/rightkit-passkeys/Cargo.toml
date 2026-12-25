@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-passkeys"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record. The plugin module adds the codec, ceremonies, host rules, daemon connection and Windows COM glue of a platform passkey plugin."
@@ -28,13 +28,7 @@ rightkit-daemon = { version = "0.9.7", path = "../rightkit-daemon" }
 
 # `plugin::win`. The `#[interface]` and `#[implement]` macros expand to paths under `windows_core`, so it is direct.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = [
-  "Win32_Foundation",
-  "Win32_Security_Cryptography",
-  "Win32_System_Com",
-  "Win32_System_LibraryLoader",
-  "Win32_UI_WindowsAndMessaging",
-] }
+windows = { workspace = true }
 windows-core = "0.62.2"
 
 [package.metadata.rightkit]

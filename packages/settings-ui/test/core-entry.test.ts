@@ -63,6 +63,7 @@ describe("package.json", () => {
       "./path-lists-logic",
       "./permissions-logic",
       "./pin-rows-logic",
+      "./remote-access-logic",
       "./remote-approvals-logic",
       "./rows-logic",
       "./secure-box-logic",

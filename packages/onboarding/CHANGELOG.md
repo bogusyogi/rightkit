@@ -1,6 +1,23 @@
 # Changelog
 
 ## 0.6.17 (unpublished)
+- `legalReceiptPortThen` is built on `createLegalReceiptThen`, so the follow-up rule exists once; `createLegalReceiptThen` now resolves with what `create` resolved. Tests for the order. Not run.
+- `STANDARD_FEATURE_NEEDS` and `withStandardNeeds`: the permissions each standard feature needs. Moved from an app; additive. Written, not compiled.
+- `outstandingSetupCount(missing, optional, startupOff)`: the number a setup review says still needs the user. Moved from a host app; additive. Written, not compiled.
+- `STANDARD_FEATURE_NEEDS` and `withStandardNeeds`: the permissions each standard feature needs. Moved from an app; additive. Written, not compiled.
+- `legalReceiptPortThen` is built on `createLegalReceiptThen`, so the follow-up rule exists once; `createLegalReceiptThen` now resolves with what `create` resolved. Tests for the order. Not run.
+- `platformPreviewChordKey(key, platform, format)`: the shortcut preview's chip name, with the Windows names on iOS. Moved from a host app; additive. Written, not compiled.
+- Moved from an app, additive, not compiled: `readStartupGate` takes `attempts`, `retryDelayMs` and `failedReadShows`, and `isSetupComplete` takes `requiredSteps`. Defaults behave as before.
+- Written, not compiled. `OnboardingStep.finishRefusal`: the framework refuses to finish with that message until the step has reported ready. Additive.
+- Written, not compiled. `useOnboardingPermissions` and `useSetupRecording` take `step` (`SetupDeviceStep`: `"hardware"` or `"controls"`) in place of the `onMicStep` and `onShortcutsStep` booleans, so a host no longer maps step ids. Additive.
+- `rosterStatusLine`, moved from a host app. Additive. Not compiled.
+- `licenseStep` takes `error`, a host licence failure shown under the step. Additive. Not compiled.
+- Written, not compiled. `useLegalReceiptGate` takes `recheckWhen`.
+- `LegalReceiptBoundary`: the first-run legal gate as a component (nothing while the receipt is read, `required` while it is not current, the children once it is). Additive. Written, not compiled.
+- Moved from an app, not compiled: `openSetupUnlessAccepted`, `rerunSetup`, `useReopenableSetup`, `startupStillNeeded`; `./speech` `micMeterFree`.
+- `useTrialActivation` returns `canRequestTrial` and `canActivateTrial`. Additive. Not compiled.
+- Fix: setup progress that cannot be read is no longer replaced, the first run is decided only once the host answered, and a finished setup keeps no draft, so reopening it does not switch features back on. `loadSetupProgress` rejects on a failed read. Written, not compiled.
+- `useFeatureSetup` with `writeSetupSetting(s)` and the stored setup progress; `./speech`: `useMicMeter`, and `useRecognitionCheck` takes `marginSeconds`, `describeError` and a port without `subscribe`, and returns `result` and `starting`. Moved from an app; additive. Written, not compiled.
 - `useLegalReceiptGate`: a failed read after `accept` no longer closes the gate again. (bogusyogi/mailright#81)
 - `micCheckView`, `showsMicSetupStatus`, `setupDeviceStepReady` and `firstRunReadingFromSettings`; `useTrialActivation` returns `keyEntryVisible`/`showKeyEntry`; `useRecognitionCheck` returns `secondsRemaining`. Moved from a host app; additive.
 - `useHostLicenseStep`, `useHostRoster` and `completeHostSetup`: the licence choice, the model roster and completion of a host-drawn setup. Additive.

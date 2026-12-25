@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
+import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 
 const SEVEN_ZIP_CANDIDATES = [
   "C:\\Program Files\\7-Zip\\7z.exe",
@@ -119,6 +120,57 @@ export function verifyNsisEmbeddedBinary({
     sizeBytes: bytes.length,
     installerSha256: createHash("sha256").update(readFileSync(path.resolve(installer))).digest("hex"),
   };
+}
+
+/** Every file under `dir` as a "/"-separated path from it. */
+function extractedFiles(dir, prefix = "") {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? extractedFiles(path.join(dir, entry.name), name) : [name];
+  });
+}
+
+/**
+ * The NSIS installers a Windows target packs, as its config names them. The two NSIS contracts sign theirs (`sign.files`); an app that
+ * signs its files as a portable one and packs them with its own script (Pulse) names it only among the artifacts.
+ */
+export function nsisInstallersOf(target) {
+  if (/-before-nsis-v1$/.test(target.signingContract ?? "")) return target.sign?.files ?? [];
+  return target.packageKind === "nsis" ? (target.artifacts ?? []).filter((file) => /\.exe$/i.test(file)) : [];
+}
+
+/**
+ * Opens the whole finished installer and looks at every member. Refused: a member that carries the private dev entry's marker, and an
+ * installer of which any member cannot be listed or extracted. Programs and DLLs with no valid signature are named and returned for the
+ * evidence, not refused: apps ship other people's programs this way today, and nothing here signs a bundled resource. NSIS's own
+ * plugins ($PLUGINSDIR) and uninstaller are not asked for a signature. `isSigned(file)` answers for one
+ * extracted file and throws when it cannot check.
+ */
+export function inspectNsisContents(installer, { isSigned, log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
+  const listed = listNsisPayload(installer, { sevenZip, run });
+  if (!listed.length) throw new Error(`${installer} lists no member; an installer that cannot be inspected is refused`);
+  const destination = mkdtempSync(path.join(tempRoot, "right-nsis-contents-"));
+  try {
+    // -aou keeps both of two members with one name, so neither goes unread.
+    const result = run(sevenZip, ["x", "-tnsis", "-aou", "-y", `-o${destination}`, "--", path.resolve(installer)]);
+    if (result.status !== 0) throw new Error(`could not extract every member of ${installer}: ${(result.stderr || result.stdout || "").trim()}`);
+    const members = extractedFiles(destination).sort();
+    if (members.length !== listed.length) throw new Error(`could not extract every member of ${installer}: it lists ${listed.length} and ${members.length} came out`);
+    assertNoPrivateDevEntry(members.map((name) => path.join(destination, name)), `the installer ${path.basename(installer)}`);
+    const unsigned = { exe: [], dll: [] };
+    for (const name of members) {
+      const leaf = path.posix.basename(name).toLowerCase();
+      const kind = leaf.slice(-3);
+      if (!/\.(?:exe|dll)$/.test(leaf) || name.startsWith("$PLUGINSDIR") || leaf === "uninstall.exe") continue;
+      if (!isSigned(path.join(destination, name))) unsigned[kind].push(name);
+    }
+    for (const [kind, what] of [["exe", "programs"], ["dll", "DLLs"]]) {
+      if (unsigned[kind].length) log(`right-release: WARNING: ${path.basename(installer)} carries ${what} with no valid signature: ${unsigned[kind].join(", ")}`);
+    }
+    return { installer: path.resolve(installer), members: members.length, unsignedExes: unsigned.exe, unsignedDlls: unsigned.dll };
+  } finally {
+    rmSync(destination, { recursive: true, force: true });
+  }
 }
 
 function runSevenZip(command, args) {

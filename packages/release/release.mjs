@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { expandPackageRecipeTarget, macPackageTriple } from "./package-recipe-targets.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
-import { assertWindowsRunSigned } from "./sign-windows.mjs";
+import { assertWindowsRunSigned, hasValidAuthenticode } from "./sign-windows.mjs";
 import { WIN_PACKAGE_DEFAULT_TRIPLE, winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -42,7 +42,7 @@ import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory, summarizeSnapshot, verifiedVersionMaps } from "./rightkit-registry-resolver.mjs";
 import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
-import { verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { inspectNsisContents, nsisInstallersOf, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
@@ -74,6 +74,7 @@ import { productionBuildEnv, productionModeProblems } from "./production-mode.mj
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
 import { unstagedSidecars, sidecarsMissingFromApp } from "./stage-sidecar.mjs";
 import { RESUME_REFUSED, STORED_APP_ENV, assertBuildAppInGateStep, buildAppOutDir, bundleTargetDir, collectBuildAppTools, collectPayload, denormalizeTree, isSplitTarget, normalizeTree, readStoredAppReceipt, splitTriples } from "./sign-half.mjs";
+import { assertStoredResources, windowsResourceDigests } from "./tauri-resource-record.mjs";
 import { declaredWindowsIdentity, storedIdentityDigest } from "./windows-identity-plan.mjs";
 import { inRepoSourcesFor, isInRepoPackageLink } from "./in-repo-app.mjs";
 import { readStoredAppDocument, selectStoredApp } from "./stored-app-input.mjs";
@@ -824,6 +825,12 @@ for (const rel of target.artifacts ?? []) {
 
 if (nativeFinalization) await completeNativeFinalization(nativeFinalization, { root, target, nativeAssembly });
 
+// The files a config names are not all an installer carries: every member of a finished one is read before it is signed or goes further.
+const installerContents = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p)).map((installer) => {
+  if (opts.dryRun) return console.log(`dry-run: open every member of ${path.basename(installer)}`);
+  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode }); } catch (error) { return fail(error.message); }
+});
+
 if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNING_CONTRACT) {
   const files = target.sign.files.map((p) => resolveReleaseArtifactPath(root, p));
   for (const file of files) await mustExist(file, `missing signing artifact: ${file}`);
@@ -1195,6 +1202,11 @@ function loadStoredInput() {
     document = readStoredAppDocument(again, { platform: opts.platform, app: config.app, version: config.version }, { root: receipt.workDir });
     verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: document.lockfiles });
   } catch (error) { fail(`the stored unsigned app cannot be read (${error.message}); run it through \`right-release package\`, which takes it from the gate's store`); }
+  // Before anything is restored, patched or signed: the installer step reads resources from this checkout, not from the store.
+  // config.targets.win is the target as declared; the expanded one no longer says winPackage.
+  if (opts.platform === "win" && config.targets?.win?.winPackage) {
+    try { assertStoredResources({ document, actual: windowsResourceDigests({ appRoot: root, target: config.targets.win }) }); } catch (error) { fail(error.message); }
+  }
   return { receipt, document };
 }
 
@@ -1262,11 +1274,14 @@ async function finishBuildApp({ sidecarPlan, externalPlan }) {
   const left = config.assembly?.[opts.platform] ? [] : sidecarsMissingFromApp({ platform: opts.platform, payload, manifest: config.sidecars, targets: triples });
   if (left.length) fail(`the finished ${opts.platform} app does not hold the sidecars its config declares: ${left.join(", ")}; list them in ${opts.platform === "mac" ? "the Tauri bundle's externalBin" : "sign.stageReceipt, so that the installer is made with them"}`);
   const commit = process.env.GATE_COMMIT;
+  let resources;
+  try { resources = opts.platform === "win" ? windowsResourceDigests({ appRoot: root, target: config.targets.win }) : null; } catch (error) { fail(error.message); }
   const document = unsignedAppDocument({
     app: config.app, version: config.version, platform: opts.platform, triples, commit, payload,
     lockfiles: verifyLockfileDigestForSeal({ ...lockSource(commit), lockfiles: buildLocks }),
     tools: collectBuildAppTools({ projectType: resolveProjectType({ appRoot: root, config, target }), packageManager: config.packageManager ?? "pnpm", toolOutput }),
     featureTree: normalizeTree(releaseTreeText, [sourceTop()]),
+    resources,
   });
   const written = writeUnsignedApp({ outDir: buildAppOutDir(process.env), document, sources: new Map(payload.map((entry) => [entry.store, entry.source])) });
   console.log(`right-release: build-app wrote the unsigned ${opts.platform} app (${payload.map((entry) => `${entry.role} ${entry.store}`).join(", ")}) and ${written}`);
@@ -2107,6 +2122,7 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
     ...(sidecars.length ? { sidecars, externalBinArch: externalBins.arch } : {}),
     bundleMarkers: markers ?? [],
     embedded,
+    contents: installerContents,
     verifiedAt: new Date().toISOString(),
   }, null, 2)}\n`);
 }
@@ -2137,7 +2153,7 @@ async function verifyWindowsPayloadEmbedding({ root, target, files }) {
   }
   const receiptPath = windowsReceiptPath(root, "embedding");
   mkdirSync(path.dirname(receiptPath), { recursive: true });
-  writeFileSync(receiptPath, `${JSON.stringify({ schema: 1, payload: payloadFiles, embedded, verifiedAt: new Date().toISOString() }, null, 2)}\n`);
+  writeFileSync(receiptPath, `${JSON.stringify({ schema: 1, payload: payloadFiles, embedded, contents: installerContents, verifiedAt: new Date().toISOString() }, null, 2)}\n`);
 }
 
 function verifyWindowsReceipt(receipt, files, phase) {

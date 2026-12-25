@@ -205,7 +205,7 @@ fn add_root(
     budget: &mut usize,
 ) -> io::Result<()> {
     if withheld.is_empty() {
-        return add_rule(ruleset, path, rights, abi);
+        return add_rule(ruleset, path, rights, abi, false);
     }
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if withheld.contains(&path) {
@@ -218,9 +218,10 @@ fn add_root(
         ));
     }
     if !withheld.iter().any(|w| w.starts_with(&path)) {
-        return add_rule(ruleset, &path, rights, abi);
+        return add_rule(ruleset, &path, rights, abi, true);
     }
-    add_rule(ruleset, &path, rights & !(FS_READ_FILE | FS_EXECUTE), abi)?;
+    let split = rights & !(FS_READ_FILE | FS_EXECUTE);
+    add_rule(ruleset, &path, split, abi, true)?;
     let Ok(entries) = std::fs::read_dir(&path) else {
         return Ok(());
     };
@@ -234,7 +235,9 @@ fn add_root(
     Ok(())
 }
 
-fn add_rule(ruleset: i32, path: &Path, access: u64, abi: i64) -> io::Result<()> {
+/// `resolved`: `path` has no link in it, so when the opened object has another name it was moved or a
+/// link took a folder's place in the meantime, and nothing is granted.
+fn add_rule(ruleset: i32, path: &Path, access: u64, abi: i64, resolved: bool) -> io::Result<()> {
     let Ok(c_path) = CString::new(path.to_string_lossy().into_owned()) else {
         return Ok(());
     };
@@ -245,6 +248,9 @@ fn add_rule(ruleset: i32, path: &Path, access: u64, abi: i64) -> io::Result<()> 
         return Ok(());
     }
     let result = (|| {
+        if resolved && std::fs::read_link(format!("/proc/self/fd/{fd}"))? != path {
+            return Ok(());
+        }
         // SAFETY: `fd` is a live descriptor and `st` a valid out-pointer; fstat works on O_PATH.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(fd, &mut st) } < 0 {

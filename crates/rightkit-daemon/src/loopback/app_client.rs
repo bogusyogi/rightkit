@@ -32,6 +32,17 @@ pub fn daemon_http_client(
     connect: Duration,
     total: Option<Duration>,
 ) -> Result<AsyncClient, HttpError> {
+    daemon_client_with_idle(user_agent, base_url, connect, total, None)
+}
+
+/// [`daemon_http_client`] whose streamed bodies fail after `idle` without a single byte.
+pub(super) fn daemon_client_with_idle(
+    user_agent: &str,
+    base_url: &str,
+    connect: Duration,
+    total: Option<Duration>,
+    idle: Option<Duration>,
+) -> Result<AsyncClient, HttpError> {
     let host = base_url
         .split("://")
         .nth(1)
@@ -51,6 +62,7 @@ pub fn daemon_http_client(
         connect_timeout: Some(connect),
         retry: RetryPolicy::none(),
         address_policy: policy,
+        idle_timeout: idle,
         ..ClientConfig::default()
     };
     if let Some(total) = total {
@@ -86,6 +98,14 @@ impl std::error::Error for AutostartClaimError {}
 /// The right to spawn the daemon, held until dropped.
 pub struct AutostartClaim {
     _lock: FileLock,
+}
+
+/// The file name of a daemon's discovery record in the app's state folder.
+pub const PORT_FILE: &str = "daemon.port";
+
+/// Where the discovery record is; `None` when the app has no state folder.
+pub fn port_file_in(state_root: Option<PathBuf>) -> Option<PathBuf> {
+    Some(state_root?.join(PORT_FILE))
 }
 
 /// One app's daemon, as found through its discovery record.

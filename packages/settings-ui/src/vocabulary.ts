@@ -18,6 +18,12 @@ export interface VocabularySuggestionLike {
   seen: number;
 }
 
+/** A correction the dictation host learned from an edit. */
+export interface HeardSuggestion extends VocabularySuggestionLike {
+  heard_as: string;
+  created_at_ms: number;
+}
+
 export interface VocabularyPort<E extends VocabularyTerm, S extends VocabularySuggestionLike> {
   list(): Promise<E[]>;
   listSuggestions(): Promise<S[]>;
@@ -51,6 +57,8 @@ export interface Vocabulary<E extends VocabularyTerm, S extends VocabularySugges
   error: string;
   setError: (next: string) => void;
   busy: boolean;
+  /** A term is typed and nothing is being saved: `add` would act. */
+  canAdd: boolean;
   loaded: boolean;
   refresh: () => Promise<void>;
   add: () => Promise<void>;
@@ -76,7 +84,7 @@ export function useVocabulary<E extends VocabularyTerm, S extends VocabularySugg
   const {
     removeButtonSelector,
     notFoundMessage = "Vocabulary entry was not found.",
-    maxImportTermLength = 200,
+    maxImportTermLength = VOCABULARY_LIMITS.term,
     undoWindowMs,
   } = options;
   const portRef = useRef(port);
@@ -234,6 +242,7 @@ export function useVocabulary<E extends VocabularyTerm, S extends VocabularySugg
     error,
     setError,
     busy,
+    canAdd: !busy && newTerm.trim().length > 0,
     loaded,
     refresh,
     add,
@@ -251,3 +260,6 @@ export function useVocabulary<E extends VocabularyTerm, S extends VocabularySugg
     newTermInputRef,
   };
 }
+
+/** The longest text of a term, its sounds-like list and each side of a replacement. */
+export const VOCABULARY_LIMITS = { term: 200, alias: 1000, replacementFrom: 64, replacementTo: 256 } as const;

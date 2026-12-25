@@ -550,9 +550,14 @@ impl DestinationRule {
 /// a request that matches one is left to the defaults and the per-request callback, never allowed
 /// over a default block. Install it with [`NetworkPolicy::with_destination_filter`].
 ///
-/// This is what makes script, worker, fetch, XHR and socket destinations as filtered as the page
-/// address: each hop of a redirect, each subresource and each proxied connection is decided by its
-/// own host, port and class. An empty filter denies every networked request.
+/// This is what makes script, fetch, XHR and socket destinations as filtered as the page address:
+/// each hop of a redirect and each subresource the page check sees is decided by its own host,
+/// port and class. An empty filter denies every networked request.
+///
+/// Gap: page interception does not see a worker's requests, and a CONNECT to a `(host, port)` the
+/// page check already allowed, for any class, is not decided again. So a worker can reach such a
+/// pair with a class the rules leave out: an allowed image from evil:443 records the host and port
+/// as allowed, and a worker can then POST page data there.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DestinationFilter {
     rules: Vec<DestinationRule>,
@@ -958,8 +963,10 @@ pub(crate) struct Guard {
     pub network: NetworkPolicy,
     pub events: Option<EventSink>,
     /// This session's `(host, port)` pairs a page request check allowed; the proxy does not
-    /// decide those again (#925).
+    /// decide those CONNECTs again (#925). Plain-`http` proxy requests are always decided.
     pub page_allowed: Mutex<HashSet<(String, u16)>>,
+    /// Set for a consented real-profile session: typing into a password field is refused.
+    pub consented: std::sync::atomic::AtomicBool,
 }
 
 /// The `(host, port)` an allowed networked request leaves for, keyed as the proxy sees it.
@@ -1034,8 +1041,9 @@ impl Guard {
     }
 
     /// The proxy's decision for one connection: CONNECT `host:port`, or a plain-HTTP `url`.
-    /// With a per-request callback set, a pair no page check of this session allowed gets the
-    /// same check page requests get, as resource type `Connect`; then the address is pinned.
+    /// With a per-request callback or destination filter set, every plain-HTTP request, and a
+    /// CONNECT to a pair this session has not recorded, gets the same check page requests get, as
+    /// resource type `Connect`; then the address is pinned.
     /// Without a callback the decision is the pin alone, as before.
     pub(crate) async fn admit_proxied(
         &self,
@@ -1044,11 +1052,12 @@ impl Guard {
         url: Option<&str>,
     ) -> Result<Vec<IpAddr>, BlockReason> {
         let decide = (self.network.allow_request.is_some() || self.network.destinations.is_some())
-            && !self
-                .page_allowed
-                .lock()
-                .unwrap()
-                .contains(&(normalize_host(host), port));
+            && (url.is_some()
+                || !self
+                    .page_allowed
+                    .lock()
+                    .unwrap()
+                    .contains(&(normalize_host(host), port)));
         if decide {
             let connect;
             let url = match url {
@@ -1426,6 +1435,7 @@ mod tests {
                 e2.lock().unwrap().push(e.clone())
             })),
             page_allowed: Mutex::default(),
+            consented: Default::default(),
         };
         let before = SystemTime::now();
         let err = block_on(g.check_url(Some("p1"), "http://10.0.0.1/", "Navigation")).unwrap_err();

@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use rightkit_sidecar::wire::{Frame, WireError};
 use rightkit_sidecar::{
-    encode_json_line, read_json_line_or_oversized, write_json_line, FrameError, Incoming,
-    ReadLimits,
+    encode_json_line, read_json_line_or_oversized, write_json_line, write_json_line_flush,
+    FrameError, Incoming, ReadLimits,
 };
 use serde_json::{json, Value};
 
@@ -197,6 +197,9 @@ pub struct Dispatcher {
     /// Requests being run now, and the most that ran at once ([`Dispatcher::queue_depth`]).
     active: std::sync::atomic::AtomicUsize,
     active_peak: std::sync::atomic::AtomicUsize,
+    max_in_flight: Option<usize>,
+    init_method: Option<String>,
+    initialised: std::sync::atomic::AtomicBool,
 }
 
 /// Decrements the dispatcher's active count when a request ends, however it ends.
@@ -269,6 +272,9 @@ impl Dispatcher {
             hello_fields: vec![],
             active: std::sync::atomic::AtomicUsize::new(0),
             active_peak: std::sync::atomic::AtomicUsize::new(0),
+            max_in_flight: None,
+            init_method: None,
+            initialised: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -348,6 +354,23 @@ impl Dispatcher {
     /// request keeps running; cancellation stays cooperative and is not proof it stopped.
     pub fn with_drain_timeout(mut self, timeout: Duration) -> Self {
         self.drain_timeout = Some(timeout);
+        self
+    }
+    /// Opt-in (default: no cap): run at most `max` requests at once. A request past that is not
+    /// run and answers a retryable `busy`, so a runaway caller cannot start work without bound.
+    /// `shutdown` is never refused: [`serve`] ends the session whatever it answers. Nor is `ping`: a
+    /// supervisor's health check must not read a busy engine as a dead one.
+    pub fn with_max_in_flight(mut self, max: usize) -> Self {
+        self.max_in_flight = Some(max);
+        self
+    }
+    /// Opt-in: `method` initialises the engine and succeeds at most once in this dispatcher's
+    /// life. A later call, under its name or an alias, is not run and answers
+    /// `already_initialised`, so whoever can send frames cannot replace the settings of a running
+    /// engine. A call that returns an error does not count; one that panics does, since it may
+    /// have applied part of its work.
+    pub fn with_init_method(mut self, method: impl Into<String>) -> Self {
+        self.init_method = Some(method.into());
         self
     }
     /// Serve `alias` as another name of `method`, on the window frames and on the CLI alike (the
@@ -504,21 +527,58 @@ impl Dispatcher {
         emit: &Sink,
     ) -> JobResult<Value> {
         let dry_run = self.effective_dry_run(dry_run, params);
-        let depth = self
-            .active
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        self.active_peak
-            .fetch_max(depth, std::sync::atomic::Ordering::SeqCst);
-        let _active = ActiveGuard(&self.active);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.call_inner(conn, method, params, dry_run, emit)
+            self.call_admitted(conn, method, params, dry_run, emit)
         }))
         .unwrap_or_else(|p| Err(panic_error(method, p.as_ref())));
         match (&self.error_redactor, result) {
             (Some(redact), Err(e)) => Err(redact(method, params, e)),
             (_, result) => result,
         }
+    }
+
+    /// [`Self::call_inner`] behind the in-flight cap and the once-only init method.
+    fn call_admitted(
+        &self,
+        conn: u64,
+        method: &str,
+        params: &Value,
+        dry_run: bool,
+        emit: &Sink,
+    ) -> JobResult<Value> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let canonical = (self.max_in_flight.is_some() || self.init_method.is_some())
+            .then(|| self.canonical(method))
+            .flatten();
+        let name = canonical.as_deref().unwrap_or(method);
+        let max = self
+            .max_in_flight
+            .filter(|_| !matches!(name, "shutdown" | "ping"))
+            .unwrap_or(usize::MAX);
+        // Counted only when admitted, so a refused request never crowds out another.
+        let before = self
+            .active
+            .try_update(SeqCst, SeqCst, |n| (n < max).then(|| n + 1))
+            .map_err(|_| JobError::retryable("busy", "too many requests are running at once"))?;
+        let _active = ActiveGuard(&self.active);
+        self.active_peak.fetch_max(before + 1, SeqCst);
+        // The configured name may be an alias; a dry run changes nothing, so it claims nothing.
+        let init = !self.effective_dry_run(dry_run, params)
+            && self.init_method.as_deref().is_some_and(|configured| {
+                self.canonical(configured).as_deref().unwrap_or(configured) == name
+            });
+        // Claimed before the call, so two that arrive together cannot both run.
+        if init && self.initialised.swap(true, SeqCst) {
+            return Err(JobError::new(
+                "already_initialised",
+                format!("{name} was already accepted by this engine"),
+            ));
+        }
+        let result = self.call_inner(conn, method, params, dry_run, emit);
+        if init && result.is_err() {
+            self.initialised.store(false, SeqCst);
+        }
+        result
     }
 
     fn call_inner(
@@ -1163,6 +1223,42 @@ pub fn run_cli_delivered(
     }
 }
 
+/// The bounds of one framed answer: its size in bytes and the contract's error codes for a refusal and for a
+/// result nobody knows.
+pub struct Framing<'a> {
+    pub limit: usize,
+    pub refusal_codes: &'a [&'a str],
+    pub unknown_codes: &'a [&'a str],
+}
+
+/// [`run_cli`] for a command line that speaks a helper's framing: a JSON result goes to `out` as one
+/// line of at most `framing.limit` bytes (plain text, such as usage, as it is), and the exit code is
+/// [`exit_code_for`] with the codes in `framing`. An error is a result
+/// that was not written, a line over the limit included: the caller never saw what the command did.
+pub fn run_cli_framed(
+    d: &Dispatcher,
+    args: impl Iterator<Item = String>,
+    stdin: &mut dyn Read,
+    mut out: &mut dyn Write,
+    err_out: &mut (dyn Write + Send),
+    framing: &Framing<'_>,
+) -> io::Result<i32> {
+    let mut printed = Vec::new();
+    let code = run_cli(d, args, stdin, &mut printed, err_out);
+    match serde_json::from_slice::<Value>(&printed) {
+        Ok(value) => {
+            write_json_line_flush(&mut out, &value, framing.limit).map_err(io::Error::other)?;
+        }
+        Err(_) => out.write_all(&printed)?,
+    }
+    Ok(exit_code_for(
+        code,
+        &printed,
+        framing.refusal_codes,
+        framing.unknown_codes,
+    ))
+}
+
 /// The answers that open no store, for a host whose `run_cli` needs one opened first: `--version` / `-V` writes
 /// `{"version": ...}` to `out`, and `--help` / `-h` / `help` writes the host's `usage` to `usage_out`. `None` for
 /// any other invocation; else the exit code (0, or 3 when the answer could not be written).
@@ -1351,6 +1447,50 @@ mod serve_reap_tests {
         }
     }
 
+    #[test]
+    fn a_framed_run_writes_one_bounded_line_and_answers_the_contracts_exit_code() {
+        struct Locked;
+        impl CommandSet for Locked {
+            fn methods(&self) -> Vec<String> {
+                vec!["open".into()]
+            }
+            fn call(&self, _: &str, _: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+                Err(JobError::new("locked", "not yet"))
+            }
+        }
+        let run = |args: &[&str], limit: usize| {
+            let (d, _release) = dispatcher();
+            let d = d.with(Arc::new(Locked));
+            let mut out = Vec::new();
+            let code = run_cli_framed(
+                &d,
+                args.iter().map(|a| a.to_string()),
+                &mut io::empty(),
+                &mut out,
+                &mut io::sink(),
+                &Framing {
+                    limit,
+                    refusal_codes: &["locked"],
+                    unknown_codes: &["unreachable"],
+                },
+            );
+            (code.ok(), String::from_utf8(out).unwrap())
+        };
+
+        let (code, printed) = run(&["quick"], 64);
+        assert_eq!((code, printed.as_str()), (Some(0), "{}\n"));
+
+        // The runner answers 1 for a refusal; the contract's code list makes it 2.
+        let (code, printed) = run(&["open"], 1024);
+        assert_eq!((code, printed.lines().count()), (Some(2), 1));
+
+        let (code, printed) = run(&["--help"], 4);
+        assert_eq!(code, Some(0));
+        assert!(printed.lines().count() > 1);
+
+        assert_eq!(run(&["open"], 4), (None, String::new()));
+    }
+
     fn dispatcher() -> (Dispatcher, Arc<AtomicBool>) {
         let release = Arc::new(AtomicBool::new(false));
         let d = Dispatcher::new("t", "1").with(Arc::new(Cmds {
@@ -1469,7 +1609,7 @@ mod dispatcher_tests {
     // `doctor` takes precedence over the built-in.
 
     use std::io::{BufReader, Cursor};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Barrier, Mutex};
 
     use crate::*;
     use serde_json::{json, Value};
@@ -1509,6 +1649,97 @@ mod dispatcher_tests {
             .find(|f| f["type"] == "response" && f["id"] == id)
             .unwrap_or_else(|| panic!("no response for request {id}: {frames:?}"))
             .clone()
+    }
+
+    /// `hold` runs until released; `engine.init` fails when `params.bad` is set.
+    struct Guarded {
+        entered: Barrier,
+        release: Barrier,
+    }
+    impl CommandSet for Guarded {
+        fn methods(&self) -> Vec<String> {
+            vec!["hold".into(), "engine.init".into()]
+        }
+        fn call(&self, method: &str, p: &Value, _: bool, _: &Sink) -> JobResult<Value> {
+            if method == "hold" {
+                self.entered.wait();
+                self.release.wait();
+            } else if p["bad"] == true {
+                return Err(JobError::new("invalid_input", "bad payload"));
+            }
+            Ok(json!({}))
+        }
+    }
+
+    fn guarded() -> Arc<Guarded> {
+        Arc::new(Guarded {
+            entered: Barrier::new(2),
+            release: Barrier::new(2),
+        })
+    }
+
+    #[test]
+    fn a_request_past_the_in_flight_cap_is_busy_and_shutdown_is_never_refused() {
+        let set = guarded();
+        let d = Arc::new(
+            Dispatcher::new("engine", "1")
+                .with_max_in_flight(1)
+                .with(set.clone()),
+        );
+        let sink: Sink = Arc::new(|_| {});
+        let held = {
+            let (d, sink) = (d.clone(), sink.clone());
+            std::thread::spawn(move || d.call("hold", &json!({}), false, &sink).is_ok())
+        };
+        set.entered.wait();
+        let refused = d.call("engine.init", &json!({}), false, &sink).unwrap_err();
+        assert_eq!((refused.code.as_str(), refused.retryable), ("busy", true));
+        assert!(d.call("ping", &json!({}), false, &sink).is_ok());
+        assert!(d.call("shutdown", &json!({}), false, &sink).is_ok());
+        set.release.wait();
+        assert!(held.join().unwrap());
+        assert!(d.call("engine.init", &json!({}), false, &sink).is_ok());
+        assert_eq!(d.queue_depth(), 0);
+    }
+
+    #[test]
+    fn the_init_method_succeeds_once_and_a_failed_one_does_not_count() {
+        let d = Dispatcher::new("engine", "1")
+            .with_init_method("engine.init")
+            .with_alias("init", "engine.init")
+            .with(guarded());
+        let sink: Sink = Arc::new(|_| {});
+        let init = |method: &str, params: Value| {
+            d.call(method, &params, false, &sink)
+                .map(|_| ())
+                .map_err(|e| e.code)
+        };
+        assert_eq!(
+            init("engine.init", json!({"bad": true})),
+            Err("invalid_input".into())
+        );
+        assert_eq!(init("engine.init", json!({})), Ok(()));
+        for method in ["engine.init", "init"] {
+            assert_eq!(init(method, json!({})), Err("already_initialised".into()));
+        }
+        assert_eq!(init("ping", json!({})), Ok(()));
+    }
+
+    #[test]
+    fn a_dry_run_init_does_not_claim_it_and_an_alias_names_it() {
+        let d = Dispatcher::new("engine", "1")
+            .with_alias("init", "engine.init")
+            .with_init_method("init")
+            .with(guarded());
+        let sink: Sink = Arc::new(|_| {});
+        let init = |dry_run: bool| {
+            d.call("engine.init", &json!({}), dry_run, &sink)
+                .map(|_| ())
+                .map_err(|e| e.code)
+        };
+        assert_eq!(init(true), Ok(()));
+        assert_eq!(init(false), Ok(()));
+        assert_eq!(init(false), Err("already_initialised".into()));
     }
 
     /// `boom` panics inline; `render` panics on a long-request thread.

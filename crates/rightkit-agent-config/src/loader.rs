@@ -324,7 +324,7 @@ fn merge_override_layer(merged: HostConfig, text: &str) -> HostConfig {
 /// The scalar settings a later layer may restate at their default value (`temperature = 0.0`,
 /// `theme = ""`). They are plain values with a default, so a merge cannot tell "set to the
 /// default" from "not set"; the raw file can.
-const RESTATABLE: [(&str, &str); 10] = [
+const RESTATABLE: [(&str, &str); 22] = [
     ("model", "default-model"),
     ("model", "max-tokens"),
     ("model", "temperature"),
@@ -335,7 +335,26 @@ const RESTATABLE: [(&str, &str); 10] = [
     ("orchestration", "boss-model"),
     ("orchestration", "role-model-mode"),
     ("compaction", "builtin-summarizer-routes"),
+    ("orchestration.budget", "per-task-max-usd"),
+    ("orchestration.budget", "per-goal-max-usd"),
+    ("orchestration.budget", "per-session-max-usd"),
+    ("orchestration.budget", "per-agent-call-max-usd"),
+    ("orchestration.budget", "global-monthly-max-usd"),
+    ("orchestration.budget", "warning-at"),
+    ("orchestration.budget", "max-jury-calls-per-run"),
+    ("orchestration.budget", "max-escalation-depth"),
+    ("orchestration.budget", "max-retries-per-role"),
+    ("orchestration.budget", "max-wall-clock-minutes"),
+    ("orchestration.budget", "max-iterations"),
+    ("orchestration.budget", "max-workers"),
 ];
+
+/// The table a dotted name such as `orchestration.budget` names in a parsed file.
+fn table_at<'a>(raw: &'a toml::Table, dotted: &str) -> Option<&'a toml::Table> {
+    dotted
+        .split('.')
+        .try_fold(raw, |table, part| table.get(part)?.as_table())
+}
 
 fn explicit_restatable_keys(content: &str) -> Vec<(&'static str, &'static str)> {
     let Ok(raw) = content.parse::<toml::Table>() else {
@@ -344,16 +363,39 @@ fn explicit_restatable_keys(content: &str) -> Vec<(&'static str, &'static str)> 
     RESTATABLE
         .iter()
         .copied()
-        .filter(|(table, key)| {
-            raw.get(*table)
-                .and_then(toml::Value::as_table)
-                .is_some_and(|t| t.contains_key(*key))
-        })
+        .filter(|(table, key)| table_at(&raw, table).is_some_and(|t| t.contains_key(*key)))
         .collect()
 }
 
 /// Copy the settings `layer` named explicitly onto `merged` (see [`RESTATABLE`]).
 fn restate(merged: &mut HostConfig, layer: &HostConfig, keys: &[(&str, &str)]) {
+    // A budget table that holds nothing but default values is what a full save writes for a budget
+    // nobody set, so it restates nothing.
+    let budget_set = layer.orchestration.budget != crate::types::BudgetConfig::default();
+    let (to, from) = (
+        &mut merged.orchestration.budget,
+        &layer.orchestration.budget,
+    );
+    for (table, key) in keys {
+        if *table != "orchestration.budget" || !budget_set {
+            continue;
+        }
+        match *key {
+            "per-task-max-usd" => to.per_task_max_usd = from.per_task_max_usd,
+            "per-goal-max-usd" => to.per_goal_max_usd = from.per_goal_max_usd,
+            "per-session-max-usd" => to.per_session_max_usd = from.per_session_max_usd,
+            "per-agent-call-max-usd" => to.per_agent_call_max_usd = from.per_agent_call_max_usd,
+            "global-monthly-max-usd" => to.global_monthly_max_usd = from.global_monthly_max_usd,
+            "warning-at" => to.warning_at = from.warning_at,
+            "max-jury-calls-per-run" => to.max_jury_calls_per_run = from.max_jury_calls_per_run,
+            "max-escalation-depth" => to.max_escalation_depth = from.max_escalation_depth,
+            "max-retries-per-role" => to.max_retries_per_role = from.max_retries_per_role,
+            "max-wall-clock-minutes" => to.max_wall_clock_minutes = from.max_wall_clock_minutes,
+            "max-iterations" => to.max_iterations = from.max_iterations,
+            "max-workers" => to.max_workers = from.max_workers,
+            _ => {}
+        }
+    }
     for (table, key) in keys {
         match (*table, *key) {
             ("model", "default-model") => {
@@ -883,12 +925,44 @@ impl ConfigLoader {
         let dir = workspace.join(crate::state_dir_name());
         std::fs::create_dir_all(&dir).map_err(|e| ConfigError::Io(e.to_string()))?;
         let path = dir.join("config.toml");
-        let content =
-            toml::to_string_pretty(config).map_err(|e| ConfigError::Toml(e.to_string()))?;
+        // The keys the file already writes stay, at their default too.
+        let written = read_layer_bytes(&path, LayerKind::Workspace)
+            .ok()
+            .flatten()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .unwrap_or_default();
+        let content = toml::to_string_pretty(&without_unset_scalars(config, &written)?)
+            .map_err(|e| ConfigError::Toml(e.to_string()))?;
         rightkit_app_settings::atomic_write(&path, content.as_bytes())
             .map_err(|e| ConfigError::Io(e.to_string()))?;
         Ok(())
     }
+}
+
+/// `config` as a table, without the [`RESTATABLE`] keys that hold their default and that `written`
+/// does not have. A key a later layer writes stands over the user's even at its default, so a setting
+/// nobody set must not be written.
+fn without_unset_scalars(
+    config: &HostConfig,
+    written: &toml::Table,
+) -> Result<toml::Table, ConfigError> {
+    let toml_error = |e: toml::ser::Error| ConfigError::Toml(e.to_string());
+    let mut out = toml::Table::try_from(config).map_err(toml_error)?;
+    let defaults = toml::Table::try_from(HostConfig::default()).map_err(toml_error)?;
+    for (table, key) in RESTATABLE {
+        let at_default = table_at(&out, table).and_then(|t| t.get(key))
+            == table_at(&defaults, table).and_then(|t| t.get(key));
+        if !at_default || table_at(written, table).is_some_and(|t| t.contains_key(key)) {
+            continue;
+        }
+        let target = table
+            .split('.')
+            .try_fold(&mut out, |t, part| t.get_mut(part)?.as_table_mut());
+        if let Some(target) = target {
+            target.remove(key);
+        }
+    }
+    Ok(out)
 }
 
 /// What an untrusted workspace's `<state-dir>/config.toml` may still contribute (rules 13 and 58).
@@ -1024,5 +1098,78 @@ fn parse_bool(value: &str) -> Option<bool> {
         "1" | "true" | "yes" | "on" => Some(true),
         "0" | "false" | "no" | "off" => Some(false),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    /// The user file, then one workspace file, folded as the hardened loader folds them.
+    fn stack(user: &str, workspace: &str) -> HostConfig {
+        let loader = ConfigLoader::new();
+        let mut merged = HostConfig::default();
+        for text in [user, workspace] {
+            let layer = loader.load_str(text).expect("layer");
+            merged = merge(merged, layer.clone());
+            restate(&mut merged, &layer, &explicit_restatable_keys(text));
+        }
+        merged
+    }
+
+    const USER_BUDGET: &str =
+        "[orchestration.budget]\nper-task-max-usd = 7.0\nper-session-max-usd = 9.0\n";
+
+    #[test]
+    fn one_budget_key_in_a_later_layer_keeps_the_other_limits() {
+        let merged = stack(USER_BUDGET, "[orchestration.budget]\nmax-workers = 9\n");
+        assert_eq!(merged.orchestration.budget.max_workers, 9);
+        assert_eq!(merged.orchestration.budget.per_task_max_usd, 7.0);
+        assert_eq!(merged.orchestration.budget.per_session_max_usd, 9.0);
+    }
+
+    #[test]
+    fn a_limit_written_at_its_default_beside_another_key_still_applies() {
+        let default = crate::types::BudgetConfig::default().per_task_max_usd;
+        let workspace =
+            format!("[orchestration.budget]\nper-task-max-usd = {default:?}\nmax-workers = 9\n");
+        let merged = stack(USER_BUDGET, &workspace);
+        assert_eq!(merged.orchestration.budget.per_task_max_usd, default);
+        assert_eq!(merged.orchestration.budget.per_session_max_usd, 9.0);
+    }
+
+    #[test]
+    fn a_workspace_save_leaves_the_users_settings_in_force() {
+        let workspace = std::env::temp_dir().join(format!("rk-config-save-{}", std::process::id()));
+        let file = workspace.join(crate::state_dir_name()).join("config.toml");
+        let mut edited = HostConfig::default();
+        edited.tools.eager_tools = vec!["read".into()];
+        ConfigLoader::new()
+            .save_workspace(&workspace, &edited)
+            .expect("save");
+        let saved = std::fs::read_to_string(&file).expect("saved file");
+
+        let user = "[model]\ndefault-model = \"m\"\ntemperature = 0.7\n\
+                    [session]\neffort = \"high\"\n[permissions]\nmode = \"plan\"\n\
+                    [tui]\ntheme = \"dark\"\n[orchestration]\nboss-model = \"b\"\n\
+                    [orchestration.budget]\nper-task-max-usd = 7.0\n";
+        let merged = stack(user, &saved);
+        assert_eq!(merged.model.default_model, "m");
+        assert_eq!(merged.model.temperature, 0.7);
+        assert_eq!(merged.session.effort, "high");
+        assert_eq!(merged.permissions.mode, "plan");
+        assert_eq!(merged.tui.theme, "dark");
+        assert_eq!(merged.orchestration.boss_model, "b");
+        assert_eq!(merged.orchestration.budget.per_task_max_usd, 7.0);
+        assert_eq!(merged.tools.eager_tools, ["read"]);
+
+        // A key the file wrote at its default is still written by the next save.
+        std::fs::write(&file, "[model]\ntemperature = 0.0\n").expect("write");
+        ConfigLoader::new()
+            .save_workspace(&workspace, &edited)
+            .expect("save");
+        let saved = std::fs::read_to_string(&file).expect("saved file");
+        assert_eq!(stack(user, &saved).model.temperature, 0.0);
+        let _ = std::fs::remove_dir_all(&workspace);
     }
 }

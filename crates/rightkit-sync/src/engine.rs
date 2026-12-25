@@ -24,7 +24,17 @@ pub struct SyncConfig {
     pub ordered_new_publication: bool,
     /// Treat a known-published item that vanished from the local store as a
     /// local deletion (desktop). Apps with explicit `note_deleted` calls
-    /// (iOS) leave this off.
+    /// (iOS) leave this off. Only an item this store itself listed in an
+    /// earlier pass counts, and only against a complete listing: an error
+    /// fails the pass. When none of the listed items is left, the store is
+    /// taken for lost or emptied, not for deleted by the user: nothing is
+    /// inferred (event `local_deletions_held`), and only `note_deleted`
+    /// deletes those items elsewhere.
+    ///
+    /// With it on, the store is also listed just before queued deletions are
+    /// written: a queued id it lists was made again, so its deletion is
+    /// withdrawn and not written. A store that cannot be listed gets none
+    /// written. So call `note_deleted` only after the item is gone.
     pub infer_local_deletions: bool,
     /// When the signed-in account or scope differs from the one the ledger is bound to, pause
     /// instead of resetting the ledger and publishing local history into the new account. The
@@ -44,6 +54,15 @@ pub enum ConsentChoice {
     /// account. The new account's content is still downloaded; items created or received after
     /// consent sync normally. Nothing local is deleted.
     StartFresh,
+}
+
+/// Keeps an error that stops only the writes; any other one ends the pass.
+fn hold_write_error(held: &mut Option<SyncError>, error: SyncError) -> SyncResult<()> {
+    if !error.stops_only_writes() {
+        return Err(error);
+    }
+    *held = Some(error);
+    Ok(())
 }
 
 impl Default for SyncConfig {
@@ -167,6 +186,8 @@ enum Resolved {
     /// The server version stands (applied locally, tombstoned, or equal).
     RemoteWon,
     Failed(String),
+    /// The server record cannot be decoded. It stays as it is and does not stop newer items.
+    Undecodable(String),
 }
 
 enum RemoteState {
@@ -329,6 +350,8 @@ struct Fetched {
     records: Vec<RawRecord>,
     deleted: Vec<String>,
     token: Option<Vec<u8>>,
+    /// The ledger's set-aside records as this feed leaves them.
+    unreadable: BTreeMap<String, UnreadableRecord>,
 }
 
 impl<M: RecordMapper + 'static> SyncEngine<M>
@@ -675,6 +698,22 @@ where
         };
     }
 
+    /// Takes ids off `listed` before the zone's version is written over them. An item that is there
+    /// afterwards then proves nothing about the others, however the pass ends.
+    fn unlist(&mut self, ids: &[&str]) -> SyncResult<()> {
+        if ids
+            .iter()
+            .any(|id| self.store.ledger().listed.contains(*id))
+        {
+            self.store.mutate(|l| {
+                for id in ids {
+                    l.listed.remove(*id);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     /// A conditional save lost a race. Read the server record, decide with
     /// the conflict policy (tombstone always wins) and either re-save on top
     /// of the server's change tag, take the remote, or keep both unchanged.
@@ -708,7 +747,9 @@ where
                 Ok(i) => i,
                 Err(e) => {
                     rep.quarantined += 1;
-                    return Ok(Resolved::Failed(format!("server record undecodable: {e}")));
+                    return Ok(Resolved::Undecodable(format!(
+                        "server record undecodable: {e}"
+                    )));
                 }
             };
             let rh = self.mapper.header(&remote_item);
@@ -741,6 +782,7 @@ where
             };
             if self.policy.accept_remote_over_local(header, &rh) {
                 self.check_current(generation)?;
+                self.unlist(&[header.id.as_str()])?;
                 match self.local.apply_remote(&[remote_item])?.into_iter().next() {
                     Some(ApplyOutcome::Deferred(_)) => {
                         let id = header.id.clone();
@@ -811,6 +853,8 @@ where
                     l.change_token = None;
                     l.remote_versions.clear();
                     l.aliases.clear();
+                    l.listed.clear();
+                    l.unreadable.clear();
                     l.pending_tombstones.clear();
                     l.has_synced = false;
                 })?;
@@ -830,6 +874,27 @@ where
                 Ok(())
             }
         }
+    }
+
+    /// Where each key of the set-aside records stands, asked once per key.
+    fn unreadable_keys(&self) -> SyncResult<BTreeMap<(u32, Option<String>), UnreadableKey>> {
+        let mut keys = BTreeMap::new();
+        for record in self.store.ledger().unreadable.values() {
+            let key = (record.key_version, record.key_id.clone());
+            if let std::collections::btree_map::Entry::Vacant(slot) = keys.entry(key) {
+                slot.insert(self.backend.unreadable_key(record)?);
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Whether the zone's record of `id` is one set aside as unreadable.
+    fn is_unreadable(&self, id: &str) -> bool {
+        let l = self.store.ledger();
+        l.unreadable.contains_key(&self.mapper.record_name(id))
+            || l.remote_versions
+                .get(id)
+                .is_some_and(|v| l.unreadable.contains_key(&v.record_name))
     }
 
     fn check_current(&self, generation: u64) -> SyncResult<()> {
@@ -853,22 +918,72 @@ where
         self.backend.prepare()?;
         self.check_current(generation)?;
 
+        // A write the zone refuses for now (a full drive) ends the writing, not the receiving: the
+        // error is kept, nothing more is sent, and the pass ends with it.
+        let mut write_error: Option<SyncError> = None;
+
         // Domain announce-style records go first; failure fails the pass.
         let mut extras = self.store.ledger().extras.clone();
         let outbound = self.hooks.outbound(&mut extras);
         if !outbound.is_empty() {
             self.check_current(generation)?;
-            self.write_required(&outbound)?;
+            if let Err(e) = self.write_required(&outbound) {
+                hold_write_error(&mut write_error, e)?;
+            }
         }
         self.check_current(generation)?;
-        self.store.mutate(|l| l.extras = extras)?;
+        if write_error.is_none() {
+            self.store.mutate(|l| l.extras = extras)?;
+        }
 
         // One-shot full replays (repair migrations) reset only the cursor.
         if !self.replay_flags.is_empty() {
             self.store.mutate(|l| l.change_token = None)?;
         }
 
+        // The key of a set-aside record has arrived: the whole zone is asked for again.
+        let keys = self.unreadable_keys()?;
+        if keys.values().any(|k| *k == UnreadableKey::Arrived) {
+            self.store.mutate(|l| {
+                l.unreadable.retain(|_, r| {
+                    keys.get(&(r.key_version, r.key_id.clone())) != Some(&UnreadableKey::Arrived)
+                });
+                l.change_token = None;
+            })?;
+        }
+
         let fetched = self.fetch_all(generation)?;
+        // Set aside durably before the cursor can pass them.
+        let known = &self.store.ledger().unreadable;
+        rep.quarantined += fetched
+            .unreadable
+            .keys()
+            .filter(|name| !known.contains_key(*name))
+            .count();
+        if *known != fetched.unreadable {
+            let unreadable = fetched.unreadable;
+            self.store.mutate(|l| l.unreadable = unreadable)?;
+        }
+        let set_aside = self.store.ledger().unreadable.len();
+        if set_aside > 0 {
+            self.observer
+                .event("records_unreadable", &set_aside.to_string());
+        }
+        // A device behind a rotation would seal with the key that was rotated away, which a
+        // revoked device still holds: it receives, and sends nothing.
+        let newer = self
+            .unreadable_keys()?
+            .into_iter()
+            .filter(|(_, state)| *state == UnreadableKey::Newer)
+            .map(|((version, _), _)| version)
+            .max();
+        if let Some(version) = newer {
+            write_error.get_or_insert_with(|| {
+                SyncError::Unavailable(format!(
+                    "records are sealed with key version {version}, which this device does not hold yet; nothing is sent"
+                ))
+            });
+        }
         let mapper_type = self.mapper.record_type().to_string();
         let mut entries: Vec<RemoteEntry> = Vec::new();
         let mut foreign: Vec<RawRecord> = Vec::new();
@@ -966,23 +1081,29 @@ where
         }
 
         // Domain-owned record types (queue requests etc.).
+        let mut unanswered = false;
         if !foreign.is_empty() {
             let mut extras = self.store.ledger().extras.clone();
             let responses = self.hooks.on_foreign_records(&foreign, &mut extras);
             // Responses are durable on the zone BEFORE the extras that record
-            // them are persisted, and a failed write aborts the pass before
-            // the change token can pass the request: the delta replays and
-            // the idempotent hook answers again. Never acknowledge a request
-            // whose response never landed.
+            // them are persisted, and after a failed write the change token
+            // never passes the request: the delta replays and the idempotent
+            // hook answers again. Never acknowledge a request whose response
+            // never landed.
             if !responses.is_empty() {
                 self.check_current(generation)?;
-                if let Err(e) = self.write_required(&responses) {
-                    self.observer.event("foreign_write_failed", &e.to_string());
-                    return Err(e);
+                if write_error.is_none() {
+                    if let Err(e) = self.write_required(&responses) {
+                        self.observer.event("foreign_write_failed", &e.to_string());
+                        hold_write_error(&mut write_error, e)?;
+                    }
                 }
+                unanswered = write_error.is_some();
             }
             self.check_current(generation)?;
-            self.store.mutate(|l| l.extras = extras)?;
+            if !unanswered {
+                self.store.mutate(|l| l.extras = extras)?;
+            }
         }
 
         // Remote tombstones are authoritative: delete locally, block id.
@@ -1006,17 +1127,19 @@ where
         let mut pending: Vec<String> = Vec::new();
 
         // Our own queued deletions.
-        match self.flush_tombstones(&canonical, generation, rep) {
-            Ok(true) => {}
-            Ok(false) => pending.push("tombstones pending".into()),
-            Err(e) => return Err(e),
+        if write_error.is_none() {
+            match self.flush_tombstones(&canonical, generation, rep) {
+                Ok(true) => {}
+                Ok(false) => pending.push("tombstones pending".into()),
+                Err(e) => hold_write_error(&mut write_error, e)?,
+            }
         }
 
         // ---- Local scan ----
         // One paged pass over the local store feeds the inferred deletions, the stale-queue
         // check, the upload plan and the download comparison, so at most one page of local
         // items is resident; only items that must upload are kept, and only the headers of
-        // items that also have a live remote entry.
+        // items that also have a live remote entry or a deferred download.
         struct Upload<I> {
             header: ItemHeader,
             item: I,
@@ -1067,17 +1190,7 @@ where
             }
         }
         let infer = self.config.infer_local_deletions;
-        let mut gone_candidates: HashSet<String> = if infer {
-            let l = self.store.ledger();
-            l.remote_versions
-                .keys()
-                .filter(|id| !l.tombstones.contains_key(*id))
-                .filter(|id| !l.pending_apply.contains_key(*id))
-                .cloned()
-                .collect()
-        } else {
-            HashSet::new()
-        };
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut queued_unseen: HashSet<String> = self
             .store
             .ledger()
@@ -1094,16 +1207,16 @@ where
         let mut failed_uploads = 0usize;
         self.scan_local(|item| {
             let header = self.mapper.header(&item);
-            if infer {
-                gone_candidates.remove(&header.id);
-            }
             queued_unseen.remove(&header.id);
             let canon = canonical.get(&header.id);
-            if let Some(RemoteEntry {
-                state: RemoteState::Live(_),
-                ..
-            }) = canon
-            {
+            let live = matches!(
+                canon,
+                Some(RemoteEntry {
+                    state: RemoteState::Live(_),
+                    ..
+                })
+            );
+            if live || self.store.ledger().pending_apply.contains_key(&header.id) {
                 matched
                     .entry(header.id.clone())
                     .or_insert_with(|| header.clone());
@@ -1112,7 +1225,14 @@ where
                 rep.blocked_reuploads += 1;
                 return Ok(());
             }
+            if infer {
+                seen.insert(header.id.clone());
+            }
             if self.store.ledger().withheld.contains(&header.id) {
+                return Ok(());
+            }
+            // Never written over, and the items after this one do not wait for it.
+            if self.is_unreadable(&header.id) {
                 return Ok(());
             }
             let queued = self.store.ledger().pending_uploads.contains(&header.id);
@@ -1122,6 +1242,10 @@ where
                     record,
                     ..
                 }) => {
+                    if self.policy.accept_remote_over_local(&header, rh) {
+                        // The zone holds a newer version: a queued upload of this one is over.
+                        queued_unseen.insert(header.id.clone());
+                    }
                     if let Ok(remote_item) = self.mapper.decode(record) {
                         if self
                             .policy
@@ -1187,25 +1311,44 @@ where
         let mut uploads: Vec<Upload<M::Item>> =
             queue.heap.into_iter().map(|queued| queued.upload).collect();
 
-        // Inferred deletions (desktop): published item vanished locally.
+        // Inferred deletions (desktop): a published item this store listed before is gone from it.
+        // What is inferred is not downloaded by this pass, also when the flush finds it made again.
+        let mut inferred: BTreeSet<String> = BTreeSet::new();
         if infer {
-            let gone: Vec<String> = gone_candidates.into_iter().collect();
-            if !gone.is_empty() {
+            let l = self.store.ledger();
+            let mut gone: Vec<String> = l
+                .listed
+                .difference(&seen)
+                .filter(|id| l.remote_versions.contains_key(*id) || canonical.contains_key(*id))
+                .cloned()
+                .collect();
+            if !gone.is_empty() && l.listed.is_disjoint(&seen) {
+                self.observer
+                    .event("local_deletions_held", &gone.len().to_string());
+                gone.clear();
+            }
+            if l.listed != seen {
                 let now = self.clock.now_ms();
                 self.store.mutate(|l| {
-                    for id in gone {
-                        l.bury(&id, now);
-                        l.pending_tombstones.insert(id);
+                    for id in &gone {
+                        l.bury(id, now);
+                        l.pending_tombstones.insert(id.clone());
                     }
+                    l.listed = seen;
                 })?;
-                if !self.flush_tombstones(&canonical, generation, rep)? {
-                    pending.push("tombstones pending".into());
+            }
+            if !gone.is_empty() && write_error.is_none() {
+                match self.flush_tombstones(&canonical, generation, rep) {
+                    Ok(true) => {}
+                    Ok(false) => pending.push("tombstones pending".into()),
+                    Err(e) => hold_write_error(&mut write_error, e)?,
                 }
             }
+            inferred.extend(gone);
         }
 
         // ---- Uploads ----
-        // Drop queued ids whose item no longer exists locally.
+        // Drop queued ids whose item no longer exists locally or has a newer version in the zone.
         let stale: Vec<String> = queued_unseen
             .into_iter()
             .filter(|id| self.store.ledger().pending_uploads.contains(id))
@@ -1245,7 +1388,18 @@ where
         }
 
         let mut blocked_new = false;
+        // Changed items that were not sent. The change token moves on without them, so they are
+        // queued; an item that is new to the zone is found again without that.
+        let mut unsent: Vec<String> = Vec::new();
+        let changed_ids = |chunk: &[Upload<M::Item>]| -> Vec<String> {
+            let changed = chunk.iter().filter(|u| !u.is_new);
+            changed.map(|u| u.header.id.clone()).collect()
+        };
         for (ordered_new, chunk) in chunks {
+            if write_error.is_some() {
+                unsent.extend(changed_ids(&chunk));
+                continue;
+            }
             if ordered_new && blocked_new {
                 continue;
             }
@@ -1271,9 +1425,17 @@ where
             }
             // Conditional: an edit based on a stale change tag (or an insert of
             // a name that now exists) is refused, never overwritten.
-            let outcomes = self
+            let outcomes = match self
                 .backend
-                .save_records(&records, SavePolicy::IfServerUnchanged)?;
+                .save_records(&records, SavePolicy::IfServerUnchanged)
+            {
+                Ok(outcomes) => outcomes,
+                Err(e) => {
+                    hold_write_error(&mut write_error, e)?;
+                    unsent.extend(changed_ids(&chunk));
+                    continue;
+                }
+            };
             let mut saved: Vec<(String, String, i64)> = Vec::new();
             let mut chunk_failed = false;
             for o in outcomes {
@@ -1282,6 +1444,7 @@ where
                 };
                 match o.result {
                     Ok(()) => saved.push((id.clone(), o.record_name.clone(), *version)),
+                    Err(SyncError::Conflict) if write_error.is_some() => unsent.push(id.clone()),
                     Err(SyncError::Conflict) => {
                         let upload = chunk
                             .iter()
@@ -1295,13 +1458,24 @@ where
                             o.server_record,
                             generation,
                             rep,
-                        )? {
-                            Resolved::Saved => {
+                        ) {
+                            Ok(Resolved::Saved) => {
                                 saved.push((id.clone(), o.record_name.clone(), *version))
                             }
-                            Resolved::RemoteWon => {}
-                            Resolved::Failed(why) => {
+                            Ok(Resolved::RemoteWon) => {}
+                            Err(e) => {
+                                hold_write_error(&mut write_error, e)?;
+                                unsent.push(id.clone());
+                            }
+                            Ok(Resolved::Failed(why)) => {
                                 chunk_failed = true;
+                                failed_uploads += 1;
+                                self.observer.event(
+                                    "record_save_failed",
+                                    &format!("{}: {why}", o.record_name),
+                                );
+                            }
+                            Ok(Resolved::Undecodable(why)) => {
                                 failed_uploads += 1;
                                 self.observer.event(
                                     "record_save_failed",
@@ -1340,6 +1514,10 @@ where
                 }
             })?;
         }
+        unsent.retain(|id| !self.store.ledger().pending_uploads.contains(id));
+        if !unsent.is_empty() {
+            self.store.mutate(|l| l.pending_uploads.extend(unsent))?;
+        }
         if failed_uploads > 0 {
             pending.push(format!("{failed_uploads} upload(s) pending"));
         }
@@ -1368,7 +1546,9 @@ where
             let RemoteState::Live(rh) = &entry.state else {
                 continue;
             };
-            if self.store.ledger().tombstones.contains_key(&entry.id) {
+            if self.store.ledger().tombstones.contains_key(&entry.id)
+                || inferred.contains(&entry.id)
+            {
                 continue;
             }
             let take = match matched.get(&entry.id) {
@@ -1386,8 +1566,9 @@ where
                 });
             }
         }
-        drop(matched);
-        // Retry records whose local apply was deferred earlier.
+        // Retry records whose local apply was deferred earlier, unless the local item has overtaken
+        // them meanwhile: its edit may not have reached the zone.
+        let mut overtaken: Vec<String> = Vec::new();
         let stashed: Vec<(String, RawRecord)> = self
             .store
             .ledger()
@@ -1401,12 +1582,24 @@ where
             }
             if let Ok(item) = self.mapper.decode(&record) {
                 let h = self.mapper.header(&item);
+                if matched
+                    .get(&id)
+                    .is_some_and(|lh| !self.policy.accept_remote_over_local(lh, &h))
+                {
+                    overtaken.push(id);
+                    continue;
+                }
                 plan.push(Planned {
                     created: h.created_at_ms,
                     id: h.id,
                     source: Source::Stash(record),
                 });
             }
+        }
+        drop(matched);
+        if !overtaken.is_empty() {
+            self.store
+                .mutate(|l| l.pending_apply.retain(|id, _| !overtaken.contains(id)))?;
         }
         plan.sort_by(|a, b| (a.created, a.id.as_str()).cmp(&(b.created, b.id.as_str())));
         let mut deferred = 0usize;
@@ -1427,6 +1620,8 @@ where
             if items.is_empty() {
                 continue;
             }
+            let ids: Vec<&str> = decoded_at.iter().map(|i| chunk[*i].id.as_str()).collect();
+            self.unlist(&ids)?;
             let outcomes = self.local.apply_remote(&items)?;
             if outcomes.len() != items.len() {
                 return Err(SyncError::Persistence(
@@ -1476,6 +1671,19 @@ where
         if deferred > 0 {
             pending.push(format!("{deferred} download(s) deferred"));
         }
+        // List what has just landed, so that its deletion before the next pass is seen too. Without
+        // this second listing (an error) the next pass lists it.
+        let mut landed: Vec<String> = Vec::new();
+        if infer && (rep.downloaded > 0 || deferred > 0) {
+            let listing = self.scan_local(|item| {
+                landed.push(self.mapper.header(&item).id);
+                Ok(())
+            });
+            if let Err(error) = listing {
+                landed.clear();
+                self.observer.event("relist_failed", &error.to_string());
+            }
+        }
 
         // Remote versions + advance the token: only now, after everything
         // above applied (or was durably queued).
@@ -1501,10 +1709,20 @@ where
                     );
                 }
             }
-            if token.is_some() {
+            if token.is_some() && !unanswered {
                 l.change_token = token;
             }
             l.has_synced = true;
+            // Only what this pass brought is there: the store was lost during it, and what it listed
+            // before was not deleted.
+            if !landed.is_empty() && !landed.iter().any(|id| l.listed.contains(id)) {
+                l.listed.clear();
+            }
+            for id in landed {
+                if !l.tombstones.contains_key(&id) {
+                    l.listed.insert(id);
+                }
+            }
             for f in flags {
                 l.flags.insert(f);
             }
@@ -1512,6 +1730,9 @@ where
         if rep.blocked_reuploads > 0 {
             self.observer
                 .event("blocked_reupload", &rep.blocked_reuploads.to_string());
+        }
+        if let Some(e) = write_error {
+            return Err(e);
         }
         Ok(if pending.is_empty() {
             None
@@ -1531,11 +1752,18 @@ where
                 records: Vec::new(),
                 deleted: Vec::new(),
                 token: None,
+                unreadable: self.store.ledger().unreadable.clone(),
             };
             loop {
                 self.check_current(generation)?;
-                match self.backend.fetch_changes(token.as_deref()) {
-                    Ok(page) => {
+                match self.backend.fetch_readable_changes(token.as_deref()) {
+                    Ok((page, unreadable)) => {
+                        let seen = page.records.iter().map(|r| &r.record_name);
+                        for name in seen.chain(&page.deleted_record_names) {
+                            out.unreadable.remove(name);
+                        }
+                        out.unreadable
+                            .extend(unreadable.into_iter().map(|r| (r.record_name.clone(), r)));
                         out.records.extend(page.records);
                         out.deleted.extend(page.deleted_record_names);
                         if page.new_token.is_some() {
@@ -1564,6 +1792,7 @@ where
                             l.change_token = None;
                             l.remote_versions.clear();
                             l.aliases.clear();
+                            l.unreadable.clear();
                         })?;
                         self.backend.prepare()?;
                         continue 'restart;
@@ -1598,6 +1827,8 @@ where
         }
         let mut writes: Vec<Write> = Vec::new();
         let mut never_remote: Vec<String> = Vec::new();
+        // Deletions that wait because a record of theirs cannot be read.
+        let mut held: BTreeSet<String> = BTreeSet::new();
         for id in &ids {
             let mut names: BTreeSet<String> = self
                 .store
@@ -1608,7 +1839,7 @@ where
                 .unwrap_or_default();
             let known =
                 self.store.ledger().remote_versions.contains_key(id) || canonical.contains_key(id);
-            if names.is_empty() && !known {
+            if names.is_empty() && !known && !self.is_unreadable(id) {
                 never_remote.push(id.clone());
                 continue;
             }
@@ -1621,6 +1852,10 @@ where
                 .copied()
                 .unwrap_or_else(|| self.clock.now_ms());
             for name in names {
+                if self.store.ledger().unreadable.contains_key(&name) {
+                    held.insert(id.clone());
+                    continue;
+                }
                 let mut record = match canonical.get(id).filter(|e| e.record_name == name) {
                     Some(e) => e.record.clone(),
                     None => self
@@ -1635,6 +1870,25 @@ where
                     id: id.clone(),
                     record,
                 });
+            }
+        }
+        // With deletions inferred from the store, an item it lists again was made after its deletion was
+        // queued, possibly while this pass was fetching: it stands. Listed here, after the reads of the zone
+        // above, so little time is left before the writes. An error listing writes nothing.
+        if self.config.infer_local_deletions {
+            let queued = &self.store.ledger().pending_tombstones;
+            let mut back: BTreeSet<String> = BTreeSet::new();
+            self.scan_local(|item| {
+                let id = self.mapper.header(&item).id;
+                if queued.contains(&id) {
+                    back.insert(id);
+                }
+                Ok(())
+            })?;
+            if !back.is_empty() {
+                writes.retain(|w| !back.contains(&w.id));
+                let back: Vec<String> = back.into_iter().collect();
+                self.withdraw_pending_tombstones(&back, &[])?;
             }
         }
         if !never_remote.is_empty() {
@@ -1672,7 +1926,7 @@ where
             .map(|w| w.id.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .filter(|id| !failed.contains(id))
+            .filter(|id| !failed.contains(id) && !held.contains(id))
             .collect();
         rep.tombstones_written += acked.len();
         self.store.mutate(|l| {

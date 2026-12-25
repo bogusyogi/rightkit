@@ -1,6 +1,16 @@
 # Changelog
 
+## 0.6.6
+- Additive, moved from an app, not compiled: `worker_cli::{Answer, Shape, answer}`, a `worker request` answer read back.
+- Additive, moved from a host, not compiled: `cancel_dry_run`, the answer of a cancel method's dry run.
+- Additive, moved from a host, not compiled: `run_cli_framed`, `run_cli` answering one bounded JSON line with the contract's exit-code classes, bounded by a `Framing` value.
+
 ## 0.6.5
+- Additive, moved from a host, not compiled: feature `inventory`, module `inventory_worker` (the read worker's `status`, `processes` and `scan` operations and their limits).
+- Fix: boot-stage notes were sent as lifecycle events, so during a restart a host read the old crash as a failed start, and could then miss a real crash. They are no longer sent; only transitions are. Not compiled.
+- Additive, moved from a host: `Dispatcher::with_max_in_flight` (a request past the cap answers a retryable `busy`; `shutdown` and `ping` are never refused) and `Dispatcher::with_init_method` (it succeeds at most once, then `already_initialised`). Both off by default. Written, not compiled.
+- Moved from a host, written, not compiled: `worker_cli`, `Fit::halving`, `read_worker::{unsupported, invalid, internal}`.
+- Additive, moved from a host: `From<JobError> for ServiceError` (feature `service`). Written, not compiled.
 - Fix: a job whose settlement journal file cannot be read is no longer run again; it counts as unsettled until the file reads, is set aside or is gone (`UnsettledRecovery::Rerun` still runs it). Recovery reads the file again; no reopen is needed.
 - Fix: a job cancelled around a retryable error ends cancelled, not paused, and the pause error is not written onto it; the write checks the row in its own transaction and the outcome is read after it.
 - Fix: `set_ext_later` reports what became of the held extension write it merged into: `Written`, its error when given up, or `Deferred` while still held, even if another flush gives it up right afterwards. A refused held delete of the same job does not count.

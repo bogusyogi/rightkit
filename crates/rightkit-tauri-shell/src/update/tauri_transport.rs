@@ -217,7 +217,10 @@ fn request_headers(headers: &RequestHeaders) -> Result<HeaderMap, TransportError
     }
 }
 
-fn client_policy(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+/// The HTTP policy of every update request: https only, no redirect, no referer, valid
+/// certificates. For a host that drives the updater plugin itself
+/// (`UpdaterBuilder::configure_client`).
+pub fn client_policy(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     client
         .https_only(true)
         .tls_danger_accept_invalid_certs(false)
@@ -426,10 +429,14 @@ impl UpdateTransport for TauriUpdateTransport {
         if identity(&staged.bytes) != expected {
             return Err(TransportError::Verify);
         }
-        staged
-            .update
-            .install(&staged.bytes)
-            .map_err(|_| TransportError::Interrupted)
+        // On Windows the installer ends this process and starts the app again with its first arguments.
+        #[cfg(windows)]
+        crate::lifecycle::note_open_window(&self.app);
+        staged.update.install(&staged.bytes).map_err(|_| {
+            #[cfg(windows)]
+            crate::lifecycle::forget_open_window(&self.app);
+            TransportError::Interrupted
+        })
     }
 }
 
@@ -479,6 +486,10 @@ async fn download_verified(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "transport_socket_tests.rs"]
+mod socket_tests;
 
 #[cfg(test)]
 mod tests {

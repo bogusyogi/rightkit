@@ -26,7 +26,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::{Backend, ChangePage, FieldValue, RawRecord, RecordOutcome, SavePolicy, SyncResult};
+use crate::{
+    Backend, ChangePage, FieldValue, RawRecord, RecordOutcome, SavePolicy, SyncResult,
+    UnreadableKey, UnreadableRecord,
+};
 
 /// Records (live, tombstone and hard-deleted names) one pass may hold before the feed is cut.
 pub(super) const MAX_PASS_RECORDS: usize = 20_000;
@@ -201,6 +204,19 @@ impl Backend for WindowedBackend {
         let mut page = self.inner.fetch_changes(since)?;
         self.window.account(since, &mut page);
         Ok(page)
+    }
+
+    fn fetch_readable_changes(
+        &self,
+        since: Option<&[u8]>,
+    ) -> SyncResult<(ChangePage, Vec<UnreadableRecord>)> {
+        let (mut page, unreadable) = self.inner.fetch_readable_changes(since)?;
+        self.window.account(since, &mut page);
+        Ok((page, unreadable))
+    }
+
+    fn unreadable_key(&self, record: &UnreadableRecord) -> SyncResult<UnreadableKey> {
+        self.inner.unreadable_key(record)
     }
 
     fn fetch_record(&self, record_name: &str) -> SyncResult<Option<RawRecord>> {

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
@@ -299,7 +300,9 @@ test("production assemble-app (mac): prepare, outer build, bundle, binding, veri
   };
   const result = await assembleApp({ root: f.root, config, opts: parseAssembleArgs(["--platform", "mac", "--build"]), env: {}, deps });
   assert.equal(result.output, path.join(f.root, "dist/staging/Demo.app"));
-  assert.deepEqual(log.slice(0, 2), ["pnpm exec right-release stage-sidecar [mode]", "build-outer release"], "prepare before the outer build");
+  // Windows has no pnpm.exe, so the step runs as node and this package's own CLI.
+  const prepare = process.platform === "win32" ? `${process.execPath} ${fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url))}` : "pnpm exec right-release";
+  assert.deepEqual(log.slice(0, 2), [`${prepare} stage-sidecar [mode]`, "build-outer release"], "prepare before the outer build");
   const binding = JSON.parse(fs.readFileSync(path.join(f.root, "dist/staging/payload-binding.json"), "utf8"));
   assert.equal(binding.devOnly, false);
   assert.equal(binding.files["Contents/Helpers/democli"], sha("cli-bytes"));

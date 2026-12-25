@@ -149,10 +149,12 @@ extra_build = [
 ]
 
 # The Quick Access fill plans and their tests are in the desktop module, off by default.
+
 [workspace.rightkit-automation]
 features = "desktop-context"
 
 # The orders against a real, hidden window (tests/live_window), off by default.
+
 [workspace.rightkit-control]
 features = "live-window-test"
 
@@ -161,6 +163,7 @@ features = "live-window-test"
 features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
+
 [workspace.rightkit-password-vault]
 features = "engine,os-keystore,broker,client,protected-unlock,root-key"
 
@@ -177,6 +180,7 @@ features = "client"
 features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
 # The keyring set replaces the loader the trust-gate tests use, so its sign-in tests run by themselves.
@@ -188,7 +192,8 @@ extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_m
 features = "host"
 
 [workspace.rightkit-agent-tools]
-features = "grants-sqlite"
+# grants-sqlite leaves the SQLite provider to the host; right-ctl built here has no host, and Windows has no system SQLite.
+features = "file-commands,grants-sqlite,rightkit-db/bundled"
 # The demo set builds the same right-ctl program as the default set: its test runs here, then the default program is put back.
 extra_reads = ["qa/go/programs", "qa/go/go.mod"]
 extra_build = [
@@ -216,6 +221,7 @@ features = "workflow"
 features = "legion"
 
 # Its program is tested from outside in Go, as are those of rightkit-agent-tools and rightkit-context.
+
 [workspace.rightkit-contracts]
 extra_reads = ["qa/go/programs", "qa/go/go.mod", "contracts/fixtures"]
 extra_tests = [
@@ -247,6 +253,7 @@ features = "models,vault-jni"
 # default stays 27.2.12479018 everywhere else. setup resolves the Gradle plugins and libraries from the repositories
 # settings.gradle.kts names (a first run downloads them). Models and credentials with the Rust-generated bindings are a
 # separate step (b), not written here.
+
 [workspace.rightkit-android-kotlin]
 dir = "."
 kind = "node"
@@ -289,15 +296,19 @@ features = "tauri"
 
 [workspace.rightkit-review]
 features = "code,minimize,render-qa"
+
 [workspace.rightkit-workflow]
 features = "sequence,control_plane"
+
 [workspace.rightkit-logs]
-features = "tracing"
+features = "tracing,timeline"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
+
 [workspace.rightkit-send]
 extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
 extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
 # The application picks the SQLite library; Windows has none of its own to link.
+
 [workspace.rightkit-bench]
 extra_b = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib --no-run" }]
 extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
@@ -321,7 +332,7 @@ features = "extract,forms,host,optimize,raster,redact"
 features = "assembly"
 
 [workspace.rightkit-app-settings]
-features = "sql"
+features = "bridge,sql"
 
 [workspace.rightkit-asr]
 features = "cohere,onnx-tdt"
@@ -341,7 +352,7 @@ features = "diagnostics,window-errors"
 features = "execution"
 
 [workspace.rightkit-daemon]
-features = "engine-cli,remote-loopback"
+features = "app-client,engine-cli,remote-loopback"
 
 [workspace.rightkit-fs]
 features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
@@ -371,11 +382,13 @@ extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-
 features = "store"
 
 # These features change what the crate does, so their tests have a step of their own.
+
 [workspace.rightkit-dictation-models]
 extra_b = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib --no-run"]
 extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib model_download_grant"]
 
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
+
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
 # A build without a cipher must refuse a key.
@@ -399,7 +412,7 @@ features = "broker"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
-features = "cipher,drive,http,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
+features = "cipher,drive,http,memory-rows,transcripts,history-recovery,transcript-host,rightkit-db/sqlcipher-libtomcrypt"
 
 [workspace.rightkit-transcript-library]
 features = "store"
@@ -422,14 +435,19 @@ features = "project-budgets"
 [workspace.rightkit-agent-task-journal]
 features = "cli-run,tool-broker"
 
+[workspace.rightkit-contrast]
+features = "engine-commands"
+
 [workspace.rightkit-tauri-shell]
-features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
+features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
+
 [workspace.rightkit-overlay-win]
 features = "interactive-desktop"
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
+
 [workspace.ax-go]
 dir = "ax"
 kind = "go"
@@ -1029,6 +1047,7 @@ package = [
 ]
 
 # Mac only: the Swift package's macOS build and tests, then its generic iOS and watchOS builds.
+
 [workspace.rightkit-swift]
 dir = "."
 kind = "node"
@@ -1039,6 +1058,7 @@ timeout_s = 3600
 tests = ["node scripts/ci/publish-swift.mjs qualify", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
 
 # Mac only: the screen-record helper rightkit-record launches (a Swift package of its own) and its wire tests.
+
 [workspace.rightkit-record-helper]
 dir = "."
 kind = "node"
@@ -1133,7 +1153,7 @@ package = [
 features = "assemble,browser-source,encode,engine-commands,server"
 
 [workspace.rightkit-http]
-features = "async,gzip,untrusted"
+features = "async,gzip,http2,untrusted"
 
 [workspace.rightkit-oauth]
 features = "gateway-async,google,server"
@@ -1142,6 +1162,7 @@ features = "gateway-async,google,server"
 features = "agent_media"
 
 # Their tests sit in source files behind these features.
+
 [workspace.rightkit-autoedit]
 features = "engine-commands"
 
@@ -1153,3 +1174,12 @@ features = "filename-index"
 
 [workspace.rightkit-typeset]
 features = "latex,embedded-fonts"
+
+[workspace.rightkit-disk-cleanup]
+features = "encode"
+
+[workspace.rightkit-speech-client]
+features = "dictation"
+
+[workspace.rightkit-scheduler]
+features = "sync,jobs"

@@ -77,7 +77,13 @@ pub trait Host: Send + Sync + 'static {
     /// Runs first on the scan and watch threads.
     fn index_thread(&self) {}
     /// A scan of `root` finished and was not cancelled.
-    fn scanned(&self, _root: &Path, _report: &ScanReport) {}
+    fn scanned(&self, root: &Path, report: &ScanReport) {
+        if root == self.home().as_path() {
+            self.home_scanned(report);
+        }
+    }
+    /// A scan of [`Host::home`] finished, as [`Host::scanned`] reports by default.
+    fn home_scanned(&self, _report: &ScanReport) {}
     /// An earlier scan of `root` the host still holds, and when it ran.
     fn saved_scan(&self, root: &Path) -> Option<(ScanReport, u64)>;
 }
@@ -244,6 +250,29 @@ fn apply_names(rows: &mut NameIndex, folder: &Path, fresh: Option<&NameIndex>) -
         (None, None) => true,
         (None, Some(sub)) => rows.add_subtree(sub),
     }
+}
+
+/// The name shown for a scanned root: `home_label` for the home folder, `disk_label` for `/`,
+/// the drive for a Windows drive root, else the folder's own name.
+pub fn default_root_label(root: &Path, home: &Path, home_label: &str, disk_label: &str) -> String {
+    if root == home {
+        home_label.into()
+    } else if root == Path::new("/") {
+        disk_label.into()
+    } else if root.file_name().is_none() {
+        root.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_string()
+    } else {
+        root.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "/".into())
+    }
+}
+
+/// Whether a scan log line reports a finished scan.
+pub fn is_scan_done_line(line: &str) -> bool {
+    line.starts_with("scan ") && line.contains(" done: ")
 }
 
 fn row_of(hit: Hit) -> Row {
@@ -1067,6 +1096,32 @@ impl<H: Host> StorageIndex<H> {
             has_dates,
             source: "saved_scan",
         })
+    }
+
+    /// Search that prefers the host's live index: with no date range asked, its hits answer,
+    /// inside the scanned root or not, filtered by size and cut to the limit. Without an answer
+    /// the saved scan is searched.
+    pub fn search_live_first(
+        &'static self,
+        search: &Search,
+        live: impl FnOnce(&Search) -> Option<(Vec<Row>, &'static str)>,
+    ) -> Result<SearchResult, String> {
+        if search.changed.is_none()
+            && let Some((hits, source)) = live(search)
+        {
+            let rows = hits
+                .into_iter()
+                .filter(|row| search.min_bytes.is_none_or(|min| row.bytes > min))
+                .take(search.limit)
+                .collect();
+            return Ok(SearchResult {
+                rows,
+                undated: 0,
+                has_dates: false,
+                source,
+            });
+        }
+        self.search(search)
     }
 
     /// The scanned root, when `path` lies inside it.

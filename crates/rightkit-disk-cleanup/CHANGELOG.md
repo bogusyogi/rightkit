@@ -1,8 +1,37 @@
 # Changelog
 
 ## 0.2.8
+
+- Additive, not compiled: `rules::INITIAL_PACK_JSON`, the initial rule pack, so a host reads it from here instead of keeping a copy.
+- Additive, moved from an app, not compiled: `cleanup_runs::{cached_report, restore_fields, move_to_trash}` (the Trash move refuses off macOS and Windows), `cleanup_scan::Activity::moved` and `folder_growth::BackgroundSaves::{latest_scan, growth}`, which wait for saves under way.
+- Changed before its first release, not compiled: `compress_run::compress_path` takes `enabled` first and answers `CompressPathError::Off` without it.
+- `storage_search::Changed::from_value`, a raw `changed` argument. Moved from a host app. Additive. Not compiled.
+- Additive, moved from an app, not compiled: `item_actions::reveal_item`.
+- Additive, moved from a host, not compiled: `installer_card::{ImageChoice, InstallerCard::choices}`, the answers the card offers.
+- Additive, moved from a host, not compiled: `MountedDisk` from the system monitor's `DiskStatus`.
+
+- Additive, moved from a host, not compiled: `cleanup_runs::background_scan_and_save`, `duplicates::scan_folder_when`, `folder_growth::{history_copy, BackgroundSaves::save_history}` and `storage_index::Host::home_scanned`, which `Host::scanned` now calls for a scan of the home folder. Adds `rightkit-sys` and, on macOS, `rightkit-sysmem`.
+- Additive, from a host, written, not compiled: `item_actions::{PREVIEW_REPLY_BYTES, fits_reply}`, the preview size one engine reply carries; the host words the refusal.
+- Additive, moved from an app, not compiled: `cli::volumes::has_no_drive` and `scan_summary::bounded_reclaim`.
+- Additive, written, not compiled: `compress_run::{compress_status, CompressStatus, ffmpeg_beside_app, FfmpegMissing, DEFAULT_QUALITY, VIDEO_LIMIT}`.
+- Rule pack 2: 276 cleanup rules ported from Kudu's rule data (macOS and Windows per-user caches and logs; 92 safe, 184 review), reviewed per bogusyogi/rightkit#1530; Kudu's MIT notice ships in `NOTICE`.
+- `volume_usage`: sysinfo 0.40 returns the disk list as a `Result`; an unreadable list leaves the usage unknown (it no longer fails to compile).
+- Additive, moved from a host, not compiled: `cli::cleanup::{LONG_CALL_WAIT, is_long_call, supported_home, scan_report}`.
+- Fixed (Windows): a drive whose Recycle Bin cannot be read (a locked one) no longer fails the undo and the history of items on another drive. Needs `rightkit-fs` 0.5.6. Written, not compiled.
+- Fixed, not compiled: `cleanup_scan` apply measured an item's size after its liveness checks, so a program that started during a long measure could have its folder moved to Trash while in use. The measure now runs first, and the process list is read right before the checks that use it.
+- Additive, from a host: `drive_list` and additions to `cleanup_runs`, `compress_run`, `storage_index` and `cli::volumes`. Written, not compiled.
+- `cli::volumes::MountedDisk`, in no published version yet, gains `not_responding`; `cli::volumes::is_disk_image_within` is public. Written, not compiled.
+- Additive, moved from a host: `installer_card::ImageCardFlow` (Windows), the card for a mounted installer image. Not compiled or run.
+- Moved from a host, written, not compiled: `export`, `cli::{scan, history, browse, duplicates}`, `scan::ScanAnswer`, `scan_summary::{rank_folders, reclaim_estimate}`, `history::growth_gap`, `volumes::reclaimable_worth_showing`; `cli::CliFailure` is now `rightkit-app-cli`'s.
+- Additive: `cli::requests` and `cli::storage` (bounded scan, saved-scan summary, storage, permission and compression params); written, not compiled.
 - Compatible number kept on purpose: `CleanupRule` and `Finding` gain public fields. The crate makes both itself; no caller builds one as a literal.
 - Additive, moved from a host: `volumes::share_of` and `volumes::capacity` on unix, which run `mount` and `df`. Not compiled.
+- A duplicate scan offered a copy in the Trash as the one to keep; Trash folders are now left out, and such a copy is refused as the kept one. Not compiled.
+- A duplicate extra changed or replaced while it was being compared was still moved to the Trash; it now stays. Not compiled.
+- A duplicate scan of `/` read files on network drives mounted below it; those folders are now skipped. Not compiled.
+- A failed copy to another drive moved the destination to the Trash, with anything others had put there; it now stays, and the message names it. Not compiled.
+- A file written while its folder was copied to another drive lost the later bytes to the Trash; the original now stays and the message says where the copy is. Not compiled.
+- The storage summary said it was kept up to date after a restart, a stopped scan or a lost watch; it now says so only while a watch runs. Not compiled.
 
 ## 0.2.7
 
@@ -55,11 +84,6 @@
 ## 0.2.0
 
 - Breaking for dependents: dependency requirements `rightkit-app-settings` 0.3 -> 0.4. 0.1.2 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.2.0 instead of changing 0.1.2 in place (#1572). No source change in this crate since 0.1.2.
-
-## Unreleased
-
-- Rule pack 2: 276 cleanup rules ported from Kudu's rule data (macOS and Windows per-user caches and logs; 92 safe, 184 review), reviewed per bogusyogi/rightkit#1530; Kudu's MIT notice ships in `NOTICE`.
-- `volume_usage`: sysinfo 0.40 returns the disk list as a `Result`; an unreadable list leaves the usage unknown (it no longer fails to compile).
 
 ## 0.1.2 (unpublished)
 

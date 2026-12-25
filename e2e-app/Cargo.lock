@@ -6143,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -6175,7 +6175,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -6184,9 +6184,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-app-cli"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-wait",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-app-settings"
 version = "0.4.7"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-fs",
  "rightkit-wait",
  "serde",
@@ -6254,13 +6265,14 @@ dependencies = [
 name = "rightkit-automation"
 version = "0.7.15"
 dependencies = [
+ "rightkit-wait",
  "serde_json",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "rightkit-autostart"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -6359,7 +6371,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -6376,6 +6388,7 @@ version = "0.5.18"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
+ "rightkit-crypto",
  "secret-service",
  "serde",
  "serde_json",
@@ -6395,15 +6408,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -6416,7 +6431,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "libc",
  "rightkit-fs",
@@ -6501,6 +6516,8 @@ name = "rightkit-fs"
 version = "0.5.6"
 dependencies = [
  "libc",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "zeroize",
@@ -6513,6 +6530,7 @@ dependencies = [
  "libc",
  "memchr",
  "memmap2",
+ "unicode-normalization",
  "windows 0.62.2",
 ]
 
@@ -6534,7 +6552,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -6571,7 +6589,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
@@ -6590,6 +6608,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "rightkit-credentials",
+ "rightkit-fs",
  "rightkit-http",
  "serde",
  "serde_json",
@@ -6868,7 +6887,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-roots"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -6975,8 +6994,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "libc",
@@ -8961,6 +8988,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
+ "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",

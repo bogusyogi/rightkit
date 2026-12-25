@@ -296,6 +296,10 @@ impl ClientNativeEntitlementSource {
             device_binding,
             clock_initialized: record.clock_initialized,
             revision: revision.to_owned(),
+            lease_end: record
+                .lease
+                .as_ref()
+                .map(|lease| crate::lifecycle::lease_end(lease.expires_at, lease.grace_seconds)),
         }))
     }
 

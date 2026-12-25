@@ -171,10 +171,17 @@ fn permission_prompt_flag_is_only_the_stdio_control_channel() {
                 file.display()
             );
         }
-        assert!(
-            !source.contains("mcp__"),
+        // `claude.rs` spells the prefix once: the name it reports for a connector call, which
+        // host guards recognise an outside tool by. It names no tool to the CLI.
+        let connector_name = usize::from(name == "claude.rs");
+        assert_eq!(
+            source.matches("mcp__").count(),
+            connector_name,
             "{} names an MCP tool",
             file.display()
         );
+        if name == "claude.rs" {
+            assert!(source.contains("Some(format!(\"mcp__{server}__{name}\"))"));
+        }
     }
 }

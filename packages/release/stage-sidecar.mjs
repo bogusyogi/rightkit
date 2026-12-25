@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { resolveCommand } from "./command-resolve.mjs";
+import { ffmpegConfigurationProblem, ffmpegEncoderProblem } from "./ffmpeg-license.mjs";
 import { carriedCargoMapOf } from "./stage-seam.mjs";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { directCargoPath, directHost, managedHost, nonCompilingCargoEnv, runCargoSync } from "./managed-cargo.mjs";
@@ -82,7 +83,7 @@ const KEYS = Object.freeze({
   "native-library": ["kind", "library", "version", "catalog", "resourceDir", "licenseDir", "cacheDir", "as", "files", "companions", "source", "platforms"],
   resource: ["kind", "from", "to", "sha256", "machO", "clean", "platforms"],
   command: ["kind", "name", "cmd", "args", "cwd", "output", "externalBin", "dest", "sha256", "clean", "platforms"],
-  remote: ["kind", "name", "url", "sha256", "latest", "dest", "to", "size", "extract", "extractTree", "extractKind", "memberSha256", "executable", "clean", "platforms"],
+  remote: ["kind", "name", "url", "sha256", "latest", "dest", "to", "size", "extract", "extractTree", "extractKind", "memberSha256", "keptByMember", "executable", "clean", "platforms"],
   cmake: ["kind", "name", "repo", "commit", "target", "output", "cmakeArgs", "platformArgs", "generator", "platformGenerators", "architecture", "cmakeBin", "smoke", "sha256", "dest", "clean", "platforms"],
   prebuilt: ["kind", "name", "from", "manifest", "dest", "platforms"],
 });
@@ -493,10 +494,11 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
         if (item.extract === undefined) errors.push(`${where}: extractKind "nsis" needs extract (the installer member path, e.g. bin/smartctl.exe)`);
         if (typeof item.memberSha256 !== "string" || !SHA256.test(item.memberSha256)) errors.push(`${where}: extractKind "nsis" requires memberSha256 (the extracted member's lowercase 64-hex SHA-256); an NSIS member is never staged unpinned`);
       }
+      if (item.keptByMember !== undefined && (typeof item.keptByMember !== "boolean" || item.memberSha256 === undefined || item.extractKind !== undefined)) errors.push(`${where}: keptByMember must be a boolean and needs extract with memberSha256, without extractKind`);
       if (item.executable !== undefined && typeof item.executable !== "boolean") errors.push(`${where}: executable must be a boolean`);
       const clean = cleanOf();
       if (dest && !skipped) claim(dest, where);
-      Object.assign(entry, { name, url: item.url, ...(latest ? { latest } : { sha256: item.sha256 }), dest, ...(item.extractKind ? { extractKind: item.extractKind } : {}), ...(item.size ? { size: item.size } : {}), ...(item.extract ? { extract: item.extract } : {}), ...(extractTree ? { extractTree } : {}), ...(item.memberSha256 ? { memberSha256: item.memberSha256 } : {}), ...(item.executable ? { executable: true } : {}), ...(clean ? { clean } : {}) });
+      Object.assign(entry, { name, url: item.url, ...(latest ? { latest } : { sha256: item.sha256 }), dest, ...(item.extractKind ? { extractKind: item.extractKind } : {}), ...(item.size ? { size: item.size } : {}), ...(item.extract ? { extract: item.extract } : {}), ...(extractTree ? { extractTree } : {}), ...(item.memberSha256 ? { memberSha256: item.memberSha256 } : {}), ...(item.keptByMember ? { keptByMember: true } : {}), ...(item.executable ? { executable: true } : {}), ...(clean ? { clean } : {}) });
     } else if (item.kind === "cmake") {
       const name = item.name;
       if (typeof name !== "string" || !NAME.test(name) || /\.exe$/i.test(name) || name !== path.basename(name)) errors.push(`${where}: name must be a bare sidecar name (no path, no .exe, no target triple)`);
@@ -1254,13 +1256,12 @@ function probeFfmpegBinary(ctx, { file, tool, target, policy, row }) {
     for (const flag of row.requiredConfigureFlags) if (!tokens.has(flag)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} lacks catalog configure flag ${flag}`, { file });
     if (tool === "ffmpeg") for (const flag of policy.forbidConfigureFlags ?? []) if (tokens.has(flag)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} has forbidden configure flag ${flag}`, { file });
   }
-  for (const flag of ["--disable-gpl", "--disable-nonfree"]) if (!configuration.includes(flag)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} was not built with ${flag}; the LGPL redistribution terms do not hold`, { file });
-  const enabled = /--enable-(gpl|nonfree|libx264|libx265|libxvid|libfdk-aac)\b/.exec(configuration);
-  if (enabled) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} was built with --enable-${enabled[1]}; it cannot ship under the LGPL`, { file });
+  const unlicensed = ffmpegConfigurationProblem(configuration);
+  if (unlicensed) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `${tool} ${unlicensed}`, { file });
   if (tool === "ffmpeg") {
     const encoders = text(ctx.run(file, ["-hide_banner", "-encoders"], { cwd: ctx.appRoot, env: ctx.env }), "-encoders");
-    const gpl = /\b(libx264|libx264rgb|libx265|libxvid|libfdk_aac)\b/.exec(encoders);
-    if (gpl) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `ffmpeg lists the ${gpl[1]} encoder; it cannot ship under the LGPL`, { file });
+    const unlicensedEncoder = ffmpegEncoderProblem(encoders);
+    if (unlicensedEncoder) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `ffmpeg ${unlicensedEncoder}`, { file });
     if (isObject(policy)) {
       const names = new Set(encoders.split(/\r?\n/).map((line) => line.trim().split(/\s+/)).filter(([flags, name]) => /^[VAS][A-Z.]{5}$/.test(flags ?? "") && name !== "=").map((columns) => columns[1]));
       for (const name of policy.encoders ?? []) if (!names.has(name)) fail("STAGE_SIDECAR_FFMPEG_PROBE_FAILED", `ffmpeg lacks encoder ${name}`, { file });
@@ -1294,7 +1295,9 @@ async function stageFfmpegSlice(entry, ctx, resolved, { config, t, writeNotices,
     const contentDigest = catalogContentDigest(fs.readFileSync(file.stagedPath), t.arch);
     if (contentDigest !== file.contentSha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `${file.tool} staged with content digest ${contentDigest}, the approved catalog row ${file.artifactId} says ${file.contentSha256}`, { expected: file.contentSha256, actual: contentDigest });
     const probe = entry.probe ? probeFfmpegBinary(ctx, { file: file.stagedPath, tool: file.tool, target: t, policy: entry.probe, row: plan.rows.find((row) => row.tool === file.tool) }) : undefined;
-    return { kind: "ffmpeg", name: file.tool, path: rel(ctx, file.stagedPath), sha256: file.preSignSha256, sizeBytes: file.preSignSizeBytes, changed: null, catalogRow: file.artifactId, version: file.version, catalogContentSha256: file.contentSha256, ...(file.variant ? { variant: file.variant } : {}), externalBin: !flat, license: "LGPL-2.1-or-later", notices, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}) };
+    const { attribution, sourceSha256 } = plan.rows.find((row) => row.id === file.artifactId);
+    const upstream = { sourceArchive: { url: attribution.sourceUrl, sha256: sourceSha256 }, ...(attribution.components ? { components: attribution.components } : {}) };
+    return { kind: "ffmpeg", name: file.tool, path: rel(ctx, file.stagedPath), sha256: file.preSignSha256, sizeBytes: file.preSignSizeBytes, changed: null, catalogRow: file.artifactId, version: file.version, catalogContentSha256: file.contentSha256, ...(file.variant ? { variant: file.variant } : {}), externalBin: !flat, license: "LGPL-2.1-or-later", notices, ...upstream, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}) };
   });
   return { plan, rows };
 }
@@ -1330,7 +1333,7 @@ async function stageFfmpegUniversal(entry, ctx, resolved) {
     const probe = entry.probe ? probeFfmpegBinary(ctx, { file: dest, tool, target: ctx.target, policy: entry.probe, row }) : undefined;
     return {
       kind: "ffmpeg", name: tool, path: rel(ctx, dest), ...merged, sourceSha256: merged.sha256, catalogRow: parts.map(({ row }) => row.catalogRow).join("+"), version: parts[0].row.version,
-      externalBin: !entry.resourceDir, license: "LGPL-2.1-or-later", notices, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}),
+      externalBin: !entry.resourceDir, license: "LGPL-2.1-or-later", notices, sourceArchive: parts[0].row.sourceArchive, components: parts[0].row.components, ...(probe ? { probe } : {}), ...(isObject(entry.probe) ? { probePolicySha256: ctx.strictProbeDigests.get(entry.index) } : {}),
       slices: parts.map(({ slice, row }) => ({ triple: slice.triple, sha256: row.sha256, catalogRow: row.catalogRow, catalogContentSha256: row.catalogContentSha256 })),
     };
   });
@@ -1822,7 +1825,7 @@ export function sharedDownloadCache(ctx) {
   return path.resolve(dir, "remote");
 }
 
-async function ensureCachedDownload(ctx, { url, sha256, size }) {
+async function ensureCachedDownload(ctx, { url, sha256, size, keptByMember }) {
   const { fs } = ctx;
   const shared = sharedDownloadCache(ctx);
   const local = path.resolve(ctx.cacheRoot, REMOTE_CACHE_DIR, sha256);
@@ -1838,12 +1841,16 @@ async function ensureCachedDownload(ctx, { url, sha256, size }) {
   const bytes = Buffer.from(await response.arrayBuffer());
   if (size !== undefined && bytes.length !== size) fail("STAGE_SIDECAR_HASH_MISMATCH", `${url} is ${bytes.length} bytes, expected ${size}; nothing staged`, { expectedSize: size, actualSize: bytes.length });
   const actual = sha256Of(bytes);
-  if (actual !== sha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `${url} downloaded as ${actual}, expected ${sha256}; nothing staged`, { expected: sha256, actual });
-  fs.mkdirSync(path.dirname(cached), { recursive: true });
-  const temporary = `${cached}.tmp-${ctx.pid}`;
+  const drifted = actual !== sha256;
+  if (drifted && !keptByMember) fail("STAGE_SIDECAR_HASH_MISMATCH", `${url} downloaded as ${actual}, expected ${sha256}; nothing staged`, { expected: sha256, actual });
+  if (drifted) ctx.warn(`stage-sidecar: ${url} downloaded as ${actual}, pinned ${sha256}; its pinned member decides. Review the archive.`);
+  // A changed archive is kept under its own digest, never under the pin.
+  const kept = drifted ? path.resolve(ctx.cacheRoot, REMOTE_CACHE_DIR, actual) : cached;
+  fs.mkdirSync(path.dirname(kept), { recursive: true });
+  const temporary = `${kept}.tmp-${ctx.pid}`;
   fs.writeFileSync(temporary, bytes);
-  fs.renameSync(temporary, cached);
-  return { cached, fromCache: false };
+  fs.renameSync(temporary, kept);
+  return { cached: kept, fromCache: false, ...(drifted ? { archiveSha256: actual } : {}) };
 }
 
 async function stageRemoteTree(entry, ctx, { cached, fromCache, dest }) {
@@ -1882,7 +1889,11 @@ async function stageRemote(declared, ctx) {
   const { appRoot, fs } = ctx;
   const entry = declared.latest ? { ...declared, sha256: await resolveLatestDigest(ctx, declared) } : declared;
   const dest = path.resolve(appRoot, entry.dest);
-  const { cached, fromCache } = await ensureCachedDownload(ctx, entry);
+  // keptByMember: the pinned member is what counts, so a dest that already holds it needs no archive.
+  if (entry.keptByMember && fs.existsSync(dest) && sha256Of(fs.readFileSync(dest)) === entry.memberSha256) {
+    return [{ kind: "remote", name: entry.name, path: rel(ctx, dest), ...copyInto(ctx, dest, dest, { executable: entry.executable === true }), sourceSha256: entry.memberSha256, url: entry.url, cached: true, externalBin: false, member: entry.extract, memberSha256: entry.memberSha256 }];
+  }
+  const { cached, fromCache, archiveSha256 = entry.sha256 } = await ensureCachedDownload(ctx, entry);
   if (entry.extractTree) return stageRemoteTree(entry, ctx, { cached, fromCache, dest });
   let source = cached;
   let scratch;
@@ -1900,7 +1911,7 @@ async function stageRemote(declared, ctx) {
     const copied = copyInto(ctx, source, dest, { executable: entry.executable === true });
     const expected = entry.extract ? entry.memberSha256 : entry.sha256;
     if (expected && copied.sha256 !== expected) fail("STAGE_SIDECAR_HASH_MISMATCH", `staged ${entry.dest} is ${copied.sha256}, expected ${expected}`, { expected, actual: copied.sha256 });
-    return [{ kind: "remote", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256: memberSha256 ?? entry.sha256, url: entry.url, cached: fromCache, externalBin: false, ...(declared.latest ? { latest: { checksums: declared.latest.checksums, resolvedSha256: entry.sha256 } } : {}), ...(entry.extract ? { archiveSha256: entry.sha256, member: entry.extract, memberSha256 } : {}), ...(entry.extractKind ? { extractKind: entry.extractKind } : {}) }];
+    return [{ kind: "remote", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256: memberSha256 ?? entry.sha256, url: entry.url, cached: fromCache, externalBin: false, ...(declared.latest ? { latest: { checksums: declared.latest.checksums, resolvedSha256: entry.sha256 } } : {}), ...(entry.extract ? { archiveSha256, member: entry.extract, memberSha256 } : {}), ...(entry.extractKind ? { extractKind: entry.extractKind } : {}) }];
   } finally {
     if (scratch) ctx.removeDir(scratch);
   }

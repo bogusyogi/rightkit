@@ -357,3 +357,25 @@ test("sync refuses when this build has no sync origin", async () => {
   assert.equal(await refusedCode(h, "sync.pass", {}), "invalid");
   assert.equal(probe.steps.length, 0);
 });
+
+test("a pass after another tab saved an item sends nothing, keeps the item and closes the vault until it is unlocked", async () => {
+  const backend = new Backend();
+  const probe = newProbe();
+  const h = await prepared(backend, probe);
+  const other = new CiphertextStore(backend);
+  await other.readVault();
+  await other.apply({
+    putCollections: [],
+    putRevisions: [{ revisionId: "rev_1", itemId: "item_1", collectionId: "col_1", epoch: 1, tombstone: false, parents: [], bytes: Uint8Array.from([1]) }],
+    deleteRevisionIds: [],
+    enqueue: [{ opId: "op_1", revisionId: "rev_1", attempts: 0, createdAt: 1 }],
+    dequeue: [],
+  });
+  assert.equal(await refusedCode(h, "sync.pass", {}), "stale");
+  assert.equal(probe.steps.length, 0);
+  assert.deepEqual([backend.count("pending"), backend.count("revisions")], [1, 1]);
+  assert.equal(await refusedCode(h, "query_metadata", { query: "" }), "locked");
+  await ok(h, "unlock", { password: PASSWORD });
+  await ok(h, "sync.pass", {});
+  assert.equal(probe.steps.length, 1);
+});

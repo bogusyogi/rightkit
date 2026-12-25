@@ -124,7 +124,7 @@ pub struct ResolvedModel {
 pub struct ModelStore {
     models_root: PathBuf,
     app_id: String,
-    http: Option<ModelHttp>,
+    pub(crate) http: Option<ModelHttp>,
 }
 
 impl std::fmt::Debug for ModelStore {

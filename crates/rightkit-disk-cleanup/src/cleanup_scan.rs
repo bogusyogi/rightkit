@@ -1322,6 +1322,14 @@ pub fn bin_entry_matches(item: &ActivityItem, deleted_at: i64, bin_size: Option<
     true
 }
 
+impl Activity {
+    /// When the run moved something and how many bytes, for a history of moves. `None` for a run
+    /// that moved no item.
+    pub fn moved(&self) -> Option<(u64, u64)> {
+        (!self.items.is_empty()).then_some((self.at, self.bytes))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Activity {
     pub id: String,
@@ -2609,7 +2617,7 @@ fn revalidate(
     request: &Request,
     pack: &CleanupPack,
     home: &Path,
-    running: &[String],
+    running: &mut RunningProvider<'_>,
 ) -> Result<(PathBuf, u64, (u64, u64)), String> {
     let wanted: (u64, u64) = match (request.dev.parse(), request.ino.parse()) {
         (Ok(dev), Ok(ino)) => (dev, ino),
@@ -2658,20 +2666,23 @@ fn revalidate(
             _ => return Err("Modified since the scan".into()),
         }
     }
-    match in_use(rule, &display_name(&path), running)? {
+    // The measure walks the whole item, so it runs before the liveness checks;
+    // a program that starts during it is then seen by them, not missed.
+    let bytes = match rule.measurement {
+        Measurement::Allocated => measure(&path).0,
+        Measurement::CloneAware => {
+            let mut budget = CLONE_AWARE_BUDGET;
+            measure_clone_aware(&path, &mut budget).1.unwrap_or(0)
+        }
+    };
+    let live = running().map_err(|why| format!("Can't tell which programs are running: {why}"))?;
+    match in_use(rule, &display_name(&path), &live)? {
         Some(process) => Err(format!("In use: {process} is running")),
         None => {
             proven_idle(rule, &path, &md)?;
             if let Some(why) = held_open(&path) {
                 return Err(why);
             }
-            let bytes = match rule.measurement {
-                Measurement::Allocated => measure(&path).0,
-                Measurement::CloneAware => {
-                    let mut budget = CLONE_AWARE_BUDGET;
-                    measure_clone_aware(&path, &mut budget).1.unwrap_or(0)
-                }
-            };
             Ok((path, bytes, wanted))
         }
     }
@@ -2770,17 +2781,7 @@ pub fn apply_run_with_rules(
     // re-checked: a program started during review or mid-run is seen. A list that
     // cannot be had is unknown liveness, so that item is skipped.
     for request in requests {
-        let live = match running() {
-            Ok(live) => live,
-            Err(why) => {
-                result.skipped.push(Skipped {
-                    path: request.path.clone(),
-                    reason: format!("Can't tell which programs are running: {why}"),
-                });
-                continue;
-            }
-        };
-        let (path, bytes, wanted) = match revalidate(request, &pack, home, &live) {
+        let (path, bytes, wanted) = match revalidate(request, &pack, home, running) {
             Ok(ok) => ok,
             Err(reason) => {
                 result.skipped.push(Skipped {
@@ -3204,6 +3205,19 @@ pub fn restore(home: &Path, activity_id: &str) -> Result<RestoreResult, String> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_run_counts_as_a_move_only_when_it_moved_an_item() {
+        let run = |items: serde_json::Value| -> super::Activity {
+            serde_json::from_value(serde_json::json!({
+                "id": "a", "at": 7, "bytes": 3, "items": items,
+            }))
+            .unwrap()
+        };
+        assert_eq!(run(serde_json::json!([])).moved(), None);
+        let item = serde_json::json!({ "path": "/x", "trash_path": null, "bytes": 3 });
+        assert_eq!(run(serde_json::json!([item])).moved(), Some((7, 3)));
+    }
+
     use super::*;
 
     #[test]

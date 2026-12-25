@@ -206,8 +206,10 @@ test("right-release refreshes an existing workspace lock after adding members wi
   try {
     const file = path.join(r.repo, "Cargo.lock");
     const deps = fileURLToPath(new URL("./deps.mjs", import.meta.url));
+    // The refresh runs `cargo locate-project` and `cargo update` on this throwaway workspace. Neither compiles, and runCargoSync
+    // sends both to plain cargo, never the build broker. The broker guard cannot tell them from a build, so these runs opt out.
     const run = (...args) => spawnSync(process.execPath, [deps, "--cargo-lock", ...args], {
-      cwd: r.repo, encoding: "utf8", env: { ...process.env, CARGO_NET_OFFLINE: "true" },
+      cwd: r.repo, encoding: "utf8", env: { ...process.env, CARGO_NET_OFFLINE: "true", RIGHTKIT_TEST_REAL_BROKER: "1" },
     });
     const refresh = ["--manifest", "Cargo.toml", "--refresh-workspace"];
     const original = fs.readFileSync(file, "utf8");

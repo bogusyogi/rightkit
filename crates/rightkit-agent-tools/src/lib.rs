@@ -23,6 +23,8 @@ pub mod applicability;
 pub mod backends;
 pub mod contract_entry;
 pub mod exposure;
+#[cfg(feature = "file-commands")]
+pub mod file_commands;
 pub mod file_open;
 pub mod grants;
 #[cfg(windows)]
@@ -34,6 +36,7 @@ mod model_commands;
 mod peer;
 mod spec;
 mod toolbox;
+pub mod utility_specs;
 pub mod windows_identity;
 
 pub use applicability::{AgentRole, ApplicabilityError, ApplicabilityRecord, APPLICABILITY_KEY};

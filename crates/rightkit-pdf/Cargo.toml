@@ -61,7 +61,7 @@ pdf-extract = { version = "0.12", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 # The one writer behind a commit (temp sibling, flush, rename, directory sync). `fs` is the smallest
 # feature set that has `AtomicWriter`; `json`, `lock` and `digest` are not needed.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 
 # The PDFKit backend of the `host` feature (macOS only; the target table keeps them out of every other
 # platform's build even with the feature on). Versions match rightkit-tauri-shell's objc2 family.
@@ -75,7 +75,7 @@ block2 = { version = "0.6.2", optional = true }
 # Windows file identity (volume serial + file id) read from an opened handle; see `commit.rs`. Only
 # that: the file replacement itself is rightkit-fs's.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true }
 
 # Test-only: the JSON wire-shape tests in model, inspect and compose (the optional normal
 # dependency of the same name exists only with `edit`).

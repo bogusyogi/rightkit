@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.1
+- Security: an inject to a file names its absolute path and whether it is overwritten in the owner request (`owner::ask_to_write`), writes that path only, never through a symbolic link, and refuses what is not a regular file. `write_private` with `overwrite` replaces the file instead of truncating it. Needs an engine that answers `names_target`. Not compiled. (audit 021-1)
 
 - With `client`: `run_cli` is the whole command program. The app passes its names, commands, engine, suite and waiting message.
 - `owner::read_one` asks for one field, and `owner::pause` is the wait a command program passes.

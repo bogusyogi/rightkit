@@ -43,6 +43,19 @@ test("renderNpmNotices uses packaged license files, labelled fallbacks, and esca
   assert.ok(out.html.indexOf("<h2>alpha") < out.html.indexOf("<h2>isarray") && out.html.indexOf("<h2>isarray") < out.html.indexOf("<h2>zeta"));
 });
 
+test("renderNpmNotices reads LICENCE files and every installed version", () => {
+  const files = { "/p/one": ["LICENCE.md"], "/p/two": ["LICENCE.md"], "/p/three": ["LICENCE.md"] };
+  const texts = { "/p/one/LICENCE.md": "Copyright One", "/p/two/LICENCE.md": "Copyright Two", "/p/three/LICENCE.md": "Copyright One" };
+  const out = renderNpmNotices({
+    productName: "Demo", lockHash: "abc",
+    packages: [{ name: "decimal", versions: ["1", "2", "3"], paths: ["/p/one", "/p/two", "/p/three"], license: "MIT" }],
+    readNames: (dir) => files[dir.replaceAll("\\", "/")], readText: (file) => texts[file.replaceAll("\\", "/")],
+  });
+  assert.equal(out.fallbackCount, 0);
+  assert.equal(out.html.split("Copyright One").length, 2);
+  assert.match(out.html, /Copyright Two/);
+});
+
 test("a license with no file and no fallback text is an error, never invented text", () => {
   const packages = collectNpmPackages({ GPL: groups.GPL });
   assert.throws(() => renderNpmNotices({ productName: "A", version: "1", lockHash: "x", packages, readNames: () => [] }), /no SPDX fallback text for declared license "GPL"/);

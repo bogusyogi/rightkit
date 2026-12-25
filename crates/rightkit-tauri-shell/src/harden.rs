@@ -141,6 +141,22 @@ impl Hardening {
     }
 }
 
+/// `script`, a function body, kept to the webview labelled `label`. Tauri gives the label to a main frame
+/// only; a frame without one is judged by the page at the top of it: locally served is the app's own. When that
+/// page has an opaque origin (`CSP: sandbox`) it cannot be named, and the frame is judged by its own address.
+pub(crate) fn only_in(label: &str, script: &str) -> String {
+    let label = serde_json::Value::from(label);
+    format!(
+        "var rkLabel = '';\n\
+         try {{ rkLabel = String(window.__TAURI_INTERNALS__.metadata.currentWebview.label); }} catch (e) {{ rkLabel = ''; }}\n\
+         var rkTop = location, rkUp = location.ancestorOrigins;\n\
+         if (rkUp && rkUp.length) {{ try {{ rkTop = new URL(rkUp[rkUp.length - 1]); }} catch (e) {{ rkTop = location; }} }}\n\
+         var rkLocal = rkTop.protocol === 'tauri:' || rkTop.hostname === 'tauri.localhost' || rkTop.hostname === '127.0.0.1' || rkTop.hostname === 'localhost';\n\
+         if (rkLabel ? rkLabel !== {label} : !rkLocal) return;\n\
+         {script}"
+    )
+}
+
 /// Apply the native (non-DOM, non-DevTools) hardening to a freshly created webview. The DevTools
 /// settings are applied separately and unconditionally by [`crate::devtools::apply_native`];
 /// `decision` only tells this layer to leave a content webview's context menu to that layer.

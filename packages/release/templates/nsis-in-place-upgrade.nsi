@@ -21,6 +21,27 @@ ManifestDPIAwareness PerMonitorV2
 
 !define RIGHTKIT_AUTOMATIC_IN_PLACE_UPGRADE
 
+; The install rules are in templates/nsis-app-hooks.nsh, which the app's installerHooks file includes.
+; That file may also opt in to these. An app that defines none of them gets this template as it stands.
+;   !macro RK_APP_BRAND              its MUI_* colours and page wording, expanded before the first page (VERSION is known)
+;   RK_SHORTCUT_AUMID                the AUMID written on the shortcuts instead of the bundle id, and rewritten on every
+;                                    install
+;   RK_KEEP_UNINSTALLER_ON_REINSTALL an uninstall chosen on the reinstall page leaves uninstall.exe and the folder
+;   RK_HOW_TO_INSTALL_OLD_KEY        that page's subtitle reads only the old `choowHowToInstall` string
+;   RK_NO_REINSTALL_PAGE             no maintenance page at all; a disabled downgrade is then refused in every mode
+;   RK_NEVER_STOP_APP                neither installer nor uninstaller stops a running app
+;   RK_KEEP_APP_DATA                 no "delete app data" box; the uninstaller keeps app data and forgets the install folder
+;   RK_FIXED_INSTALL_ROOT            a per-user install defaults to $LOCALAPPDATA\<product>, whatever /D or an earlier install say
+;   RK_KEEP_URL_SCHEMES              the uninstaller leaves the deep-link scheme keys
+;   RK_NO_AUTO_CLOSE                 passive and update runs leave the progress window open
+;   RK_INSTALL_LOG                   steps are appended to $INSTDIR\logs\install-<version>.log
+;   RK_REFUSE_UNINSTALL_WHILE_HELD   the uninstaller removes nothing while a program runs from the install folder for
+;                                    20 s; the app defines RK_TEXT_UNINSTALL_STILL_RUNNING
+; RK_NEVER_STOP_APP also makes the installer refuse, with RK_TEXT_STILL_RUNNING, while a program still runs there.
+; A per-user install folder is closed to writes unless the app defines RK_WRITABLE_INSTALL_FOLDER.
+; An app may define RK_REQUIRED_FILE (checked in the staged copy), !macro RK_ABORT_INSTALL_FAILED STEP CODE LOG (its
+; Abort message) and !macro RK_APP_BEFORE_COPY (run before the swap).
+
 !include MUI2.nsh
 !include FileFunc.nsh
 !include x64.nsh
@@ -37,6 +58,17 @@ ${StrLoc}
 {{#if installer_hooks}}
 !include "{{installer_hooks}}"
 {{/if}}
+!ifmacrondef RK_SWAP_STAGED
+  !error "the installerHooks file must include templates/nsis-app-hooks.nsh from @rightkit/release"
+!endif
+!define RK_SEMVER
+; An app that moves or replaces files inside its install folder defines RK_WRITABLE_INSTALL_FOLDER: a moved file would
+; keep the closed folder's read-only permission. RK_VERIFIED_INSTALL, which such an app already defines, asks the same.
+; >>> rk-writable (nsis-update-over-current.test.mjs builds an installer from this block)
+!ifdef RK_VERIFIED_INSTALL
+  !define /ifndef RK_WRITABLE_INSTALL_FOLDER
+!endif
+; <<< rk-writable
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -72,6 +104,22 @@ ${StrLoc}
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
+
+; >>> rk-log
+!macro RkLog TEXT
+  !ifdef RK_INSTALL_LOG
+    ; Outside the install folder, which is closed to writes and replaced on every install.
+    CreateDirectory "$LOCALAPPDATA\${BUNDLEID}\logs"
+    ClearErrors
+    FileOpen $9 "$LOCALAPPDATA\${BUNDLEID}\logs\install-${VERSION}.log" a
+    ${IfNot} ${Errors}
+      FileSeek $9 0 END
+      FileWrite $9 "${TEXT}$\r$\n"
+      FileClose $9
+    ${EndIf}
+  !endif
+!macroend
+; <<< rk-log
 
 Var PassiveMode
 Var UpdateMode
@@ -167,6 +215,15 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
 
+; Cancel drops the staged files; the installed copy is untouched.
+!ifndef MUI_CUSTOMFUNCTION_ABORT
+  !define MUI_CUSTOMFUNCTION_ABORT RkOnUserAbort
+!endif
+
+!ifmacrodef RK_APP_BRAND
+  !insertmacro RK_APP_BRAND
+!endif
+
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -186,6 +243,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installation was detected
+!ifndef RK_NO_REINSTALL_PAGE
 Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 
@@ -253,8 +311,12 @@ Function PageReinstall
   ; Read the install choice header through $R5 so a custom language file that only
   ; defines the misspelled `choowHowToInstall` still shows its own text
   ; TODO: remove the `choowHowToInstall` fallback in a future major version
-  StrCpy $R5 "$(chooseHowToInstall)"
-  ${IfThen} $R5 == "" ${|} StrCpy $R5 "$(choowHowToInstall)" ${|}
+  !ifdef RK_HOW_TO_INSTALL_OLD_KEY
+    StrCpy $R5 "$(choowHowToInstall)"
+  !else
+    StrCpy $R5 "$(chooseHowToInstall)"
+    ${IfThen} $R5 == "" ${|} StrCpy $R5 "$(choowHowToInstall)" ${|}
+  !endif
 
   ; Reinstalling the same version
   ${If} $R0 = 0
@@ -272,11 +334,7 @@ Function PageReinstall
   ${ElseIf} $R0 = -1
     StrCpy $R1 "$(newerVersionInstalled)"
     StrCpy $R2 "$(uninstallBeforeInstalling)"
-    !if "${ALLOWDOWNGRADES}" == "true"
-      StrCpy $R3 "$(dontUninstall)"
-    !else
-      StrCpy $R3 "$(dontUninstallDowngrade)"
-    !endif
+    StrCpy $R3 "$(dontUninstallDowngrade)"
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$R5"
   ${Else}
     Abort
@@ -305,9 +363,7 @@ Function PageReinstall
     ${NSD_CreateRadioButton} 30u 70u -30u 8u $R3
     Pop $R3
     ; Disable this radio button if downgrading and downgrades are disabled
-    !if "${ALLOWDOWNGRADES}" == "false"
-      ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
-    !endif
+    ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
     ${NSD_OnClick} $R3 PageReinstallUpdateSelection
 
     ; Check the first radio button if this the first time
@@ -409,13 +465,16 @@ Function PageLeaveReinstall
     ; The NSIS uninstaller was run in place (`_?=`), so it cannot delete itself
     ; and the install directory, clean them up here once the uninstall succeeded
     ; https://nsis.sourceforge.io/Docs/Chapter3.html#:~:text=path%20contains%20spaces.-,3.2.3%20Examples,-installer.exe%20/NCRC
-    ${If} $WixMode = 0
-    ${AndIf} $4 != ""
-      Delete "$4\uninstall.exe"
-      RMDir "$4"
-    ${EndIf}
+    !ifndef RK_KEEP_UNINSTALLER_ON_REINSTALL
+      ${If} $WixMode = 0
+      ${AndIf} $4 != ""
+        Delete "$4\uninstall.exe"
+        RMDir "$4"
+      ${EndIf}
+    !endif
   reinst_done:
 FunctionEnd
+!endif
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -455,6 +514,7 @@ FunctionEnd
 
 ; Uninstaller Pages
 ; 1. Confirm uninstall page
+!ifndef RK_KEEP_APP_DATA
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
 !define /ifndef WS_EX_LAYOUTRTL         0x00400000
@@ -492,6 +552,7 @@ FunctionEnd
 Function un.ConfirmLeave
   SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
 FunctionEnd
+!endif
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
@@ -562,37 +623,10 @@ Function .onInit
     !insertmacro MULTIUSER_INIT
   !endif
 
-  ; Abort downgrades if they are disabled, in the modes that skip the reinstall page choice:
-  ; silent, passive and update
-  !if "${ALLOWDOWNGRADES}" == "false"
-  ${If} ${Silent}
-  ${OrIf} $PassiveMode = 1
-  ${OrIf} $UpdateMode = 1
-    ; Compare with the same installation the reinstall page would: a WiX one first
-    Call FindWixInstall
-    ${If} $R6 != ""
-      ReadRegStr $R0 HKLM "$R6" "DisplayVersion"
-    ${Else}
-      ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"
-    ${EndIf}
-    nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-    Pop $R0
-    ; If downgrading
-    ${If} $R0 = -1
-      ${If} ${Silent}
-        System::Call 'kernel32::AttachConsole(i -1)i.r0'
-        ${If} $0 <> 0
-          System::Call 'kernel32::GetStdHandle(i -11)i.r0'
-          System::call 'kernel32::SetConsoleTextAttribute(i r0, i 0x0004)' ; set red color
-          FileWrite $0 "$(silentDowngrades)"
-        ${EndIf}
-      ${Else}
-        MessageBox MB_ICONSTOP "$(silentDowngrades)"
-      ${EndIf}
-      Abort
-    ${EndIf}
-  ${EndIf}
+  !ifdef RK_FIXED_INSTALL_ROOT
+    StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
   !endif
+
 FunctionEnd
 
 Section WebView2
@@ -687,21 +721,65 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+; >>> rk-failure-functions (nsis-update-over-current.test.mjs builds an installer from this block)
+!insertmacro RK_DEFINE_RESTART_STOPPED "${MAINBINARYNAME}.exe"
+
+; NSIS raises some failures itself (a damaged payload, a full disk), and a user can cancel.
+Function .onInstFailed
+  ; Only what this run staged: a refused second installer must not delete the first one's files.
+  ${If} $RkStaged == "1"
+    SetOutPath "$TEMP"
+    !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
+  ${EndIf}
+  SetErrorLevel 2
+FunctionEnd
+Function RkOnUserAbort
+  ${If} $RkStaged == "1"
+    SetOutPath "$TEMP"
+    !insertmacro RK_REMOVE_TREE "$INSTDIR.new"
+    Call RkRestartStopped
+  ${EndIf}
+FunctionEnd
+
+; Stops the install with the message on top of the stack, in every mode, with a non-zero exit code.
+Function RkRefuse
+  Exch $R0
+  DetailPrint "$R0"
+  !insertmacro RkLog "refused: $R0"
+  ${If} ${Silent}
+    System::Call 'kernel32::AttachConsole(i -1)i.r0'
+    ${If} $0 <> 0
+      System::Call 'kernel32::GetStdHandle(i -11)i.r0'
+      FileWrite $0 "$R0$\r$\n"
+    ${EndIf}
+  ${Else}
+    MessageBox MB_OK|MB_ICONSTOP "$R0" /SD IDOK
+  ${EndIf}
+  SetErrorLevel 2
+  Abort
+FunctionEnd
+; <<< rk-failure-functions
+
 Section Install
-  SetOutPath $INSTDIR
+  ; >>> rk-install-files (nsis-update-over-current.test.mjs builds an installer from this block)
+  StrCpy $RkWasRunning ""
+  !insertmacro RkLog "install ${VERSION} begin"
+  !insertmacro RK_CLAIM_INSTALL "Local\rk-install-${BUNDLEID}" rk_busy
+  !insertmacro RK_RECOVER_PREVIOUS "${MAINBINARYNAME}.exe"
+  !insertmacro RK_REFUSE_OLDER SHCTX "${UNINSTKEY}" "${VERSION}" "${MAINBINARYNAME}.exe" rk_older
+  !insertmacro RK_REQUIRE_OWN_FOLDER "${PRODUCTNAME}" "${MAINBINARYNAME}.exe" rk_foreign
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-
+  !insertmacro RK_STAGE_BEGIN
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
   ; Copy resources
   {{#each resources_dirs}}
-    CreateDirectory "$INSTDIR\\{{this}}"
+    CreateDirectory "$INSTDIR.new\\{{this}}"
   {{/each}}
   {{#each resources}}
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
@@ -711,6 +789,65 @@ Section Install
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
+
+  ; Create uninstaller
+  WriteUninstaller "$INSTDIR.new\uninstall.exe"
+  !insertmacro RK_STAGE_END rk_stage_failed
+  !insertmacro RK_REQUIRE_STAGED "${MAINBINARYNAME}.exe" rk_stage_failed
+  !ifdef RK_REQUIRED_FILE
+    !insertmacro RK_REQUIRE_STAGED "${RK_REQUIRED_FILE}" rk_stage_failed
+  !endif
+
+  !ifmacrodef RK_APP_CLOSE_GATE
+    !insertmacro RK_APP_CLOSE_GATE
+  !endif
+  !ifdef RK_NEVER_STOP_APP
+    !insertmacro RK_REQUIRE_NOT_RUNNING rk_held
+  !else
+    !insertmacro RK_STOP_INSTALLED "${MAINBINARYNAME}.exe" "" rk_held
+  !endif
+  !ifmacrodef RK_APP_BEFORE_COPY
+    !insertmacro RK_APP_BEFORE_COPY
+  !endif
+
+  !insertmacro RK_SWAP_STAGED "${MAINBINARYNAME}.exe" "uninstall.exe" rk_swap_failed rk_lost
+  !insertmacro RkLog "swap ok"
+  Goto rk_installed
+
+rk_busy:
+  Push "Another ${PRODUCTNAME} install is already running. Try again when it has finished."
+  Goto rk_refuse
+rk_older:
+  Push "${PRODUCTNAME} $1 is installed and this installer has the older ${VERSION}, so nothing was changed. To go back, uninstall it first."
+  Goto rk_refuse
+rk_foreign:
+  Push "$INSTDIR holds other files, so nothing was changed. Choose an empty folder."
+  Goto rk_refuse
+rk_held:
+  !insertmacro RK_DISCARD_STAGED
+  !ifdef RK_TEXT_STILL_RUNNING
+    Push "${RK_TEXT_STILL_RUNNING}"
+  !else
+    Push "${PRODUCTNAME} is still running, so nothing was changed. Close it and run this installer again."
+  !endif
+  Goto rk_refuse
+rk_lost:
+  Push "${PRODUCTNAME} could not be replaced or put back. Nothing was deleted: the previous copy is in $INSTDIR.nsis-previous."
+  Goto rk_refuse
+rk_stage_failed:
+rk_swap_failed:
+  !insertmacro RK_DISCARD_STAGED
+  !ifmacrodef RK_ABORT_INSTALL_FAILED
+    SetErrorLevel 2
+    !insertmacro RK_ABORT_INSTALL_FAILED "install" "2" "$LOCALAPPDATA\${BUNDLEID}\logs\install-${VERSION}.log"
+  !else
+    Push "${PRODUCTNAME} could not install its new files, so the installed copy was left as it was."
+  !endif
+rk_refuse:
+  Call RkRefuse
+rk_installed:
+  SetOutPath "$INSTDIR"
+  ; <<< rk-install-files
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -726,9 +863,6 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
-
-  ; Create uninstaller
-  WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -782,28 +916,54 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
+  ; Update and repair keep existing shortcuts, so their AUMID is rewritten here
+  Call RkRefreshShortcutIdentities
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
+; >>> rk-close-folder (nsis-update-over-current.test.mjs builds an installer from this block)
+  !if "${INSTALLMODE}" == "currentUser"
+    !ifndef RK_WRITABLE_INSTALL_FOLDER
+      !insertmacro RK_HARDEN_INSTALL_ACL
+    !endif
+  !endif
+; <<< rk-close-folder
+  !insertmacro RkLog "register ok"
+  !insertmacro RkLog "install ${VERSION} complete"
 
   ; Auto close this page for passive mode
+  !ifndef RK_NO_AUTO_CLOSE
   ${If} $PassiveMode = 1
     SetAutoClose true
   ${EndIf}
+  !endif
 SectionEnd
 
+; >>> rk-restart (nsis-update-over-current.test.mjs builds an installer from this block)
 Function .onInstSuccess
-  ; Check for `/R` flag only in silent and passive installers because
-  ; GUI installer has a toggle for the user to (re)start the app
+  ; Silent and passive runs have no finish page: start the app when asked (/R), after an in-app update, or when this
+  ; install stopped it. A GUI installer has a toggle for that.
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
+    StrCpy $R1 $RkWasRunning
+    ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "1" ${|}
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
+      StrCpy $R1 "1"
+    ${EndIf}
+    ${If} $R1 == "1"
+      ClearErrors
       ${GetOptions} $CMDLINE "/ARGS" $R0
-      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+      !if "${INSTALLMODE}" == "currentUser"
+        Exec '"$INSTDIR\${MAINBINARYNAME}.exe" $R0'
+      !else
+        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+      !endif
     ${EndIf}
   ${EndIf}
 FunctionEnd
+; <<< rk-restart
 
 Function un.onInit
   !insertmacro SetContext
@@ -825,13 +985,32 @@ Function un.onInit
   ${EndIf}
 FunctionEnd
 
+; >>> rk-uninstall (nsis-uninstall.test.mjs builds an uninstaller from this block)
 Section Uninstall
 
+  !ifmacrodef RK_APP_CLOSE_GATE
+    !insertmacro RK_APP_CLOSE_GATE
+  !endif
+  !ifndef RK_NEVER_STOP_APP
+    !insertmacro RK_STOP_INSTALLED "${MAINBINARYNAME}.exe" "" rk_un_held
+  !endif
+  ; Before anything is removed: a program still running would keep its files and lose its uninstall entry.
+  !ifdef RK_REFUSE_UNINSTALL_WHILE_HELD
+    !insertmacro RK_REQUIRE_NOT_RUNNING rk_un_held
+  !endif
+  Goto rk_un_free
+rk_un_held:
+  SetErrorLevel 2
+  !ifdef RK_TEXT_UNINSTALL_STILL_RUNNING
+    Abort "${RK_TEXT_UNINSTALL_STILL_RUNNING}"
+  !else
+    Abort "${PRODUCTNAME} is still running. Close it and uninstall again."
+  !endif
+rk_un_free:
+  ; The app's own cleanup runs with its programs already stopped.
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
-
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -855,21 +1034,20 @@ Section Uninstall
   {{/each}}
 
   ; Delete deep links
+  !ifndef RK_KEEP_URL_SCHEMES
   {{#each deep_link_protocols as |protocol| ~}}
     ReadRegStr $R7 SHCTX "Software\Classes\\{{protocol}}\shell\open\command" ""
     ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
       DeleteRegKey SHCTX "Software\Classes\\{{protocol}}"
     ${EndIf}
   {{/each}}
+  !endif
 
-
-  ; Delete uninstaller
-  Delete "$INSTDIR\uninstall.exe"
 
   {{#each resources_ancestors}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
   {{/each}}
-  RMDir "$INSTDIR"
+  !insertmacro RK_REMOVE_INSTALL_FOLDER "${MAINBINARYNAME}.exe" "uninstall.exe"
 
   ; Remove shortcuts if not updating
   ${If} $UpdateMode <> 1
@@ -919,6 +1097,10 @@ Section Uninstall
 
   ; Delete app data if the checkbox is selected
   ; and if not updating
+  !ifdef RK_KEEP_APP_DATA
+  DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+  DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+  !else
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     ; Clear the install location $INSTDIR from registry
@@ -934,17 +1116,21 @@ Section Uninstall
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}
+  !endif
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
     !insertmacro NSIS_HOOK_POSTUNINSTALL
   !endif
 
   ; Auto close if passive mode or updating
+  !ifndef RK_NO_AUTO_CLOSE
   ${If} $PassiveMode = 1
   ${OrIf} $UpdateMode = 1
     SetAutoClose true
   ${EndIf}
+  !endif
 SectionEnd
+; <<< rk-uninstall
 
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
@@ -962,6 +1148,12 @@ FunctionEnd
 Function un.SkipIfPassive
   ${IfThen} $PassiveMode = 1  ${|} Abort ${|}
 FunctionEnd
+
+!ifdef RK_SHORTCUT_AUMID
+  !define RK_LNK_AUMID "${RK_SHORTCUT_AUMID}"
+!else
+  !define RK_LNK_AUMID "${BUNDLEID}"
+!endif
 
 Function CreateOrUpdateStartMenuShortcut
   ; We used to use product name as MAINBINARYNAME
@@ -997,12 +1189,19 @@ Function CreateOrUpdateStartMenuShortcut
 
   !if "${STARTMENUFOLDER}" != ""
     CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
-    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+    !insertmacro RK_CREATE_OWN_SHORTCUT "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "${RK_LNK_AUMID}"
   !else
-    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-    !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    !insertmacro RK_CREATE_OWN_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "${RK_LNK_AUMID}"
   !endif
+FunctionEnd
+
+Function RkRefreshShortcutIdentities
+  !if "${STARTMENUFOLDER}" != ""
+    !insertmacro RK_REFRESH_OWN_SHORTCUT "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "${RK_LNK_AUMID}"
+  !else
+    !insertmacro RK_REFRESH_OWN_SHORTCUT "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "${RK_LNK_AUMID}"
+  !endif
+  !insertmacro RK_REFRESH_OWN_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "${RK_LNK_AUMID}"
 FunctionEnd
 
 Function CreateOrUpdateDesktopShortcut
@@ -1024,6 +1223,5 @@ Function CreateOrUpdateDesktopShortcut
     ${EndIf}
   ${EndIf}
 
-  CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
-  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+  !insertmacro RK_CREATE_OWN_SHORTCUT "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "${RK_LNK_AUMID}"
 FunctionEnd

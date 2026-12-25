@@ -56,6 +56,7 @@ pub mod marker;
 pub mod media_keys;
 pub mod model;
 pub mod offscreen;
+pub mod owner_view;
 #[cfg(feature = "paths")]
 pub mod paths;
 pub mod platform;
@@ -64,6 +65,7 @@ pub mod policy;
 pub mod proof;
 pub mod redact;
 pub mod screen;
+pub mod screen_methods;
 pub mod secret;
 pub mod sensitive;
 pub mod text_select;
@@ -77,7 +79,9 @@ pub mod win;
 
 pub use admission::{Admission, Admit, AllowAll, EffectKind, EffectRequest, Settled};
 pub use capture_safety::{probe_capture_safety, CaptureSafety, CaptureSafetyReport};
-pub use delivery::{DeliveryOptions, DeliveryOutcome, DeliveryRecord, FocusPin, Why};
+pub use delivery::{
+    DeliveryOptions, DeliveryOutcome, DeliveryRecord, FocusPin, HeldClipboard, Why,
+};
 pub use engine::{ActOptions, ActOutcome, Automation, Guard};
 pub use events::{DeniedBy, Journal, LifecycleEvent, MemoryJournal, Metrics};
 pub use focus::{FocusReport, FocusWatch};

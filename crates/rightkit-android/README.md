@@ -21,7 +21,7 @@ Status: written without compiling or running anything (design: heardright `docs/
 | Autofill | `android/.../autofill/` | `FormParser` (the form and page of an `AssistStructure`; visible fields only, https pages only) and `PendingSave` (one save held in memory, taken once, two-minute limit), `AutofillRules` (when to offer or save, and a saved login's title) and `FillController` (list, choose, reveal, with the root key's lifetime; the app implements `FillScreen`). |
 | Items | `android/.../items/` | `ItemIndex`, `ListItem`, `RowKind`: the rows of a fill-items answer and their search. |
 | Provider | `android/.../provider/` | `AssetLinks` (the relying party's assetlinks file: https, no redirect, size cap, no cache), `CallerPreparation` (the early refusal before a prompt), `CallerFacts` and `CallingApp` (the caller and target JSON Rust reads), `NativeCall` (the native answer envelope; anything unreadable is a refusal) and `CredentialListing` (the passkeys and logins a get request may list). |
-| Dictation | `android/.../dictation/` | `PcmRecorder` (16 kHz mono capture), `DictationEngine` and `DictationEngineHolder` (the host adapts its generated `DictationCore`; one engine, model loaded on demand) and `ProcessDictationEngine` (one holder per process) and `DictationController` (record, then transcribe, with the permission, launch-request, lifecycle and self-ended-capture rules; the host maps `DictationStatus` to its wording and declares `RECORD_AUDIO`). |
+| Dictation | `android/.../dictation/` | `PcmRecorder` (16 kHz mono capture), `DictationEngine` and `DictationEngineHolder` (the host adapts its generated `DictationCore`; one engine, model loaded on demand) and `ProcessDictationEngine` (one holder per process) and `DictationController` (record, then transcribe, with the permission, launch-request, lifecycle and self-ended-capture rules; the host maps `DictationStatus` to its wording and declares `RECORD_AUDIO`), with `hasRecordPermission`, `copyPlainText`, `requestRecordFrom` and `follow` for the screen that drives it. |
 | Unlock | `android/.../unlock/` | `DeviceUnlockKey` (a biometric Keystore key around a root key; the app supplies alias, blob location and associated data as `DeviceUnlockConfig`), `UnlockController` (lock, unlock and enrolment; the app maps `UnlockNotice` to its wording) and `VerifiedRunner` (prompt, one call with the root key, wipe). `androidx.biometric` brings its own biometric permissions into the app's merged manifest. |
 | Scripts | `scripts/` | Toolchain bootstrap and build, both PowerShell and sh, one pins file. See `TOOLCHAIN.md`. |
 
@@ -94,10 +94,18 @@ Step (b), not written: `models/**` and `credentials/**` with the generated Kotli
 * The secret passes through Java byte arrays that Rust cannot zero.
 * minSdk 28 and the pinned NDK, cargo-ndk, AGP and Kotlin versions.
 
-## Password provider and Autofill (0.3.9)
+## Password provider and Autofill (0.3.10)
 
-The app subclasses the base classes, names its subclasses in its manifest, and supplies its strings, layouts, theme,
-allowlist asset and a `provider.VaultEngine` over its own JNI exports.
+The app subclasses the base classes, names its subclasses in its manifest, and supplies its strings, layouts, theme and
+allowlist asset. Its `Application` extends `RightKitApplication` and implements `provider.VaultBound`, which says the
+device unlock values, the asset, the shared strings and the Autofill row once. Its cdylib invokes
+`rightkit_android::export_vault_jni!(layout)` (feature `vault-jni`), which exports the functions behind
+`vault.NativeVaultEngine`. An app may still supply its own `provider.VaultEngine`.
+
+The library's activities keep their windows out of screenshots. A dialog the app draws has a window of its own: show it
+with `unlock.ScreenProtection.show`.
+
+- Launcher screen, package `launcher`, built only with `-Prightkit.launcher=true`: `VaultLauncherActivity`.
 
 - Autofill: `autofill.LoginAutofillService`, `LoginAutofillAuthActivity`, `ConfirmSaveLoginActivity`.
 - Credential Manager (Android 14+), package `credentials`, built only with `-Prightkit.credentials=true`:

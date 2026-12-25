@@ -66,6 +66,14 @@ pub fn absolute(path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Shows the item at the absolute `path` in the file manager: a folder as a folder, anything else
+/// as a file.
+pub fn reveal_item(path: &str) -> Result<(), String> {
+    let path = absolute(path)?;
+    let metadata = stat(&path)?;
+    rightkit_child_process::reveal::show(&path, metadata.is_dir()).map_err(|e| e.to_string())
+}
+
 /// A link is judged as the link itself, never its target.
 pub fn stat(path: &Path) -> Result<std::fs::Metadata, String> {
     std::fs::symlink_metadata(path).map_err(|_| "That item is no longer there.".to_string())
@@ -195,6 +203,17 @@ pub fn preview_bytes(
         .map_err(|e| format!("Could not read the image: {e}"))?;
     if bytes.len() as u64 > PREVIEW_BYTES {
         return Err("This image is over 20 MB, so it has no preview.".into());
+    }
+    Ok(bytes)
+}
+
+/// The largest preview one engine reply carries; past it the encoded text is too long to send.
+pub const PREVIEW_REPLY_BYTES: usize = 11 * 1024 * 1024;
+
+/// A preview's bytes when they fit one engine reply, else the host's refusal, `too_large`.
+pub fn fits_reply(bytes: Vec<u8>, too_large: &str) -> Result<Vec<u8>, String> {
+    if bytes.len() > PREVIEW_REPLY_BYTES {
+        return Err(too_large.to_string());
     }
     Ok(bytes)
 }
@@ -377,9 +396,10 @@ fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-/// Copy the item to `target` (which must not exist), then move the original to the Trash. A failed
-/// copy is taken back out to the Trash and the original is left as it was. If the original cannot
-/// be trashed, both copies stay and the message says where the copy is.
+/// Copy the item to `target` (which must not exist), then move the original to the Trash. After a
+/// failed copy nothing is trashed: others can write into `target` while it fills, so what is there
+/// stays and the message names it. If the original cannot be trashed, both copies stay and the
+/// message says where the copy is.
 fn copy_then_trash(
     path: &Path,
     dev: u64,
@@ -389,13 +409,59 @@ fn copy_then_trash(
 ) -> Result<MoveResult, String> {
     // RightKit's tree copy: nothing is overwritten, links are recreated as links, special files
     // are refused rather than read.
-    if let Err(error) =
-        rightkit_fs::copy_tree(path, target, rightkit_fs::CopyOptions::new(true, true))
-    {
+    copy_then_trash_using(path, dev, ino, target, trash, &|from, to| {
+        rightkit_fs::copy_tree(from, to, rightkit_fs::CopyOptions::new(true, true))
+    })
+}
+
+/// Size and modification time of every file under `root`; a folder is only its name.
+type Contents = std::collections::BTreeMap<PathBuf, Option<(u64, Option<SystemTime>)>>;
+
+fn contents(root: &Path) -> std::io::Result<Contents> {
+    let mut seen = Contents::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = std::fs::symlink_metadata(&path)?;
+        let stamp = if metadata.is_dir() {
+            for entry in std::fs::read_dir(&path)? {
+                pending.push(entry?.path());
+            }
+            None
+        } else {
+            Some((metadata.len(), metadata.modified().ok()))
+        };
+        seen.insert(path, stamp);
+    }
+    Ok(seen)
+}
+
+fn copy_then_trash_using(
+    path: &Path,
+    dev: u64,
+    ino: u64,
+    target: &Path,
+    trash: TrashFn<'_>,
+    copy: &dyn Fn(&Path, &Path) -> Result<(), FsError>,
+) -> Result<MoveResult, String> {
+    let failed =
+        |error: &dyn std::fmt::Display| format!("Copy failed; the original is unchanged: {error}");
+    let before = contents(path).map_err(|error| failed(&error))?;
+    if let Err(error) = copy(path, target) {
+        let mut message = failed(&error);
         if std::fs::symlink_metadata(target).is_ok() {
-            let _ = trash(target);
+            message.push_str(&format!(
+                ". {} was not removed; check it before you move again.",
+                target.display()
+            ));
         }
-        return Err(format!("Copy failed; the original is unchanged: {error}"));
+        return Err(message);
+    }
+    // A file still being written (a download, a log) would leave its later bytes in the Trash.
+    if contents(path).ok().as_ref() != Some(&before) {
+        return Err(format!(
+            "That item changed while it was copied. The copy is at {}; the original was left in place.",
+            target.display()
+        ));
     }
     if let Err(reason) = same_item(path, dev, ino) {
         return Err(format!(
@@ -501,5 +567,121 @@ fn pick_folder(prompt: &str) -> Result<Option<String>, String> {
                 error.trim()
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_relative_or_missing_item_is_not_revealed() {
+        assert_eq!(
+            reveal_item("notes.txt"),
+            Err("Paths must be absolute.".into())
+        );
+        let missing = std::env::temp_dir().join("rightkit-reveal-item-missing");
+        assert_eq!(
+            reveal_item(&missing.to_string_lossy()),
+            Err("That item is no longer there.".into())
+        );
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "rightkit-item-{name}-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("source")).unwrap();
+        std::fs::write(root.join("source/log"), b"first").unwrap();
+        std::fs::canonicalize(root).unwrap()
+    }
+
+    #[test]
+    fn a_preview_past_the_reply_limit_is_refused() {
+        assert!(fits_reply(vec![0; PREVIEW_REPLY_BYTES], "too large").is_ok());
+        assert_eq!(
+            fits_reply(vec![0; PREVIEW_REPLY_BYTES + 1], "too large"),
+            Err("too large".to_string())
+        );
+    }
+
+    #[test]
+    fn something_that_appears_at_the_target_is_not_trashed() {
+        let root = fixture("target");
+        let (source, target) = (root.join("source"), root.join("target"));
+        std::fs::create_dir(&target).unwrap();
+        let (dev, ino) = ids(&source, &stat(&source).unwrap()).unwrap();
+        let trashed = RefCell::new(Vec::new());
+        let result = copy_then_trash(&source, dev, ino, &target, &|path| {
+            trashed.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(trashed.borrow().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_fails_part_way_keeps_what_others_put_in_it() {
+        let root = fixture("partial");
+        let (source, target) = (root.join("source"), root.join("target"));
+        let (dev, ino) = ids(&source, &stat(&source).unwrap()).unwrap();
+        let trashed = RefCell::new(Vec::new());
+        let result = copy_then_trash_using(
+            &source,
+            dev,
+            ino,
+            &target,
+            &|path| {
+                trashed.borrow_mut().push(path.to_path_buf());
+                Ok(())
+            },
+            &|_, to| {
+                std::fs::create_dir(to).unwrap();
+                std::fs::write(to.join("log"), b"theirs").unwrap();
+                Err(FsError::AlreadyExists(to.join("log")))
+            },
+        );
+        assert!(result.err().unwrap().contains("was not removed"));
+        assert!(trashed.borrow().is_empty());
+        assert_eq!(std::fs::read(target.join("log")).unwrap(), b"theirs");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_written_during_the_copy_keeps_the_original_in_place() {
+        let root = fixture("written");
+        let (source, target) = (root.join("source"), root.join("target"));
+        let (dev, ino) = ids(&source, &stat(&source).unwrap()).unwrap();
+        let trashed = RefCell::new(Vec::new());
+        let result = copy_then_trash_using(
+            &source,
+            dev,
+            ino,
+            &target,
+            &|path| {
+                trashed.borrow_mut().push(path.to_path_buf());
+                Ok(())
+            },
+            &|from, to| {
+                rightkit_fs::copy_tree(from, to, rightkit_fs::CopyOptions::new(true, true))?;
+                std::fs::write(from.join("log"), b"first and later").unwrap();
+                Ok(())
+            },
+        );
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .contains("changed while it was copied")
+        );
+        assert!(trashed.borrow().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

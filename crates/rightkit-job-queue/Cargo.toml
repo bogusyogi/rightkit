@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Persistent job store, runner, and stdio/CLI command contract for Right Suite engines."
@@ -42,7 +42,10 @@ doctor = ["dep:rightkit-child-process"]
 # `DispatcherHandler`: serve a `Dispatcher` over `rightkit-daemon` (gates `rightkit-daemon`), and
 # `read_worker`, the read-only worker served that way (gates `rightkit-child-process`).
 # Implies `contract`.
-service = ["contract", "dep:rightkit-daemon", "dep:rightkit-child-process"]
+service = ["contract", "dep:rightkit-daemon", "dep:rightkit-child-process", "dep:rightkit-app-cli"]
+# Off by default. `inventory_worker`: the read worker's status, processes and scan operations (gates
+# `rightkit-system-monitor` and `rightkit-disk-cleanup`). Implies `service`.
+inventory = ["service", "dep:rightkit-system-monitor", "dep:rightkit-disk-cleanup"]
 # Off by default. `CrashExitObserver`: record abnormal engine exits through
 # `rightkit_crash::record_helper_exit` (gates `rightkit-crash`, without its support bundle).
 # Implies `supervisor`.
@@ -52,15 +55,18 @@ crash = ["supervisor", "dep:rightkit-crash"]
 ffi = ["supervisor", "dep:rightkit-daemon"]
 
 [dependencies]
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "lock"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"], optional = true }
 rightkit-sidecar = { version = "0.3.3", path = "../rightkit-sidecar", optional = true }
 rightkit-child-process = { version = "0.5.11", path = "../rightkit-child-process", optional = true }
 rightkit-crash = { version = "0.4.0", path = "../rightkit-crash", default-features = false, optional = true }
 rightkit-daemon = { version = "0.9.0", path = "../rightkit-daemon", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
 serde_json = "1.0.154"
 uuid = { version = "1", features = ["v4"], optional = true }
+rightkit-system-monitor = { version = "0.3.6", path = "../rightkit-system-monitor", optional = true }
+rightkit-disk-cleanup = { version = "0.2.8", path = "../rightkit-disk-cleanup", optional = true }
 zeroize = { version = "1.9", optional = true }
 
 [dev-dependencies]

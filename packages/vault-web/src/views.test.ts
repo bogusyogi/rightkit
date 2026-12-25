@@ -19,7 +19,7 @@ import { unlockViewSources } from "./ui-adapters.js";
 const settle = () => new Promise((r) => setImmediate(r));
 const item: ItemSummary = {
   id: "i1", collection: "own", kind: "card", title: "Name", username: null, origins: ["https://example.com"],
-  fields: {}, secretFields: ["password", "totp"], revision: "r1", updatedAt: 0,
+  fields: {}, secretFields: ["password", "totp"], hasCode: true, revision: "r1", updatedAt: 0,
 };
 
 function calls(answers: Record<string, unknown> = {}) {
@@ -237,4 +237,12 @@ test("the unlock sources keep a refusal's code under the app's sentence, and ope
   sources.onUnlocked();
   sources.onUnlocked();
   assert.deepEqual(log, ["opened:a"]);
+});
+
+test("a sync pass given the session's call sends its sync command", async () => {
+  const revocation = { reconcilePass: async () => "unchecked" as const, serverSaysRevoked: async () => "unverified" as const };
+  const { call, log } = calls({ "sync.pass": { status: { code: "ok" }, serverRefused: false, roster: null } });
+  const sync = createSyncPass({ call, revocation, lock: () => assert.fail(), describe: () => "said" });
+  await sync.run();
+  assert.deepEqual([sync.getState().outcome, log], ["done", [["sync.pass", {}]]]);
 });

@@ -995,6 +995,25 @@ test("remote extract unpacks one archive member after the archive digest passes,
   }
 });
 
+test("keptByMember lets the member pin decide: a changed archive warns, a held dest needs no download", async () => {
+  const entry = { kind: "remote", name: "font", url: "https://example.test/font.zip", sha256: hex("a"), extract: "f.woff2", memberSha256: sha("font-bytes"), keptByMember: true, dest: "resources/f.woff2" };
+  const { fs, files } = fakeFs();
+  const { fetch } = fetchOf("rezipped");
+  let downloads = 0;
+  const warned = [];
+  const extractMember = ({ fileName, destDir }) => { const out = path.join(destDir, fileName); files.set(out, Buffer.from("font-bytes")); return out; };
+  const shared = deps({ fs, fetch: (...args) => { downloads += 1; return fetch(...args); }, extractMember, warn: (line) => warned.push(line), makeTempDir: () => path.resolve("/rk-scratch"), removeDir: () => {} });
+  const first = await stageSidecars({ appRoot: APP, target: WIN, manifest: [entry], deps: shared });
+  assert.equal(first.files[0].archiveSha256, sha("rezipped"));
+  assert.equal(warned.length, 1);
+  await stageSidecars({ appRoot: APP, target: WIN, manifest: [entry], deps: shared });
+  assert.equal(downloads, 1);
+  await assert.rejects(stageSidecars({ appRoot: APP, target: WIN, manifest: [{ ...entry, keptByMember: false, dest: "resources/g.woff2" }], deps: shared }), { code: "STAGE_SIDECAR_HASH_MISMATCH" });
+  for (const bogus of [{ keptByMember: "yes" }, { memberSha256: undefined }]) {
+    assert.throws(() => validateSidecarManifest([{ ...entry, ...bogus }], { target: WIN }), { code: "STAGE_SIDECAR_CONFIG_INVALID" });
+  }
+});
+
 // ---- ffmpeg: variants, sources, probes, universal (#491, #492)
 
 function ffmpegCatalog(rows) {

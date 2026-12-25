@@ -10,6 +10,8 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Why handing the owner a command failed.
@@ -381,7 +383,7 @@ pub struct CommandLimits {
     pub max_item_bytes: usize,
 }
 
-fn within_bounds(value: &Value, depth: usize, limits: &CommandLimits) -> bool {
+pub(crate) fn within_bounds(value: &Value, depth: usize, limits: &CommandLimits) -> bool {
     depth <= limits.max_depth
         && match value {
             Value::Array(items) => {
@@ -507,6 +509,356 @@ pub fn has_duplicate_keys(bytes: &[u8]) -> bool {
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     serde_json::from_slice::<Scan>(bytes).is_ok_and(|scan| scan.0)
+}
+
+// ------------------------------------------------------------------ in-memory command queue
+
+/// Which way a setting is safer, for the confirmation an owner shows before another program's
+/// change to it.
+pub enum Safer {
+    Off,
+    On,
+    /// These values, safest first.
+    First(&'static [&'static str]),
+}
+
+impl Safer {
+    fn order(&self) -> Value {
+        match self {
+            Safer::Off => json!([false, true]),
+            Safer::On => json!([true, false]),
+            Safer::First(values) => json!(values),
+        }
+    }
+}
+
+/// What the host names for its [`CommandQueue`].
+pub struct QueueHost {
+    /// The product, in the sentences a person reads.
+    pub app: &'static str,
+    /// The owner that takes the commands, in the same sentences.
+    pub surface: &'static str,
+    pub submit: &'static str,
+    pub take: &'static str,
+    pub done: &'static str,
+    /// The caller that takes and answers.
+    pub taker: &'static str,
+    /// The caller that may submit any command.
+    pub trusted: &'static str,
+    /// The caller that may submit only `cli_commands`, with a guard on `tighten_only` settings.
+    pub cli: &'static str,
+    pub cli_commands: &'static [&'static str],
+    /// What a waiting submit names itself as ([`rightkit_wait::named`]).
+    pub awaiting: &'static str,
+    /// `(key, label, safer)` of the settings whose change needs the person's confirmation.
+    pub tighten_only: &'static [(&'static str, &'static str, Safer)],
+    pub is_protected: fn(&str) -> bool,
+    pub is_owner_command: fn(&Value) -> bool,
+    /// The names [`wake_owner`] signals.
+    pub windows_event: &'static str,
+    pub mac_notification: &'static str,
+}
+
+/// Why the queue refused.
+#[derive(Debug)]
+pub struct QueueRefusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+fn queue_refusal(code: &'static str, message: impl Into<String>) -> QueueRefusal {
+    QueueRefusal {
+        code,
+        message: message.into(),
+    }
+}
+
+const MAX_QUEUED: usize = 64;
+const MAX_COMMAND_BYTES: usize = 256 * 1024;
+const MAX_SHOWN_CHARS: usize = 300;
+const MAX_LIST_CHARS: usize = 4000;
+const MAX_WAIT: Duration = Duration::from_secs(120);
+const UNTAKEN_FOR: Duration = Duration::from_secs(30);
+const ANSWER_EVERY: Duration = Duration::from_millis(40);
+
+enum Stage {
+    Waiting,
+    Taken,
+    Answered(Value),
+}
+
+struct Entry {
+    id: u64,
+    command: Value,
+    guard: Value,
+    awaited: bool,
+    until: Option<Instant>,
+    stage: Stage,
+}
+
+type Deliver = fn(&Value) -> Result<(), String>;
+
+/// Commands handed between processes through one resident process, held in memory: waiting, taken
+/// by the owner, then answered. An untaken command expires; the queue is bounded.
+pub struct CommandQueue {
+    host: QueueHost,
+    entries: Mutex<Vec<Entry>>,
+    next: AtomicU64,
+    deliver: OnceLock<Deliver>,
+}
+
+impl CommandQueue {
+    pub const fn new(host: QueueHost) -> Self {
+        Self {
+            host,
+            entries: Mutex::new(Vec::new()),
+            next: AtomicU64::new(1),
+            deliver: OnceLock::new(),
+        }
+    }
+
+    fn entries(&self) -> MutexGuard<'_, Vec<Entry>> {
+        let mut queue = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        queue.retain(|entry| {
+            !matches!(entry.stage, Stage::Waiting) || entry.until.is_none_or(|until| now < until)
+        });
+        queue
+    }
+
+    /// Sends what this process itself enqueues somewhere else (to the process that holds the
+    /// queue). Only the first call takes; a later one gets its function back.
+    pub fn deliver_with(&self, deliver: Deliver) -> Result<(), Deliver> {
+        self.deliver.set(deliver)
+    }
+
+    /// The resident process's own command: no caller rules, no expiry, no answer awaited.
+    pub fn enqueue(&self, command: Value) -> Result<(), String> {
+        match self.deliver.get() {
+            Some(deliver) => deliver(&command),
+            None => self
+                .push(command, Value::Null, false, None)
+                .map(|_| ())
+                .map_err(|refusal| refusal.message),
+        }
+    }
+
+    fn push(
+        &self,
+        command: Value,
+        guard: Value,
+        awaited: bool,
+        until: Option<Instant>,
+    ) -> Result<u64, QueueRefusal> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut queue = self.entries();
+            if queue.len() >= MAX_QUEUED {
+                return Err(queue_refusal(
+                    "notch_busy",
+                    format!(
+                        "the {} {} has too many commands waiting; try again shortly",
+                        self.host.app, self.host.surface
+                    ),
+                ));
+            }
+            queue.push(Entry {
+                id,
+                command,
+                guard,
+                awaited,
+                until,
+                stage: Stage::Waiting,
+            });
+        }
+        wake_owner(self.host.windows_event, self.host.mac_notification);
+        Ok(id)
+    }
+
+    /// One queue method called by `caller`: submit, take or done.
+    pub fn call(&self, caller: &str, method: &str, params: &Value) -> Result<Value, QueueRefusal> {
+        let taker = caller == self.host.taker;
+        if method == self.host.submit {
+            self.submit(caller, params)
+        } else if method == self.host.take && taker {
+            Ok(self.take())
+        } else if method == self.host.done && taker {
+            self.done(params)
+        } else {
+            Err(queue_refusal(
+                "request_not_allowed",
+                format!(
+                    "{method} is served only to the {} {}",
+                    self.host.app, self.host.surface
+                ),
+            ))
+        }
+    }
+
+    fn submit(&self, caller: &str, params: &Value) -> Result<Value, QueueRefusal> {
+        let surface = self.host.surface;
+        let command = &params["command"];
+        let Some(name) = command["command"].as_str() else {
+            return Err(queue_refusal(
+                "invalid_command",
+                format!("a {surface} command needs its name in \"command\""),
+            ));
+        };
+        if command.to_string().len() > MAX_COMMAND_BYTES {
+            return Err(queue_refusal(
+                "invalid_command",
+                format!("the {surface} command is too large"),
+            ));
+        }
+        let key = command["key"].as_str().filter(|_| name == "set");
+        if (self.host.is_owner_command)(command) || key.is_some_and(self.host.is_protected) {
+            return Err(queue_refusal(
+                "owner_channel_required",
+                format!(
+                    "only the owner can do that, in {}'s own window",
+                    self.host.app
+                ),
+            ));
+        }
+        let guard = if caller == self.host.trusted {
+            Value::Null
+        } else if caller == self.host.cli && self.host.cli_commands.contains(&name) {
+            match key {
+                Some(key) => self.guard_for(key, &command["value"])?,
+                None => Value::Null,
+            }
+        } else {
+            return Err(queue_refusal(
+                "request_not_allowed",
+                format!("{name} is not open to this program"),
+            ));
+        };
+        let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
+        let now = Instant::now();
+        if wait.is_zero() {
+            let id = self.push(command.clone(), guard, false, Some(now + UNTAKEN_FOR))?;
+            return Ok(json!({ "id": id, "taken": null, "result": null }));
+        }
+        let deadline = now + wait;
+        let id = self.push(command.clone(), guard, true, Some(deadline))?;
+        let result =
+            rightkit_wait::named(self.host.awaiting)
+                .poll_until(deadline, ANSWER_EVERY, || self.answer(id));
+        let taken = result.is_some() || self.forget(id);
+        Ok(json!({ "id": id, "taken": taken, "result": result }))
+    }
+
+    fn guard_for(&self, key: &str, value: &Value) -> Result<Value, QueueRefusal> {
+        let Some((_, label, safer)) = self
+            .host
+            .tighten_only
+            .iter()
+            .find(|(name, _, _)| *name == key)
+        else {
+            return Ok(Value::Null);
+        };
+        let words = value.as_str().into_iter().chain(
+            value
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        );
+        let mut shown = 0;
+        for word in words {
+            let length = word.chars().count();
+            shown += length;
+            if length > MAX_SHOWN_CHARS
+                || shown > MAX_LIST_CHARS
+                || word.chars().any(is_hidden_char)
+            {
+                let app = self.host.app;
+                return Err(queue_refusal(
+                    "value_not_showable",
+                    format!(
+                        "the new value is too long or has hidden characters, so {app} cannot show it for you to confirm; change it in {app}'s own settings"
+                    ),
+                ));
+            }
+        }
+        Ok(json!({ "label": label, "order": safer.order() }))
+    }
+
+    fn answer(&self, id: u64) -> Option<Value> {
+        let mut queue = self.entries();
+        let at = queue
+            .iter()
+            .position(|entry| entry.id == id && matches!(entry.stage, Stage::Answered(_)))?;
+        match queue.remove(at).stage {
+            Stage::Answered(result) => Some(result),
+            Stage::Waiting | Stage::Taken => None,
+        }
+    }
+
+    fn forget(&self, id: u64) -> bool {
+        let mut queue = self.entries();
+        let Some(at) = queue.iter().position(|entry| entry.id == id) else {
+            return false;
+        };
+        !matches!(queue.remove(at).stage, Stage::Waiting)
+    }
+
+    fn take(&self) -> Value {
+        let mut queue = self.entries();
+        let mut commands = Vec::new();
+        for entry in queue.iter_mut() {
+            if matches!(entry.stage, Stage::Waiting) {
+                entry.stage = Stage::Taken;
+                commands.push(json!({
+                    "id": entry.id,
+                    "command": entry.command,
+                    "guard": entry.guard,
+                }));
+            }
+        }
+        queue.retain(|entry| entry.awaited);
+        json!({ "commands": commands })
+    }
+
+    fn done(&self, params: &Value) -> Result<Value, QueueRefusal> {
+        let (Some(id), true) = (params["id"].as_u64(), params["result"].is_object()) else {
+            return Err(queue_refusal(
+                "bad_request",
+                format!("{} needs an id and a result", self.host.done),
+            ));
+        };
+        let mut queue = self.entries();
+        let waiting = queue
+            .iter_mut()
+            .find(|entry| entry.id == id && matches!(entry.stage, Stage::Taken));
+        let kept = waiting.is_some();
+        if let Some(entry) = waiting {
+            entry.stage = Stage::Answered(params["result"].clone());
+        }
+        Ok(json!({ "ok": kept }))
+    }
+}
+
+/// A control or invisible character, which would let a shown value differ from the stored one.
+pub fn is_hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00ad}'
+                | '\u{034f}'
+                | '\u{061c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
 }
 
 #[cfg(test)]

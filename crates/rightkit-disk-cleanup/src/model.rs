@@ -206,8 +206,8 @@ pub struct ScanOptions {
 impl Default for ScanOptions {
     fn default() -> Self {
         Self {
-            max_depth: 64,
-            max_entries: 100_000,
+            max_depth: crate::scan::DEFAULT_MAX_DEPTH,
+            max_entries: crate::scan::DEFAULT_MAX_ENTRIES,
             reject_placeholders: true,
             volume_deltas: Vec::new(),
             keep_files_per_folder: None,
