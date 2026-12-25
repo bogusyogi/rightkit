@@ -1097,6 +1097,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn staging_a_large_file_succeeds_with_a_shortened_preview() {
+        let (dir, _repo) = init_repo();
+        let large = "a line of text\n".repeat(20 * 1024);
+        std::fs::write(dir.path().join("large.txt"), large).unwrap();
+        let args = json!({"operation":"stage", "paths":["large.txt"]});
+        let context = ctx(dir.path(), PermissionMode::Bypass);
+        let staged = GitWriteTool.execute(args, &context).await;
+        assert!(!staged.is_error, "{}", staged.content);
+        assert!(staged.content.contains("staged diff truncated"));
+    }
+
+    #[tokio::test]
     async fn stage_and_commit_emit_exact_receipts() {
         let (dir, _repo) = init_repo();
         std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
