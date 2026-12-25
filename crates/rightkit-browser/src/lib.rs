@@ -133,3 +133,5 @@ pub use session::{BrowserSession, PageSetup, StopReport};
 #[cfg(feature = "profile-vault")]
 pub use vault::{ProfileVault, VaultError};
 pub use visible::{run_visible_until_exit, VisibleExit, VisibleLaunch};
+
+// Check branch only: selects this crate for a hosted run; never merged.

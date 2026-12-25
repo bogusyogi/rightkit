@@ -71,3 +71,5 @@ pub use workspace_trust::{
     trust_lookup_keys_with, trust_workspace_for_this_process, workspace_trust_key,
     workspace_trust_store_file, workspace_trust_store_path, WorkspaceTrustRule,
 };
+
+// Check branch only: selects this crate for a hosted run; never merged.

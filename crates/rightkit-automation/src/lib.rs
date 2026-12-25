@@ -128,3 +128,5 @@ pub type NativePlatform = win::WinPlatform;
 pub fn native(policy: Policy) -> Automation<NativePlatform> {
     Automation::new(NativePlatform::new(), policy)
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
