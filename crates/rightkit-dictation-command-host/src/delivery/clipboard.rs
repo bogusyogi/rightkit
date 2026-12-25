@@ -30,7 +30,7 @@ pub(crate) fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason
 /// Read the current clipboard as a UTF-16 text string (`None` if the clipboard
 /// is empty, holds non-text data, or cannot be opened), and give the generation
 /// to restore over after the caller saw `seen`. Reading a copy that is rendered
-/// on demand raises the generation. It is re-read while the clipboard is still
+/// on demand can raise the generation. It is re-read while the clipboard is still
 /// open, when no other program can write, so it takes in that render only. If a
 /// program wrote between `seen` and the open, no text is read and `seen` is
 /// given back, so the caller polls again.
@@ -222,7 +222,7 @@ mod tests {
         // Read before the restore, and try the restore before any assert can end the test.
         let renders = promised.receipt().count;
         let after_close = clipboard_sequence_number();
-        let _ = restore_general_clipboard_if_unchanged(saved, restore_over);
+        let restored = restore_general_clipboard_if_unchanged(saved, restore_over);
         // Never print `text`: a failure may be holding the host's own clipboard.
         assert!(
             text.as_deref() == Some("on demand"),
@@ -230,11 +230,15 @@ mod tests {
             text.is_some(),
             text.as_ref().map(String::len)
         );
-        assert_ne!(
-            restore_over, seen,
-            "the read did not render the copy: renders {renders}, sequence after close {after_close}"
+        // Whether a render raises the generation differs by Windows build, so that is not
+        // asserted: the render happened, the read gave the generation the clipboard ended
+        // on, and the restore over it was accepted.
+        assert!(renders > 0, "the read did not render the copy");
+        assert_eq!(restore_over, after_close, "seen {seen}");
+        assert!(
+            restored,
+            "the restore over generation {restore_over} was refused"
         );
-        assert_eq!(restore_over, after_close);
         drop(promised);
     }
 }

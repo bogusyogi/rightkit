@@ -163,7 +163,7 @@ impl HostWindowsInput {
         self.keyboard.set_ptt_enabled((self.push_to_talk)());
         let enabled = self.middle_mouse_recording;
         self.mouse.set_toggle_callback(std::sync::Arc::new(move || {
-            crate::hotkey_wiring::on_middle_click(&shell, enabled(), |job| on_main(job));
+            crate::hotkey_wiring::on_middle_click(&shell, enabled(), &on_main);
         }));
         self.mouse.set_enabled(enabled());
     }
