@@ -288,7 +288,7 @@ fn refuse_filtered_trees(
         }
         // Each answer is the path, the attribute and its value, each ended by a NUL.
         let fields: Vec<&[u8]> = answered.stdout.split(|byte| *byte == 0).collect();
-        for answer in fields.chunks_exact(3) {
+        for answer in fields.as_chunks::<3>().0 {
             if let Some(name) = filters.iter().find(|name| name.as_bytes() == answer[2]) {
                 return Err(filtered(name));
             }
