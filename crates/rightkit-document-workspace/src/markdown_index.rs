@@ -53,7 +53,8 @@ pub fn index_markdown_folder(
         .max_depth(if recursive { MAX_DEPTH } else { 1 })
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !(e.file_type().is_dir() && is_skipped_dir(e.path())));
+        // The folder the person opened is read whatever its name; the rule is for what is inside.
+        .filter_entry(|e| e.depth() == 0 || !(e.file_type().is_dir() && is_skipped_dir(e.path())));
 
     for entry in walker {
         let entry =
