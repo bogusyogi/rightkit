@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- The shortcut log records only chords the layer matches (`keys_alt_v`, `keys_burst_paste`), never other key presses and never the window class. Not compiled.
 - Moved from a host, not compiled: `auto_quit::Policy` gains `enabled` and reads `apps` only while it is true; `tasklist::{MIDDLE_BUTTON_PROGRAMS, MIDDLE_BUTTON}`.
 - Changed, moved from a host, not compiled: `window_shortcuts::Host::allow_extra` is replaced by `extra_conflict_answer`, the stored answer.
 - Additive, moved from a host, not compiled: `WindowShortcuts::clear_windows`.

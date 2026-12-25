@@ -213,20 +213,16 @@ fn handle(event: &KeyEventDetail, cx: &KeyContext) -> HookDecision {
         None
     };
     if vk == VK_V && !repeat {
-        // One line per Alt+V press (no content), so a paste that does nothing can be traced.
+        // One line per Alt+V chord (no content, nothing about the window), so a paste that does
+        // nothing can be traced.
         let route = match terminal_chord {
             Some(_) => "terminal",
             None if guarded => "stood-down",
             None => "ctrl",
         };
-        let class = foreground_class();
         services::log_info(
             "keys_alt_v",
-            &[
-                ("route", route),
-                ("shift", if shift { "1" } else { "0" }),
-                ("class", &class),
-            ],
+            &[("route", route), ("shift", if shift { "1" } else { "0" })],
         );
     }
     let plan = match vk {

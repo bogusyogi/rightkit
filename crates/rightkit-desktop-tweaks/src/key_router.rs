@@ -264,6 +264,12 @@ fn mouse_event(event: &MouseEvent, wants: u8) -> HookDecision {
     HookDecision::Pass
 }
 
+/// The log names a chord only once the router has taken it: no other key press is recorded, and
+/// nothing about the window it went to.
+fn log_burst_paste(chord: &str) {
+    services::log_info("keys_burst_paste", &[("chord", chord)]);
+}
+
 fn pre_event(event: &KeyEventDetail, cx: &KeyContext) -> HookDecision {
     let Some(routes) = ROUTES.get() else {
         return HookDecision::Pass;
@@ -291,30 +297,17 @@ fn pre_event(event: &KeyEventDetail, cx: &KeyContext) -> HookDecision {
         && !(routes.strip_foreground)()
     {
         return if (routes.burst_paste_key)() {
+            log_burst_paste("ctrl-v");
             HookDecision::Swallow
         } else {
             HookDecision::Pass
         };
     }
-    if vk == VK_V {
-        let flag = |b: bool| if b { "1" } else { "0" };
-        let class = keys::foreground_class();
-        services::log_info(
-            "keys_v_press",
-            &[
-                ("alt", flag(alt)),
-                ("ctrl", flag(cx.ctrl)),
-                ("win", flag(cx.win)),
-                ("altVk", &format!("{:#x}", cx.alt_vk)),
-                ("mac", flag(MAC_SHORTCUTS.load(Ordering::Relaxed))),
-                ("class", &class),
-            ],
-        );
-    }
     if !alt || cx.ctrl || cx.win {
         return HookDecision::Pass;
     }
     if keys::alt_paste_chord(event, cx) && (routes.burst_active)() && (routes.burst_paste_key)() {
+        log_burst_paste("alt-v");
         return HookDecision::Swallow;
     }
     HookDecision::Pass
