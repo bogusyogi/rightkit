@@ -2262,6 +2262,57 @@ mod tests {
     }
 
     #[test]
+    fn redaction_reads_a_referenced_width_like_a_direct_one() {
+        use crate::test_fixtures::custom_page_pdf;
+        let redacted = |referenced: bool| -> Result<String, String> {
+            let mut doc = custom_page_pdf(
+                |doc| {
+                    let middle = if referenced {
+                        Object::Reference(doc.add_object(Object::Integer(900)))
+                    } else {
+                        Object::Integer(900)
+                    };
+                    let font = doc.add_object(dictionary! {
+                        "Type" => "Font",
+                        "Subtype" => "Type1",
+                        "BaseFont" => "Helvetica",
+                        "Encoding" => "WinAnsiEncoding",
+                        "FirstChar" => 65,
+                        "LastChar" => 67,
+                        "Widths" => vec![900.into(), middle, 900.into()],
+                    });
+                    vec![("F1", font)]
+                },
+                &[b"BT /F1 100 Tf 100 500 Td (ABC) Tj ET"],
+                false,
+            );
+            let mut bytes = Vec::new();
+            doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
+            // The third letter starts at x = 100 + 2 * 90.
+            let mark = RedactMark {
+                id: 1,
+                page: 1,
+                rect: PdfRect {
+                    x: 300.0,
+                    y: 500.0,
+                    width: 50.0,
+                    height: 60.0,
+                },
+            };
+            let outcome = apply_marks(&bytes, &[mark], &RedactOptions::default())
+                .map_err(|e| e.to_string())?;
+            let graph = page_graph_from_bytes(&outcome.bytes, 1).map_err(|e| e.to_string())?;
+            Ok(graph.islands.iter().map(|i| i.text.as_str()).collect())
+        };
+        let direct = redacted(false);
+        assert!(
+            direct.as_ref().is_ok_and(|text| !text.contains('C')),
+            "{direct:?}"
+        );
+        assert_eq!(redacted(true), direct);
+    }
+
+    #[test]
     fn marks_validate_and_clear() {
         let mut marks = RedactMarks::new();
         assert!(marks
