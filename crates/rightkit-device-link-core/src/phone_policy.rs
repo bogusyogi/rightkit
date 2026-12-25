@@ -742,6 +742,8 @@ struct Upload {
     batch: String,
     count: u64,
     total: u64,
+    /// The sizes of the files opened so far, added up; never above `total`.
+    announced: u64,
     next_index: u64,
     current: Option<Current>,
     saved: Vec<String>,
@@ -870,6 +872,7 @@ impl UploadTable {
             batch: batch.clone(),
             count,
             total,
+            announced: 0,
             next_index: 0,
             current: None,
             saved: Vec::new(),
@@ -960,16 +963,21 @@ impl UploadTable {
             if offset != 0 {
                 return Err(PhoneError::invalid("a file starts at offset 0"));
             }
-            if size > up.total {
+            let Some(announced) = up
+                .announced
+                .checked_add(size)
+                .filter(|sum| *sum <= up.total)
+            else {
                 drop(up);
                 self.drop_upload(caller, &id, &upload);
                 return Err(PhoneError::invalid(
-                    "a file is larger than the announced total",
+                    "the files are larger than the announced total",
                 ));
-            }
+            };
             let batch = up.batch.clone();
             match inbox.open(caller, &batch, &rel, size) {
                 Ok(sink) => {
+                    up.announced = announced;
                     up.current = Some(Current {
                         index,
                         size,
