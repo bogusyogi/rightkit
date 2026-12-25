@@ -70,8 +70,9 @@ pub struct ProfileSlot {
     pub store_id: [u8; 16],
 }
 
-/// Called with the view key and the refused URL.
-pub type OffListHook = Arc<dyn Fn(&str, &Url) + Send + Sync>;
+/// Called with the view key, the refused URL, and whether the view under that key was closed for it (macOS, where a
+/// refused main page closes its view; a refused load, frame or popup leaves the view).
+pub type OffListHook = Arc<dyn Fn(&str, &Url, bool) + Send + Sync>;
 /// Called with the view key and the new document title.
 pub type TitleHook = Arc<dyn Fn(&str, String) + Send + Sync>;
 
@@ -88,7 +89,7 @@ pub struct ViewHooks {
 impl Default for ViewHooks {
     fn default() -> Self {
         Self {
-            on_off_list: Arc::new(|_, _| {}),
+            on_off_list: Arc::new(|_, _, _| {}),
             on_title: Arc::new(|_, _| {}),
         }
     }
@@ -523,6 +524,7 @@ impl<R: Runtime> Guard<R> {
         if verdict == Commit::Nothing {
             return;
         }
+        let view_closed = verdict == Commit::CloseAndReport && label == self.view_label;
         let close = (verdict == Commit::CloseAndReport).then(|| {
             let popups = (label == self.view_label).then(|| self.popups.clone());
             (self.app.clone(), label.to_owned(), popups)
@@ -537,7 +539,7 @@ impl<R: Runtime> Guard<R> {
                     close_now(&app, &popup);
                 }
             }
-            hook(&key, &refused);
+            hook(&key, &refused, view_closed);
         });
     }
 
@@ -548,7 +550,7 @@ impl<R: Runtime> Guard<R> {
         }
         // The caller's hook runs off the UI thread: one that takes a lock held by a thread waiting on the UI would freeze.
         let (hook, key, refused) = (self.on_off_list.clone(), self.key.clone(), url.clone());
-        tauri::async_runtime::spawn(async move { hook(&key, &refused) });
+        tauri::async_runtime::spawn(async move { hook(&key, &refused, false) });
         self.policy == OriginPolicy::Log
     }
 
