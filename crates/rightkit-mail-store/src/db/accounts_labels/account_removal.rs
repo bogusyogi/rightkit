@@ -113,6 +113,8 @@ mod tests {
     use super::*;
 
     fn test_conn() -> Connection {
+        // The migrations ask the host, whichever test runs first.
+        crate::test_host::register();
         crate::db::semantic::vec_ext::ensure_registered();
         let conn = Connection::open_in_memory().expect("open in-memory db");
         conn.execute_batch("PRAGMA foreign_keys = ON;")

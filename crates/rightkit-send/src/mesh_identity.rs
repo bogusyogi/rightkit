@@ -10,7 +10,6 @@ use serde_json::json;
 
 use crate::lock;
 use crate::mesh::{Mesh, MeshDevice, MeshHost, MeshLink, SmallVerdict};
-use crate::mesh_host::HostBase;
 use crate::mesh_phone::is_phone;
 use crate::peer_gate::PeerHello;
 
