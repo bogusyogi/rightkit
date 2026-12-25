@@ -12,9 +12,23 @@ it, and `data:` has no exemption.
 `store_id` derives the macOS data store id of a profile key. Its derivation must not change: a different id is an empty
 profile. It is not `rightkit_tauri_shell::ContentProfile::store_identifier`, which yields other bytes.
 
-`suspend` parks a view that was left: hidden, paused and, on Windows, muted and frozen (`TrySuspend`), with its document
-kept for the next `show`. macOS has no such call; the view is hidden and paused. `ViewSpec::background` gives the colour
-under the page until it paints, one per scheme; a page that declares no background is given the browser's white once loaded.
+`suspend` parks a view that was left. It is silenced first, then hidden and paused, and its document is kept for the next
+`show`.
+
+- **Windows:** muted and frozen (`TrySuspend`), so its scripts and timers stop. With a popup open (a sign-in half way) it
+  is frozen when the popup closes. A refused freeze is tried again after growing gaps; after the last one
+  `ViewHooks::on_still_running` is called and the view stays muted.
+- **macOS:** all media playback of the view is suspended (macOS 12 and later), and the view asks to be suspended when out
+  of its window (macOS 14). WebKit has no call that freezes a hidden view: **its scripts, timers and network requests keep
+  running**, slowed as far as the engine slows hidden views.
+- **Elsewhere:** hidden and paused only.
+
+A view whose page process dies while out of sight is closed and `ViewHooks::on_gone` is called; the next `create` makes it
+anew. Windows is watched by this crate. On macOS pass the label from `tauri::Builder::on_web_content_process_terminate` to
+`ContentViews::process_gone`. `popup_open` tells a host which parked view is signing in.
+
+`ViewSpec::background` gives the colour under the page until it paints, one per scheme; a page that declares no background
+is given the browser's white once it is parsed.
 
 The caller serialises lifecycle calls, and creates views from async commands (a synchronous Tauri command deadlocks on
 Windows).

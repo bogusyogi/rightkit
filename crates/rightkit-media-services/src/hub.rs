@@ -48,10 +48,15 @@ pub trait ServiceHost {
     /// Ask the page to pause its media. Unconfirmed by design.
     fn request_pause(&mut self, svc: &Service) -> Result<(), String>;
     /// Freeze a view that has just been paused and hidden, keeping its document, so that it costs no processor
-    /// time. [`ServiceHost::show`] undoes it. Never asked of a keep-playing service. A failure leaves the view
-    /// paused and hidden, which is all the default does.
+    /// time and makes no sound. [`ServiceHost::show`] undoes it. Asked of every parked view, whatever its service: a
+    /// service left playing is not parked. A failure leaves the view paused and hidden, which is all the default does.
     fn suspend(&mut self, _svc: &Service) -> Result<(), String> {
         Ok(())
+    }
+    /// True while closing the view would lose something under way, such as a sign-in popup or a download. Such a view
+    /// is released only when no other parked view can be. A page off the service's own site already counts.
+    fn busy(&self, _svc: &Service) -> bool {
+        false
     }
     /// Destroy the view and its popups. Ok means it is gone.
     fn close(&mut self, svc: &Service) -> Result<(), String>;
@@ -125,6 +130,9 @@ struct Warm {
     parked_at: Instant,
     /// `None`: no time limit.
     deadline: Option<Instant>,
+    /// Its close failed. It is retried at `deadline`, and meanwhile neither counts against the cap nor is picked for
+    /// release, so that it cannot shield the views behind it.
+    close_failed: bool,
 }
 
 /// The lifecycle model. One per window. Callers serialise operations (one at a time).
@@ -348,19 +356,17 @@ impl Hub {
         self.warm.values().filter_map(|w| w.deadline).min()
     }
 
-    /// Release the view parked longest ago, for a host that sees memory running short. The place it was at is
-    /// remembered. False when nothing is parked. A close that fails is recorded and retried like any other.
+    /// Release one parked view, for a host that sees memory running short: the one parked longest ago, but one in the
+    /// middle of a sign-in or download ([`ServiceHost::busy`], or a page off the service's own site) only when no
+    /// other can be. The place it was at is remembered. A close that fails is recorded and retried on its own, and
+    /// the next view is tried. False when none could be released.
     pub fn release_oldest(&mut self, host: &mut dyn ServiceHost, now: Instant) -> bool {
-        let oldest = self
-            .warm
-            .iter()
-            .min_by_key(|(id, w)| (w.parked_at, (*id).clone()))
-            .map(|(id, _)| id.clone());
-        let Some(svc) = oldest.and_then(|id| self.service(&id).ok()) else {
-            return false;
-        };
-        self.destroy_recorded(host, &svc, now);
-        true
+        for svc in self.release_order(host) {
+            if self.destroy(host, &svc, now).is_ok() {
+                return true;
+            }
+        }
+        false
     }
 
     /// A view navigated, or tried to, to a host off its allow-list. Returns true when new.
@@ -452,9 +458,30 @@ impl Hub {
             .or_else(|| svc.warm(&self.registry.defaults))
     }
 
+    /// No cap unless the registry or a setting names one.
     fn max_warm(&self) -> usize {
         self.max_warm_override
-            .unwrap_or(self.registry.defaults.max_warm)
+            .or(self.registry.defaults.max_warm)
+            .unwrap_or(usize::MAX)
+    }
+
+    /// The parked services that can be released, the first to go first.
+    fn release_order(&self, host: &dyn ServiceHost) -> Vec<Service> {
+        let mut order: Vec<(bool, Instant, Service)> = self
+            .warm
+            .iter()
+            .filter(|(_, w)| !w.close_failed)
+            .filter_map(|(id, w)| {
+                let svc = self.service(id).ok()?;
+                let half_way = host.busy(&svc)
+                    || host
+                        .current_url(&svc)
+                        .is_some_and(|url| svc.place_url(&url).is_none());
+                Some((half_way, w.parked_at, svc))
+            })
+            .collect();
+        order.sort_by(|a, b| (a.0, a.1, &a.2.id).cmp(&(b.0, b.1, &b.2.id)));
+        order.into_iter().map(|(_, _, svc)| svc).collect()
     }
 
     fn retire_others(
@@ -510,10 +537,8 @@ impl Hub {
         if self.active.as_deref() == Some(svc.id.as_str()) {
             self.active = None;
         }
-        if svc.background != Background::KeepPlaying {
-            // Refused or failed, the view stays paused and hidden, which is safe to keep.
-            host.suspend(svc).ok();
-        }
+        // Refused or failed, the view stays paused and hidden, which is safe to keep.
+        host.suspend(svc).ok();
         // A limit too far off to be an instant is no limit.
         let deadline = self.warm_for(svc).and_then(|limit| now.checked_add(limit));
         self.warm.insert(
@@ -521,6 +546,7 @@ impl Hub {
             Warm {
                 parked_at: now,
                 deadline,
+                close_failed: false,
             },
         );
     }
@@ -537,13 +563,12 @@ impl Hub {
     }
 
     fn enforce_caps(&mut self, host: &mut dyn ServiceHost, now: Instant) {
-        let mut warm: Vec<(Instant, String)> = self
-            .warm
-            .iter()
-            .map(|(id, w)| (w.parked_at, id.clone()))
-            .collect();
-        warm.sort();
-        let cut = warm.len().saturating_sub(self.max_warm());
+        let max_warm = self.max_warm();
+        let mut warm = Vec::new();
+        if self.warm.len() > max_warm {
+            warm = self.release_order(host);
+            warm.truncate(warm.len().saturating_sub(max_warm));
+        }
         let mut background: Vec<(Instant, String)> = self
             .background
             .iter()
@@ -553,9 +578,8 @@ impl Hub {
         let cut_bg = background.len().saturating_sub(MAX_BACKGROUND_AUDIO);
         let victims: Vec<String> = warm
             .into_iter()
-            .take(cut)
-            .chain(background.into_iter().take(cut_bg))
-            .map(|(_, id)| id)
+            .map(|svc| svc.id)
+            .chain(background.into_iter().take(cut_bg).map(|(_, id)| id))
             .collect();
         for id in victims {
             if let Ok(svc) = self.service(&id) {
@@ -573,9 +597,9 @@ impl Hub {
         if host.exists(svc) {
             self.remember(host, svc);
             if let Err(e) = host.close(svc) {
-                // The view is kept for a retry, so a failed pause or hide is folded into the recorded message.
+                // The view is kept for a retry, parked like any other; a failure to do that is folded into the message.
                 let mut message = format!("close failed, will retry: {e}");
-                for failure in [host.request_pause(svc), host.hide(svc)]
+                for failure in [host.request_pause(svc), host.hide(svc), host.suspend(svc)]
                     .into_iter()
                     .filter_map(Result::err)
                 {
@@ -591,6 +615,7 @@ impl Hub {
                     Warm {
                         parked_at,
                         deadline: Some(now + CLOSE_RETRY),
+                        close_failed: true,
                     },
                 );
                 self.errors.insert(svc.id.clone(), message.clone());
@@ -654,6 +679,7 @@ mod tests {
         log: Vec<String>,
         fail_close: HashSet<String>,
         fail_suspend: bool,
+        busy: HashSet<String>,
         fail_create: HashSet<String>,
         native: bool,
     }
@@ -693,6 +719,9 @@ mod tests {
             }
             self.log.push(format!("suspend {}", svc.id));
             Ok(())
+        }
+        fn busy(&self, svc: &Service) -> bool {
+            self.busy.contains(&svc.id)
         }
         fn close(&mut self, svc: &Service) -> Result<(), String> {
             if self.fail_close.contains(&svc.id) {
@@ -784,11 +813,11 @@ mod tests {
     fn untimed(defaults: &str) -> Hub {
         let json = format!(
             r#"{{"defaults":{{{defaults}}},"services":[
-            {{"id":"a","name":"A","home":"https://a.example/","allow":["a.example"]}},
-            {{"id":"b","name":"B","home":"https://b.example/","allow":["b.example"]}},
-            {{"id":"c","name":"C","home":"https://c.example/","allow":["c.example"]}},
-            {{"id":"d","name":"D","home":"https://d.example/","allow":["d.example"]}},
-            {{"id":"m","name":"M","home":"https://m.example/","allow":["m.example"],"background":"keep-playing"}}]}}"#
+            {{"id":"a","name":"A","home":"https://a.com/","allow":["a.com"]}},
+            {{"id":"b","name":"B","home":"https://b.com/","allow":["b.com"]}},
+            {{"id":"c","name":"C","home":"https://c.com/","allow":["c.com"]}},
+            {{"id":"d","name":"D","home":"https://d.com/","allow":["d.com"]}},
+            {{"id":"m","name":"M","home":"https://m.com/","allow":["m.com"],"background":"keep-playing"}}]}}"#
         );
         Hub::new(Registry::parse(&json).unwrap())
     }
@@ -809,18 +838,22 @@ mod tests {
         assert_eq!(h.snapshot(t).services[0].closes_in_seconds, None);
         h.open(&mut host, "a", None, t).unwrap();
         assert!(host.log.contains(&"show a".to_string()));
+        // No cap is named, so all stay.
+        h.open(&mut host, "c", None, t).unwrap();
+        h.open(&mut host, "d", None, t).unwrap();
+        assert_eq!(host.views.len(), 4);
     }
 
     // rk-test: pure
     #[test]
-    fn keep_playing_is_never_frozen_and_a_refusal_keeps_the_view() {
+    fn a_paused_music_service_is_frozen_and_a_refusal_keeps_the_view() {
         let mut h = untimed("");
         let mut host = FakeHost::default();
         let t = Instant::now();
         h.open(&mut host, "m", None, t).unwrap();
         h.open(&mut host, "a", None, t).unwrap();
         assert_eq!(describe(&h.snapshot(t))["m"], Status::Warm);
-        assert!(!host.log.contains(&"suspend m".to_string()));
+        assert!(host.log.contains(&"suspend m".to_string()));
         host.fail_suspend = true;
         h.open(&mut host, "m", None, t).unwrap();
         assert_eq!(describe(&h.snapshot(t))["a"], Status::Warm);
@@ -844,6 +877,27 @@ mod tests {
         assert!(h.release_oldest(&mut host, t) && h.release_oldest(&mut host, t));
         assert!(!h.release_oldest(&mut host, t));
         assert!(host.views.contains("d"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_sign_in_is_released_last_and_a_stuck_close_stands_in_nobodys_way() {
+        let mut h = untimed("");
+        let mut host = FakeHost::default();
+        let t = Instant::now();
+        for (second, id) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            h.open(&mut host, id, None, t + Duration::from_secs(second as u64))
+                .unwrap();
+        }
+        host.busy.insert("a".into());
+        host.fail_close.insert("b".into());
+        // b will not close and a is signing in: c goes, then a, and b is left to its retries.
+        assert!(h.release_oldest(&mut host, t));
+        assert!(!host.views.contains("c") && host.views.contains("a"));
+        assert!(h.release_oldest(&mut host, t));
+        assert!(!host.views.contains("a"));
+        assert!(!h.release_oldest(&mut host, t));
+        assert!(host.views.contains("b"));
     }
 
     // rk-test: pure

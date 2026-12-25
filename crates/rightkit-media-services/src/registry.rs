@@ -74,9 +74,10 @@ pub struct Defaults {
     /// How long a paused, hidden view is kept before it is destroyed. Absent or `null`: no time limit.
     #[serde(default)]
     pub warm_seconds: Option<u64>,
-    /// Hard cap on paused, hidden views. The oldest is destroyed first.
-    #[serde(default = "default_max_warm")]
-    pub max_warm: usize,
+    /// Cap on paused, hidden views; the longest parked is destroyed first. Absent or `null`: all stay, until the host
+    /// sees memory running short ([`crate::hub::Hub::release_oldest`]).
+    #[serde(default)]
+    pub max_warm: Option<usize>,
     #[serde(default)]
     pub navigation_policy: NavigationPolicy,
     #[serde(default)]
@@ -86,10 +87,6 @@ pub struct Defaults {
     /// installed Safari's version in place of `{safari}`.
     #[serde(default)]
     pub user_agent_mac: Option<String>,
-}
-
-fn default_max_warm() -> usize {
-    1
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -433,7 +430,7 @@ mod tests {
     #[test]
     fn defaults_are_conservative() {
         let reg = Registry::parse(r#"{"defaults":{},"services":[]}"#).unwrap();
-        assert_eq!(reg.defaults.max_warm, 1);
+        assert_eq!(reg.defaults.max_warm, Some(1));
         assert_eq!(reg.defaults.warm_seconds, None);
         let null = r#"{"defaults":{"warmSeconds":null},"services":[]}"#;
         assert_eq!(Registry::parse(null).unwrap().defaults.warm_seconds, None);

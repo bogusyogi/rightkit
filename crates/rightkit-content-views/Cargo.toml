@@ -21,6 +21,11 @@ url = "2"
 webview2-com = "0.39"
 windows-core = "0.62"
 
+# macOS: silencing a parked view. The generation wry resolves.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+
 # A real-window test with its own `main`; it runs only with `--run`.
 [[test]]
 name = "guard"
