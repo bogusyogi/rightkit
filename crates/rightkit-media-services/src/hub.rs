@@ -3,11 +3,12 @@
 //! The host owns the surfaces (web views, the native player); this model owns every decision:
 //! which service is visible, which are warm, which may keep playing audio, when each is released,
 //! and who may make sound. Time is passed in, so the model has no timers of its own: the host
-//! asks [`Hub::next_deadline`] and sleeps until then (nothing runs while nothing is warm).
+//! asks [`Hub::next_deadline`] and sleeps until then (nothing runs while nothing has a time limit).
 //!
 //! Hard limits, enforced on every transition:
 //!   - 1 visible service
-//!   - `maxWarm` paused, hidden services (default 1)
+//!   - `maxWarm` paused, hidden services (default 1); the registry may name any number, a settings override at
+//!     most [`MAX_WARM_SETTING`]
 //!   - 1 hidden service left playing audio
 //!   - 1 native player, never at the same time as an audible service
 //!   - 0 of anything else: every other service has no web view at all
@@ -29,6 +30,9 @@ use url::Url;
 
 /// How soon a failed close is tried again.
 pub const CLOSE_RETRY: Duration = Duration::from_secs(10);
+/// The most parked views a settings override may ask for. The registry's own `maxWarm` is not held to it: it is
+/// bounded by the number of services, each of which has at most one view.
+pub const MAX_WARM_SETTING: usize = 3;
 /// At most one hidden service may keep playing audio.
 pub const MAX_BACKGROUND_AUDIO: usize = 1;
 
@@ -43,6 +47,12 @@ pub trait ServiceHost {
     fn hide(&mut self, svc: &Service) -> Result<(), String>;
     /// Ask the page to pause its media. Unconfirmed by design.
     fn request_pause(&mut self, svc: &Service) -> Result<(), String>;
+    /// Freeze a view that has just been paused and hidden, keeping its document, so that it costs no processor
+    /// time. [`ServiceHost::show`] undoes it. Never asked of a keep-playing service. A failure leaves the view
+    /// paused and hidden, which is all the default does.
+    fn suspend(&mut self, _svc: &Service) -> Result<(), String> {
+        Ok(())
+    }
     /// Destroy the view and its popups. Ok means it is gone.
     fn close(&mut self, svc: &Service) -> Result<(), String>;
     /// The page's current URL, read from the view (sees single-page-app route changes).
@@ -58,7 +68,7 @@ pub enum Status {
     Absent,
     /// Visible in the content area.
     Active,
-    /// Hidden, pause requested; released when `closesInSeconds` runs out.
+    /// Hidden, pause requested; released by the cap, or when `closesInSeconds` runs out where there is one.
     Warm,
     /// Hidden and left playing (keep-playing services).
     Background,
@@ -113,7 +123,8 @@ pub enum Opened {
 #[derive(Clone, Copy, Debug)]
 struct Warm {
     parked_at: Instant,
-    deadline: Instant,
+    /// `None`: no time limit.
+    deadline: Option<Instant>,
 }
 
 /// The lifecycle model. One per window. Callers serialise operations (one at a time).
@@ -156,7 +167,7 @@ impl Hub {
     /// Apply user settings. `None` keeps the registry default.
     pub fn set_limits(&mut self, warm_seconds: Option<u64>, max_warm: Option<usize>) {
         self.warm_override = warm_seconds.map(Duration::from_secs);
-        self.max_warm_override = max_warm.map(|n| n.min(3));
+        self.max_warm_override = max_warm.map(|n| n.min(MAX_WARM_SETTING));
     }
 
     /// Restore remembered places (already stripped) at startup. A saved address that would not be
@@ -316,7 +327,7 @@ impl Hub {
         let due: Vec<String> = self
             .warm
             .iter()
-            .filter(|(_, w)| w.deadline <= now)
+            .filter(|(_, w)| w.deadline.is_some_and(|deadline| deadline <= now))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &due {
@@ -332,9 +343,24 @@ impl Hub {
         !due.is_empty()
     }
 
-    /// When the host should next call [`Hub::evict_due`]. `None`: nothing is warm, sleep.
+    /// When the host should next call [`Hub::evict_due`]. `None`: nothing has a time limit, sleep.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.warm.values().map(|w| w.deadline).min()
+        self.warm.values().filter_map(|w| w.deadline).min()
+    }
+
+    /// Release the view parked longest ago, for a host that sees memory running short. The place it was at is
+    /// remembered. False when nothing is parked. A close that fails is recorded and retried like any other.
+    pub fn release_oldest(&mut self, host: &mut dyn ServiceHost, now: Instant) -> bool {
+        let oldest = self
+            .warm
+            .iter()
+            .min_by_key(|(id, w)| (w.parked_at, (*id).clone()))
+            .map(|(id, _)| id.clone());
+        let Some(svc) = oldest.and_then(|id| self.service(&id).ok()) else {
+            return false;
+        };
+        self.destroy_recorded(host, &svc, now);
+        true
     }
 
     /// A view navigated, or tried to, to a host off its allow-list. Returns true when new.
@@ -392,12 +418,10 @@ impl Hub {
                 ServiceState {
                     id: svc.id.clone(),
                     status,
-                    closes_in_seconds: match (status, warm) {
-                        (Status::Warm, Some(w)) => {
-                            Some(w.deadline.saturating_duration_since(now).as_secs())
-                        }
-                        _ => None,
-                    },
+                    closes_in_seconds: warm
+                        .filter(|_| status == Status::Warm)
+                        .and_then(|w| w.deadline)
+                        .map(|deadline| deadline.saturating_duration_since(now).as_secs()),
                     off_list_hosts: self
                         .off_list
                         .get(&svc.id)
@@ -421,11 +445,11 @@ impl Hub {
 
     // ---------------------------------------------------------------------------------------
 
-    fn warm_for(&self, svc: &Service) -> Duration {
+    fn warm_for(&self, svc: &Service) -> Option<Duration> {
         svc.warm_seconds
             .map(Duration::from_secs)
             .or(self.warm_override)
-            .unwrap_or_else(|| svc.warm(&self.registry.defaults))
+            .or_else(|| svc.warm(&self.registry.defaults))
     }
 
     fn max_warm(&self) -> usize {
@@ -486,7 +510,12 @@ impl Hub {
         if self.active.as_deref() == Some(svc.id.as_str()) {
             self.active = None;
         }
-        let deadline = now + self.warm_for(svc);
+        if svc.background != Background::KeepPlaying {
+            // Refused or failed, the view stays paused and hidden, which is safe to keep.
+            host.suspend(svc).ok();
+        }
+        // A limit too far off to be an instant is no limit.
+        let deadline = self.warm_for(svc).and_then(|limit| now.checked_add(limit));
         self.warm.insert(
             svc.id.clone(),
             Warm {
@@ -561,7 +590,7 @@ impl Hub {
                     svc.id.clone(),
                     Warm {
                         parked_at,
-                        deadline: now + CLOSE_RETRY,
+                        deadline: Some(now + CLOSE_RETRY),
                     },
                 );
                 self.errors.insert(svc.id.clone(), message.clone());
@@ -624,6 +653,7 @@ mod tests {
         visible: Option<String>,
         log: Vec<String>,
         fail_close: HashSet<String>,
+        fail_suspend: bool,
         fail_create: HashSet<String>,
         native: bool,
     }
@@ -655,6 +685,13 @@ mod tests {
         }
         fn request_pause(&mut self, svc: &Service) -> Result<(), String> {
             self.log.push(format!("pause {}", svc.id));
+            Ok(())
+        }
+        fn suspend(&mut self, svc: &Service) -> Result<(), String> {
+            if self.fail_suspend {
+                return Err("refused".into());
+            }
+            self.log.push(format!("suspend {}", svc.id));
             Ok(())
         }
         fn close(&mut self, svc: &Service) -> Result<(), String> {
@@ -742,6 +779,82 @@ mod tests {
         assert_eq!(s["prime"], Status::Warm);
         assert_eq!(s["hotstar"], Status::Active);
         assert_eq!(host.views.len(), 2);
+    }
+
+    fn untimed(defaults: &str) -> Hub {
+        let json = format!(
+            r#"{{"defaults":{{{defaults}}},"services":[
+            {{"id":"a","name":"A","home":"https://a.example/","allow":["a.example"]}},
+            {{"id":"b","name":"B","home":"https://b.example/","allow":["b.example"]}},
+            {{"id":"c","name":"C","home":"https://c.example/","allow":["c.example"]}},
+            {{"id":"d","name":"D","home":"https://d.example/","allow":["d.example"]}},
+            {{"id":"m","name":"M","home":"https://m.example/","allow":["m.example"],"background":"keep-playing"}}]}}"#
+        );
+        Hub::new(Registry::parse(&json).unwrap())
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_parked_view_is_frozen_and_without_a_limit_it_stays() {
+        let mut h = untimed("");
+        let mut host = FakeHost::default();
+        let t = Instant::now();
+        h.open(&mut host, "a", None, t).unwrap();
+        h.open(&mut host, "b", None, t).unwrap();
+        let at = |log: &[String], line: &str| log.iter().position(|l| l == line).unwrap();
+        assert!(at(&host.log, "pause a") < at(&host.log, "hide a"));
+        assert!(at(&host.log, "hide a") < at(&host.log, "suspend a"));
+        assert_eq!(h.next_deadline(), None);
+        assert!(!h.evict_due(&mut host, t + Duration::from_secs(86_400)));
+        assert_eq!(h.snapshot(t).services[0].closes_in_seconds, None);
+        h.open(&mut host, "a", None, t).unwrap();
+        assert!(host.log.contains(&"show a".to_string()));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn keep_playing_is_never_frozen_and_a_refusal_keeps_the_view() {
+        let mut h = untimed("");
+        let mut host = FakeHost::default();
+        let t = Instant::now();
+        h.open(&mut host, "m", None, t).unwrap();
+        h.open(&mut host, "a", None, t).unwrap();
+        assert_eq!(describe(&h.snapshot(t))["m"], Status::Warm);
+        assert!(!host.log.contains(&"suspend m".to_string()));
+        host.fail_suspend = true;
+        h.open(&mut host, "m", None, t).unwrap();
+        assert_eq!(describe(&h.snapshot(t))["a"], Status::Warm);
+        assert!(host.views.contains("a"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn the_cap_and_a_host_short_of_memory_release_the_oldest() {
+        let mut h = untimed(r#""maxWarm":3"#);
+        let mut host = FakeHost::default();
+        let t = Instant::now();
+        for (second, id) in ["a", "b", "c", "d"].into_iter().enumerate() {
+            h.open(&mut host, id, None, t + Duration::from_secs(second as u64))
+                .unwrap();
+        }
+        assert_eq!(host.views.len(), 4, "three parked and one shown");
+        assert!(h.release_oldest(&mut host, t));
+        assert!(!host.views.contains("a") && host.views.contains("b"));
+        assert_eq!(describe(&h.snapshot(t))["a"], Status::Absent);
+        assert!(h.release_oldest(&mut host, t) && h.release_oldest(&mut host, t));
+        assert!(!h.release_oldest(&mut host, t));
+        assert!(host.views.contains("d"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_limit_too_far_off_is_no_limit() {
+        let mut h = untimed(&format!(r#""warmSeconds":{}"#, u64::MAX));
+        let mut host = FakeHost::default();
+        let t = Instant::now();
+        h.open(&mut host, "a", None, t).unwrap();
+        h.open(&mut host, "b", None, t).unwrap();
+        assert_eq!(h.next_deadline(), None);
     }
 
     // rk-test: pure

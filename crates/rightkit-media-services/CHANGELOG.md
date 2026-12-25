@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.1
+- A parked service is frozen: `ServiceHost::suspend` (default: nothing), never asked of a keep-playing service. **Breaking:** `warmSeconds` absent or `null` is now no time limit (was 120 s); `Defaults::warm_seconds` is an `Option`, `Service::warm` returns one, and `closesInSeconds` is absent for an untimed view. `Hub::release_oldest` for a host short of memory; `MAX_WARM_SETTING` names the settings cap. Not compiled.
 - A service remembers a place only on its home page's own site or on a title page, so an unfinished sign-in on another host is never reopened without its query (Google answered 400). Places saved earlier are filtered the same way at startup. Not compiled.
 
 ## 0.2.0

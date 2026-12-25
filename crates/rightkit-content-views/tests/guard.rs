@@ -1,5 +1,6 @@
 //! A hostile page in a real view: it asks for device permissions, opens a popup that leaves the allow-list, then leaves it
-//! itself. Everything is served from this machine: 127.0.0.1 is the allowed site, localhost the outside one.
+//! itself. A second view is parked and brought back: on Windows its timers stop, and it is the same document after.
+//! Everything is served from this machine: 127.0.0.1 is the allowed site, localhost the outside one.
 //! No test harness, because macOS wants the event loop on the main thread. It opens windows, so it does nothing until it is
 //! asked with `--run`, on a desktop where a window disturbs nobody.
 use std::io::{BufRead, BufReader, Write};
@@ -8,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rightkit_content_views::{
-    ContentViews, OriginPolicy, ProfileSlot, Rect, Url, ViewHooks, ViewSpec, ViewsConfig, store_id,
+    Color, ContentViews, OriginPolicy, ProfileSlot, Rect, Url, ViewBackground, ViewHooks, ViewSpec,
+    ViewsConfig, store_id,
 };
 use tauri::Manager;
 
@@ -37,6 +39,18 @@ fn hostile(port: u16) -> String {
     )
 }
 
+/// Declares no background, and counts in its title under a name made once per document.
+const STAY: &str = "<title>stay</title><p>text</p><script>let n = 0, id = Math.random();
+setInterval(() => { document.title = 'stay ' + id + ' ' + (++n); }, 200);</script>";
+
+/// The document's name and count, from the newest title `STAY` set.
+fn stayed(titles: &[String]) -> Option<(String, u32)> {
+    titles.iter().rev().find_map(|title| {
+        let (name, count) = title.strip_prefix("stay ")?.split_once(' ')?;
+        Some((name.to_owned(), count.parse().ok()?))
+    })
+}
+
 fn answer(mut stream: TcpStream, port: u16, asked: &Log) -> std::io::Result<()> {
     let mut first = String::new();
     BufReader::new(stream.try_clone()?).read_line(&mut first)?;
@@ -44,6 +58,7 @@ fn answer(mut stream: TcpStream, port: u16, asked: &Log) -> std::io::Result<()> 
     add(asked, path.clone());
     let (status, body) = match path.as_str() {
         "/" => ("200 OK", hostile(port)),
+        "/stay" => ("200 OK", STAY.into()),
         "/bounce" | "/redirecting" => ("302 Found", String::new()),
         _ => ("200 OK", "<title>OUTSIDE</title>".into()),
     };
@@ -82,6 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (gone, said_closed) = (closed.clone(), closed.clone());
     let profile = std::env::temp_dir().join(format!("content-views-guard-{}", std::process::id()));
     let redirecting = profile.with_extension("redirecting");
+    let staying = profile.with_extension("staying");
     let app = tauri::Builder::default()
         .setup(move |app| {
             tauri::window::WindowBuilder::new(app, "main")
@@ -127,6 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     policy: OriginPolicy::Enforce,
                     user_agent: None,
                     popup_title: "popup".into(),
+                    background: None,
                 },
                 whole,
             )?;
@@ -142,6 +159,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     policy: OriginPolicy::Enforce,
                     user_agent: None,
                     popup_title: "popup".into(),
+                    background: None,
+                },
+                whole,
+            )?;
+            views.create(
+                ViewSpec {
+                    key: "c".into(),
+                    url: Url::parse(&format!("http://127.0.0.1:{port}/stay"))?,
+                    profile: ProfileSlot {
+                        data_dir: staying,
+                        store_id: store_id("guard-stay"),
+                    },
+                    allow: Arc::new(|url| url.host_str() == Some("127.0.0.1")),
+                    policy: OriginPolicy::Enforce,
+                    user_agent: None,
+                    popup_title: "popup".into(),
+                    background: Some(ViewBackground {
+                        light: Color(255, 255, 255, 255),
+                        dark: Color(10, 9, 8, 255),
+                    }),
                 },
                 whole,
             )?;
@@ -154,6 +191,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 while refusals.recv_timeout(Duration::from_secs(4)).is_ok() {}
+                let wait = || std::thread::sleep(Duration::from_secs(2));
+                let suspended = views.suspend("c");
+                wait();
+                let parked = stayed(&lines(&titles));
+                wait();
+                let still = stayed(&lines(&titles));
+                let shown = views.show("c", whole, None);
+                wait();
+                let back = stayed(&lines(&titles));
                 let popups = handle
                     .webview_windows()
                     .keys()
@@ -192,6 +238,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         },
                     ),
                     ("no popup stayed open", popups == 0),
+                    (
+                        "a suspended view runs no timers",
+                        !cfg!(windows) || (suspended.is_ok() && still.is_some() && parked == still),
+                    ),
+                    (
+                        "and comes back as the same document",
+                        shown.is_ok()
+                            && matches!((&still, &back), (Some(a), Some(b)) if a.0 == b.0 && b.1 > a.1),
+                    ),
+                    (
+                        "which was loaded once",
+                        asked.iter().filter(|p| *p == "/stay").count() == 1,
+                    ),
                     // Windows may send the request before it refuses, and drops it; macOS closes the view once the page has arrived.
                     (
                         "the outside page was never shown",

@@ -5376,7 +5376,7 @@
         "Cargo.toml": "ac4e8a21c330cb28b0bf44535df019c2e2d9fe5a6d4136daffdd65c9dbac4388",
         "README.md": "a2c25cb8f609dc050da8c95443ff8005b7188db6aa326db411ec3e3f9e3e9820",
         "build.rs": "a15dcd4d69ec26853c55178a58c86519d147c9a5cf9e809d3e190d9ef59e390d",
-        "src/main.rs": "012c9dcc819c1f337468dc01513b76065fd2c1676f61183bbc262149805c6f79"
+        "src/main.rs": "fd487dd9a0629f852f9b5248afe3a672d84e4098f4511c4c2d67f1720201bd05"
       }
     },
     "rightkit-mpv": {
