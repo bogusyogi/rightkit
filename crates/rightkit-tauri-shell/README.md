@@ -657,4 +657,4 @@ The detached loop lives until async runtime shutdown & has no cancellation/resta
 
 ## Mini window
 
-`mini_window::MiniWindow` turns one window small, above the others and in a corner of its screen, and puts it back. The app names the file that remembers the small window, passes a `MiniSpec`, and wires its own button or shortcut.
+`mini_window::MiniWindow` turns one window small, above the others and in a corner of its screen, and puts it back. The app names the file that remembers the small window, passes a `MiniSpec`, and wires its own button or shortcut. Call `set` off the main thread (an async command or `spawn_blocking`); on `MiniError::Busy` another call is at work, so ask again.
