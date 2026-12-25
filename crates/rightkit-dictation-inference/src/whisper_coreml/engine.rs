@@ -162,7 +162,7 @@ impl WhisperCoreMl {
         let mel_started = Instant::now();
         let mut padded = vec![0f32; WINDOW_SAMPLES];
         padded[..seg.len()].copy_from_slice(seg);
-        let mel = log_mel(&padded); // [128 × 3000] C-order
+        let mel = log_mel(&padded).map_err(|e| e.to_string())?; // [128 × 3000] C-order
         let mel_time = mel_started.elapsed();
         let input_started = Instant::now();
         let mel_arr = ml_f16(&[1, MEL_N_MELS, 1, mel.len() / MEL_N_MELS], &mel)?;

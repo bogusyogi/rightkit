@@ -56,7 +56,7 @@ impl WhisperCoreMl {
     fn encode_audio(&self, seg: &[f32]) -> Result<Retained<MLMultiArray>> {
         let mut padded = vec![0f32; WINDOW_SAMPLES];
         padded[..seg.len()].copy_from_slice(seg);
-        let mel = log_mel(&padded); // [128 x 3000] C-order
+        let mel = log_mel(&padded)?; // [128 x 3000] C-order
         let arr = ml_f16(&[1, MEL_N_MELS, 1, mel.len() / MEL_N_MELS], &mel).map_err(Error::Model)?;
         let mut outs = self
             .encoder
