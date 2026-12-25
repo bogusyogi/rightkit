@@ -6,6 +6,7 @@ import { SettingsProvider } from "@rightkit/document-core/settings/settings";
 import { defaultToastBus } from "@rightkit/platform-ui/headless";
 import JSZip from "jszip";
 import { DocxPane } from "../src/documents/docx/DocxPane";
+import { isLatestDocxExport } from "../src/documents/docx/docxExports";
 import { createDocxFindController } from "../src/documents/docx/docxFind";
 import { HostDocxToolbar } from "../src/documents/docx/HostDocxToolbar";
 import type { DocxHostToolbarContext } from "../src/documents/docx/eigenpalReact";
@@ -232,5 +233,29 @@ describe("a failed export", () => {
     vi.restoreAllMocks();
     expect(bytes).toBeNull();
     expect(JSON.stringify(said)).toContain("Couldn't save the Word document");
+  });
+});
+
+describe("a save with the header still open", () => {
+  it("marks the bytes as holding every edit", async () => {
+    const buffer = await wordFile({ body: para("0B000001", run("First")), header: "Head" });
+    const base64 = btoa(String.fromCharCode(...new Uint8Array(buffer)));
+    let save: (() => Promise<ArrayBuffer | null>) | null = null;
+    const nothing = () => {};
+    render(
+      <SettingsProvider><DocxPane documentPath="/tmp/header.docx" initialBase64={base64} onSave={nothing} onChange={nothing} registerSave={(fn) => { save = fn; }} /></SettingsProvider>,
+    );
+    await expect.poll(() => document.querySelector(".layout-page-header"), { timeout: 10_000 }).not.toBeNull();
+    fireEvent.click(document.querySelector(".layout-page-header")!, { detail: 2 });
+    await pause(50);
+    const header = document.querySelector<HTMLElement>(".hf-editor-pm .ProseMirror")!;
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+      clipboardData: { files: [], items: [], getData: (type: string) => (type === "text/plain" ? "One " : "") },
+    });
+    await act(async () => { header.dispatchEvent(paste); });
+    let bytes: ArrayBuffer | null = null;
+    await act(async () => { bytes = await save!(); });
+    expect(await readHeaders(bytes!)).toContain("One ");
+    expect(isLatestDocxExport("/tmp/header.docx", bytes!)).toBe(true);
   });
 });

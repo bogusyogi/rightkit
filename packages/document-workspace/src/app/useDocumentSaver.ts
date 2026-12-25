@@ -37,7 +37,7 @@ import {
   editableImageOutputForPath,
   getImageEditSnapshot,
 } from "@rightkit/media-ui";
-import { clearDraft, clearFileDraft, noteReload, reloadCount } from "./documentDrafts.js";
+import { clearDraft, clearFileDraft, noteReload, reloadCount, writeFileDraft } from "./documentDrafts.js";
 import { logEvent, logPerf, type DiagnosticEvent } from "@rightkit/document-core/state/diagnostics";
 import { pdfEditRefusal } from "../documents/pdf/pdfEditRefusal.js";
 import { toast } from "@rightkit/platform-ui/headless";
@@ -854,7 +854,8 @@ export function useDocumentSaver({
           encoding: written,
           sourceSha256: result.sourceSha256,
         };
-        const typedSince = (editsRef.current[doc.path] ?? text) !== text;
+        const newer = editsRef.current[doc.path] ?? text;
+        const typedSince = newer !== text;
         replaceTab(doc, target, newDoc);
         setViews((v) => ({ ...v, [target]: v[doc.path] ?? "preview" }));
         writeEdits((e) => {
@@ -866,6 +867,8 @@ export function useDocumentSaver({
         });
         clearDraft(doc.path);
         clearFileDraft(doc.path);
+        // Drafts are written on a keystroke: what was typed during the write needs one now.
+        if (typedSince) writeFileDraft(target, { base: text, text: newer });
         setActivePath(target);
         await recordRecent(newDoc);
         await refreshLibrary();

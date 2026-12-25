@@ -91,6 +91,26 @@ fn a_file_over_the_text_limit_is_refused_by_a_checked_text_save_but_not_a_binary
     std::fs::remove_file(&path).unwrap();
 }
 
+#[test]
+fn a_pdf_larger_than_the_binary_limit_saves_over_its_own_source() {
+    let length = super::MAX_IMAGE_BYTES + 1;
+    let path = std::env::temp_dir().join(format!("rightkit-docs-large-{}.pdf", std::process::id()));
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+    let opened = rightkit_fs::digest::sha256_bytes(&vec![0; length as usize]);
+    let name = path.to_str().unwrap();
+    let larger = vec![1; super::MAX_BINARY_BYTES as usize + 1];
+
+    super::write_pdf_bytes(name, &larger, Some(&opened)).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), larger.len() as u64);
+    // The file is no longer the one that was opened.
+    let stale = super::write_pdf_bytes(name, b"mine", Some(&opened));
+    assert_eq!(stale.err(), Some(super::WRITE_CONFLICT.to_string()));
+    std::fs::remove_file(&path).unwrap();
+}
+
 /// A file that never ends. It fails once far past the limit under test, so an unbounded read
 /// ends the test instead of hanging it.
 struct Endless {

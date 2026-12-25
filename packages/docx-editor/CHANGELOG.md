@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, **not built or tested**: a save with a header or footer still open no longer leaves the document marked unsaved.
+
 ## 0.2.3
 
 - Fixed: Page setup reads and changes the section the cursor is in. With the cursor in an earlier section it showed and changed the last one. (audit mailright-013-4)

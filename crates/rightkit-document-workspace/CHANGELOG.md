@@ -1,4 +1,8 @@
 # Changelog
+
+## Unreleased
+
+- Fixed, **not compiled or tested**: a PDF over 150 MiB saves, and a save over the source is refused when another program changed it during the write. Needs the new `rightkit-docs` `write_pdf_bytes`.
 ## 0.4.1
 
 - Additive, moved from a host, not compiled: `tauri_host::document_stream` (the ranged document stream under the size limits opening uses), `tauri_host::open_service` (the app's local `open` service, not started by a hidden launch) and `tauri_host::menu` (ids, key equivalents, click routing and `set_native_menu_state` of the macOS menu bar). Feature `tauri-host` now brings `rightkit-agent-tools` and `rightkit-daemon`.

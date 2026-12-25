@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, **not built or tested**: after Save As, text typed during the write has a recovery draft under the new file.
+
 ## 0.4.1
 - Added, moved from a host, not built or run: the `./legal` entry (the legal gate's rules without the workspace); `configureLegal` takes `texts`, the bundled documents; `legalDocumentText`, `legalGateTexts` and `quitOrExit` (quit on decline, exit when the quit fails). Gate document links also carry `path`.
 

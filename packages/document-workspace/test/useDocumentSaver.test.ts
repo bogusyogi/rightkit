@@ -10,6 +10,7 @@ import {
   noteDocxEdit,
 } from "@rightkit/docx-editor/documents/docx/docxExports";
 import type { PdfSavePlan } from "../src/documents/pdf/pdfEditModel.js";
+import { readFileDraft } from "../src/app/documentDrafts.js";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
 import { configureTestNotices, testNotices } from "./testNotices.js";
 
@@ -514,5 +515,17 @@ describe("useDocumentSaver", () => {
     });
 
     expect(result.current.fingerprints.current.get(path)?.sourceSha256).toBe("opened");
+  });
+
+  it("keeps a recovery draft of text typed while Save As was writing", async () => {
+    const { result } = renderHook(() => useHarness());
+    vi.mocked(writeDocument).mockImplementationOnce(async () => {
+      result.current.editsRef.current = { [FILE]: "hello world" };
+      return "UTF-8";
+    });
+    await act(async () => {
+      await result.current.saver.onSaveAs(result.current.openDocs[0]);
+    });
+    expect(readFileDraft("D:\\docs\\note-saved.txt")).toEqual({ base: "hello", text: "hello world" });
   });
 });

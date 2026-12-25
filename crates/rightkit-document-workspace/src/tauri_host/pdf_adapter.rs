@@ -117,7 +117,11 @@ impl SaveHost for BrokerSaveHost<'_> {
     }
 
     fn write(&self, path: &str, bytes: &[u8]) -> bool {
-        rightkit_docs::files::write_raw_bytes(path, bytes).is_ok()
+        rightkit_docs::files::write_pdf_bytes(path, bytes, None).is_ok()
+    }
+
+    fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
+        rightkit_docs::files::write_pdf_bytes(path, bytes, Some(expected_sha256)).is_ok()
     }
 
     fn written(&self, path: &Path) {

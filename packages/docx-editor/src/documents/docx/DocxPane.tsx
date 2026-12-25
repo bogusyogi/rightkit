@@ -96,12 +96,16 @@ export function DocxPane({
   // ignored while this runs. Exports queue so two never overlap.
   const exportDocx = useCallback((): Promise<ArrayBuffer | null> => {
     const run = async (): Promise<ArrayBuffer | null> => {
-      const editCount = docxEditCount(documentPath);
       exportingRef.current = true;
       let out: unknown;
+      let editCount = 0;
       const editor = ref.current;
       try {
-        out = await editor?.save();
+        // Before its first await the save puts the text of an open header or footer into the
+        // document, which counts as an edit that these bytes hold. Anything typed later does not.
+        const saving = editor?.save();
+        editCount = docxEditCount(documentPath);
+        out = await saving;
       } finally {
         exportingRef.current = false;
       }

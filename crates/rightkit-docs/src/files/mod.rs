@@ -510,6 +510,22 @@ pub fn write_raw_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     write_raw_bytes_checked(path, bytes, None)
 }
 
+/// Largest PDF a commit writes, and compares against: a PDF is read as a ranged stream, so it
+/// opens far past [`MAX_BINARY_BYTES`].
+pub const MAX_PDF_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// [`write_raw_bytes_checked`] for a PDF, under [`MAX_PDF_BYTES`].
+pub fn write_pdf_bytes(
+    path: &str,
+    bytes: &[u8],
+    expected_source_sha256: Option<&str>,
+) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_PDF_BYTES {
+        return Err("PDF is too large to save through this build".into());
+    }
+    write_binary(path, bytes, expected_source_sha256, MAX_PDF_BYTES)
+}
+
 /// [`write_raw_bytes`] with the stale-save check of [`write_bytes_checked`].
 pub fn write_raw_bytes_checked(
     path: &str,
