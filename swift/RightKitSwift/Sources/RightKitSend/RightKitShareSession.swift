@@ -182,19 +182,12 @@ public protocol RightKitShareSessionHost: AnyObject {
     func noteSharingStarting()
     func noteSharingStopped(_ error: String?)
     func noteSendNotice(_ text: String)
-    /// A send that waited for sharing longer than `heldSend` was dropped unsent. Unless the host says
-    /// otherwise this is ``noteSharingStopped(_:)`` with no error.
-    func noteSendExpired()
     /// A send finished well; `detail` is what `quickDetail` held.
     func shareSent(to peer: RightKitShareDevice, detail: String?)
     func announce(_ outcome: RightKitShareOutcome, of transfer: RightKitShareTransfer, saveFolder: String?)
     func showReceivedFiles(_ paths: [String])
     func copyReceivedText(_ text: String)
     func openReceivedLink(_ text: String)
-}
-
-extension RightKitShareSessionHost {
-    public func noteSendExpired() { noteSharingStopped(nil) }
 }
 
 /// The card and transfer state of peer sharing: incoming requests and their answer, choosing a
@@ -292,8 +285,6 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
             held = nil
             if Date().timeIntervalSince(waiting.at) < timings.heldSend {
                 send(urls: waiting.urls, text: waiting.text, clipboard: waiting.clipboard)
-            } else {
-                host?.noteSendExpired()
             }
         }
     }

@@ -40,9 +40,7 @@ public struct OwnerSettingsChange: Equatable, Sendable {
     }
 
     private static func shown(_ text: String, limit: Int) -> String {
-        // Format characters include the direction overrides that would reorder the sentence around them.
-        let hidden: [Unicode.GeneralCategory] = [.control, .format, .lineSeparator, .paragraphSeparator]
-        let clean = String(text.unicodeScalars.map { hidden.contains($0.properties.generalCategory) ? " " : Character($0) })
+        let clean = String(text.unicodeScalars.map { $0.properties.generalCategory == .control ? " " : Character($0) })
         guard clean.count > limit else { return clean }
         return String(clean.prefix(limit)) + "\u{2026}"
     }
@@ -84,14 +82,11 @@ public struct OwnerSettingsChange: Equatable, Sendable {
         if let list = value as? [Any] {
             guard list.count <= 256 else { return nil }
             var parts: [String] = []
-            var texts: [String] = []
             for item in list {
                 guard !(item is [Any]), let part = canonical(item, words: words) else { return nil }
                 parts.append(part.json)
-                texts.append(part.text)
             }
-            let text = list.isEmpty ? words.emptyList
-                : "\(words.items(list.count)): \(shown(texts.joined(separator: ", "), limit: 300))"
+            let text = list.isEmpty ? words.emptyList : words.items(list.count)
             return ("[" + parts.joined(separator: ",") + "]", text)
         }
         return nil
@@ -122,7 +117,6 @@ public struct OwnerSettingsChange: Equatable, Sendable {
         return OwnerSettingsChange(
             key: key, label: label, valueText: written.text,
             challenge: challenge, action: action, client: client,
-            // The label is the command's own word and nothing signs it, so the signed key is shown with it.
-            reason: words.reason("\(label) [\(key)]", written.text))
+            reason: words.reason(label, written.text))
     }
 }

@@ -5,7 +5,6 @@ import XCTest
 @testable import RightKitMeshClient
 
 private struct KeyStub: AdminApprovalKey {
-    var remembered = false
     var isEnrolled: Bool { false }
     func sign(_ message: Data, reason: String) async throws -> Data { Data() }
     func publicKeyData() throws -> Data { Data() }
@@ -13,9 +12,9 @@ private struct KeyStub: AdminApprovalKey {
     func failureMessage(for error: any Error) -> String? { nil }
     func context(reason: String) -> LAContext { LAContext() }
     func sign(_ message: Data, context: LAContext) async throws -> Data { Data() }
-    func remembers(computer: String) -> Bool { remembered }
+    func remembers(computer: String) -> Bool { false }
     func setRemembers(_ on: Bool, computer: String) {}
-    func hasSavedPassword(computer: String) -> Bool { remembered }
+    func hasSavedPassword(computer: String) -> Bool { false }
     func savePassword(_ password: Data, computer: String) throws {}
     func savedPassword(computer: String, context: LAContext) async -> Data? { nil }
     func forgetPassword(computer: String) {}
@@ -40,29 +39,19 @@ private struct ApprovalStub: ApprovalMeshClient {
 
 @MainActor
 final class AdminPasswordTests: XCTestCase {
-    private func makeFlow(key: KeyStub) -> AdminApprovalFlow {
-        AdminApprovalFlow(
+    func testTypedPasswordIsDroppedWhenInactive() {
+        let flow = AdminApprovalFlow(
             client: ApprovalStub(),
             computer: Peer(id: "p", name: "Desk", platform: .mac, online: true),
             request: AdminRequest(
                 id: "r", machine: "Desk", command: "true", folder: nil, reason: "", agent: "",
                 commandHash: "", expires: .now, triesLeft: 3, lastError: nil),
-            key: key,
+            key: KeyStub(),
             domains: ApprovalDomains(operation: "o", payload: "p", confirmApprove: "c", adminApprove: "a"),
             wording: AdminApprovalWording(
                 reason: { $0 + $1 }, notConfirmed: "", savedPasswordUnreadable: "", noApprovingDevice: { $0 },
                 unreachable: { $0 }, wrongPassword: "", ranTooLong: "", finished: { "\($0)" }, noExitCode: "",
                 denied: "", expired: "", lostContact: { $0 }))
-    }
-
-    func testARememberedPasswordIsTypedAgainOnceTheApprovalKeyIsGone() async {
-        let flow = makeFlow(key: KeyStub(remembered: true))
-        await flow.approve(needsPassword: true, confirmOwner: { _ in true }, refreshed: {})
-        XCTAssertEqual(flow.stage, .password)
-    }
-
-    func testTypedPasswordIsDroppedWhenInactive() {
-        let flow = makeFlow(key: KeyStub())
         flow.password = "secret"
         flow.sceneChanged(active: true)
         XCTAssertEqual(flow.password, "secret")

@@ -31,13 +31,6 @@ public enum RightKitLauncherTemplate {
         return output
     }
 
-    /// Fills a quicklink. A template that starts with a URL scheme takes every value percent encoded;
-    /// any other one is a file path and takes them as they are.
-    static func fillTarget(_ template: String, _ values: [String: String]) -> String {
-        let isURL = template.range(of: "^[A-Za-z][A-Za-z0-9+.-]+:", options: .regularExpression) != nil
-        return fill(template, isURL ? values.mapValues { RightKitURLText.encode($0) } : values)
-    }
-
     /// What typing a snippet's `keyword` inserts where it was typed: the argument left empty, the clipboard
     /// and date filled in. Nil when no snippet expands there.
     public static func typed(forKeyword keyword: String, in snippets: [RightKitLauncherSnippet],
@@ -52,15 +45,7 @@ public enum RightKitLauncherTemplate {
 
     @MainActor
     public static func clipboardText() -> String {
-        text(on: .general)
-    }
-
-    /// Empty when the pasteboard is marked concealed or transient, as a copied password is.
-    @MainActor
-    static func text(on board: NSPasteboard) -> String {
-        let types = (board.types ?? []).map(\.rawValue)
-        guard RightKitPasteboardCapture.privateTypes.isDisjoint(with: types) else { return "" }
-        return board.string(forType: .string) ?? ""
+        NSPasteboard.general.string(forType: .string) ?? ""
     }
 }
 

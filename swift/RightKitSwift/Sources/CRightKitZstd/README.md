@@ -21,7 +21,6 @@ declarations in `include/CRightKitZstd.h`. Nothing compresses.
 | Source archive | `v1.5.7.tar.gz`, sha256 `37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3` (the hash Homebrew's `zstd` formula pins, checked as an independent second source; `lib/` is byte-identical between the two tarballs) |
 | Licence | BSD-3-Clause — `LICENSE` beside this file. Upstream dual-licences BSD-3-Clause **or** GPLv2; BSD-3-Clause is the option taken. |
 | Local edits | none. `zstddeclib.c` is byte-for-byte what the generator below produced. |
-| `zstddeclib.c` | sha256 `5eb38abe0a7eea13674b312a006df72002d4192f0f0b4d09e6f03fb927a1f3d0` |
 
 ## Regenerating
 

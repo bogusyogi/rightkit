@@ -1,5 +1,4 @@
 #if os(macOS)
-import AppKit
 import XCTest
 @testable import RightKitSystem
 @testable import RightKitLauncher
@@ -15,31 +14,6 @@ final class RightKitLauncherActionsTests: XCTestCase {
                        "https://www.google.com/search?q=a%20b")
         XCTAssertEqual(RightKitChatGPTHandoff.webLink(for: "a b")?.absoluteString,
                        "https://chatgpt.com/?q=a%20b")
-    }
-
-    func testAQuicklinkEncodesEveryValueForAURLAndNoneForAPath() {
-        let values = ["query": "a b", "clipboard": "x&y=#z"]
-        XCTAssertEqual(RightKitLauncherTemplate.fillTarget("https://h/?q={query}&c={clipboard}", values),
-                       "https://h/?q=a%20b&c=x%26y%3D%23z")
-        XCTAssertEqual(RightKitLauncherTemplate.fillTarget("~/Notes/{query}/{clipboard}", values),
-                       "~/Notes/a b/x&y=#z")
-        XCTAssertEqual(RightKitLauncherTemplate.fillTarget("{clipboard}", ["clipboard": "https://h/a"]),
-                       "https://h/a")
-    }
-
-    @MainActor
-    func testAConcealedOrTransientPasteboardIsNotRead() {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        board.clearContents()
-        board.setString("plain", forType: .string)
-        XCTAssertEqual(RightKitLauncherTemplate.text(on: board), "plain")
-        for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
-            board.clearContents()
-            board.setString("secret", forType: .string)
-            board.setString("", forType: .init(marker))
-            XCTAssertEqual(RightKitLauncherTemplate.text(on: board), "")
-        }
     }
 
     func testShellReportJoinsStreamsAndStatus() {

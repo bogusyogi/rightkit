@@ -122,21 +122,6 @@ final class UsageReaderRulesTests: XCTestCase {
     }
 
     @MainActor
-    func testABadRowKeepsTheOtherAccountsAndTheFile() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("claude-account-usage.json")
-        let stored = #"{"schema":1,"accounts":[{"id":"a","ordinal":1,"customName":"Work","windows":[],"capturedAt":0},{"id":2}]}"#
-        try Data(stored.utf8).write(to: url)
-        let wording = self.wording
-        let book = ClaudeAccountBook(
-            stateFolder: folder, desktopFolder: folder, profilesFolder: "Profiles", wording: { wording })
-        XCTAssertEqual(book.activeName(id: "a", email: nil), "Work")
-        XCTAssertEqual(try Data(contentsOf: url.appendingPathExtension("bad")), Data(stored.utf8))
-    }
-
-    @MainActor
     func testTheBookNamesAccountsAndKeepsARename() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

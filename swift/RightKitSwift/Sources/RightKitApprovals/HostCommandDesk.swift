@@ -13,10 +13,9 @@ public struct HostCommandRules: Sendable {
     private let userSettable: Set<String>
     private let userSettablePrefixes: [String]
 
-    /// A command in `ownerTargets` is the owner's only for the ids listed for it. A `set` reaches only
-    /// `userSettable` and `userSettablePrefixes`, unless `set` is itself an owner command that came
-    /// signed: neither a signature on any other `set` nor the Touch ID asked for an engine change widens
-    /// it. A protected key is never `set` by a command.
+    /// A command in `ownerTargets` is the owner's only for the ids listed for it. A signed envelope is
+    /// needed to `set` a key outside `userSettable` and `userSettablePrefixes`; a protected key is never
+    /// `set` by a command.
     public init(
         ownerCommands: Set<String>, ownerTargets: [String: Set<String>], protectedKeys: Set<String>,
         protectedPrefixes: [String], userSettable: Set<String>, userSettablePrefixes: [String]

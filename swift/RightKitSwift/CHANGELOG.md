@@ -1,20 +1,6 @@
 # RightKitSwift changelog
 
 ## Unreleased
-- Security, not compiled (bogusyogi/rightkit#2960): the Touch ID sentence for a settings change (`OwnerSettingsChange`) now names the signed key after the command's label and lists a list's items (first 300 characters); direction and other format characters are not shown.
-- Security, not compiled (bogusyogi/rightkit#2960): `BrowserSignInFlow` signs only when the request id, nonce and action hash match the card that was shown.
-- Fixed, not compiled (bogusyogi/rightkit#2960): `BrowserSignInFlow` tells apart equal request and session ids on two computers.
-- Fixed, not compiled (bogusyogi/rightkit#2960): `AdminApprovalFlow` asks for the password again when a password is remembered but the approval key is gone.
-- Changed, not compiled (bogusyogi/rightkit#2960): `AppleSyncedCredentialStore` runs on `SyncedCredentialReconciler`. Turning sync off stays on and reports `.unavailable` when a synced value cannot be copied down.
-- Fixed, not compiled (bogusyogi/rightkit#2960): turning sync on no longer sends back a leftover copy of a value deleted elsewhere (`SyncedCredentialReconciler` reports `.conflict`; the deletion record now holds the value's digest).
-- Fixed, not compiled (bogusyogi/rightkit#2960): `ClaudeUsageReader.account()` no longer reads the keychain on the main actor; it is nil until the first read.
-- Fixed, not compiled (bogusyogi/rightkit#2960): `ClaudeAccountBook` reads its file row by row and keeps one that did not read whole as `claude-account-usage.json.bad`.
-- Fixed, not compiled (bogusyogi/rightkit#2960): `ElevatedMoveFlow` sends an untaken `apps.elevate.complete` again without asking the owner again.
-- Fixed, not compiled (bogusyogi/rightkit#2960): a send that waited past `heldSend` is reported (`noteSendExpired`, by default `noteSharingStopped(nil)`).
-- Docs, not compiled (bogusyogi/rightkit#2960): the `HostCommandRules` comment now says that a signature does not widen `set`; `CRightKitZstd/README.md` records the SHA-256 of `zstddeclib.c`.
-- Tests, not run (bogusyogi/rightkit#2960): refusals of `signBrowser` and `HostCommandDesk`.
-- Security, not compiled (bogusyogi/rightkit#2960): a quicklink whose template starts with a URL scheme percent encodes `{clipboard}` and `{date}` as well as `{query}`; a path template encodes none.
-- Security, not compiled (bogusyogi/rightkit#2960): launcher templates read nothing from a concealed or transient pasteboard.
 - Security, not compiled (bogusyogi/rightkit#2960): `WebKitRenderBridge` (`RightKitToolHosts`) rendered `http://localhost./` and `http://printer.local./`; a trailing dot no longer passes the loopback or private-host check.
 - Fixed, not compiled (bogusyogi/rightkit#2960): a takeover could dim every screen with its card where no screen is. `RightKitSpotlightOverlay` (`RightKitOverlay`) keeps the card inside the screen that holds most of the rectangle, takes clicks only while the whole card is on a screen, and comes down on Escape (`RightKitSpotTakeover` ends the step as cancelled) or a change of screens; `RightKitSpotTakeover` and `RightKitScreenLeaseOverlay` (`RightKitWindowControl`) take their overlay down when the engine stops answering.
 - Changed, not compiled (bogusyogi/rightkit#2960). Source-breaking: `ElevatedMoveFlow`'s `move` returns `[String]?`, nil when the helper did not answer (map `RightKitTrashClient.Outcome.unknownStillRunning` to it). The flow then reports the paths that are gone, not that nothing moved.

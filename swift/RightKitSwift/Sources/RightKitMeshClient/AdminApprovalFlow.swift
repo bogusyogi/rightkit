@@ -158,10 +158,8 @@ public final class AdminApprovalFlow {
         if !active { password = "" }
     }
 
-    /// A saved password is read only by the approval key's context, so without the key it is typed again.
     private func usesSavedPassword(_ needsPassword: Bool) -> Bool {
-        needsPassword && key.isEnrolled && key.remembers(computer: computer.id)
-            && key.hasSavedPassword(computer: computer.id)
+        needsPassword && key.remembers(computer: computer.id) && key.hasSavedPassword(computer: computer.id)
     }
 
     private var reason: String {

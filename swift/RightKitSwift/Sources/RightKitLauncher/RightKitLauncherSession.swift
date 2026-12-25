@@ -483,18 +483,17 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
         return out
     }
 
-    private func values(_ template: String, _ name: String, _ argument: String) -> [String: String] {
-        [
+    private func filled(_ template: String, _ name: String, _ argument: String) -> String {
+        RightKitLauncherTemplate.fill(template, [
             name: argument,
             "clipboard": template.contains("{clipboard}") ? pasteboardText.text() : "",
             "date": RightKitLauncherTemplate.today(),
-        ]
+        ])
     }
 
     private func quicklinkRows(_ text: String) -> [Row] {
         reached(text, config.quicklinks, keyword: \.keyword, name: \.name, body: \.template).map { hit in
-            let target = RightKitLauncherTemplate.fillTarget(
-                hit.entry.template, values(hit.entry.template, "query", hit.argument))
+            let target = filled(hit.entry.template, "query", RightKitURLText.encode(hit.argument))
             return Row(id: "quicklink:\(hit.position)", section: .quicklinks,
                        words.quicklink(hit.label, argument: hit.argument, target: target)) {
                 RightKitLauncherActions.open(target)
@@ -507,7 +506,7 @@ open class RightKitLauncherSession<Section: RightKitLauncherSections>: Observabl
             let nested = RightKitSnippetNesting.expand(
                 hit.entry.body, snippets: config.snippets,
                 visiting: [hit.entry.name.lowercased(), hit.entry.keyword.lowercased()].filter { !$0.isEmpty })
-            let expanded = RightKitLauncherTemplate.fill(nested, values(nested, "argument", hit.argument))
+            let expanded = filled(nested, "argument", hit.argument)
             let firstLine = expanded.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? ""
             return Row(id: "snippet:\(hit.position)", section: .snippets,
                        words.snippet(hit.label, firstLine: String(firstLine.prefix(140)))) { [weak self] in

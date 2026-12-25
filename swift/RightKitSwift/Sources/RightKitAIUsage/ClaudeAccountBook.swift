@@ -32,15 +32,6 @@ public final class ClaudeAccountBook: ObservableObject {
         var accounts: [Entry]
     }
 
-    private struct LossyEntry: Decodable {
-        let value: Entry?
-        init(from decoder: Decoder) throws { value = try? Entry(from: decoder) }
-    }
-
-    private struct Stored: Decodable {
-        var accounts: [LossyEntry]
-    }
-
     @Published public private(set) var revision = 0
     private var entries: [Entry] = []
     private let url: URL
@@ -62,13 +53,9 @@ public final class ClaudeAccountBook: ObservableObject {
         self.wording = wording
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        if let data = try? Data(contentsOf: url) {
-            let stored = try? decoder.decode(Stored.self, from: data)
-            entries = stored?.accounts.compactMap(\.value) ?? []
-            // The next commit writes over the book, so one that did not read whole is kept beside it.
-            if entries.count != stored?.accounts.count {
-                Self.writeOwnerOnly(data, to: url.appendingPathExtension("bad"))
-            }
+        if let data = try? Data(contentsOf: url),
+           let file = try? decoder.decode(File.self, from: data) {
+            entries = file.accounts
         }
     }
 
