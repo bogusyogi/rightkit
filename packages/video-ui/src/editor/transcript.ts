@@ -54,7 +54,10 @@ export function sourceToOutput(ranges: readonly ClipRange[], sourceMs: number): 
 /**
  * Output ranges (seconds) covered by a source window [startMs, endMs). A word
  * or span can be placed more than once; every covered piece is returned so a
- * ripple-delete excises all of them.
+ * ripple-delete excises all of them. Pieces that overlap or touch (footage and
+ * its linked audio) are merged, and they come latest first: a ripple delete
+ * moves only what follows it, so applying them in this order keeps every later
+ * piece's coordinates true.
  */
 export function coveredOutputRanges(
   ranges: readonly ClipRange[],
@@ -70,7 +73,14 @@ export function coveredOutputRanges(
     if (hi <= lo) continue;
     out.push({ startS: r.outOffS + (lo - r.inS), endS: r.outOffS + (hi - r.inS) });
   }
-  return out;
+  out.sort((x, y) => x.startS - y.startS);
+  const merged: typeof out = [];
+  for (const span of out) {
+    const last = merged[merged.length - 1];
+    if (last && span.startS <= last.endS + 1e-6) last.endS = Math.max(last.endS, span.endS);
+    else merged.push(span);
+  }
+  return merged.reverse();
 }
 
 // ---- cues and word selection -----------------------------------------------

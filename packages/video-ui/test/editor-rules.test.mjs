@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { planMoveGesture, planSlipGesture, planTrimGesture, fitZoom } from "../dist/editor/gesture.js";
 import { duckDraftDb, gainKeyStep, nudgeGainDb, parseDuckDb, parseNumberField, sourceTimeAt, underAudio } from "../dist/editor/inspector.js";
-import { restoreIndex } from "../dist/editor/transcript.js";
+import { coveredOutputRanges, restoreIndex } from "../dist/editor/transcript.js";
 import { setWheelMaster } from "../dist/editor/colour.js";
 
 // Fixed fault: the duck field opened on the default, so leaving it overwrote the saved amount.
@@ -65,4 +65,14 @@ test("only the left and right arrows step a gain slider", () => {
   assert.equal(gainKeyStep(0, "ArrowRight"), 0.5);
   assert.equal(gainKeyStep(0, "ArrowLeft"), -0.5);
   assert.equal(gainKeyStep(0, "Enter"), null);
+});
+
+test("cut spans come latest first and overlaps once, so ripple deletes remove only the selection", () => {
+  const ranges = [
+    { inS: 0, outS: 2, outOffS: 0 }, // footage
+    { inS: 0, outS: 2, outOffS: 0 }, // its linked audio
+    { inS: 0, outS: 2, outOffS: 10 }, // the same source placed again
+  ];
+  const spans = coveredOutputRanges(ranges, 500, 1000);
+  assert.deepEqual(spans, [{ startS: 10.5, endS: 11 }, { startS: 0.5, endS: 1 }]);
 });

@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/video-ui",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Video editing logic (timeline edits, transcript, captions, colour, preview sessions, job hooks) over a host-supplied video engine and preview session, with app services on ./app, headless hooks on ./workspace and a Tauri host on ./tauri. No screens, styles or wording.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

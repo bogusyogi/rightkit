@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- **Fixed:** deleting a transcript selection that was placed in two or more places removed the wrong footage: each ripple delete shifted the next one. The spans are now merged and deleted latest first, in one undo step. Not built or run. (RightKit audit r12 V1)
+
 ## 0.3.0
 
 - Added, moved from a host, not built or run: the engine's preset ids, shipped defaults, `MUSIC_LEVEL_DB`, `LUT_INTENSITY_PCT`, `recipeStages` and `musicChoiceId`; `retentionChart`, `shortsPlatform`, `modelKey`, `durationField(control, freeMaxS)`, `MAX_DURATION_S` and `PROMPT_MAX_DURATION_S` (a prompt's free shot stops at 30 s). `videoFinishingSettings` and `videoEditingSettings` also answer each control's value; `useVideoAssets` answers `ifCurrent`, `useVideoAssetGeneration` `durationField`; `useVideoBatchDelivery` takes `captureSelection` and `create` an `onCreated`; `useDemoCatalog`.
