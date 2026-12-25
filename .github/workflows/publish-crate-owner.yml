@@ -143,6 +143,9 @@ jobs:
           [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
           node scripts/ci/provision-chrome.mjs
           node scripts/ci/chrome-linux-sandbox.mjs
+          # The runner pipes core dumps to a collector: a crashed renderer then sits in the kernel for minutes, not yet dead, and
+          # nothing can report it. A file pattern with the limit at 0 (set where the tests run) writes none.
+          sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
         run: |
@@ -151,6 +154,7 @@ jobs:
           # rightkit-tauri-shell's tests open real windows (close_approval, relaunch and their like): GTK needs a display.
           display=()
           [ "$CRATE" != rightkit-tauri-shell ] || display=(xvfb-run -a)
+          ulimit -c 0
           while read -r kind set; do
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
@@ -233,6 +237,9 @@ jobs:
           [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
           node scripts/ci/provision-chrome.mjs
           node scripts/ci/chrome-linux-sandbox.mjs
+          # The runner pipes core dumps to a collector: a crashed renderer then sits in the kernel for minutes, not yet dead, and
+          # nothing can report it. A file pattern with the limit at 0 (set where the tests run) writes none.
+          sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
         run: |
@@ -241,6 +248,7 @@ jobs:
           # rightkit-tauri-shell's tests open real windows (close_approval, relaunch and their like): GTK needs a display.
           display=()
           [ "$CRATE" != rightkit-tauri-shell ] || display=(xvfb-run -a)
+          ulimit -c 0
           while read -r kind set; do
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
