@@ -1014,6 +1014,7 @@ fn ledger_entry_for(
         api_key: "test-key".to_string(),
         model: "qwen/qwen3.6-27b".to_string(),
     };
+    crate::l3_cleanup::set_polish_payload_log(true);
     let result = call_provider(
         &spec,
         "send the invoice today",
@@ -1025,6 +1026,7 @@ fn ledger_entry_for(
     server.join().expect("join mock provider");
     let ledger =
         std::fs::read_to_string(dir.join("polish-payloads.jsonl")).expect("read payload ledger");
+    crate::l3_cleanup::set_polish_payload_log(false);
     let entry: Value = serde_json::from_str(ledger.lines().last().expect("ledger entry"))
         .expect("parse ledger entry");
     (result, entry)

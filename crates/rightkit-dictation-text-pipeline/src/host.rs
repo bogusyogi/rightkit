@@ -35,4 +35,6 @@ pub fn configure(setup: HostSetup) {
     configure_product_terms(setup.product_terms);
     configure_wire_identity(setup.wire_identity);
     configure_brand_homophones(setup.brand_homophones);
+    // The payload switch starts off: what an earlier run or version kept goes now.
+    crate::l3_cleanup::remove_payload_log();
 }

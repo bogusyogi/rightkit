@@ -4,6 +4,7 @@
 //! provider-specific payload options (reasoning effort, OpenRouter routing
 //! preferences, token headroom).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -248,10 +249,37 @@ fn chat_request_from_payload(payload: &Value) -> Option<ChatRequest> {
     Some(request)
 }
 
-/// Support payload ledger. Request/response text always stays on-device first;
-/// shell telemetry later decides whether this retained evidence is uploaded.
-/// Headers are never included. Secret-shaped JSON fields are removed before
-/// disk write so a diagnostic export cannot contain provider credentials.
+/// Whether polish requests and answers are written to disk for a fault report. Off unless the
+/// user switches it on.
+static PAYLOAD_LOG: AtomicBool = AtomicBool::new(false);
+
+/// The user's switch for keeping polish payloads for a fault report. It is off at every start;
+/// switching it off removes what was kept.
+pub fn set_polish_payload_log(enabled: bool) {
+    PAYLOAD_LOG.store(enabled, Ordering::SeqCst);
+    if !enabled {
+        remove_payload_log();
+    }
+}
+
+/// Removes the payload files, those an earlier version wrote without a switch among them.
+pub(crate) fn remove_payload_log() {
+    let dir = crate::settings::app_data_root();
+    for name in [PAYLOAD_LOG_FILE, PAYLOAD_LOG_OLDER_FILE] {
+        match std::fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => emit_payload_logging_diagnostic("ai_polish_payload_log_remove_failed"),
+        }
+    }
+}
+
+const PAYLOAD_LOG_FILE: &str = "polish-payloads.jsonl";
+const PAYLOAD_LOG_OLDER_FILE: &str = "polish-payloads.jsonl.1";
+
+/// Support payload ledger, on the device only and only while the user's switch is on. Headers are
+/// never included. Secret-shaped JSON fields are removed before disk write so a diagnostic export
+/// cannot contain provider credentials.
 fn log_payload_if_enabled(
     spec: &ProviderSpec,
     prompt_version: &str,
@@ -261,6 +289,11 @@ fn log_payload_if_enabled(
 ) {
     // The engine's own app data root (the same resolution the shell uses): no environment
     // variable selects it in a release build.
+    if !PAYLOAD_LOG.load(Ordering::SeqCst) {
+        // A file from an earlier version must not stay for a diagnostics bundle to take.
+        remove_payload_log();
+        return;
+    }
     let dir = crate::settings::app_data_root();
     if std::fs::create_dir_all(&dir).is_err() {
         emit_payload_logging_diagnostic("ai_polish_payload_log_create_failed");
@@ -279,11 +312,12 @@ fn log_payload_if_enabled(
         "response": raw_response.map(scrub_payload_text),
         "error": error,
     });
-    let payload_path = dir.join("polish-payloads.jsonl");
+    let payload_path = dir.join(PAYLOAD_LOG_FILE);
     // The owner's store rotates at the size threshold and keeps one `.1` predecessor (the
     // diagnostics bundle reads `polish-payloads.jsonl.1`); a failed rotation is absorbed and counted
     // in its status, and the append still happens.
     if rightkit_logs::JsonlStore::new(payload_path, MAX_PAYLOAD_LOG_BYTES)
+        .with_owner_only(true)
         .append_value(&entry)
         .is_err()
     {
@@ -295,7 +329,7 @@ const MAX_PAYLOAD_TEXT_CHARS: usize = 16 * 1024;
 const MAX_PAYLOAD_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 fn next_payload_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
