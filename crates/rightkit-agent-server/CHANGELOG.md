@@ -2,6 +2,8 @@
 
 ## 0.5.0
 
+- Known limit: a pause covers browsers that are open and those opened from the browser workspace. A browser the agent's own tool opens during a pause does not take it yet: the pause is held by the workspace routes, which that tool cannot reach.
+- Known limit: the rule that keeps a chat on the home of its account still takes `threadStarted` from the client, because the account routes have no view of the chat.
 - Security (not compiled): an already saved `local_dev` entry for a non-loopback MCP server is listed as unreviewed.
 - Fixed (not compiled): a new session id such as `CONIN$` or `COM¹` was accepted. The device-name check is now `rightkit_fs::names::is_windows_reserved_name`.
 - Security (not compiled): an MCP server at `https://localhost.evil.example` was saved as `local_dev` and trusted. Local now means the parsed host is loopback.
