@@ -452,7 +452,7 @@ features = "agent-run,engine-door,mcp-server,profile"
 features = "project-budgets"
 
 [workspace.rightkit-assist]
-features = "host,journal"
+features = "host,journal,google"
 
 [workspace.rightkit-agent-engine-attention]
 features = "host"
