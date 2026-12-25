@@ -2,6 +2,8 @@
 
 ## 0.2.2
 
+- **Security** (not compiled): excerpts mask every secret name-value pair of a line, not only the first, and a quoted value whatever signs it holds.
+
 - Requires `rightkit-agents` 0.4.0.
 
 ## 0.2.1
