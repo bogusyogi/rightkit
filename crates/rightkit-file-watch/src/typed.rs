@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::native::{self, BoundedQueue, TypedOptions, WatchCursor};
 use crate::WatchEventRecord;
 use notify::event::{ModifyKind, RenameMode};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher};
 
 /// A watch startup failure or a gap in a live stream, independent of `notify`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,7 +389,8 @@ fn arm_legacy(
     let mut watcher = notify::recommended_watcher(move |result| {
         let _ = tx.send(result);
     })?;
-    watcher.watch(root, RecursiveMode::Recursive)?;
+    // A folder closed to this user is left out rather than ending the watch.
+    crate::native::watch_tree(&mut watcher, root)?;
     Ok((LegacyBackend::Notify { _watcher: watcher }, None))
 }
 

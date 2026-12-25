@@ -540,7 +540,10 @@ pub(crate) fn start(path: &Path, options: TypedOptions) -> Result<Started, Watch
 }
 
 #[cfg(not(target_os = "linux"))]
-fn watch_tree(watcher: &mut RecommendedWatcher, dir: &std::path::Path) -> notify::Result<()> {
+pub(crate) fn watch_tree(
+    watcher: &mut RecommendedWatcher,
+    dir: &std::path::Path,
+) -> notify::Result<()> {
     watcher.watch(dir, RecursiveMode::Recursive)
 }
 
@@ -548,7 +551,10 @@ fn watch_tree(watcher: &mut RecommendedWatcher, dir: &std::path::Path) -> notify
 /// the whole tree, so then `dir` is watched alone and its folders one by one, and what is refused
 /// is left out.
 #[cfg(target_os = "linux")]
-fn watch_tree(watcher: &mut RecommendedWatcher, dir: &std::path::Path) -> notify::Result<()> {
+pub(crate) fn watch_tree(
+    watcher: &mut RecommendedWatcher,
+    dir: &std::path::Path,
+) -> notify::Result<()> {
     match watcher.watch(dir, RecursiveMode::Recursive) {
         Err(error) if left_out(&error) => {}
         other => return other,
