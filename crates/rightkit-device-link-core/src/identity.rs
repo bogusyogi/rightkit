@@ -266,17 +266,17 @@ mod keyring_choice_tests {
         let gone = || Some(Err(Error::Unavailable("no session bus".into())));
 
         let locked = Some(Err(Error::InteractionRequired));
-        assert!(store_or_file(locked, &marker, &file).is_err());
+        assert!(store_or_file(locked, &marker, file).is_err());
         assert_eq!(
-            store_or_file(Some(Ok([2; 32])), &marker, &file).unwrap(),
+            store_or_file(Some(Ok([2; 32])), &marker, file).unwrap(),
             [2; 32]
         );
-        assert!(store_or_file(gone(), &marker, &file).is_err());
-        assert!(store_or_file(None, &marker, &file).is_err());
+        assert!(store_or_file(gone(), &marker, file).is_err());
+        assert!(store_or_file(None, &marker, file).is_err());
         assert!(!minted.get());
 
         // A host that never had a keyring keeps its file.
         let fresh = dir.join("never");
-        assert_eq!(store_or_file(gone(), &fresh, &file).unwrap(), [1; 32]);
+        assert_eq!(store_or_file(gone(), &fresh, file).unwrap(), [1; 32]);
     }
 }

@@ -1519,7 +1519,7 @@ mod tests {
                 track_id: "M1".into(),
                 clip: AudioClip {
                     id: clip_id.into(),
-                    source: SourceId::new(&"a".repeat(64)).unwrap(),
+                    source: SourceId::new("a".repeat(64)).unwrap(),
                     trim_in: Ticks::from_millis(0),
                     trim_out: Ticks::from_millis(1000),
                     start: Ticks::from_millis(0),
@@ -1535,7 +1535,7 @@ mod tests {
     fn project_with_video(dir: &Path) {
         Project::init(dir, Some("p"), Fps::new(30, 1).unwrap()).unwrap();
         let mut project = Project::open(dir, Access::Write).unwrap();
-        let id = SourceId::new(&"a".repeat(64)).unwrap();
+        let id = SourceId::new("a".repeat(64)).unwrap();
         let file = dir.join("take.mp4");
         std::fs::write(&file, b"take").unwrap();
         project.meta.sources.push(SourceRecord {
@@ -1591,7 +1591,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             project_with_video(dir.path());
             let mut project = Project::open(dir.path(), Access::Write).unwrap();
-            let source = SourceId::new(&"a".repeat(64)).unwrap();
+            let source = SourceId::new("a".repeat(64)).unwrap();
             for i in 0..2usize {
                 let from = Ticks::from_millis(5000 + i as i64 * 1000);
                 project
@@ -1627,7 +1627,7 @@ mod tests {
 
     #[test]
     fn a_re_cut_replaces_only_clips_still_as_the_recipe_made_them() {
-        let source = SourceId::new(&"a".repeat(64)).unwrap();
+        let source = SourceId::new("a".repeat(64)).unwrap();
         let id = || "natural-0".to_string();
         let copy = Action::InsertClip {
             track_id: "V1".into(),
@@ -1722,7 +1722,7 @@ mod tests {
             index: 1,
             clip: VideoClip {
                 id: "mine".into(),
-                source: SourceId::new(&"a".repeat(64)).unwrap(),
+                source: SourceId::new("a".repeat(64)).unwrap(),
                 source_in: Ticks::from_millis(0),
                 source_out: Ticks::from_millis(500),
             },
