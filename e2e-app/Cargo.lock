@@ -6143,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.12"
+version = "0.4.13"
 dependencies = [
  "getrandom 0.4.3",
  "object",
