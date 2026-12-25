@@ -811,11 +811,15 @@ async fn lifecycle_start_stop_and_crash_events_carry_session_reason_and_time() {
     let (events, opts) = recording(LaunchOptions::default().network(NetworkPolicy::unrestricted()));
     let s = BrowserSession::launch(opts).await.unwrap();
     let p = s.new_page("about:blank").await.unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(5), p.goto("chrome://crash")).await;
-    assert!(
-        wait_kind(&events, LifecycleKind::Crash).await,
-        "no renderer crash event"
-    );
+    let went = tokio::time::timeout(Duration::from_secs(5), p.goto("chrome://crash")).await;
+    if !wait_kind(&events, LifecycleKind::Crash).await {
+        // A page that still answers did not crash; one that does not, crashed unreported.
+        let answers = tokio::time::timeout(Duration::from_secs(5), p.eval("1+1")).await;
+        panic!(
+            "no renderer crash event: goto said {went:?}; the page then said {answers:?}; events {:?}",
+            events.lock().unwrap()
+        );
+    }
     {
         let ev = events.lock().unwrap();
         let crash = ev.iter().find(|e| e.kind == LifecycleKind::Crash).unwrap();
