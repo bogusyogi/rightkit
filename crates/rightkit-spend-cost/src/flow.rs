@@ -407,8 +407,12 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                         .commit_unknown_in(tx, reservation_id, Some(reason.as_str()))?;
                 // The ledger flags a ceiling commit as an overrun so that it blocks; it is shown
                 // as billed unknown, not over.
-                self.store
-                    .set_shown_flags(tx, reservation_id, false, Some(reason.as_str()))?;
+                self.store.set_shown_flags(
+                    tx,
+                    &res.reservation_id,
+                    false,
+                    Some(reason.as_str()),
+                )?;
                 Ok(out)
             }
             Settle::Actual(actual) => {
@@ -431,8 +435,12 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                         )?;
                         format!("actual exceeds estimate by {difference}; taken from the allowance")
                     };
-                    self.store
-                        .set_shown_flags(tx, reservation_id, over, Some(reason.as_str()))?;
+                    self.store.set_shown_flags(
+                        tx,
+                        &res.reservation_id,
+                        over,
+                        Some(reason.as_str()),
+                    )?;
                 }
                 Ok(out)
             }
@@ -517,6 +525,8 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
 
     /// A sibling engine reports a dispatch's actual with its own request id. The same id and
     /// reservation and actual again changes nothing; anything else under the id is refused.
+    /// While the bill is unknown the reports add up, and the count moves only once their sum
+    /// passes what is already counted.
     pub fn report_dispatch_actual(
         &self,
         scope: &Scope,
@@ -529,6 +539,9 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
         micro_non_negative(actual_micro, "actual_micro")?;
         let tx = self.begin()?;
         self.require_channel(&tx, scope)?;
+        let res = self.settle_context(&tx, scope, reservation_id)?;
+        // Reports are stored and summed under the ledger's spelling of the id, not the caller's.
+        let reservation_id = res.reservation_id.as_str();
         if let Some((stored_id, actual)) = self.store.dispatch_report(&tx, engine_request_id)? {
             if stored_id != reservation_id || actual != actual_micro {
                 return Err(CostError::DispatchMismatch {
@@ -537,21 +550,27 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                     reservation_id: stored_id,
                 });
             }
-            let res = self.settle_context(&tx, scope, reservation_id)?;
             return self.outcome_of(&tx, scope, &res);
         }
-        let res = self.settle_context(&tx, scope, reservation_id)?;
-        let another_call =
-            res.state == ReservationState::Committed && !res.billed_unknown() && actual_micro > 0;
-        let settled = if another_call {
-            // Each engine request id is its own call: its cost is added to what is already counted.
-            let total = res
-                .committed_micro
-                .unwrap_or(0)
+        let committed = res.state == ReservationState::Committed;
+        let counted = res.committed_micro.unwrap_or(0);
+        // `None`: the ledger is left as it is.
+        let settled = if committed && res.billed_unknown() {
+            let total = self
+                .store
+                .dispatch_reported_micro(&tx, reservation_id)?
                 .saturating_add(actual_micro);
-            self.count_late_charge(&tx, &res, Settle::Actual(total))?
+            if total > counted {
+                Some(self.count_late_charge(&tx, &res, Settle::Actual(total))?)
+            } else {
+                None
+            }
+        } else if committed && actual_micro > 0 {
+            // Each engine request id is its own call: its cost is added to what is already counted.
+            let total = counted.saturating_add(actual_micro);
+            Some(self.count_late_charge(&tx, &res, Settle::Actual(total))?)
         } else {
-            self.commit_in_tx(&tx, scope, reservation_id, Settle::Actual(actual_micro))?
+            Some(self.commit_in_tx(&tx, scope, reservation_id, Settle::Actual(actual_micro))?)
         };
         let recorded_at = self.host.format_instant(self.host.now());
         self.store.insert_dispatch_report(
@@ -561,7 +580,10 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
             actual_micro,
             &recorded_at,
         )?;
-        let out = self.outcome_view(&tx, scope, &settled)?;
+        let out = match settled {
+            Some(settled) => self.outcome_view(&tx, scope, &settled)?,
+            None => self.outcome_of(&tx, scope, &res)?,
+        };
         tx.commit()?;
         Ok(out)
     }
