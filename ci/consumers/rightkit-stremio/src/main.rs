@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use rightkit_stremio::{
     adoptable, classify_stream, configure_page, inspect_addon, parse_transport_url, resolve,
-    take_offer, AccountKeeper, Candidate, Candidates, Storage, Web, WebLimits,
+    take_offer, Account, AccountKeeper, Candidate, Candidates, Storage, Web, WebLimits,
 };
 use serde_json::json;
 use url::Url;
@@ -80,7 +80,11 @@ fn main() {
 
     let accounts = AccountKeeper::open(storage, "account", None, "session").expect("keeper");
     assert!(accounts.current().is_none());
-    let refused = accounts.sign_in(|| panic!("the password was sent"));
-    assert_eq!(refused.err().expect("refused").code, "storage");
+    // Without a key store a sign-in lasts this run.
+    let account = accounts
+        .sign_in(|| Ok(Account::new("key", "a@example.org")))
+        .expect("signed in");
+    assert!(account.session_only());
+    accounts.sign_out().expect("signed out");
     std::fs::remove_dir_all(dir).expect("clean up");
 }

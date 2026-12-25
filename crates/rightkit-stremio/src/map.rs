@@ -1,6 +1,6 @@
 //! The Stremio protocol's JSON to the app's stable camelCase JSON, and stream classification.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
@@ -141,35 +141,52 @@ pub fn merge_by_id(batches: Vec<Vec<Value>>) -> Vec<Value> {
     out
 }
 
-/// One entry per title, holding every episode its duplicates carry.
-pub fn merge_episodes(metas: Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::new();
-    for meta in metas {
-        let Some(known) = out.iter_mut().find(|m| m["id"] == meta["id"]) else {
-            out.push(meta);
+fn string_id(value: &Value) -> Option<String> {
+    value.get("id").and_then(Value::as_str).map(str::to_owned)
+}
+
+/// One entry per title id, holding every episode its duplicates carry, in first-seen order. Entries and episodes
+/// without a string id are dropped; no more than `max_titles` titles, and `max_videos` episodes of each, are kept.
+pub fn merge_episodes(metas: Vec<Value>, max_titles: usize, max_videos: usize) -> Vec<Value> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut titles: Vec<(Value, Vec<Value>, HashSet<String>)> = Vec::new();
+    for mut meta in metas {
+        let Some(id) = string_id(&meta) else {
             continue;
         };
-        let (Some(have), Some(more)) = (known["videos"].as_array_mut(), meta["videos"].as_array())
-        else {
-            continue;
+        let videos = meta.get_mut("videos").map(Value::take);
+        let index = match at.get(&id) {
+            Some(&index) => index,
+            None if titles.len() < max_titles => {
+                at.insert(id, titles.len());
+                titles.push((meta, Vec::new(), HashSet::new()));
+                titles.len() - 1
+            }
+            None => continue,
         };
-        for video in more {
-            if !have.iter().any(|v| v["id"] == video["id"]) {
-                have.push(video.clone());
+        let (_, kept, seen) = &mut titles[index];
+        if let Some(Value::Array(videos)) = videos {
+            for video in videos {
+                if kept.len() < max_videos && string_id(&video).is_some_and(|id| seen.insert(id)) {
+                    kept.push(video);
+                }
             }
         }
     }
-    out
+    titles
+        .into_iter()
+        .map(|(mut meta, videos, _)| {
+            meta["videos"] = Value::Array(videos);
+            meta
+        })
+        .collect()
 }
 
 /// What a stream plays through.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Candidate {
     /// An http(s) URL on the public web the native player opens directly. No server.
-    Direct {
-        url: String,
-        title: Option<String>,
-    },
+    Direct { url: String, title: Option<String> },
     /// A torrent for the stream server.
     Torrent {
         info_hash: String,
@@ -178,12 +195,52 @@ pub enum Candidate {
         title: Option<String>,
     },
     /// A page for the browser (an external link or a YouTube video).
-    External {
-        url: String,
-    },
-    Unsupported {
-        reason: String,
-    },
+    External { url: String },
+    /// `reason` is a code for the app to word: `private_network`, `unsupported_scheme`, `invalid_link`,
+    /// `invalid_hash`, `invalid_youtube_id`, `external_not_https`, `rar`, `zip`, `7zip`, `tar`, `usenet`,
+    /// `web_player` or `unknown_kind`.
+    Unsupported { reason: &'static str },
+}
+
+/// Only the host of an address is shown: the rest of it can carry the person's key.
+fn host_of(address: &str) -> String {
+    url::Url::parse(address)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+impl std::fmt::Debug for Candidate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Candidate::Direct { url, .. } => f
+                .debug_struct("Direct")
+                .field("host", &host_of(url))
+                .finish_non_exhaustive(),
+            Candidate::Torrent {
+                info_hash,
+                file_idx,
+                trackers,
+                ..
+            } => f
+                .debug_struct("Torrent")
+                .field("info_hash", info_hash)
+                .field("file_idx", file_idx)
+                .field(
+                    "tracker_hosts",
+                    &trackers.iter().map(|t| host_of(t)).collect::<Vec<_>>(),
+                )
+                .finish_non_exhaustive(),
+            Candidate::External { url } => f
+                .debug_struct("External")
+                .field("host", &host_of(url))
+                .finish(),
+            Candidate::Unsupported { reason } => f
+                .debug_struct("Unsupported")
+                .field("reason", reason)
+                .finish(),
+        }
+    }
 }
 
 fn text(raw: &Value, key: &str) -> Option<String> {
@@ -198,7 +255,12 @@ fn is_public_tracker(tracker: &str) -> bool {
     ["udp", "http", "https", "ws", "wss"]
         .iter()
         .any(|known| scheme.eq_ignore_ascii_case(known))
-        && rightkit_http::urlguard::ensure_public_http_url(&format!("http://{rest}")).is_ok()
+        && {
+            // The host rules of an address and of a name: no private range, single label, `.local` or `.internal`.
+            let host = format!("https://{rest}");
+            rightkit_http::urlguard::ensure_public_http_url(&host).is_ok()
+                && rightkit_http::validate_public_https_url(&host).is_ok()
+        }
 }
 
 /// Classify one stream as the add-on described it (the Stremio protocol's JSON).
@@ -213,16 +275,15 @@ pub fn classify_stream(raw: &Value) -> Candidate {
                 match rightkit_http::urlguard::ensure_public_http_url(&url) {
                     Ok(()) => Candidate::Direct { url, title },
                     Err(_) => Candidate::Unsupported {
-                        reason: "streams on this computer or a private network are not played"
-                            .into(),
+                        reason: "private_network",
                     },
                 }
             }
-            Ok(u) => Candidate::Unsupported {
-                reason: format!("{} links are not played", u.scheme()),
+            Ok(_) => Candidate::Unsupported {
+                reason: "unsupported_scheme",
             },
             Err(_) => Candidate::Unsupported {
-                reason: "the stream link is not valid".into(),
+                reason: "invalid_link",
             },
         };
     }
@@ -230,7 +291,7 @@ pub fn classify_stream(raw: &Value) -> Candidate {
         let ok = hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit());
         if !ok {
             return Candidate::Unsupported {
-                reason: "the torrent hash is not valid".into(),
+                reason: "invalid_hash",
             };
         }
         let trackers = raw
@@ -263,35 +324,33 @@ pub fn classify_stream(raw: &Value) -> Candidate {
             };
         }
         return Candidate::Unsupported {
-            reason: "the YouTube id is not valid".into(),
+            reason: "invalid_youtube_id",
         };
     }
     if let Some(url) = text(raw, "externalUrl") {
         return match url::Url::parse(&url) {
             Ok(u) if u.scheme() == "https" => Candidate::External { url },
             _ => Candidate::Unsupported {
-                reason: "only https pages open in the browser".into(),
+                reason: "external_not_https",
             },
         };
     }
-    for (key, what) in [
-        ("rarUrls", "RAR archives"),
-        ("zipUrls", "ZIP archives"),
-        ("7zipUrls", "7-Zip archives"),
-        ("tgzUrls", "tar archives"),
-        ("tarUrls", "tar archives"),
-        ("nzbUrl", "Usenet (NZB) streams"),
-        ("nzbUrls", "Usenet (NZB) streams"),
-        ("playerFrameUrl", "embedded web players"),
+    for (key, reason) in [
+        ("rarUrls", "rar"),
+        ("zipUrls", "zip"),
+        ("7zipUrls", "7zip"),
+        ("tgzUrls", "tar"),
+        ("tarUrls", "tar"),
+        ("nzbUrl", "usenet"),
+        ("nzbUrls", "usenet"),
+        ("playerFrameUrl", "web_player"),
     ] {
         if raw.get(key).is_some() {
-            return Candidate::Unsupported {
-                reason: format!("{what} are not supported"),
-            };
+            return Candidate::Unsupported { reason };
         }
     }
     Candidate::Unsupported {
-        reason: "this kind of stream is not supported".into(),
+        reason: "unknown_kind",
     }
 }
 
@@ -306,7 +365,7 @@ pub fn candidate_view(
         Candidate::Direct { .. } => ("direct", None),
         Candidate::Torrent { .. } => ("torrent", None),
         Candidate::External { .. } => ("external", None),
-        Candidate::Unsupported { reason } => ("unsupported", Some(reason.clone())),
+        Candidate::Unsupported { reason } => ("unsupported", Some(*reason)),
     };
     let mut out = json!({
         "candidateId": candidate_id,
@@ -316,7 +375,7 @@ pub fn candidate_view(
         "kind": kind,
     });
     if let Some(reason) = reason {
-        out["reason"] = Value::String(reason);
+        out["reason"] = Value::from(reason);
     }
     out
 }
@@ -413,6 +472,40 @@ mod tests {
 
     // rk-test: pure
     #[test]
+    fn only_trackers_on_public_hosts_are_kept() {
+        for (tracker, kept) in [
+            ("udp://tracker.example:6969", true),
+            ("https://tracker.example/announce", true),
+            ("wss://tracker.example", true),
+            ("udp://router:6969", false),
+            ("udp://nas.local:6969", false),
+            ("http://tracker.internal/announce", false),
+            ("http://localhost/announce", false),
+            ("udp://10.0.0.1:80", false),
+            ("http://127.1/announce", false),
+            ("file:///etc/passwd", false),
+            ("dht:abcdef", false),
+        ] {
+            assert_eq!(is_public_tracker(tracker), kept, "{tracker}");
+        }
+    }
+
+    // rk-test: pure
+    #[test]
+    fn debug_shows_hosts_only() {
+        for raw in [
+            json!({"url": "https://cdn.example/secret-key/a.mkv"}),
+            json!({"externalUrl": "https://cdn.example/secret-key"}),
+            json!({"infoHash": "a".repeat(40), "sources": ["tracker:https://t.example/secret-key/announce"]}),
+        ] {
+            let shown = format!("{:?}", classify_stream(&raw));
+            assert!(!shown.contains("secret-key"), "{shown}");
+            assert!(shown.contains(".example"), "{shown}");
+        }
+    }
+
+    // rk-test: pure
+    #[test]
     fn candidate_views_carry_no_url() {
         let raw = json!({"url": "https://cdn.example/secret-token/a.mkv", "name": "1080p"});
         let view = candidate_view("abc", "Add-on", &raw, &classify_stream(&raw));
@@ -445,11 +538,20 @@ mod tests {
     // rk-test: pure
     #[test]
     fn episodes_of_one_title_are_merged() {
-        let merged = merge_episodes(vec![
-            json!({"id": "tt1", "videos": [{"id": "tt1:1:1"}]}),
+        let metas = vec![
+            json!("not an object"),
+            json!(7),
+            json!({"videos": []}),
+            json!({"id": "tt1", "videos": [{"id": "tt1:1:1"}, {"title": "no id"}]}),
             json!({"id": "tt2", "videos": []}),
             json!({"id": "tt1", "videos": [{"id": "tt1:1:1"}, {"id": "tt1:1:2"}]}),
-        ]);
+        ];
+        let capped = merge_episodes(metas.clone(), 1, 1);
+        assert_eq!(
+            capped,
+            vec![json!({"id": "tt1", "videos": [{"id": "tt1:1:1"}]})]
+        );
+        let merged = merge_episodes(metas, 10, 10);
         assert_eq!(merged.len(), 2);
         assert_eq!(
             merged[0]["videos"],

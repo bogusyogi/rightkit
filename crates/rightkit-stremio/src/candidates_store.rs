@@ -50,12 +50,9 @@ impl Candidates {
     }
 
     pub fn get(&self, id: &str) -> Result<&Listed> {
-        self.0.get(id).ok_or_else(|| {
-            StremioError::new(
-                "unknown_candidate",
-                "that stream is no longer listed; open the title again",
-            )
-        })
+        self.0
+            .get(id)
+            .ok_or_else(|| StremioError::new("unknown_candidate", "no candidate with that id"))
     }
 }
 
