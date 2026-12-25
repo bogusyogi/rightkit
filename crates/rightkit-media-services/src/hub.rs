@@ -71,6 +71,7 @@ pub struct ServiceInfo {
     pub id: String,
     pub name: String,
     pub short: String,
+    pub icon: Option<String>,
     pub kind: Kind,
     pub backend: Backend,
     pub background: Background,
@@ -190,6 +191,7 @@ impl Hub {
                     .short
                     .clone()
                     .unwrap_or_else(|| s.name.chars().take(1).collect()),
+                icon: s.icon.clone(),
                 kind: s.kind,
                 backend: s.backend,
                 background: s.background,
@@ -343,6 +345,20 @@ impl Hub {
             .entry(id.to_owned())
             .or_default()
             .insert(host.to_owned())
+    }
+
+    /// The hosts seen off each service's allow-list, for the host to keep across restarts.
+    pub fn off_list(&self) -> &HashMap<String, BTreeSet<String>> {
+        &self.off_list
+    }
+
+    /// Hosts noted in an earlier run. A service no longer in the registry is dropped.
+    pub fn restore_off_list(&mut self, seen: HashMap<String, BTreeSet<String>>) {
+        for (id, hosts) in seen {
+            if self.registry.get(&id).is_some() {
+                self.off_list.entry(id).or_default().extend(hosts);
+            }
+        }
     }
 
     /// The service a view label belongs to, when the host learns a view went away by itself
@@ -831,5 +847,21 @@ mod tests {
             h.open(&mut host, "netflix", Some(bad), Instant::now())
                 .is_err()
         );
+    }
+
+    // rk-test: pure
+    #[test]
+    fn off_list_hosts_outlive_a_restart_without_their_paths() {
+        let mut first = hub();
+        let sign_in = Url::parse("https://login.example.org/callback?token=secret").unwrap();
+        assert!(first.note_off_list("netflix", &sign_in));
+        let mut saved = first.off_list().clone();
+        assert!(!format!("{saved:?}").contains("secret"));
+        saved.insert("gone".into(), BTreeSet::from(["x.example".into()]));
+
+        let mut next = hub();
+        next.restore_off_list(saved);
+        assert!(!next.note_off_list("netflix", &sign_in));
+        assert!(!next.off_list().contains_key("gone"));
     }
 }

@@ -18,6 +18,8 @@ pub const OBSERVED: &[(u64, &str)] = &[
     (9, "eof-reached"),
     (10, "media-title"),
     (11, "paused-for-cache"),
+    (12, "chapter-list"),
+    (13, "mouse-pos"),
 ];
 
 /// One request line (newline-terminated JSON) carrying `request_id`.
@@ -33,6 +35,18 @@ pub fn observe(id: u64, name: &str) -> Value {
 
 pub fn set_property(name: &str, value: Value) -> Value {
     json!(["set_property", name, value])
+}
+
+const INPUT_MESSAGE: &str = "rk-input";
+
+/// Binds `key` in mpv's window to a fixed mpv command.
+pub fn bind(key: &str, command: &str) -> Value {
+    json!(["keybind", key, command])
+}
+
+/// Binds `key` in mpv's window to tell the host about it, as [`Incoming::Input`] `name`.
+pub fn forward(key: &str, name: &str) -> Value {
+    bind(key, &format!("script-message {INPUT_MESSAGE} {name}"))
 }
 
 /// A message read from mpv.
@@ -55,6 +69,8 @@ pub enum Incoming {
         reason: String,
         error: Option<String>,
     },
+    /// A key or click the host asked mpv to pass on (see [`forward`]).
+    Input(String),
     /// mpv is shutting down.
     Shutdown,
     /// Anything else (log lines, other events). Ignored.
@@ -83,6 +99,14 @@ pub fn parse(v: &Value) -> Option<Incoming> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
             },
+            "client-message" => {
+                match obj.get("args").and_then(Value::as_array).map(Vec::as_slice) {
+                    Some([Value::String(kind), Value::String(name)]) if kind == INPUT_MESSAGE => {
+                        Incoming::Input(name.clone())
+                    }
+                    _ => Incoming::Other,
+                }
+            }
             "shutdown" => Incoming::Shutdown,
             _ => Incoming::Other,
         });

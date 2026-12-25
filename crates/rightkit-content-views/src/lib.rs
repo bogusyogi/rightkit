@@ -8,24 +8,29 @@
 //! - **A profile per slot.** On Windows a WebView2 user data folder per slot; on macOS 14+ a
 //!   `WKWebsiteDataStore` per slot (derived 16-byte id). Destroying a view never signs anyone out.
 //! - **Origin policy.** Every top-level navigation and every popup is checked by the caller's
-//!   allow function. `Log` lets it through and reports it; `Enforce` blocks it. (macOS calls the
-//!   hook for every frame, Windows for the main frame only.) `about:` is exempt, a `blob:` page is
-//!   judged by the origin that made it, and `data:` has no exemption.
+//!   allow function. `Log` lets it through and reports it; `Enforce` blocks it. Windows asks before
+//!   the main frame loads. macOS asks for every frame without saying which, so there a web page is
+//!   judged when it takes over the main frame, and is replaced by the last allowed one. `about:` is
+//!   exempt, a `blob:` page is judged by the origin that made it, and `data:` has no exemption.
 //! - **Popups** (`window.open`, used by sign-in and payment pages) open as separate windows that
 //!   inherit the opener's configuration and profile, are held to the same origin and download
 //!   rules, are capped per view, and close with it. A popup's own popups are refused.
-//! - **Downloads are denied.**
+//! - **Downloads are denied**, and so are the camera, the microphone, notifications, location and
+//!   the other device permissions (see `permission`).
 //! - **DevTools are off.**
 //!
 //! The caller serialises lifecycle calls. On Windows, creating a web view from a synchronous
 //! Tauri command deadlocks, so callers create views from async commands.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, WebviewBuilder};
+use tauri::webview::{
+    DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionKind,
+    PermissionResponse, WebviewBuilder,
+};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, Webview, WebviewUrl,
     WebviewWindowBuilder, Window,
@@ -34,8 +39,13 @@ pub use url::Url;
 
 /// Best-effort pause request. Unconfirmed: players that use Web Audio or auto-advance may
 /// ignore it. Destroying the view is the only guarantee that audio has stopped.
-pub const PAUSE_MEDIA: &str =
-    "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}});";
+///
+/// Until [`RELEASE_MEDIA`] runs, media that starts again (a media key, the next item of a playlist) is paused at once.
+pub const PAUSE_MEDIA: &str = "(function(){var k='__rkMediaHeld';if(window[k]===undefined){\
+document.addEventListener('play',function(e){if(window[k]){try{e.target.pause()}catch(x){}}},true);}\
+window[k]=true;document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}});})();";
+/// Lets a page that was paused play again. It stays paused until something starts it.
+pub const RELEASE_MEDIA: &str = "if(window.__rkMediaHeld){window.__rkMediaHeld=false}";
 
 static POPUP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -219,6 +229,12 @@ pub struct ContentViews<R: Runtime> {
     config: ViewsConfig,
     hooks: ViewHooks,
     popups: Popups,
+    /// Labels asked to stay paused. A page that finishes loading while its label is here is paused too.
+    held: Arc<Mutex<HashSet<String>>>,
+}
+
+fn held(set: &Mutex<HashSet<String>>) -> MutexGuard<'_, HashSet<String>> {
+    set.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 impl<R: Runtime> ContentViews<R> {
@@ -228,6 +244,7 @@ impl<R: Runtime> ContentViews<R> {
             config,
             hooks,
             popups: Popups::default(),
+            held: Arc::default(),
         }
     }
 
@@ -285,11 +302,35 @@ impl<R: Runtime> ContentViews<R> {
             popup_title: spec.popup_title,
         });
         let guard_popup = guard.clone();
+        let guard_page = guard.clone();
+        let last_allowed = Mutex::new(spec.url.clone());
+        let held_labels = Arc::clone(&self.held);
+        held(&held_labels).remove(&label);
 
         let mut builder = WebviewBuilder::new(label, WebviewUrl::External(spec.url))
             .devtools(false)
             .focused(true)
-            .on_navigation(move |url| guard.navigation(url))
+            .on_permission_request(|_wv, kind| permission(kind))
+            .on_navigation(move |url| guard.before_load(url))
+            .on_page_load(move |wv, page| {
+                if page.event() != PageLoadEvent::Started {
+                    if held(&held_labels).contains(wv.label()) && wv.eval(PAUSE_MEDIA).is_err() {
+                        // A page that cannot be paused must not play unseen.
+                        close_later(&guard_page.app, guard_page.view_label.clone());
+                    }
+                    return;
+                }
+                let mut last = last_allowed.lock().unwrap_or_else(|p| p.into_inner());
+                if guard_page.may_stay(page.url()) {
+                    if (guard_page.allow)(page.url()) {
+                        *last = page.url().clone();
+                    }
+                } else if wv.navigate(last.clone()).is_err() {
+                    // Replaced, not asked to go back: the page cannot refuse. A view that cannot be
+                    // steered must not keep showing it.
+                    close_later(&guard_page.app, guard_page.view_label.clone());
+                }
+            })
             .on_new_window(move |url, features| guard_popup.new_window(url, features))
             .on_document_title_changed(move |_wv, title| {
                 (hooks_title.on_title)(&key_title, title);
@@ -321,6 +362,8 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(rect.width, rect.height))
             .map_err(|e| e.to_string())?;
+        held(&self.held).remove(wv.label());
+        wv.eval(RELEASE_MEDIA).map_err(|e| e.to_string())?;
         if let Some(u) = url {
             wv.navigate(u.clone()).map_err(|e| e.to_string())?;
         }
@@ -341,9 +384,10 @@ impl<R: Runtime> ContentViews<R> {
         wv.hide().map_err(|e| e.to_string())
     }
 
-    /// The fixed pause request. Nothing is read back.
+    /// The fixed pause request, in force until the view is shown again. Nothing is read back.
     pub fn request_pause(&self, key: &str) -> Result<(), String> {
         let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
+        held(&self.held).insert(wv.label().to_owned());
         wv.eval(PAUSE_MEDIA).map_err(|e| e.to_string())
     }
 
@@ -466,7 +510,23 @@ struct Guard<R: Runtime> {
     popup_title: String,
 }
 
+/// macOS asks before every frame's navigation and does not say which frame.
+const ASKED_FOR_EVERY_FRAME: bool = cfg!(target_os = "macos");
+
 impl<R: Runtime> Guard<R> {
+    /// Asked before a load. False cancels it.
+    fn before_load(&self, url: &Url) -> bool {
+        let web = matches!(url.scheme(), "http" | "https");
+        // An embedded frame may be anyone's; `may_stay` judges the page itself.
+        (ASKED_FOR_EVERY_FRAME && web) || self.navigation(url)
+    }
+
+    /// Asked once a page has taken over the main frame. False means it must be replaced.
+    /// Where only the main frame is asked about, `before_load` has judged it already.
+    fn may_stay(&self, url: &Url) -> bool {
+        !ASKED_FOR_EVERY_FRAME || self.navigation(url)
+    }
+
     /// Whether `url` may load. A refused URL is reported, and let through under `Log`.
     fn navigation(&self, url: &Url) -> bool {
         if permitted(self.allow.as_ref(), url) {
@@ -495,17 +555,31 @@ impl<R: Runtime> Guard<R> {
             return NewWindowResponse::Deny;
         };
         let guard = self.clone();
+        let guard_page = self.clone();
         let label = format!(
             "{}{}",
             self.popup_prefix,
             POPUP_SEQ.fetch_add(1, Ordering::Relaxed)
         );
+        let (refused_label, page_label) = (label.clone(), label.clone());
         let built =
             WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::External(blank))
                 .window_features(features)
                 .title(self.popup_title.clone())
                 .devtools(false)
-                .on_navigation(move |url| guard.navigation(url))
+                .on_permission_request(|_wv, kind| permission(kind))
+                .on_navigation(move |url| {
+                    let go = guard.before_load(url);
+                    if !go {
+                        close_later(&guard.app, refused_label.clone());
+                    }
+                    go
+                })
+                .on_page_load(move |_window, page| {
+                    if page.event() == PageLoadEvent::Started && !guard_page.may_stay(page.url()) {
+                        close_later(&guard_page.app, page_label.clone());
+                    }
+                })
                 .on_download(|_wv, event| allows_download(&event))
                 .build();
         match built {
@@ -514,12 +588,46 @@ impl<R: Runtime> Guard<R> {
                 if self.app.get_webview(&self.view_label).is_some() && build.commit(label) {
                     NewWindowResponse::Create { window }
                 } else {
-                    let _ = window.close();
+                    close_later(&self.app, window.label().to_owned());
                     NewWindowResponse::Deny
                 }
             }
             Err(_) => NewWindowResponse::Deny,
         }
+    }
+}
+
+/// Close a view or popup once its own callback has returned.
+fn close_later<R: Runtime>(app: &AppHandle<R>, label: String) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let closed = match app.get_webview_window(&label) {
+            Some(window) => window.close(),
+            None => app.get_webview(&label).map_or(Ok(()), |view| view.close()),
+        };
+        if let Err(e) = closed {
+            eprintln!("close {label}: {e}");
+        }
+    });
+}
+
+/// A page's request for a device permission is refused without a prompt. Autoplay and local fonts
+/// keep the engine's own rule, and so does a kind this list does not know, so that protected
+/// playback is never refused by mistake.
+fn permission(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::Camera
+        | PermissionKind::Microphone
+        | PermissionKind::DisplayCapture
+        | PermissionKind::Geolocation
+        | PermissionKind::Notifications
+        | PermissionKind::ClipboardRead
+        | PermissionKind::Sensors
+        | PermissionKind::Midi
+        | PermissionKind::AutomaticDownloads
+        | PermissionKind::FileSystemAccess
+        | PermissionKind::WindowManagement => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
     }
 }
 
@@ -640,6 +748,25 @@ mod tests {
         assert!(table.close("a").is_empty());
         // The refused build freed the slot, and a view opened again under the key takes popups.
         assert!(table.begin("a").unwrap().commit("p-2".into()));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn device_permissions_are_refused_and_protected_playback_is_not() {
+        for kind in [
+            PermissionKind::Camera,
+            PermissionKind::Microphone,
+            PermissionKind::Notifications,
+            PermissionKind::Geolocation,
+        ] {
+            assert!(matches!(permission(kind), PermissionResponse::Deny));
+        }
+        for kind in [
+            PermissionKind::MediaKeySystemAccess,
+            PermissionKind::Autoplay,
+        ] {
+            assert!(matches!(permission(kind), PermissionResponse::Default));
+        }
     }
 
     // rk-test: pure

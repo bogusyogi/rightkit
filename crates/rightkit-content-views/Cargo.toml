@@ -9,12 +9,20 @@ readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 keywords = ["tauri", "webview", "embed"]
 categories = ["gui"]
-include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "tests/**", "build.rs", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
 # `unstable` gates Window::add_child (the multi-webview API). This crate is the only user of it.
 tauri = { version = "2", features = ["unstable"] }
 url = "2"
+
+# A real-window test with its own `main`; it runs only with `--run`.
+[[test]]
+name = "guard"
+harness = false
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [package.metadata.rightkit]
 continuous = false

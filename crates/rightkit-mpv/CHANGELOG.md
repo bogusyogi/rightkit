@@ -10,3 +10,5 @@
 - So does a `load` accepted while the helper was exiting, when a slow `on_state` delayed the end of the channel.
 - `--load-unsafe-playlists` is refused as an extra flag.
 - Written, not compiled.
+- Keys and clicks in the picture pause and seek; those the host has to act on arrive as `PlayerState::input` with `input_count`. An embedded picture has none of mpv's default bindings.
+- `Control::KeepAbove`, `Control::FullScreen` and the file's chapters (`PlayerState::chapters`). Not compiled.
