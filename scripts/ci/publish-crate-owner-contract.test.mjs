@@ -98,7 +98,8 @@ export function assertCrateOwnerDoc(doc) {
     for (const step of stepsOf(job)) {
       assert.equal(step["continue-on-error"], undefined);
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
-      if (job !== check) assert.equal(step.if, undefined, "the plan and the publishing job skip no step");
+      if (job === publish) { if (step.if !== undefined) assert.match(String(step.if), /^\$\{\{ !?matrix\.linux \}\}$/, "the publishing job skips a step only on a crate without linux"); }
+      else if (job !== check) assert.equal(step.if, undefined, "the plan skips no step");
       else if (step.if !== undefined) assert.match(String(step.if), /inputs\.system|matrix\.crate|^\$\{\{ always\(\) && steps\.lint\.outputs\.reached == 'true' && inputs\.only == '' \}\}$/, "a check skips a step only by its system or crate; packaging also follows a red lint or test, never a set-up that failed");
     }
   }
@@ -131,7 +132,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.ok(crates, "a step with id crates");
   assert.equal(crates.name, CRATES);
   assert.match(crates.run, /check-systems\.mjs/);
-  assert.match(crates.run, /CHECK_ONLY" != true \]; then echo "::error::\$crate is not written for/, "a publication refuses a crate the system does not list, by name");
+  assert.match(crates.run, /is written for no system/, "a publication refuses only a crate written for no system: a crate with no linux is published from its own systems' proof");
   assert.match(crates.run, /left out: \$crate is not written for/, "a check names the crate it leaves out and checks the rest");
   assert.match(crates.run, /no crate is left to check on/, "a check is red only when nothing is left");
   assert.match(crates.run, /is not publishable/);
@@ -343,7 +344,7 @@ function fixture({ crates = [], knownRed = null } = {}) {
   linkTree(path.join(base(), "scripts"), path.join(dir, "scripts"));
   linkTree(path.join(base(), "packages"), path.join(dir, "packages"));
   fs.mkdirSync(path.join(dir, "ci"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "ci", "gate.config.json"), JSON.stringify({ rust: {} }));
+  fs.writeFileSync(path.join(dir, "ci", "gate.config.json"), JSON.stringify({ rust: Object.fromEntries(crates.filter((c) => c.platforms).map((c) => [c.name, { platforms: c.platforms }])) }));
   if (knownRed) fs.writeFileSync(path.join(dir, "ci", "known-red.json"), JSON.stringify(knownRed));
   fs.mkdirSync(path.join(dir, "meta"));
   for (const crate of crates) {
@@ -536,9 +537,13 @@ test("c) the crates: a crate the system does not list is refused by name; a chec
   assert.equal(someLeft.status, 0, someLeft.output);
   assert.match(someLeft.output, /left out: rightkit-fx-linux is not written for macos/);
   assert.deepEqual(JSON.parse(someLeft.outputs.matrix).include.map((entry) => entry.crate), ["rightkit-fx-own"], "only the crate left is checked");
-  const strict = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux", system: "macos" });
-  assert.equal(strict.status, 1, "a publication does not leave a crate out");
-  assert.match(strict.output, /rightkit-fx-linux is not written for macos/, "a publication names it and stops");
+  // A publication does not ask for linux: a crate written for no linux is published from its own systems' proof, and the matrix says so.
+  const fxMac = fixture({ crates: [{ name: "rightkit-fx-mac", platforms: ["darwin"] }] });
+  const mac = await planCrates(doc, fxMac, {}, { crates: "rightkit-fx-mac", check_only: "false", new_names: "true" });
+  assert.equal(mac.status, 0, mac.output);
+  assert.deepEqual(JSON.parse(mac.outputs.matrix).include.map((e) => [e.crate, e.linux]), [["rightkit-fx-mac", false]]);
+  const onLinux = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux", check_only: "false", new_names: "true" });
+  assert.deepEqual(JSON.parse(onLinux.outputs.matrix).include.map((e) => [e.crate, e.linux]), [["rightkit-fx-linux", true]]);
   const linux = await check("rightkit-fx-linux", "linux");
   assert.equal(linux.status, 0);
   assert.equal(JSON.parse(linux.outputs.matrix).include[0].name, checkJobName("rightkit-fx-linux", "linux"));
@@ -598,12 +603,22 @@ test("g) the queues: new_names holds for the whole run: every crate new, or none
   const unknown = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux rightkit-fx-dep", check_only: "false", new_names: "false" });
   assert.equal(unknown.status, 1, "a publication of a name the index does not know is refused without new_names");
   assert.match(unknown.output, /rightkit-fx-linux is new on crates.io: start it with new_names=true/);
-  const live = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux rightkit-fx-own", check_only: "false", new_names: "true" });
-  assert.equal(live.status, 1, "a publication with new_names refuses a name already published");
-  assert.match(live.output, /rightkit-fx-own is already on crates.io: new_names=true takes only names never published/);
+  const other = { "rightkit-fx-own": ["0.0.9"] };
+  const live = await planCrates(doc, fx, other, { crates: "rightkit-fx-linux rightkit-fx-own", check_only: "false", new_names: "true" });
+  assert.equal(live.status, 1, "a publication with new_names refuses a name live with other versions only");
+  assert.match(live.output, /rightkit-fx-own is already on crates.io: new_names=true takes only names never published, or the version being published \(0\.1\.0\)/);
+  // A run started again after it stopped halfway: the name is live with the version being published, so it goes on under either mode
+  // and the uploader compares the checksum.
+  const interrupted = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux rightkit-fx-own", check_only: "false", new_names: "true" });
+  assert.equal(interrupted.status, 0, interrupted.output);
+  assert.match(interrupted.output, /rightkit-fx-own@0\.1\.0 is already on crates\.io: the uploader compares it/);
+  const knownLive = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-own", check_only: "false", new_names: "false" });
+  assert.equal(knownLive.status, 0, "a live name with its version goes on without new_names too");
+  const both = await planCrates(doc, fx, { "rightkit-fx-own": ["0.0.9", "0.1.0"] }, { crates: "rightkit-fx-linux rightkit-fx-own", check_only: "false", new_names: "true" });
+  assert.equal(both.status, 0, both.output);
   const asked = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux rightkit-fx-dep", check_only: "false", new_names: "true" });
   assert.equal(asked.status, 0, asked.output);
-  assert.deepEqual(entries(asked).map((e) => Object.keys(e).sort()), [["crate", "name"], ["crate", "name"]], "the matrix needs no queue field");
+  assert.deepEqual(entries(asked).map((e) => Object.keys(e).sort()), [["crate", "linux", "name"], ["crate", "linux", "name"]], "the matrix holds no queue field: the crate, its name and whether it has linux");
   const known = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-own", check_only: "false", new_names: "false" });
   assert.equal(known.status, 0, "a publication of a live name without new_names passes");
   const checked = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux rightkit-fx-own", check_only: "true", new_names: "true" });
@@ -674,6 +689,10 @@ function lintFixture() {
   const dir = tmp("rk-lint-");
   fs.mkdirSync(path.join(dir, "scripts", "ci"), { recursive: true });
   fs.writeFileSync(path.join(dir, "scripts", "ci", "linux-feature-rows.mjs"), 'process.stdout.write("test\\ntest --features x\\n");\n');
+  // The count of the tests that ran, and the crate whose sources hold a test: a run that prints no result is red, as the count says.
+  for (const file of ["test-count.mjs", "check-systems.mjs"]) fs.copyFileSync(path.join(ROOT, "scripts", "ci", file), path.join(dir, "scripts", "ci", file));
+  fs.mkdirSync(path.join(dir, "crates", "rightkit-fx-linux", "src"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "crates", "rightkit-fx-linux", "src", "lib.rs"), "#[test]\nfn works() {}\n");
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "cargo"), [
@@ -692,7 +711,8 @@ function lintFixture() {
     '    else',
     '      echo "running 1 test"',
     '    fi',
-    '    if [ -n "${FAIL_TEST:-}" ] && [[ " $* " == *" $FAIL_TEST "* ]]; then echo "test result: FAILED"; exit 101; fi',
+    '    if [ -n "${FAIL_TEST:-}" ] && [[ " $* " == *" $FAIL_TEST "* ]]; then echo "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out"; exit 101; fi',
+    '    if [ -z "${NO_RESULT:-}" ]; then echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"; fi',
     "    ;;",
     "esac",
     "",
@@ -760,6 +780,15 @@ test("lint: a red clippy does not stop the tests; every row runs and the step en
   assert.deepEqual(reds(result.output), ["red: clippy", "red: clippy --features x"], "one line per red row");
   assert.equal(calls(fx).filter((line) => line.startsWith("test ")).length, 2, "both test rows ran after their clippy was red");
   assert.equal(result.outputs.reached, "true", "the lint reached its end");
+});
+
+test("lint: a full run in which no test prints a result is red with its line, because the crate's sources hold a test", async () => {
+  const doc = load();
+  const fx = lintFixture();
+  const result = await lintRun(doc, fx, { NO_RESULT: "1" });
+  assert.equal(result.status, 1);
+  assert.deepEqual(reds(result.output), ["red: no test ran on linux"], "the count is red: the sources hold a test and none ran");
+  assert.equal(result.outputs.reached, "true", "the step reaches its end and names the red");
 });
 
 test("lint: one failing test program does not hide the others; the red row is named", async () => {

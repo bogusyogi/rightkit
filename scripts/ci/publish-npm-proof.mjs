@@ -8,6 +8,8 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import * as checkSystems from "./check-systems.mjs";
+import { knownRed } from "./publish-batch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WORKFLOW = ".github/workflows/publish-npm-owner.yml";
@@ -20,11 +22,27 @@ const COUNTING_FOLDERS = ["scripts/ci/"];
 const PACK_SCRIPT = "scripts/ci/pack-npm.sh";
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
-/** The name of the job that checks one package: "check (<package>)", the package folder as the owner names it. */
-export function checkJobName(packageDir) {
+const SYSTEMS = ["linux", "macos", "windows"];
+
+/** The name of the job that checks one package on one system: "check (<package>)" on linux, "check (<package>, <system>)" elsewhere. */
+export function checkJobName(packageDir, system = "linux") {
   if (!PACKAGE.test(packageDir)) throw new Error(`not a package folder: ${JSON.stringify(packageDir)}`);
-  return `check (${packageDir})`;
+  if (!SYSTEMS.includes(system)) throw new Error(`unknown system ${JSON.stringify(system)}: use linux, macos or windows`);
+  return system === "linux" ? `check (${packageDir})` : `check (${packageDir}, ${system})`;
 }
+
+/**
+ * The systems a package is written for, as check-systems.mjs names them (npmSystemsFor, the other coder's export). Refuses while that
+ * export does not exist: a package is not published without the proof of every system it is written for.
+ */
+export function systemsOfPackage(packageDir, root = ROOT) {
+  if (typeof checkSystems.npmSystemsFor !== "function") throw new Error("check-systems.mjs does not export npmSystemsFor: the systems of a package cannot be read, so no package is published");
+  // npmSystemsFor takes the folder name under packages/, not the path.
+  const systems = checkSystems.npmSystemsFor(packageDir.replace(/^packages\//, ""), root);
+  if (!Array.isArray(systems) || systems.length === 0 || systems.some((s) => !SYSTEMS.includes(s))) throw new Error(`npmSystemsFor gives no usable systems for ${packageDir}: ${JSON.stringify(systems)}`);
+  return systems;
+}
+
 
 function git(root, args) {
   const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
@@ -146,16 +164,25 @@ async function allJobs(api, token, repo, runId, fetchImpl) {
 }
 
 /**
- * The proof for one package from one commit: the first named run that passed its "check (<package>)" job with nothing that counts
- * differing. Refuses with the reason of every named run when none is.
+ * The proof for one package from one commit: for every system the package is written for, a named run whose check job for that system
+ * passed, with nothing that counts differing. Refuses with the reason of every named run when a system has none.
  */
-export async function proveNpmPackage({ root = ROOT, commit, packageDir, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch }) {
+export async function proveNpmPackage({ root = ROOT, commit, packageDir, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch, systems: given }) {
   if (!PACKAGE.test(packageDir)) throw new Error(`not a package folder: ${JSON.stringify(packageDir)}`);
   if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error(`run ids must be numbers: ${JSON.stringify(runIds)}`);
   if (!token) throw new Error("no GitHub token: set GITHUB_TOKEN, which reads the checks");
   if (!repo) throw new Error("no repository: set GITHUB_REPOSITORY");
   const sha = resolveCommit(root, commit);
-  const check = checkJobName(packageDir);
+  // A package the commit's ci/known-red.json lists is no publication, whatever checks passed: the reason is the entry's.
+  const manifest = gitFile(root, sha, `${packageDir}/package.json`);
+  const name = manifest === null ? "" : JSON.parse(manifest).name ?? "";
+  const listed = knownRed(root, sha, name, { dir: packageDir });
+  if (listed) {
+    const reason = JSON.parse(gitFile(root, sha, "ci/known-red.json"))[listed.system][listed.key];
+    throw new Error(`${packageDir} is listed in ci/known-red.json under ${listed.system} (${listed.key}): ${reason}; a publication is refused`);
+  }
+  const systems = given ?? systemsOfPackage(packageDir, root);
+  const proved = new Map();
   const problems = [];
   for (const runId of runIds) {
     try {
@@ -169,21 +196,27 @@ export async function proveNpmPackage({ root = ROOT, commit, packageDir, runIds,
       if (jobs.length === 0) throw new Error(`run ${runId} has no jobs`);
       const publishing = jobs.find((job) => job.name === "publish" && job.conclusion !== "skipped");
       if (publishing) throw new Error(`run ${runId} publishes: its job "publish" is ${publishing.conclusion ?? "not finished"}`);
-      const matching = jobs.filter((job) => job.name === check);
-      if (matching.length === 0) throw new Error(`run ${runId} has no job "${check}"`);
-      const red = matching.find((job) => job.conclusion !== "success");
-      if (red) throw new Error(`run ${runId}: job "${check}" is ${red.conclusion ?? "not finished"}`);
+      // One run checks one system: its check job is named for that system. Every such job of the run must have passed.
+      const checked = systems.filter((system) => jobs.some((job) => job.name === checkJobName(packageDir, system)));
+      if (checked.length === 0) throw new Error(`run ${runId} has no job "${systems.map((s) => checkJobName(packageDir, s)).join('" or "')}"`);
+      for (const system of checked) {
+        const name = checkJobName(packageDir, system);
+        const red = jobs.filter((job) => job.name === name).find((job) => job.conclusion !== "success");
+        if (red) throw new Error(`run ${runId}: job "${name}" is ${red.conclusion ?? "not finished"}`);
+      }
       const reasons = [];
       if (title[1] !== sha) reasons.push(countingDifference(root, resolveCommit(root, title[1]), sha, packageDir));
       if (info.head_sha !== sha) reasons.push(countingDifference(root, resolveCommit(root, info.head_sha), sha, packageDir));
       const reason = reasons.filter(Boolean).join("; ");
       if (reason) throw new Error(`run ${runId} (tested ${title[1]}, started from ${info.head_sha}): ${reason}`);
-      return { commit: sha, run: runId };
+      for (const system of checked) if (!proved.has(system)) proved.set(system, runId);
     } catch (error) {
       problems.push(error.message);
     }
   }
-  throw new Error(`${packageDir}: no passed check on ${sha}:\n${problems.join("\n")}`);
+  const missing = systems.filter((system) => !proved.has(system));
+  if (missing.length) throw new Error(`${packageDir}: no passed check on ${sha} for ${missing.join(", ")}:\n${problems.join("\n")}`);
+  return { commit: sha, run: [...new Set(proved.values())].join(" ") };
 }
 
 /** The command: prints the proof, or names the refusals. Returns the exit code. */

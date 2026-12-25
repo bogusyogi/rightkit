@@ -102,7 +102,7 @@ async function serve(runs, body) {
 
 /** Proves the package from `wanted` against the runs named `runIds`. */
 const prove = (dir, wanted, runs, runIds = ["7"]) => serve(runs, (api) => proveNpmPackage({
-  root: dir, commit: wanted, packageDir: PKG, runIds, repo: REPO, api, token: "stand-in-token", fetchImpl: fetch,
+  root: dir, commit: wanted, packageDir: PKG, runIds, repo: REPO, api, token: "stand-in-token", fetchImpl: fetch, systems: ["linux"],
 }));
 
 test("the check's job is named as the package is, and a package folder is required", () => {
@@ -193,6 +193,12 @@ test("refused: the tools a check ran with differ from the commit it tested (its 
   await assert.rejects(prove(dir, wanted, { 7: checkRun(tested, { head_sha: branch }) }), /scripts\/ci\/tool\.mjs/);
 });
 
+test("refused: a package that the commit's ci/known-red.json lists is refused with the entry's reason, whatever its checks", async () => {
+  const { dir, tested } = repository();
+  const wanted = commit(dir, { "ci/known-red.json": `${JSON.stringify({ macos: { "packages/fx-npm": "red on macos since December" } })}\n` }, "known red");
+  await assert.rejects(prove(dir, wanted, { 7: checkRun(tested) }), /packages\/fx-npm is listed in ci\/known-red\.json under macos \(packages\/fx-npm\): red on macos since December; a publication is refused/);
+});
+
 test("the command: usage is exit 2, a refusal is exit 1", async () => {
   const errors = [];
   assert.equal(await main([], { err: (text) => errors.push(text) }), 2);
@@ -206,7 +212,7 @@ test("the command: usage is exit 2, a refusal is exit 1", async () => {
 });
 
 /** The exact refusal of a proof against one wanted commit, with the given problem of each named run. */
-const noPassed = (wanted, ...problems) => `${PKG}: no passed check on ${wanted}:\n${problems.join("\n")}`;
+const noPassed = (wanted, ...problems) => `${PKG}: no passed check on ${wanted} for linux:\n${problems.join("\n")}`;
 const docsCommit = (dir) => commit(dir, { "docs/readme.md": "two\n" }, "docs");
 
 test("refused: a package folder of a wrong form is named, before any run is read", async () => {
@@ -297,7 +303,7 @@ test("refused: git that cannot read a tested commit's tree refuses the run with 
   const tree = git(dir, "rev-parse", `${tested}^{tree}`);
   fs.rmSync(path.join(dir, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
   await assert.rejects(prove(dir, wanted, { 7: checkRun(tested) }), (error) => {
-    assert.match(error.message, /^packages\/fx-npm: no passed check on [0-9a-f]{40}:\ngit diff failed: \S/);
+    assert.match(error.message, /^packages\/fx-npm: no passed check on [0-9a-f]{40} for linux:\ngit diff failed: \S/);
     return true;
   });
 });

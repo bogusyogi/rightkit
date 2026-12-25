@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { MAX_CRATES, main, planBatches } from "./publish-batch.mjs";
+import { knownRed, MAX_CRATES, main, NEW_NAME_RULE, planBatches } from "./publish-batch.mjs";
 import { crateIndexPath } from "./publish.mjs";
 
 const made = [];
@@ -140,7 +140,7 @@ test("the command prints the batches as JSON, first batch first, exits 0, and a 
   const { dir, sha } = repo({ ...base, ...crateFiles("b"), ...crateFiles("a", { deps: dep("b", "0.2.0") }) });
   let out = "";
   let err = "";
-  const io = { root: dir, indexBase: NO_REGISTRY, out: (text) => { out += text; }, err: (text) => { err += text; } };
+  const io = { root: dir, rate: false, indexBase: NO_REGISTRY, out: (text) => { out += text; }, err: (text) => { err += text; } };
   assert.equal(await main([sha, "a", "b"], io), 0);
   assert.deepEqual(JSON.parse(out), { batches: [["b"], ["a"]] });
   out = "";
@@ -187,7 +187,7 @@ test("the command takes --without-red and --max <n>, and refuses a size that is 
   const { dir, sha } = repo({ ...base, ...crateFiles("p1"), ...crateFiles("p2") });
   let out = "";
   let err = "";
-  const io = { root: dir, indexBase: NO_REGISTRY, out: (text) => { out += text; }, err: (text) => { err += text; } };
+  const io = { root: dir, rate: false, indexBase: NO_REGISTRY, out: (text) => { out += text; }, err: (text) => { err += text; } };
   assert.equal(await main([sha, "--without-red", "--max", "1", "p1", "p2"], io), 0);
   assert.deepEqual(JSON.parse(out), { batches: [["p1"], ["p2"]], held: [] });
   assert.equal(await main([sha, "--max", "0", "p1"], io), 2);
@@ -354,8 +354,53 @@ test("a crate needed by a held crate is held even when it is listed after the cr
   });
 });
 
+test("new crate names: five are one batch that waits for nothing, six are two batches and the second waits 10 minutes, and max cannot raise the five", async () => {
+  const names = ["n1", "n2", "n3", "n4", "n5", "n6"];
+  const files = { ...base };
+  for (const name of names) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  await registry({}, async (indexBase) => {
+    const plan = (list, extra = {}) => planBatches({ root: dir, commit: sha, names: list, indexBase, rate: true, ...extra });
+    assert.deepEqual(await plan(names.slice(0, 5)), { batches: [names.slice(0, 5)], waits: [0], rule: NEW_NAME_RULE });
+    assert.deepEqual(await plan(names), { batches: [names.slice(0, 5), ["n6"]], waits: [0, 10], rule: NEW_NAME_RULE });
+    assert.deepEqual(await plan(names, { max: 9 }), { batches: [names.slice(0, 5), ["n6"]], waits: [0, 10], rule: NEW_NAME_RULE });
+    assert.deepEqual(await plan(names, { max: 2 }), { batches: [["n1", "n2"], ["n3", "n4"], ["n5", "n6"]], waits: [0, 0, 10], rule: NEW_NAME_RULE });
+  });
+});
+
+test("twelve new crate names are refused: the third batch would wait 70 minutes, past the job's 60", async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `m${i + 1}`);
+  const files = { ...base };
+  for (const name of names) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  await registry({}, async (indexBase) => {
+    await assert.rejects(planBatches({ root: dir, commit: sha, names, indexBase, rate: true }), (error) => /batch 3 of the new crate names would wait 70 minutes/.test(error.message));
+  });
+});
+
+test("names the registry already lists are not new: six of them are one batch with no wait", async () => {
+  const names = ["k1", "k2", "k3", "k4", "k5", "k6"];
+  const files = { ...base };
+  for (const name of names) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  const rows = Object.fromEntries(names.map((name) => [name, [{ vers: "0.2.0" }]]));
+  await registry(rows, async (indexBase) => {
+    assert.deepEqual(await planBatches({ root: dir, commit: sha, names, indexBase, rate: true }), { batches: [names], waits: [0], rule: NEW_NAME_RULE });
+  });
+});
+
+test("knownRed finds a crate by its name and an npm package by its directory, and finds nothing for other names or when the file is missing", async () => {
+  const { dir, sha } = repo({ ...base, "ci/known-red.json": JSON.stringify({ linux: { "rust:c": "x" }, macos: { "packages/p": "y" } }) + "\n" });
+  assert.deepEqual(knownRed(dir, sha, "c"), { system: "linux", key: "rust:c" });
+  assert.deepEqual(knownRed(dir, sha, "p", { dir: "packages/p" }), { system: "macos", key: "packages/p" });
+  assert.equal(knownRed(dir, sha, "p"), null, "a package is found by its directory, not by its bare name alone");
+  assert.equal(knownRed(dir, sha, "other"), null);
+  const bare = repo({ "Cargo.toml": "[workspace]\n" });
+  assert.equal(knownRed(bare.dir, bare.sha, "c"), null, "a commit without ci/known-red.json has no known failures");
+});
+
 test("the command with a commit and no crate is refused as usage, exit 2", async () => {
   const { dir, sha } = repo({ ...base, ...crateFiles("a") });
-  const io = { root: dir, indexBase: NO_REGISTRY, out: () => {}, err: () => {} };
+  const io = { root: dir, rate: false, indexBase: NO_REGISTRY, out: () => {}, err: () => {} };
   assert.equal(await main([sha], io), 2);
 });

@@ -154,6 +154,22 @@ export function knownRedEntries(text) {
 /** The keys under which ci/known-red.json names one crate. */
 export const redKeys = (name) => [name, `rust:${name}`, `crates/${name}`];
 
+/**
+ * The entry of ci/known-red.json that names a crate or an npm package at `commit`, as { system, key }, or null. The keys are the name,
+ * rust:<name> and crates/<name>; an npm package also passes its directory (packages/<name>), which is checked with npm:<directory>.
+ * Both publishing routes read the file through this function.
+ */
+export function knownRed(root, commit, name, { dir = null } = {}) {
+  const keys = new Set([...redKeys(name), ...(dir === null ? [] : [dir, `npm:${dir}`])]);
+  return knownRedEntries(gitFile(root, commit, "ci/known-red.json")).find((entry) => keys.has(entry.key)) ?? null;
+}
+
+// crates.io takes this many new crate names at once, then one more every NEW_NAME_INTERVAL minutes; a job lasts JOB_MINUTES.
+export const NEW_NAME_BURST = 5;
+export const NEW_NAME_INTERVAL = 10;
+export const JOB_MINUTES = 60;
+export const NEW_NAME_RULE = `crates.io takes ${NEW_NAME_BURST} new crate names at once, then one every ${NEW_NAME_INTERVAL} minutes; waits[i] is the minutes after the start of the run before batch i may start`;
+
 /** The versions of `name` that the registry lists as not yanked; an unknown crate has none. */
 export async function liveVersions(name, indexBase, fetchImpl) {
   const response = await fetchImpl(`${indexBase}/${crateIndexPath(name)}`, { signal: AbortSignal.timeout(30_000) });
@@ -187,7 +203,7 @@ function requestedReach(workspace, start, requested) {
  * Splits the crates into batches: a crate goes after every requested crate it needs, directly or through others. Refuses, naming each
  * problem, what publishing must not do; the registry's live versions are read at `indexBase`.
  */
-export async function planBatches({ root = ROOT, commit, names, indexBase = "https://index.crates.io", fetchImpl = fetch, withoutRed = false, max = null }) {
+export async function planBatches({ root = ROOT, commit, names, indexBase = "https://index.crates.io", fetchImpl = fetch, withoutRed = false, max = null, rate = false }) {
   const requestedNames = [...new Set(names)];
   if (requestedNames.length > MAX_CRATES) throw new Error(`${requestedNames.length} crates requested; the limit is ${MAX_CRATES}`);
   if (requestedNames.length === 0) throw new Error("no crate named");
@@ -196,12 +212,11 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
   if (badNames.length) throw new Error(`not a crate name: ${badNames.map((name) => JSON.stringify(name.slice(0, 80))).join(", ")}`);
   const sha = resolveCommit(root, commit);
   const workspace = readWorkspace(root, sha);
-  const known = knownRedEntries(gitFile(root, sha, "ci/known-red.json"));
   const problems = [];
   const redReasons = new Map();
   for (const name of requestedNames) {
     if (!workspace.has(name)) { problems.push(`${name}: not a crate of this workspace at ${sha}`); continue; }
-    const hit = known.find((entry) => redKeys(name).includes(entry.key));
+    const hit = knownRed(root, sha, name);
     if (hit) redReasons.set(name, `listed in ci/known-red.json under ${hit.system} (${hit.key})`);
   }
   if (!withoutRed) for (const [name, reason] of redReasons) problems.push(`${name}: ${reason}; a known-red crate is not published`);
@@ -242,6 +257,10 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
   if (cyclic.length) problems.push(`cycle: ${cyclic.join(", ")} need each other and cannot be split into batches`);
   if (problems.length) throw new Error(problems.join("\n"));
 
+  // A new crate name: the registry lists no version of it that is not yanked (read only with rate: the other plans do not read the index).
+  const fresh = new Set();
+  if (rate) for (const name of wanted) if ((await liveVersions(name, indexBase, fetchImpl)).length === 0) fresh.add(name);
+
   const level = new Map();
   const levelOf = (name) => {
     if (!level.has(name)) {
@@ -252,8 +271,24 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
   };
   const batches = [];
   for (const name of wanted) (batches[levelOf(name)] ??= []).push(name);
-  const sized = batches.flatMap((batch) => chunk(batch.sort(), max));
-  return withoutRed ? { batches: sized, held } : { batches: sized };
+  // A batch holds either new crate names (at most NEW_NAME_BURST, whatever max says) or names that are already on the registry.
+  const sized = batches.flatMap((batch) => [
+    ...chunk(batch.filter((name) => fresh.has(name)).sort(), Math.min(NEW_NAME_BURST, max ?? NEW_NAME_BURST)),
+    ...chunk(batch.filter((name) => !fresh.has(name)).sort(), max),
+  ]).filter((piece) => piece.length > 0);
+  // The k-th new name of the run may start at minute NEW_NAME_INTERVAL * (k - NEW_NAME_BURST) at the earliest; a batch waits for its last name.
+  let seen = 0;
+  const waits = sized.map((piece) => {
+    if (!piece.some((name) => fresh.has(name))) return 0;
+    seen += piece.length;
+    return Math.max(0, NEW_NAME_INTERVAL * (seen - NEW_NAME_BURST));
+  });
+  if (rate) {
+    const late = waits.findIndex((wait) => wait > JOB_MINUTES);
+    if (late >= 0) throw new Error(`batch ${late + 1} of the new crate names would wait ${waits[late]} minutes, and a job lasts ${JOB_MINUTES}; ${NEW_NAME_RULE}; split the new names across runs`);
+  }
+  const result = rate ? { batches: sized, waits, rule: NEW_NAME_RULE } : { batches: sized };
+  return withoutRed ? { ...result, held } : result;
 }
 
 /** The list in pieces of `size`, in order; one piece when no size is given. */
@@ -265,7 +300,7 @@ function chunk(list, size) {
 }
 
 /** The command: prints the batches, or names the refusal. Returns the exit code. */
-export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, rate = true, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   const usage = "usage: publish-batch.mjs [--without-red] [--max <n>] <commit> <crate>...\n";
   const rest = [];
   let withoutRed = false;
@@ -282,7 +317,7 @@ export async function main(args, { root = ROOT, indexBase = "https://index.crate
   const [commit, ...names] = rest;
   if (!commit || names.length === 0) { err(usage); return 2; }
   try {
-    out(`${JSON.stringify(await planBatches({ root, commit, names, indexBase, fetchImpl, withoutRed, max }), null, 2)}\n`);
+    out(`${JSON.stringify(await planBatches({ root, commit, names, indexBase, fetchImpl, withoutRed, max, rate }), null, 2)}\n`);
     return 0;
   } catch (error) {
     err(`publish-batch: ${error.message}\n`);

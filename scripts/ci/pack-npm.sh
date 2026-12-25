@@ -5,7 +5,12 @@ set -euo pipefail
 package="$1"; out="$2"
 name=$(node -p "require('./$package/package.json').name")
 mkdir -p "$out"
-node scripts/ci/publish-pins.mjs "$name"
+if [ "${PINS_CHECK:-}" = true ]; then
+  # A check runs before the sibling it pins is released: publish-pins names each pin that npm does not hold, and the check goes on.
+  node scripts/ci/publish-pins.mjs "$name" || echo "pins of $name: a pinned sibling is not published yet (named above); a publication of $name refuses it"
+else
+  node scripts/ci/publish-pins.mjs "$name"
+fi
 pnpm install --filter rightkit-shared --filter "$name..." --frozen-lockfile --ignore-scripts
 pnpm --filter "$name^..." run --if-present build
 (cd "$package" && pnpm pack --out "$out/package.tgz")

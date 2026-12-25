@@ -20,6 +20,11 @@ on:
         description: Full commit SHA; a publication takes it from main, a check from any branch
         type: string
         required: true
+      system:
+        description: The system a check runs on; a publication is linux only
+        type: choice
+        options: [linux, macos, windows]
+        default: linux
       check_only:
         description: Lint, type-check, test and pack the package; publish nothing and hold no key
         type: boolean
@@ -93,10 +98,12 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
           COMMIT: ${{ inputs.commit }}
+          SYSTEM: ${{ inputs.system }}
         run: |
           set -euo pipefail
           [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          [ "$SYSTEM" = linux ] || { echo "::error::a publication runs on linux, not $SYSTEM"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
@@ -133,6 +140,10 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
         run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
+      # The very archive this run publishes is installed from an empty folder, with its dependencies from the registry, and its exports are
+      # imported. A dependency that is not live yet refuses the publication: the registry would otherwise hold a version nobody can install.
+      - name: Install the packed archive from an empty folder and import its exports
+        run: node scripts/ci/packed-consumer.mjs publish "$RUNNER_TEMP/packed/package.tgz" "$RUNNER_TEMP/consumer-publish"
       - name: Publish with provenance and read it back
         working-directory: ${{ inputs.package }}
         env:
@@ -184,8 +195,8 @@ jobs:
           echo "::error::$name@$version not visible on npm after publish"; exit 1
   check:
     if: ${{ inputs.check_only }}
-    name: check (${{ inputs.package }})
-    runs-on: ubuntu-24.04
+    name: "check (${{ inputs.package }}${{ inputs.system != 'linux' && format(', {0}', inputs.system) || '' }})"
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
     timeout-minutes: 60
     defaults:
       run:
@@ -195,10 +206,12 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
           COMMIT: ${{ inputs.commit }}
+          SYSTEM: ${{ inputs.system }}
         run: |
           set -euo pipefail
           [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          [[ "$SYSTEM" =~ ^(linux|macos|windows)$ ]] || { echo "::error::system must be linux, macos or windows"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
@@ -240,6 +253,8 @@ jobs:
         continue-on-error: true
         env:
           PACKAGE: ${{ inputs.package }}
+          # A check runs before the release: a pinned sibling not published yet is named and the check goes on.
+          PINS_CHECK: "true"
         run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
       # The packed archive's integrity: logged and written to the summary; a publication compares the registry's copy with it after its upload.
       - name: The packed archive's integrity
@@ -253,6 +268,13 @@ jobs:
           integrity=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$RUNNER_TEMP/packed/package.tgz")
           echo "$PACKAGE packs as $integrity"
           { echo "### $PACKAGE"; echo "integrity: \`$integrity\`"; } >> "$GITHUB_STEP_SUMMARY"
+      # The packed archive installed from an empty folder, with its dependencies from the registry; a dependency that is not live is packed
+      # from the workspace, the same way, and named in the log.
+      - name: Install the packed archive from an empty folder and import its exports
+        id: consumer
+        if: ${{ steps.pack.outcome == 'success' }}
+        continue-on-error: true
+        run: node scripts/ci/packed-consumer.mjs check "$RUNNER_TEMP/packed/package.tgz" "$RUNNER_TEMP/consumer-check"
       - name: Lint the package
         id: lint
         continue-on-error: true
@@ -270,7 +292,17 @@ jobs:
         continue-on-error: true
         env:
           PACKAGE: ${{ inputs.package }}
-        run: pnpm --dir "$PACKAGE" run test
+        run: |
+          set -o pipefail
+          pnpm --dir "$PACKAGE" run test 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # The runner's own summary: a package with no test file, or a summary that counts no passing test, is red.
+      - name: Count the tests that ran in the package
+        id: tests-ran
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: node scripts/ci/test-count.mjs npm "$PACKAGE" "$RUNNER_TEMP/test.log"
       - name: Report the checks that were red
         if: ${{ always() && steps.guard.outcome == 'success' }}
         env:
@@ -278,11 +310,13 @@ jobs:
           LINT: ${{ steps.lint.outcome }}
           TYPECHECK: ${{ steps.typecheck.outcome }}
           TEST: ${{ steps.test.outcome }}
+          TESTS_RAN: ${{ steps.tests-ran.outcome }}
           INTEGRITY: ${{ steps.integrity.outcome }}
+          CONSUMER: ${{ steps.consumer.outcome }}
         run: |
           set -uo pipefail
           failed=0
-          for pair in "pack:$PACK" "integrity:$INTEGRITY" "lint:$LINT" "typecheck:$TYPECHECK" "test:$TEST"; do
+          for pair in "pack:$PACK" "integrity:$INTEGRITY" "consumer:$CONSUMER" "lint:$LINT" "typecheck:$TYPECHECK" "test:$TEST" "tests-ran:$TESTS_RAN"; do
             if [ "${pair#*:}" != success ]; then echo "red: ${pair%%:*}"; failed=1; fi
           done
           exit "$failed"

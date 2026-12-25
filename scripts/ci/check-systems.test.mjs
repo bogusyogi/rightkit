@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { hostOf, manifestNamesTarget, manifestPaths, namesPlatformCode, systemsFor } from "./check-systems.mjs";
+import { hostOf, manifestNamesTarget, manifestPaths, namesPlatformCode, npmSystemsFor, systemsFor } from "./check-systems.mjs";
 
 const manifest = { "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n' };
 /** A throwaway repository: `crates` maps a crate name to its files (path under crates/<name>/ -> text), `config` is ci/gate.config.json. */
@@ -203,6 +203,63 @@ test("a target path written as a TOML literal string, in single quotes, is read 
     literal: { "Cargo.toml": `${manifest["Cargo.toml"]}\n[lib]\npath = '../literal-shared/root.rs'\n` },
     "literal-shared": { "root.rs": "#[cfg(windows)]\nfn a() {}\n" },
   }, { rust: {} }, (root) => assert.deepEqual(systemsFor("literal", root), ["linux", "macos", "windows"]));
+});
+
+/** A throwaway repository root with packages: name -> { file: text }. */
+function withPackages(packages, check) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "npm-systems-"));
+  try {
+    for (const [name, files] of Object.entries(packages)) {
+      for (const [file, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(root, "packages", name, file)), { recursive: true });
+        fs.writeFileSync(path.join(root, "packages", name, file), text);
+      }
+    }
+    return check(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+const NPM_MANIFEST = { "package.json": '{"name":"p","version":"1.0.0"}\n' };
+const THREE = ["linux", "macos", "windows"];
+
+test("a npm package with a platform check in its sources has own code: macos and windows as well as linux", () => {
+  withPackages({
+    byProcess: { ...NPM_MANIFEST, "src/index.ts": "export const s = process.platform;\n" },
+    byOs: { ...NPM_MANIFEST, "src/index.mjs": 'import os from "node:os";\nexport const t = os.platform();\n' },
+    byName: { ...NPM_MANIFEST, "src/index.js": 'if (x === "darwin") run();\n' },
+  }, (root) => {
+    for (const pkg of ["byProcess", "byOs", "byName"]) assert.deepEqual(npmSystemsFor(pkg, root), THREE, pkg);
+  });
+});
+
+test("an os or cpu field in package.json, and a .cmd, .ps1 or .sh file in the package, make it own code", () => {
+  withPackages({
+    byField: { "package.json": '{"name":"o","version":"1.0.0","os":["win32"]}\n' },
+    byCpu: { "package.json": '{"name":"c","version":"1.0.0","cpu":["x64"]}\n' },
+    byScript: { ...NPM_MANIFEST, "scripts/run.ps1": "Write-Host hi\n" },
+    byBatch: { ...NPM_MANIFEST, "bin/run.cmd": "@echo hi\n" },
+  }, (root) => {
+    for (const pkg of ["byField", "byCpu", "byScript", "byBatch"]) assert.deepEqual(npmSystemsFor(pkg, root), THREE, pkg);
+  });
+});
+
+test("a platform name in a comment, in a test file, or in a URL is not own code: such a package is linux only", () => {
+  withPackages({
+    inComment: { ...NPM_MANIFEST, "src/index.ts": '// process.platform === "win32"\n/* os.platform() */\nexport const a = 1;\n' },
+    inTest: { ...NPM_MANIFEST, "src/index.test.ts": 'if (x === "win32") check();\n', "tests/unit.mjs": 'const y = "darwin";\n' },
+    inUrl: { ...NPM_MANIFEST, "src/index.ts": 'export const u = "https://win32.example/darwin";\n' },
+    plain: { ...NPM_MANIFEST, "src/index.ts": "export const a = 1;\n" },
+  }, (root) => {
+    for (const pkg of ["inComment", "inTest", "inUrl", "plain"]) assert.deepEqual(npmSystemsFor(pkg, root), ["linux"], pkg);
+  });
+});
+
+test("a package folder that is not a folder name, or has no package.json, is refused by name", () => {
+  withPackages({ real: { ...NPM_MANIFEST } }, (root) => {
+    assert.throws(() => npmSystemsFor("../real", root), /not a package folder name/);
+    assert.throws(() => npmSystemsFor("missing", root), /unknown package "missing"/);
+  });
 });
 
 test("a build script named outside the crate's folder counts", () => {
