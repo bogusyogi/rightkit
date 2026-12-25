@@ -836,3 +836,25 @@ pub fn remove_provider_key(provider_id: &str) -> Result<(), String> {
         host.remove_provider_key(provider_id)
     }
 }
+
+#[cfg(test)]
+mod replaced_environment_tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_key_is_not_read_from_the_start_up_environment() {
+        let dir = std::env::temp_dir().join(format!("rk-llm-env-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = HostCredentials::load(
+            CredentialStoreState::None {
+                reason: "test".into(),
+            },
+            Some(&dir),
+            &[("OPENAI_API_KEY".to_string(), "old".to_string())],
+        );
+        assert!(host.lookup("OPENAI_API_KEY").unwrap().is_some());
+        host.remove_provider_key("openai").unwrap();
+        assert!(host.lookup("OPENAI_API_KEY").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
