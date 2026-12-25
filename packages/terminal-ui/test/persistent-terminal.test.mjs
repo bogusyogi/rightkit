@@ -1,5 +1,5 @@
 // The poll that refreshes the process list must not cancel a send that is still running.
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -32,10 +32,17 @@ const server = createServer(async (request, response) => {
     await holdSend;
     return send({ process: running });
   }
-  if (request.url.includes("logs")) return send({ logs: {} });
+  const id = request.url.includes("p2") ? "p2" : "p1";
+  if (request.url.includes("logs")) return send({ logs: { of: id } });
   if (request.url.includes("p1")) return send({ process: running });
   lists += 1;
-  return send({ processes: [running] });
+  return send({ processes: [running, { ...running, id: "p2" }] });
+});
+let config;
+before(async () => {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  config = { url: `http://127.0.0.1:${server.address().port}`, token: "fake-token" };
 });
 after(() => {
   server.closeAllConnections();
@@ -47,19 +54,17 @@ const until = async (what) => {
   assert.ok(what());
 };
 
-test("a process poll does not cancel a send that is still running", async () => {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const config = { url: `http://127.0.0.1:${server.address().port}`, token: "fake-token" };
-  let terminal;
-  function Harness() {
-    terminal = usePersistentTerminal({ config, sessionId: "s1", workspaceRoot: "/repo", pollIntervalMs: 20 });
-    return null;
-  }
+let terminal;
+function Harness() {
+  terminal = usePersistentTerminal({ config, sessionId: "s1", workspaceRoot: "/repo", pollIntervalMs: 20 });
+  return null;
+}
+
+// Mounts the hook, starts a send that the server holds, and hands back what finishes it.
+async function sending() {
   const root = createRoot(document.getElementById("root"));
   await act(async () => root.render(createElement(Harness)));
   await until(() => terminal.selectedProcessId === "p1");
-
   let release;
   holdSend = new Promise((done) => (release = done));
   const arrived = new Promise((done) => (sendArrived = done));
@@ -69,13 +74,29 @@ test("a process poll does not cancel a send that is still running", async () => 
     sent = terminal.sendInput();
     await arrived;
   });
+  const finish = () =>
+    act(async () => {
+      release();
+      await sent;
+    });
+  return { root, finish };
+}
+
+test("a process poll does not cancel a send that is still running", async () => {
+  const { root, finish } = await sending();
   const seen = lists;
   await until(() => lists > seen + 1);
-  await act(async () => {
-    release();
-    await sent;
-  });
+  await finish();
   assert.deepEqual(terminal.history, ["ls"]);
   assert.equal(terminal.input, "");
+  await act(async () => root.unmount());
+});
+
+test("a send that finishes after a switch does not bring the old log back", async () => {
+  const { root, finish } = await sending();
+  await act(async () => terminal.selectProcess("p2"));
+  await until(() => terminal.logs?.of === "p2");
+  await finish();
+  assert.equal(terminal.logs?.of, "p2");
   await act(async () => root.unmount());
 });

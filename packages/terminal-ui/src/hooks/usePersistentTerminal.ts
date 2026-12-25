@@ -67,8 +67,12 @@ export function usePersistentTerminal({
   const [history, setHistory] = useState<string[]>([]);
 
   const activeWorkspace = workspaceRoot.trim();
-  // The process whose log was asked for last; a slower answer for another one is dropped.
-  const logProcessRef = useRef<string | null>(null);
+  // Only the selected process's log is shown, and never one older than what is shown: each log
+  // read carries a number.
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedProcessId;
+  const askedRef = useRef(0);
+  const shownRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!config || !sessionId || !activeWorkspace) {
@@ -103,11 +107,13 @@ export function usePersistentTerminal({
     async (processId: string) => {
       if (!config || !sessionId || !processId) return;
       const scope = guards.scope();
-      logProcessRef.current = processId;
-      const wanted = () => guards.acceptsFrame(scope, { sessionId }) && logProcessRef.current === processId;
+      const number = ++askedRef.current;
+      const wanted = () =>
+        guards.acceptsFrame(scope, { sessionId }) && selectedRef.current === processId && number > shownRef.current;
       try {
         const response = await getExecutionProcessLogs(config, processId, 128 * 1024);
         if (!wanted()) return;
+        shownRef.current = number;
         setLogs(response.logs);
       } catch (reason) {
         if (wanted()) {
@@ -157,6 +163,7 @@ export function usePersistentTerminal({
     try {
       const response = await createExecutionProcess(config, { sessionId });
       if (!guards.acceptsFrame(scope, { sessionId })) return;
+      selectedRef.current = response.process.id;
       setSelectedProcessId(response.process.id);
       setInput("");
       await refresh();
@@ -206,7 +213,7 @@ export function usePersistentTerminal({
         await killExecutionProcess(config, processId);
         if (!guards.acceptsFrame(scope, { sessionId })) return;
         await refresh();
-        if (selectedProcessId === processId) await loadLogs(processId);
+        await loadLogs(processId);
       } catch (reason) {
         if (guards.acceptsFrame(scope, { sessionId })) {
           setError(reason instanceof Error ? reason.message : "Terminal stop failed");
@@ -215,7 +222,7 @@ export function usePersistentTerminal({
         setActionPending(null);
       }
     },
-    [config, guards, loadLogs, refresh, selectedProcessId, sessionId],
+    [config, guards, loadLogs, refresh, sessionId],
   );
 
   return {
