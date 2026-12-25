@@ -89,6 +89,7 @@ pub async fn spawn_managed_channel_with_kind(
             attached: true,
         }),
         human: Default::default(),
+        typed: Default::default(),
     });
     lock_recover(store, "background_shell.store").insert(shell_id.clone(), shell.clone());
     notify_shell_event();
