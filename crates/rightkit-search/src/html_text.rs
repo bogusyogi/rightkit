@@ -91,7 +91,10 @@ fn tag_end_from(b: &[u8], at: usize) -> usize {
 fn find_tag(hay: &[u8], tag: &str, mut from: usize) -> Option<usize> {
     loop {
         let at = find_ci(hay, tag.as_bytes(), from)?;
-        if !hay.get(at + tag.len()).is_some_and(u8::is_ascii_alphanumeric) {
+        if !hay
+            .get(at + tag.len())
+            .is_some_and(u8::is_ascii_alphanumeric)
+        {
             return Some(at);
         }
         from = at + 1;
