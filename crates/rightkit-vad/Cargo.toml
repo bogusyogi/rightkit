@@ -20,7 +20,7 @@ name = "rightkit_vad"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.0", optional = true }
+rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.4", optional = true }
 
 [features]
 # Default: the Silero scorer over ONNX Runtime. The crate fetches and copies no

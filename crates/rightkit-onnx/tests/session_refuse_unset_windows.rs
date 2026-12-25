@@ -3,14 +3,13 @@
 //! environment state is per process.
 #![cfg(all(target_os = "windows", feature = "session"))]
 
-use rightkit_onnx::ort_environment;
+use rightkit_onnx::checked_environment;
 
 #[test]
 fn session_environment_refuses_unset() {
     std::env::remove_var("ORT_DYLIB_PATH");
-    let Err(error) = ort_environment() else {
+    let Err(error) = checked_environment() else {
         panic!("must be refused");
     };
-    let error = error.to_string();
     assert!(error.contains("hangs at session init"), "{error}");
 }

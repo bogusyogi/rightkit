@@ -102,7 +102,7 @@ environment-variable replacement cannot replace an already-loaded dylib.
 ort rc.15 has no implicit global environment: every `Session::builder` takes an
 `&Environment`, only one may be built per process, and it cannot be rebuilt after it
 is dropped. This crate therefore owns the process environment handle.
-`rightkit_onnx::ort_environment()` returns it (committing the default options first when
+`rightkit_onnx::ort_environment()` (or `checked_environment()`, which gives a refused runtime back as an error where the first panics) returns it (committing the default options first when
 nothing was initialised), so apps that build sessions through the `rightkit_onnx::ort`
 re-export write `Session::builder(rightkit_onnx::ort_environment()?)?` and share the
 runtime, telemetry and pool options of `init_environment*`. An environment built

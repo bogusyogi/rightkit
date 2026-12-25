@@ -36,7 +36,7 @@ uuid = { version = "1", features = ["v4"] }
 time = { version = "0.3", features = ["formatting", "macros"] }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
-rightkit-onnx = { version = "0.3.0", features = ["half", "session"], path = "../rightkit-onnx" }
+rightkit-onnx = { version = "0.3.4", features = ["half", "session"], path = "../rightkit-onnx" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg" }

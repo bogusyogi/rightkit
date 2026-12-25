@@ -521,7 +521,7 @@ mod engine {
     /// Opening a present model file failed (corrupt file, unsupported opset, ...): non-retryable.
     fn load(path: &Path, threads: usize) -> Result<Session, ProviderError> {
         let built = (|| -> Result<Session, String> {
-            let mut b = Session::builder(rightkit_onnx::ort_environment().map_err(ort_err)?)
+            let mut b = Session::builder(rightkit_onnx::checked_environment().map_err(ort_err)?)
                 .map_err(ort_err)?;
             b = b
                 .with_optimization_level(GraphOptimizationLevel::Level3)

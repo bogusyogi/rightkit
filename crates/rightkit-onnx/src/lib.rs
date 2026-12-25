@@ -64,7 +64,7 @@ pub use bind::{
 pub use bind::{CatalogReport, MissingCompanion};
 #[cfg(feature = "session")]
 pub use environment::{
-    cpu_thread_budget, init_environment, init_environment_default_loader,
+    checked_environment, cpu_thread_budget, init_environment, init_environment_default_loader,
     init_environment_with_options, ort_environment, shared_pool_active, EnvironmentInitOptions,
     EnvironmentInitReport, EnvironmentOptions, EnvironmentReport, EnvironmentStatus, GlobalPool,
 };

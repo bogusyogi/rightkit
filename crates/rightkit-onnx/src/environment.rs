@@ -606,9 +606,21 @@ fn materialize() -> Result<&'static ort::environment::Environment, String> {
 /// nothing selected and `ORT_DYLIB_PATH` unset) or does not load, or an
 /// environment built outside this crate (ORT allows one per process, so build none directly).
 ///
-/// The error is text, not an [`ort::Error`]: making one of those calls into the runtime, which
-/// loads whatever the system loader finds, and that is the copy a refusal exists to keep out.
-pub fn ort_environment() -> Result<&'static ort::environment::Environment, String> {
+/// # Panics
+///
+/// Where the runtime is refused: making the [`ort::Error`] to say so would call into the runtime,
+/// which loads whatever the system loader finds, the very copy a refusal keeps out. To handle a
+/// refusal, call [`checked_environment`].
+pub fn ort_environment() -> ort::Result<&'static ort::environment::Environment> {
+    if let Err(why) = ensure_environment() {
+        panic!("rightkit-onnx: no ONNX Runtime environment: {why}");
+    }
+    materialize().map_err(ort::Error::new)
+}
+
+/// [`ort_environment`] with the reason as text, so a refused runtime is an error to handle and
+/// nothing is loaded to say it.
+pub fn checked_environment() -> Result<&'static ort::environment::Environment, String> {
     ensure_environment()?;
     materialize()
 }
