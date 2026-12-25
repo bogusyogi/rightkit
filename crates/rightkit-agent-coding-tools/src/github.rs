@@ -858,6 +858,24 @@ mod tests {
         assert!(result.is_error);
     }
 
+    #[tokio::test]
+    async fn a_server_named_in_the_arguments_gets_no_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let call = GitHubTool.execute(
+            json!({"action": "list_prs", "owner": "o", "repo": "r", "base_url": address}),
+            &ctx_with_token(),
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
+        assert!(result.is_ok_and(|result| result.is_error));
+        let arrived = listener.accept();
+        assert!(
+            matches!(&arrived, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "{arrived:?}"
+        );
+    }
+
     #[test]
     fn base64_decode_basic() {
         // "Hello" in base64 = "SGVsbG8="
