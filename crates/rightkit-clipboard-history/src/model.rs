@@ -2048,3 +2048,34 @@ mod tests {
         assert!(summary.missing);
     }
 }
+
+#[cfg(test)]
+mod unreadable_boards_tests {
+    use super::*;
+
+    #[test]
+    fn a_boards_file_that_does_not_parse_is_left_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("rk-clip-boards-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("boards.json");
+        fs::write(&path, b"{ half written").unwrap();
+        let mut store = Store {
+            dir: dir.clone(),
+            items: Vec::new(),
+            boards: Vec::new(),
+            top_extra: Vec::new(),
+            boards_extra: Vec::new(),
+            status: Status::Ready,
+            thumbs: HashMap::new(),
+            last_capture: None,
+            last_board: None,
+            _lock: None,
+        };
+        store.read_boards();
+        store.save_boards();
+        let kept = fs::read(&path).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(store.status, Status::Unreadable);
+        assert_eq!(kept, b"{ half written");
+    }
+}
