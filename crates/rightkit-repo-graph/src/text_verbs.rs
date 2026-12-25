@@ -873,10 +873,12 @@ mod secret_grep_tests {
         }
         let root = dir.path().canonicalize().unwrap();
         let args = ["--hidden".to_string(), "KEY".to_string(), ".".to_string()];
-        let answer = grep(&root.to_string_lossy(), &args).unwrap().to_string();
-        assert!(answer.contains("notes.txt"), "{answer}");
+        let answer = grep(&root.to_string_lossy(), &args).unwrap();
+        // The matched lines alone: the answer's label also lists the names that are left out.
+        let text = answer["text"].as_str().unwrap();
+        assert!(text.contains("notes.txt"), "{text}");
         for name in ["credentials.json", ".env", "server.pem"] {
-            assert!(!answer.contains(name), "{name}: {answer}");
+            assert!(!text.contains(name), "{name}: {text}");
         }
     }
 
