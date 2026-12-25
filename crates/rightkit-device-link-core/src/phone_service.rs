@@ -111,6 +111,23 @@ pub trait PhoneHost: Send + Sync + 'static {
     fn spot(&self, method: &str, params: &Value) -> Result<Value, PhoneError>;
 }
 
+/// The caller in this computer's own records as the owner's phone: [`crate::policy::owner_phone`], for
+/// this pairing. A pairing alone does not make a phone the owner's. A registry that cannot be read is "no".
+fn is_owner_phone(admin_root: &Path, caller: &Caller) -> bool {
+    if !PLATFORMS.contains(&caller.platform.as_str()) {
+        return false;
+    }
+    let Ok(registry) = crate::registry::RegistryStore::new(admin_root.join("registry.json")).load()
+    else {
+        return false;
+    };
+    registry.devices.iter().any(|d| {
+        d.device.device_id == caller.device_id
+            && d.pairing_id == caller.pairing_id
+            && crate::policy::owner_phone(d, admin_root)
+    })
+}
+
 pub struct Phone {
     policy: PolicyStore,
     asks: Asks,
@@ -198,20 +215,7 @@ impl Phone {
     }
 
     fn owner_phone(&self, caller: &Caller) -> bool {
-        if !PLATFORMS.contains(&caller.platform.as_str()) {
-            return false;
-        }
-        let Ok(registry) =
-            crate::registry::RegistryStore::new(self.admin_root.join("registry.json")).load()
-        else {
-            return false;
-        };
-        registry.devices.iter().any(|d| {
-            d.device.device_id == caller.device_id
-                && d.pairing_id == caller.pairing_id
-                && d.is_active()
-                && !d.is_guest()
-        })
+        is_owner_phone(&self.admin_root, caller)
     }
 
     pub fn access_for(

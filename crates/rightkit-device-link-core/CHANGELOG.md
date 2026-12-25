@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+
+- Security (not compiled): a phone counts as the owner's in the phone service only with an enrolled approval key, as the policy already said; a pairing alone could read all chats where the app allows the owner all chats.
 - Additive, moved from a host, not compiled: `admin_cli::change_admin_right` (revoke, then change) and `device_params::{role_set_params, phone_access_params}`.
 
 - Additive, moved from an app, not compiled: `tunnel::MeshCommand`. **Breaking:** `pair_cli::Stopped` gains `Unknown`; a join answered without a pairing id now stops as that, with `Why::NoPairingId`, not as `Stopped::Refused`. The host still words it.
