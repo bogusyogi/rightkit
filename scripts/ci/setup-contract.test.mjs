@@ -6,10 +6,14 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { planningWorkflow } from "./shards.mjs";
 
 const readYaml = (file) => parseYaml(fs.readFileSync(new URL(file, import.meta.url), "utf8"));
 const ACTION = readYaml("../../.github/actions/rk-setup/action.yml");
 const WORKFLOW = readYaml("../../.github/workflows/ci.yml");
+const CLOSURE = readYaml("../../.github/workflows/ci-closure.yml");
+// ci.yml's jobs plus the closure jobs, which live in ci-closure.yml with its own summary.
+const NATIVE = planningWorkflow(WORKFLOW, CLOSURE).jobs;
 const PNPM_VERSION = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).packageManager.match(/^pnpm@([0-9.]+)/)[1];
 const setup = (job) => job.steps.find((step) => step.uses === "./.github/actions/rk-setup");
 
@@ -26,7 +30,7 @@ test("CI starts only by correlated dispatch", () => {
   assert.deepEqual(guard.env, { RK_REQUEST_ID: "${{ inputs.request_id }}", RK_EXPECTED_SHA: "${{ inputs.expected_sha }}", RK_EXPECTED_TREE: "${{ inputs.expected_tree }}" });
   assert.match(guard.run, /test "\$RK_EXPECTED_SHA" = "\$GITHUB_SHA"/);
   assert.doesNotMatch(guard.run, /\$\{\{/);
-  for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos", "mark-green-windows", "mark-green-macos"]) assert.match(WORKFLOW.jobs[name].if, /github.event_name == 'workflow_dispatch'/);
+  for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos", "mark-green-windows", "mark-green-macos"]) assert.match((NATIVE[name]).if,/github.event_name == 'workflow_dispatch'/);
   assert.equal(setup(WORKFLOW.jobs.ownership).with["ignore-install-scripts"], "true");
   assert.equal(WORKFLOW.jobs.summary.steps.find((step) => step.id === "verdict").if, "${{ github.event_name == 'workflow_dispatch' }}");
 });
@@ -75,7 +79,7 @@ test("Swift cache targets SwiftPM build directories with scoped compatibility ke
 
 test("every native job installs the workspace; hygiene installs the release closure without scripts", () => {
   // Rust shards run gate build, whose preflight imports the release package's dependencies (47c4846eb, #2430).
-  const jobs = WORKFLOW.jobs;
+  const jobs = NATIVE;
   for (const name of ["shards-windows", "shards-macos"]) {
     assert.equal(setup(jobs[name]).with["install-dependencies"], "true");
   }
@@ -89,13 +93,15 @@ test("every native job installs the workspace; hygiene installs the release clos
 });
 
 test("shared native matrices wait for hygiene while hygiene stays independent", () => {
-  const jobs = WORKFLOW.jobs;
+  const jobs = NATIVE;
   assert.deepEqual(jobs.hygiene.needs, ["plan"]);
   for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) {
     assert.deepEqual(jobs[name].needs, ["plan", "hygiene"]);
   }
   assert.ok(jobs.summary.needs.includes("hygiene"));
-  for (const name of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) assert.ok(jobs.summary.needs.includes(name));
+  assert.ok(CLOSURE.jobs.summary.needs.includes("hygiene"));
+  for (const name of ["shards-windows", "shards-macos"]) assert.ok(jobs.summary.needs.includes(name));
+  for (const name of ["closure-windows", "closure-macos"]) assert.ok(CLOSURE.jobs.summary.needs.includes(name));
 });
 
 test("no dispatch cancels another; ownership stays required outside compile admission", () => {
@@ -109,9 +115,11 @@ test("no dispatch cancels another; ownership stays required outside compile admi
     const marker = jobs[`mark-green-${host}`];
     assert.ok(!marker.needs.includes("ownership"));
     assert.doesNotMatch(marker.if, /needs\.ownership/);
-    for (const prerequisite of ["private-repo-guard", "plan", "hygiene", "summary", `shards-${host}`, `closure-${host}`]) assert.ok(marker.needs.includes(prerequisite));
+    // ci.yml runs no closure job: ci-closure.test.mjs holds that a run leaving dependents over proves no baseline.
+    for (const prerequisite of ["private-repo-guard", "plan", "hygiene", "summary", `shards-${host}`]) assert.ok(marker.needs.includes(prerequisite));
     assert.ok(marker.if.includes(`needs.summary.outputs.${host}_green == 'true'`));
-    assert.ok(marker.if.includes(`(needs.shards-${host}.result == 'success' || needs.closure-${host}.result == 'success')`));
+    assert.ok(marker.if.includes(`needs.shards-${host}.result == 'success'`));
+    assert.ok(marker.if.includes("needs.plan.outputs.proves_baseline == 'true'"));
     for (const prerequisite of ["private-repo-guard", "plan", "hygiene"]) assert.ok(marker.if.includes(`needs.${prerequisite}.result == 'success'`));
   }
   const scan = jobs.hygiene.steps.find((step) => step.name === "Secret scan (selected crates & packages)");
@@ -166,7 +174,7 @@ test("the plan job reads no Actions history & no cache marker proves a green run
   // The last-green resolve step and its `actions: read` went with the automatic triggers (9e9f6a23f).
   const plan = WORKFLOW.jobs.plan;
   assert.deepEqual(plan.permissions, { contents: "read" });
-  assert.equal(plan.steps.find((step) => /ci-plan\.mjs/.test(step.run ?? "")).run, 'node scripts/ci/ci-plan.mjs --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"');
+  assert.equal(plan.steps.find((step) => /ci-plan\.mjs/.test(step.run ?? "")).run, 'node scripts/ci/ci-plan.mjs --family shards --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"');
   for (const job of [plan, WORKFLOW.jobs["mark-green-windows"], WORKFLOW.jobs["mark-green-macos"]]) {
     assert.ok(!job.steps.some((step) => step.uses?.startsWith("actions/cache")), "cache cannot transport green proof");
   }

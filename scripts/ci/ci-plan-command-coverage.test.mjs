@@ -85,7 +85,7 @@ test("ci-plan freezes each runner's commands for that runner's own platform; so 
 });
 
 test("the Windows jobs that build rightkit-tts install the Vulkan SDK, for a tested crate and for a dependent (rk#2371)", () => {
-  const workflow = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const workflow = ["ci.yml", "ci-closure.yml"].map((name) => fs.readFileSync(path.join(ROOT, ".github/workflows", name), "utf8")).join("\n");
   const conditions = [...workflow.matchAll(/- name: Provision the pinned Vulkan SDK.*\r?\n\s+if: \$\{\{ contains\(matrix\.tokens, '([^']+)'\) \}\}/g)].map((step) => step[1]);
   // shards-windows runs rust:<crate> tokens and closure-windows rust-check:<crate>; neither token contains the other.
   assert.deepEqual(conditions, ["rust:rightkit-tts", "rust-check:rightkit-tts"]);

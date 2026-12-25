@@ -75,8 +75,8 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    # G16 (orthic#36 item 138 (2)): a gate start's critical path is the guard, then plan, then hygiene, then the longer of
-    # shards and closure, then summary. Their limits on a gate start are 1 + 4 + 24 + 26 + 5 = 60 minutes; ownership (45)
+    # G16 (orthic#36 item 138 (2)): a gate start's critical path is the guard, then plan, then hygiene, then the shards,
+    # then summary. Their limits on a gate start are 1 + 4 + 24 + 26 + 5 = 60 minutes; ownership (45)
     # and publish-route (20) run beside hygiene and the shards and end inside their 50. GitHub has no limit for a whole
     # run, and time spent waiting for a runner is not counted by any of these. plan took 30 to 47 seconds in the runs
     # measured, so 4 minutes is five times its longest.
@@ -84,13 +84,9 @@ jobs:
     outputs:
       windows_shards: ${{ steps.plan.outputs.windows_shards }}
       windows_shard_count: ${{ steps.plan.outputs.windows_shard_count }}
-      windows_closure: ${{ steps.plan.outputs.windows_closure }}
-      windows_closure_count: ${{ steps.plan.outputs.windows_closure_count }}
       windows_base: ${{ steps.plan.outputs.windows_base }}
       macos_shards: ${{ steps.plan.outputs.macos_shards }}
       macos_shard_count: ${{ steps.plan.outputs.macos_shard_count }}
-      macos_closure: ${{ steps.plan.outputs.macos_closure }}
-      macos_closure_count: ${{ steps.plan.outputs.macos_closure_count }}
       macos_base: ${{ steps.plan.outputs.macos_base }}
       hygiene_tokens: ${{ steps.plan.outputs.hygiene_tokens }}
       scan_base: ${{ steps.plan.outputs.scan_base }}
@@ -139,7 +135,7 @@ jobs:
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
           RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/ci/ci-plan.mjs --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"
+        run: node scripts/ci/ci-plan.mjs --family shards --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"
       # The evidence plan reaches the summary as a file: as a job output it exceeds the 128 KiB one environment string holds
       # once a run touches most units (run 40034020934, "Argument list too long").
       - name: Upload evidence plan
@@ -350,7 +346,7 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  # Offer all five standard macOS slots; GitHub controls account-wide admission, including closure jobs.
+  # Offer all five standard macOS slots; GitHub controls account-wide admission.
   shards-macos:
     needs: [plan, hygiene]
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_shard_count != '0' }}
@@ -488,334 +484,6 @@ jobs:
           name: failed-logs-macos-${{ matrix.id }}
           path: ${{ runner.temp }}/failed-logs
           if-no-files-found: ignore
-      # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
-      - name: Save the gate and its build store
-        if: ${{ !cancelled() && env.RK_GATE != '' }}
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-bin
-            ${{ runner.temp }}/gate-home/*
-            ${{ runner.temp }}/gate-cache/*
-            ~/.cache/RustRight/*
-            D:/RustRightGate/cache/*
-            !${{ runner.temp }}/gate-home/logs
-            !${{ runner.temp }}/gate-home/jobs
-            !${{ runner.temp }}/gate-home/runs
-            !${{ runner.temp }}/gate-home/cache
-            !${{ runner.temp }}/gate-cache/*.lock
-            !~/.cache/RustRight/*.lock
-            !D:/RustRightGate/cache/*.lock
-            !${{ runner.temp }}/gate-cache/active-users
-            !~/.cache/RustRight/active-users
-            !D:/RustRightGate/cache/active-users
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
-      - name: Upload QA evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: qa-evidence-xcode-27-${{ matrix.id }}
-          path: ${{ runner.temp }}/rightkit-ci
-          retention-days: 7
-          overwrite: true
-          if-no-files-found: error
-
-  # Dependents of a changed crate must still compile: default features, then the crate's checkFeatureSets
-  # rows (all features unless ci/gate.config.json says otherwise). Separate from the crates' own test jobs.
-  closure-windows:
-    needs: [plan, hygiene]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.windows_closure_count != '0' }}
-    name: windows ${{ matrix.id }}
-    runs-on: windows-2025
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.plan.outputs.windows_closure) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # gate build's preflight reads the commit's first parent (repository-preflight).
-          fetch-depth: 2
-      # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
-      - name: Name the crate workspaces of the job
-        id: crate-workspaces
-        shell: bash
-        env:
-          GATE_TOKENS: ${{ matrix.tokens }}
-        run: |
-          set -euo pipefail
-          root_workspace=false
-          {
-            echo 'workspaces<<RK_WORKSPACES'
-            for token in $GATE_TOKENS; do
-              case "$token" in
-                rust:*|rust-check:*)
-                  crate="${token#*:}"
-                  test -f "crates/$crate/Cargo.toml"
-                  # `cargo check` of a root-workspace dependent compiles into the repository's target/, not into the gate's store.
-                  if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
-                    printf 'crates/%s -> target\n' "$crate"
-                  else
-                    root_workspace=true
-                  fi ;;
-              esac
-            done
-            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
-            echo 'RK_WORKSPACES'
-          } >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/rk-setup
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
-          install-dependencies: "true"
-          rust: "true"
-          cache-key: ${{ matrix.cacheKey }}
-          rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
-      # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows (ci/gate.config.json feature set "vulkan"): it needs
-      # vulkan-1.lib and glslc, which the hosted runner lacks. The same pinned LunarG SDK as publish.yml (rk#2371).
-      - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
-        if: ${{ contains(matrix.tokens, 'rust-check:rightkit-tts') }}
-        shell: bash
-        env:
-          VULKAN_SDK_VERSION: "1.4.321.1"
-          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
-        run: |
-          set -euo pipefail
-          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
-          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
-          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
-          "$installer" install --accept-licenses --default-answer --confirm-command
-          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
-          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
-      # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
-      # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
-      # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
-      # by their entries (`/*`): a folder listed itself is archived whole, whatever `!` lines follow it.
-      - name: Restore the gate and its build store
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-bin
-            ${{ runner.temp }}/gate-home/*
-            ${{ runner.temp }}/gate-cache/*
-            ~/.cache/RustRight/*
-            D:/RustRightGate/cache/*
-            !${{ runner.temp }}/gate-home/logs
-            !${{ runner.temp }}/gate-home/jobs
-            !${{ runner.temp }}/gate-home/runs
-            !${{ runner.temp }}/gate-home/cache
-            !${{ runner.temp }}/gate-cache/*.lock
-            !~/.cache/RustRight/*.lock
-            !D:/RustRightGate/cache/*.lock
-            !${{ runner.temp }}/gate-cache/active-users
-            !~/.cache/RustRight/active-users
-            !D:/RustRightGate/cache/active-users
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: |
-            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-      - name: Check out the RustRight gate at its pinned commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: bogusyogi/rustright
-          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
-          persist-credentials: false
-          path: .rustright-gate
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: "1.27.5"
-          cache: false
-      - name: Build the pinned RustRight gate and name its home
-        shell: bash
-        run: |
-          set -euo pipefail
-          exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
-          # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
-          fi
-          rm -rf .rustright-gate
-          # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
-          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
-          {
-            echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
-            echo "GATE_HOME=$RUNNER_TEMP/gate-home"
-            echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
-          } >> "$GITHUB_ENV"
-      - name: Dependent closure check
-        timeout-minutes: 20
-        shell: bash
-        env:
-          SHARD_TOKENS: ${{ matrix.tokens }}
-          SHARD_BASE: ${{ needs.plan.outputs.windows_base }}
-          RK_SCANS_JOB_RESULT: ${{ needs.hygiene.result }}
-          CARGO_INCREMENTAL: "1"
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_TEST_DEBUG: "0"
-        run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps closure ${SHARD_BASE:+--base "$SHARD_BASE"}
-      # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
-      - name: Save the gate and its build store
-        if: ${{ !cancelled() && env.RK_GATE != '' }}
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-bin
-            ${{ runner.temp }}/gate-home/*
-            ${{ runner.temp }}/gate-cache/*
-            ~/.cache/RustRight/*
-            D:/RustRightGate/cache/*
-            !${{ runner.temp }}/gate-home/logs
-            !${{ runner.temp }}/gate-home/jobs
-            !${{ runner.temp }}/gate-home/runs
-            !${{ runner.temp }}/gate-home/cache
-            !${{ runner.temp }}/gate-cache/*.lock
-            !~/.cache/RustRight/*.lock
-            !D:/RustRightGate/cache/*.lock
-            !${{ runner.temp }}/gate-cache/active-users
-            !~/.cache/RustRight/active-users
-            !D:/RustRightGate/cache/active-users
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
-      - name: Upload QA evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: qa-evidence-windows-2025-${{ matrix.id }}
-          path: ${{ runner.temp }}/rightkit-ci
-          retention-days: 7
-          overwrite: true
-          if-no-files-found: error
-
-  closure-macos:
-    needs: [plan, hygiene]
-    if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_closure_count != '0' }}
-    name: macos ${{ matrix.id }}
-    runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix: ${{ fromJSON(needs.plan.outputs.macos_closure) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # gate build's preflight reads the commit's first parent (repository-preflight).
-          fetch-depth: 2
-      # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
-      - name: Name the crate workspaces of the job
-        id: crate-workspaces
-        shell: bash
-        env:
-          GATE_TOKENS: ${{ matrix.tokens }}
-        run: |
-          set -euo pipefail
-          root_workspace=false
-          {
-            echo 'workspaces<<RK_WORKSPACES'
-            for token in $GATE_TOKENS; do
-              case "$token" in
-                rust:*|rust-check:*)
-                  crate="${token#*:}"
-                  test -f "crates/$crate/Cargo.toml"
-                  # `cargo check` of a root-workspace dependent compiles into the repository's target/, not into the gate's store.
-                  if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
-                    printf 'crates/%s -> target\n' "$crate"
-                  else
-                    root_workspace=true
-                  fi ;;
-              esac
-            done
-            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
-            echo 'RK_WORKSPACES'
-          } >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/rk-setup
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          # gate build's preflight runs the repository's node checks, which import packages/release's dependencies.
-          install-dependencies: "true"
-          rust: "true"
-          cache-key: ${{ matrix.cacheKey }}
-          rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name == 'workflow_dispatch' }}
-      # The gate's compiled crates and the gate binary, from the newest run of this job's cache key, so a crate compiles
-      # incrementally. The gate's pass records (gate-home/cache) are never stored or restored: every planned step runs and
-      # earns its own verdict here, and an unsigned record from a cache could otherwise stand in for one. The folders are listed
-      # by their entries (`/*`): a folder listed itself is archived whole, whatever `!` lines follow it.
-      - name: Restore the gate and its build store
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ runner.temp }}/gate-bin
-            ${{ runner.temp }}/gate-home/*
-            ${{ runner.temp }}/gate-cache/*
-            ~/.cache/RustRight/*
-            D:/RustRightGate/cache/*
-            !${{ runner.temp }}/gate-home/logs
-            !${{ runner.temp }}/gate-home/jobs
-            !${{ runner.temp }}/gate-home/runs
-            !${{ runner.temp }}/gate-home/cache
-            !${{ runner.temp }}/gate-cache/*.lock
-            !~/.cache/RustRight/*.lock
-            !D:/RustRightGate/cache/*.lock
-            !${{ runner.temp }}/gate-cache/active-users
-            !~/.cache/RustRight/active-users
-            !D:/RustRightGate/cache/active-users
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: |
-            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-      - name: Check out the RustRight gate at its pinned commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: bogusyogi/rustright
-          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
-          persist-credentials: false
-          path: .rustright-gate
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: "1.27.5"
-          cache: false
-      - name: Build the pinned RustRight gate and name its home
-        shell: bash
-        run: |
-          set -euo pipefail
-          exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
-          # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
-          fi
-          rm -rf .rustright-gate
-          # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
-          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
-          {
-            echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
-            echo "GATE_HOME=$RUNNER_TEMP/gate-home"
-            echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
-          } >> "$GITHUB_ENV"
-      - name: Dependent closure check
-        timeout-minutes: 20
-        shell: bash
-        env:
-          SHARD_TOKENS: ${{ matrix.tokens }}
-          SHARD_BASE: ${{ needs.plan.outputs.macos_base }}
-          RK_SCANS_JOB_RESULT: ${{ needs.hygiene.result }}
-          CARGO_INCREMENTAL: "1"
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_TEST_DEBUG: "0"
-        run: node scripts/ci/gate.mjs --select "$SHARD_TOKENS" --steps closure ${SHARD_BASE:+--base "$SHARD_BASE"}
       # A failed or timed-out job saves too: Cargo rebuilds an unfinished crate, and the retry keeps the finished ones.
       - name: Save the gate and its build store
         if: ${{ !cancelled() && env.RK_GATE != '' }}
@@ -1044,8 +712,8 @@ jobs:
   # Compile baselines prove this OS's exact shard/closure reports plus shared admission.
   # Known-red failures & missing reports block markers. Ownership still blocks overall summary.
   mark-green-windows:
-    needs: [private-repo-guard, plan, hygiene, shards-windows, closure-windows, summary]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.private-repo-guard.result == 'success' && needs.plan.result == 'success' && needs.hygiene.result == 'success' && needs.plan.outputs.proves_baseline == 'true' && needs.summary.outputs.windows_green == 'true' && (needs.shards-windows.result == 'success' || needs.closure-windows.result == 'success') }}
+    needs: [private-repo-guard, plan, hygiene, shards-windows, summary]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.private-repo-guard.result == 'success' && needs.plan.result == 'success' && needs.hygiene.result == 'success' && needs.plan.outputs.proves_baseline == 'true' && needs.summary.outputs.windows_green == 'true' && needs.shards-windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1053,22 +721,22 @@ jobs:
         run: echo Windows compile evidence passed
 
   mark-green-macos:
-    needs: [private-repo-guard, plan, hygiene, shards-macos, closure-macos, summary]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.private-repo-guard.result == 'success' && needs.plan.result == 'success' && needs.hygiene.result == 'success' && needs.plan.outputs.proves_baseline == 'true' && needs.summary.outputs.macos_green == 'true' && (needs.shards-macos.result == 'success' || needs.closure-macos.result == 'success') }}
+    needs: [private-repo-guard, plan, hygiene, shards-macos, summary]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.private-repo-guard.result == 'success' && needs.plan.result == 'success' && needs.hygiene.result == 'success' && needs.plan.outputs.proves_baseline == 'true' && needs.summary.outputs.macos_green == 'true' && needs.shards-macos.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Record successful macOS compile baseline in Actions job history
         run: echo macOS compile evidence passed
 
-  # The one required check: it fails unless guard, plan, hygiene & ownership passed and every shard and closure
-  # job passed or was legitimately not needed (skipped). A cancelled or failed matrix leg fails its job.
+  # The one required check: it fails unless guard, plan, hygiene & ownership passed and every shard job passed or was
+  # legitimately not needed (skipped). A cancelled or failed matrix leg fails its job. Dependents: ci-closure.yml.
   summary:
     outputs:
       windows_green: ${{ steps.verdict.outputs.windows_green }}
       macos_green: ${{ steps.verdict.outputs.macos_green }}
     if: ${{ always() }}
-    needs: [private-repo-guard, plan, hygiene, ownership, publish-route, shards-windows, closure-windows, shards-macos, closure-macos]
+    needs: [private-repo-guard, plan, hygiene, ownership, publish-route, shards-windows, shards-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1098,4 +766,5 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVIDENCE_PLAN: ci-plan/evidence.json
+          RK_FAMILY: shards
         run: node scripts/ci/ci-summary.mjs

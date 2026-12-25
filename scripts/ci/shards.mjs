@@ -430,6 +430,16 @@ export function gateStartEstimate(workflow) {
   return { ...parts, beside, longest, total, text: `G16 estimate (job limits; queue time not counted): guard ${parts.guard} + plan ${parts.plan} + ${middle} + summary ${parts.summary} = ${total} minutes` };
 }
 
+/** One plan over both workflows: ci.yml holds the shard matrices and ci-closure.yml alone the closure ones. */
+export function planningWorkflow(ci, closure) {
+  const jobs = { ...ci.jobs };
+  for (const name of ["closure-windows", "closure-macos"]) {
+    if (jobs[name] || !closure?.jobs?.[name]) throw new Error(`${name} belongs to ci-closure.yml alone`);
+    jobs[name] = closure.jobs[name];
+  }
+  return { ...ci, jobs };
+}
+
 /**
  * The `gate.mjs --plan` arguments of one runner, and how they were chosen. Never `--all` unless the request is an all-units
  * exception. `request` is a dispatch request (above); a gate start takes the commit's own diff from `parent` (the first

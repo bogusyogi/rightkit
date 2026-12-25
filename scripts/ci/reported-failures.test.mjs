@@ -13,8 +13,10 @@ import { managedInputs, selectedRange } from "./gate-preflight.mjs";
 import { repeatedGateTables } from "./gate-tables.mjs";
 import { parseCfg, unrunTests } from "./unrun-tests.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { planningWorkflow } from "./shards.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const nativeJobs = () => planningWorkflow(...["ci.yml", "ci-closure.yml"].map((name) => parseYaml(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8"))));
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 function folder(files = {}) {
@@ -131,7 +133,7 @@ test("L265: every system function this repository's document crate declares exis
 });
 
 test("L278: every CI job stores the folder the gate compiles into, never its live lock, and a Rust job without a store of its own takes another Rust job's", () => {
-  const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const ci = nativeJobs();
   const stores = Object.entries(ci.jobs).flatMap(([job, { steps }]) => (steps ?? []).map((s) => ({ ...s, job }))).filter((s) => /gate and its build store/.test(s.name ?? ""));
   const jobs = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
   assert.equal(stores.length, jobs.length * 2, "one restore and one save per native job");
@@ -169,7 +171,7 @@ test("L278: every CI job stores the folder the gate compiles into, never its liv
 });
 
 test("a closure job caches the repository's target/ once when it checks a root-workspace crate", () => {
-  const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  const ci = nativeJobs();
   const manifests = { "Cargo.toml": "[workspace]\n", "crates/a/Cargo.toml": "[package]\n", "crates/b/Cargo.toml": "[package]\n", "crates/own/Cargo.toml": "[workspace]\n" };
   for (const job of ["closure-windows", "closure-macos"]) {
     const { run } = ci.jobs[job].steps.find((s) => s.id === "crate-workspaces");

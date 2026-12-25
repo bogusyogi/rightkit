@@ -10,7 +10,7 @@ import { main, namedFolders } from "../preflight.mjs";
 import { repositoryName } from "../../packages/release/consumer-input-contracts.mjs";
 import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
+import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
 import { scanTargets, unrecordedViolations } from "./secret-scan.mjs";
 import { readSecretScanRecords, scanCrateForSecrets } from "../../packages/release/secret-scan.mjs";
 
@@ -82,7 +82,7 @@ export async function planCommitted(dir, parent, commit) {
     if (plan.host !== host) throw new Error(`expected plan for ${host}, got ${plan.host}`);
     return plan;
   };
-  const workflow = parseYaml(read(dir, ".github/workflows/ci.yml"));
+  const workflow = planningWorkflow(parseYaml(read(dir, ".github/workflows/ci.yml")), parseYaml(read(dir, ".github/workflows/ci-closure.yml")));
   const config = json(dir, "ci/gate.config.json");
   const shards = shardsConfig(json(dir, "ci/shards.json"));
   const all = planFor("linux", ["--universe"]);

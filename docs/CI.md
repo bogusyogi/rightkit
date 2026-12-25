@@ -6,7 +6,7 @@
 
 **Dispatch only.** Under [GC-T25](GATE-CONTRACT.md) a push, merge or pull request starts no workflow, including on `main`. Chrome archive pin recording also requires an explicit dispatch. The interim G17 exception ended on 13 December 2026 ([#2351](https://github.com/bogusyogi/rightkit/issues/2351)).
 
-**Merge order.** `scripts/ci/merge-batch.mjs` requires a green dispatch on the current main tip, review and Class A on the exact proposed head, an up-to-date branch, and no active run or hold. After the squash merge it compares trees and repeats Class A. The gate dispatches `ci.yml` for the new main tip after the local build. With `--wait-main`, merge-batch waits for that exact dispatch. A previous push run cannot qualify a commit.
+**Merge order.** `scripts/ci/merge-batch.mjs` requires a green dispatch on the current main tip, review and Class A on the exact proposed head, a green [closure run](#closure) on that head, an up-to-date branch, and no active run or hold. After the squash merge it compares trees and repeats Class A. The gate dispatches `ci.yml` for the new main tip after the local build. With `--wait-main`, merge-batch waits for that exact dispatch. A previous push run cannot qualify a commit.
 
 `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
@@ -24,6 +24,7 @@ The public-repository guard rejects private forks.
 |---|---|
 | `.rightgit.json` | right-git manifest: `rust-hybrid` profile, `ci` lane, runners `xcode-27` and `windows-2025` |
 | `.github/workflows/ci.yml` | Hand-owned sharded workflow (see "Sharded CI"); no longer rendered by `right-git sync` |
+| `.github/workflows/ci-closure.yml` | Dependent closure of a tree about to merge (see "Closure") |
 | `.github/actions/rk-setup/action.yml` | Shared job setup: Node, pnpm install, Rust toolchain and per-shard Rust cache |
 | `scripts/gate.sh` | Thin caller for the gate (runs the best-effort dependency graphs first) |
 | `scripts/ci/gate.mjs` | Selects the units a commit touched (or runs the units a shard job names), runs them, writes the summary |
@@ -198,13 +199,13 @@ dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exce
   unit; it proves no baseline, so the `mark-green` jobs stay skipped;
 - hygiene runs Cargo.lock, rustfmt and the secret scan, before any native job (Class A ran in the gate's local run before the dispatch); it needs no compile proof
   and no claim, and trusts nothing it was sent beyond the commit and the tree;
-- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 24, shards and
-  closure 26, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
+- its jobs' limits add up to 60 minutes along its critical path (G16): the guard 1, `plan` 4, hygiene 24, shards
+  26, `summary` 5 (`scripts/ci/ci-gate-start.test.mjs` holds the sum, and that every job has a limit of its
   own). No `ci.yml` job carries a limit above 60 either way. These limits bound what runs along that chain; they do not
   bound the whole run. Time waiting for a runner is outside every limit, and the 26 is per job of a matrix, so a matrix
   must end inside one wave: `ci-plan.mjs` refuses a gate start at `plan` when a matrix is planned with more jobs than its
-  own `max-parallel` in `ci.yml` (`closure-macos` allows 2 at once, so a macOS gate start with more than 2 closure jobs
-  is refused, not run in waves of 26; `ci/shards.json` still allows up to 4). Each matrix is held to its own
+  own `max-parallel` in `ci.yml` or `ci-closure.yml` (`closure-macos` allows 3 at once; the planner cuts the closure to
+  it, so it is never run in waves of 26; `ci/shards.json` still allows up to 4). Each matrix is held to its own
   `max-parallel` only. A gate start's plan prints one line that restates the limits (`G16 estimate (job limits; queue
   time not counted)`); it adds up job limits and is no measure of the whole run.
 - [#2366](https://github.com/bogusyogi/rightkit/issues/2366) moves six minutes from hygiene to native jobs.
@@ -225,11 +226,31 @@ A selector requests the retired fixture route and is refused. The three gate inp
 | `private-repo-guard` | Linux | Refuses a private repository |
 | `plan` | Linux | `scripts/ci/ci-plan.mjs`: asks `gate.mjs --plan --host <os>` what Windows and macOS each have to verify (each OS against its own last-green marker), then cuts that into the jobs below |
 | `shards-windows`, `shards-macos` | one job per shard | `gate.mjs --select "<tokens>" --steps test`: clippy, feature checks & rustdoc before selected crate tests; failed preflight skips that unit’s tests & consumers while independent units continue; npm package tests; root suites; each Swift package. `fail-fast: false`, so one red shard never hides another |
-| `closure-windows`, `closure-macos` | up to 4 Windows jobs and 2 macOS jobs | `--steps closure` compiles each dependent with default features and its configured feature sets. The planner balances jobs by Cargo check count (`closureTargetWeight` defaults to 4). The check step has 20 minutes. The 26-minute job limit includes setup and cache cleanup. |
 | `hygiene` | Linux | Required `--steps lock,fmt` for selected crates & shared secret scan of selected crate/package sources; installs frozen release dependency closure with lifecycle scripts disabled |
 | `ownership` | Linux | Independent required ownership validation; advisory dependency graphs follow without delaying native qualification |
 | `mark-green-windows`, `mark-green-macos` | Linux | Dispatch only: advance that OS's compilation baseline when guard, plan, hygiene & exact host command proof pass; overall ownership remains required independently |
 | `summary` | Linux | Required check: proves the static jobs passed and requires the planned native reports of the dispatch |
+
+### Closure
+
+`ci.yml` compiles no dependent: a green `ci.yml` run says nothing about crates that depend on a changed one.
+`ci-closure.yml` does, in `closure-windows` (up to 4 jobs) and `closure-macos` (up to 3), after its own guard, `plan`
+and `hygiene`, with its own `summary`. `--steps closure` compiles each dependent with default features and its configured
+feature sets; jobs are balanced by Cargo check count (`closureTargetWeight`). Its job limits are `ci.yml`'s (G16).
+The reason: closure jobs started by every check run held the hosted places a release job waited for.
+
+Start it for a merge to main only, never for a check branch: once, on the final tree, after `ci.yml`'s shards passed.
+It diffs from where the branch left main, so every commit of the branch counts.
+
+```bash
+gh workflow run ci-closure.yml --ref <branch> -f request_id=closure-<id> \
+  -f expected_sha="$(git rev-parse HEAD)" -f expected_tree="$(git rev-parse 'HEAD^{tree}')"
+```
+
+`merge-batch.mjs` refuses the merge unless the newest `ci-closure.yml` dispatch on the exact head is completed and green;
+the head contains main's tip, so its tree is the merged tree. Not enforced: a merge made without `merge-batch.mjs` (the
+GitHub button or API) and publication admission, which reads `ci.yml` only. GitHub starts a dispatch only for a workflow
+file that exists on `main`, so the change that first adds this file cannot run it.
 
 How units are cut: a crate is never split, so all of its feature rows share one job and one target directory. Crates are packed
 into groups of about 12 build commands (`rustWeight` in `shards.mjs`: test rows, doubled for a serial rerun, plus clippy, rustdoc &
@@ -261,7 +282,7 @@ retired: `ci-plan.mjs --verify-admission` refuses every dispatch except a gate s
 input. Class A runs in the gate's own local run before the dispatch (G17); the hosted job verifies only the commit and the
 tree. This CI run validates source and does not qualify a sealed publication artifact.
 
-Concurrency: Windows matrices cap shard jobs at 12 & closure jobs at 4; macOS caps them at 5 & 2.
+Concurrency: Windows matrices cap shard jobs at 12 & closure jobs at 4; macOS caps them at 5 & 3.
 GitHub admits jobs under account-wide runner limits; these caps do not reserve capacity for other workflows.
 
 Gate dispatches use the commit's parent directly. They neither resolve a historical push baseline nor mark partial coverage as an all-unit pass.

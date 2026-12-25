@@ -5,11 +5,12 @@
 //
 // A gate dispatch admits the exact checkout, then verifies the commit's own diff from
 // its parent. There is no automatic event or previous push baseline to resolve.
+// `--family shards` (ci.yml) or `--family closure` (ci-closure.yml) names the jobs the evidence plan holds.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -56,7 +57,15 @@ async function main() {
   if (!gateStart) refuseOtherDispatch();
   verifyGateStart(request);
   if (process.argv.includes("--verify-admission")) return;
-  const parent = git("rev-parse", "--verify", "HEAD^").stdout.trim();
+  const family = argOf("--family");
+  if (process.argv.includes("--family") && family !== "shards" && family !== "closure") throw new Error("--family is shards or closure");
+  let parent = git("rev-parse", "--verify", "HEAD^").stdout.trim();
+  // The closure runs on a branch before it merges: it diffs from where the branch left main, so every commit counts.
+  if (family === "closure") {
+    const forked = git("merge-base", "HEAD", "origin/main");
+    if (forked.status !== 0) throw new Error("cannot find where the commit left origin/main; refusing to check the last commit alone");
+    if (forked.stdout.trim() !== git("rev-parse", "--verify", "HEAD").stdout.trim()) parent = forked.stdout.trim();
+  }
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
   const shards = shardsConfig(JSON.parse(fs.readFileSync(path.join(ROOT, "ci/shards.json"), "utf8")));
 
@@ -66,7 +75,10 @@ async function main() {
   const swiftTests = ["swift/RightKitSwift"].filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
 
   // Keep each matrix within one wave of its max-parallel limit.
-  const workflow = parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"));
+  const workflow = planningWorkflow(
+    parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8")),
+    parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci-closure.yml"), "utf8")),
+  );
   const output = {};
   const selections = [];
   const evidence = [];
@@ -80,7 +92,8 @@ async function main() {
     const plan = planHost({ host: runner.host, label: runner.label, universe, selection, config, shards, maxJobs: limits });
     // A gate start's job limits assume one wave (G16): each matrix is held to its own max-parallel in ci.yml.
     if (gateStart) assertGateStartFits({ workflow, key: runner.key, plan });
-    for (const [step, jobs] of [["test", plan.shards], ["closure", plan.closure]]) {
+    for (const [step, kind, jobs] of [["test", "shards", plan.shards], ["closure", "closure", plan.closure]]) {
+      if (family && family !== kind) continue;
       for (const job of jobs) evidence.push({ artifact: `qa-evidence-${runner.label}-${job.id}`, host: runner.host, tokens: job.tokens, steps: step, commands: requiredShardCommands(job.tokens, { config, packages, swiftTests, nativePublication: runner.native }) });
     }
     output[`${runner.key}_shards`] = JSON.stringify({ include: plan.shards });
@@ -93,7 +106,8 @@ async function main() {
   const hygiene = planHygiene(selections);
   output.evidence = JSON.stringify(evidence);
   // A run proves a baseline for later diffs only if it verified every unit; a named subset proves just itself.
-  output.proves_baseline = String(request?.kind === "all");
+  // ci.yml compiles no dependent, so a run that leaves dependents to ci-closure.yml proves no baseline either.
+  output.proves_baseline = String(request?.kind === "all" && selections.every((s) => s.rust.check.length === 0));
   // The limits of a gate start's jobs hang on this (ci.yml `timeout-minutes`): its critical path ends inside 60 minutes (G16).
   output.gate_start = String(gateStart);
   output.hygiene_tokens = hygiene.tokens;

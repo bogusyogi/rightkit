@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, planningWorkflow, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { cacheArchives, PASS_RECORDS } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
@@ -17,7 +17,8 @@ import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 const GATE_CHECKOUT_STEP_NAME = "Check out the RustRight gate at its pinned commit";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-const CI = parseYaml(CI_TEXT);
+// ci.yml plus the two closure jobs of ci-closure.yml, as ci-plan reads them: every rule below holds for both.
+const CI = planningWorkflow(parseYaml(CI_TEXT), parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci-closure.yml"), "utf8")));
 const sha = "a".repeat(40);
 const tree = "b".repeat(40);
 const parent = "c".repeat(40);
