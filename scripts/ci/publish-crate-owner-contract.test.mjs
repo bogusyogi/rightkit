@@ -9,16 +9,25 @@ const FOLDER = fileURLToPath(new URL("../../.github/workflows/", import.meta.url
 const load = () => parseYaml(fs.readFileSync(`${FOLDER}publish-crate-owner.yml`, "utf8"));
 const text = (job) => (job.steps ?? []).map((s) => String(s.run ?? "")).join("\n");
 export function assertCrateOwnerDoc(doc) {
-  const { plan, publish } = doc.jobs;
-  assert.deepEqual(Object.keys(doc.jobs), ["plan", "publish"]);
-  assert.equal(doc.concurrency.group, "publish");
+  const { plan, publish, check } = doc.jobs;
+  assert.deepEqual(Object.keys(doc.jobs), ["plan", "publish", "check"]);
+  assert.equal(doc.concurrency.group, "${{ inputs.check_only && format('publish-check-{0}', github.run_id) || 'publish' }}", "a publish queues; a check does not hold the queue");
+  assert.equal(String(doc.on.workflow_dispatch.inputs.check_only.default), "false", "a run publishes unless asked only to check");
+  assert.equal(publish.if, "${{ !inputs.check_only }}");
+  assert.equal(check.if, "${{ inputs.check_only }}");
+  assert.equal(check.needs, "plan");
+  assert.equal(check.environment, undefined);
+  assert.doesNotMatch(JSON.stringify(check), /secrets\.|owner-upload/, "a check run holds no token and uploads nothing");
+  assert.deepEqual(check.steps.slice(0, -1), publish.steps.slice(0, check.steps.length - 1), "a check run prepares, lints and tests as a publish does");
+  assert.match(String(check.steps.at(-2).run), /cargo test --locked/);
+  assert.equal(check.steps.at(-1).run, 'node scripts/ci/check-pack.mjs "$CRATE"');
   assert.deepEqual(doc.permissions, { contents: "read" });
   assert.equal(publish.needs, "plan");
   assert.equal(publish.environment, "release");
   assert.equal(String(doc.on.workflow_dispatch.inputs.parallel.default), "1", "one crate at a time unless asked, so a dependency is in the index first");
   assert.equal(publish.strategy["max-parallel"], "${{ fromJSON(inputs.parallel) }}");
   assert.equal(publish.strategy["fail-fast"], "${{ inputs.parallel == '1' }}", "one at a time, a refused crate stops the ones after it");
-  for (const job of [plan, publish]) {
+  for (const job of [plan, publish, check]) {
     assert.equal(job["continue-on-error"], undefined);
     for (const step of job.steps) {
       assert.equal(step["continue-on-error"], undefined);
@@ -57,6 +66,11 @@ test("the committed publish-crate-owner workflow holds its contract", () => {
 });
 const step = (job, pattern) => job.steps.find((s) => pattern.test(String(s.run ?? "")));
 const mutations = [
+  ["a check run takes the token", (d) => { d.jobs.check.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
+  ["a check run uploads", (d) => { d.jobs.check.steps.at(-1).run += "\nnode scripts/ci/owner-upload.mjs x y"; }],
+  ["a check run holds the publish queue", (d) => { d.concurrency.group = "publish"; }],
+  ["a check also publishes", (d) => { delete d.jobs.publish.if; }],
+  ["a check skips the tests", (d) => { d.jobs.check.steps = d.jobs.check.steps.filter((s) => !/cargo test/.test(String(s.run ?? ""))); }],
   ["the token reaches the whole job", (d) => { d.jobs.publish.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
   ["the token reaches the tests", (d) => { step(d.jobs.publish, /cargo test/).env = { T: "${{ secrets.CARGO_REGISTRY_TOKEN }}" }; }],
   ["crates publish side by side", (d) => { d.jobs.publish.strategy["max-parallel"] = "4"; }],
