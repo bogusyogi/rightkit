@@ -539,6 +539,48 @@ pub(crate) fn start(path: &Path, options: TypedOptions) -> Result<Started, Watch
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn watch_tree(watcher: &mut RecommendedWatcher, dir: &std::path::Path) -> notify::Result<()> {
+    watcher.watch(dir, RecursiveMode::Recursive)
+}
+
+/// Watches `dir` and everything under it. One folder this user may not read ends inotify's walk of
+/// the whole tree, so then `dir` is watched alone and its folders one by one, and what is refused
+/// is left out.
+#[cfg(target_os = "linux")]
+fn watch_tree(watcher: &mut RecommendedWatcher, dir: &std::path::Path) -> notify::Result<()> {
+    match watcher.watch(dir, RecursiveMode::Recursive) {
+        Err(error) if left_out(&error) => {}
+        other => return other,
+    }
+    watcher.watch(dir, RecursiveMode::NonRecursive)?;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            match watch_tree(watcher, &entry.path()) {
+                Err(error) if left_out(&error) => {}
+                other => other?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A folder that is closed to this user, or gone since it was listed.
+#[cfg(target_os = "linux")]
+fn left_out(error: &notify::Error) -> bool {
+    match &error.kind {
+        notify::ErrorKind::PathNotFound => true,
+        notify::ErrorKind::Io(io) => matches!(
+            io.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+        ),
+        _ => false,
+    }
+}
+
 /// notify has no replay: a requested cursor is answered with a leading `Overflow`.
 fn start_notify(
     root: PathBuf,
@@ -549,7 +591,7 @@ fn start_notify(
     let mut watcher = notify::recommended_watcher(move |result| {
         let _ = raw_tx.send(result);
     })?;
-    watcher.watch(&root, RecursiveMode::Recursive)?;
+    watch_tree(&mut watcher, &root)?;
     if options.replay_from.is_some() {
         queue.push_all(vec![Entry::new(unusable_cursor_overflow(), None)], false);
     }
