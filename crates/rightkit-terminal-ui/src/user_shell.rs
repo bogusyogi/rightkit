@@ -373,6 +373,22 @@ pub fn frame_with_pending_context(prompt: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_does_not_hold_the_result() {
+        let workspace = tempfile::tempdir().unwrap();
+        let job = spawn("echo started; sleep 30 &", workspace.path());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut finished = job.try_finish();
+        while finished.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            finished = job.try_finish();
+        }
+        let finished = finished.expect("the result within 5 s of the shell ending");
+        assert_eq!(finished.exit_code, Some(0));
+        assert!(finished.output.contains("started"), "{}", finished.output);
+    }
+
     #[test]
     fn parse_distinguishes_bang_and_double_bang() {
         assert!(parse("!ls").is_some_and(|s| !s.exclude_from_context));
