@@ -62,7 +62,7 @@ pub struct OwnerSession {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-pub use session::admit_dev_entry;
+pub use session::{admit_dev_entry, isolated_engine};
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn owner_session() -> Option<OwnerSession> {
@@ -277,6 +277,16 @@ impl<R: Runtime> Control<R> {
         _find: fn() -> Option<(u32, isize)>,
     ) -> Self {
         self
+    }
+
+    /// Attach the service to `builder` only in an owner session: a normal start carries no
+    /// control plugin.
+    pub fn attach_in_owner_session(self, builder: tauri::Builder<R>) -> tauri::Builder<R> {
+        if owner_session().is_some() {
+            builder.plugin(self.build())
+        } else {
+            builder
+        }
     }
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

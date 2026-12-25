@@ -474,6 +474,14 @@ pub enum QueueReason {
 }
 
 impl QueueReason {
+    /// Another app holds the speech model; the queued job has asked it to yield. It arrives as
+    /// [`Self::Other`], so exhaustive matches in published hosts keep compiling.
+    pub const WAITING_FOR_MODEL_LEASE: &'static str = "waiting_for_model_lease";
+
+    pub fn is_waiting_for_model_lease(&self) -> bool {
+        matches!(self, Self::Other(reason) if reason == Self::WAITING_FOR_MODEL_LEASE)
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::DictationActive => "dictation_active",
@@ -581,7 +589,8 @@ pub struct SessionSubscription {
 }
 
 /// Minor 5: where an utterance went.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SessionRoute {
     Command,
     Handoff,
@@ -1345,6 +1354,15 @@ fn valid_info(value: &Value) -> bool {
         && value
             .get("engine_version")
             .is_none_or(|field| field.is_null() || field.is_string())
+}
+
+// Hosts already send these bytes: the named reason must read and write the same ones.
+#[test]
+fn a_model_lease_wait_keeps_its_wire_name() {
+    let reason = QueueReason::from_wire("waiting_for_model_lease");
+    assert!(reason.is_waiting_for_model_lease());
+    assert_eq!(reason.as_str(), "waiting_for_model_lease");
+    assert!(!QueueReason::LoadingModel.is_waiting_for_model_lease());
 }
 
 #[cfg(test)]

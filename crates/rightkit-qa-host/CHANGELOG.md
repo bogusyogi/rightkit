@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+- Add `app_data::data_roots_with_roaming`, for an app that also keeps data in the Windows Roaming profile. Moved from an app. Not compiled.
+- Add `isolated::{run_folder, or_exit, admit_or_exit}` for a dev entry whose copy of the app is isolated: the per-run tester folder under the app's tester root (the app passes the root, its variable's name and the value it read), and the admit-or-exit of its launch. Moved from an app. Not compiled.
+- Written, not compiled. Add `run_session`: the `main` of a dev program that runs only inside a session. It points the app at its data, refuses a plain start and keeps the app's own hold (an earlier version's instance name) until the app ends. Moved from an app.
+
 ## 0.1.1
 
 - Fix: a read-only file in the app's data no longer fails the snapshot with permission denied, and on Windows a copy that holds read-only files can be deleted.
@@ -8,6 +13,7 @@
 - Add `app_data::{data_roots_with_webview, stored_data_key}` and, with feature `history`, `app_data::newest_delivery`: the data roots per system, the key read and the newest dictation of a transcript history. Moved from an app.
 
 - `QaApp::ready`, defaulting to `Ok(())`: asked once when a new session starts, immediately before the instance is held for it. An app moves its usable-data check there from `hold_single_instance`. The guard and the restore never ask it, so a recovery is not blocked.
+- Add `app_data::{webview_root, created, newest_change}`: the webview's folder for an app whose data root does not lie beside it, creating missing data roots, and the newest change of an app that keeps its work in files. Moved from an app.
 - Add `isolated::{restore_answer, RESTORE_ARG, RESTORE_ANSWER}`: the `--qa-restore` answer of a dev entry whose copy of the app has its own data folder and key store. Moved from an app.
 
 ## 0.1.0

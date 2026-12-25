@@ -1,7 +1,19 @@
 # Changelog
 
-## 0.5.5
+## Unreleased
 
+- Additive, not compiled: `QueueReason::WAITING_FOR_MODEL_LEASE` and `is_waiting_for_model_lease` name the reason that arrives as `Other`.
+- Additive, not compiled: `service_running`, moved from `rightkit-ingest-engine`.
+- Additive, moved from a host, not compiled: `Dictation::held`, `VoiceFailure::{refused_caller, joined_start, joined_stop}` and `dictation::settings::open_mic_privacy`: which failure a host command answers. (bogusyogi/coderight#567)
+
+## 0.5.5
+- Additive, moved from a host, not compiled: `host::InstalledHost::settled`.
+
+- Additive, moved from hosts that transcribe whole files, not compiled: `CancelToken: From<Arc<AtomicBool>>` (the host's own cancel flag) and `batch_stall_timeout`.
+- Fixed: a recording the host could not take (no host, lost, unavailable, queue full, timeout) is kept instead of deleted; additive `Dictation::retry` sends it again. The app offers the retry. Written, not compiled.
+- Fixed: a microphone lost while recording no longer throws the recording away: what it heard is transcribed, and `VoiceEvent::CutShort` (`voice_cut_short`) says why it ends early. Additive: `Recorder::cut_short`. Written, not compiled.
+- Moved from a host, written, not compiled: `voice_card` (`Card`, `Phase`) over `SessionEventFrame`, and `card_feed` (`CardFeed`). `SessionRoute` can be serialised.
+- Additive, moved from a host: `host::{UnhostedFallback, InstalledHost, ensure_installed_host}`. Written, not compiled.
 - Additive, moved from a host, not compiled: `Dictation::system`, `Dictation::availability_of` and `VoiceEvent::is_failure`. (bogusyogi/coderight#567)
 - Additive, moved from a host: `watch_sessions` with `SessionWatch`, `SessionSignal` and `SessionWatcher`, the standing subscription to a host's session events. Written, not compiled.
 

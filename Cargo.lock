@@ -10805,7 +10805,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -10814,7 +10814,9 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-daemon",
  "rightkit-db",
+ "rightkit-docs",
  "rightkit-fs",
+ "rightkit-job-queue",
  "rightkit-logs",
  "rightkit-mcp",
  "rightkit-speech-client",
@@ -13421,7 +13423,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-passkeys"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64ct",
  "getrandom 0.4.3",
@@ -13633,7 +13635,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa-host"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "rightkit-child-process",

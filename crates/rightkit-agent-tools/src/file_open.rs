@@ -3,14 +3,19 @@
 //! refusals with their codes; and the service's check of the path it is asked to open.
 //!
 //! Names, codes and wording come in as parameters. The fixed codes are the command contract's:
-//! `unreachable` and `unknown` on the client side, `not_found` and `unsupported` on the service side.
+//! `unreachable` and `unknown` on the client side; `locked`, `internal`, `not_found` and `unsupported`
+//! on the service side.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rightkit_child_process::OwnedCommand;
-use rightkit_daemon::{Client, RetryPolicy, ServiceError, Suite, ERROR_UNAVAILABLE};
+use rightkit_daemon::{
+    Allowlist, Client, Hosted, RetryPolicy, ServiceConfig, ServiceError, Suite, ERROR_UNAVAILABLE,
+};
 use serde_json::{json, Value};
+
+use crate::{serve_commands, AppProfile, CommandPolicy};
 
 /// A failed open: the code a caller reads and the message it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +144,65 @@ pub fn checked_open_path(
     Ok(path)
 }
 
+/// The app's side of the open command: who may call it and what a refusal says. The service serves
+/// one command, `open`, returns no file content and no path, and refuses while the app's gate is closed.
+#[derive(Debug, Clone, Copy)]
+pub struct OpenService {
+    /// The app key: the service is `control-<app>` and its role `<app>-app`.
+    pub app: &'static str,
+    /// The app's version.
+    pub version: &'static str,
+    /// The programs that may call, by the name they give the service.
+    pub callers: &'static [&'static str],
+    /// What a caller reads while the gate is closed.
+    pub locked: &'static str,
+    pub wording: Wording<'static>,
+}
+
+impl OpenService {
+    /// Answer one `open`: the gate first, then [`checked_open_path`], then `deliver`. A gate that is
+    /// closed is `locked`, one that cannot be read is `internal`; neither looks at the path.
+    pub fn answer(
+        &self,
+        path: &str,
+        unlocked: impl Fn() -> Result<bool, String>,
+        is_openable: impl Fn(&str) -> bool,
+        deliver: impl Fn(PathBuf),
+    ) -> Result<Value, ServiceError> {
+        if !unlocked().map_err(|error| ServiceError::new("internal", error))? {
+            return Err(ServiceError::new("locked", self.locked));
+        }
+        deliver(checked_open_path(path, is_openable, &self.wording)?);
+        Ok(json!({ "accepted": true }))
+    }
+
+    /// Start the service; dropping the returned host ends it.
+    pub fn serve(
+        self,
+        unlocked: impl Fn() -> Result<bool, String> + Send + Sync + 'static,
+        is_openable: impl Fn(&str) -> bool + Send + Sync + 'static,
+        deliver: impl Fn(PathBuf) + Send + Sync + 'static,
+    ) -> Result<Hosted, String> {
+        let profile =
+            AppProfile::for_app(self.app).with_commands(CommandPolicy::Only(vec!["open".into()]));
+        let allowlist = self.callers.iter().fold(Allowlist::new(), |list, caller| {
+            list.allow(caller, ["health", "command"])
+        });
+        let config = ServiceConfig::new(
+            &profile.service,
+            &format!("{}-app", self.app),
+            50,
+            self.version,
+            allowlist,
+        );
+        let suite = Suite::resolve().map_err(|error| error.to_string())?;
+        serve_commands(&suite, &profile, config, move |_caller, _name, path| {
+            self.answer(path, &unlocked, &is_openable, &deliver)
+        })
+        .map_err(|error| error.to_string())
+    }
+}
+
 /// Map a service failure to the client's code: the app's own refusals keep their code, a down
 /// service is `unreachable`, anything else is `unknown`.
 pub fn refusal(error: ServiceError, app_refusals: &[&str]) -> OpenError {
@@ -265,6 +329,43 @@ mod network_path_tests {
             let service = checked_open_path(raw, |_| true, &wording).unwrap_err();
             assert_eq!(service.message, NETWORK_REFUSED, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_closed_gate_refuses_before_the_path_is_looked_at_and_delivers_nothing() {
+        let service = OpenService {
+            app: "sample",
+            version: "1.0.0",
+            callers: &["sample-cli"],
+            locked: "accept the terms first",
+            wording: Wording::default(),
+        };
+        let delivered = std::cell::RefCell::new(Vec::new());
+        let deliver = |path: PathBuf| delivered.borrow_mut().push(path);
+        let here = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+
+        for path in [here, r"\\server\share\a.pdf", "/no/such/file"] {
+            let closed = service
+                .answer(path, || Ok(false), |_| true, deliver)
+                .unwrap_err();
+            assert_eq!(
+                (closed.code.as_str(), closed.message.as_str()),
+                ("locked", "accept the terms first")
+            );
+            let unread = service
+                .answer(path, || Err("unreadable".into()), |_| true, deliver)
+                .unwrap_err();
+            assert_eq!(unread.code, "internal");
+        }
+        let refused = service
+            .answer(here, || Ok(true), |_| false, deliver)
+            .unwrap_err();
+        assert_eq!(refused.code, "unsupported");
+        assert!(delivered.borrow().is_empty());
+
+        let accepted = service.answer(here, || Ok(true), |_| true, deliver);
+        assert_eq!(accepted.ok(), Some(json!({ "accepted": true })));
+        assert_eq!(*delivered.borrow(), [PathBuf::from(here)]);
     }
 
     #[test]

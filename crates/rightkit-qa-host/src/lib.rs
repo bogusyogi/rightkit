@@ -89,6 +89,44 @@ pub fn enter<A: QaApp>() -> Launch {
     Launch::Plain
 }
 
+/// The whole `main` of a dev program that runs only inside a session: the app library is pointed
+/// at the real data, [`enter`] runs, a plain start is refused, and `app` runs while what `hold` took
+/// is kept. Use it for a hold that must outlast the session's start, such as the single-instance
+/// name of an earlier version of the app: the [`QaApp::Instance`] held by the session is released
+/// before the app starts. A refused start or hold exits with 3.
+pub fn run_session<A: QaApp, H>(
+    hold: impl FnOnce() -> Result<H, String>,
+    app: impl FnOnce(OwnerSession),
+) {
+    // Before `enter`: a plain start reads the recovery folder there, which an app library may not
+    // answer until it is pointed at its data.
+    A::use_production_data();
+    let session = match enter::<A>() {
+        Launch::Session(session) => session,
+        // Real data is never opened without a snapshot, and the app's own restart helper cannot
+        // leave a session.
+        Launch::Plain => refuse::<A>(&format!(
+            "{} runs only through right-ctl qa open",
+            A::DEV_PROGRAM
+        )),
+    };
+    if let Err(reason) = while_held(session, hold, app) {
+        refuse::<A>(&reason);
+    }
+}
+
+/// Runs `app` only when `hold` succeeded, and keeps what it took until `app` returns.
+fn while_held<S, H>(
+    session: S,
+    hold: impl FnOnce() -> Result<H, String>,
+    app: impl FnOnce(S),
+) -> Result<(), String> {
+    // A named binding: `let _ =` would release the hold before `app` runs.
+    let _held = hold()?;
+    app(session);
+    Ok(())
+}
+
 fn settle<A: QaApp>(how: Settle) -> ! {
     std::process::exit(session::settle::<A>(how))
 }
@@ -96,4 +134,41 @@ fn settle<A: QaApp>(how: Settle) -> ! {
 fn refuse<A: QaApp>(reason: &str) -> ! {
     eprintln!("{}: {reason}", A::DEV_PROGRAM);
     std::process::exit(3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::while_held;
+    use std::cell::Cell;
+
+    struct Hold<'a>(&'a Cell<bool>);
+
+    impl Drop for Hold<'_> {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    #[test]
+    fn the_hold_lasts_as_long_as_the_app() {
+        let released = Cell::new(false);
+        let flag = &released;
+        let mut held_while_running = false;
+        let done = while_held(
+            (),
+            move || Ok(Hold(flag)),
+            |()| held_while_running = !flag.get(),
+        );
+        assert_eq!(done, Ok(()));
+        assert!(held_while_running);
+        assert!(released.get());
+    }
+
+    #[test]
+    fn a_refused_hold_never_runs_the_app() {
+        let mut ran = false;
+        let done = while_held((), || Err::<(), _>("taken".to_string()), |()| ran = true);
+        assert_eq!(done, Err("taken".to_string()));
+        assert!(!ran);
+    }
 }

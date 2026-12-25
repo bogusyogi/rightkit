@@ -23,6 +23,7 @@ use crate::spec::{
     Ask, Caller, Consequence, Effect, RunProfile, Surface, TargetDevice, ToolError, ToolSpec,
     ERR_NOT_ALLOWED, ERR_NOT_EXPOSED, ERR_UNKNOWN_TOOL,
 };
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Name tokens that are never exposed, for any app.
@@ -143,6 +144,76 @@ pub fn forbidden_with(name: &str, dictation: bool) -> Option<String> {
     None
 }
 
+/// Refuse `args` when any object in it, at any depth and inside arrays, has a key in `fields`
+/// (matched exactly, as a JSON reader matches it). For arguments a host forwards to its engine,
+/// where `fields` are the ones that carry authority an agent does not hold (an approval token, a
+/// spending-limit override). The refusal is [`ERR_NOT_ALLOWED`] and names the field's path, never
+/// its value. Parse arguments that arrive as JSON text first: a string is not looked inside.
+pub fn refuse_fields(args: &Value, fields: &[&str]) -> Result<(), ToolError> {
+    // Containers only, each linked to its parent, so memory does not grow with key length times
+    // item count; a path is written once, on refusal. A queue, not recursion: the depth is the
+    // caller's. Breadth first, so the shallowest field is reported.
+    let mut queue: Vec<(Option<(usize, Step)>, &Value)> = vec![(None, args)];
+    let mut next = 0;
+    while let Some(&(_, value)) = queue.get(next) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map {
+                    if fields.contains(&key.as_str()) {
+                        let mut steps = vec![Step::Key(key)];
+                        let mut at = next;
+                        while let Some((parent, step)) = queue[at].0 {
+                            steps.push(step);
+                            at = parent;
+                        }
+                        return Err(ToolError::new(
+                            ERR_NOT_ALLOWED,
+                            format!("`{}` is not accepted from an agent", path_of(&steps)),
+                        ));
+                    }
+                    if inner.is_object() || inner.is_array() {
+                        queue.push((Some((next, Step::Key(key))), inner));
+                    }
+                }
+            }
+            Value::Array(items) => queue.extend(
+                items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.is_object() || item.is_array())
+                    .map(|(i, item)| (Some((next, Step::Index(i))), item)),
+            ),
+            _ => {}
+        }
+        next += 1;
+    }
+    Ok(())
+}
+
+/// One step from a container to what it holds.
+#[derive(Clone, Copy)]
+enum Step<'a> {
+    Key(&'a str),
+    Index(usize),
+}
+
+/// `steps` run from the field up to the root.
+fn path_of(steps: &[Step]) -> String {
+    let mut path = String::new();
+    for step in steps.iter().rev() {
+        match step {
+            Step::Key(key) => {
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(key);
+            }
+            Step::Index(i) => path.push_str(&format!("[{i}]")),
+        }
+    }
+    path
+}
+
 /// Generic control methods that can read arbitrary app content back out.
 /// `wait` evaluates page script and `batch` carries any of them, so both count.
 pub const GENERIC_READ_METHODS: &[&str] = &["eval", "dom", "ax", "screenshot", "wait", "batch"];
@@ -247,6 +318,13 @@ pub struct ExposureTable {
     rows: BTreeMap<String, ExposureRow>,
 }
 
+/// Decides one call of `tool` against the rows of `specs` alone.
+pub fn admit(specs: &[ToolSpec], tool: &str, caller: &Caller) -> Result<(), ToolError> {
+    ExposureTable::from_specs(specs, &[])
+        .decide(tool, None, caller)
+        .map(|_| ())
+}
+
 impl ExposureTable {
     /// Build the table. `dictation_apps` are the app names whose tools also get the dictation
     /// layer ([`forbidden_with`]); the app of a tool is the text before the first `.`.
@@ -340,6 +418,44 @@ impl ExposureTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forbidden_field_is_refused_at_any_depth() {
+        let fields = ["approval_token", "override_cap"];
+        for (args, path) in [
+            (r#"{"override_cap":true}"#, "override_cap"),
+            (
+                r#"{"params":{"override_cap":false}}"#,
+                "params.override_cap",
+            ),
+            (
+                r#"{"a":[1,{"b":{"approval_token":"secret-value"}}]}"#,
+                "a[1].b.approval_token",
+            ),
+            (r#"[[{"approval_token":null}]]"#, "[0][0].approval_token"),
+        ] {
+            let args: Value = serde_json::from_str(args).unwrap();
+            let refused = refuse_fields(&args, &fields).unwrap_err();
+            assert_eq!(refused.code, ERR_NOT_ALLOWED, "{path}");
+            assert!(refused.message.contains(&format!("`{path}`")), "{path}");
+            assert!(!refused.message.contains("secret-value"), "{path}");
+        }
+        // Values, other spellings and longer names are not the field.
+        let ordinary: Value = serde_json::from_str(
+            r#"{"prompt":"override_cap","params":{"Override_Cap":1,"override_capacity":2},"a":["approval_token"]}"#,
+        )
+        .unwrap();
+        assert!(refuse_fields(&ordinary, &fields).is_ok());
+    }
+
+    /// A path kept per item would need 100 GB here (a 1 MiB key over 100,000 numbers).
+    #[test]
+    fn a_long_key_over_many_items_does_not_multiply_memory() {
+        let key = "k".repeat(1 << 20);
+        let mut args = serde_json::json!({});
+        args[key.as_str()] = Value::Array(vec![Value::from(0); 100_000]);
+        assert!(refuse_fields(&args, &["override_cap"]).is_ok());
+    }
 
     #[test]
     fn pasteboard_is_refused_for_every_app() {
