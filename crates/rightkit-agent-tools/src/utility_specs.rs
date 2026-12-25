@@ -272,10 +272,15 @@ pub fn task_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec::object(
             "task_submit",
-            "Submit one task envelope to the engine.",
+            "Submit one read-only task envelope to the engine.",
             Effect::Launch,
             Ask::Never,
-            json!({"kind": {"type": "string"}, "params": {"type": "object"}}),
+            // It never asks, so only kinds that do nothing: an acting run is `task_act`, which
+            // asks the owner.
+            json!({
+                "kind": {"type": "string", "enum": ["agent.request", "storage.snapshot"]},
+                "params": {"type": "object"},
+            }),
             &["kind"],
         ),
         ToolSpec::object(
@@ -440,6 +445,21 @@ mod tests {
                 ("inbox_act", Act, Once),
             ])
         );
+    }
+
+    #[test]
+    fn a_task_that_acts_cannot_be_submitted_without_asking() {
+        let submit = task_specs()
+            .into_iter()
+            .find(|spec| spec.name == "task_submit")
+            .expect("task_submit");
+        let allowed = |kind: &str| {
+            crate::spec::validate_args(&submit.input_schema, &json!({ "kind": kind })).is_ok()
+        };
+        assert!(allowed("agent.request"));
+        for kind in ["agent.act", "agent.engine", "agent.relay", "anything.else"] {
+            assert!(!allowed(kind), "{kind}");
+        }
     }
 
     #[test]
