@@ -1123,6 +1123,9 @@ fn await_callback(
                     "timed out waiting for browser callback".into(),
                 ))
             }
+            // A connection that closes or stalls before its request line (browsers open some ahead
+            // of time) is not the answer.
+            Err(_) if started.elapsed() < timeout => continue,
             Err(e) => return Err(e),
         }
     }

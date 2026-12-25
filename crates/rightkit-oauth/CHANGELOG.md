@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.3
+- Fixed (not compiled): a connection that closes or stalls before its request line no longer ends the sign-in wait.
 - Security (not compiled): every endpoint, redirect, gateway and browser URL is read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); a URL it cannot read is refused.
 
 - Security (not compiled): `http://localhost:80@evil.example` passed as loopback and opened in the browser over cleartext.
