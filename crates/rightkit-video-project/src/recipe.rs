@@ -130,9 +130,13 @@ struct RunParams {
     /// Render the timeline as it is: the recipe neither cuts, places music nor sets cards.
     #[serde(default)]
     keep_timeline: bool,
-    /// Where a cut goes on a timeline that already holds clips.
+    /// Where a cut goes on a timeline that already holds clips. Default: where the last one went,
+    /// else after them.
     #[serde(default)]
-    place: Place,
+    place: Option<Place>,
+    /// Replace clips of an earlier cut or bed even though they were edited.
+    #[serde(default)]
+    replace_edited: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -146,6 +150,14 @@ enum Place {
 }
 
 impl Place {
+    /// The place a recorded cut went to.
+    fn stored(record: &Value) -> Option<Place> {
+        match record["place"].as_str()? {
+            "front" => Some(Place::Front),
+            _ => Some(Place::End),
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Place::End => "end",
@@ -246,6 +258,10 @@ fn missing_stages(project: &Project, done: &Map<String, Value>) -> Vec<&'static 
             let Some(record) = done.get(*stage) else {
                 return false;
             };
+            // A stale bed record only says what the recipe made; this run sets the bed again.
+            if *stage == "music" && record["stale"] == true {
+                return false;
+            }
             match record.get("cards") {
                 Some(cards) => json!(project.timeline().cards) != *cards,
                 None => !still_applied(project, record) || all_removed(project, record),
@@ -287,20 +303,97 @@ fn recorded(record: &Value, key: &str) -> Vec<String> {
     ids.filter_map(|id| id.as_str().map(String::from)).collect()
 }
 
-/// Takes off the clips an earlier cut added, and the recipe's music bed when this run places none,
-/// as one revision. Returns the cursor before it and the head after it.
+/// The clips a recorded cut created.
+fn owned_ids(record: &Value) -> Vec<String> {
+    let mut ids = recorded(record, "video");
+    ids.extend(recorded(record, "audio"));
+    ids
+}
+
+/// The recipe's music beds on the timeline, by their id prefix.
+fn beds(project: &Project) -> Vec<String> {
+    let audio = clip_ids(project).1.into_iter();
+    audio.filter(|id| id.starts_with(MUSIC_PREFIX)).collect()
+}
+
+/// What a clip is on the timeline: track, place, source window and effects. `None` when it is gone.
+fn clip_state(project: &Project, id: &str) -> Option<Value> {
+    let timeline = project.timeline();
+    let sound = timeline.corrections.audio.get(id);
+    if let Some((t, i)) = timeline.find_video_clip(id) {
+        let track = &timeline.video_tracks[t];
+        let visuals = timeline.corrections.visuals.get(id);
+        return Some(
+            json!({"track": track.id, "index": i, "clip": track.clips[i], "audio": sound, "visuals": visuals}),
+        );
+    }
+    let (t, i) = timeline.find_audio_clip(id)?;
+    let track = &timeline.audio_tracks[t];
+    let mut clip = track.clips[i].clone();
+    // Linked audio moves with its picture, so its start is counted from there.
+    let linked = clip.link.as_ref();
+    if let Some(frame) = linked.and_then(|video| timeline.video_starts().get(video).copied()) {
+        clip.start = rightkit_timeline::Ticks(clip.start.0 - timeline.fps.frame_to_ticks(frame).0);
+    }
+    Some(json!({"track": track.id, "clip": clip, "audio": sound}))
+}
+
+/// The state of the clips `ids`, to record right after the recipe made them.
+fn snapshot(project: &Project, ids: &[String]) -> Value {
+    let states = ids
+        .iter()
+        .filter_map(|id| Some((id.clone(), clip_state(project, id)?)));
+    Value::Object(states.collect())
+}
+
+/// The clips of `ids` that are not as `record` says the recipe created them. A clip the record says
+/// nothing about counts as changed. A trim or a split changes the clip that keeps the id.
+fn edited(project: &Project, record: Option<&Value>, ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .filter_map(|id| {
+            let made = record.map(|r| &r["owned"][id.as_str()]);
+            match clip_state(project, id) {
+                None => Some(format!("{id} (removed)")),
+                Some(now) if made != Some(&now) => Some(format!("{id} (changed)")),
+                Some(_) => None,
+            }
+        })
+        .collect()
+}
+
+fn stopped_edited(named: &[String]) -> ProjectError {
+    bad(format!(
+        "recipe.run stopped: not as the recipe created them: {}. Nothing on the timeline was changed. Run with replace_edited: true to replace them anyway, or keep_timeline: true to render the timeline as it is.",
+        named.join(", ")
+    ))
+}
+
+/// Takes off the clips an earlier cut created, and the recipe's music bed when this run places none,
+/// as one revision. Refuses when one of them was edited, unless `replace_edited`. Returns the cursor
+/// before it and the head after it.
 fn remove_added(
     dir: &Path,
     record: &Value,
+    music: Option<&Value>,
     drop_bed: bool,
+    replace_edited: bool,
 ) -> Result<(usize, String), ProjectError> {
     let mut project = Project::open(dir, Access::Write)?;
+    let own = owned_ids(record);
+    let bed = if drop_bed { beds(&project) } else { Vec::new() };
+    if !replace_edited {
+        let mut named = edited(&project, Some(record), &own);
+        named.extend(edited(&project, music, &bed));
+        if !named.is_empty() {
+            return Err(stopped_edited(&named));
+        }
+    }
     let (video, audio) = (recorded(record, "video"), recorded(record, "audio"));
     let (on_video, on_audio) = clip_ids(&project);
     // Audio first: removing a video clip unlinks its audio and leaves it on the timeline.
     let mut actions: Vec<_> = on_audio
         .into_iter()
-        .filter(|id| audio.contains(id) || (drop_bed && id.starts_with(MUSIC_PREFIX)))
+        .filter(|id| audio.contains(id) || bed.contains(id))
         .map(|clip_id| rightkit_timeline::Action::RemoveAudioClip { clip_id })
         .collect();
     let gone = on_video.into_iter().filter(|id| video.contains(id));
@@ -324,15 +417,6 @@ fn all_removed(project: &Project, record: &Value) -> bool {
         (video, on_video)
     };
     !created.is_empty() && created.iter().all(|id| !on.contains(id))
-}
-
-/// Whether anything was edited after the recipe's own last edit.
-fn edited_since(project: &Project, done: &Map<String, Value>) -> bool {
-    TIMELINE_STAGES
-        .iter()
-        .filter_map(|stage| done.get(*stage)?["cursor"].as_u64())
-        .max()
-        .is_some_and(|last| project.cursor() as u64 != last)
 }
 
 /// Whether the timeline still holds what a stage recorded: its revision is applied, not undone,
@@ -547,6 +631,13 @@ pub fn run<H: RecipeHost>(
     // renders again.
     let look = host.finishing(dir)?;
 
+    let mut st = load_state(dir);
+    // The place stored with the cut holds until another is asked for.
+    let place = q
+        .place
+        .or_else(|| Place::stored(st.done.get("cut")?))
+        .unwrap_or_default();
+
     let mut signature = json!({
         "framing_approval": if auto_framing { "auto" } else { "review" },
         "style": style,
@@ -561,9 +652,9 @@ pub fn run<H: RecipeHost>(
         "music_level": music_level,
         "finish": recipe.get("finish").cloned().unwrap_or(Value::Null),
     });
-    // Named only when asked for, so that the signatures of earlier runs still match.
-    if q.place == Place::Front {
-        signature["place"] = json!(q.place.as_str());
+    // Named only for the front, so that the signatures of earlier runs still match.
+    if place == Place::Front {
+        signature["place"] = json!(place.as_str());
     }
     if dry_run {
         return Ok(json!({
@@ -578,48 +669,63 @@ pub fn run<H: RecipeHost>(
     let stage_job = format!("{job}-stage");
     let (_guard, cancel) = host.register_job(&job)?;
 
-    let mut st = load_state(dir);
-    // The cut goes in at the start of the track, so the recipe never redoes it on its own: that
-    // could put it in front of clips the user added since. It stops and asks instead.
+    // An earlier cut is replaced only by removing the clips it created, and only while they are
+    // as it created them.
     if !q.keep_timeline {
         let missing = missing_stages(&p, &st.done);
         if !missing.is_empty() {
-            return Err(bad(format!(
-                "recipe.run stopped: what it added in step {} is no longer on the timeline (undone, removed or edited over). Nothing was changed. Bring it back and run again, or run with keep_timeline: true to render the timeline as it is.",
-                missing.join(", ")
-            )));
-        }
-        let stale = st.done.get("cut").is_some_and(|r| r["stale"] == true);
-        if let Some(cut) = st
-            .done
-            .get("cut")
-            .filter(|_| stale || st.signature != signature)
-        {
-            if edited_since(&p, &st.done) {
-                return Err(bad("recipe.run stopped: the recipe changed and the timeline was edited since the last run, so cutting again would put the new cut in front of those edits. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+            if !q.replace_edited {
+                return Err(bad(format!(
+                    "recipe.run stopped: what it added in step {} is no longer on the timeline (undone, removed or edited over). Nothing was changed. Bring it back and run again, run with replace_edited: true to add it again, or with keep_timeline: true to render the timeline as it is.",
+                    missing.join(", ")
+                )));
             }
-            if recorded(cut, "video").is_empty() && recorded(cut, "audio").is_empty() {
-                return Err(bad("recipe.run stopped: the recipe changed and it owns no clips of an earlier cut to replace (the timeline was left as it is), so cutting again would add in front of what is there. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+            for stage in missing {
+                if let Some(record) = st.done.get_mut(stage) {
+                    record["stale"] = json!(true);
+                }
+            }
+        }
+        if !q.replace_edited {
+            let recipe_changed = st.signature != signature;
+            let cut = st.done.get("cut");
+            if let Some(cut) = cut.filter(|r| recipe_changed || r["stale"] == true) {
+                let own = owned_ids(cut);
+                if own.is_empty() {
+                    return Err(bad("recipe.run stopped: the recipe changed and it owns no clips of an earlier cut to replace (the timeline was left as it is), so cutting again would add a second cut. Nothing was changed. Run with replace_edited: true to add it anyway, or keep_timeline: true to render the timeline as it is.".to_string()));
+                }
+                let mut named = edited(&p, Some(cut), &own);
+                if ["music", "music_level"]
+                    .iter()
+                    .any(|key| st.signature[*key] != signature[*key])
+                {
+                    named.extend(edited(&p, st.done.get("music"), &beds(&p)));
+                }
+                if !named.is_empty() {
+                    return Err(stopped_edited(&named));
+                }
             }
         }
     }
     if st.signature != signature {
-        // The earlier cut stays on the timeline, and on record, until the new one replaces it.
-        let earlier = st.done.remove("cut");
+        // The earlier cut and bed stay on record until replaced: they say what the recipe made.
+        let mut earlier = Map::new();
+        for stage in ["cut", "music"] {
+            if let Some(mut record) = st.done.remove(stage) {
+                record["stale"] = json!(true);
+                record["cursor"] = json!(p.cursor());
+                record["head"] = json!(p.store.head_hash());
+                earlier.insert(stage.into(), record);
+            }
+        }
         st = RunState {
             signature: signature.clone(),
-            done: Map::new(),
+            done: earlier,
         };
-        if let Some(mut cut) = earlier {
-            cut["stale"] = json!(true);
-            cut["cursor"] = json!(p.cursor());
-            cut["head"] = json!(p.store.head_hash());
-            st.done.insert("cut".into(), cut);
-        }
     }
     if q.keep_timeline {
         for stage in TIMELINE_STAGES {
-            let left = json!({"left": true, "cursor": p.cursor(), "head": p.store.head_hash()});
+            let left = json!({"left": true, "cursor": p.cursor(), "head": p.store.head_hash(), "place": place.as_str()});
             st.done.insert(stage.into(), left);
         }
     }
@@ -749,13 +855,19 @@ pub fn run<H: RecipeHost>(
         emit_stage(progress, "cut", "running", None, None);
         // A changed recipe replaces the cut it made before, as one undo step.
         let drop_bed = music_sel.as_deref().unwrap_or("").is_empty();
-        let replaced = st
+        let removed = st
             .done
             .get("cut")
-            .map(|cut| remove_added(dir, cut, drop_bed))
-            .transpose()?;
+            .map(|cut| remove_added(dir, cut, st.done.get("music"), drop_bed, q.replace_edited))
+            .transpose();
+        let replaced = match removed {
+            Ok(replaced) => replaced,
+            Err(e) => {
+                emit_stage(progress, "cut", "failed", None, Some(e.to_string()));
+                return Err(e);
+            }
+        };
         let project = Project::open(dir, Access::Read)?;
-        let before = clip_ids(&project);
         let start = replaced
             .as_ref()
             .map_or(project.cursor(), |(start, _)| *start);
@@ -780,11 +892,21 @@ pub fn run<H: RecipeHost>(
                 return Err(e);
             }
         };
-        let (mut video, mut audio) = clip_ids(&Project::open(dir, Access::Read)?);
-        video.retain(|id| !before.0.contains(id));
-        audio.retain(|id| !before.1.contains(id));
+        // Only what autoedit says it created is the recipe's; another window may have added clips.
+        let clips = &applied["clips"];
+        if !clips.is_object() {
+            let e = bad("recipe.run: autoedit.apply did not say which clips it created (rightkit-autoedit 0.2.2 does). Its cut is on the timeline: undo it.".to_string());
+            emit_stage(progress, "cut", "failed", None, Some(e.to_string()));
+            return Err(e);
+        }
+        let (video, audio) = (recorded(clips, "video"), recorded(clips, "audio"));
         // `autoedit.apply` puts its clips first; unless asked for that, they go after the others.
-        let moved = q.place == Place::End && !before.0.is_empty() && !video.is_empty();
+        let moved = place == Place::End
+            && !video.is_empty()
+            && clip_ids(&Project::open(dir, Access::Read)?)
+                .0
+                .iter()
+                .any(|id| !video.contains(id));
         if moved {
             move_to_end(dir, &video)?;
         }
@@ -802,8 +924,12 @@ pub fn run<H: RecipeHost>(
             "applied": applied,
             "video": video,
             "audio": audio,
-            "place": q.place.as_str(),
+            "owned": snapshot(&p, &[video.clone(), audio.clone()].concat()),
+            "place": place.as_str(),
         });
+        if drop_bed {
+            st.done.remove("music");
+        }
         mark(&mut st, "cut", record)?;
     }
 
@@ -905,12 +1031,22 @@ pub fn run<H: RecipeHost>(
     // replaces the previous recipe bed (clip ids `recipe-music-*`) instead of stacking; the same
     // bed at the same level is a no-op.
     bail_if_cancelled(&cancel, progress, "music")?;
+    let earlier = st.done.get("music").cloned();
     let bed = music_sel
         .filter(|s| !s.is_empty())
-        .filter(|_| !st.done.contains_key("music"));
+        .filter(|_| !earlier.as_ref().is_some_and(|r| r["stale"] != true));
     if let Some(selection) = bed {
         emit_stage(progress, "music", "running", None, None);
-        match place_music_bed(host, dir, &selection, music_level, &cancel) {
+        let placed = place_music_bed(
+            host,
+            dir,
+            &selection,
+            music_level,
+            &cancel,
+            earlier.as_ref(),
+            q.replace_edited,
+        );
+        match placed {
             Ok(mut v) => {
                 emit_stage(progress, "music", "done", None, None);
                 if let Value::Object(record) = &mut v {
@@ -1074,6 +1210,8 @@ fn place_music_bed<H: RecipeHost>(
     selection: &str,
     level_db: f64,
     cancel: &Arc<AtomicBool>,
+    earlier: Option<&Value>,
+    replace_edited: bool,
 ) -> Result<Value, ProjectError> {
     let bed = host.music_bed(dir, selection)?;
     // The hash comes from the project's journal file, so it is cut by characters, not bytes.
@@ -1090,15 +1228,30 @@ fn place_music_bed<H: RecipeHost>(
         .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
         .filter(|id| id.starts_with(MUSIC_PREFIX) && id != &clip_id)
         .collect();
+    let want = rightkit_timeline::MilliDb::from_db(-gain_db);
+    let present = project.timeline().find_audio_clip(&clip_id);
+    let regain =
+        present.is_some_and(|(t, c)| project.timeline().audio_tracks[t].clips[c].gain != want);
+    let own = std::slice::from_ref(&clip_id);
+    let as_made = edited(&project, earlier, own).is_empty();
+    let mut touched = stale.clone();
+    if regain {
+        touched.push(clip_id.clone());
+    }
+    let named = edited(&project, earlier, &touched);
+    if !replace_edited && !named.is_empty() {
+        return Err(stopped_edited(&named));
+    }
+    // A bed left alone, or edited before this run, keeps the state the recipe created it in.
+    let kept_owned = earlier.map(|r| r["owned"].clone()).unwrap_or_default();
     for id in stale {
         project
             .edit(rightkit_timeline::Action::RemoveAudioClip { clip_id: id })
             .map_err(|e| bad(format!("music: {e}")))?;
     }
     // Same bed already placed: only a changed level needs an edit.
-    if let Some((ti, ci)) = project.timeline().find_audio_clip(&clip_id) {
-        let want = rightkit_timeline::MilliDb::from_db(-gain_db);
-        if project.timeline().audio_tracks[ti].clips[ci].gain != want {
+    if present.is_some() {
+        if regain {
             project
                 .edit(rightkit_timeline::Action::SetGain {
                     clip_id: clip_id.clone(),
@@ -1106,15 +1259,20 @@ fn place_music_bed<H: RecipeHost>(
                 })
                 .map_err(|e| bad(format!("music: {e}")))?;
         }
+        let owned = if regain && as_made {
+            snapshot(&project, own)
+        } else {
+            kept_owned
+        };
         return Ok(
             json!({"status": "kept", "clip": clip_id, "asset_id": bed.asset_id,
-            "gain_db": -gain_db}),
+            "gain_db": -gain_db, "owned": owned}),
         );
     }
     let placed = host.place_music(&mut project, &bed.asset, &clip_id, gain_db, cancel)?;
     Ok(
         json!({"status": "placed", "clip": clip_id, "asset_id": bed.asset_id,
-        "gain_db": -gain_db, "placed": placed}),
+        "gain_db": -gain_db, "placed": placed, "owned": snapshot(&project, own)}),
     )
 }
 
@@ -1156,6 +1314,7 @@ mod tests {
             let style = params["preset"].as_str().unwrap();
             let source = SourceId::new(params["sources"][0].as_str().unwrap()).unwrap();
             let count = if style == "natural" { 2 } else { 3 };
+            let (mut video, mut audio) = (Vec::new(), Vec::new());
             let mut project =
                 Project::open(Path::new(params["dir"].as_str().unwrap()), Access::Write)?;
             for i in 0..count {
@@ -1183,12 +1342,28 @@ mod tests {
                         trim_out: to,
                         start: Ticks::from_millis(i * 500),
                         gain: MilliDb::ZERO,
-                        link: Some(id),
+                        link: Some(id.clone()),
                         under: UnderAudio::Keep,
                     },
                 })?;
+                audio.push(format!("{id}-a"));
+                video.push(id);
             }
-            Ok(json!({"status": "applied"}))
+            // `punchy` stands for another window adding a clip while the cut runs.
+            if style == "punchy" {
+                let index = project.timeline().video_tracks[0].clips.len();
+                project.edit(Action::InsertClip {
+                    track_id: "V1".into(),
+                    index,
+                    clip: VideoClip {
+                        id: "other".into(),
+                        source,
+                        source_in: Ticks::from_millis(8000),
+                        source_out: Ticks::from_millis(8500),
+                    },
+                })?;
+            }
+            Ok(json!({"status": "applied", "clips": {"video": video, "audio": audio}}))
         }
 
         fn register_job(&self, _: &str) -> Result<((), Arc<AtomicBool>), ProjectError> {
@@ -1324,8 +1499,92 @@ mod tests {
             let params = json!({"style": "natural", "place": place});
             let result = run(&Host, dir.path(), &params, false, &mut |_| {}).unwrap();
             assert_eq!(result["placed"], place);
-            let (video, _) = clip_ids(&Project::open(dir.path(), Access::Read).unwrap());
-            assert_eq!(video, expected);
+            let read = || Project::open(dir.path(), Access::Read).unwrap();
+            assert_eq!(clip_ids(&read()).0, expected);
+            // The same recipe again, without `place`: the stored one holds and nothing is cut.
+            let cursor = read().cursor();
+            let params = json!({"style": "natural"});
+            let again = run(&Host, dir.path(), &params, false, &mut |_| {}).unwrap();
+            assert_eq!(again["placed"], place);
+            assert_eq!(
+                (read().cursor(), clip_ids(&read()).0),
+                (cursor, expected.map(String::from).to_vec())
+            );
+        }
+    }
+
+    #[test]
+    fn a_re_cut_replaces_only_clips_still_as_the_recipe_made_them() {
+        let source = SourceId::new(&"a".repeat(64)).unwrap();
+        let id = || "natural-0".to_string();
+        let copy = Action::InsertClip {
+            track_id: "V1".into(),
+            index: 2,
+            clip: VideoClip {
+                id: "mine".into(),
+                source,
+                source_in: Ticks::from_millis(0),
+                source_out: Ticks::from_millis(500),
+            },
+        };
+        let trim = Action::TrimClip {
+            clip_id: id(),
+            source_in: Ticks::from_millis(0),
+            source_out: Ticks::from_millis(300),
+        };
+        let split = Action::SplitClip {
+            clip_id: id(),
+            at: Ticks::from_millis(200),
+            new_clip_id: "half".into(),
+        };
+        let moved = Action::MoveClip {
+            clip_id: id(),
+            to_index: 1,
+        };
+        let mute = Action::SetMute {
+            clip_id: id(),
+            muted: true,
+        };
+        // Name, first style, the hand edit, whether the re-cut must stop, a clip that survives.
+        let cases = [
+            ("trim", "natural", Some(trim), true, None),
+            ("split", "natural", Some(split), true, Some("half")),
+            ("move", "natural", Some(moved), true, None),
+            ("effect", "natural", Some(mute), true, None),
+            ("copy", "natural", Some(copy), false, Some("mine")),
+            ("style change", "natural", None, false, None),
+            ("second window", "punchy", None, false, Some("other")),
+        ];
+        for (name, first, edit, stops, survivor) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            project_with_video(dir.path());
+            cut(dir.path(), first);
+            if let Some(edit) = edit {
+                let mut project = Project::open(dir.path(), Access::Write).unwrap();
+                project.edit(edit).unwrap();
+            }
+            let read = || clip_ids(&Project::open(dir.path(), Access::Read).unwrap()).0;
+            let before = read();
+            let params = json!({"style": "tight"});
+            let mut outcome = run(&Host, dir.path(), &params, false, &mut |_| {});
+            if stops {
+                let message = outcome.map(|_| ()).unwrap_err().to_string();
+                assert!(message.contains("natural-0"), "{name}: {message}");
+                assert_eq!(read(), before, "{name}");
+                let replace = json!({"style": "tight", "replace_edited": true});
+                outcome = run(&Host, dir.path(), &replace, false, &mut |_| {});
+            }
+            outcome.unwrap();
+            let after = read();
+            let tight = after.iter().filter(|c| c.starts_with("tight-")).count();
+            assert_eq!(tight, 3, "{name}: {after:?}");
+            assert!(
+                !after.iter().any(|c| c.starts_with(first)),
+                "{name}: {after:?}"
+            );
+            if let Some(survivor) = survivor {
+                assert!(after.iter().any(|c| c == survivor), "{name}: {after:?}");
+            }
         }
     }
 
@@ -1364,7 +1623,7 @@ mod tests {
         }
         drop(project);
         for style in ["natural", "tight"] {
-            let run = run(
+            let outcome = run(
                 &Host,
                 dir.path(),
                 &json!({"style": style}),
@@ -1393,13 +1652,11 @@ mod tests {
         );
         done.insert("cards".into(), json!({"cards": []}));
         assert!(missing_stages(&p, &done).is_empty());
-        assert!(!edited_since(&p, &done));
         p.edit(Action::AddVideoTrack {
             track_id: "mine".into(),
         })
         .unwrap();
         assert!(missing_stages(&p, &done).is_empty());
-        assert!(edited_since(&p, &done));
         p.undo(None).unwrap();
         p.undo(None).unwrap();
         assert_eq!(missing_stages(&p, &done), ["cut"]);
