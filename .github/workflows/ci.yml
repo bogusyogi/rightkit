@@ -166,6 +166,11 @@ jobs:
           persist-credentials: false
           # gate build's preflight compares with origin/main and needs their merge base.
           fetch-depth: 0
+      # A Server image lacks two permissions Windows 11 gives app containers; the script sets and proves them.
+      # First here, so a runner that will not take them fails before anything is built.
+      - name: Give app containers the Windows 11 device permissions
+        shell: pwsh
+        run: ./scripts/ci/appcontainer-devices.ps1
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -280,14 +285,14 @@ jobs:
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
-      # A Server image lacks two permissions Windows 11 gives app containers; the script says which.
-      - name: Give app containers the Windows 11 device permissions
-        shell: pwsh
-        run: ./scripts/ci/appcontainer-devices.ps1
       - name: Switch Windows Search on for rightkit-fsindex
         if: ${{ contains(matrix.tokens, 'rightkit-fsindex') }}
         shell: powershell
         run: ./scripts/ci/windows-search.ps1
+      # Again right before the tests: the permissions have been found missing after they were set.
+      - name: Check the app container device permissions before the tests
+        shell: pwsh
+        run: ./scripts/ci/appcontainer-devices.ps1
       - name: Gate shard
         timeout-minutes: 20
         shell: bash
