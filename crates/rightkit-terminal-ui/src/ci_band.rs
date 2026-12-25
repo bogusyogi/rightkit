@@ -148,3 +148,11 @@ mod tests {
         assert!(flat(&band.line().unwrap()).starts_with("dev  no PR  checks passing"));
     }
 }
+
+#[cfg(test)]
+mod no_checks_tests {
+    #[test]
+    fn an_empty_list_of_checks_is_not_passing() {
+        assert_eq!(super::parse_check_runs(r#"{"check_runs":[]}"#), None);
+    }
+}
