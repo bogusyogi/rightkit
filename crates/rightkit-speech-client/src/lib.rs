@@ -1483,3 +1483,5 @@ mod tests {
         assert!(!should_request_takeover(HostRole::HeardRightShell, None));
     }
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
