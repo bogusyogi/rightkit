@@ -2083,3 +2083,131 @@ mod fetch_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(all(test, unix))]
+mod background_child_tests {
+    use super::*;
+
+    struct Host;
+
+    impl PeerHost for Host {
+        fn words(&self) -> PeerWords {
+            PeerWords {
+                app: "t",
+                command: "t peer run",
+                tool: "t",
+                origin: "o",
+                runner_flag: "--runner",
+                capability: "c",
+                family_prefix: "f",
+                env_file: "env",
+                from_peer_only: "no",
+                quit_wait: "quit",
+            }
+        }
+        fn plan(&self, _: &[String], _: &Path, _: Option<JobSite<'_>>) -> Result<Plan, Refusal> {
+            Ok(Plan {
+                label: "t",
+                program: "sh",
+                args: vec!["-c".into(), "sleep 30 & echo started".into()],
+                detached: false,
+                package: None,
+                before: None,
+            })
+        }
+        fn grant_summary(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            _: &str,
+            _: &str,
+        ) -> String {
+            String::new()
+        }
+        fn session_active(&self, _: &str) -> bool {
+            true
+        }
+        fn request_grant(&self, _: &str, _: &str) -> Result<String, Refusal> {
+            Ok("a".into())
+        }
+        fn approval_state(&self, _: &str) -> Result<String, Refusal> {
+            Ok("approved".into())
+        }
+        fn decline_grant(&self, _: &str, _: &str, _: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn revoke_sessions(&self, _: &str) -> usize {
+            0
+        }
+        fn pending_valid(&self) -> Duration {
+            Duration::from_secs(60)
+        }
+        fn repo_roots(&self) -> Result<Vec<PathBuf>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn canonical(&self, path: &Path) -> Option<PathBuf> {
+            path.canonicalize().ok()
+        }
+        fn state_root(&self) -> Option<PathBuf> {
+            None
+        }
+        fn base_path(&self) -> Vec<PathBuf> {
+            vec![PathBuf::from("/bin"), PathBuf::from("/usr/bin")]
+        }
+        fn self_target(&self, _: &[String], _: &Path) -> Option<(PathBuf, PathBuf)> {
+            None
+        }
+        fn new_id(&self) -> String {
+            "id".into()
+        }
+        fn record_security(&self, _: &str, _: Value) {}
+        fn append_activity(&self, _: &Value) {}
+        fn warn(&self, _: &str, _: Value) {}
+        fn note_io(&self, _: &str, _: std::io::Result<()>) {}
+    }
+
+    #[test]
+    fn a_background_child_does_not_hold_the_job() {
+        static HOST: Host = Host;
+        let runs = PeerRuns::new(&HOST);
+        let folder = std::env::temp_dir().canonicalize().unwrap();
+        let job = Arc::new(Job {
+            id: "pr_background".into(),
+            caller: "c".into(),
+            caller_name: "c".into(),
+            family: "f".into(),
+            slug: "s".into(),
+            root: folder.clone(),
+            cwd: folder,
+            branch: "main".into(),
+            commit: "0".into(),
+            argv: vec!["t".into()],
+            created: Instant::now(),
+            settled: Mutex::new(None),
+            withdrawn: AtomicBool::new(false),
+            inner: Mutex::new(Inner {
+                phase: Phase::Running,
+                out: Vec::new(),
+                err: Vec::new(),
+                cut: false,
+            }),
+            changed: Condvar::new(),
+        });
+        let started = Instant::now();
+        let phase = runs.run(&job);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(matches!(
+            phase,
+            Phase::Finished {
+                exit_code: Some(0),
+                timed_out: false
+            }
+        ));
+    }
+}
