@@ -2,6 +2,8 @@
 //! with the same style catalogue, safe zones and `drawtext` pipeline as a render.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use rightkit_captions::{Emphasis, FontFace, SafeZoneCatalog, StyleCatalog, TimedWord};
 use rightkit_engine_host::env::Env;
@@ -15,7 +17,7 @@ use crate::engine::{
     title_font, transcript_path,
 };
 use crate::render::{caption_zone_id, parse_preset};
-use crate::worker::{spawn_ffmpeg, StdioMode, StdioPolicy};
+use crate::worker::capture_ffmpeg;
 use crate::{Access, MediaTools, Project, ProjectError};
 
 /// The host's default look and the sentence shown when no source has a transcript.
@@ -62,12 +64,23 @@ fn sample_words(dir: &Path, fallback: &str) -> Vec<TimedWord> {
         .collect()
 }
 
-/// ffmpeg never shares the host's stdin or stdout: an engine serves its protocol on them.
-fn ffmpeg_stdio() -> StdioPolicy {
-    StdioPolicy {
-        stdin: StdioMode::Null,
-        stdout: StdioMode::Null,
-        stderr: StdioMode::Inherit,
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A preview's own folder for its caption text and frame, so two previews running at once never
+/// write the same file. Removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(under: &Path) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self(under.join(format!(".preview-{}-{n}", std::process::id())))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -79,9 +92,8 @@ fn grab_frame(tools: &MediaTools, media: &Path, duration_ms: i64, out: &Path) ->
         .input(media)
         .texts(["-frames:v", "1"])
         .path(out);
-    spawn_ffmpeg(&tools.ffmpeg, &cmd, ffmpeg_stdio())
-        .and_then(|mut child| child.wait())
-        .map(|s| s.success() && out.is_file())
+    capture_ffmpeg(&tools.ffmpeg, &cmd, FFMPEG_TIMEOUT)
+        .map(|ran| ran.status.success() && out.is_file())
         .unwrap_or(false)
 }
 
@@ -171,8 +183,9 @@ pub fn m_captions_preview(
     };
 
     let out_dir = analysis_dir(dir);
-    let text_dir = out_dir.join(".preview-text");
-    let frame_path = out_dir.join(".preview-frame.png");
+    let scratch = Scratch::new(&out_dir);
+    let text_dir = scratch.0.join("text");
+    let frame_path = scratch.0.join("frame.png");
     let out_path: PathBuf =
         out_dir.join(format!("caption-preview-{style_id}-{}.png", preset.name()));
     if dry_run {
@@ -261,11 +274,12 @@ pub fn m_captions_preview(
     };
     let vf = format!("{fit}{chain},select='eq(n,{preview_frame})'");
     cmd.texts(["-vf", &vf, "-frames:v", "1"]).path(&out_path);
-    let status = spawn_ffmpeg(&tools.ffmpeg, &cmd, ffmpeg_stdio())
-        .and_then(|mut child| child.wait())
-        .map_err(|e| bad(format!("ffmpeg preview failed to start: {e}")))?;
-    if !status.success() || !out_path.is_file() {
-        return Err(bad("ffmpeg did not produce the caption preview"));
+    let ran = capture_ffmpeg(&tools.ffmpeg, &cmd, FFMPEG_TIMEOUT)?;
+    if !ran.status.success() || !out_path.is_file() {
+        return Err(bad(format!(
+            "ffmpeg did not produce the caption preview: {}",
+            ran.stderr.trim()
+        )));
     }
     let modified = std::fs::metadata(&out_path)
         .and_then(|m| m.modified())
@@ -281,4 +295,20 @@ pub fn m_captions_preview(
         "height": h,
         "mtime_ms": modified,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scratch;
+
+    #[test]
+    fn two_previews_get_two_folders_and_each_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (Scratch::new(dir.path()), Scratch::new(dir.path()));
+        assert_ne!(a.0, b.0);
+        std::fs::create_dir_all(&a.0).unwrap();
+        let made = a.0.clone();
+        drop(a);
+        assert!(!made.exists());
+    }
 }
