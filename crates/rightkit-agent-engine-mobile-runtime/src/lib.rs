@@ -1711,7 +1711,7 @@ mod steer_and_credential_tests {
 mod tests {
     use super::*;
 
-    fn config(root: PathBuf) -> RuntimeConfig {
+    pub(super) fn config(root: PathBuf) -> RuntimeConfig {
         RuntimeConfig {
             session_id: "s1".into(),
             workspace_root: root,
@@ -2031,5 +2031,44 @@ mod tests {
         // must not move it.
         assert!(runtime.drain_events().is_empty());
         assert_eq!(runtime.cursor(), 42);
+    }
+}
+
+#[cfg(test)]
+mod long_turn_journal_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_turn_with_more_events_than_are_held_is_journalled_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = tests::config(dir.path().to_path_buf());
+        let runtime = MobileRuntime::new(config).unwrap();
+        let turn = async {
+            for n in 0..600 {
+                runtime
+                    .conduit
+                    .emit(|seq| ProtocolEvent::SessionTitleUpdated {
+                        session_id: "s".into(),
+                        seq,
+                        created_at: String::new(),
+                        title: n.to_string(),
+                    });
+                tokio::task::yield_now().await;
+            }
+        };
+        runtime.mirroring(turn).await;
+        let journal = runtime.journal.lock().unwrap();
+        let mirrored = journal
+            .replay(0)
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    crate::journal::JournalEventKind::ProtocolEvent { .. }
+                )
+            })
+            .count();
+        assert_eq!(mirrored, 600);
     }
 }
