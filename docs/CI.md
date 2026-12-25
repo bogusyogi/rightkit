@@ -85,8 +85,8 @@ What is implemented today:
   each crate's `crates/<x>/Cargo.lock` digest, tool versions, every scan passed) before any upload.
 - `ci.yml` runs no Class A (orthic G17): Class A runs in the gate's own local run before the workflow is dispatched and
   CI is reached only after it, so no hosted job runs the gate's check door. Only
-  the shard and closure jobs build the pinned RustRight gate, for their crates, and keep its compiled crates between
-  runs, never its pass records (`gate-home/cache`). The `hygiene` job keeps the source identity checks, Cargo.lock and
+  the shard and closure jobs stage the verified published RustRight Gate release and allocate a fresh proof home for
+  each job. The compiler store can be reused, but Gate proof homes are never stored or restored. The `hygiene` job keeps the source identity checks, Cargo.lock and
   rustfmt, the secret scan and the import check. Shard and closure jobs `needs: hygiene`, so they start only after
   it succeeds, and receive its result as `RK_SCANS_JOB_RESULT`; a gate job that did not receive that success runs no
   class B work and fails.
@@ -241,11 +241,11 @@ Swift root-manifest check share the `root` job. `ci/shards.json` can change the 
 
 Rust cache paths follow Cargo workspace roots: root members share `. -> target`; a standalone crate with its own workspace uses
 `crates/<name> -> target`. Each workspace is named once per job. Closure cache keys include the sorted crate names, check feature sets and consumer rows. Changing the contents of a job invalidates its previous exact hit. Cache restoration does not establish compile evidence.
-The gate's own build store (`rk-gate-<OS>-<gate>-<toolchain>-<job cache key>-<commit>-<attempt>`) is separate: the gate compiles every
+The gate's own build store (`rk-gate-<OS>-<arch>-<gate release>-<toolchain>-<job cache key>-<commit>-<attempt>`) is separate: the gate compiles every
 crate into one folder, so a Rust job with no store of its own restores the newest store of any Rust job on the same OS, from its own
 branch first and then from `main`. GitHub lets a branch read only its own entries and `main`'s, so a run on `main` is what fills the
-cache for every branch. A failed or timed-out job saves its store too. Pass records are never stored, so a restored store can only
-save compile time. A closure job
+cache for every branch. A failed or timed-out job saves its store too. No Gate proof home enters the cache. Cargo may still reuse
+compiler artifacts, so a warm run is not a cold compile witness. A closure job
 runs plain `cargo check`, which compiles into the repository's `target/`; `rk-setup` caches that folder (`. -> target`), and the job takes
 no other job's gate store. The repository's limit is 10 GB; GitHub removes the entries unused the longest first.
 
