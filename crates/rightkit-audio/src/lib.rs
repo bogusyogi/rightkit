@@ -21,6 +21,7 @@ pub mod bus;
 #[cfg(feature = "capture")]
 pub mod capture;
 pub mod chain;
+pub mod conditioning;
 pub mod ducking;
 pub mod echo;
 pub mod error;

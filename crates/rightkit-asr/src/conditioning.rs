@@ -1,4 +1,3 @@
-//! ASR-facing audio conditioning: `rightkit-dictation-core` owns the code, so every app feeds
-//! Parakeet the same front end.
+//! ASR-facing audio conditioning: `rightkit-audio` owns the code.
 
-pub use rightkit_dictation_core::audio_conditioning::{condition_for_asr, rms};
+pub use rightkit_audio::conditioning::{condition_for_asr, rms};
