@@ -489,3 +489,23 @@ pub fn dictation_language() -> String {
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod diagnostics_switch_tests {
+    use rightkit_dictation_core::settings::SettingsBlob;
+
+    use super::{diagnostics_enabled, replace_runtime_config};
+
+    #[test]
+    fn diagnostics_follow_the_setting_the_app_hands_over() {
+        let _guard = crate::test_support::global_state();
+        crate::test_support::data_root();
+        for switch in [false, true] {
+            replace_runtime_config(SettingsBlob {
+                diagnostics_enabled: Some(switch),
+                ..Default::default()
+            });
+            assert_eq!(diagnostics_enabled(), switch);
+        }
+    }
+}
