@@ -130,6 +130,28 @@ struct RunParams {
     /// Render the timeline as it is: the recipe neither cuts, places music nor sets cards.
     #[serde(default)]
     keep_timeline: bool,
+    /// Where a cut goes on a timeline that already holds clips.
+    #[serde(default)]
+    place: Place,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Place {
+    /// After the last clip.
+    #[default]
+    End,
+    /// Before the first clip.
+    Front,
+}
+
+impl Place {
+    fn as_str(self) -> &'static str {
+        match self {
+            Place::End => "end",
+            Place::Front => "front",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -230,6 +252,22 @@ fn missing_stages(project: &Project, done: &Map<String, Value>) -> Vec<&'static 
             }
         })
         .collect()
+}
+
+/// Moves the clips `ids`, in that order, after the last clip of their track. Linked audio follows.
+fn move_to_end(dir: &Path, ids: &[String]) -> Result<(), ProjectError> {
+    let mut project = Project::open(dir, Access::Write)?;
+    for clip_id in ids {
+        let Some((track, _)) = project.timeline().find_video_clip(clip_id) else {
+            continue;
+        };
+        let to_index = project.timeline().video_tracks[track].clips.len() - 1;
+        let clip_id = clip_id.clone();
+        project
+            .edit(rightkit_timeline::Action::MoveClip { clip_id, to_index })
+            .map_err(|e| bad(format!("cut: {e}")))?;
+    }
+    Ok(())
 }
 
 /// Clip ids on the video tracks, then on the audio tracks.
@@ -509,7 +547,7 @@ pub fn run<H: RecipeHost>(
     // renders again.
     let look = host.finishing(dir)?;
 
-    let signature = json!({
+    let mut signature = json!({
         "framing_approval": if auto_framing { "auto" } else { "review" },
         "style": style,
         "formats": formats,
@@ -523,6 +561,10 @@ pub fn run<H: RecipeHost>(
         "music_level": music_level,
         "finish": recipe.get("finish").cloned().unwrap_or(Value::Null),
     });
+    // Named only when asked for, so that the signatures of earlier runs still match.
+    if q.place == Place::Front {
+        signature["place"] = json!(q.place.as_str());
+    }
     if dry_run {
         return Ok(json!({
             "dry_run": true,
@@ -712,7 +754,12 @@ pub fn run<H: RecipeHost>(
             .get("cut")
             .map(|cut| remove_added(dir, cut, drop_bed))
             .transpose()?;
-        let before = clip_ids(&Project::open(dir, Access::Read)?);
+        let project = Project::open(dir, Access::Read)?;
+        let before = clip_ids(&project);
+        let start = replaced
+            .as_ref()
+            .map_or(project.cursor(), |(start, _)| *start);
+        drop(project);
         let applied = host.call(
             "autoedit.apply",
             &json!({"dir": dir, "preset": style, "sources": sources, "job": stage_job}),
@@ -733,22 +780,29 @@ pub fn run<H: RecipeHost>(
                 return Err(e);
             }
         };
-        if let Some((start, _)) = replaced {
+        let (mut video, mut audio) = clip_ids(&Project::open(dir, Access::Read)?);
+        video.retain(|id| !before.0.contains(id));
+        audio.retain(|id| !before.1.contains(id));
+        // `autoedit.apply` puts its clips first; unless asked for that, they go after the others.
+        let moved = q.place == Place::End && !before.0.is_empty() && !video.is_empty();
+        if moved {
+            move_to_end(dir, &video)?;
+        }
+        if replaced.is_some() || moved {
+            // One undo step, so no undo leaves the cut in front of the user's clips.
             let mut project = Project::open(dir, Access::Write)?;
             project.store.squash(start)?;
             project.save_timeline()?;
         }
         emit_stage(progress, "cut", "done", None, None);
         let p = Project::open(dir, Access::Read)?;
-        let (mut video, mut audio) = clip_ids(&p);
-        video.retain(|id| !before.0.contains(id));
-        audio.retain(|id| !before.1.contains(id));
         let record = json!({
             "cursor": p.cursor(),
             "head": p.store.head_hash(),
             "applied": applied,
             "video": video,
             "audio": audio,
+            "place": q.place.as_str(),
         });
         mark(&mut st, "cut", record)?;
     }
@@ -1000,8 +1054,11 @@ pub fn run<H: RecipeHost>(
     }
 
     save_state(dir, &signature, &st.done)?;
+    // Where the cut on record went; null when the recipe owns none.
+    let placed = st.done.get("cut").and_then(|r| r.get("place")).cloned();
     Ok(json!({
         "status": "done",
+        "placed": placed,
         "job": job,
         "signature": signature,
         "renders": outputs,
@@ -1236,6 +1293,40 @@ mod tests {
         let mut project = Project::open(changed.path(), Access::Write).unwrap();
         project.undo(None).unwrap();
         assert_eq!(clip_ids(&project), first);
+    }
+
+    #[test]
+    fn a_first_cut_goes_after_the_clips_already_there_unless_asked_for_the_front() {
+        for (place, expected) in [
+            ("end", ["user-0", "user-1", "natural-0", "natural-1"]),
+            ("front", ["natural-0", "natural-1", "user-0", "user-1"]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            project_with_video(dir.path());
+            let mut project = Project::open(dir.path(), Access::Write).unwrap();
+            let source = SourceId::new(&"a".repeat(64)).unwrap();
+            for i in 0..2usize {
+                let from = Ticks::from_millis(5000 + i as i64 * 1000);
+                project
+                    .edit(Action::InsertClip {
+                        track_id: "V1".into(),
+                        index: i,
+                        clip: VideoClip {
+                            id: format!("user-{i}"),
+                            source: source.clone(),
+                            source_in: from,
+                            source_out: Ticks(from.0 + Ticks::from_millis(500).0),
+                        },
+                    })
+                    .unwrap();
+            }
+            drop(project);
+            let params = json!({"style": "natural", "place": place});
+            let result = run(&Host, dir.path(), &params, false, &mut |_| {}).unwrap();
+            assert_eq!(result["placed"], place);
+            let (video, _) = clip_ids(&Project::open(dir.path(), Access::Read).unwrap());
+            assert_eq!(video, expected);
+        }
     }
 
     #[test]
