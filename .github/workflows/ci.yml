@@ -168,8 +168,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # gate build's preflight reads the commit's first parent (repository-preflight).
-          fetch-depth: 2
+          # gate build's preflight compares with origin/main and needs their merge base.
+          fetch-depth: 0
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -344,8 +344,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # gate build's preflight reads the commit's first parent (repository-preflight).
-          fetch-depth: 2
+          # gate build's preflight compares with origin/main and needs their merge base.
+          fetch-depth: 0
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
