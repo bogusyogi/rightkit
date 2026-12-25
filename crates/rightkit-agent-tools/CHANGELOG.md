@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13
+
+- Security (not compiled): `task_submit` asks nobody, so it takes the job kinds `agent.request` and `storage.snapshot` only. An acting run is `task_act`, which asks the owner. A host that submitted another kind through this tool gives that kind its own asking tool.
+
 ## 0.4.12
 
 - Additive, moved from a host, not compiled: `utility_specs::{cleanup_specs, uninstall_specs, assist_specs, inbox_specs, task_specs}`, the tool rows of an assistant's utilities, and `exposure::admit`, one call decided against a list of rows.
