@@ -145,6 +145,7 @@ jobs:
           node scripts/ci/chrome-linux-sandbox.mjs
           # The runner pipes core dumps to a collector: a crashed renderer then sits in the kernel for minutes, not yet dead, and
           # nothing can report it. A file pattern with the limit at 0 (set where the tests run) writes none.
+          echo "core_pattern was: $(cat /proc/sys/kernel/core_pattern)"
           sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
@@ -239,6 +240,7 @@ jobs:
           node scripts/ci/chrome-linux-sandbox.mjs
           # The runner pipes core dumps to a collector: a crashed renderer then sits in the kernel for minutes, not yet dead, and
           # nothing can report it. A file pattern with the limit at 0 (set where the tests run) writes none.
+          echo "core_pattern was: $(cat /proc/sys/kernel/core_pattern)"
           sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
