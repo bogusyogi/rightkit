@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Security** (not compiled): `grep` refuses a secret file named as a path, as `read` does.
+- **Security** (not compiled): `grep` refuses a secret file named as a path, as `read` does, and a folder search leaves the same names out (the `.env.example` templates among them).
 
 - **Fixed** (not compiled): the resident service no longer answers a refresh with the stored answer of an identical earlier one, after the files changed.
 

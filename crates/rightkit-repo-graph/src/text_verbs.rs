@@ -490,12 +490,27 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
     let cwd = plain_path(&root);
     let listing = args.iter().any(|arg| LISTING_FLAGS.contains(&arg.as_str()));
     let timeout = Duration::from_millis(GREP_TIMEOUT_MS);
-    let with_args = |base: &[&str]| -> Vec<String> {
+    // The names `read` refuses are left out of a folder search too: `option` words the exclusion
+    // for the tool. They go after the caller's own flags, so no glob of the caller takes them back.
+    let with_args = |base: &[&str], option: &dyn Fn(&str) -> String, at_end: bool| -> Vec<String> {
+        let split = match args.iter().position(|arg| arg == "--") {
+            Some(split) if !at_end => split,
+            _ => args.len(),
+        };
         base.iter()
             .map(|flag| (*flag).to_owned())
-            .chain(args.iter().cloned())
+            .chain(args[..split].iter().cloned())
+            .chain(
+                crate::analysis_scope::SECRET_DENY_PATTERNS
+                    .iter()
+                    .map(|name| option(name)),
+            )
+            .chain(args[split..].iter().cloned())
             .collect()
     };
+    let rg_exclude = |name: &str| format!("--iglob=!{name}");
+    let git_exclude = |name: &str| format!(":(exclude,icase,glob)**/{name}");
+    let grep_exclude = |name: &str| format!("--exclude={name}");
     let rg_base: &[&str] = if listing {
         &["--color", "never"]
     } else {
@@ -507,37 +522,43 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
             "--line-number",
         ]
     };
-    let (tool, outcome) = match run_tool("rg", &cwd, &with_args(rg_base), timeout) {
-        Err(ToolFailure::Missing) => {
-            let git_base: &[&str] = if listing {
-                &["grep", "--no-color"]
-            } else {
-                &["grep", "--no-color", "-n", "-I"]
-            };
-            let in_repository = cwd.join(".git").exists();
-            if in_repository {
-                (
-                    "git grep",
-                    tool_answer(run_git_read(
-                        &cwd,
-                        with_args(git_base),
-                        &tool_options(timeout),
-                    )),
-                )
-            } else {
-                let grep_base: &[&str] = if listing {
-                    &["--color=never", "-r"]
+    let (tool, outcome) =
+        match run_tool("rg", &cwd, &with_args(rg_base, &rg_exclude, false), timeout) {
+            Err(ToolFailure::Missing) => {
+                let git_base: &[&str] = if listing {
+                    &["grep", "--no-color"]
                 } else {
-                    &["--color=never", "-r", "-n", "-H"]
+                    &["grep", "--no-color", "-n", "-I"]
                 };
-                (
-                    "grep",
-                    run_tool("grep", &cwd, &with_args(grep_base), timeout),
-                )
+                let in_repository = cwd.join(".git").exists();
+                if in_repository {
+                    (
+                        "git grep",
+                        tool_answer(run_git_read(
+                            &cwd,
+                            with_args(git_base, &git_exclude, true),
+                            &tool_options(timeout),
+                        )),
+                    )
+                } else {
+                    let grep_base: &[&str] = if listing {
+                        &["--color=never", "-r"]
+                    } else {
+                        &["--color=never", "-r", "-n", "-H"]
+                    };
+                    (
+                        "grep",
+                        run_tool(
+                            "grep",
+                            &cwd,
+                            &with_args(grep_base, &grep_exclude, false),
+                            timeout,
+                        ),
+                    )
+                }
             }
-        }
-        other => ("rg", other),
-    };
+            other => ("rg", other),
+        };
     let (code, bytes, truncated) = match outcome {
         Ok(output) => output,
         Err(ToolFailure::Missing) => {
