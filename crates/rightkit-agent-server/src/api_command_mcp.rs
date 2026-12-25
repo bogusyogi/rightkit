@@ -321,7 +321,7 @@ fn command_mcp_summary(state: &DaemonState, args: &[String]) -> CommandResult {
 }
 
 async fn command_mcp_tools(state: &DaemonState, workspace_args: &[String]) -> CommandResult {
-    let servers = match mcp_command_servers(state, workspace_args) {
+    let mut servers = match mcp_command_servers(state, workspace_args) {
         Ok(servers) => servers,
         Err(e) => return command_err(e),
     };
@@ -332,6 +332,9 @@ async fn command_mcp_tools(state: &DaemonState, workspace_args: &[String]) -> Co
         ));
     }
 
+    // Discovery starts the servers, so one this channel may not use is left out before it.
+    let channels = mcp_command_manager(&servers);
+    servers.retain(|server| channels.is_channel_allowed(&server.name, "desktop"));
     let manager = mcp_command_manager(&servers);
     let result =
         tokio::time::timeout(std::time::Duration::from_secs(12), manager.discover_all()).await;
@@ -339,11 +342,6 @@ async fn command_mcp_tools(state: &DaemonState, workspace_args: &[String]) -> Co
         Ok(tools) => tools,
         Err(_) => return command_err("MCP tools probe timed out."),
     };
-    tools.retain(|tool| {
-        rightkit_mcp::agent_mcp::parse_qualified_name(&tool.name)
-            .map(|(server, _)| manager.is_channel_allowed(&server, "desktop"))
-            .unwrap_or(true)
-    });
     tools.retain(|tool| {
         rightkit_mcp::agent_mcp::parse_qualified_name(&tool.name)
             .map(|(server, _)| manager.is_tool_allowed_by_mutating_policy(&server, tool))

@@ -381,7 +381,10 @@ async fn ensure_session_bound(
     if session_id.trim().is_empty() {
         return Err(acp::AcpError::invalid_params("sessionId must not be empty"));
     }
-    let existing = client.list_sessions().await.unwrap_or_default();
+    // An unread list does not mean the session is new.
+    let existing = client.list_sessions().await.map_err(|error| {
+        acp::AcpError::internal_error(format!("failed to list sessions: {error}"))
+    })?;
     let known = existing
         .iter()
         .find(|row| row.get("id").and_then(Value::as_str) == Some(session_id));
