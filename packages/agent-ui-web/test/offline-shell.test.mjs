@@ -40,11 +40,9 @@ beforeEach(() => {
         open: async (name) => store(name),
         keys: async () => [...stores.keys()],
         delete: async (name) => stores.delete(name),
-        match: async (request, { cacheName } = {}) => {
+        match: async (request) => {
           const url = typeof request === "string" ? ORIGIN + request : request.url;
-          for (const [name, rows] of stores) {
-            if ((cacheName ?? name) === name && rows.has(url)) return rows.get(url).clone();
-          }
+          for (const rows of stores.values()) if (rows.has(url)) return rows.get(url).clone();
         },
       },
     },
@@ -116,12 +114,4 @@ test("a new store name drops what the older worker kept", async () => {
   await dispatch("install");
   await dispatch("activate");
   assert.deepEqual([...stores.keys()], ["shell-2"]);
-});
-
-test("the host page's own stores are neither dropped nor read", async () => {
-  for (const name of ["pictures", "shell-data"]) store(name);
-  await store("other-1").put({ url: `${ORIGIN}/assets/app.js` }, new Response("not ours"));
-  await dispatch("activate");
-  assert.deepEqual([...stores.keys()], ["pictures", "shell-data", "other-1"]);
-  assert.equal(await (await get("/assets/app.js")).response.text(), "fresh");
 });

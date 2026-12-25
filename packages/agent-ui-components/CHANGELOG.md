@@ -1,7 +1,6 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
-- Fixed, not compiled: `useSessionViewState` started at `ask`, so a chat whose permission mode was never read showed Ask. It starts at `null`; `permissionMode` is now `PermissionMode | null`.
 - Security, not compiled: `buildConnectionLabel` called `http://localhost:80@evil.example` the local engine; it now reads the host with `new URL()` and says `unreadable address` when it cannot.
 - Fixed, not compiled: the files tree did not follow focus when its element appeared after the first render, so Enter opened the previously active row instead of the focused one. Not compiled.
 - Recovery view offers, conductor row state, menu picks, composer prompt choice, external conductor notice, compaction offer and disabled paste move from the desktop app. `modelMenuActions` returns `openModelSettings`. Not compiled.

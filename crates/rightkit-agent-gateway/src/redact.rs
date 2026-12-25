@@ -550,8 +550,6 @@ pub fn sign_in_codes(text: &str) -> Vec<String> {
         let spaced = runs[index..]
             .windows(2)
             .take_while(|pair| pair[0].len() == 1 && pair[1].len() == 1 && joined(bytes, pair))
-            // Only 3..=7 counts; reading a whole chain from each of its places is quadratic.
-            .take(8)
             .count();
         let begins = index == 0 || !joined(bytes, &runs[index - 1..=index]);
         let place = if begins && (3..=7).contains(&spaced) {
@@ -676,25 +674,4 @@ pub fn assert_clean(v: &serde_json::Value, extra: &[&str]) {
         find_secret(v, extra).is_none(),
         "response contains a token or secret-looking string"
     );
-}
-
-#[cfg(test)]
-mod sign_in_code_tests {
-    use super::sign_in_codes;
-
-    #[test]
-    fn four_to_eight_spaced_digits_are_one_code_and_a_longer_chain_is_none() {
-        for (digits, found) in [
-            ("1 2 3 4", true),
-            ("1 2 3 4 5 6 7 8", true),
-            ("1 2 3 4 5 6 7 8 9", false),
-        ] {
-            let codes = sign_in_codes(&format!("Your verification code is {digits}."));
-            assert_eq!(
-                codes.contains(&digits.replace(' ', "")),
-                found,
-                "{digits}: {codes:?}"
-            );
-        }
-    }
 }

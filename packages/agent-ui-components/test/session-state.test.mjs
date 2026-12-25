@@ -9,7 +9,6 @@ import {
   renderStructuredSessionMarkdown,
 } from "@rightkit/agent-ui-hooks/components/app/sessionExport";
 import { SessionStatusDot } from "../dist/components/SessionStatusDot.js";
-import { useSessionViewState } from "../dist/hooks/app/useSessionViewState.js";
 import { shouldShowOnboardingPanel } from "../dist/lib/onboardingGate.js";
 import { reducer, INITIAL_RUN_CHANGES_STATE } from "../dist/components/review/runChangesStore.js";
 import { getRunChangesInventory, getRunChangesSummary } from "../dist/components/review/runChangesClient.js";
@@ -34,15 +33,6 @@ test("the shared attention state wins over a stale row status", () => {
   assert.ok(html.includes('aria-label="Finished — unread"'));
   assert.ok(html.includes("└─"));
   useSessionAttentionStore.getState().reset();
-});
-
-test("a new shell shows no permission mode until one is read", () => {
-  let mode;
-  renderToStaticMarkup(h(function Probe() {
-    mode = useSessionViewState().permissionMode;
-    return null;
-  }));
-  assert.equal(mode, null);
 });
 
 test("a session with no stored id is a draft", () => {

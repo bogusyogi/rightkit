@@ -1,7 +1,6 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
-- Fixed, not compiled: the skill library check left the files of an unreadable folder out and still passed. It is now an error.
 - Additive. Feature `skill-library`: `library` checks a packaged skill library against the format rules and builds its manifest, `library::package` builds its deterministic `.tar.gz` and release record, `manifest::strict` reads the strict frontmatter, and the program `rightkit-skill-library` runs `manifest` and `package`. The host passes its name lists (`LibraryNames`). Moved from a host's Python tools. New optional dependency `flate2` on C zlib. Not compiled or run.
 - Fixed: a rejected skill was left out of the triggered and listed skills in silence, its deny list with it. The file and the reason are now written to standard error. Not compiled.
 - Fixed: a limit key written `disallowed-tools` or in another letter case did not set the limit. It does now; in a `+++` manifest a spelling or place that is not read rejects the skill. Not compiled.

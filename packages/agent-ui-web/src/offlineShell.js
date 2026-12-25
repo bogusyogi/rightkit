@@ -2,7 +2,7 @@
 // Load it with importScripts() from the worker file the host serves, then call serveOfflineShell once.
 "use strict";
 
-// cache: name of the store, ending in its version (`shell-2`); a new version drops the older ones. Other stores are left alone.
+// cache: name of the store; a new name drops what an older worker kept.
 // shell: paths stored at install, with the static files the fallback page names. fallback: the page shown when a navigation fails.
 // assets: path prefixes of the host's static files.
 // Only shell and asset paths are ever read from or written to the store. Every other request, a
@@ -28,20 +28,16 @@ globalThis.serveOfflineShell = function serveOfflineShell({ cache, shell, fallba
     await store.addAll([...new Set(named)]);
   }
 
-  // Stores of the host page share the origin: only this name under another version is ours.
-  const family = cache.replace(/[\d.]+$/, "");
-  const isOlder = (name) => name !== cache && name.startsWith(family) && /^[\d.]+$/.test(name.slice(family.length));
-
   worker.addEventListener("activate", (event) => {
     event.waitUntil(
       caches.keys()
-        .then((names) => Promise.all(names.filter(isOlder).map((name) => caches.delete(name))))
+        .then((names) => Promise.all(names.filter((name) => name !== cache).map((name) => caches.delete(name))))
         .then(() => worker.clients.claim()),
     );
   });
 
   async function load(request) {
-    const kept = await caches.match(request, { cacheName: cache });
+    const kept = await caches.match(request);
     if (kept) return kept;
     const response = await worker.fetch(request);
     if (response.status === 200) {
@@ -55,7 +51,7 @@ globalThis.serveOfflineShell = function serveOfflineShell({ cache, shell, fallba
     const { request } = event;
     const url = new URL(request.url);
     if (request.method !== "GET" || url.origin !== worker.location.origin) return;
-    if (request.mode === "navigate") event.respondWith(worker.fetch(request).catch(() => caches.match(fallback, { cacheName: cache })));
+    if (request.mode === "navigate") event.respondWith(worker.fetch(request).catch(() => caches.match(fallback)));
     else if (isStatic(url.pathname)) event.respondWith(load(request));
   });
 };
