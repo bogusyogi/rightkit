@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { assertSomethingSelected, gateStartBase, gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -59,13 +59,14 @@ async function main() {
   if (process.argv.includes("--verify-admission")) return;
   const family = argOf("--family");
   if (process.argv.includes("--family") && family !== "shards" && family !== "closure") throw new Error("--family is shards or closure");
-  let parent = git("rev-parse", "--verify", "HEAD^").stdout.trim();
-  // The closure runs on a branch before it merges: it diffs from where the branch left main, so every commit counts.
-  if (family === "closure") {
-    const forked = git("merge-base", "HEAD", "origin/main");
-    if (forked.status !== 0) throw new Error("cannot find where the commit left origin/main; refusing to check the last commit alone");
-    if (forked.stdout.trim() !== git("rev-parse", "--verify", "HEAD").stdout.trim()) parent = forked.stdout.trim();
-  }
+  const forked = git("merge-base", "HEAD", "origin/main");
+  // The closure runs on a branch before it merges: it never checks the last commit alone.
+  if (family === "closure" && forked.status !== 0) throw new Error("cannot find where the commit left origin/main; refusing to check the last commit alone");
+  const parent = gateStartBase({
+    head: git("rev-parse", "--verify", "HEAD").stdout.trim(),
+    parent: git("rev-parse", "--verify", "HEAD^").stdout.trim(),
+    forked: forked.stdout.trim(),
+  });
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
   const shards = shardsConfig(JSON.parse(fs.readFileSync(path.join(ROOT, "ci/shards.json"), "utf8")));
 
@@ -103,6 +104,7 @@ async function main() {
     output[`${runner.key}_base`] = selection.base ?? "";
     summary.push(`| ${runner.label} | ${how}${selection.base ? ` ${selection.base.slice(0, 10)}` : ""} | ${selection.rust.test.length} | ${selection.rust.check.length} | ${selection.npm.test.length} | ${selection.root.length} | ${selection.swift.length} | ${plan.shards.length} | ${plan.closure.length} |`);
   }
+  assertSomethingSelected(selections);
   const hygiene = planHygiene(selections);
   output.evidence = JSON.stringify(evidence);
   // A run proves a baseline for later diffs only if it verified every unit; a named subset proves just itself.

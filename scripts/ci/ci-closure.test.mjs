@@ -42,7 +42,8 @@ test("each workflow plans and judges its own family; the plan sees the whole bra
   }
   assert.deepEqual(CLOSURE.jobs.summary.needs, ["private-repo-guard", "plan", "hygiene", "closure-windows", "closure-macos"]);
   const plan = read("./ci-plan.mjs");
-  assert.match(plan, /if \(family === "closure"\) \{\s*const forked = git\("merge-base", "HEAD", "origin\/main"\);\s*if \(forked\.status !== 0\) throw/);
+  assert.match(plan, /if \(family === "closure" && forked\.status !== 0\) throw/);
+  assert.match(plan, /const parent = gateStartBase\(\{[^}]*forked: forked\.stdout\.trim\(\),/);
   // A run that leaves dependents to ci-closure.yml proves no baseline.
   assert.match(plan, /output\.proves_baseline = String\(request\?\.kind === "all" && selections\.every\(\(s\) => s\.rust\.check\.length === 0\)\);/);
 });
