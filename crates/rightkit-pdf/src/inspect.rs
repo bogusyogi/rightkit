@@ -3553,6 +3553,44 @@ mod tests {
     }
 
     #[test]
+    fn a_number_given_by_reference_inside_an_array_keeps_its_place() {
+        let mut doc = Document::with_version("1.7");
+        let width = Object::Reference(doc.add_object(Object::Integer(556)));
+        let first = Object::Reference(doc.add_object(Object::Integer(3)));
+        let edge = Object::Reference(doc.add_object(Object::Integer(400)));
+
+        let font = dictionary! {
+            "FirstChar" => 65,
+            "LastChar" => 67,
+            "Widths" => vec![278.into(), width.clone(), 500.into()],
+        };
+        let (_, first_char, _, widths) = parse_simple_widths(&doc, &font);
+        assert_eq!((first_char, widths), (65, vec![278.0, 556.0, 500.0]));
+
+        let descendant = dictionary! {
+            "W" => vec![
+                first,
+                Object::Array(vec![width.clone(), 500.into()]),
+                10.into(),
+                11.into(),
+                width,
+            ],
+        };
+        let font = dictionary! { "DescendantFonts" => vec![Object::Dictionary(descendant)] };
+        let (_, map, complete) = parse_cid_widths(&doc, &font);
+        assert!(complete);
+        for (cid, expected) in [(3, 556.0), (4, 500.0), (10, 556.0), (11, 556.0)] {
+            assert_eq!(map.get(&cid), Some(&expected), "{cid}");
+        }
+
+        let page = dictionary! { "MediaBox" => vec![0.into(), 0.into(), edge.clone(), edge] };
+        assert_eq!(
+            resolve_rect(&doc, &page, b"MediaBox"),
+            Some([0.0, 0.0, 400.0, 400.0])
+        );
+    }
+
+    #[test]
     fn single_tj_produces_one_editable_island() {
         let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
         let graph = inspect(&doc);
