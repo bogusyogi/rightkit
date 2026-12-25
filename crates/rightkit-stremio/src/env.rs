@@ -37,6 +37,29 @@ impl std::fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
+/// A failed request in words that repeat nothing of the address.
+fn failure(error: &rightkit_http::HttpError) -> String {
+    use rightkit_http::HttpError;
+    match error {
+        HttpError::Timeout { .. } => "the request timed out".into(),
+        HttpError::Status { status, .. } => format!("HTTP {status}"),
+        HttpError::BodyTooLarge { limit } => format!("the answer is larger than {limit} bytes"),
+        HttpError::AddressDenied { .. } => "the address is not public".into(),
+        HttpError::HttpsRequired { .. } => "https is required".into(),
+        HttpError::RedirectRefused { .. } => "a redirect was refused".into(),
+        _ => "the request failed".into(),
+    }
+}
+
+/// Where JSON was not what was expected, without the parser's message: it quotes the values it read.
+fn misshapen(error: &serde_json::Error) -> String {
+    format!(
+        "unexpected JSON at line {} column {}",
+        error.line(),
+        error.column()
+    )
+}
+
 /// The bounds of every request.
 #[derive(Debug, Clone, Copy)]
 pub struct WebLimits {
@@ -78,6 +101,8 @@ impl Web {
         request: Request<IN>,
     ) -> Result<(OUT, String), HostError> {
         let (parts, body) = request.into_parts();
+        // Errors name the host only: a path or query can carry the person's key.
+        let host = parts.uri.host().unwrap_or("the server").to_owned();
         let method = match parts.method {
             http::Method::GET => rightkit_http::Method::Get,
             http::Method::POST => rightkit_http::Method::Post,
@@ -96,9 +121,9 @@ impl Web {
         let response = self
             .client
             .send(&req)
-            .map_err(|e| HostError::Fetch(e.to_string()))?;
-        let answer =
-            serde_json::from_slice(&response.body).map_err(|e| HostError::Serde(e.to_string()))?;
+            .map_err(|e| HostError::Fetch(format!("{host}: {}", failure(&e))))?;
+        let answer = serde_json::from_slice(&response.body)
+            .map_err(|e| HostError::Serde(format!("{host}: {}", misshapen(&e))))?;
         Ok((answer, response.final_url().to_owned()))
     }
 }
@@ -136,7 +161,7 @@ impl Storage {
         match std::fs::read(self.dir.join(storage_file_name(key))) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
-                .map_err(|e| HostError::Read(e.to_string())),
+                .map_err(|e| HostError::Read(misshapen(&e))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(HostError::Read(e.to_string())),
         }
@@ -171,5 +196,31 @@ mod tests {
         assert_eq!(storage_file_name("profile"), "profile.json");
         assert_eq!(storage_file_name("../etc/passwd"), "___etc_passwd.json");
         assert_eq!(storage_file_name("library_recent"), "library_recent.json");
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_refused_request_does_not_repeat_the_address() {
+        let web = Web::new(
+            "test",
+            WebLimits {
+                max_body_bytes: 1024,
+                max_redirects: 0,
+                request_timeout: Duration::from_secs(5),
+            },
+        );
+        for address in [
+            "http://a.example/secret-key/manifest.json",
+            "https://127.0.0.1/secret-key/manifest.json",
+        ] {
+            let request = Request::get(address).body(()).expect("request");
+            let refused = web
+                .fetch::<_, serde_json::Value>(request)
+                .expect_err(address);
+            assert!(
+                !format!("{refused:?}").contains("secret-key"),
+                "{refused:?}"
+            );
+        }
     }
 }

@@ -34,7 +34,7 @@ pub fn resolve(candidate: &Candidate) -> Result<Value> {
         }),
         Candidate::External { url } => json!({ "kind": "external", "url": url }),
         Candidate::Unsupported { reason } => {
-            return Err(StremioError::new("stream_unsupported", reason.clone()))
+            return Err(StremioError::new("stream_unsupported", *reason))
         }
     })
 }
