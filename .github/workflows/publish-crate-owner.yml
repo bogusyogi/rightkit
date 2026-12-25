@@ -8,7 +8,7 @@
 # Each crate is linted, tested and packaged on that system, with the tools of the branch it was started from (the commit's own
 # scripts/ci is replaced by the branch's), and a crate the system does not list (check-systems.mjs) is refused by name in plan.
 name: publish-crate-owner
-run-name: publish-crate-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}${{ inputs.only != '' && ' only' || '' }}: ${{ inputs.crates }}
+run-name: "publish-crate-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}${{ inputs.only != '' && ' only' || '' }}: ${{ inputs.crates }}"
 on:
   workflow_dispatch:
     inputs:

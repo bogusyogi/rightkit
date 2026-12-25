@@ -2,7 +2,7 @@
 # takes them, then built and imported (scripts/ci/live-consumer.mjs). Nothing is published; the job holds no secret and no environment.
 #   gh workflow run check-live-consumer.yml --repo bogusyogi/rightkit --ref main -f crates="rightkit-fs@0.1.2" -f packages="@rightkit/logs@0.1.6"
 name: check-live-consumer
-run-name: check-live-consumer ${{ inputs.system }}: ${{ inputs.crates }} ${{ inputs.packages }}
+run-name: "check-live-consumer ${{ inputs.system }}: ${{ inputs.crates }} ${{ inputs.packages }}"
 on:
   workflow_dispatch:
     inputs:

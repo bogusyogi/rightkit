@@ -8,7 +8,7 @@
 # holds no key and reads the runs (scripts/ci/publish-npm-proof.mjs); the publish job, which holds the key, starts only after it passed.
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha> -f proof_runs="<run-id>"
 name: publish-npm-owner
-run-name: publish-npm-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}: ${{ inputs.package }}
+run-name: "publish-npm-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}: ${{ inputs.package }}"
 on:
   workflow_dispatch:
     inputs:
