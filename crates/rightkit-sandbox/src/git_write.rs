@@ -410,7 +410,11 @@ mod tests {
             std::fs::read_to_string(repo.join("a.txt")).unwrap(),
             "side\n"
         );
-        assert!(repo.join("inside").exists(), "the filter did not run");
+        assert!(
+            repo.join("inside").exists(),
+            "the filter did not run: {}",
+            said(&output)
+        );
         assert!(!outside.exists(), "the filter left the sandbox");
     }
 
