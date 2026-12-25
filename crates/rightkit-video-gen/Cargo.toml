@@ -19,7 +19,7 @@ rightkit-job-queue = { version = "0.6.4", path = "../rightkit-job-queue", defaul
 rightkit-media-gen-client = { version = "0.1.3", path = "../rightkit-media-gen-client" }
 rightkit-review = { version = "0.6.2", path = "../rightkit-review", features = ["render-qa"] }
 rightkit-timeline = { version = "0.1.2", path = "../rightkit-timeline" }
-rightkit-video-project = { version = "0.1.6", path = "../rightkit-video-project", features = ["engine-commands"] }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", features = ["engine-commands"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0" }
 

@@ -46,10 +46,7 @@ impl Default for PlanParams {
             output_width: 1080,
             output_height: 1920,
             zoom: 1.0,
-            smoothing: SmoothingParams {
-                dead_zone: 0.02,
-                ..SmoothingParams::default()
-            },
+            smoothing: SmoothingParams::default(),
             min_tracked_fraction: 0.5,
             min_mean_confidence: 0.35,
             anchor_window_ms: 4000,

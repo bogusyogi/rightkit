@@ -2,7 +2,7 @@
 
 ## 0.3.1
 
-- **Changed:** `track` is now a re-export of `rightkit_video_project::reframe_track`, which holds this crate's code; `rightkit-video-project` is no longer optional. The path is deprecated and stays for hosts. Planning behaves as before; `SmoothingParams::default()` itself now has no dead zone, so a direct caller of `track` sets `dead_zone: 0.02` for the old behaviour. Not compiled. (RightKit audit C3)
+- **Changed:** `track` is now a re-export of `rightkit_video_project::reframe_track`, which holds this crate's code; `rightkit-video-project` is no longer optional. The path is deprecated and stays for hosts. `track::SmoothingParams` and its 0.02 dead zone are unchanged for this crate\'s callers. Not compiled. (RightKit audit C3)
 
 ## 0.3.0
 
