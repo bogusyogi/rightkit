@@ -188,7 +188,8 @@ fn replace_case_insensitive(input: &str, replacements: &[(&str, String)]) -> Str
     for (needle, replacement) in replacements {
         let mut cursor = 0usize;
         loop {
-            let haystack = out[cursor..].to_lowercase();
+            // ASCII only, so a place found here is the same place in `out`; the words are ASCII.
+            let haystack = out[cursor..].to_ascii_lowercase();
             let Some(pos) = haystack.find(needle) else {
                 break;
             };
