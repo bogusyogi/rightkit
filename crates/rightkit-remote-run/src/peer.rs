@@ -21,6 +21,8 @@ use crate::{
 };
 
 const RUN_MAX: Duration = Duration::from_secs(3 * 60 * 60);
+/// How long a finished job's output is still waited for.
+const DRAIN_MAX: Duration = Duration::from_secs(2);
 const GIT_MAX: Duration = Duration::from_secs(5 * 60);
 const STOP_WAIT: Duration = Duration::from_secs(30);
 const KEEP: Duration = Duration::from_secs(30 * 60);
@@ -1129,8 +1131,16 @@ impl PeerRuns {
                 Err((code, message)) => failed(&code, message),
             };
         }
-        let mut child = match self.command(&program, &args, &job.cwd).spawn() {
-            Ok(child) => child,
+        // The owned child ends its whole tree, also after the direct child has exited.
+        let owned = rightkit_child_process::OwnedCommand::from_command(
+            self.command(&program, &args, &job.cwd),
+        );
+        let spawned = owned.spawn().and_then(|child| {
+            let exit = child.process_handle()?;
+            Ok((child, exit))
+        });
+        let (mut child, exit) = match spawned {
+            Ok(spawned) => spawned,
             Err(e) => {
                 return failed(
                     "spawn_failed",
@@ -1141,39 +1151,44 @@ impl PeerRuns {
         lock(&job.inner).phase = Phase::Running;
         job.changed.notify_all();
         let readers: Vec<_> = [
-            child.stdout.take().map(|s| pump(job.clone(), s, false)),
-            child.stderr.take().map(|s| pump(job.clone(), s, true)),
+            child.take_stdout().map(|s| pump(job.clone(), s, false)),
+            child.take_stderr().map(|s| pump(job.clone(), s, true)),
         ]
         .into_iter()
         .flatten()
         .collect();
+        // The exit is watched without reaping, so that what the child left running can still be ended.
         let waited = rightkit_wait::named("a peer job to exit").poll_until(
             Instant::now() + RUN_MAX,
             Duration::from_millis(100),
             || {
                 if job.withdrawn.load(Ordering::SeqCst) {
-                    return Some(None);
+                    return Some(());
                 }
-                match child.try_wait() {
-                    Ok(Some(status)) => Some(Some(status)),
-                    Ok(None) => None,
-                    Err(_) => Some(None),
+                match exit.wait_exited_timeout(Duration::ZERO) {
+                    Ok(false) => None,
+                    Ok(true) | Err(_) => Some(()),
                 }
             },
         );
-        let (status, timed_out) = match waited {
-            Some(Some(status)) => (Some(status), false),
-            Some(None) => {
-                self.stop_child(&mut child);
-                (child.wait().ok(), false)
-            }
-            None => {
-                self.stop_child(&mut child);
-                (child.wait().ok(), true)
+        let timed_out = waited.is_none();
+        let status = match child.terminate_tree() {
+            Ok(status) => Some(status),
+            Err(error) => {
+                host.warn(
+                    "peer_run.kill_failed",
+                    json!({ "error": error.to_string() }),
+                );
+                None
             }
         };
+        // Something that left the group may still hold a pipe: the job does not wait for it.
+        let ended = Instant::now();
+        while readers.iter().any(|reader| !reader.is_finished()) && ended.elapsed() < DRAIN_MAX {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         for reader in readers {
-            if reader.join().is_err() {
+            if reader.is_finished() && reader.join().is_err() {
                 host.warn("peer_run.reader_panicked", json!({}));
             }
         }
