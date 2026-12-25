@@ -67,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     let (asked, refused, titles) = (Log::default(), Log::default(), Log::default());
+    let closed = Log::default();
     let server_log = asked.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -78,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (refusing, refusals) = std::sync::mpsc::channel::<String>();
     let (off, seen) = (refused.clone(), titles.clone());
+    let (gone, said_closed) = (closed.clone(), closed.clone());
     let profile = std::env::temp_dir().join(format!("content-views-guard-{}", std::process::id()));
     let redirecting = profile.with_extension("redirecting");
     let app = tauri::Builder::default()
@@ -95,7 +97,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     max_popups: 3,
                 },
                 ViewHooks {
-                    on_off_list: Arc::new(move |_, url| {
+                    on_off_list: Arc::new(move |key, url, view_closed| {
+                        if view_closed {
+                            add(&gone, key.to_owned());
+                        }
                         add(&off, url.path().to_owned());
                         if refusing.send(url.path().to_owned()).is_err() {
                             eprintln!("refused after the end: {url}");
@@ -169,6 +174,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         refused.iter().filter(|p| *p == "/out-start").count() == 1,
                     ),
                     ("its view is closed on macOS", !mac || !views.exists("b")),
+                    (
+                        "and is reported closed",
+                        !mac || lines(&said_closed).iter().any(|key| key == "b"),
+                    ),
                     ("the page asked", answered.is_some()),
                     ("nothing was granted", !says("granted")),
                     ("nothing was left waiting", !says("no answer")),
