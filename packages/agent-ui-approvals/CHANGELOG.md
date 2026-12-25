@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security fixed, not compiled: the text shown for a shell approval was the command alone, so a person approved without seeing that it keeps running in the background or in which folder it runs. The settings the call asks for (`run_in_background`, `workdir` and the others) are now listed above the command. Not compiled.
 - `useAgentsSettingsModel()` gives `limits`, the file limits in megabytes.
 - Written, not compiled. The agent settings model gives `pairing.nameMaxLength`, the agent registry's limit of 80.
 - Added `approvalPolicySource`, moved from the desktop app. Not compiled.

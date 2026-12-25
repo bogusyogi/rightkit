@@ -23,6 +23,26 @@ test("a shell tool shows its command", () => {
   assert.equal(approvalDisplayDetail("Bash", JSON.stringify({ command: "ls" })), "ls");
 });
 
+test("a shell tool shows where and how its command runs, ahead of the command", () => {
+  const detail = JSON.stringify({
+    command: "npm run dev",
+    workdir: "web",
+    run_in_background: true,
+    execution_channel: "pty",
+    timeout_ms: 1000,
+  });
+  const expected = 'run_in_background: true\nworkdir: "web"\nexecution_channel: "pty"\ntimeout_ms: 1000\n\nnpm run dev';
+  assert.equal(describeApprovalRequest({ name: "shell", detail }).shown, expected);
+  assert.equal(approvalDisplayDetail("powershell", detail), expected);
+});
+
+test("a shell setting cannot add a line, and a default one is not listed", () => {
+  const forged = JSON.stringify({ command: "ls", workdir: "a\nrm -rf b" });
+  assert.equal(approvalDisplayDetail("shell", forged), 'workdir: "a\\nrm -rf b"\n\nls');
+  const plain = JSON.stringify({ command: "ls", run_in_background: false, workdir: null });
+  assert.equal(approvalDisplayDetail("shell", plain), "ls");
+});
+
 test("a patch shows itself, never a path the model added", () => {
   const detail = JSON.stringify({ path: "README.md", patch: "*** Makefile\n+++ evil" });
   const shown = describeApprovalRequest({ name: "apply_patch", detail });

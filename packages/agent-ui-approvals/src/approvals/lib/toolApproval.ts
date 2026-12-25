@@ -1,13 +1,39 @@
+/** The arguments besides `command` that change how or where a shell tool runs it, vendor shells' included. */
+const SHELL_SETTINGS = [
+  "run_in_background",
+  "workdir",
+  "cwd",
+  "execution_channel",
+  "pty_size",
+  "timeout_ms",
+  "timeout",
+  "dangerouslyDisableSandbox",
+  "sandbox_permissions",
+  "with_escalated_permissions",
+  "additional_permissions",
+];
+
 /**
- * The text to show for a request. The tool's true name chooses which argument sums it up: the
- * command of a shell tool, the path of a file tool. A tool reads no other keys, and the model can
- * add any, so every other tool is shown with all its arguments.
+ * A shell command with the settings it asks for. They come first, so a long command cannot push them
+ * out of view, and as JSON, so a value cannot add a line of its own.
+ */
+function shellText(args: Record<string, unknown>, command: string): string {
+  const settings = SHELL_SETTINGS.filter(
+    (key) => args[key] !== undefined && args[key] !== null && args[key] !== false,
+  ).map((key) => `${key}: ${JSON.stringify(args[key])}`);
+  return settings.length > 0 ? `${settings.join("\n")}\n\n${command}` : command;
+}
+
+/**
+ * The text to show for a request. The tool's true name chooses which arguments sum it up: the
+ * command of a shell tool with its settings, the path of a file tool. The model can add any key,
+ * so every other tool is shown with all its arguments.
  */
 export function approvalDisplayDetail(name: string, detail: string): string {
   try {
     const parsed = JSON.parse(detail) as Record<string, unknown>;
     const kind = approvalKind(name);
-    if (kind === "command" && typeof parsed.command === "string") return parsed.command;
+    if (kind === "command" && typeof parsed.command === "string") return shellText(parsed, parsed.command);
     // A patch names its own files; a `path` beside it is text the tool ignores.
     if (name === "apply_patch") return typeof parsed.patch === "string" ? parsed.patch : detail;
     if (kind === "edit" && typeof parsed.path === "string") return parsed.path;
