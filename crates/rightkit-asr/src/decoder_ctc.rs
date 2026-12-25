@@ -197,3 +197,12 @@ impl ParakeetDecoder {
         self.pad_token_id
     }
 }
+
+#[cfg(test)]
+mod word_time_tests {
+    #[test]
+    fn a_word_at_the_first_model_step_starts_at_80_ms() {
+        let start = super::frame_seconds(1, 160, 16_000);
+        assert!((start - 0.08).abs() < 1e-6, "{start}");
+    }
+}
