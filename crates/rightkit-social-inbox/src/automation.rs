@@ -819,12 +819,8 @@ fn process_event(
     let version = rightkit_social_publish::api_versions::pinned("facebook")
         .map(|p| p.version)
         .unwrap_or("v25.0");
-    let url = format!(
-        "{base}/{}/{}/{version}/{}/messages",
-        percent_encode(&ev.platform),
-        percent_encode(&account_id),
-        percent_encode(&account_id)
-    );
+    // The same Graph form as every other call: the version, then the account.
+    let url = format!("{base}/{version}/{}/messages", percent_encode(&account_id));
 
     // Claim, under the rate limit, in one transaction.
     let limit = per_hour(store, &scope)?;
