@@ -882,6 +882,12 @@ mod think_tag_tests {
     }
 
     #[test]
+    fn a_closing_tag_the_answer_talks_about_stays() {
+        let (t, _) = strip_think_tags("Close the block with </think> at the end.");
+        assert_eq!(t, "Close the block with </think> at the end.");
+    }
+
+    #[test]
     fn removes_orphaned_closing_tag_from_visible_content() {
         let (t, r) = strip_think_tags("</think>I have the lay of the land.");
         assert_eq!(t, "I have the lay of the land.");
