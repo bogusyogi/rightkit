@@ -159,11 +159,12 @@ impl Hub {
         self.max_warm_override = max_warm.map(|n| n.min(3));
     }
 
-    /// Restore remembered places (already stripped) at startup.
+    /// Restore remembered places (already stripped) at startup. A saved address that would not be
+    /// remembered today is dropped.
     pub fn restore_last_urls(&mut self, urls: impl IntoIterator<Item = (String, Url)>) {
         for (id, url) in urls {
             if let Some(svc) = self.registry.get(&id)
-                && let Some(safe) = svc.safe_url(&url)
+                && let Some(safe) = svc.place_url(&url)
             {
                 self.last_url.insert(id, safe);
             }
@@ -588,7 +589,7 @@ impl Hub {
 
     fn remember(&mut self, host: &dyn ServiceHost, svc: &Service) {
         if let Some(url) = host.current_url(svc)
-            && let Some(safe) = svc.safe_url(&url)
+            && let Some(safe) = svc.place_url(&url)
         {
             self.last_url.insert(svc.id.clone(), safe);
         }
@@ -835,6 +836,73 @@ mod tests {
             h.remembered("netflix").map(Url::as_str),
             Some("https://www.netflix.com/watch/1")
         );
+    }
+
+    const GOOGLE_SIGN_IN: &str = "https://accounts.google.com/v3/signin/challenge/pwd";
+
+    fn signing_in() -> Hub {
+        let json = r#"{"defaults":{},"groups":{"google":["google.com"]},"services":[
+            {"id":"youtube","name":"YouTube","home":"https://www.youtube.com/",
+             "allow":["youtube.com","@google"],"keepQuery":["v"],"watchUrlPattern":"/watch"},
+            {"id":"youtube-music","name":"YouTube Music","home":"https://music.youtube.com/",
+             "allow":["youtube.com","@google"]}]}"#;
+        Hub::new(Registry::parse(json).unwrap())
+    }
+
+    /// Opens `id`, lets its page move to `address`, and closes it.
+    fn leave_at(h: &mut Hub, host: &mut MemoryHost, id: &str, address: &str) {
+        h.open(host, id, None, Instant::now()).unwrap();
+        host.views.get_mut(id).unwrap().url = Url::parse(address).unwrap();
+        h.close(host, id, Instant::now()).unwrap();
+    }
+
+    /// Where `id` opens now.
+    fn returns_to(h: &mut Hub, host: &mut MemoryHost, id: &str) -> String {
+        h.open(host, id, None, Instant::now()).unwrap();
+        host.views[id].url.to_string()
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_sign_in_left_half_way_opens_the_service_at_home() {
+        let (mut h, mut host) = (signing_in(), MemoryHost::default());
+        let half_way = format!("{GOOGLE_SIGN_IN}?TL=x");
+        leave_at(&mut h, &mut host, "youtube", &half_way);
+        assert_eq!(
+            returns_to(&mut h, &mut host, "youtube"),
+            "https://www.youtube.com/"
+        );
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_sign_in_page_does_not_replace_the_place_before_it() {
+        let (mut h, mut host) = (signing_in(), MemoryHost::default());
+        let watching = "https://www.youtube.com/watch?v=a";
+        leave_at(&mut h, &mut host, "youtube", watching);
+        leave_at(&mut h, &mut host, "youtube", GOOGLE_SIGN_IN);
+        assert_eq!(returns_to(&mut h, &mut host, "youtube"), watching);
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_saved_sign_in_page_is_dropped_at_startup() {
+        let mut h = signing_in();
+        let saved = Url::parse(GOOGLE_SIGN_IN).unwrap();
+        h.restore_last_urls([("youtube".to_owned(), saved)]);
+        assert_eq!(h.remembered("youtube"), None);
+    }
+
+    // rk-test: pure
+    #[test]
+    fn each_service_remembers_pages_of_its_own_site() {
+        let (mut h, mut host) = (signing_in(), MemoryHost::default());
+        let video = "https://www.youtube.com/feed/subscriptions";
+        let music = "https://music.youtube.com/library";
+        leave_at(&mut h, &mut host, "youtube", video);
+        leave_at(&mut h, &mut host, "youtube-music", music);
+        assert_eq!(h.remembered("youtube").map(Url::as_str), Some(video));
+        assert_eq!(h.remembered("youtube-music").map(Url::as_str), Some(music));
     }
 
     // rk-test: pure
