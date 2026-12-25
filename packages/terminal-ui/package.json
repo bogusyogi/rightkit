@@ -23,6 +23,10 @@
       "types": "./dist/hooks/useTerminalPaneLayout.d.ts",
       "import": "./dist/hooks/useTerminalPaneLayout.js"
     },
+    "./hooks/usePersistentTerminal": {
+      "types": "./dist/hooks/usePersistentTerminal.d.ts",
+      "import": "./dist/hooks/usePersistentTerminal.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
