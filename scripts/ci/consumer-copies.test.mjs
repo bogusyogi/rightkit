@@ -23,6 +23,8 @@ function tree(t) {
   fs.cpSync(path.join(REPO, "packages", "build-control-policy", "src"), path.join(dir, "packages", "build-control-policy", "src"), { recursive: true });
   fs.mkdirSync(path.join(dir, "crates", "rightkit-ownership", "src"), { recursive: true });
   fs.copyFileSync(path.join(REPO, "crates", "rightkit-ownership", "src", "ownership-repositories.json"), path.join(dir, "crates", "rightkit-ownership", "src", "ownership-repositories.json"));
+  fs.mkdirSync(path.join(dir, "crates", "rightkit-ownership", "catalog"), { recursive: true });
+  fs.copyFileSync(path.join(release, "rightkit-ownership.json"), path.join(dir, "crates", "rightkit-ownership", "catalog", "ownership-catalog.json"));
   return dir;
 }
 
@@ -61,6 +63,13 @@ test("a stale crate registry copy fails preflight by name, and its change trigge
   const crateFile = "crates/rightkit-ownership/src/ownership-repositories.json";
   assert.deepEqual(consumerCopies({ root, files: [crateFile] }).map((p) => p.subject), [crateFile]);
   assert.deepEqual(consumerCopies({ root, files: ["scripts/preflight.mjs"] }), []);
+});
+
+test("a stale catalog embedded in the crate fails preflight, and a change to its source triggers the check", (t) => {
+  const root = tree(t);
+  const copy = "crates/rightkit-ownership/catalog/ownership-catalog.json";
+  fs.appendFileSync(path.join(root, copy), "\n");
+  assert.deepEqual(consumerCopies({ root, files: ["packages/release/rightkit-ownership.json"] }).map((p) => p.subject), [copy]);
 });
 
 test("the check never writes the tree it checks", (t) => {

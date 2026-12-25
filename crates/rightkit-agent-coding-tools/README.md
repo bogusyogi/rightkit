@@ -52,7 +52,7 @@ A shell reads what is typed into it as commands, so `process` `input` refuses ca
 - Judged is what the agent typed into that process since its last line end (the last 4 KB), followed by the new bytes. A line end after an odd number of backslashes continues the line, and Ctrl-C drops it. What a person types is not read.
 - It is refused when any reading is catastrophic: with control keys removed; with Backspace, Ctrl-U and Ctrl-W applied; with what is typed after Ctrl-A or Home moved to the front of the line; or starting right after a control key, or at one of the first three characters of a line (a pager or a prompt may have taken the ones before). A line that begins with a program that only prints or searches its arguments (`echo`, `grep`, `git`, ...) or with a word that runs one (`sudo`, `env`, ...) is not read from inside that word.
 - A reading that starts inside the text looks for catastrophic commands only. A script file, or a kill of the host, is found when one call holds the whole command, or when the unshifted line names it.
-- `reboot`, `shutdown`, `halt` and `poweroff` are judged only in command position: at the start of a line, or after `;`, `&`, `|`, `&&`, `||` or `sudo`. Prose and code that name them inside a line pass, and so does one used as a name, with `(` before it or `(`, `)` or `=` after it (`register(shutdown)`, `shutdown = True`).
+- `reboot`, `shutdown`, `halt` and `poweroff` are judged only in command position: at the start of a line, or after `;`, `&`, `|`, `&&`, `||`, `(` or `sudo`. Prose and code that name them inside a line pass.
 - A later line of a quoted message of several lines that starts with such a command (`remove rm -rf /`) is refused.
 - A refused call writes nothing. Send the command as one line.
 

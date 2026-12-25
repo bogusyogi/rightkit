@@ -43,14 +43,14 @@
     "@rightkit/markdown-editor": "0.4.4",
     "@rightkit/media-gen-ui": "0.4.0",
     "@rightkit/media-ui": "0.3.13",
-    "@rightkit/onboarding": "0.6.17",
+    "@rightkit/onboarding": "0.6.18",
     "@rightkit/outdated": "0.3.2",
     "@rightkit/pdf-ui": "0.3.3",
     "@rightkit/platform-ui": "0.4.9",
     "@rightkit/qa": "0.8.0",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.5",
-    "@rightkit/release": "0.6.120-rc.42",
+    "@rightkit/release": "0.6.120-rc.45",
     "@rightkit/send-ui": "0.1.0",
     "@rightkit/settings-ui": "0.9.2",
     "@rightkit/social-ui": "0.2.1",
@@ -371,7 +371,8 @@
       "0.6.13",
       "0.6.14",
       "0.6.15",
-      "0.6.16"
+      "0.6.16",
+      "0.6.17"
     ],
     "@rightkit/outdated": [
       "0.2.0",
@@ -640,7 +641,10 @@
       "0.6.120-rc.15",
       "0.6.120-rc.16",
       "0.6.120-rc.39",
-      "0.6.120-rc.41"
+      "0.6.120-rc.41",
+      "0.6.120-rc.40",
+      "0.6.120-rc.42",
+      "0.6.120-rc.43"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
@@ -964,7 +968,7 @@
     "rightkit-media-gen-models": "0.2.0",
     "rightkit-media-library": "0.1.0",
     "rightkit-media-pipeline": "0.3.0",
-    "rightkit-media-services": "0.2.0",
+    "rightkit-media-services": "0.3.0",
     "rightkit-stream-server": "0.1.0",
     "rightkit-stremio": "0.1.0",
     "rightkit-memory": "0.4.0",
@@ -985,7 +989,7 @@
     "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.9",
     "rightkit-owner-approvals": "0.1.6",
-    "rightkit-ownership": "0.4.9",
+    "rightkit-ownership": "0.4.10",
     "rightkit-passkeys": "0.2.5",
     "rightkit-password-vault": "0.3.5",
     "rightkit-pdf": "0.3.11",

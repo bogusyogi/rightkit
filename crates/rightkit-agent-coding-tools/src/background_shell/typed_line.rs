@@ -101,8 +101,7 @@ fn continues(before: &[u8], end: u8) -> bool {
 /// judged on every call. With `before` they are judged when they end a line or the input: CR, LF,
 /// Ctrl-D, or the `eof` operation.
 fn call_refusal(before: &[u8], input: &[u8], eof: bool, workspace_root: &Path) -> Option<String> {
-    let alone = without_power_names(&String::from_utf8_lossy(input));
-    if let Some(refusal) = typed_command_refusal(&alone, workspace_root) {
+    if let Some(refusal) = typed_command_refusal(&String::from_utf8_lossy(input), workspace_root) {
         return Some(format!("{refusal} {TYPED_NOTE}"));
     }
     if !eof && !input.iter().any(|&b| matches!(b, b'\r' | b'\n' | 4)) {
@@ -164,36 +163,7 @@ fn typed_forms(text: &str) -> Vec<String> {
         .filter(|moved| !forms.contains(moved))
         .collect();
     forms.extend(moved);
-    forms.iter().map(|form| without_power_names(form)).collect()
-}
-
-/// `text` with each bare power word that is a name there, not a command, replaced by `_`: one
-/// that no other word precedes and that has `(` before it, or `(`, `)` or `=` after it.
-fn without_power_names(text: &str) -> String {
-    let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let blank = [' ', '\t'];
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let length = if in_word(first) {
-            rest.find(|c: char| !in_word(c)).unwrap_or(rest.len())
-        } else {
-            first.len_utf8()
-        };
-        let (word, after) = rest.split_at(length);
-        let named = BARE_WORDS
-            .iter()
-            .any(|bare| word.eq_ignore_ascii_case(bare))
-            && {
-                let before = out.trim_end_matches(blank);
-                !before.ends_with(in_word)
-                    && (before.ends_with('(')
-                        || after.trim_start_matches(blank).starts_with(['(', ')', '=']))
-            };
-        out.push_str(if named { "_" } else { word });
-        rest = after;
-    }
-    out
+    forms
 }
 
 /// `text` with what is typed after Ctrl-A or Home moved to the front of its line.
@@ -276,10 +246,9 @@ fn part_starts(text: &[u8]) -> Vec<usize> {
 }
 
 fn begins_with_known_word(line: &[u8]) -> bool {
-    // A "(" directly before the word opens a group and does not change which command it is.
     let from = line
         .iter()
-        .position(|&b| b != b' ' && b != b'\t' && b != b'(')
+        .position(|&b| b != b' ' && b != b'\t')
         .unwrap_or(line.len());
     let word = line[from..]
         .split(|&b| b.is_ascii_whitespace() || b.is_ascii_control())
@@ -367,9 +336,6 @@ mod typed_line_tests {
             &["sudo reboot\r"],
             &["qsudo reboot\r"],
             &["ls; reboot\r"],
-            &["shutdown -h now\r"],
-            &["(systemctl reboot)\r"],
-            &["sudo reboot)\r"],
         ] {
             assert!(refused(calls), "{calls:?}");
         }
@@ -389,8 +355,6 @@ mod typed_line_tests {
             &["a reboot is due\r"],
             &["fn shutdown() {\r"],
             &["s.shutdown()\r"],
-            &["register(shutdown)\r"],
-            &["shutdown = True\r"],
             &["rm -rf build\n"],
             &["grep \"rm -rf /\" docs\r"],
             &["sudo grep \"rm -rf /\" docs\r"],

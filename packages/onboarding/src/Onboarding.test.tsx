@@ -256,6 +256,18 @@ describe("legal acceptance", () => {
     await waitFor(() => expect((values["onboarding.state"] as { legalAcceptance: { version: string } }).legalAcceptance.version).toBe("9"));
     expect((values["onboarding.state"] as { currentStep: number }).currentStep).toBe(2);
   });
+  it.each([
+    ["re-acceptance", accepted({ legalAcceptance: record("1") })],
+    ["first run", {}],
+  ])("completes setup when a %s leaves no other step", async (_name, stored) => {
+    const user = userEvent.setup();
+    const { onComplete } = setup(stored, { requiredVersion: "2" });
+    await agree(user);
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(onComplete.mock.calls[0]![0]).toMatchObject({ completed: ["legal"] });
+    expect(screen.queryByText(/^Step /)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish setup" })).toBeNull();
+  });
   it("runs beforeLegalGate before showing the gate", async () => {
     const order: string[] = [];
     let release!: () => void;

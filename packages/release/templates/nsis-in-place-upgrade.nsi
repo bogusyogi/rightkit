@@ -147,10 +147,15 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 # additional plugins
 !addplugindir "${ADDITIONALPLUGINSPATH}"
 
-; Uninstaller signing command
-!if "${UNINSTALLERSIGNCOMMAND}" != ""
+; >>> rk-sign-uninstaller (nsis-uninstaller-sign.test.mjs builds installers from this block)
+; right-release names the signer it signs the app with, and the build fails when that signing does. Paths only: the
+; signer reads its own credential.
+!if "$%RIGHT_RELEASE_SIGN_UNINSTALLER%" == "1"
+  !uninstfinalize '"$%RIGHT_RELEASE_NODE%" "$%RIGHT_RELEASE_SIGN_WINDOWS%" "%1"' = 0
+!else if "${UNINSTALLERSIGNCOMMAND}" != ""
   !uninstfinalize '${UNINSTALLERSIGNCOMMAND}'
 !endif
+; <<< rk-sign-uninstaller
 
 ; Handle install mode, `perUser`, `perMachine` or `both`
 !if "${INSTALLMODE}" == "perMachine"

@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-ownership = { version = "=0.4.9" }
+rightkit-ownership = { version = "=0.4.10" }
 serde_json = "1"

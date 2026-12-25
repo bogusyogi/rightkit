@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.45
+- The release candidate on top of rc.43: its own release changes below.
+
 ## 0.6.120-rc.40
 - Audit fixes (bogusyogi/rightkit#2960): `install.ps1` stops only processes inside its own folder and quotes the signer; the Linux `install.sh` without its own installer works in its own `rightkit-app` folder and leaves the rest of the share folder alone. NSIS: a per-machine install starts the app as the person; a failed swap over kept files puts them back; a renamed program keeps the downgrade refusal and one rollback copy (`RK_FIND_INSTALLED_EXE`, `RK_RUN_AS_PERSON`); recursive deletes unmake folder links first; adjacent legacy uninstall entries are all removed. The engine host script reads, copies and removes the old account's state only as that account. A release fails when a system named in `releasePolicy.qa.installKind` has no development target. A skill whose effects are written on one line is no longer marked as phone-capable, and a list of effects or host requirements that cannot be read stops the bundle. An upgraded Linux install keeps a link where the program was and clears the old program files. The engine host script finds state it cannot move before it stops anything. The uninstaller says when app data could not be deleted.
 - The content of this tree. rc.39 is published from the RightPass cut of main (bogusyogi/rightkit#2960), whose runtime budget classes and ownership manifest are its own tree's, so this tree cannot reuse that number.
@@ -9,6 +12,16 @@
 ## 0.6.120-rc.41
 
 - The release candidate's tree on top of rc.40: its runtime budget classes and ownership manifest (bogusyogi/rightkit#2960).
+
+## 0.6.120-rc.43
+- Fix: the uninstaller of a Windows NSIS install was not signed. The shipped template (and `nsis-template`) now has it signed by the release's own signer, and the release refuses a finished installer whose uninstaller is not signed by it. An app with its own copy of the template must take the `rk-sign-uninstaller` block, or its release fails.
+
+## 0.6.120-rc.42
+- Fix: a Windows target with `externalBin` or `windows.identity` failed packaging with "no such payload entry": the NSIS template stages into `$INSTDIR.new`, and the exact-member check now accepts that one folder (or the root). Any other folder, or two members, is still refused.
+
+## 0.6.120-rc.41
+- EN3 allows Tauri's headless test runtime in test code (`tauri::test::mock_builder`, `mock_context`, `MockRuntime`): the toolkit's own, with nothing of the app's replaced. Every other mock and fake rule stays.
+- Snapshot lock on Windows: a release counts the job again for a few seconds when a child that has just exited is still counted, and a kept lock is reported.
 
 ## 0.6.120-rc.40
 - EN1 retired (orthic OD-44); EN3 allows plain made-up data in unit and integration tests; EN findings carry a fix text; repository list names `orthic-labs/stream`.

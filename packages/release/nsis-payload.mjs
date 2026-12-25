@@ -61,6 +61,10 @@ export function listNsisPayload(installer, { sevenZip = resolveSevenZip(), run =
   return parseSevenZipListing(result.stdout);
 }
 
+// Where templates/nsis-in-place-upgrade.nsi unpacks before it swaps the install folder; 7-Zip names its members so.
+const STAGED_ROOT = "$instdir.new/";
+
+/** `exactMember`: the entry itself at the installer's root or in the staged install root, never one found by its name elsewhere. */
 export function extractNsisEntry(installer, entryName, { sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir(), exactMember = false } = {}) {
   const resolvedInstaller = path.resolve(installer);
   const base = path.posix.basename(String(entryName).replace(/\\/g, "/"));
@@ -70,7 +74,11 @@ export function extractNsisEntry(installer, entryName, { sevenZip = resolveSeven
   try {
     const requested = String(entryName).replace(/\\/g, "/");
     const members = listNsisPayload(resolvedInstaller, { sevenZip, run });
-    const exact = members.filter((member) => member.name.toLowerCase() === requested.toLowerCase());
+    const wanted = requested.toLowerCase();
+    const exact = members.filter((member) => {
+      const name = member.name.toLowerCase();
+      return name === wanted || (exactMember && name === STAGED_ROOT + wanted);
+    });
     const matches = exactMember || exact.length > 0
       ? exact
       : members.filter((member) => path.posix.basename(member.name).toLowerCase() === base.toLowerCase());
@@ -143,10 +151,11 @@ export function nsisInstallersOf(target) {
  * Opens the whole finished installer and looks at every member. Refused: a member that carries the private dev entry's marker, and an
  * installer of which any member cannot be listed or extracted. Programs and DLLs with no valid signature are named and returned for the
  * evidence, not refused: apps ship other people's programs this way today, and nothing here signs a bundled resource. NSIS's own
- * plugins ($PLUGINSDIR) and uninstaller are not asked for a signature. `isSigned(file)` answers for one
+ * plugins ($PLUGINSDIR) are not asked for a signature. The uninstaller is: `checkUninstaller(file)` throws unless this release
+ * signed it, and that refuses the installer, as does a missing one where `requireUninstaller` is set. `isSigned(file)` answers for one
  * extracted file and throws when it cannot check.
  */
-export function inspectNsisContents(installer, { isSigned, log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
+export function inspectNsisContents(installer, { isSigned, checkUninstaller = null, requireUninstaller = false, log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
   const listed = listNsisPayload(installer, { sevenZip, run });
   if (!listed.length) throw new Error(`${installer} lists no member; an installer that cannot be inspected is refused`);
   const destination = mkdtempSync(path.join(tempRoot, "right-nsis-contents-"));
@@ -158,12 +167,20 @@ export function inspectNsisContents(installer, { isSigned, log = console.log, se
     if (members.length !== listed.length) throw new Error(`could not extract every member of ${installer}: it lists ${listed.length} and ${members.length} came out`);
     assertNoPrivateDevEntry(members.map((name) => path.join(destination, name)), `the installer ${path.basename(installer)}`);
     const unsigned = { exe: [], dll: [] };
+    let uninstallers = 0;
     for (const name of members) {
       const leaf = path.posix.basename(name).toLowerCase();
+      if (leaf === "uninstall.exe" && checkUninstaller) {
+        uninstallers += 1;
+        try { checkUninstaller(path.join(destination, name)); } catch (error) {
+          throw new Error(`${path.basename(installer)}: the uninstaller it installs is not signed by this release: ${error.message}. Its installer template must hold the rk-sign-uninstaller block of @rightkit/release's templates/nsis-in-place-upgrade.nsi`);
+        }
+      }
       const kind = leaf.slice(-3);
       if (!/\.(?:exe|dll)$/.test(leaf) || name.startsWith("$PLUGINSDIR") || leaf === "uninstall.exe") continue;
       if (!isSigned(path.join(destination, name))) unsigned[kind].push(name);
     }
+    if (requireUninstaller && !uninstallers) throw new Error(`${installer} holds no uninstall.exe to check, so the uninstaller it installs cannot be proven signed`);
     for (const [kind, what] of [["exe", "programs"], ["dll", "DLLs"]]) {
       if (unsigned[kind].length) log(`right-release: WARNING: ${path.basename(installer)} carries ${what} with no valid signature: ${unsigned[kind].join(", ")}`);
     }

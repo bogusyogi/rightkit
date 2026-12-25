@@ -2,7 +2,11 @@
 //! shell reads typed text as a command, so a refused line must not reach the process.
 #![cfg(all(unix, feature = "host"))]
 
-use rightkit_agent_coding_tools::background_shell::{spawn_background, BgStore, ProcessTool};
+use std::sync::Arc;
+
+use rightkit_agent_coding_tools::background_shell::{
+    spawn_background, BgShell, BgStatus, BgStore, ProcessTool,
+};
 use rightkit_agent_coding_tools::context::ToolContext;
 use rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile;
 use rightkit_agent_coding_tools::tool_trait::{Tool, ToolResult};
@@ -25,20 +29,8 @@ async fn assert_refused(name: &str, input: &str, refusal: &str) {
 
 /// Types `input` into a live `cat` process in Bypass mode and returns the tool's answer.
 async fn type_into_background_shell(name: &str, input: &str) -> ToolResult {
-    let _ = install_process_resource_profile(ResourceProfile::Expanded);
     let root = test_root(name);
-    std::fs::create_dir_all(&root).unwrap();
-    let store = BgStore::default();
-    // `cat` stays open on its stdin, so only the guard can stop the typed line.
-    let process_id = spawn_background("cat".into(), &root, &store, None).unwrap();
-    let ctx = ToolContext::new(
-        "process-input-guard",
-        &root,
-        PermissionMode::Bypass,
-        WorkspaceTrust::Trusted,
-    )
-    .with_background_shells(store.clone())
-    .with_durable_write_approval(true);
+    let (cat, process_id, ctx) = cat_in(&root);
 
     let result = ProcessTool
         .execute(
@@ -52,6 +44,7 @@ async fn type_into_background_shell(name: &str, input: &str) -> ToolResult {
             &ctx,
         )
         .await;
+    cat.stop().await;
     let _ = std::fs::remove_dir_all(&root);
     result
 }
@@ -165,19 +158,8 @@ async fn typed_input_that_runs_a_catastrophic_script_is_refused() {
 
 /// Types each chunk into one live `cat` process, one call each, and returns every answer.
 async fn type_in_calls(name: &str, chunks: &[&str]) -> Vec<ToolResult> {
-    let _ = install_process_resource_profile(ResourceProfile::Expanded);
     let root = test_root(name);
-    std::fs::create_dir_all(&root).unwrap();
-    let store = BgStore::default();
-    let process_id = spawn_background("cat".into(), &root, &store, None).unwrap();
-    let ctx = ToolContext::new(
-        "process-input-guard",
-        &root,
-        PermissionMode::Bypass,
-        WorkspaceTrust::Trusted,
-    )
-    .with_background_shells(store.clone())
-    .with_durable_write_approval(true);
+    let (cat, process_id, ctx) = cat_in(&root);
 
     let mut results = Vec::new();
     // A refused call writes nothing, so it does not use up its sequence number.
@@ -198,6 +180,7 @@ async fn type_in_calls(name: &str, chunks: &[&str]) -> Vec<ToolResult> {
         sequence += u64::from(!result.is_error);
         results.push(result);
     }
+    cat.stop().await;
     let _ = std::fs::remove_dir_all(&root);
     results
 }
@@ -289,8 +272,36 @@ async fn process_call(ctx: &ToolContext, mut args: serde_json::Value, sequence: 
     ProcessTool.execute(args, ctx).await
 }
 
-/// A live `cat` on a pipe in `root`, its store and the context that types into it.
-fn cat_in(root: &std::path::Path) -> (BgStore, String, ToolContext) {
+/// The `cat` of one case. It holds a process admission slot until it has exited, so every case
+/// stops it; dropping this asks it to stop when an assertion fails first.
+struct Cat(Arc<BgShell>);
+
+impl Cat {
+    /// Stops the process and waits until it has been reaped, which is when its slot is free.
+    async fn stop(self) {
+        self.0.kill();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while matches!(self.0.status(), BgStatus::Running) {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let status = self.0.status();
+        assert!(
+            ended.is_ok() && matches!(status, BgStatus::Killed),
+            "cat was not stopped: {status:?}"
+        );
+    }
+}
+
+impl Drop for Cat {
+    fn drop(&mut self) {
+        self.0.kill();
+    }
+}
+
+/// A live `cat` on a pipe in `root` and the context that types into it.
+fn cat_in(root: &std::path::Path) -> (Cat, String, ToolContext) {
     let _ = install_process_resource_profile(ResourceProfile::Expanded);
     std::fs::create_dir_all(root).unwrap();
     let store = BgStore::default();
@@ -303,13 +314,14 @@ fn cat_in(root: &std::path::Path) -> (BgStore, String, ToolContext) {
     )
     .with_background_shells(store.clone())
     .with_durable_write_approval(true);
-    (store, process_id, ctx)
+    let shell = store.lock().unwrap().get(&process_id).cloned().unwrap();
+    (Cat(shell), process_id, ctx)
 }
 
 #[tokio::test]
 async fn end_of_input_is_judged_with_what_was_typed() {
     let root = test_root("eof");
-    let (_store, process_id, ctx) = cat_in(&root);
+    let (cat, process_id, ctx) = cat_in(&root);
     for (sequence, input) in ["rm -rf ", "/"].into_iter().enumerate() {
         let typed =
             serde_json::json!({"operation": "input", "process_id": process_id, "input": input});
@@ -324,6 +336,7 @@ async fn end_of_input_is_judged_with_what_was_typed() {
         "{}",
         result.content
     );
+    cat.stop().await;
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -331,9 +344,9 @@ async fn end_of_input_is_judged_with_what_was_typed() {
 async fn held_input_is_judged_again_when_it_is_written() {
     rightkit_agent_coding_tools::shell::set_shell_exec_boundary_guard(true);
     let root = test_root("held");
-    let (store, process_id, ctx) = cat_in(&root);
+    let (cat, process_id, ctx) = cat_in(&root);
     std::fs::write(root.join("held.sh"), "echo ok\n").unwrap();
-    let shell = store.lock().unwrap().get(&process_id).cloned().unwrap();
+    let shell = Arc::clone(&cat.0);
     shell.set_human_attached(true);
     shell.note_human_input();
 
@@ -358,14 +371,15 @@ async fn held_input_is_judged_again_when_it_is_written() {
             .any(|failure| failure.contains("Blocked by destructive guard")),
         "{failures:?}"
     );
+    cat.stop().await;
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
 async fn held_input_is_judged_after_the_input_held_before_it() {
     let root = test_root("held-split");
-    let (store, process_id, ctx) = cat_in(&root);
-    let shell = store.lock().unwrap().get(&process_id).cloned().unwrap();
+    let (cat, process_id, ctx) = cat_in(&root);
+    let shell = Arc::clone(&cat.0);
     shell.set_human_attached(true);
     shell.note_human_input();
 
@@ -377,5 +391,6 @@ async fn held_input_is_judged_after_the_input_held_before_it() {
         serde_json::json!({"operation": "input", "process_id": process_id, "input": "~\n"});
     let result = process_call(&ctx, second, 1).await;
     assert!(result.is_error, "{}", result.content);
+    cat.stop().await;
     let _ = std::fs::remove_dir_all(&root);
 }

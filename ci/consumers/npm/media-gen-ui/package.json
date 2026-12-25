@@ -13,11 +13,12 @@
     "@rightkit/legal-ui": "0.4.3",
     "@rightkit/license": "0.3.8",
     "@rightkit/logs": "0.1.11",
-    "@rightkit/onboarding": "0.6.17",
+    "@rightkit/onboarding": "0.6.18",
     "@rightkit/platform-ui": "0.4.9",
     "@rightkit/react-shell": "0.9.5",
     "@rightkit/settings-ui": "0.9.2",
     "@rightkit/tauri-shell": "0.1.6",
-    "@rightkit/theme": "0.3.7"
+    "@rightkit/theme": "0.3.7",
+    "@rightkit/media-ui": "0.3.13"
   }
 }

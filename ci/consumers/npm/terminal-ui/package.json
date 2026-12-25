@@ -17,7 +17,7 @@
     "@rightkit/legal-ui": "0.4.3",
     "@rightkit/license": "0.3.8",
     "@rightkit/logs": "0.1.11",
-    "@rightkit/onboarding": "0.6.17",
+    "@rightkit/onboarding": "0.6.18",
     "@rightkit/platform-ui": "0.4.9",
     "@rightkit/tauri": "0.4.9",
     "@rightkit/tauri-shell": "0.1.6"

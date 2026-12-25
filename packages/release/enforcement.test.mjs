@@ -132,6 +132,11 @@ test("OD-44: unit and integration tests are free and may hold made-up plain data
   assert.deepEqual(scan1("app/tests/data.json", '{"kind": "fixture"}'), []);
   assert.deepEqual(scan1("src/lib.rs", "let fixture = 1;\n#[cfg(test)]\nmod t {}"), ["EN3"]);
   assert.deepEqual(scan1("src/x.test.mjs", "const host = new MockHost();"), ["EN3"]);
+  assert.deepEqual(scan1("app/tests/guard.rs", "use tauri::test::{mock_builder, mock_context, MockRuntime};\nfn a(b: MockRuntime) { mock_builder().build(mock_context(x)); }"), []);
+  assert.deepEqual(scan1("src/lib.rs", "#[cfg(test)]\nmod t { fn a() { tauri::test::mock_context(x); } }"), []);
+  assert.deepEqual(scan1("app/tests/guard.rs", "use tauri::test::mock_builder;\nstruct FakeStore;"), ["EN3"]);
+  assert.deepEqual(scan1("app/tests/guard.rs", "fn mock_context() {}"), ["EN3"]);
+  assert.deepEqual(scan1("src/lib.rs", "fn a() { tauri::test::mock_context(x); }"), ["EN3"]);
   assert.deepEqual(scan1("src/x.test.mjs", 'vi.mock("./store", () => ({}));'), ["EN3"]);
   assert.deepEqual(scan1("src/x.test.mjs", 'jest.doMock("@/store");'), ["EN3"]);
   assert.deepEqual(scan1("crates/journey/a.mjs", "load(fixture)", { journeyCrates: new Set(["crates/journey"]) }), ["EN3", "EN6"]);
