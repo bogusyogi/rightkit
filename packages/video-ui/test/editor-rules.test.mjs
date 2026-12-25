@@ -81,4 +81,7 @@ test("unlinked audio counts only for a source that has no footage", () => {
   const audio = { inS: 0, outS: 2, outOffS: 10, alone: true };
   assert.deepEqual(coveredOutputRanges([{ inS: 0, outS: 2, outOffS: 0 }, audio], 500, 1000), [{ startS: 0.5, endS: 1 }]);
   assert.deepEqual(coveredOutputRanges([audio], 500, 1000), [{ startS: 10.5, endS: 11 }]);
+  // Linked audio with no video is not footage.
+  const linked = { inS: 0, outS: 2, outOffS: 0, alone: false };
+  assert.deepEqual(coveredOutputRanges([linked, audio], 500, 1000), [{ startS: 10.5, endS: 11 }, { startS: 0.5, endS: 1 }]);
 });
