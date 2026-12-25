@@ -119,6 +119,7 @@ impl ObservableEventV1 {
     ///
     /// `scope_grant` and `mechanism` default to `None`; pass them when the
     /// `kind` requires them.
+    #[cfg(feature = "observable")]
     pub fn new(
         kind: ObservableEventKindV1,
         client_id: impl Into<String>,
@@ -140,6 +141,7 @@ impl ObservableEventV1 {
     /// Variant of [`Self::new`] that accepts the optional binding fields.
     /// Kept as a separate constructor so the four-argument form stays short
     /// for the common `adapter_heartbeat`/`provider_error` cases.
+    #[cfg(feature = "observable")]
     pub fn new_with_bindings(
         kind: ObservableEventKindV1,
         client_id: impl Into<String>,

@@ -13,8 +13,13 @@ include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LIC
 name = "rightkit_context_protocol"
 path = "src/lib.rs"
 
+[features]
+default = ["observable"]
+# The constructors of `ObservableEventEnvelopeV1`, which take the event id from rightkit-logs.
+observable = ["dep:rightkit-logs"]
+
 [dependencies]
-rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
+rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }

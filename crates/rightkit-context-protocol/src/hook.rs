@@ -63,6 +63,10 @@ impl HookEvent {
             Self::Unknown(value) => value,
         }
     }
+
+    pub const fn is_deny_boundary(&self) -> bool {
+        matches!(self, Self::PreToolUse | Self::Stop)
+    }
 }
 
 /// An event name the dispatch result and host response can carry: [`HookEvent`] here, and the
@@ -93,6 +97,10 @@ pub trait HookEventName {
 impl HookEventName for HookEvent {
     fn name(&self) -> &str {
         self.as_str()
+    }
+
+    fn is_deny_boundary(&self) -> bool {
+        HookEvent::is_deny_boundary(self)
     }
 }
 
@@ -715,6 +723,36 @@ pub fn hook_injection_point_descriptors() -> [HookInjectionPointDescriptorV1; 8]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_event_and_a_named_event_deny_at_the_same_places() {
+        struct Named(&'static str);
+        impl HookEventName for Named {
+            fn name(&self) -> &str {
+                self.0
+            }
+        }
+        for name in [
+            "SessionStart",
+            "UserPromptSubmit",
+            "PreCompact",
+            "PostCompact",
+            "PreToolUse",
+            "PostToolUse",
+            "Stop",
+            "PostToolUseFailure",
+            "TaskCompleted",
+            "SessionEnd",
+            "Other",
+        ] {
+            let event = HookEvent::from_host_value(name.to_owned());
+            assert_eq!(
+                event.is_deny_boundary(),
+                Named(name).is_deny_boundary(),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn a_response_without_a_host_projection_reads_back() {
