@@ -215,6 +215,8 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
   const stepResults = useRef<Record<string, unknown>>({});
   const [continuing, setContinuing] = useState(false);
   const [legalCallbackPending, setLegalCallbackPending] = useState(false);
+  /** The user agreed on this mount; with no other step, nothing is drawn while the callbacks run and after. */
+  const [agreed, setAgreed] = useState(false);
   const legalCallbackLock = useRef(false);
   /** A receipt the native service already created for this agreement when saving the settings failed; a retry reuses it instead of stamping a second one. */
   const createdReceipt = useRef<{ key: string; record: LegalAcceptanceRecord } | null>(null);
@@ -341,6 +343,12 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
   );
   const themeAttr = theme ? { "data-theme": theme } : {};
   const divRef = rootRef as Ref<HTMLDivElement> | undefined;
+  // Legal is the only step and it is accepted: there is no step to frame. Blank after agreeing; a Finish button
+  // when a callback failed, or when setup is mounted already accepted.
+  if (gated && builtins.length === 1 && state && !needsGate) {
+    if (legalCallbackPending || (agreed && !error)) return <div ref={divRef} className={rootClass} {...themeAttr} aria-busy="true"><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /></div>;
+    return <main ref={rootRef} className={rootClass} {...themeAttr} data-testid="onboarding"><TitleStrip titlebar={titlebar} dragRegion={dragRegion} />{error ? <p className="rk-onboarding__error" role="alert">{error}</p> : null}<Button variant="primary" disabled={saving} onClick={() => void markAndMove(1, { completed: "legal" })}>{L.finish}</Button></main>;
+  }
   if (legalCallbackPending && !needsGate) return <div ref={divRef} className={rootClass} {...themeAttr} aria-busy="true"><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><p className="rk-onboarding__muted">{L.loading}</p></div>;
   if (error && !state) return <div ref={divRef} className={rootClass} {...themeAttr}><p className="rk-onboarding__error" role="alert">{error}</p><Button onClick={() => window.location.reload()}>Retry</Button></div>;
   if (state && !active) return <main ref={rootRef} className={rootClass} {...themeAttr} data-testid="onboarding"><p className="rk-onboarding__muted">Nothing to set up.</p><Button variant="primary" onClick={() => void runCallback(() => onComplete(resultOf(activeState.completed, activeState.skippedSteps ?? [])))}>{L.finish}</Button></main>;
@@ -382,6 +390,8 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
     return <div ref={divRef} className={cx("rk-onboarding rk-onboarding--legal", layout === "contained" && "rk-onboarding--contained", className)} {...themeAttr} data-testid="onboarding-legal" data-variant={reacceptance ? "re-acceptance" : "first-run"}><TitleStrip titlebar={titlebar} dragRegion={legalDragRegion} /><LegalGate {...legal} layout={layout} variant={reacceptance ? "re-acceptance" : "first-run"} onQuit={() => void legal.onQuit?.()} onAgree={async ({ eligibilityBasis }) => {
       if (onLegalAccepted && legalCallbackLock.current) return;
       if (onLegalAccepted) { legalCallbackLock.current = true; setLegalCallbackPending(true); }
+      // Set before the save: the save's own state update renders the accepted screen.
+      setAgreed(true);
       try {
         let legalAcceptance: LegalAcceptanceRecord;
         try { legalAcceptance = await recordAcceptance(legal, eligibilityBasis); } catch (e) { setError(e instanceof Error ? e.message : String(e)); throw e; }
@@ -389,7 +399,7 @@ export function Onboarding({ settings, legal, legalMode = "gate", appName, steps
         await persist({ legalAccepted: true, legalReopened: false, eligibilityBasis, legalAcceptance, ...progress });
         createdReceipt.current = null;
         if (onLegalAccepted) await runCallback(() => onLegalAccepted(legalAcceptance, reacceptance));
-        if (!reacceptance && builtins.length === 1) await onComplete(resultOf(["legal"], []));
+        if (builtins.length === 1) await runCallback(() => onComplete(resultOf(["legal"], [])));
       } finally {
         if (onLegalAccepted) { legalCallbackLock.current = false; setLegalCallbackPending(false); }
       }
