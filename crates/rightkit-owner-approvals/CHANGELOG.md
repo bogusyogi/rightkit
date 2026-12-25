@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.6
+- A phone is offered no schedule to confirm: what it would sign does not say what runs. `schedule.pending` answers an empty list, confirming answers `approve_on_computer`, and no alert names a schedule. A schedule row may carry `action` for the computer's card. Not compiled.
 - Fix: against an engine without `duty.alert_next` the inbox queue asked every 2 s and logged each time; it now stops until the engine restarts. Not compiled.
 - Additive, moved from a host: `pending::{Asker, Heading, heading}`, who a card of waiting requests names and when it counts them. Tests for the grants of a narrow approval. Not compiled or run.
 - Changed before its first release, not compiled: `phone_held::ApprovalLists::ready` has no default. A host that left it out listed schedules and rules while switched off; now it does not compile.

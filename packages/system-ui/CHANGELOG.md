@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.1
+- `ScheduleRow.action`, optional: the host's words for what a schedule runs, for the card that asks to confirm it. Additive. Not compiled.
 - `./duplicateReview` exports `Item`, the row type `useDuplicatesScreen` returns; without it the package did not type-check. Not compiled.
 - `./guestsPage` `canStopAll`, also from `useGuests`. Moved from an app; additive. Not compiled.
 - `./devicesPage` `activeDevices`, and `active` from `useDevicesPage`. Moved from an app; additive. Not compiled.

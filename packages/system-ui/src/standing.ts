@@ -12,6 +12,8 @@ export interface ScheduleRow {
   digest: string;
   confirmed: boolean;
   confirmedAt: number | null;
+  /** The host's words for what the schedule runs. A card that asks for confirmation shows it. */
+  action?: string;
 }
 
 export interface RuleRow {

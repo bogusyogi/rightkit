@@ -33,7 +33,9 @@ pub trait ApprovalLists {
     /// Whether the host's switch allows schedules and rules; the refusal while it does not. Asked
     /// before every read of either list.
     fn ready(&self) -> Result<(), Self::Error>;
-    /// The schedule list reply (`schedules`).
+    /// The schedule list reply (`schedules`). A row may carry `action`, the host's words for what the
+    /// schedule runs; the computer's card shows it. No schedule goes to a phone yet: its signed digest
+    /// does not cover `action`, and the phone approves nothing it cannot show.
     fn schedules(&self) -> Result<Value, Self::Error>;
     /// The rule list reply (`rules`).
     fn rules(&self) -> Result<Value, Self::Error>;
@@ -207,64 +209,38 @@ fn schedule_find<L: ApprovalLists>(lists: &L, id: &str) -> Result<Value, L::Erro
         .ok_or_else(|| lists.refuse("not_found", "no unconfirmed schedule has that id"))
 }
 
-fn schedule_digest(row: &Value) -> String {
-    let runs: Vec<i64> = row["nextRuns"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
-    pc::schedule_digest(
-        row["id"].as_str().unwrap_or(""),
-        row["label"].as_str().unwrap_or(""),
-        row["misfire"].as_str().unwrap_or(""),
-        &runs,
-        row["digest"].as_str().unwrap_or(""),
+/// Why a phone confirms no schedule: what it would sign does not say what runs.
+fn on_computer<L: ApprovalLists>(lists: &L) -> L::Error {
+    lists.refuse(
+        "approve_on_computer",
+        "approve this on the computer: the phone cannot show what this schedule runs",
     )
 }
 
-/// `schedule.pending`.
+/// `schedule.pending`. Always empty while the host is on: see [`ApprovalLists::schedules`].
 pub fn schedule_pending<L: ApprovalLists>(lists: &L) -> Result<Value, L::Error> {
-    let rows: Vec<Value> = schedules_unconfirmed(lists)?
-        .iter()
-        .map(|row| {
-            json!({
-                "id": row["id"],
-                "label": row["label"],
-                "misfire": row["misfire"],
-                "nextRuns": row["nextRuns"],
-                "engineDigest": row["digest"],
-                "digest": schedule_digest(row),
-            })
-        })
-        .collect();
-    Ok(json!({ "schedules": rows }))
+    lists.ready()?;
+    Ok(json!({ "schedules": [] }))
 }
 
 /// `schedule.confirm.challenge`.
 pub fn schedule_challenge<L: ApprovalLists, H: PhoneApprovals<Error = L::Error>>(
     lists: &L,
-    host: &H,
+    _host: &H,
     params: &Value,
 ) -> Result<Value, H::Error> {
-    let id = id_param(lists, params)?;
-    let row = schedule_find(lists, &id)?;
-    challenge(host, &pc::schedule_request_id(&id), &schedule_digest(&row))
+    schedule_find(lists, &id_param(lists, params)?)?;
+    Err(on_computer(lists))
 }
 
-/// `schedule.confirm`.
+/// `schedule.confirm`. Refused before the signature is read, so a challenge a phone already holds is spent.
 pub fn schedule_confirm<L: ApprovalLists, H: PhoneApprovals<Error = L::Error>>(
     lists: &L,
-    host: &H,
+    _host: &H,
     params: &Value,
 ) -> Result<Value, H::Error> {
-    let id = id_param(lists, params)?;
-    let row = schedule_find(lists, &id)?;
-    host.signed_check(
-        admin_sig::SCHEDULE_CONFIRM_TAG,
-        &pc::schedule_request_id(&id),
-        &schedule_digest(&row),
-        params,
-    )?;
-    host.confirm_schedule(&id, &row["digest"])
+    schedule_find(lists, &id_param(lists, params)?)?;
+    Err(on_computer(lists))
 }
 
 fn rules_unapproved<L: ApprovalLists>(lists: &L) -> Result<Vec<Value>, L::Error> {
@@ -363,13 +339,6 @@ pub fn waiting_ids<L: ApprovalLists>(lists: &L, safe: impl Fn(&str) -> String) -
             ids.push(safe(&format!("approve:held:{}", item.id)));
         }
     }
-    if let Ok(rows) = schedules_unconfirmed(lists) {
-        for row in rows {
-            if let Some(id) = row["id"].as_str() {
-                ids.push(safe(&format!("approve:schedule:{id}")));
-            }
-        }
-    }
     if let Ok(rows) = rules_unapproved(lists) {
         for rule in rows {
             if let (Some(id), Some(revision)) = (rule["id"].as_str(), rule["revision"].as_u64()) {
@@ -435,5 +404,68 @@ mod ready_tests {
         assert_eq!(schedule_pending(&Off), Err("off".to_string()));
         assert_eq!(rule_pending(&Off), Err("off".to_string()));
         assert_eq!(waiting_ids(&Off, str::to_string), Vec::<String>::new());
+    }
+
+    struct On;
+
+    impl ApprovalLists for On {
+        type Error = String;
+        fn refuse(&self, code: &str, _message: &str) -> String {
+            code.to_string()
+        }
+        fn held_scopes(&self) -> &[&str] {
+            &[]
+        }
+        fn pending_held(&self) -> Result<Vec<HeldItem>, String> {
+            Ok(Vec::new())
+        }
+        fn ready(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn schedules(&self) -> Result<Value, String> {
+            Ok(json!({"schedules": [{"id": "a", "confirmed": false, "action": "send the report"}]}))
+        }
+        fn rules(&self) -> Result<Value, String> {
+            Ok(json!({"rules": []}))
+        }
+    }
+
+    impl PhoneApprovals for On {
+        type Error = String;
+        fn phone_error(&self, _: crate::PhoneError) -> String {
+            unimplemented!()
+        }
+        fn decide_held_verified(&self, _: &str, _: &str) -> Result<bool, String> {
+            unimplemented!()
+        }
+        fn deny_held(&self, _: &str, _: &str) -> Result<bool, String> {
+            unimplemented!()
+        }
+        fn act_challenge(&self, _: &str) -> Result<Value, String> {
+            panic!("no nonce is given for a schedule")
+        }
+        fn signed_check(&self, _: &str, _: &str, _: &str, _: &Value) -> Result<String, String> {
+            panic!("no signature is read for a schedule")
+        }
+        fn confirm_schedule(&self, _: &str, _: &Value) -> Result<Value, String> {
+            panic!("a phone confirms no schedule")
+        }
+        fn approve_rule(&self, _: &str, _: u64) -> Result<Value, String> {
+            unimplemented!()
+        }
+        fn held_approved(&self, _: &str, _: &str) {}
+    }
+
+    #[test]
+    fn a_phone_is_offered_no_schedule_and_confirms_none() {
+        assert_eq!(schedule_pending(&On), Ok(json!({"schedules": []})));
+        assert_eq!(waiting_ids(&On, str::to_string), Vec::<String>::new());
+        let here = Err("approve_on_computer".to_string());
+        assert_eq!(schedule_challenge(&On, &On, &json!({"id": "a"})), here);
+        assert_eq!(schedule_confirm(&On, &On, &json!({"id": "a"})), here);
+        assert_eq!(
+            schedule_confirm(&On, &On, &json!({"id": "z"})),
+            Err("not_found".to_string())
+        );
     }
 }

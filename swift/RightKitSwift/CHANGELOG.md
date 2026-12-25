@@ -1,6 +1,7 @@
 # RightKitSwift changelog
 
 ## Unreleased
+- Additive, not compiled (bogusyogi/rightkit#2960): `ScheduleRow.action`, optional, the host's words for what a schedule runs, for the card that asks to confirm it.
 - Security, not compiled (bogusyogi/rightkit#2960): the Touch ID sentence for a settings change (`OwnerSettingsChange`) now names the signed key after the command's label and lists a list's items (first 300 characters); direction and other format characters are not shown.
 - Security, not compiled (bogusyogi/rightkit#2960): `BrowserSignInFlow` signs only when the request id, nonce and action hash match the card that was shown.
 - Fixed, not compiled (bogusyogi/rightkit#2960): `BrowserSignInFlow` tells apart equal request and session ids on two computers.

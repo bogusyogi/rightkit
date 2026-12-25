@@ -54,6 +54,8 @@ public struct ScheduleRow: Decodable, Sendable, Identifiable {
     public let nextRuns: [Int64]
     public let digest: String
     public let confirmed: Bool
+    /// The host's words for what the schedule runs. A card that asks for confirmation shows it.
+    public let action: String?
 }
 
 extension ScheduleRow {
