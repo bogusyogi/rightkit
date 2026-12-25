@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Security (not compiled): a transcript is stored with secrets masked under more shapes: named values with a prefix or in JSON, more key prefixes, and a private key that was cut off.
 - Additive, moved from a host: `peer_mirror`, other devices' chat history mirrored as Codex rollout files, with the pull and deletion rules supplied by the host. Written, not compiled.
 
 ## 0.1.4
