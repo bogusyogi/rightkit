@@ -1,15 +1,15 @@
-use std::path::{Path, PathBuf};
-
 // ── Whisper log-mel front-end (canonical openai/whisper spec) ───────────────
 // Replaces the WhisperKit MelSpectrogram CoreML stage. Spec (pinned): n_fft=400,
 // hop=160, periodic Hann, reflect-pad n_fft/2, 128 slaney mel filters, log10
 // clamped to (max-8), then (x+4)/4. The filterbank bytes ARE whisper's shipped
-// mel_128 (assets/mel_filters.npz). Verified by numerical diff against the numpy
-// oracle (scripts/whisper_mel.py) to ≤1e-4/element BEFORE trusting CER — a subtly
+// mel_128 (scripts/mel_filters.npz). Verified by numerical diff against the numpy
+// oracle (scripts/whisper_mel_oracle.py, run from the crate folder) to ≤1e-4/element BEFORE trusting CER — a subtly
 // wrong mel transcribes fine then degrades silently (root cause on both platforms).
+use crate::error::{Error, Result};
+
 const MEL_N_FFT: usize = 400;
 const MEL_HOP: usize = 160;
-pub(crate) const MEL_N_MELS: usize = 128;
+pub const MEL_N_MELS: usize = 128;
 const MEL_N_FREQ: usize = 201; // n_fft/2 + 1
 static MEL_FILTERS_BIN: &[u8] = include_bytes!("../whisper_mel_128.bin"); // 128*201 f32 LE
 
@@ -59,10 +59,18 @@ fn mel_spectrum(power: &[f32], frames: usize) -> Vec<f32> {
 /// Canonical whisper log-mel. `audio` = 16 kHz mono f32; returns `[128 × frames]`
 /// C-order (mel-major), `frames = audio_len/hop` (3000 for a 30 s window) — the exact
 /// layout the AudioEncoder's `melspectrogram_features [1,128,1,3000]` input expects.
-pub fn log_mel(audio: &[f32]) -> Vec<f32> {
+///
+/// `audio` needs at least 201 samples, because each end is reflected by 200; less is an error.
+pub fn log_mel(audio: &[f32]) -> Result<Vec<f32>> {
     use realfft::RealFftPlanner;
     let pad = MEL_N_FFT / 2; // 200
     let n = audio.len();
+    if n <= pad {
+        return Err(Error::Audio(format!(
+            "log-mel needs at least {} samples, got {n}",
+            pad + 1
+        )));
+    }
     let mut a = vec![0f32; n + 2 * pad];
     for i in 0..pad {
         a[i] = audio[pad - i]; // numpy 'reflect' (no edge repeat)
@@ -102,17 +110,20 @@ pub fn log_mel(audio: &[f32]) -> Vec<f32> {
     for v in mel.iter_mut() {
         *v = (v.max(floor) + 4.0) / 4.0;
     }
-    mel
-}
-
-/// The bundled `tokenizer.json` beside the CoreML bundle.
-pub fn tokenizer_path(model_dir: &Path) -> PathBuf {
-    model_dir.join("tokenizer.json")
+    Ok(mel)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mel_filters, mel_spectrum, MEL_N_FREQ, MEL_N_MELS};
+    use super::{log_mel, mel_filters, mel_spectrum, MEL_N_FREQ, MEL_N_MELS};
+
+    #[test]
+    fn audio_shorter_than_the_reflection_is_an_error() {
+        for short in [0, 1, 200] {
+            assert!(log_mel(&vec![0.0; short]).is_err(), "{short} samples");
+        }
+        assert_eq!(log_mel(&[0.0; 201]).unwrap().len(), MEL_N_MELS);
+    }
 
     fn dense_reference(power: &[f32], frames: usize) -> Vec<f32> {
         let filt = mel_filters();

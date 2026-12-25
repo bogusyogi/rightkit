@@ -4,7 +4,7 @@
 
 use objc2::rc::autoreleasepool;
 use rightkit_asr::parakeet_core::tdt_beam::{
-    force_time_advance, rank_top_k, rnnt_step, tdt_step, BeamHyp,
+    carry_predictor_cache, force_time_advance, rank_top_k, rnnt_step, tdt_step, BeamHyp,
 };
 
 use crate::coreml::{ml_f16, ml_i32, read_f16};
@@ -17,17 +17,6 @@ use super::stats::argmax;
 use super::window_health::{self, AsrWindowStats, ASR_WINDOW_STATS_UPSTREAM_INPUTS_NEEDED};
 
 type PredictorOutputs = (Vec<f32>, Vec<f32>, Vec<f32>);
-
-fn carry_predictor_cache(
-    enabled: bool,
-    parent_hit_count: usize,
-    child_hit_count: usize,
-    predictor: &PredictorOutputs,
-) -> Option<PredictorOutputs> {
-    // Blank descendants retain the exact predictor state and projection. Any
-    // emission changes last_tok/state, so its cached projection is invalid.
-    (enabled && child_hit_count == parent_hit_count).then(|| predictor.clone())
-}
 
 impl CoreMlParakeet {
     /// One window: mel → encoder → beam-search TDT/RNN-T decode, one LSTM

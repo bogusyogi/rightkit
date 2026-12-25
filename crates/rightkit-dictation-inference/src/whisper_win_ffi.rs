@@ -11,25 +11,15 @@
 // linked at build time: no `.lib` import library is staged alongside the
 // DLL, and dynamic loading matches the existing ORT pattern exactly.
 //
-// ABI CONTRACT (read before touching struct layouts below):
-// `whisper_full_params` is a large, non-opaque struct passed *and returned*
-// by value across the C boundary. The layouts in this file were verified
-// field-by-field against the v1.9.3 `include/whisper.h`; a mismatched layout
-// silently corrupts fields rather than erroring. `load` enforces the pin at
-// runtime via `whisper_version()` and refuses any other DLL, falling back to
-// the known-good CLI path. When upgrading whisper.cpp: rebuild the DLL from
-// the new tag, re-diff this file against that tag's `whisper.h`, then bump
-// `PINNED_WHISPER_VERSION`.
-//
-// Layout evidence (2026-10-29, ORT-12): ggml-org/whisper.cpp tag v1.9.3
-// `include/whisper.h` (sha256 a7d19f7f…76dd) compiled with clang
-// `--target=x86_64-pc-windows-msvc`: `whisper_context_params` is 48 bytes,
-// `whisper_full_params` 304 bytes, `whisper_vad_params` 24 bytes. The
-// `layout_pins` const block below asserts every field offset against it.
+// ABI: the structs passed by value are `rightkit_asr::whisper::abi`'s, which pins their layout to
+// whisper.cpp v1.9.3; `load` refuses any other DLL and the caller falls back to the CLI path.
 #![cfg(target_os = "windows")]
 
 use libloading::os::windows::{
     Library, Symbol, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+};
+use rightkit_asr::whisper::abi::{
+    ContextParams as WhisperContextParams, FullParams as WhisperFullParams, PINNED_WHISPER_VERSION,
 };
 use std::ffi::{c_char, c_float, c_int, c_void, CStr, CString};
 use std::path::Path;
@@ -45,191 +35,6 @@ struct WhisperContext {
 type WhisperSamplingStrategy = c_int;
 const WHISPER_SAMPLING_GREEDY: WhisperSamplingStrategy = 0;
 const WHISPER_SAMPLING_BEAM_SEARCH: WhisperSamplingStrategy = 1;
-
-/// Mirrors `whisper_aheads` (v1.9.3 include/whisper.h:111-114).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct WhisperAheads {
-    n_heads: usize,
-    heads: *const c_void,
-}
-
-/// Mirrors `whisper_context_params` (v1.9.3 include/whisper.h:116-129).
-/// Always obtained from the DLL's own `whisper_context_default_params()` and
-/// only then selectively overridden, so the untouched fields are exactly what
-/// `whisper_init_from_file` used (it is literally
-/// `whisper_init_from_file_with_params(path, whisper_context_default_params())`,
-/// src/whisper.cpp:3804-3806 at v1.9.3). v1.9.3 defaults: use_gpu = true,
-/// flash_attn = true, gpu_device = 0 (src/whisper.cpp:3616-3632).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct WhisperContextParams {
-    use_gpu: bool,
-    flash_attn: bool,
-    /// Index among ggml backend devices of type GPU or IGPU, in ggml
-    /// registry order (src/whisper.cpp:1290-1327), NOT a DXGI adapter index.
-    gpu_device: c_int,
-    dtw_token_timestamps: bool,
-    dtw_aheads_preset: c_int,
-    dtw_n_top: c_int,
-    dtw_aheads: WhisperAheads,
-    dtw_mem_size: usize,
-}
-
-/// The whisper.cpp release the struct layouts in this file were verified
-/// against, and the only version the staged `whisper.dll` is built from
-/// (`.wcpp_vulkan/whisper.cpp` @ v1.9.3). Bump both together.
-const PINNED_WHISPER_VERSION: &str = "1.9.3";
-
-// Mirrors `whisper_full_params` from `whisper.h`. Field order matters; do not
-// reorder without checking upstream whisper.cpp. `bool` in C is one byte
-// here (matches `_Bool`/`<stdbool.h>` on the MSVC/Clang toolchains
-// whisper.cpp is built with), `enum` is a 4-byte `c_int`.
-#[repr(C)]
-struct WhisperFullParams {
-    strategy: WhisperSamplingStrategy,
-
-    n_threads: c_int,
-    n_max_text_ctx: c_int,
-    offset_ms: c_int,
-    duration_ms: c_int,
-
-    translate: bool,
-    no_context: bool,
-    no_timestamps: bool,
-    single_segment: bool,
-    print_special: bool,
-    print_progress: bool,
-    print_realtime: bool,
-    print_timestamps: bool,
-
-    token_timestamps: bool,
-    thold_pt: c_float,
-    thold_ptsum: c_float,
-    max_len: c_int,
-    split_on_word: bool,
-    max_tokens: c_int,
-
-    debug_mode: bool,
-    audio_ctx: c_int,
-
-    tdrz_enable: bool,
-
-    suppress_regex: *const c_char,
-
-    initial_prompt: *const c_char,
-    carry_initial_prompt: bool,
-    prompt_tokens: *const c_int,
-    prompt_n_tokens: c_int,
-
-    language: *const c_char,
-    detect_language: bool,
-
-    suppress_blank: bool,
-    suppress_nst: bool,
-
-    temperature: c_float,
-    max_initial_ts: c_float,
-    length_penalty: c_float,
-
-    temperature_inc: c_float,
-    entropy_thold: c_float,
-    logprob_thold: c_float,
-    no_speech_thold: c_float,
-
-    greedy_best_of: c_int,
-
-    beam_search_beam_size: c_int,
-    beam_search_patience: c_float,
-
-    new_segment_callback: *const c_void,
-    new_segment_callback_user_data: *mut c_void,
-
-    progress_callback: *const c_void,
-    progress_callback_user_data: *mut c_void,
-
-    encoder_begin_callback: *const c_void,
-    encoder_begin_callback_user_data: *mut c_void,
-
-    abort_callback: Option<extern "C" fn(*mut c_void) -> bool>,
-    abort_callback_user_data: *mut c_void,
-
-    logits_filter_callback: *const c_void,
-    logits_filter_callback_user_data: *mut c_void,
-
-    grammar_rules: *const *const c_void,
-    n_grammar_rules: usize,
-    i_start_rule: usize,
-    grammar_penalty: c_float,
-
-    vad: bool,
-    vad_model_path: *const c_char,
-    vad_params: WhisperVadParams,
-}
-
-/// Mirrors `whisper_vad_params` (v1.9.3). Carried inside `whisper_full_params`
-/// by value, so it must be present even though we never enable VAD.
-#[repr(C)]
-struct WhisperVadParams {
-    threshold: c_float,
-    min_speech_duration_ms: c_int,
-    min_silence_duration_ms: c_int,
-    max_speech_duration_s: c_float,
-    speech_pad_ms: c_int,
-    samples_overlap: c_float,
-}
-
-/// Compile-time ABI pins: offsets measured from the v1.9.3 header under the
-/// MSVC x64 ABI (see module doc). A failed assert here means this file no
-/// longer mirrors the C structs and must be re-diffed before shipping.
-#[cfg(target_pointer_width = "64")]
-const _: () = {
-    use std::mem::{offset_of, size_of};
-    assert!(size_of::<WhisperContextParams>() == 48);
-    assert!(offset_of!(WhisperContextParams, flash_attn) == 1);
-    assert!(offset_of!(WhisperContextParams, gpu_device) == 4);
-    assert!(offset_of!(WhisperContextParams, dtw_token_timestamps) == 8);
-    assert!(offset_of!(WhisperContextParams, dtw_aheads_preset) == 12);
-    assert!(offset_of!(WhisperContextParams, dtw_n_top) == 16);
-    assert!(offset_of!(WhisperContextParams, dtw_aheads) == 24);
-    assert!(offset_of!(WhisperContextParams, dtw_mem_size) == 40);
-    assert!(size_of::<WhisperVadParams>() == 24);
-    assert!(size_of::<WhisperFullParams>() == 304);
-    assert!(offset_of!(WhisperFullParams, n_threads) == 4);
-    assert!(offset_of!(WhisperFullParams, translate) == 20);
-    assert!(offset_of!(WhisperFullParams, print_timestamps) == 27);
-    assert!(offset_of!(WhisperFullParams, token_timestamps) == 28);
-    assert!(offset_of!(WhisperFullParams, thold_pt) == 32);
-    assert!(offset_of!(WhisperFullParams, max_len) == 40);
-    assert!(offset_of!(WhisperFullParams, split_on_word) == 44);
-    assert!(offset_of!(WhisperFullParams, max_tokens) == 48);
-    assert!(offset_of!(WhisperFullParams, debug_mode) == 52);
-    assert!(offset_of!(WhisperFullParams, audio_ctx) == 56);
-    assert!(offset_of!(WhisperFullParams, tdrz_enable) == 60);
-    assert!(offset_of!(WhisperFullParams, suppress_regex) == 64);
-    assert!(offset_of!(WhisperFullParams, initial_prompt) == 72);
-    assert!(offset_of!(WhisperFullParams, carry_initial_prompt) == 80);
-    assert!(offset_of!(WhisperFullParams, prompt_tokens) == 88);
-    assert!(offset_of!(WhisperFullParams, prompt_n_tokens) == 96);
-    assert!(offset_of!(WhisperFullParams, language) == 104);
-    assert!(offset_of!(WhisperFullParams, detect_language) == 112);
-    assert!(offset_of!(WhisperFullParams, suppress_nst) == 114);
-    assert!(offset_of!(WhisperFullParams, temperature) == 116);
-    assert!(offset_of!(WhisperFullParams, no_speech_thold) == 140);
-    assert!(offset_of!(WhisperFullParams, greedy_best_of) == 144);
-    assert!(offset_of!(WhisperFullParams, beam_search_beam_size) == 148);
-    assert!(offset_of!(WhisperFullParams, beam_search_patience) == 152);
-    assert!(offset_of!(WhisperFullParams, new_segment_callback) == 160);
-    assert!(offset_of!(WhisperFullParams, abort_callback) == 208);
-    assert!(offset_of!(WhisperFullParams, abort_callback_user_data) == 216);
-    assert!(offset_of!(WhisperFullParams, logits_filter_callback_user_data) == 232);
-    assert!(offset_of!(WhisperFullParams, grammar_rules) == 240);
-    assert!(offset_of!(WhisperFullParams, i_start_rule) == 256);
-    assert!(offset_of!(WhisperFullParams, grammar_penalty) == 264);
-    assert!(offset_of!(WhisperFullParams, vad) == 268);
-    assert!(offset_of!(WhisperFullParams, vad_model_path) == 272);
-    assert!(offset_of!(WhisperFullParams, vad_params) == 280);
-};
 
 /// Today's decode thread count: logical CPUs clamped to 1..=8.
 fn default_threads() -> c_int {

@@ -3,17 +3,14 @@
 //! Donor: HeardRight `whisper_win_ffi.rs` (Windows, shipping), generalised to
 //! macOS (Metal build of `libwhisper.dylib`) and Linux.
 //!
-//! ABI CONTRACT: `whisper_full_params` is a large non-opaque struct passed and
-//! returned by value. The layouts below were verified field by field against
-//! the v1.9.3 `include/whisper.h`; a mismatch corrupts fields silently, so
-//! `load` refuses any library whose `whisper_version()` is not
-//! [`PINNED_WHISPER_VERSION`]. To upgrade: rebuild from the new tag, re-diff
-//! this file against that tag's `whisper.h`, then bump the pin.
+//! ABI: the structs passed by value are [`super::abi`]'s; `load` refuses any library whose
+//! `whisper_version()` is not its pinned version.
 //!
 //! Symbols added in 0.2.0 each carry the exact `whisper.h` declaration (v1.9.3,
 //! fetched from the `v1.9.3` tag) in a comment on their type alias. Scalar
 //! accessors are used for token data; `whisper_full_get_token_data` (returns a
 //! 56-byte struct by value) is deliberately not bound.
+use super::abi::{FullParams, Strategy, PINNED_WHISPER_VERSION};
 use super::control::{check_interrupt, interrupted_error, AbortState, CancelToken, ProgressSlot};
 use super::{LanguageDetection, Segment, WindowDecoder, WindowOutput, WindowRequest, WordSpan};
 use super::verified::{verify_set, VerifiedLoadError};
@@ -23,8 +20,6 @@ use std::ffi::{c_char, c_float, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-pub const PINNED_WHISPER_VERSION: &str = "1.9.3";
 
 /// whisper.cpp's input rate. Centisecond timestamps (10 ms) are exact multiples
 /// of 160 samples, so token and segment sample positions need no float math.
@@ -37,82 +32,9 @@ struct WhisperContext {
     _private: [u8; 0],
 }
 
-type Strategy = c_int;
 const GREEDY: Strategy = 0;
 /// `WHISPER_SAMPLING_BEAM_SEARCH`, the second `whisper_sampling_strategy` value.
 const BEAM_SEARCH: Strategy = 1;
-
-#[repr(C)]
-struct FullParams {
-    strategy: Strategy,
-    n_threads: c_int,
-    n_max_text_ctx: c_int,
-    offset_ms: c_int,
-    duration_ms: c_int,
-    translate: bool,
-    no_context: bool,
-    no_timestamps: bool,
-    single_segment: bool,
-    print_special: bool,
-    print_progress: bool,
-    print_realtime: bool,
-    print_timestamps: bool,
-    token_timestamps: bool,
-    thold_pt: c_float,
-    thold_ptsum: c_float,
-    max_len: c_int,
-    split_on_word: bool,
-    max_tokens: c_int,
-    debug_mode: bool,
-    audio_ctx: c_int,
-    tdrz_enable: bool,
-    suppress_regex: *const c_char,
-    initial_prompt: *const c_char,
-    carry_initial_prompt: bool,
-    prompt_tokens: *const c_int,
-    prompt_n_tokens: c_int,
-    language: *const c_char,
-    detect_language: bool,
-    suppress_blank: bool,
-    suppress_nst: bool,
-    temperature: c_float,
-    max_initial_ts: c_float,
-    length_penalty: c_float,
-    temperature_inc: c_float,
-    entropy_thold: c_float,
-    logprob_thold: c_float,
-    no_speech_thold: c_float,
-    greedy_best_of: c_int,
-    beam_search_beam_size: c_int,
-    beam_search_patience: c_float,
-    new_segment_callback: *const c_void,
-    new_segment_callback_user_data: *mut c_void,
-    progress_callback: *const c_void,
-    progress_callback_user_data: *mut c_void,
-    encoder_begin_callback: *const c_void,
-    encoder_begin_callback_user_data: *mut c_void,
-    abort_callback: Option<extern "C" fn(*mut c_void) -> bool>,
-    abort_callback_user_data: *mut c_void,
-    logits_filter_callback: *const c_void,
-    logits_filter_callback_user_data: *mut c_void,
-    grammar_rules: *const *const c_void,
-    n_grammar_rules: usize,
-    i_start_rule: usize,
-    grammar_penalty: c_float,
-    vad: bool,
-    vad_model_path: *const c_char,
-    vad_params: VadParams,
-}
-
-#[repr(C)]
-struct VadParams {
-    threshold: c_float,
-    min_speech_duration_ms: c_int,
-    min_silence_duration_ms: c_int,
-    max_speech_duration_s: c_float,
-    speech_pad_ms: c_int,
-    samples_overlap: c_float,
-}
 
 type FnLoadModel = unsafe extern "C" fn(*const c_char) -> *mut WhisperContext;
 type FnFree = unsafe extern "C" fn(*mut WhisperContext);

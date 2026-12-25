@@ -141,6 +141,17 @@ pub fn rank_top_k(
     super::scoring::top_k_indices(&scored, k.max(1))
 }
 
+/// The predictor output a child hypothesis may reuse: a blank descendant keeps the exact predictor
+/// state and projection, while any emission changes `last_tok` and state, so the cache is invalid.
+pub fn carry_predictor_cache<T: Clone>(
+    enabled: bool,
+    parent_hit_count: usize,
+    child_hit_count: usize,
+    predictor: &T,
+) -> Option<T> {
+    (enabled && child_hit_count == parent_hit_count).then(|| predictor.clone())
+}
+
 /// Force a hypothesis stuck at its `max_symbols` cap to advance one frame
 /// without another decoder/joint call — mirrors the old greedy loop's
 /// top-of-loop `if sym >= max_symbols { t += 1; break; }` guard, which never
