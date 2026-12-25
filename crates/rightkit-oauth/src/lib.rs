@@ -1124,8 +1124,12 @@ fn await_callback(
                 ))
             }
             // A connection that closes or stalls before its request line (browsers open some ahead
-            // of time) is not the answer.
-            Err(_) if started.elapsed() < timeout => continue,
+            // of time) is not the answer. Every other refusal still ends the wait.
+            Err(OAuthError::Callback(why))
+                if (why == NO_REQUEST || why == STALLED_REQUEST) && started.elapsed() < timeout =>
+            {
+                continue
+            }
             Err(e) => return Err(e),
         }
     }
@@ -1164,6 +1168,11 @@ const CALLBACK_LINE_MAX: usize = 8 * 1024;
 /// Ceiling on the absolute time one callback connection may take to deliver its request line.
 const CALLBACK_READ_MAX: Duration = Duration::from_secs(10);
 
+/// The connection ended before a request line.
+const NO_REQUEST: &str = "callback connection closed before request line";
+/// The request line did not arrive in time.
+const STALLED_REQUEST: &str = "timed out reading callback request";
+
 /// Read one request line (up to `\n`) under an absolute deadline and a size cap.
 fn read_request_line(
     stream: &mut TcpStream,
@@ -1175,19 +1184,14 @@ fn read_request_line(
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Err(OAuthError::Callback(
-                "timed out reading callback request".into(),
-            ));
+            return Err(OAuthError::Callback(STALLED_REQUEST.into()));
         }
+        // macOS refuses this on a connection the other side already reset.
         stream
             .set_read_timeout(Some(left))
-            .map_err(|e| OAuthError::Callback(e.to_string()))?;
+            .map_err(|_| OAuthError::Callback(NO_REQUEST.into()))?;
         let n = match stream.read(&mut chunk) {
-            Ok(0) => {
-                return Err(OAuthError::Callback(
-                    "callback connection closed before request line".into(),
-                ))
-            }
+            Ok(0) => return Err(OAuthError::Callback(NO_REQUEST.into())),
             Ok(n) => n,
             Err(e)
                 if matches!(
@@ -1195,11 +1199,17 @@ fn read_request_line(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                return Err(OAuthError::Callback(
-                    "timed out reading callback request".into(),
-                ));
+                return Err(OAuthError::Callback(STALLED_REQUEST.into()));
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                return Err(OAuthError::Callback(NO_REQUEST.into()));
+            }
             Err(e) => return Err(OAuthError::Callback(e.to_string())),
         };
         let end = chunk[..n].iter().position(|b| *b == b'\n');
