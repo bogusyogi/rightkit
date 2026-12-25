@@ -54,6 +54,7 @@ import { notarizeAppBundle, validateNotarizationReceipt } from "./macos-notariza
 import { MACOS_PORTABLE_SIGNING_CONTRACT } from "./macos-signing-contract.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
 import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
+import { checkSignedMacCode } from "./mac-code-check.mjs";
 import { readDmgSpec } from "./dmg-spec.mjs";
 import { hasNonDefaultSettings, matrixReceiptProblems, planMacSigning, validateMacSigningConfig } from "./mac-signing-matrix.mjs";
 import { buildStapledSwiftMacDmg, swiftMacDmgConfigError, swiftMacDmgPlan } from "./swift-mac-dmg.mjs";
@@ -761,6 +762,12 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   if (opts.buildApp) await endBuildHalf({ sidecarPlan, externalPlan });
   if (runMacPhase("sign")) {
     await signMacos(signingEntries, root, "signing", macSigning.nestedCode, macSigning.nestedSigning);
+    // Another team's app went in: read every program in the signed bundle, so one the signing missed fails before it ships.
+    if (target.recipe?.helperApps && !opts.dryRun) {
+      const app = signingEntries.find((entry) => /\.app\/?$/.test(entry.file));
+      try { console.log(`right-release: ${checkSignedMacCode({ app: app.file, universal: target.recipe.universal, helpers: target.recipe.helperApps }).checked} program(s) in the signed app checked`); }
+      catch (error) { fail(error.message); }
+    }
     if (sidecarPlan && !opts.dryRun) {
       const app = signingEntries.find((entry) => /\.app\/?$/.test(entry.file));
       if (!app) fail("mediaSidecar on macOS needs an .app entry in sign.prePackageFiles");

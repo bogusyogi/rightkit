@@ -216,7 +216,7 @@ export function crossCheckBoundTargets({ recorded, expected }) {
 }
 
 const RIGHTKIT_BINS = new Set(["right-release", "rightkit-qa"]);
-const RIGHTKIT_SCRIPTS = new Set(["recipe-build.mjs", "create-mac-updater.mjs", "sign-updater.mjs", "mirror-root-artifact.mjs", "win-package-recipe.mjs", "mac-package-recipe.mjs", "right-release.mjs"]);
+const RIGHTKIT_SCRIPTS = new Set(["recipe-build.mjs", "create-mac-updater.mjs", "sign-updater.mjs", "mirror-root-artifact.mjs", "win-package-recipe.mjs", "right-release.mjs"]);
 const binName = (token) => path.posix.basename(posix(token)).replace(/\.(?:cmd|exe|ps1)$/i, "");
 
 export function isRightKitEntry(command) {

@@ -112,6 +112,8 @@ jobs:
             packages/release/host-upload-refusal.mjs
             packages/release/local-publish.mjs
             packages/release/mac-bundle-signing.mjs
+            packages/release/mac-code-check.mjs
+            packages/release/helper-apps.mjs
             packages/release/mac-sign-core.mjs
             packages/release/mac-signing-matrix.mjs
             packages/release/macos-file-evidence.mjs

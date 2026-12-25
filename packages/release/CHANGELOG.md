@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.6.120-rc.45
+- `macPackage.helperApps`: a nested helper `.app` in the Mac app, signed inside out with its own entitlements; an app wildcard entitlement that reaches into a helper is refused. Never run on a Mac: try it before relying on it.
 - Catalog owners for the Stream crates (content views, media library, mpv, stremio, stream server).
 
 ## 0.6.120-rc.44
@@ -11,6 +12,9 @@
 
 ## 0.6.120-rc.42
 - Fix: a Windows target with `externalBin` or `windows.identity` failed packaging with "no such payload entry": the NSIS template stages into `$INSTDIR.new`, and the exact-member check now accepts that one folder (or the root). Any other folder, or two members, is still refused.
+- `macPackage.helperApps` puts a helper `.app` (from a `.app` folder or a `.tar.gz`) inside the Mac app and signs it inside out with its own entitlements. The signing itself has not run on a Mac.
+- `targets.mac.macPackage.helperApps` puts another team's finished .app into `Contents/Helpers` before signing, with its licence text, and every program in the signed app is then checked (bogusyogi/rightkit#2960).
+- Removed: `mac-package-recipe.mjs` (`runMacPackageRecipe`). No app imported it and `right-release` never ran it; `targets.mac.macPackage` is the one macOS package path.
 
 ## 0.6.120-rc.41
 - EN3 allows Tauri's headless test runtime in test code (`tauri::test::mock_builder`, `mock_context`, `MockRuntime`): the toolkit's own, with nothing of the app's replaced. Every other mock and fake rule stays.
