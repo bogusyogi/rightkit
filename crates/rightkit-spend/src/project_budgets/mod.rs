@@ -940,6 +940,47 @@ mod tests {
     }
 
     #[test]
+    fn an_allowance_that_expires_unreported_is_not_free_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
+        let made = store.create("web", "100", "USD").unwrap();
+        let budget_id = made["id"].as_str().unwrap().to_string();
+        let granted = parse_amount("10", false).unwrap();
+        // As `issue` writes it; issuing itself needs an approval sealed in the OS credential store.
+        let tx = store.ledger.begin().unwrap();
+        let options = ReserveOptions::default().currency("USD".to_string());
+        let reservation = store
+            .ledger
+            .reserve_in(
+                &tx,
+                "web",
+                "alw_1",
+                &budget_id,
+                CONFIG.route,
+                PRICE_VERSION,
+                granted,
+                &options,
+            )
+            .unwrap()
+            .reservation
+            .reservation_id;
+        store.ledger.mark_in_flight_in(&tx, &reservation).unwrap();
+        tx.execute(
+            "INSERT INTO allowances(id, budget_id, amount_micros, issued_at, expires_at, reservation_id) \
+             VALUES ('alw_1', ?1, ?2, 0, 1, ?3)",
+            params![budget_id, granted, reservation],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        store.settle_expired(2).unwrap();
+
+        let tx = store.ledger.begin().unwrap();
+        let budget = find_budget(&tx, &budget_id).unwrap();
+        assert_eq!(spent_of(&store.ledger, &tx, &budget).unwrap(), granted);
+    }
+
+    #[test]
     fn bad_input_is_refused_with_its_code() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
