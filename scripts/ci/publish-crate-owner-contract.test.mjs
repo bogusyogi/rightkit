@@ -51,6 +51,8 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(run, /-- -D warnings/);
   assert.ok(run.indexOf("chrome-linux-sandbox.mjs") > run.indexOf("node scripts/ci/provision-chrome.mjs") && run.indexOf("chrome-linux-sandbox.mjs") < run.indexOf("cargo test --locked"), "the pinned Chrome and its sandbox are in place before the tests");
   assert.doesNotMatch(JSON.stringify(doc), /no-sandbox/);
+  assert.ok(run.includes('RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"'), "Chrome goes where a default build looks");
+  assert.ok(fs.readFileSync(new URL("../../crates/rightkit-browser/src/config.rs", import.meta.url), "utf8").includes('app_data.join("Orthic Labs/shared/chrome-for-testing")'), "that is still the crate\'s managed folder");
   assert.match(run, /rust-toolchain\.toml/);
   assert.match(run, /\.target_directory/);
   assert.ok(run.includes('cargo package --locked --manifest-path "$manifest" --target-dir "$target"'));

@@ -54,10 +54,15 @@ test("each approved workflow accepts only its own provisioner's exact root", () 
   assert.throws(() => validateContext(publish), /exact managed Chrome path/);
 });
 
-test("the crate publish is an approved workflow with publish.yml's root", () => {
+test("the crate publish installs where an ordinary build of rightkit-browser looks, and nowhere else", () => {
   const crate = fixture();
   crate.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/publish-crate-owner.yml@refs/heads/main";
-  assert.equal(validateContext(crate).root, "/home/runner/work/_temp/chrome-for-testing");
+  assert.throws(() => validateContext(crate), /canonical home/);
+  crate.env.HOME = "/home/runner";
+  assert.throws(() => validateContext(crate), /exact managed Chrome path/);
+  crate.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT = "/home/runner/.local/share/Orthic Labs/shared/chrome-for-testing";
+  crate.env.RIGHTKIT_CHROME_FOR_TESTING = `${crate.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT}/current/chrome-linux64/chrome`;
+  assert.equal(validateContext(crate).root, crate.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT);
 });
 
 test("provisioner marker must exactly match pinned Linux version, URL & nonempty hash", () => {
