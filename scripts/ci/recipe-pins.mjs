@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Raises the sibling pins of the npm consumer recipes to the versions in this tree, for every package whose own version is not
 // published yet: ci/consumer-recipes.json, the recipe's package.json and its hash. Run it after a version is raised and commit
-// the result for review. publish-pins.mjs still refuses each publication until npm holds every pinned version.
+// the result; a second agent reviews it, never Adrian (OD-45). publish-pins.mjs still refuses each publication until npm holds every pinned version.
 //   node scripts/ci/recipe-pins.mjs [--check]     --check writes nothing and exits 1 when something is behind
 // Left alone: a pin of a package the unit does not depend on, and the closures of @rightkit/qa and @rightkit/tauri, which name
 // reviewed dependency bytes (npm-recipe-consumer.mjs closureAgeExceptions): those exist only once the sibling is published.

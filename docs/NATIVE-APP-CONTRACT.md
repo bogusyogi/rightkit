@@ -176,7 +176,7 @@ MailRight knows the first two apart because a draft Prana asked for arrives as a
 
 ## 4. Cross-app journeys
 
-None is built. Each runs only after Adrian approves it, on installed builds and real data, with external effects in a sandbox or under his approval.
+None is built. Each runs when the work needs it (OD-45), on installed builds and real data, with external effects in a sandbox or named in Adrian's request.
 
 | Id | Journey | Passes when |
 |---|---|---|

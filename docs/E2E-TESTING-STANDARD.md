@@ -259,6 +259,6 @@ ADR-0001 (`docs/design/ADR-0001-shared-e2e-runner.md`, chosen option C-1) makes 
 | D6 CI versus local | Kept. |
 | D7 test layers | Replaced on 2026-12-23: the lowest layer that can reproduce the bug (orthic OD-44). |
 | D8 census, gate, behavior map, coverage owners | Kept as reports. |
-| D9 migration of existing tests | Kept; the equivalence run and owner sign-off gate every deletion. |
+| D9 migration of existing tests | Kept; the equivalence run and a second agent's sign-off gate every deletion (OD-44, OD-45). |
 | D10 pilot and order | PostRight first (ADR-0001). |
 | D11 build through the broker, execute through the session launcher | Kept; Android added. |
