@@ -408,13 +408,13 @@ pub fn place(
             entry(tracks.video, append_video(project, tracks.video, clip)?)
         }
         PlaceMode::Narration => {
-            if !asset.voice && !register(project, tools, asset)?.has_audio {
+            let info = register(project, tools, asset)?;
+            if !asset.voice && !info.has_audio {
                 return Err(bad(format!(
                     "asset {} has no audio stream; cannot place as narration",
                     asset.media_rel
                 )));
             }
-            let info = register(project, tools, asset)?;
             let added = place_narration(
                 project,
                 tracks.narration,
