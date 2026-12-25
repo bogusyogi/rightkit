@@ -12,6 +12,35 @@ import { createStore, pageHost, startVisiblePoll, useController, type PollHost }
  */
 export const ONCE_APPROVAL_SECONDS = 600;
 
+/** The lengths an owner may approve for, in seconds. */
+export const APPROVAL_DURATION_SECONDS = [15 * 60, 60 * 60, 8 * 60 * 60] as const;
+
+/** The use counts an owner may approve. The engine has no unlimited grant: an omitted budget means one use. */
+export const APPROVAL_USES = [1, 10] as const;
+
+export interface SpanWords {
+  spanHours: (hours: number) => string;
+  spanMinutes: (minutes: number) => string;
+}
+
+export interface TimeLeftWords {
+  expired: string;
+  leftIn: (span: string) => string;
+  spanMinutes: (minutes: number) => string;
+  spanSeconds: (seconds: number) => string;
+}
+
+/** A length of time in the app's words: whole hours as hours, anything else as at least one minute. */
+export const spanText = (seconds: number, words: SpanWords): string =>
+  seconds % 3600 === 0 ? words.spanHours(seconds / 3600) : words.spanMinutes(Math.max(1, Math.round(seconds / 60)));
+
+/** The time left until `expiresAt` (Unix seconds): minutes from 90 seconds up, seconds below that. */
+export function timeLeftText(expiresAt: number, nowMs: number, words: TimeLeftWords): string {
+  const s = Math.round(expiresAt - nowMs / 1000);
+  if (s <= 0) return words.expired;
+  return words.leftIn(s >= 90 ? words.spanMinutes(Math.round(s / 60)) : words.spanSeconds(s));
+}
+
 /** The exact request of a one-time approval. `complete` is false when some of it was cut from what the owner is shown. */
 export interface OnceRequest {
   complete: boolean;
@@ -37,6 +66,20 @@ export interface DenyDecision {
 
 /** A one-time request: an exact query and body, or an SSH signature. The owner picks no duration for it. */
 export const isOneTimeApproval = (req: ApprovalShape): boolean => req.once !== undefined || req.operation === "ssh_sign";
+
+/**
+ * How long an approval of this request would last. A one-time exact request lasts a fixed window; an SSH signature lasts
+ * until the request expires (the engine creates no grant for either); anything else shows what the agent asked for.
+ */
+export type ApprovalLifetime =
+  | { kind: "window"; seconds: number }
+  | { kind: "until_expiry"; expiresAt: number }
+  | { kind: "asked"; seconds: number | undefined };
+
+export function approvalLifetime(req: ApprovalShape & { expires_at: number; duration_seconds?: number | undefined }): ApprovalLifetime {
+  if (!isOneTimeApproval(req)) return { kind: "asked", seconds: req.duration_seconds || undefined };
+  return req.once !== undefined ? { kind: "window", seconds: ONCE_APPROVAL_SECONDS } : { kind: "until_expiry", expiresAt: req.expires_at };
+}
 
 /** A truncated exact request must not be approved: the owner would approve text the window did not show in full. */
 export const isTruncatedExact = (req: ApprovalShape): boolean => req.once !== undefined && !req.once.complete;

@@ -119,3 +119,16 @@ export function useSecretReveal(key: string, sources: SecretRevealSources) {
   const state = useSyncExternalStore(field.subscribe, field.getState);
   return { ...state, value, secondsLeft, hide, reveal: () => void field.reveal(show), copy: () => void field.copy() };
 }
+
+/**
+ * The identity of each shown secret of an item: a view remounts (and so drops the value) when its key changes. A new
+ * revision drops a revealed secret and one-time code. A counter code survives it, because asking for the next one is
+ * itself a new revision; another item drops everything.
+ */
+export function revealKeys(item: { id: string; revision: number | string }) {
+  return {
+    secret: (field: string) => `${item.id}:${item.revision}:${field}`,
+    totp: `totp:${item.id}:${item.revision}`,
+    hotp: `hotp:${item.id}`,
+  };
+}

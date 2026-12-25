@@ -97,9 +97,15 @@ export function createEnrollController({ workloads, vault, guard, words, copyTex
     if (to) set({ input: "", copied: false, step: to });
   };
 
-  const ready = () => {
+  const draftReady = () => {
     const { typed, agents, days, grace } = store.get();
     return issueReady(typed, agents, days, grace);
+  };
+  /** Whether the current step's required fields are filled: the pasted message, or the whole draft. */
+  const ready = () => {
+    const { step, input } = store.get();
+    if (step === "request" || step === "reveal") return input.trim() !== "";
+    return draftReady();
   };
 
   return {
@@ -139,7 +145,7 @@ export function createEnrollController({ workloads, vault, guard, words, copyTex
       });
     },
     issue: async () => {
-      if (!ready()) return;
+      if (!draftReady()) return;
       await run(async () => {
         const { session, typed, days, grace, agents } = store.get();
         issuing = true;
