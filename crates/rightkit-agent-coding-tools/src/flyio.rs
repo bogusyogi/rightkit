@@ -407,6 +407,26 @@ mod tests {
     }
 
     #[test]
+    fn the_query_reaches_fly_as_a_query() {
+        let address = |action: &str, args: Value| {
+            let (_, path, _) = build_request(action, &args, "my-org").expect("builds request");
+            request_url(action, &path, "my-org").to_string()
+        };
+        assert_eq!(
+            address("list_apps", json!({})),
+            "https://api.machines.dev/v1/apps?org_slug=my-org"
+        );
+        let args = json!({ "app_name": "my-app", "machine_id": "148ed9dc" });
+        assert_eq!(
+            address("destroy_machine", args),
+            "https://api.machines.dev/v1/apps/my-app/machines/148ed9dc?force=true"
+        );
+        // A value from the model never adds a query.
+        let args = json!({ "app_name": "x?force=true" });
+        assert!(!address("list_machines", args).contains('?'));
+    }
+
+    #[test]
     fn unsupported_action_is_rejected() {
         let result = build_request("delete_everything", &json!({}), "my-org");
         assert!(result.is_err());
