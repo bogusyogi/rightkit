@@ -216,3 +216,38 @@ pub(crate) fn verify(
         .then_some(())
         .ok_or(LinkError::SignatureInvalid)
 }
+
+#[cfg(test)]
+mod keyring_choice_tests {
+    use std::cell::Cell;
+
+    use rightkit_credentials::Error;
+
+    use super::store_or_file;
+
+    #[test]
+    fn a_keyring_that_fails_once_gives_an_error_and_no_file_identity() {
+        let dir = crate::test_support::temp_dir();
+        let marker = dir.join("in-keyring");
+        let minted = Cell::new(false);
+        let file = || {
+            minted.set(true);
+            Ok([1; 32])
+        };
+        let gone = || Some(Err(Error::Unavailable("no session bus".into())));
+
+        let locked = Some(Err(Error::InteractionRequired));
+        assert!(store_or_file(locked, &marker, &file).is_err());
+        assert_eq!(
+            store_or_file(Some(Ok([2; 32])), &marker, &file).unwrap(),
+            [2; 32]
+        );
+        assert!(store_or_file(gone(), &marker, &file).is_err());
+        assert!(store_or_file(None, &marker, &file).is_err());
+        assert!(!minted.get());
+
+        // A host that never had a keyring keeps its file.
+        let fresh = dir.join("never");
+        assert_eq!(store_or_file(gone(), &fresh, &file).unwrap(), [1; 32]);
+    }
+}
