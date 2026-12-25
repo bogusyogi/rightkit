@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.14
+- **Security, not compiled:** on macOS a key press waiting on a stalled main thread could fire after the caller had been told it failed, and be sent twice. Keys are now sent only if the main thread takes them within the order's time.
+
 ## 0.6.13
 Added `isolated_engine`, the dev entry's precheck (its own suite folder, an engine that is a file), moved from a host app. Not compiled.
 

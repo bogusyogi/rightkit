@@ -571,19 +571,32 @@ unsafe fn dispatch_key(
 }
 
 pub fn keys<R: Runtime>(win: &WebviewWindow<R>, evs: &[KeyEv]) -> Result<(), String> {
+    keys_within(win, evs, ORDER_BUDGET)
+}
+
+/// Send key events only if the main thread takes them within `wait`: a key that fired after the
+/// caller was told it had failed would be sent twice.
+pub fn keys_within<R: Runtime>(
+    win: &WebviewWindow<R>,
+    evs: &[KeyEv],
+    wait: Duration,
+) -> Result<(), String> {
     let evs = evs.to_vec();
-    on_view(win, move |wk| unsafe {
-        for e in &evs {
+    on_view_before(win, wait, move |wk| unsafe {
+        for (i, e) in evs.iter().enumerate() {
             let KeyEv::Key {
                 down,
                 code,
                 chars,
                 flags,
             } = e;
-            dispatch_key(wk, *down, *code, chars, *flags)?;
+            dispatch_key(wk, *down, *code, chars, *flags).map_err(|error| match i {
+                0 => error,
+                _ => partly(error),
+            })?;
         }
         Ok(())
-    })?
+    })
 }
 
 pub fn wheel<R: Runtime>(

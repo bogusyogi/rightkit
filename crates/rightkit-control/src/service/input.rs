@@ -427,6 +427,19 @@ pub fn keys_settled<R: Runtime>(
     if pace > 0 {
         return key_seq(win, evs, pace);
     }
+    // All chunks share the order's time.
+    #[cfg(target_os = "macos")]
+    {
+        let deadline = std::time::Instant::now() + ORDER_BUDGET;
+        for (i, chunk) in evs.chunks(TYPE_CHUNK_EVENTS).enumerate() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            native::keys_within(win, chunk, left).map_err(|error| match i {
+                0 => error,
+                _ => partly(error),
+            })?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
     for chunk in evs.chunks(TYPE_CHUNK_EVENTS) {
         key_seq(win, chunk, 0)?;
     }
