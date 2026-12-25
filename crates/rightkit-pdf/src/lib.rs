@@ -55,3 +55,5 @@ pub mod scan;
 #[cfg(test)]
 mod test_fixtures;
 pub mod write;
+
+// Check branch only: selects this crate for a hosted run; never merged.

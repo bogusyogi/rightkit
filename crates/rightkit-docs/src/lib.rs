@@ -442,3 +442,5 @@ pub fn write(target: &Path, ops: &[Op], options: &WriteOptions) -> Result<WriteR
         warnings: totals.warnings,
     })
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
