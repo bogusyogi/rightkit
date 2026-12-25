@@ -17,7 +17,7 @@ path = "src/lib.rs"
 serde_json = "1"
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon", default-features = false }
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 windows = { workspace = true }
 
 [package.metadata.rightkit]

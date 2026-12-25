@@ -42,7 +42,7 @@ rightkit-job-queue = { path = "../../crates/rightkit-job-queue", default-feature
 rightkit-child-process = { path = "../../crates/rightkit-child-process" }
 # M6 the release-or-test decision (rightkit_daemon::mode) is reached through rke2e-protocol; M8 safe file writes likewise.
 rightkit-daemon = { path = "../../crates/rightkit-daemon" }
-rightkit-fs = { path = "../../crates/rightkit-fs", features = ["fs"] }
+rightkit-fs = { path = "../../crates/rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # M16 crash reporting: the window host installs the process hook first thing.
 rightkit-crash = { path = "../../crates/rightkit-crash", default-features = false }
 # M15 logging (the shell's `logs` feature brings it in; declared so the owner is visible here).

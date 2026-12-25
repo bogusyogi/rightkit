@@ -24,7 +24,7 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 # Bounded newline-delimited JSON frames for the pairing channel.
 rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
 # Atomic registry writes, hex, and the cross-process lock.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest", "lock", "json", "app-dirs"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # The suite folder name the circle state root sits under.
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 serde = { version = "1.0.229", features = ["derive"] }

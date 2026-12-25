@@ -18,7 +18,7 @@ rightkit-speech-client = { version = "0.5.5", path = "../rightkit-speech-client"
 rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", default-features = false }
 rightkit-transcript = { version = "0.4.3", path = "../rightkit-transcript" }
 rightkit-vad = { version = "0.2.1", path = "../rightkit-vad", default-features = false }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["blake3"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"] }
 thiserror = "2.0.20"
 
 # The embedded Silero model and ONNX Runtime; other hosts get the energy detector.

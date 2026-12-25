@@ -18,7 +18,7 @@ rightkit-disk-cleanup = { version = "0.2.7", path = "../rightkit-disk-cleanup" }
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-system-monitor = { version = "0.3.5", path = "../rightkit-system-monitor" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-http = { version = "0.4.0", default-features = false, path = "../rightkit-http" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 rightkit-launcher = { version = "0.2.4", path = "../rightkit-launcher" }

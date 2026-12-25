@@ -24,7 +24,7 @@ rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional =
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials", optional = true }
 rightkit-approvals = { version = "0.2.4", path = "../rightkit-approvals", default-features = false, optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 serde_json = { version = "1", optional = true }
 # The seals on signed mandates (`project_budgets::BudgetHost`).
 rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals", optional = true }

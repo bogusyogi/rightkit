@@ -19,4 +19,4 @@ serde_json = { version = "1" }
 rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
 rightkit-social-inbox = { version = "0.3.1", path = "../rightkit-social-inbox" }
 rightkit-channel-memory = { version = "0.2.3", path = "../rightkit-channel-memory" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }

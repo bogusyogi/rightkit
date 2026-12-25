@@ -30,7 +30,7 @@ rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-tas
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-agent-task-contract = { version = "0.1.5", path = "../rightkit-agent-task-contract" }
 rightkit-agent-engine-attention = { version = "0.2.1", path = "../rightkit-agent-engine-attention" }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis", optional = true }

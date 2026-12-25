@@ -16,6 +16,6 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
 rightkit-transcript = { version = "0.4.3", path = "../rightkit-transcript" }
-rightkit-fs = { version = "0.5.6", default-features = false, features = ["blake3", "digest", "fs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"], path = "../rightkit-fs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }

@@ -29,7 +29,7 @@ rightkit-credentials = { version = "0.5.16", features = ["db-adapter"], path = "
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-device = { version = "0.5.3", features = ["license-client"], path = "../rightkit-device" }
-rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "app-dirs", "digest", "lock"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-http = { version = "0.4.2", features = ["gzip", "untrusted", "async"], path = "../rightkit-http" }
 rightkit-license = { version = "0.3.6", features = ["client"], path = "../rightkit-license" }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm" }

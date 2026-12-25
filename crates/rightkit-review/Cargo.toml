@@ -47,7 +47,7 @@ tempfile = { version = "3", optional = true }
 rightkit-video-project = { version = "0.1.6", path = "../rightkit-video-project", optional = true }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-features = false, optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "blake3", "zip"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3", "zip"], optional = true }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", optional = true }
 rightkit-daemon = { version = "0.9.0", path = "../rightkit-daemon", default-features = false, optional = true }
 rightkit-daemon-remote = { version = "0.1.0", path = "../rightkit-daemon-remote", features = ["remote"], optional = true }
@@ -59,7 +59,7 @@ rightkit-transcribe = { version = "0.1.0", path = "../rightkit-transcribe", opti
 # Citationberg is pulled by rightkit-typeset through rightkit-captions (video-project); see the vendored fix.
 # `project_paths` and its tests build without features.
 [dev-dependencies]
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 tempfile = "3"
 
 [[bin]]

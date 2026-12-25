@@ -17,7 +17,7 @@ path = "src/lib.rs"
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-contracts = { version = "0.1.11", path = "../rightkit-contracts" }
 rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon" }
-rightkit-fs = { version = "0.5.6", features = ["fs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-social-publish = { version = "0.3.0", path = "../rightkit-social-publish" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }

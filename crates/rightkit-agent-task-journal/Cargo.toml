@@ -42,7 +42,7 @@ rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled
 # The params and refusals of an engine's method table (`task_methods.rs`, feature `engine-methods`).
 rightkit-engine-host = { version = "0.2.3", path = "../rightkit-engine-host", optional = true }
 # `digest::hex` / `digest::unhex` for the stored request hash (`link.rs`); private atomic writes for `breaker.rs`.
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # The record store for device sync (`record_store.rs`, feature `mesh-sync`): `rightkit_mesh::RecordStore`. Optional, so the default journal does not link the network stack.
 rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, optional = true }
 # The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`).

@@ -26,7 +26,7 @@ engine = [
 ]
 
 [dependencies]
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
 rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", default-features = false, optional = true }

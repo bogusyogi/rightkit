@@ -14,7 +14,7 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 [dependencies]
 # The helper is an owned child: contained, staged kill, no orphan (M5).
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", features = ["fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # Bounded JSON-lines reader for the lines mpv sends.
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }

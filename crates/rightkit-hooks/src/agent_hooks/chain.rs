@@ -605,7 +605,8 @@ impl ConfiguredHooks {
                 && specs.iter().all(|spec| spec.kind != HookKind::Command)
             {
                 warnings.push(
-                    "PreCommit has no command hook in the hook files, so they cannot deny a commit".to_string(),
+                    "PreCommit has no command hook in the hook files, so they cannot deny a commit"
+                        .to_string(),
                 );
             }
         }

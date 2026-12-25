@@ -26,7 +26,7 @@ http2 = ["async", "reqwest/http2"]
 # In-process mock HTTP server for tests of this crate and its consumers.
 
 [dependencies]
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }

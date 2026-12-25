@@ -26,7 +26,7 @@ rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", default-features = false }
 rightkit-engine-host = { version = "0.2.3", path = "../rightkit-engine-host" }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-google-identity = { version = "0.4.0", path = "../rightkit-google-identity" }
 rightkit-job-queue = { version = "0.6.5", path = "../rightkit-job-queue", default-features = false }
 rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, features = ["devicelink"] }

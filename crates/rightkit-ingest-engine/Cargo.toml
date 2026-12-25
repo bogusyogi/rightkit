@@ -18,7 +18,7 @@ path = "src/lib.rs"
 rightkit-ingest-protocol = { version = "0.1.0", path = "../rightkit-ingest-protocol" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
 rightkit-crash = { version = "0.4.4", path = "../rightkit-crash" }
-rightkit-fs = { version = "0.5.5", features = ["fs", "lock", "json", "digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.5", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-db = { version = "0.5.12", path = "../rightkit-db" }
 rightkit-job-queue = { version = "0.6.4", default-features = false, features = ["store"], path = "../rightkit-job-queue" }
 rightkit-library = { version = "0.3.1", path = "../rightkit-library" }

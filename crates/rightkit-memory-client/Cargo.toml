@@ -33,7 +33,7 @@ serde_json = { version = "1" }
 thiserror = { version = "2" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", features = ["tokio"] }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "digest"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-context-client = { version = "0.2.1", path = "../rightkit-context-client", optional = true }
 rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol", optional = true }

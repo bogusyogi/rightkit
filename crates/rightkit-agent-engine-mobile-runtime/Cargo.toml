@@ -35,7 +35,7 @@ tokio = { workspace = true }
 url = {version = "2"}
 git2 = {version = "0.21.0", default-features = false, features = ["vendored-libgit2"]}
 rightkit-http = {version = "0.4.0", default-features = false, features = ["async"], path = "../rightkit-http"}
-rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction"], path = "../rightkit-fs"}
+rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs"}
 rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto"}
 rightkit-job-queue = {version = "0.6.0", default-features = false, path = "../rightkit-job-queue"}
 wuff = {version = "0.2.9"}

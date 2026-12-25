@@ -83,7 +83,7 @@ rightkit-child-process = { path = "../../../crates/rightkit-child-process" }
 rightkit-credentials = { path = "../../../crates/rightkit-credentials" }
 rightkit-daemon = { path = "../../../crates/rightkit-daemon" }
 rightkit-device = { path = "../../../crates/rightkit-device", features = ["credentials"] }
-rightkit-fs = { path = "../../../crates/rightkit-fs", features = ["fs"] }
+rightkit-fs = { path = "../../../crates/rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-http = { path = "../../../crates/rightkit-http" }
 rightkit-license = { path = "../../../crates/rightkit-license", default-features = false, features = ["client"] }
 rightkit-logs = { path = "../../../crates/rightkit-logs" }
