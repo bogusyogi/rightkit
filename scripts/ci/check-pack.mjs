@@ -102,7 +102,11 @@ async function main(crate, system) {
   const { version } = metadata.packages.find((p) => p.name === crate);
   const extracted = path.join(target, "package", `${crate}-${version}`, "Cargo.toml");
   const patches = patched.flatMap((p) => ["--config", `patch.crates-io.${p.name}.path=${JSON.stringify(path.dirname(p.manifest_path))}`]);
-  for (const [pinned, version] of patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : []) {
+  // One step can lift others with it, so the lock file is read anew before each.
+  const lock = () => (patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : []);
+  for (let left = lock(), steps = 0; left.length; left = lock(), steps += 1) {
+    if (steps > patched.length) throw new Error(`${crate}: these stay pinned at another version than the workspace's: ${left.map(([pinned]) => pinned).join(", ")}`);
+    const [pinned, version] = left[0];
     cargo(["update", ...patches, "--manifest-path", extracted, "-p", pinned, "--precise", version]);
   }
   const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate, system], { encoding: "utf8" }).trim().split("\n");
