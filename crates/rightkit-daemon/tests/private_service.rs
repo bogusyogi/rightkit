@@ -98,3 +98,16 @@ fn a_host_with_no_secret_ignores_the_field() {
     let client = Client::connect(&suite, "plain-svc", "app").unwrap();
     assert_eq!(client.call("echo", json!(7)).unwrap(), json!(7));
 }
+
+#[test]
+fn a_secret_is_not_sent_without_knowing_the_host() {
+    let secret = PrivateSecret::generate().unwrap();
+    let (_dir, suite, _hosted) = start(&secret);
+    let config = ClientConfig::new("private-svc", "app")
+        .suite(suite)
+        .secret(secret);
+    assert!(
+        Client::connect_config(&config).is_err(),
+        "the secret went to a host nothing had verified"
+    );
+}
