@@ -2,6 +2,8 @@
 
 ## 0.2.3
 
+- **Changed:** the autonomy ladder is `rightkit_review::ladder`. A saved ladder now carries its schema and version; older files are read, but an earlier autoedit cannot read a new one. Not compiled. (RightKit audit, autonomy ladder)
+
 - **Fixed:** a beat-cut word shorter than a frame could give a clip with no frames. Not compiled. (RightKit audit r12 V8)
 
 - Test: `phrase.search` through the command, with a query in another case. Not compiled. (RightKit audit r12 V2)
