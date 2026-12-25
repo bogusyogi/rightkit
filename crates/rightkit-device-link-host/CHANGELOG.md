@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unpublished)
 
+- Fixed (not compiled): a waiting message is kept when the registry cannot be read, instead of being deleted.
+
 - Security, written, not compiled: `ledger.history` takes the gate of `sync.*` (an owner-admitted computer of the owner's own), and removing `admit` closes that computer's open connections, its SSH tunnel with them.
 - Security, written, not compiled: `activity.lease` and `browser.*` (phone door and link) are taken only from a phone, an approved cloud agent or an admitted computer; a device without `admit` is refused.
 - Not compiled: `OwnerServices::push_key_changed`, called after a key set or clear that succeeded; the host no longer times it itself.

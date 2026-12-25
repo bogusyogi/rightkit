@@ -15,7 +15,7 @@ use rightkit_mesh::devicelink::host_support::{
 };
 use rightkit_mesh::devicelink::revoke::{self, RevokeError, RevokeHost};
 use rightkit_mesh::devicelink::wire::unhex;
-use rightkit_mesh::devicelink::{EffectClass, PairedDevice, link_inbound, phone_outbox};
+use rightkit_mesh::devicelink::{EffectClass, LinkError, PairedDevice, link_inbound, phone_outbox};
 use rightkit_mesh::mail_route::{self, ChatTaken, MailHost, MailItem, MailMethods, MailRefusal};
 use rightkit_mesh::queue::Taken;
 use rightkit_send::transport::SmallFailure;
@@ -342,11 +342,11 @@ impl PumpHost for Pump<'_> {
         now_ms()
     }
 
-    fn record(&self, device_id: &str) -> Option<PairedDevice> {
-        self.core.link.device(device_id).ok().flatten()
+    fn record(&self, device_id: &str) -> Result<Option<PairedDevice>, LinkError> {
+        self.core.link.device(device_id)
     }
 
-    fn build(&self, entry: &OutboxEntry, now: u64) -> Option<Value> {
+    fn build(&self, entry: &OutboxEntry, now: u64) -> Result<Option<Value>, LinkError> {
         circle_outbox::build(
             &self.core.link,
             &CircleMethods {
