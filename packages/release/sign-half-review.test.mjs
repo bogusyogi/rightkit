@@ -86,8 +86,9 @@ test("package refuses a checkout whose git-ignored bundled resources are not the
     const commit = git("rev-parse", "HEAD");
     put(a.dir, "src-tauri/resources/runtime/tool.bin", "staged by another commit's build");
     const home = path.join(base, "home");
-    const gate = locateManagedGate({ env: { HOME: home }, homedir: () => home, exists: () => true }).gate;
-    assert.ok(gate.startsWith(base), gate);
+    const gate = path.join(base, "gate-bin", "gate");
+    const gateEnv = { GITHUB_ACTIONS: "true", RUNNER_TEMP: base, GATE_HOME: path.join(base, "gate-home"), RK_GATE: gate };
+    assert.equal(locateManagedGate({ env: gateEnv, homedir: () => home, exists: () => true }).gate, gate);
     put(path.dirname(gate), path.basename(gate), `#!/bin/sh\nif [ "$1" = version ]; then echo "simple-gate 99.0.0"; else cat "${path.join(base, "reply.json")}"; fi\n`, 0o755);
     const say = (resources) => {
       const work = path.join(base, "work");
@@ -97,7 +98,7 @@ test("package refuses a checkout whose git-ignored bundled resources are not the
       const files = Object.fromEntries(Object.entries(expected).map(([rel, digest]) => [`app/${rel}`, digest]));
       put(base, "reply.json", JSON.stringify({ commit, to: "build", class_a: "pass", build_digest: "b".repeat(64), test_digest: "c".repeat(64), tests_status: "pass", workspaces: { app: { not_stored: [], stored: [{ step: "build-app", class: "build", folder: work, sha256: files }] } } }));
       put(base, "receipt.json", JSON.stringify({ schema: "rightkit.stored-app-input/1", commit, workspace: "app", step: "build-app", workDir: work, expected }));
-      return a.run("release.mjs", ["--platform", "win", "--dry-run", "--config", "right-release.config.json"], { HOME: home, RIGHT_RELEASE_STORED_APP: path.join(base, "receipt.json") });
+      return a.run("release.mjs", ["--platform", "win", "--dry-run", "--config", "right-release.config.json"], { ...gateEnv, HOME: home, RIGHT_RELEASE_STORED_APP: path.join(base, "receipt.json") });
     };
     const stale = say({ "src-tauri/resources/runtime/tool.bin": sha("staged by this commit's build") });
     assert.notEqual(stale.status, 0);

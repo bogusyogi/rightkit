@@ -479,7 +479,8 @@ test("[N1 real] a split build whose config has a non-RightKit step naming src-ta
   assert.notEqual(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stderr, /RK_SPLIT_TARGET_PATH: postSign \(node\) names the target-relative path src-tauri\/target\/release\/bundle\/macos\/Fixture\.app\.tar\.gz/);
   assert.match(r.stderr, /resolveTargetRoot/, "the message names the fix");
-  const launched = fx.tools().filter((line) => !/^(?:(?:pnpm|cargo|rustc|sccache|xcrun|rightkit-credentials)(?: --version| -vV| metadata)?|security find-(?:identity|generic-password).*)$/.test(line));
+  const discovery = `cargo metadata --offline --format-version 1 --no-deps --manifest-path ${path.join(fx.snap, "src-tauri", "Cargo.toml")}`;
+  const launched = fx.tools().filter((line) => line !== discovery && !/^(?:(?:pnpm|cargo|rustc|sccache|xcrun|rightkit-credentials)(?: --version| -vV)?|security find-(?:identity|generic-password).*)$/.test(line));
   assert.deepEqual(launched, [], `no build tool ran: ${fx.tools().join(" | ")}`);
   assert.ok(!fx.tools().some((line) => /^(pnpm (install|run|exec)|cargo build|tauri)/.test(line)), "no pnpm install, cargo build or tauri");
   assert.equal(fs.existsSync(path.join(fx.snap, "src-tauri", "target")), false);
