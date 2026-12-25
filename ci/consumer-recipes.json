@@ -2592,11 +2592,11 @@
       "pkId": "PK06",
       "id": "ci/consumers/rightkit-job-queue/src/main.rs",
       "files": {
-        "Cargo.toml": "e66266ea8f286a10edb61579f1eae35650f225be0c24bd9f41e0f22b45e6e15a",
+        "Cargo.toml": "70854af102356e8e29cea5604078db78956028df5deab1fce6adfa731f702ce7",
         "src/main.rs": "c55a5816820a8018a0f32724321c67f26c0dcfcf0f2cf3aad7d33cf26c61fe80"
       },
-      "dependency": "rightkit-job-queue = { version = \"=0.6.5\", features = [\"supervisor\", \"input-file\"] }",
-      "aggregateSha256": "f09ef9b28deae4e9dd1bebf03ec34cd07ebd933247dfd503ca17bde944eb8546"
+      "dependency": "rightkit-job-queue = { version = \"=0.6.6\", features = [\"supervisor\", \"input-file\"] }",
+      "aggregateSha256": "a4686c2815f401b22db6fb43d026aebb9104563c7fee3539dc586f4683e09b16"
     },
     "rightkit-browser": {
       "pkId": "PK12",
@@ -2928,14 +2928,14 @@
     "rightkit-daemon": {
       "pkId": "PK07",
       "id": "ci/consumers/rightkit-daemon/src/main.rs",
-      "dependency": "rightkit-daemon = { version = \"=0.9.10\" }",
+      "dependency": "rightkit-daemon = { version = \"=0.9.12\" }",
       "extraDependencies": [
         "serde_json = \"1\""
       ],
       "gateEvidence": "per-run private temp suites removed on drop; local current-user IPC to same process for PK07 R2; no TCP or real user data",
       "consumes": "PK07 named consumers per docs/plans/2026-10-20-rightkit-implementation/01-packages.md: HeardRight and ScrapeRight data-folder move; Pulse migrated_app_root() retirement (PK07-3); CutoverParticipant surface at crates/rightkit-roots/src/root_cutover.rs:231 (re-exported by rightkit-daemon since 0.8.0); PK07 R2 Service builder/local host, Client::connect_expecting, echo, method/app denial & executable mismatch",
       "files": {
-        "Cargo.toml": "f8d5432226941877b56b523d27fac614ceb4bade659a580cd5f80576d6ba6fe5",
+        "Cargo.toml": "f31c8882d2217e4c7b3503563a46a3f1998ae425589706b9c71ef571a434919a",
         "README.md": "f22334339f3882d892f14678425f5bf1b4e975607ad9e181dcc01240bba7c7f0",
         "src/main.rs": "920602389c552c7fd74e75726e828410076f06a64b1ecb783171e5fc64a37e98"
       },
@@ -3115,7 +3115,7 @@
       "pkId": "PK263",
       "id": "ci/consumers/rightkit-password-vault/src/main.rs",
       "files": {
-        "Cargo.toml": "1524cbc966762658b06a962c2564d9674dc9fc587f79bebf333378539070232f",
+        "Cargo.toml": "7491d1801caa657f72eccc7151f0a8e216d72fcd413e22df3718a302e903792b",
         "README.md": "a16fbf8d8d57f6a37a1cc1348b53fdd4a77572514396bf3314ea4a56456a7c1d",
         "src/main.rs": "32bdbb4512c636f8e54ab7ad7a84182034b917e901da7bae1279da50fc2635e9"
       }

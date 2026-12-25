@@ -216,6 +216,29 @@ fn mount_line_is_network(line: &str, mount_point: &str) -> bool {
         .is_some_and(|kind| NETWORK_FS_TYPES.contains(&kind.trim()))
 }
 
+/// Whether the file system holding `path` is served from elsewhere. It asks the system about the
+/// path itself, so every spelling of a mount answers alike.
+#[cfg(target_os = "macos")]
+fn on_remote_filesystem(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `name` is NUL-terminated and `stat` is read only after the call filled it.
+    if unsafe { libc::statfs(name.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    unsafe { stat.assume_init() }.f_flags & libc::MNT_LOCAL as u32 == 0
+}
+
+/// Windows reaches a share through a UNC path or a mapped letter (refused at the root) or a link
+/// (never followed).
+#[cfg(not(target_os = "macos"))]
+fn on_remote_filesystem(_path: &Path) -> bool {
+    false
+}
+
 #[cfg(not(any(windows, unix)))]
 fn is_network_volume(_path: &Path) -> bool {
     false
@@ -228,11 +251,21 @@ pub fn find_duplicates_with_reader<R: ContentReader>(
     options: &DuplicateOptions,
     reader: &R,
 ) -> DuplicateReport {
+    find_on_local_filesystems(paths, options, reader, &on_remote_filesystem)
+}
+
+fn find_on_local_filesystems<R: ContentReader>(
+    paths: &[PathBuf],
+    options: &DuplicateOptions,
+    reader: &R,
+    is_remote: &dyn Fn(&Path) -> bool,
+) -> DuplicateReport {
     let started = Instant::now();
     let mut state = OperationState {
         started,
         options,
         reader,
+        is_remote,
         report: DuplicateReport::default(),
     };
     let mut candidates = Vec::new();
@@ -244,7 +277,12 @@ pub fn find_duplicates_with_reader<R: ContentReader>(
             state.truncated();
             break;
         }
-        if is_network_path(&root) {
+        // A file can be a root itself, so the walk's own checks would not see its folders.
+        if in_trash(&root) {
+            state.report.skip(root.clone(), "Trash folder left out");
+            continue;
+        }
+        if is_network_path(&root) || (state.is_remote)(&root) {
             state.report.skip(
                 root.clone(),
                 "network volume refused: duplicate scans never hash file content across the network",
@@ -355,6 +393,7 @@ struct OperationState<'a, R> {
     started: Instant,
     options: &'a DuplicateOptions,
     reader: &'a R,
+    is_remote: &'a dyn Fn(&Path) -> bool,
     report: DuplicateReport,
 }
 
@@ -604,6 +643,19 @@ fn collect_candidates<R: ContentReader>(
         state.report.skip(path, "non-regular entry refused");
         return;
     }
+    // The kept copy is the first by path, and a Trash folder sorts early: it would be offered
+    // as the file to keep, and emptying the Trash would then lose both.
+    if is_trash_folder(path) {
+        state.report.skip(path, "Trash folder left out");
+        return;
+    }
+    if (state.is_remote)(path) {
+        state.report.skip(
+            path,
+            "network volume refused: duplicate scans never hash file content across the network",
+        );
+        return;
+    }
     let native = platform::inspect(path, &metadata);
     if native.is_placeholder {
         state.report.skip(path, "placeholder directory refused");
@@ -634,6 +686,24 @@ fn collect_candidates<R: ContentReader>(
         }
         collect_candidates(state, &child, candidates);
     }
+}
+
+/// A Mac, Linux or Windows Trash folder, by its name in any case.
+fn is_trash_folder(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    [".Trash", ".Trashes", "$Recycle.Bin"]
+        .iter()
+        .any(|trash| name.eq_ignore_ascii_case(trash))
+        || (name.eq_ignore_ascii_case("Trash")
+            && path.parent().is_some_and(|p| p.ends_with(".local/share")))
+}
+
+/// Whether `path` is in a Trash folder, as it is spelled or where its links lead.
+fn in_trash(path: &Path) -> bool {
+    path.ancestors().any(is_trash_folder)
+        || fs::canonicalize(path).is_ok_and(|real| real.ancestors().any(is_trash_folder))
 }
 
 #[cfg(unix)]
@@ -951,6 +1021,18 @@ pub struct TrashResult {
     pub moved_bytes: u64,
 }
 
+/// [`scan_folder`] behind the host's switch; `off_words` is the refusal while it is off.
+pub fn scan_folder_when(
+    enabled: bool,
+    off_words: &str,
+    path: &str,
+) -> Result<DuplicateReport, String> {
+    if !enabled {
+        return Err(off_words.to_string());
+    }
+    scan_folder(path)
+}
+
 /// Exact-content duplicates under one folder the person picked, with the default bounds. The folder
 /// must be an absolute path to a real folder (not a file or a link) on this computer.
 pub fn scan_folder(path: &str) -> Result<DuplicateReport, String> {
@@ -1031,6 +1113,29 @@ fn same_file(
 
 /// Bytes the extra copy occupies, when it is safe to move it now.
 fn verify_extra(item: &TrashItem) -> Result<u64, String> {
+    verify_extra_comparing(item, &|pair| {
+        find_duplicates(
+            pair,
+            &DuplicateOptions {
+                min_bytes: 0,
+                ..Default::default()
+            },
+        )
+    })
+}
+
+/// What changes when a path is given another file, or its file is written.
+type Stamp = ((u64, u64), u64, Option<std::time::SystemTime>);
+
+fn stamp(path: &Path, metadata: &fs::Metadata) -> Result<Stamp, String> {
+    let ids = crate::item_actions::ids(path, metadata)?;
+    Ok((ids, metadata.len(), metadata.modified().ok()))
+}
+
+fn verify_extra_comparing(
+    item: &TrashItem,
+    compare: &dyn Fn(&[PathBuf]) -> DuplicateReport,
+) -> Result<u64, String> {
     let kept = Path::new(&item.kept);
     let extra = Path::new(&item.path);
     if !kept.is_absolute() || !extra.is_absolute() {
@@ -1039,21 +1144,19 @@ fn verify_extra(item: &TrashItem) -> Result<u64, String> {
     if kept == extra {
         return Err("That is the copy being kept.".into());
     }
+    if in_trash(kept) {
+        return Err("The copy to keep is in the Trash.".into());
+    }
     let extra_metadata = regular_file(extra)?;
     let kept_metadata = regular_file(kept)?;
     if same_file(extra, &extra_metadata, kept, &kept_metadata)? {
         return Err("A hard link to the kept copy; moving it frees no space.".into());
     }
+    let before = [stamp(kept, &kept_metadata)?, stamp(extra, &extra_metadata)?];
     // Identical now, not just at scan time. Only files that can be read completely (no
     // placeholders) are grouped, so an unreadable pair is never grouped.
     let pair = [kept.to_path_buf(), extra.to_path_buf()];
-    let report = find_duplicates(
-        &pair,
-        &DuplicateOptions {
-            min_bytes: 0,
-            ..Default::default()
-        },
-    );
+    let report = compare(&pair);
     let together = report.groups.iter().any(|group| {
         let mut members = vec![group.kept_path.as_path()];
         members.extend(group.extras.iter().map(PathBuf::as_path));
@@ -1061,6 +1164,12 @@ fn verify_extra(item: &TrashItem) -> Result<u64, String> {
     });
     if !together {
         return Err("No longer an identical copy of the kept file.".into());
+    }
+    // The comparison takes as long as the files are big, and the move acts on the path.
+    for (path, before) in pair.iter().zip(before) {
+        if stamp(path, &regular_file(path)?)? != before {
+            return Err("Changed while it was being compared.".into());
+        }
     }
     Ok(extra_metadata.len())
 }
@@ -1072,6 +1181,18 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::SystemTime;
+
+    #[test]
+    fn a_switched_off_scan_refuses_with_the_hosts_words() {
+        assert_eq!(
+            scan_folder_when(false, "off here", "relative").map(|_| ()),
+            Err("off here".to_string())
+        );
+        assert_eq!(
+            scan_folder_when(true, "off here", "relative").map(|_| ()),
+            Err("Choose a folder by its full path.".to_string())
+        );
+    }
 
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
@@ -1243,6 +1364,110 @@ mod tests {
         );
         assert!(deadline.truncated);
         assert!(deadline.groups.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_trash_copy_is_never_offered_or_accepted_as_the_one_to_keep() {
+        let root = fixture();
+        fs::create_dir(root.join(".Trash")).unwrap();
+        fs::create_dir(root.join("Documents")).unwrap();
+        fs::write(root.join(".Trash/x"), b"same").unwrap();
+        fs::write(root.join("Documents/x"), b"same").unwrap();
+        let report = find_duplicates(std::slice::from_ref(&root), &options());
+        assert!(report.groups.is_empty());
+        let item = TrashItem {
+            kept: root.join(".Trash/x").to_string_lossy().into_owned(),
+            path: root.join("Documents/x").to_string_lossy().into_owned(),
+        };
+        assert!(verify_extra(&item).unwrap_err().contains("Trash"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_in_the_trash_given_as_a_root_is_not_the_copy_to_keep() {
+        let root = fixture();
+        fs::create_dir(root.join(".Trash")).unwrap();
+        fs::write(root.join(".Trash/x"), b"same").unwrap();
+        fs::write(root.join("x"), b"same").unwrap();
+        let report = find_duplicates(&[root.join(".Trash/x"), root.join("x")], &options());
+        assert!(report.groups.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_copy_in_the_trash_is_refused_under_another_spelling() {
+        let root = fixture();
+        fs::create_dir(root.join(".Trash")).unwrap();
+        fs::create_dir(root.join(".trash-lower")).unwrap();
+        fs::write(root.join(".Trash/x"), b"same").unwrap();
+        fs::write(root.join("x"), b"same").unwrap();
+        std::os::unix::fs::symlink(root.join(".Trash"), root.join("alias")).unwrap();
+        let item = TrashItem {
+            kept: root.join("alias/x").to_string_lossy().into_owned(),
+            path: root.join("x").to_string_lossy().into_owned(),
+        };
+        assert!(verify_extra(&item).unwrap_err().contains("Trash"));
+        assert!(is_trash_folder(&root.join(".trash")));
+        assert!(!is_trash_folder(&root.join(".trash-lower")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_network_mount_below_the_chosen_folder_is_not_read() {
+        let root = fixture();
+        fs::create_dir(root.join("nas")).unwrap();
+        fs::write(root.join("nas/copy"), b"same").unwrap();
+        fs::write(root.join("local"), b"same").unwrap();
+        let report = find_on_local_filesystems(
+            std::slice::from_ref(&root),
+            &options(),
+            &UnixContentReader,
+            &|path| path.ends_with("nas"),
+        );
+        assert!(report.groups.is_empty());
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|skip| skip.reason.contains("network volume"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_on_this_computer_is_not_taken_for_a_network_one() {
+        let root = fixture();
+        assert!(!on_remote_filesystem(&root));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_replaced_while_it_is_compared_stays() {
+        let root = fixture();
+        let (kept, extra, other) = (root.join("kept"), root.join("extra"), root.join("other"));
+        fs::write(&kept, b"same").unwrap();
+        fs::write(&extra, b"same").unwrap();
+        fs::write(&other, b"else").unwrap();
+        let item = TrashItem {
+            kept: kept.to_string_lossy().into_owned(),
+            path: extra.to_string_lossy().into_owned(),
+        };
+        let answer = verify_extra_comparing(&item, &|pair| {
+            let report = find_duplicates(
+                pair,
+                &DuplicateOptions {
+                    min_bytes: 0,
+                    ..Default::default()
+                },
+            );
+            fs::rename(&other, &extra).unwrap();
+            report
+        });
+        assert!(answer.unwrap_err().contains("while it was being compared"));
         fs::remove_dir_all(root).unwrap();
     }
 }

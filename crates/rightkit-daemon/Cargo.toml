@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One discovery/auth convention for Right Suite local services: service.json, ranking and takeover, current-user-only Unix socket / named pipe, per-app request allowlist."
@@ -14,12 +14,14 @@ rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "transaction"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 # Run mode, the suite root, app roots and root cutover (here until 0.8.0), re-exported under their
 # old paths for one release; and the exclusive lock file the host election and spawn claim use.
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+# `host_call`: the unreachable, unknown or refused outcome of an engine call.
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 # Private per-run child service (`private`): constant-time secret check and the secret itself.
 subtle = "2.6"
 zeroize = "1.9"
@@ -28,10 +30,11 @@ getrandom = "0.4"
 mdns-sd = { version = "0.13", optional = true }
 # `app-client`.
 rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
-tokio = { version = "1", features = ["rt", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
 url = { version = "2", optional = true }
 sysinfo = { version = "0.40", optional = true }
+rightkit-system-monitor = { version = "0.3.6", path = "../rightkit-system-monitor", optional = true }
 rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features = false, optional = true }
 
 # Peer code-signature check (`peer_signature`, rightkit#1319): Security.framework on macOS,
@@ -40,20 +43,12 @@ rightkit-logs = { version = "0.4.7", path = "../rightkit-logs", default-features
 security-framework = { version = "3.7", default-features = false }
 core-foundation = { version = "0.10" }
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+# Elevated-caller check and console release.
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", features = ["windows-api"] }
+windows-sys = { workspace = true }
 # Windows named pipes with a current-user-only DACL. cfg(windows) only: this
 # backend compiles on the Windows host (see API.md for the exact command).
-windows = { version = "0.62", features = [
-  "Win32_Foundation",
-  "Win32_Security",
-  "Win32_Security_Authorization",
-  "Win32_Storage_FileSystem",
-  "Win32_System_IO",
-  "Win32_System_Pipes",
-  "Win32_System_SystemServices",
-  "Win32_System_Threading",
-  "Win32_UI_WindowsAndMessaging",
-] }
+windows = { workspace = true }
 
 [features]
 default = ["local"]
@@ -62,6 +57,8 @@ default = ["local"]
 local = []
 # `engine_cli`: the status, stop and restart command for a supervised resident engine.
 engine-cli = ["dep:sysinfo", "dep:rightkit-logs"]
+# `companion`: a desktop host's supervision of one companion daemon, with its memory cap.
+companion = ["dep:rightkit-logs", "dep:rightkit-system-monitor"]
 # Loopback-only HTTP host with a bearer token, CodeRight's current wire (PK06-5, ruling D5): bounded
 # parser, 127.0.0.1 bind, Host/Origin/CSRF policy, bearer and capability verification inside the
 # owner, discovery record and client-presence routes. std threads only: no tokio, axum, hyper or

@@ -81,7 +81,12 @@ fn live_create_rename_delete_move() {
     write(&t.root.join("seed.txt"), 5);
     let idx = Index::open(config(&t.root)).unwrap();
     write(&t.root.join("d1/report_final.txt"), 1000);
-    wait_for(&idx, "create", |i| file_hits(i, "report_final") == 1);
+    // A live name can be listed before its bytes are written; the size follows with a later event.
+    wait_for(&idx, "create", |i| {
+        file_hits(i, "report_final") == 1
+            && i.folder_size(t.root.join("d1"))
+                .is_some_and(|s| s.logical == 1000)
+    });
     assert_eq!(idx.folder_size(t.root.join("d1")).unwrap().logical, 1000);
 
     std::fs::rename(
@@ -95,9 +100,12 @@ fn live_create_rename_delete_move() {
 
     std::fs::create_dir_all(t.root.join("d2")).unwrap();
     std::fs::rename(t.root.join("d1"), t.root.join("d2/moved")).unwrap();
+    // A new folder is listed before its contents are, so wait for the moved bytes too.
     wait_for(&idx, "move", |i| {
         i.folder_size(t.root.join("d2/moved")).is_some()
             && i.folder_size(t.root.join("d1")).is_none()
+            && i.folder_size(t.root.join("d2"))
+                .is_some_and(|s| s.logical == 1000)
     });
     assert_eq!(idx.folder_size(t.root.join("d2")).unwrap().logical, 1000);
 

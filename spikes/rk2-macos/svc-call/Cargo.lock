@@ -182,6 +182,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "rightkit-app-cli"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-wait",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-child-process"
 version = "0.5.20"
 dependencies = [
@@ -201,15 +211,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -250,6 +262,14 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows",
 ]
 
 [[package]]

@@ -17,6 +17,8 @@ mod error;
 #[allow(unsafe_code)]
 pub mod ffi;
 mod inline;
+#[cfg(feature = "inventory")]
+pub mod inventory_worker;
 #[cfg(feature = "contract")]
 mod job_commands;
 #[cfg(feature = "protocol")]
@@ -45,6 +47,8 @@ mod store;
 mod supervisor;
 #[cfg(feature = "protocol")]
 mod wire;
+#[cfg(feature = "service")]
+pub mod worker_cli;
 
 #[cfg(feature = "supervisor")]
 pub use child_supervisor::{
@@ -64,8 +68,8 @@ pub use config::{
 #[cfg(feature = "serve")]
 pub use contract::{
     exit_code_for, exit_with_error, parse_flags, read_only_reply, run_cli, run_cli_delivered,
-    serve, serve_report, CommandSet, Dispatcher, DoctorFn, ErrorRedactor, EventEmitter, Flags,
-    Outcome, ReadinessFn, ServeReport, Sink,
+    run_cli_framed, serve, serve_report, CommandSet, Dispatcher, DoctorFn, ErrorRedactor,
+    EventEmitter, Flags, Framing, Outcome, ReadinessFn, ServeReport, Sink,
 };
 #[cfg(feature = "input-file")]
 pub use contract::{expand_input_file, INPUT_FILE_MAX};
@@ -82,8 +86,8 @@ pub use error::{
     REVISION_CONFLICT, STALE_ATTEMPT, STALLED, SUPERSEDED,
 };
 pub use inline::{
-    ActivityOptions, ActivityRegistry, ActivitySnapshot, CountUnit, Counts, InlineCancelRegistry,
-    InlineJobGuard,
+    cancel_dry_run, ActivityOptions, ActivityRegistry, ActivitySnapshot, CountUnit, Counts,
+    InlineCancelRegistry, InlineJobGuard,
 };
 #[cfg(feature = "contract")]
 pub use job_commands::{JobCommands, PayloadMapper, JOB_METHODS};

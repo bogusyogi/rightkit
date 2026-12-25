@@ -30,6 +30,15 @@ pub struct Changed {
 }
 
 impl Changed {
+    /// A caller's raw `changed` argument: absent and `null` both mean no bound.
+    pub fn from_value(value: Option<serde_json::Value>) -> Result<Option<Changed>, String> {
+        value
+            .filter(|value| !value.is_null())
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| format!("bad argument `changed`: {e}"))
+    }
+
     pub fn contains(self, modified: u64) -> bool {
         self.since.is_none_or(|since| modified >= since)
             && self.before.is_none_or(|before| modified < before)
@@ -205,5 +214,23 @@ impl Search {
             hits: found,
             undated,
         }
+    }
+}
+
+#[cfg(test)]
+mod changed_argument_tests {
+    use super::Changed;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_raw_changed_argument_is_absent_bounded_or_refused() {
+        assert!(Changed::from_value(None).unwrap().is_none());
+        assert!(Changed::from_value(Some(Value::Null)).unwrap().is_none());
+        let bound = Changed::from_value(Some(json!({ "since": 5 })))
+            .unwrap()
+            .unwrap();
+        assert!(bound.contains(5) && !bound.contains(4));
+        let refused = Changed::from_value(Some(json!(1))).unwrap_err();
+        assert!(refused.starts_with("bad argument `changed`: "), "{refused}");
     }
 }

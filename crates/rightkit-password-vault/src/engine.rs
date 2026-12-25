@@ -240,8 +240,7 @@ pub const METHODS: &[&str] = &[
 /// has approved that one request. No other label may call them.
 pub const OWNER_LINE_METHODS: &[&str] = owner::CALLER_METHODS;
 
-/// The secret that holds a passkey's private key.
-pub const PASSKEY_RECORD_FIELD: &str = "passkey_record";
+pub use crate::revealable::PASSKEY_RECORD_FIELD;
 
 /// What the extension is refused while an agent is at work ([`AgentHook::agent_at_work`]).
 const LOCKED_DOWN_METHODS: &[&str] = &[
@@ -645,7 +644,7 @@ fn hidden_fields_of(names: &[String]) -> Vec<String> {
 fn codes_of(names: &[String]) -> Value {
     let has = |wanted: &str| names.iter().any(|name| name == wanted);
     json!({
-        "totp": has(crate::totp::SEED_FIELD) || has(crate::totp::FALLBACK_SEED_FIELD),
+        "totp": crate::revealable::has_totp_seed(names),
         "hotp": has(crate::hotp::SEED_FIELD),
         "recovery": has(crate::recovery_codes::SECRET_FIELD),
     })
@@ -653,14 +652,7 @@ fn codes_of(names: &[String]) -> Value {
 
 /// The seeds and attachments that no reveal answers: the engine reads them itself for codes and file access.
 fn refuse_unrevealable(name: &str) -> JobResult<()> {
-    let seed = [
-        crate::totp::SEED_FIELD,
-        crate::totp::FALLBACK_SEED_FIELD,
-        crate::hotp::SEED_FIELD,
-    ]
-    .contains(&name)
-        || name == PASSKEY_RECORD_FIELD;
-    if seed || name.starts_with(crate::attachment::FIELD_PREFIX) {
+    if !crate::revealable::is_revealable(name) {
         return Err(refuse(
             "not_revealable",
             "that secret is used by the engine and is never shown",

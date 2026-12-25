@@ -48,6 +48,8 @@
 mod attach;
 pub mod chunk;
 mod client;
+#[cfg(feature = "companion")]
+pub mod companion;
 pub mod contract;
 pub mod crash_latch;
 mod discovery;
@@ -59,8 +61,10 @@ pub mod event_log;
 mod fail_limit;
 pub mod hang_dump;
 pub mod heartbeat;
+pub mod helper_status;
 mod host_call;
 mod host_identity;
+pub mod host_link;
 mod incumbent;
 pub mod inflight;
 pub mod install;
@@ -86,6 +90,8 @@ pub mod probe_failure;
 mod record;
 mod registration;
 pub mod reload;
+pub mod resident_events;
+pub mod resident_run;
 pub mod resident_supervisor;
 mod server;
 mod service;
@@ -93,15 +99,21 @@ mod shutdown;
 pub mod single_instance;
 pub mod stop;
 pub mod subscription;
+mod suite_signer;
 pub mod supervised_probe;
+pub mod supervision;
 pub mod supervisor;
 pub mod supervisor_record;
+/// Calls to a program's own sibling host behind an off switch.
+pub mod switched_host;
 mod takeover_watch;
 pub mod thread_window;
 pub mod ticker;
 pub mod tool_copies;
 pub mod tool_handover;
 mod transport;
+#[cfg(windows)]
+pub mod ui_records;
 #[cfg(windows)]
 pub mod ui_supervisor;
 pub mod wake;
@@ -120,7 +132,11 @@ pub use discovery::{
     discover_installed_cli_candidates, InstalledCliCandidate, InstalledCliCandidateState,
     InstalledCliDiscovery, InstalledCliProbeFailure,
 };
-pub use host_call::{call_sibling_host, discovery_bearer, SiblingCallError};
+pub use host_call::{
+    call_sibling_host, discovery_bearer, engine_trouble, is_elevated, is_starting, CallDeadline,
+    CallWaits, EngineHost, EngineTrouble, SiblingCallError, ENGINE_ELEVATED, ENGINE_SHUTTING_DOWN,
+    ENGINE_STARTING, ENGINE_START_TIMEOUT, ENGINE_UNRESPONSIVE,
+};
 pub use license_snapshot::{deliver_license_snapshot, SnapshotDeliveryError};
 pub use private::{
     exit_when_stdin_closes, watch_reader_eof, watch_stdin_eof, PrivateChild, PrivateSecret,
@@ -182,6 +198,7 @@ pub use server::{
 };
 pub use service::{BuildError, Service, ServiceBuilder};
 pub use shutdown::{OrderedShutdown, PhaseOutcome, PhaseReport, ShutdownReport};
+pub use suite_signer::{suite_peer_policy, SUITE_MAC_TEAM_ID, SUITE_WINDOWS_SIGNER_COMMON_NAME};
 pub use transport::{
     endpoint_candidates, endpoint_for, find_live_endpoint, open_stream, open_stream_expecting,
     pid_alive, probe_endpoint, try_endpoint_for, Accepted, Conn, EndpointError, Listener, Stream,

@@ -1,6 +1,13 @@
 # Changelog
 
+## 0.3.5
+- Additive: `names` holds the vault directory, file and field names and the browser lockdown method. Moved from RightPass. Not compiled.
+- Security, not compiled: the rule for which secret fields can be revealed is public, so every front end applies the same one.
+
 ## 0.3.4
+- Fixed, not compiled: an item moved to another collection on one device never moved on the others, and its later changes were refused there. `import_revision` now takes a revision of another collection when it follows the item's one head, and moves the item. Edits made on both sides of a move before they sync are still refused. (audit rightkit-039-1)
+- Security, not compiled: `vault.owner.request` for `inject` takes `target` and `overwrite`. Such a request is shown as the action `inject-file` with both, so a window that cannot name the file cannot allow it. An `inject` with no `target` key is refused, so an older client cannot write after an approval that names no file; null means printed. (audit 021-1)
+- Fixed, not compiled: a new HOTP seed or new recovery codes saved over old ones start unused. They kept the old counter and the old used marks, so codes were refused or never handed out. A code that was spent stays spent when the list is reordered, extended or put back, and a key keeps its counter in any spelling.
 
 - Additive. `client::VaultClient::list_query` lists and searches in one call.
 - Tests: a save through the command set that fails with `vault_io` leaves the file and the open vault readable.

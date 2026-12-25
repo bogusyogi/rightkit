@@ -19,8 +19,9 @@ encode = ["dep:rightkit-ffmpeg"]
 
 [dependencies]
 rightkit-ffmpeg = { version = "0.3.6", default-features = false, optional = true, path = "../rightkit-ffmpeg" }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-search = { version = "0.4.1", default-features = false, features = ["filename-index"], path = "../rightkit-search" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
 libc = { version = "0.2" }
@@ -30,13 +31,18 @@ sysinfo = { version = "0.40" }
 rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
+rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rightkit-fsindex = { version = "0.6.6", default-features = false, path = "../rightkit-fsindex" }
+rightkit-sysmem = { version = "0.1.0", path = "../rightkit-sysmem" }
+
+[target.'cfg(any(unix, windows))'.dependencies]
+rightkit-system-monitor = { version = "0.3.6", path = "../rightkit-system-monitor" }
 
 [target.'cfg(windows)'.dependencies]
 # Win32_Storage_IndexServer, Win32_System_Search and Win32_System_Services are not called from this crate. They are the part of
 # Pulse's engine `windows` 0.62.2 feature set (from rightkit-fsindex) that Pulse's root graph lacked, so both Pulse graphs
 # resolve one `windows` unit and Cargo builds it once (bogusyogi/orthic#36, RR-01 (b)). Drop them if Pulse stops building
 # rightkit-fsindex on Windows.
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_IndexServer", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Search", "Win32_System_Services"] }
+windows = { workspace = true }

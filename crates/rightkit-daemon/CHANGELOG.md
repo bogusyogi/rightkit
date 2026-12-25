@@ -1,6 +1,32 @@
 # Changelog
 
+## 0.9.12
+- Additive, moved from an app, not compiled: `resident_run::always_on_switch`.
+- Changed, moved from a host, not compiled: `host_link::HostLink::new` no longer takes the unready codes (starting and shutting down are built in), and `HostLink::poll` polls with a 10 s deadline.
+- Additive, moved from a host, not compiled: `resident_supervisor::ResidentStatus::published` and `ResidentSupervisor::{owns_engine, undecided}`.
+- Additive, moved from an app, not compiled: `engine_cli::Restart::here`.
+- Additive, moved from a host, not compiled: `supervision::{resident_args, USAGE_EXIT}` and, with `engine-cli`, `From<Result<T, rightkit_app_cli::engine::Failure>>` for `engine_cli::ShutdownReply`.
+- Additive, moved from a host, not compiled: `resident_run::ResidentSignals::health`, the doctor's ready and reason while a request stalls; the host words the reason.
+- Additive, moved from a host: `host_link::Failure::message`, a refusal's words without its code. Not compiled.
+- Additive, moved from an app, not compiled: `CallWaits`, `CallDeadline` and `EngineHost::call_by`, the standard, longer, bounded and quick deadlines of an engine call.
+- Additive, moved from a host: `suite_peer_policy`, `SUITE_MAC_TEAM_ID` and `SUITE_WINDOWS_SIGNER_COMMON_NAME`, the one signer policy for a host that admits only suite-signed peers. Same two signers as before. Not compiled or run.
+
 ## 0.9.11
+- Additive, moved from a host, not compiled: `engine_trouble` and `EngineTrouble`, what a failed engine call means to a terminal.
+- The answer and tool output did not appear while they were being written, and a stored event could be lost after one. Live events now pass through without moving the resume position. Not compiled.
+- A quiet session showed "Event stream reconnecting" and then a failed stream, because keepalives did not count. Silence is now measured in bytes, and a working connection clears earlier failures. Not compiled.
+- Fix: on Windows a reload failed when a virus scanner or indexer held the staged engine for a moment. The swap and its rollback now wait out such a hold, for up to about two seconds. Not compiled.
+- Additive, moved from a host, not compiled: `ResidentSupervisor::supervise` (the tick thread), `resident_supervisor::installed_beside`, `spawn_engine` and `reason_line`.
+- Additive, moved from a host: `host_link::HostLink`, a program's calls to its own host (checked executable, kept poll connection, unreachable, unknown or refused), and `WindowsPublisherRefusal::reason_code`. Not compiled.
+- Additive, moved from a host: `instance_mutex::is_restricted_path`. Not compiled.
+- Additive, moved from a host, not compiled: `helper_status::HelperStatus`, one status line for a helper and a watch that reports its changes.
+- Windows `instance_mutex::InstanceLock::acquire_newest_wins`: asks the window of an older copy to close and waits for the lock. Moved from a host. Not compiled.
+- Windows `ui_records`: finding the UI executable, reading state records, the relay heartbeat and a stalled engine phase for a `UiSupervisor` host. Moved from a host. Not compiled.
+- Additive, moved from a host, written, not compiled: `supervision` (the resident supervisor loop over `supervise`, the crash latch, the record and hang dumps).
+- Additive: `crash_latch::Pause` serializes as the record a status answer carries. Not compiled.
+- Additive, moved from a host: `EngineHost`, `contract::CallerGates`, `resident_run`, `resident_events`, `ProcessClaim`, `HolderSlot`, `StallWatch`, `set_console_hold`, `spawn_heartbeat_named`, `metrics::latency_bucket`. Written, not compiled.
+- `tool_handover::last_plain_line`, in no published version yet, takes the most characters it returns. Written, not compiled.
+- Additive, feature `companion` (off by default): `companion::Companion`, a host's supervision of one companion daemon, from the app. A shared copy runs only when `CompanionHost::trusted` accepts it. Written, not compiled.
 - macOS: a host reads its start time from the system instead of starting `ps` and `date`. A program started while another thread opens a listener could hold that port for a moment after the host had shut down.
 - A call whose result was announced in pieces and then could not be fetched (handoff, lost connection, deadline) returns the new non-retryable `result_undelivered` (`ERROR_RESULT_UNDELIVERED`, the cause in `details.cause`). `ClientPool` and the retrying calls no longer send the completed method again, idempotent or not. A request refused before dispatch is still resent. Not compiled or run.
 - A client returns `bad_response` for a reply that is valid JSON but not a response, `ready` or `event` envelope, and the host's own error for an error that answers no request (`id` 0), and closes the connection in both cases instead of waiting. Not compiled or run.
@@ -144,6 +170,7 @@
 
 ## Unreleased (rightkit#1222)
 
+- Additive, moved from a host, not compiled: `switched_host` (`SwitchedHost`, `LocalCallError`, `HostFailure`: a sibling host behind an off switch, with the failure codes) and `loopback::app_client::{PORT_FILE, port_file_in}`. (bogusyogi/coderight#567)
 - Added: `event_log` module, moved from the Pulse engine: `EventLog` (`push`, `poll(after, topics, wait)`, `close`), a bounded (512 events, 4 MiB) log of recent service events with process-unique sequence numbers and bounded waits, for clients that poll instead of streaming. Additive.
 - Test: no source change. `Suite::resolve` in a `test-mode` build already honours `RIGHTKIT_SUITE_ROOT` and otherwise follows the real HOME/LOCALAPPDATA, and `mode::decide` returns `Mode::Release` when neither selector is set; the refusal was in `rightkit-models`. Release builds still read no selector. Added a test that pins both.
 

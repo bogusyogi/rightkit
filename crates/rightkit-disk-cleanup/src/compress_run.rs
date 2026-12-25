@@ -44,7 +44,7 @@ pub struct CompressRun<'a> {
 }
 
 /// The written copy, measured from the files on disk.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Compressed {
     pub source: PathBuf,
     pub output: PathBuf,
@@ -321,5 +321,156 @@ pub fn compress_file(
                 other => CompressRunError::FinalFailed(other),
             })
         }
+    }
+}
+
+/// The FFmpeg build a host that compresses media ships on this system.
+#[cfg(target_os = "macos")]
+pub const HOST_VARIANT: &str = rightkit_ffmpeg::EXPORT_ASS_VARIANT;
+#[cfg(target_os = "windows")]
+pub const HOST_VARIANT: &str = rightkit_ffmpeg::EXPORT_ASS_ZIMG_VARIANT;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const HOST_VARIANT: &str = rightkit_ffmpeg::DECODE_VARIANT;
+
+/// The formats [`compress_path`] accepts.
+pub const FORMATS: [&str; 4] = ["jpeg", "png", "mp4", "mov"];
+
+/// What the host fixes for every compression.
+pub struct CompressDefaults<'a> {
+    pub quality: u8,
+    pub output_folder_name: &'a str,
+    pub temp_prefix: &'a str,
+    pub video_limit: std::time::Duration,
+}
+
+pub enum CompressPathError {
+    /// The owner has not switched compression on.
+    Off,
+    NotAbsolute,
+    Run(CompressRunError),
+}
+
+/// Compresses the file at `path`, refused unless `enabled`: the owner's switch, which is off until it
+/// is set. An unset quality takes the default and any is clamped to 1..=100; `max_dimension` above
+/// zero resizes, else the size is kept.
+pub fn compress_path(
+    enabled: bool,
+    path: &str,
+    quality: Option<u8>,
+    max_dimension: Option<u32>,
+    defaults: &CompressDefaults<'_>,
+    ffmpeg: impl FnOnce() -> Result<VerifiedFfmpeg, String>,
+) -> Result<Compressed, CompressPathError> {
+    if !enabled {
+        return Err(CompressPathError::Off);
+    }
+    let source = PathBuf::from(path);
+    if !source.is_absolute() {
+        return Err(CompressPathError::NotAbsolute);
+    }
+    let format = CompressionFormat::from_path_extension(&source)
+        .ok_or(CompressPathError::Run(CompressRunError::UnsupportedFormat))?;
+    let quality = quality.unwrap_or(defaults.quality).clamp(1, 100);
+    let resize = match max_dimension {
+        Some(n) if n > 0 => ResizePolicy::MaxDimension(n),
+        _ => ResizePolicy::Keep,
+    };
+    compress_file(
+        &CompressRun {
+            source: &source,
+            format,
+            quality,
+            resize,
+            output_folder_name: defaults.output_folder_name,
+            temp_prefix: defaults.temp_prefix,
+            video_limit: defaults.video_limit,
+        },
+        ffmpeg,
+        &CancellationToken::new(),
+    )
+    .map_err(CompressPathError::Run)
+}
+
+/// The quality used when the caller names none.
+pub const DEFAULT_QUALITY: u8 = 75;
+/// How long one video compression may run.
+pub const VIDEO_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// What an app answers when asked whether it can compress.
+#[derive(serde::Serialize)]
+pub struct CompressStatus {
+    pub enabled: bool,
+    pub available: bool,
+    pub formats: Vec<&'static str>,
+    pub note: Option<String>,
+}
+
+/// Compression is available when the owner switched it on and FFmpeg resolves. `off_note` is the
+/// host's sentence while it is off; FFmpeg is not looked for then.
+pub fn compress_status(
+    enabled: bool,
+    off_note: &str,
+    ffmpeg: impl FnOnce() -> Result<VerifiedFfmpeg, String>,
+) -> CompressStatus {
+    let (available, note) = if !enabled {
+        (false, Some(off_note.to_string()))
+    } else {
+        match ffmpeg() {
+            Ok(_) => (true, None),
+            Err(message) => (false, Some(message)),
+        }
+    };
+    CompressStatus {
+        enabled,
+        available,
+        formats: FORMATS.to_vec(),
+        note,
+    }
+}
+
+/// Why no FFmpeg could be used.
+pub enum FfmpegMissing {
+    /// The program's own path could not be read.
+    OwnPath(std::io::Error),
+    Resolve(rightkit_ffmpeg::MediaError),
+}
+
+/// The approved FFmpeg beside the running program, of the variant [`HOST_VARIANT`].
+///
+/// # Errors
+///
+/// Why there is none.
+pub fn ffmpeg_beside_app() -> Result<VerifiedFfmpeg, FfmpegMissing> {
+    let exe = std::env::current_exe().map_err(FfmpegMissing::OwnPath)?;
+    let handle =
+        rightkit_ffmpeg::resolve_ffmpeg_handle(&exe, HOST_VARIANT, Duration::from_secs(10))
+            .map_err(FfmpegMissing::Resolve)?;
+    let rightkit_ffmpeg::ToolHandle::Verified(verified) = handle;
+    Ok(verified)
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    fn defaults() -> CompressDefaults<'static> {
+        CompressDefaults {
+            quality: DEFAULT_QUALITY,
+            output_folder_name: "Compressed",
+            temp_prefix: ".compress",
+            video_limit: VIDEO_LIMIT,
+        }
+    }
+
+    #[test]
+    fn a_compression_that_is_off_is_refused_before_anything_is_read() {
+        let refused = compress_path(false, "not/absolute", None, None, &defaults(), || {
+            Err("FFmpeg must not be looked for".to_string())
+        });
+        assert!(matches!(refused, Err(CompressPathError::Off)));
+        let on = compress_path(true, "not/absolute", None, None, &defaults(), || {
+            Err("FFmpeg must not be looked for".to_string())
+        });
+        assert!(matches!(on, Err(CompressPathError::NotAbsolute)));
     }
 }

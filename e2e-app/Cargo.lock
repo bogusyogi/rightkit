@@ -6408,15 +6408,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -6528,6 +6530,7 @@ dependencies = [
  "libc",
  "memchr",
  "memmap2",
+ "unicode-normalization",
  "windows 0.62.2",
 ]
 
@@ -6586,7 +6589,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "rightkit-child-process",
  "rightkit-db",
@@ -6988,6 +6991,14 @@ dependencies = [
  "thiserror 2.0.21",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows 0.62.2",
 ]
 
 [[package]]

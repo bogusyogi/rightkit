@@ -351,7 +351,7 @@ features = "diagnostics,window-errors"
 features = "execution"
 
 [workspace.rightkit-daemon]
-features = "engine-cli,remote-loopback"
+features = "app-client,engine-cli,remote-loopback"
 
 [workspace.rightkit-fs]
 features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
@@ -1173,3 +1173,6 @@ features = "filename-index"
 
 [workspace.rightkit-typeset]
 features = "latex,embedded-fonts"
+
+[workspace.rightkit-disk-cleanup]
+features = "encode"

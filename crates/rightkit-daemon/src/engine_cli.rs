@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use rightkit_app_cli::engine::Failure;
 use serde_json::{json, Value};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 
@@ -43,6 +44,18 @@ pub enum ShutdownReply {
     Unreachable,
 }
 
+/// What a call of the engine's `shutdown` method says.
+impl<T> From<Result<T, Failure>> for ShutdownReply {
+    fn from(answer: Result<T, Failure>) -> Self {
+        match answer {
+            Ok(_) => ShutdownReply::Accepted,
+            Err(Failure::Unknown(_)) => ShutdownReply::NoAnswer,
+            Err(Failure::Refused { code, .. }) => ShutdownReply::Refused(code),
+            Err(Failure::Unreachable(_)) => ShutdownReply::Unreachable,
+        }
+    }
+}
+
 /// The supervisor's JSON-lines log, read for its own stop and ready times.
 pub struct SupervisorLog<'a> {
     /// Relative to the state directory.
@@ -57,6 +70,17 @@ pub enum Restart<'a> {
     Parent(ParentRestart<'a>),
     /// Linux without a parent: a systemd user unit, or a detached supervisor.
     Guest(GuestService<'a>),
+}
+
+impl<'a> Restart<'a> {
+    /// This platform's restart: the guest service on Linux, the parent elsewhere.
+    pub fn here(guest: GuestService<'a>, parent: ParentRestart<'a>) -> Self {
+        if cfg!(target_os = "linux") {
+            Restart::Guest(guest)
+        } else {
+            Restart::Parent(parent)
+        }
+    }
 }
 
 pub struct ParentRestart<'a> {
@@ -965,5 +989,61 @@ mod tests {
             parents: Vec::new(),
         };
         assert_eq!(pick_engine(&lone, Some(7)).unwrap().pid, 3);
+    }
+}
+
+#[cfg(test)]
+mod shutdown_reply_tests {
+    use super::*;
+
+    fn said(answer: Result<(), Failure>) -> String {
+        match ShutdownReply::from(answer) {
+            ShutdownReply::Accepted => "accepted".to_string(),
+            ShutdownReply::NoAnswer => "no answer".to_string(),
+            ShutdownReply::Refused(code) => format!("refused {code}"),
+            ShutdownReply::Unreachable => "unreachable".to_string(),
+        }
+    }
+
+    #[test]
+    fn each_call_outcome_is_its_shutdown_reply() {
+        assert_eq!(said(Ok(())), "accepted");
+        assert_eq!(said(Err(Failure::Unknown(String::new()))), "no answer");
+        assert_eq!(
+            said(Err(Failure::Unreachable(String::new()))),
+            "unreachable"
+        );
+        let refused = Failure::Refused {
+            code: "busy".to_string(),
+            message: String::new(),
+        };
+        assert_eq!(said(Err(refused)), "refused busy");
+    }
+}
+
+#[cfg(test)]
+mod restart_here_tests {
+    use super::*;
+
+    #[test]
+    fn linux_restarts_the_guest_service_and_the_rest_ask_the_parent() {
+        let guest = GuestService {
+            unit: "u",
+            unit_mark: "m",
+            program: "p",
+            data_dir: "d",
+            log_file: "l",
+            pid_file: "i",
+        };
+        let parent = ParentRestart {
+            name: "shell",
+            running: &|| true,
+            ask: &|| Ok(()),
+        };
+        let restart = Restart::here(guest, parent);
+        assert_eq!(
+            matches!(restart, Restart::Guest(_)),
+            cfg!(target_os = "linux")
+        );
     }
 }

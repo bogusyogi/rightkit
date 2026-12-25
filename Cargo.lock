@@ -11694,12 +11694,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-util",
  "getrandom 0.4.3",
  "mdns-sd",
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
@@ -11707,6 +11708,8 @@ dependencies = [
  "rightkit-logs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "rightkit-sys",
+ "rightkit-system-monitor",
  "rightkit-wait",
  "security-framework",
  "serde",
@@ -12107,6 +12110,7 @@ name = "rightkit-disk-cleanup"
 version = "0.2.8"
 dependencies = [
  "libc 0.2.191",
+ "rightkit-app-cli",
  "rightkit-app-settings",
  "rightkit-child-process",
  "rightkit-ffmpeg",
@@ -12114,6 +12118,9 @@ dependencies = [
  "rightkit-fs",
  "rightkit-fsindex",
  "rightkit-search",
+ "rightkit-sys",
+ "rightkit-sysmem",
+ "rightkit-system-monitor",
  "rightkit-time",
  "rightkit-wait",
  "serde",
@@ -12425,6 +12432,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
  "windows 0.62.2",
 ]
 
@@ -12665,14 +12673,17 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-child-process",
  "rightkit-crash",
  "rightkit-daemon",
  "rightkit-db",
+ "rightkit-disk-cleanup",
  "rightkit-fs",
  "rightkit-sidecar",
+ "rightkit-system-monitor",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -13428,7 +13439,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "aead-stream",
  "argon2",

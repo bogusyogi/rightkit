@@ -3,11 +3,15 @@
 //! the records it writes. The host names the files, sets the timings and words the states.
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rightkit_child_process::{AdoptedIdentity, OwnedChild, ProcessQuery, ReapOutcome};
+use rightkit_child_process::{
+    AdoptedIdentity, JobAssignmentFailure, JobAssignmentMode, OwnedChild, OwnedCommand,
+    ProcessPriority, ProcessQuery, ReapOutcome,
+};
 use serde_json::Value;
 
 use crate::crash_latch;
@@ -63,6 +67,35 @@ impl ResidentStatus {
             self,
             Self::Paused { .. } | Self::NotInstalled | Self::Exhausted | Self::Unreadable(_)
         )
+    }
+
+    /// The status as a host publishes it to other processes, which read these words; empty while
+    /// nothing is decided. `executable` is the engine's file name, `name` what the host calls it
+    /// and `starts` the runs after which it is given up ([`ResidentConfig::max_runs`]).
+    pub fn published(&self, executable: &str, name: &str, starts: u32) -> String {
+        match self {
+            Self::Unset => String::new(),
+            Self::Running => "running".to_string(),
+            Self::Stalled => "stalled: the engine is not answering".to_string(),
+            Self::HubServices => "hub running services".to_string(),
+            Self::NotRegistered => "not-registered".to_string(),
+            Self::Paused { seconds } => {
+                format!("paused: engine paused after crashes, retrying in {seconds} s")
+            }
+            Self::NotInstalled => format!("failed: {executable} is not installed"),
+            Self::Exhausted => {
+                format!("failed: the {name} did not stay running after {starts} starts")
+            }
+            Self::Unreadable(error) => {
+                let what = "failed: the engine's state could not be read";
+                let line = reason_line(error, 120);
+                if line.is_empty() {
+                    what.to_string()
+                } else {
+                    format!("{what} ({line})")
+                }
+            }
+        }
     }
 }
 
@@ -128,6 +161,7 @@ pub struct ResidentSupervisor<H: ResidentHost> {
     config: ResidentConfig,
     state: Mutex<State>,
     quitting: AtomicBool,
+    supervising: AtomicBool,
 }
 
 fn unix_ms() -> u64 {
@@ -197,11 +231,35 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
                 restart_requested: None,
             }),
             quitting: AtomicBool::new(false),
+            supervising: AtomicBool::new(false),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ticks once now, then every `tick` on a thread called `thread` until [`Self::terminate`].
+    /// Only the first call does anything.
+    pub fn supervise(
+        &'static self,
+        thread: &str,
+        wait: &'static str,
+        tick: Duration,
+    ) -> std::io::Result<()> {
+        if self.supervising.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        self.tick(Instant::now());
+        std::thread::Builder::new()
+            .name(thread.into())
+            .spawn(move || {
+                while !self.quitting() {
+                    rightkit_wait::named(wait).settle(tick);
+                    self.tick(Instant::now());
+                }
+            })
+            .map(drop)
     }
 
     pub fn quitting(&self) -> bool {
@@ -210,6 +268,17 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
 
     pub fn status(&self) -> ResidentStatus {
         self.lock().status.clone()
+    }
+
+    /// Whether this host's engine is installed and running, so it is the one that runs the
+    /// helpers.
+    pub fn owns_engine(&self) -> bool {
+        self.host.engine_path().is_some() && self.running()
+    }
+
+    /// Nothing has been decided about the engine yet.
+    pub fn undecided(&self) -> bool {
+        self.status() == ResidentStatus::Unset
     }
 
     /// Whether an engine is held and its status is not a pause or a failure.
@@ -624,6 +693,43 @@ impl<H: ResidentHost> ResidentSupervisor<H> {
     }
 }
 
+/// The file at `relative` to the folder of the running program, or `None` when it is not there.
+pub fn installed_beside(relative: &Path) -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?.parent()?.join(relative);
+    path.is_file().then_some(path)
+}
+
+/// Starts an engine as a [`ResidentHost::spawn`] child: stdin piped to tie it to this process,
+/// output discarded, below normal priority, in a job where one can be had. `unassigned` gets the
+/// child's process id and each job that refused it.
+pub fn spawn_engine(
+    engine: &Path,
+    args: &[&str],
+    mut unassigned: impl FnMut(u32, &JobAssignmentFailure),
+) -> std::io::Result<OwnedChild> {
+    let mut command = rightkit_child_process::command_std(engine);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut owned = OwnedCommand::from_command(command);
+    owned
+        .process_priority(ProcessPriority::BelowNormal)
+        .job_assignment_mode(JobAssignmentMode::BestEffort);
+    let child = owned.spawn()?;
+    for failure in child.job_assignment_failures() {
+        unassigned(child.id(), failure);
+    }
+    Ok(child)
+}
+
+/// The first line of `detail`, trimmed and cut to `most` characters.
+pub fn reason_line(detail: &str, most: usize) -> String {
+    let line = detail.lines().next().unwrap_or("").trim();
+    line.chars().take(most).collect()
+}
+
 fn alive(engine: &AdoptedIdentity) -> bool {
     engine.is_running().unwrap_or(false)
 }
@@ -632,6 +738,33 @@ fn alive(engine: &AdoptedIdentity) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_status_is_published_in_the_words_other_processes_read() {
+        let say = |status: ResidentStatus| status.published("a.exe", "agent", 5);
+        assert_eq!(say(ResidentStatus::Unset), "");
+        assert_eq!(say(ResidentStatus::Running), "running");
+        assert_eq!(
+            say(ResidentStatus::Paused { seconds: 3 }),
+            "paused: engine paused after crashes, retrying in 3 s"
+        );
+        assert_eq!(
+            say(ResidentStatus::NotInstalled),
+            "failed: a.exe is not installed"
+        );
+        assert_eq!(
+            say(ResidentStatus::Exhausted),
+            "failed: the agent did not stay running after 5 starts"
+        );
+        assert_eq!(
+            say(ResidentStatus::Unreadable("  denied \nmore".to_string())),
+            "failed: the engine's state could not be read (denied)"
+        );
+        assert_eq!(
+            say(ResidentStatus::Unreadable(String::new())),
+            "failed: the engine's state could not be read"
+        );
+    }
 
     #[test]
     fn a_record_speaks_only_while_fresh_and_in_range() {

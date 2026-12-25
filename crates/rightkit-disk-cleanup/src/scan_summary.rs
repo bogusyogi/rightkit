@@ -138,6 +138,70 @@ pub fn scan_summary(
     })
 }
 
+/// A serialized report's folders, largest attributed allocation first, as
+/// `(path, (logical bytes, attributed bytes))`.
+pub fn rank_folders(folders: &[serde_json::Value]) -> Vec<(String, (u64, u64))> {
+    let mut by_path = std::collections::BTreeMap::<String, (u64, u64)>::new();
+    for f in folders {
+        if let Some(path) = f["path"].as_str() {
+            by_path.insert(
+                path.to_string(),
+                (
+                    f["logical_bytes"].as_u64().unwrap_or(0),
+                    f["attributed_allocation_bytes"].as_u64().unwrap_or(0),
+                ),
+            );
+        }
+    }
+    let mut ranked: Vec<_> = by_path.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.1.cmp(&a.1.1).then_with(|| a.0.cmp(&b.0)));
+    ranked
+}
+
+/// What a finding says deleting it would free.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reclaim {
+    Between(u64, u64),
+    AtLeast(u64),
+    Unknown,
+}
+
+/// The lower and upper bytes of a scan's `accounting.reclaim`, only when the scan bounded them:
+/// no other state claims a range.
+pub fn bounded_reclaim(reclaim: &serde_json::Value) -> Option<(Option<u64>, Option<u64>)> {
+    (reclaim["state"].as_str() == Some("Bounded")).then(|| {
+        (
+            reclaim["lower_bytes"].as_u64(),
+            reclaim["upper_bytes"].as_u64(),
+        )
+    })
+}
+
+/// Reads a serialized finding's deletion estimate.
+pub fn reclaim_estimate(finding: &serde_json::Value) -> Reclaim {
+    match (
+        finding["deletion_estimate_lower"].as_u64(),
+        finding["deletion_estimate_upper"].as_u64(),
+    ) {
+        (Some(l), Some(u)) => Reclaim::Between(l, u),
+        (Some(l), None) => Reclaim::AtLeast(l),
+        (None, _) => Reclaim::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bounded_reclaim_claims_a_range() {
+        let bounded = serde_json::json!({"state": "Bounded", "lower_bytes": 1, "upper_bytes": 9});
+        assert_eq!(bounded_reclaim(&bounded), Some((Some(1), Some(9))));
+        let unknown = serde_json::json!({"state": "Unknown", "lower_bytes": 1, "upper_bytes": 9});
+        assert_eq!(bounded_reclaim(&unknown), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
