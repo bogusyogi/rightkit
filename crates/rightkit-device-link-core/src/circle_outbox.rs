@@ -268,3 +268,62 @@ pub fn revocations(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod unreadable_registry_tests {
+    use super::*;
+    use crate::LinkError;
+
+    struct Unreadable;
+
+    impl PumpHost for Unreadable {
+        fn stopped(&self) -> bool {
+            false
+        }
+        fn now_ms(&self) -> u64 {
+            1
+        }
+        fn record(&self, _device_id: &str) -> Result<Option<PairedDevice>, LinkError> {
+            Err(LinkError::Vault(
+                "the registry could not be read".to_string(),
+            ))
+        }
+        fn build(&self, _entry: &OutboxEntry, _now_ms: u64) -> Result<Option<Value>, LinkError> {
+            Ok(None)
+        }
+        fn deliver(
+            &self,
+            _record: &PairedDevice,
+            _entry: &OutboxEntry,
+            _params: &Value,
+        ) -> Result<(), Undelivered> {
+            Ok(())
+        }
+        fn mail(&self, _entry: &OutboxEntry, _record: &PairedDevice, _params: Value) {}
+        fn expired(&self, _entry: &OutboxEntry) {}
+        fn refused(&self, _entry: &OutboxEntry, _code: &str) {}
+    }
+
+    #[test]
+    fn a_message_waits_while_the_registry_cannot_be_read() {
+        let dir = crate::test_support::temp_dir();
+        let io = Mutex::new(());
+        let outbox = Outbox {
+            dir: &dir,
+            path: dir.join("outbox.json"),
+            io: &io,
+            failed: &|_| {},
+        };
+        outbox.push(OutboxEntry {
+            id: "one".into(),
+            recipient: "device".into(),
+            method: "removal".into(),
+            subject: "other".into(),
+            created_ms: 0,
+            expires_ms: 10,
+            signed: None,
+        });
+        pump(&outbox, "removal", &Unreadable);
+        assert_eq!(outbox.load().len(), 1);
+    }
+}
