@@ -86,6 +86,49 @@ impl RemoteDriver for NullDriver {
 /// ```
 pub struct SshDriver;
 
+/// A remote working folder this crate may create, fill and remove: `~/<folder>` or an absolute
+/// folder below the first one, never a home folder itself, no `.` or `..`, and no character a
+/// shell reads as anything but itself. Returned without a trailing `/`.
+pub(crate) fn checked_workdir(dir: &str) -> GenResult<&str> {
+    let refuse = || {
+        GenError::new(
+            "invalid_spec",
+            "spec.ssh.workdir must be ~/<folder> or an absolute folder of its own, \
+             with only letters, digits and - _ . + @ , =",
+        )
+    };
+    let (below_home, rest) = match dir.strip_prefix("~/") {
+        Some(rest) => (true, rest),
+        None => (false, dir.strip_prefix('/').ok_or_else(refuse)?),
+    };
+    let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
+    let plain = |part: &&str| {
+        !matches!(*part, "" | "." | "..")
+            && part
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_.+@,=".contains(c))
+    };
+    // `/root`, `/home/<user>` and `/Users/<user>` are home folders themselves.
+    let own = below_home
+        || match parts.iter().position(|p| matches!(*p, "home" | "Users")) {
+            Some(at) => parts.len() > at + 2,
+            None => parts.len() > 1,
+        };
+    if !own || !parts.iter().all(plain) {
+        return Err(refuse());
+    }
+    Ok(dir.trim_end_matches('/'))
+}
+
+/// `path` as one shell word. A leading `~/` stays outside the quotes so the remote shell expands it.
+fn quoted(path: &str) -> String {
+    let (home, rest) = match path.strip_prefix("~/") {
+        Some(rest) => ("~/", rest),
+        None => ("", path),
+    };
+    format!("{home}'{}'", rest.replace('\'', "'\\''"))
+}
+
 fn ssh_cfg(worker: &Value) -> GenResult<(String, Vec<String>, String)> {
     let ssh = &worker["spec"]["ssh"];
     let host = ssh["host"]
@@ -93,10 +136,18 @@ fn ssh_cfg(worker: &Value) -> GenResult<(String, Vec<String>, String)> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| GenError::new("invalid_spec", "spec.ssh.host required"))?;
     let user = ssh["user"].as_str().unwrap_or("root");
+    if user.starts_with('-') {
+        // `user@host` is one argument; this would be read as an ssh option.
+        return Err(GenError::new(
+            "invalid_spec",
+            "spec.ssh.user cannot start with -",
+        ));
+    }
     let workdir = ssh["workdir"]
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| format!("~/{}", namespace()));
+    let workdir = checked_workdir(&workdir)?.to_string();
     let mut args = vec![
         "-o".into(),
         "BatchMode=yes".into(),
@@ -236,13 +287,11 @@ impl RemoteDriver for SshDriver {
 
     fn stage(&self, worker: &Value) -> GenResult<Value> {
         let (target, args, workdir) = ssh_cfg(worker)?;
+        let dir = quoted(&workdir);
         ssh_run(
             &target,
             &args,
-            &remote_cmd(
-                worker,
-                &format!("mkdir -p {workdir}/staging {workdir}/outputs"),
-            ),
+            &remote_cmd(worker, &format!("mkdir -p {dir}/staging {dir}/outputs")),
             None,
         )?;
         let receipt = json!({
@@ -252,7 +301,7 @@ impl RemoteDriver for SshDriver {
         ssh_run(
             &target,
             &args,
-            &remote_cmd(worker, &format!("cat > {workdir}/receipt.json")),
+            &remote_cmd(worker, &format!("cat > {dir}/receipt.json")),
             Some(receipt.to_string().as_bytes()),
         )?;
         // Stage declared inputs (local paths copied up to workdir/staging).
@@ -271,7 +320,10 @@ impl RemoteDriver for SshDriver {
             ssh_run(
                 &target,
                 &args,
-                &remote_cmd(worker, &format!("mkdir -p \"$(dirname '{remote_abs}')\"")),
+                &remote_cmd(
+                    worker,
+                    &format!("mkdir -p \"$(dirname {})\"", quoted(&remote_abs)),
+                ),
                 None,
             )?;
             let dest = scp_dest(worker, &target, &workdir, &remote_abs);
@@ -286,7 +338,7 @@ impl RemoteDriver for SshDriver {
         let body = ssh_run(
             &target,
             &args,
-            &remote_cmd(worker, &format!("cat {workdir}/receipt.json")),
+            &remote_cmd(worker, &format!("cat {}/receipt.json", quoted(&workdir))),
             None,
         )?;
         let receipt: Value = serde_json::from_slice(&body)
@@ -297,7 +349,7 @@ impl RemoteDriver for SshDriver {
             &args,
             &remote_cmd(
                 worker,
-                &format!("cat {workdir}/state.json 2>/dev/null || true"),
+                &format!("cat {}/state.json 2>/dev/null || true", quoted(&workdir)),
             ),
             None,
         )
@@ -330,7 +382,8 @@ impl RemoteDriver for SshDriver {
             &remote_cmd(
                 worker,
                 &format!(
-                    "cd {workdir} && echo {b64} | base64 -d > run.sh && (nohup sh run.sh > run.log 2>&1 & disown) && sleep 0.3 && echo launched"
+                    "cd {} && echo {b64} | base64 -d > run.sh && (nohup sh run.sh > run.log 2>&1 & disown) && sleep 0.3 && echo launched",
+                    quoted(&workdir)
                 ),
             ),
             None,
@@ -349,7 +402,10 @@ impl RemoteDriver for SshDriver {
             &args,
             &remote_cmd(
                 worker,
-                &format!("cd {workdir}/outputs && (sha256sum * 2>/dev/null || shasum -a 256 *)"),
+                &format!(
+                    "cd {}/outputs && (sha256sum * 2>/dev/null || shasum -a 256 *)",
+                    quoted(&workdir)
+                ),
             ),
             None,
         )?;
@@ -417,7 +473,7 @@ impl RemoteDriver for SshDriver {
         ssh_run(
             &target,
             &args,
-            &remote_cmd(worker, &format!("rm -rf {workdir}")),
+            &remote_cmd(worker, &format!("rm -rf {}", quoted(&workdir))),
             None,
         )?;
         Ok(json!({"released": true, "driver": self.name(), "removed": workdir}))

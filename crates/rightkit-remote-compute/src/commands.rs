@@ -104,6 +104,13 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
                 "a Vast worker cannot be registered with an instance_id: no existing instance carries the label of a worker that does not exist yet. Provision it (or resolve_rental) so the instance is matched by this worker's label",
             ));
         }
+        // A teardown removes the working folder, so a record never holds one it must not remove.
+        for kind in ["ssh", "vast"] {
+            let dir = &spec[kind]["workdir"];
+            if !dir.is_null() {
+                remote::checked_workdir(dir.as_str().unwrap_or_default())?;
+            }
+        }
         let id = new_worker_id();
         let budget = input["budget_usd"].as_f64().unwrap_or(0.0);
         let w = json!({
@@ -541,10 +548,8 @@ mod register_workdir_tests {
 
     #[test]
     fn register_refuses_a_workdir_that_a_teardown_must_not_remove() {
-        let dir = std::env::temp_dir().join(format!(
-            "rightkit-register-workdir-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-register-workdir-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ctx = Context::new(dir.clone());
         for spec in [
