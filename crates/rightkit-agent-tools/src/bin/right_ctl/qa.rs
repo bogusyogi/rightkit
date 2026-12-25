@@ -219,12 +219,23 @@ impl Session {
     }
 }
 
+/// How long a held session lock is waited for. A command holds it far longer; a lock gone within this is the copy of the
+/// descriptor that a child forked by this process has until it execs.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
 /// One `open`, `restart` or `close` at a time for an app.
 fn alone(dir: &Path) -> Result<std::fs::File, ToolError> {
     let file = std::fs::File::create(dir.join("lock"))
         .map_err(|e| failed(format!("cannot open the session lock: {e}")))?;
-    file.try_lock()
-        .map_err(|_| failed("another qa open, restart or close is running for this app"))?;
+    let until = Instant::now() + LOCK_WAIT;
+    while file.try_lock().is_err() {
+        if Instant::now() >= until {
+            return Err(failed(
+                "another qa open, restart or close is running for this app",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     Ok(file)
 }
 
@@ -668,15 +679,38 @@ mod tests {
             "{}",
             error.message
         );
-        assert!(run(&suite, &open, || None)
-            .unwrap_err()
-            .message
-            .contains("already recorded"));
-        assert!(run(&suite, &args("close --app heardright"), || None).is_err());
+        let again = run(&suite, &open, || None).unwrap_err();
+        assert!(
+            again.message.contains("already recorded"),
+            "{}",
+            again.message
+        );
+        let refused = run(&suite, &args("close --app heardright"), || None);
+        assert!(refused.is_err(), "{refused:?}");
         script(r#"{"verified":true}"#);
         let closed = run(&suite, &args("close --app heardright"), || None);
         assert!(closed.is_ok(), "{closed:?}");
-        assert!(run(&suite, &args("close --app heardright"), || None).is_err());
+        let twice = run(&suite, &args("close --app heardright"), || None);
+        assert!(twice.is_err(), "{twice:?}");
+    }
+
+    #[test]
+    fn a_lock_held_for_a_moment_is_waited_for_and_a_held_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = alone(dir.path()).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        drop(alone(dir.path()).expect("a moment's lock is waited for"));
+        release.join().unwrap();
+        let _held = alone(dir.path()).unwrap();
+        let error = alone(dir.path()).unwrap_err();
+        assert!(
+            error.message.contains("another qa open"),
+            "{}",
+            error.message
+        );
     }
 
     /// A stand-in dev app: it answers the restart and the restore, and `body` is its life.
