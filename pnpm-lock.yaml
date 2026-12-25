@@ -395,6 +395,9 @@ importers:
       '@rightkit/tauri':
         specifier: workspace:^
         version: link:../tauri
+      '@rightkit/terminal-ui':
+        specifier: workspace:^
+        version: link:../terminal-ui
       '@tauri-apps/api':
         specifier: ^2.12.4
         version: 2.12.4
