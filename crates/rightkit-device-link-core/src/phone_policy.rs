@@ -1261,3 +1261,71 @@ mod skill_install_tests {
         assert!(lock(&installed.0).is_empty());
     }
 }
+
+#[cfg(test)]
+mod upload_total_tests {
+    use super::*;
+
+    struct Null;
+
+    impl Sink for Null {
+        fn write(&mut self, _chunk: &[u8]) -> Result<(), PhoneError> {
+            Ok(())
+        }
+        fn finish(self: Box<Self>) -> Result<String, PhoneError> {
+            Ok("saved".into())
+        }
+        fn abort(self: Box<Self>) {}
+    }
+
+    impl Inbox for Null {
+        fn text(&self, _from: &Caller, _id: &str, _text: &str) -> Result<(), PhoneError> {
+            Ok(())
+        }
+        fn begin(
+            &self,
+            _from: &Caller,
+            _count: usize,
+            _total: u64,
+            _preview: &[String],
+        ) -> Result<String, PhoneError> {
+            Ok("batch".into())
+        }
+        fn open(
+            &self,
+            _from: &Caller,
+            _batch: &str,
+            _rel: &str,
+            _size: u64,
+        ) -> Result<Box<dyn Sink>, PhoneError> {
+            Ok(Box::new(Null))
+        }
+        fn abandon(&self, _device_id: &str, _batch: &str) {}
+    }
+
+    #[test]
+    fn the_files_of_a_transfer_together_stay_within_the_announced_total() {
+        let caller = Caller {
+            device_id: "device".into(),
+            pairing_id: "pairing".into(),
+            name: "Phone".into(),
+            platform: "ios".into(),
+        };
+        let uploads = UploadTable::default();
+        uploads.set_inbox(Arc::new(Null));
+        uploads
+            .begin(&caller, &json!({"count": 2, "totalBytes": 10}))
+            .unwrap();
+        let file = |index: u64| {
+            uploads.chunk(
+                &caller,
+                &json!({
+                    "transferId": "batch", "index": index, "offset": 0,
+                    "relPath": format!("{index}.txt"), "size": 10, "data": "eHh4eHh4eHh4eA==",
+                }),
+            )
+        };
+        assert!(file(0).is_ok());
+        assert!(file(1).is_err());
+    }
+}
