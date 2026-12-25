@@ -365,47 +365,21 @@ fn unlisted(said: &[u8]) -> io::Error {
 }
 
 fn listing_failed(what: &str, said: &[u8]) -> io::Error {
-    io::Error::other(listing_message(what, said, windows_server()))
+    io::Error::other(listing_message(what, said))
 }
 
-/// git's own words, except where they mislead: on Windows Server a sandboxed program may not ask
-/// which letter a drive has, and git reports that as a working folder it cannot read.
-fn listing_message(what: &str, said: &[u8], server: bool) -> String {
+/// git's own words, except where they mislead: inside the sandbox the drive a folder is on can
+/// refuse to name itself, and git reports that as a working folder it cannot read.
+fn listing_message(what: &str, said: &[u8]) -> String {
     let said = String::from_utf8_lossy(said);
-    let why = if server && said.contains("Unable to read current working directory") {
-        "Windows Server does not let sandboxed programs resolve drive letters"
-    } else {
-        said.trim()
-    };
+    let why = said.trim();
+    if cfg!(windows) && why.contains("Unable to read current working directory") {
+        return format!(
+            "git could not list {what}: Windows did not let the sandboxed git resolve the drive \
+             this folder is on ({why})"
+        );
+    }
     format!("git could not list {what}: {why}")
-}
-
-#[cfg(not(windows))]
-fn windows_server() -> bool {
-    false
-}
-
-#[cfg(windows)]
-fn windows_server() -> bool {
-    use windows::core::w;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-
-    let mut kind = [0u16; 32];
-    let mut bytes = std::mem::size_of_val(&kind) as u32;
-    // SAFETY: the buffer and its length are this frame's own, and the names are literals.
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
-            w!("InstallationType"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(kind.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        )
-    };
-    // "Server" or "Server Core".
-    read.is_ok() && String::from_utf16_lossy(&kind).starts_with("Server")
 }
 
 /// The filters `listed` gives a command to: each setting as the key, a line feed and the value, ended
@@ -953,11 +927,14 @@ mod listing_message_tests {
     use super::listing_message;
 
     #[test]
-    fn a_server_is_told_why_git_cannot_read_its_folder() {
+    fn git_s_words_are_kept_and_the_drive_is_named_on_windows() {
         let said = b"fatal: Unable to read current working directory: Permission denied\n";
-        let server = listing_message("its config", said, true);
-        assert!(server.contains("resolve drive letters"), "{server}");
-        let desktop = listing_message("its config", said, false);
-        assert!(desktop.contains("Permission denied"), "{desktop}");
+        let message = listing_message("its config", said);
+        assert!(message.contains("Permission denied"), "{message}");
+        assert_eq!(
+            message.contains("resolve the drive"),
+            cfg!(windows),
+            "{message}"
+        );
     }
 }

@@ -6,7 +6,7 @@
 
 ## 0.7.1
 
-- On Windows Server, where a sandboxed program cannot resolve a drive letter, a failed git listing says so instead of repeating git's "Permission denied". Not compiled.
+- On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
 - **Fixed (Windows): `run_git_write` wrote files unfiltered and reported success** when the repository used a git filter: git runs filters through a shell that cannot start in an app container. It now refuses such a repository (`Unsupported`, naming the filter), and marks every other configured filter required. Not compiled.
 - **Security:** `run_git_write` could be given write access to the repository above the project, through a `.git` file, worktree data and `core.worktree` an agent wrote. The repository must now be the one whose `.git` is nearest above the folder. Not compiled.
 - **Security (Linux, macOS):** a repository folder swapped for a link after `run_git_write` had checked it took the write access with it. The access is now for the checked name only. Not compiled.
