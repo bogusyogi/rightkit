@@ -1,0 +1,24 @@
+[package]
+name = "rightkit-stream-server"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Supervisor and lease client for an on-demand loopback stream-server sidecar that the application supplies."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["streaming", "sidecar", "supervisor", "loopback"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_stream_server"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-child-process = { version = "0.5.21", path = "../rightkit-child-process" }
+rightkit-sidecar = { version = "0.3.5", path = "../rightkit-sidecar" }
+serde_json = "1"
+
+[package.metadata.rightkit]
+continuous = true
+continuous_reason = "Sidecar answer reader and idle-reaper threads."
