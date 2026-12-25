@@ -20,6 +20,7 @@ use crate::intake::SinkRefusal;
 use crate::lan_first::Waiting;
 use crate::manifest_store::ManifestStore;
 use crate::mesh_host::HostBase;
+use crate::mesh_identity::Told;
 use crate::mesh_phone::{MailWait, is_phone};
 use crate::mesh_receive::Card;
 use crate::mesh_route::{LanFirst, SendRecord};
@@ -336,6 +337,7 @@ pub struct Mesh<H: MeshHost> {
     pub(crate) phone_waits: Mutex<Vec<(String, String)>>,
     pub(crate) mail_waits: Mutex<Vec<MailWait>>,
     pub(crate) legacy_senders: LegacySenders,
+    pub(crate) told: Told,
     pub(crate) agent_window: Mutex<RollingQuota>,
 }
 
@@ -356,6 +358,7 @@ impl<H: MeshHost> Mesh<H> {
             phone_waits: Mutex::new(Vec::new()),
             mail_waits: Mutex::new(Vec::new()),
             legacy_senders: LegacySenders::new(),
+            told: Told::new(),
             agent_window: Mutex::new(RollingQuota::new(
                 rules.hour_sends,
                 rules.hour_bytes,
@@ -501,6 +504,7 @@ impl<H: MeshHost> Mesh<H> {
     pub fn append_state(&'static self, object: &mut serde_json::Map<String, Value>, apply: bool) {
         if apply {
             self.lan_first_sweep();
+            self.trust().retire_unconfirmed_twins();
         }
         if !self.enabled() {
             return;
@@ -511,10 +515,16 @@ impl<H: MeshHost> Mesh<H> {
             phone_outbox::sweep();
         }
         let phones_on = self.phone_receive_on();
-        let devices: Vec<StateDevice> = link
+        let paired: Vec<MeshDevice> = link
             .devices()
             .into_iter()
             .filter(|d| phones_on || !is_phone(&d.platform))
+            .collect();
+        if apply {
+            self.tell_share_fingerprint(&link, &paired);
+        }
+        let devices: Vec<StateDevice> = paired
+            .into_iter()
             .map(|d| StateDevice {
                 platform_label: self.host.platform_label(&d.platform),
                 device_id: d.device_id,

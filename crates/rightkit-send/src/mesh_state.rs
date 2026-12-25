@@ -232,3 +232,180 @@ impl<H: TrustHost> MeshTrust<H> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::net::IpAddr;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use serde_json::{Value, json};
+
+    use super::{StateDevice, StateSources};
+    use crate::mesh_host::{HostBase, LanSide};
+    use crate::mesh_trust::{MeshTrust, TrustHost, TrustNames};
+    use crate::{Error, FailurePhase, Transfer, TrustState, lock};
+
+    #[derive(Default)]
+    struct Lan {
+        records: Mutex<Vec<(String, TrustState)>>,
+    }
+
+    impl LanSide for Lan {
+        fn lan_set_trust(&self, fingerprint: &str, state: TrustState) -> bool {
+            let mut records = lock(&self.records);
+            records.retain(|(fp, _)| fp != fingerprint);
+            records.push((fingerprint.to_string(), state));
+            true
+        }
+        fn lan_forget_trust(&self, _: &str) -> bool {
+            true
+        }
+        fn lan_trust_record(&self, fingerprint: &str) -> Option<TrustState> {
+            lock(&self.records)
+                .iter()
+                .find(|(fp, _)| fp == fingerprint)
+                .map(|(_, state)| *state)
+        }
+        fn lan_transfer(&self, _: &str) -> Option<Transfer> {
+            None
+        }
+        fn lan_failure_phase(&self, _: &str) -> Option<Option<FailurePhase>> {
+            Some(None)
+        }
+        fn lan_probe(&self, _: &str) -> bool {
+            false
+        }
+        fn lan_send(
+            &self,
+            _: &str,
+            _: Vec<String>,
+            _: Option<String>,
+            _: bool,
+        ) -> Result<String, Error> {
+            Err(Error::DeviceNotNearby)
+        }
+        fn lan_dismiss(&self, _: &str) {}
+        fn repoint_send_request(&self, _: &str, _: &str) {}
+        fn mesh_changed(&self, _: &str, _: Value) {}
+        fn notice(&self, _: String) {}
+    }
+
+    struct Host {
+        lan: &'static Lan,
+        dir: PathBuf,
+    }
+
+    impl HostBase for Host {
+        fn lan(&self) -> &'static dyn LanSide {
+            self.lan
+        }
+        fn state_dir(&self) -> PathBuf {
+            self.dir.clone()
+        }
+        fn log(&self, _: bool, _: &str, _: Value) {}
+        fn removed(&self, _: &str, _: io::Result<()>) {}
+        fn failed(&self, _: &str, _: String) {}
+    }
+
+    impl TrustHost for Host {
+        fn wrote(&self, _: &str, _: io::Result<()>) {}
+    }
+
+    fn store(name: &str) -> (MeshTrust<Host>, &'static Lan, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-send-twin-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("state folder");
+        let lan: &'static Lan = Box::leak(Box::new(Lan::default()));
+        let host = Host {
+            lan,
+            dir: dir.clone(),
+        };
+        let names = TrustNames {
+            trust: "trust.json",
+            diverged: "diverged.json",
+            twins: "twins.json",
+            fresh_ms: 60_000,
+        };
+        (MeshTrust::new(host, names), lan, dir)
+    }
+
+    /// The twin of `dev_a` after a build that sees one local row with its name and address.
+    fn twin_of(trust: &MeshTrust<Host>, fingerprint: &str) -> Option<String> {
+        let devices = [StateDevice {
+            device_id: "dev_a".into(),
+            name: "Desk".into(),
+            platform_label: "Mac".into(),
+        }];
+        let mut state = serde_json::Map::new();
+        state.insert(
+            "devices".into(),
+            json!([{"alias": "Desk", "fingerprint": fingerprint, "ip": "192.0.2.7"}]),
+        );
+        trust.append_state(
+            &mut state,
+            true,
+            &StateSources {
+                devices: &devices,
+                path_of: &|_| None,
+                peer_ip: &|_| "192.0.2.7".parse::<IpAddr>().ok(),
+                legacy_sender: &|_| false,
+                incoming: &Vec::<Value>::new,
+                transfers: &Vec::<Value>::new,
+            },
+        );
+        state["devices"]
+            .as_array()?
+            .iter()
+            .find(|row| row["fingerprint"] == "dev_a")?["lanFingerprint"]
+            .as_str()
+            .map(str::to_string)
+    }
+
+    #[test]
+    fn a_twin_is_bound_only_to_the_fingerprint_the_paired_device_sent() {
+        let (trust, _, _) = store("sent");
+        let (one, two) = ("a".repeat(64), "b".repeat(64));
+        assert_eq!(twin_of(&trust, &one), None);
+        trust.note_share_fingerprint("dev_a", &two);
+        assert_eq!(twin_of(&trust, &one), None);
+        trust.note_share_fingerprint("dev_a", &one);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+    }
+
+    #[test]
+    fn a_binding_ends_when_the_paired_device_sends_another_fingerprint() {
+        let (trust, _, _) = store("changed");
+        let (one, two) = ("a".repeat(64), "b".repeat(64));
+        trust.note_share_fingerprint("dev_a", &one);
+        assert_eq!(twin_of(&trust, &one), Some(one.clone()));
+        trust.note_share_fingerprint("dev_a", &two);
+        assert_eq!(twin_of(&trust, &one), None);
+        assert_eq!(twin_of(&trust, &two), Some(two.clone()));
+    }
+
+    #[test]
+    fn a_stored_binding_without_a_sent_fingerprint_is_unused_and_its_allow_becomes_ask() {
+        let (trust, lan, dir) = store("stored");
+        let one = "a".repeat(64);
+        let file = dir.join("twins.json");
+        std::fs::write(&file, json!({ "dev_a": one }).to_string()).expect("stored binding");
+        lan.lan_set_trust(&one, TrustState::Allow);
+        trust.retire_unconfirmed_twins();
+        assert_eq!(twin_of(&trust, &one), None);
+        assert_eq!(lan.lan_trust_record(&one), Some(TrustState::Ask));
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_trust_file_that_cannot_be_read_is_never_written_over() {
+        let (trust, _, dir) = store("unread");
+        let file = dir.join("trust.json");
+        std::fs::write(&file, "{").expect("damaged file");
+        assert!(trust.set_trust("dev_a", TrustState::Allow).is_err());
+        trust.forget_trust("dev_a");
+        assert_eq!(std::fs::read(&file).expect("still there"), b"{");
+    }
+}

@@ -1,5 +1,6 @@
 //! Trust for paired devices reached over the host's own link, and the proven binding between such a
-//! device and its local-network twin: the same canonical IP, one to one. A decision made on one side
+//! device and its local-network twin: the certificate fingerprint the device sent over that link,
+//! at the same canonical IP, one to one. A decision made on one side
 //! is mirrored to the other with one retry; a side that could not be written is kept in the diverged
 //! list. The host names the folder and files and carries out the local-network side.
 
@@ -46,12 +47,20 @@ impl From<SaveFailure> for io::Error {
     }
 }
 
-/// The value in the JSON file at `path`; the default when it is missing or damaged.
+/// The value in the JSON file at `path`, the default when there is no file. A file that cannot be
+/// read or understood is an error: whatever changes a file reads it this way, so it is never
+/// written over.
+fn read_held<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error),
+    }
+}
+
+/// For a lookup only: nothing is known from a file that cannot be read.
 fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    read_held(path).unwrap_or_default()
 }
 
 /// The decision `trust` holds for a device.
@@ -74,6 +83,8 @@ pub struct MeshTrust<H> {
     pair: Mutex<()>,
     diverged: Mutex<Option<HashSet<String>>>,
     pub(crate) bindings: Mutex<()>,
+    /// The sharing fingerprint each paired device sent over the device link.
+    sent: Mutex<Option<HashMap<String, String>>>,
     refused: Mutex<Option<HashSet<String>>>,
     pub(crate) twins: Mutex<Option<HashMap<String, TwinState>>>,
 }
@@ -87,6 +98,7 @@ impl<H: TrustHost> MeshTrust<H> {
             pair: Mutex::new(()),
             diverged: Mutex::new(None),
             bindings: Mutex::new(()),
+            sent: Mutex::new(None),
             refused: Mutex::new(None),
             twins: Mutex::new(None),
         }
@@ -139,7 +151,8 @@ impl<H: TrustHost> MeshTrust<H> {
 
     fn write_trust(&self, device_id: &str, state: TrustState) -> Result<(), SaveFailure> {
         let _guard = lock(&self.write);
-        let mut map = self.load_trust();
+        let mut map: HashMap<String, String> =
+            read_held(&self.trust_file()).map_err(SaveFailure::Write)?;
         map.insert(device_id.to_string(), state.as_str().to_string());
         self.save(&self.trust_file(), &map)
     }
@@ -148,13 +161,27 @@ impl<H: TrustHost> MeshTrust<H> {
         self.trust_file().with_file_name(self.names.diverged)
     }
 
-    fn load_diverged(&self) -> HashSet<String> {
-        read(&self.diverged_file())
+    /// The diverged list, once its file has been read.
+    fn diverged_set<'a>(
+        &self,
+        cache: &'a mut Option<HashSet<String>>,
+    ) -> Option<&'a mut HashSet<String>> {
+        if cache.is_none() {
+            *cache = read_held(&self.diverged_file()).ok();
+        }
+        cache.as_mut()
     }
 
     fn set_diverged(&self, device_id: &str, diverged: bool) {
         let mut guard = lock(&self.diverged);
-        let set = guard.get_or_insert_with(|| self.load_diverged());
+        let Some(set) = self.diverged_set(&mut guard) else {
+            self.host.log(
+                true,
+                "share.trust.diverged_unsaved",
+                json!({ "peer": device_id }),
+            );
+            return;
+        };
         let changed = if diverged {
             set.insert(device_id.to_string())
         } else {
@@ -181,9 +208,9 @@ impl<H: TrustHost> MeshTrust<H> {
     }
 
     pub(crate) fn is_diverged(&self, device_id: &str) -> bool {
-        lock(&self.diverged)
-            .get_or_insert_with(|| self.load_diverged())
-            .contains(device_id)
+        let mut guard = lock(&self.diverged);
+        self.diverged_set(&mut guard)
+            .is_some_and(|set| set.contains(device_id))
     }
 
     fn pair_side(&self, device_id: &str, side: &str, mut write: impl FnMut() -> bool) -> bool {
@@ -249,10 +276,14 @@ impl<H: TrustHost> MeshTrust<H> {
         let _pair = lock(&self.pair);
         {
             let _guard = lock(&self.write);
-            let mut map = self.load_trust();
-            if map.remove(device_id).is_some() {
-                let saved = self.save(&self.trust_file(), &map);
-                self.host.wrote("write_trust", saved.map_err(Into::into));
+            match read_held::<HashMap<String, String>>(&self.trust_file()) {
+                Ok(mut map) => {
+                    if map.remove(device_id).is_some() {
+                        let saved = self.save(&self.trust_file(), &map);
+                        self.host.wrote("write_trust", saved.map_err(Into::into));
+                    }
+                }
+                Err(error) => self.host.wrote("write_trust", Err(error)),
             }
         }
         if let Some(fp) = self.bound_fp_of(device_id) {
@@ -268,7 +299,7 @@ impl<H: TrustHost> MeshTrust<H> {
             return Ok(());
         };
         let _guard = lock(&self.write);
-        let mut map = self.load_trust();
+        let mut map: HashMap<String, String> = read_held(&self.trust_file())?;
         let saved = if map.remove(&device_id).is_some() {
             self.save(&self.trust_file(), &map).map_err(Into::into)
         } else {
@@ -332,7 +363,14 @@ impl<H: TrustHost> MeshTrust<H> {
         self.load_lan_bindings().get(device_id).cloned()
     }
 
+    /// Holds only bindings to a fingerprint the paired device sent.
     fn lan_bindings_file(&self) -> PathBuf {
+        self.unconfirmed_bindings_file()
+            .with_extension("linked.json")
+    }
+
+    /// Bindings stored without a fingerprint from the paired device.
+    fn unconfirmed_bindings_file(&self) -> PathBuf {
         self.trust_file().with_file_name(self.names.twins)
     }
 
@@ -362,7 +400,17 @@ impl<H: TrustHost> MeshTrust<H> {
             self.lan_twin_refused(device_id, "ip_unverified");
             return false;
         }
-        let mut map = self.load_lan_bindings();
+        let sent = lock(&self.sent)
+            .as_ref()
+            .and_then(|m| m.get(device_id).cloned());
+        if sent.as_deref() != Some(fingerprint) {
+            self.lan_twin_refused(device_id, "fingerprint_unconfirmed");
+            return false;
+        }
+        let Ok(mut map) = read_held::<HashMap<String, String>>(&self.lan_bindings_file()) else {
+            self.lan_twin_refused(device_id, "bindings_unreadable");
+            return false;
+        };
         if map.contains_key(device_id) || map.values().any(|f| f == fingerprint) {
             return false;
         }
@@ -373,10 +421,62 @@ impl<H: TrustHost> MeshTrust<H> {
         true
     }
 
+    /// Takes the sharing fingerprint `device_id` sent over the device link. The caller vouches
+    /// that the link authenticated the sender. A binding to any other fingerprint ends.
+    pub fn note_share_fingerprint(&self, device_id: &str, fingerprint: &str) {
+        let fingerprint = fingerprint.to_ascii_lowercase();
+        let _guard = lock(&self.bindings);
+        if let Ok(mut map) = read_held::<HashMap<String, String>>(&self.lan_bindings_file())
+            && map
+                .get(device_id)
+                .is_some_and(|bound| *bound != fingerprint)
+        {
+            map.remove(device_id);
+            self.save_lan_bindings(&map);
+        }
+        lock(&self.sent)
+            .get_or_insert_with(HashMap::new)
+            .insert(device_id.to_string(), fingerprint);
+    }
+
+    /// Bindings stored without a fingerprint from the paired device are not used, and an Allow
+    /// held for such a fingerprint becomes Ask. Kept until the local-network service has taken
+    /// every change.
+    pub fn retire_unconfirmed_twins(&self) {
+        let file = self.unconfirmed_bindings_file();
+        // Trust can be read and written only while the service runs.
+        if !file.exists() || self.host.lan().lan_failure_phase("").is_none() {
+            return;
+        }
+        let Ok(mut left) = read_held::<HashMap<String, String>>(&file) else {
+            return;
+        };
+        let linked = {
+            let _guard = lock(&self.bindings);
+            self.load_lan_bindings()
+        };
+        left.retain(|_, fp| {
+            !linked.values().any(|l| l == &*fp)
+                && self.host.lan().lan_trust_record(fp) == Some(TrustState::Allow)
+                && !self.host.lan().lan_set_trust(fp, TrustState::Ask)
+        });
+        if left.is_empty() {
+            self.host
+                .removed("remove_file", std::fs::remove_file(&file));
+        } else {
+            let saved = self.save(&file, &left);
+            self.host.wrote("retire_twins", saved.map_err(Into::into));
+        }
+    }
+
     pub fn unbind_lan_twin(&self, device_id: &str) {
         let _guard = lock(&self.bindings);
-        let mut map = self.load_lan_bindings();
-        if map.remove(device_id).is_some() {
+        if let Some(sent) = lock(&self.sent).as_mut() {
+            sent.remove(device_id);
+        }
+        if let Ok(mut map) = read_held::<HashMap<String, String>>(&self.lan_bindings_file())
+            && map.remove(device_id).is_some()
+        {
             self.save_lan_bindings(&map);
         }
     }

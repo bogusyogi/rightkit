@@ -187,6 +187,7 @@ impl<H: MeshHost> Mesh<H> {
                 "text" => "text",
                 "batch" => "batch",
                 "manifest" => "manifest",
+                "share_identity" => "identity",
                 _ => "other",
             })
             .unwrap_or("unreadable");
@@ -229,6 +230,9 @@ impl<H: MeshHost> Mesh<H> {
         from: &MeshDevice,
         plaintext: &[u8],
     ) -> SmallVerdict {
+        if let Some(sent) = crate::mesh_identity::read_item(plaintext) {
+            return self.take_share_fingerprint(from, sent);
+        }
         let inbox = SmallInbox { mesh: self, from };
         match intake::receive_small(&inbox, &from.device_id, is_phone(&from.platform), plaintext) {
             Screened::Handled => SmallVerdict::Handled,

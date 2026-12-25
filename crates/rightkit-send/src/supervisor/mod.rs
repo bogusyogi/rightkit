@@ -316,6 +316,14 @@ impl<H: ShareHost> LanSide for Supervisor<H> {
         }
     }
 
+    fn lan_fingerprint(&self) -> Option<String> {
+        self.identity
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|identity| identity.fingerprint().to_string())
+    }
+
     fn repoint_send_request(&self, old: &str, new: &str) {
         let mut repoints = self
             .repoints

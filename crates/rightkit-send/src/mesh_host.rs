@@ -27,6 +27,11 @@ pub trait LanSide {
         clipboard: bool,
     ) -> Result<String, Error>;
     fn lan_dismiss(&self, id: &str);
+    /// The fingerprint of the certificate this service shares with, when it holds one. Paired
+    /// devices bind a local-network twin only after they are sent it.
+    fn lan_fingerprint(&self) -> Option<String> {
+        None
+    }
 
     /// The send followed as `old` goes on as `new`.
     fn repoint_send_request(&self, old: &str, new: &str);

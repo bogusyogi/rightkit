@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Fixed, not compiled: a local-network device is bound to a paired device only when, besides the name and address match, it shows the certificate fingerprint that device sent over the authenticated device link (`share_identity` small item, new `LanSide::lan_fingerprint`); a stored binding made without one is not used and its Allow becomes Ask, so until both computers run this build their sends go over the device link. A trust, diverged or binding file that cannot be read is no longer written over.
 - Fixed (not compiled): on Windows a name from a peer such as `COM¹` was not treated as a device. Both name checks now use `rightkit_fs::names::is_windows_reserved_name`.
 - Additive, moved from a host, not compiled: `hub::state::{Route::named, FileNote, Transfer::file_note, Transfer::done_file_count}` and `hub::cards::Quick::route`.
 - Moved from an app, not compiled: `supervisor::Supervisor::retry_known` refuses an unknown transfer with `not_found` before retrying. **Breaking:** `Supervisor::knows_transfer` is gone.

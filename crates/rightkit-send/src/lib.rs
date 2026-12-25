@@ -50,6 +50,8 @@ mod mesh_batch;
 #[cfg(feature = "transport")]
 pub mod mesh_host;
 #[cfg(feature = "mesh")]
+mod mesh_identity;
+#[cfg(feature = "mesh")]
 mod mesh_inbox;
 #[cfg(feature = "mesh")]
 mod mesh_phone;
