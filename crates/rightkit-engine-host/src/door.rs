@@ -441,7 +441,7 @@ mod tests {
         steps: std::cell::RefCell<Vec<&'static str>>,
         chat_starting: bool,
         device_link: bool,
-        dispatched: RefCell<Option<Value>>,
+        dispatched: std::cell::RefCell<Option<Value>>,
     }
 
     impl Recorded {

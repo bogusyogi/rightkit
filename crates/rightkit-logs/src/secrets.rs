@@ -542,17 +542,24 @@ fn after_separator(b: &[u8], name_end: usize) -> Option<usize> {
 }
 
 /// Where the value starts when the separator ends its line: a quoted value below it, or one word
-/// that stands alone on its line and is no `name:` or `call(`. Else `at` itself.
+/// that stands alone on its line and is no `name:`, `name=value` or `call(`. Else `at` itself.
 fn value_on_next_line(b: &[u8], at: usize) -> usize {
     if !matches!(b.get(at), Some(b'\n' | b'\r')) {
         return at;
     }
     let next = run_end(b, at, |c| c.is_ascii_whitespace());
     let word_end = run_end(b, next, |c| !c.is_ascii_whitespace());
+    let word = &b[next..word_end];
+    // `NAME=value` is the next assignment; `=` that only pads an encoded secret is not one.
+    let assignment = word
+        .iter()
+        .position(|c| *c == b'=')
+        .is_some_and(|at| word[at..].iter().any(|c| *c != b'='));
     let alone = matches!(
         b.get(run_end(b, word_end, is_blank)),
         None | Some(b'\n' | b'\r')
-    ) && !b[next..word_end].iter().any(|c| matches!(c, b':' | b'('));
+    ) && !assignment
+        && !word.iter().any(|c| matches!(c, b':' | b'('));
     if Quote::at(b, next).is_some() || alone {
         next
     } else {
@@ -1207,6 +1214,7 @@ mod tests {
             ("DB_PASSWD=abcdef123456", "abcdef123456"),
             ("password=abc,defg;hij", "abc,defg;hij"),
             ("password:\n  hunter2secret", "hunter2secret"),
+            ("password:\n  cGFzc3dvcmQx==", "cGFzc3dvcmQx=="),
             ("passphrase = abcdef123456", "abcdef123456"),
             ("x-api-key: abcdef123456", "abcdef123456"),
             ("APIKEY=abcdef123456", "abcdef123456"),
@@ -1236,6 +1244,12 @@ mod tests {
             row(Shape::Assigned, text.into(), value.into());
         }
         rows
+    }
+
+    #[test]
+    fn an_empty_value_does_not_take_the_next_assignment() {
+        let text = "API_KEY=\nDATABASE_URL=postgres";
+        assert_eq!(value_on_next_line(text.as_bytes(), 8), 8);
     }
 
     #[test]

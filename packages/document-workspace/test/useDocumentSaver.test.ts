@@ -12,6 +12,9 @@ import {
 import type { PdfSavePlan } from "../src/documents/pdf/pdfEditModel.js";
 import { readFileDraft } from "../src/app/documentDrafts.js";
 import { useDocumentSaver } from "../src/app/useDocumentSaver.js";
+
+// Node's own `localStorage` hides the page's.
+vi.stubGlobal("localStorage", (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
 import { configureTestNotices, testNotices } from "./testNotices.js";
 
 configureTestNotices();

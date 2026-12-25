@@ -198,6 +198,12 @@ fn submit(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
     let cmd = texts.command.clone();
     let mut arguments = arguments;
     let kind = take_option(&mut arguments, "--kind", &cmd)?;
+    // Switching `task_act` off stops an acting run however it is submitted, one named by `--kind`
+    // before its document is read.
+    let act_by_flag = kind.as_deref() == Some(AGENT_ACT_KIND);
+    if act_by_flag {
+        host.admit("task_act")?;
+    }
     let params = take_option(&mut arguments, "--params", &cmd)?;
     let from_stdin = arguments.iter().any(|a| a == "--stdin");
     let positional: Vec<&String> = arguments
@@ -263,8 +269,7 @@ fn submit(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
     let Some(kind) = kind.or(from_envelope).or(default_kind) else {
         return refuse("task.submit", &texts.kind_required, detail);
     };
-    // Switching `task_act` off stops an acting run however it is submitted.
-    if kind == AGENT_ACT_KIND {
+    if kind == AGENT_ACT_KIND && !act_by_flag {
         host.admit("task_act")?;
     }
     let params = match params {
