@@ -457,6 +457,7 @@ fn spawn_background_program_with_kind_and_target_using(
             attached: true,
         }),
         human: Default::default(),
+        typed: Default::default(),
     });
     store
         .lock()
