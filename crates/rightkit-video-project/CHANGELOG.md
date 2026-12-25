@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Fixed:** automatic caption placement ran three ffmpeg processes per clip with no time limit, also on a dry run. It now samples at most 40 clip ranges, gives each frame 30 s, and a dry run skips it (no `caption_placement` in its report). Cancelling the job still does not reach it. Not compiled. (RightKit audit r12 V6)
+
 - Added feature `test-support`: `testing::project_with_source`, a project with one registered source for tests. Not compiled.
 
 - **Changed:** `audio.reverb_throw` writes only a new file: an output that already exists is refused, so a rerun needs the earlier output removed or renamed. Its volume measurement now has the same time limit as its other steps (new `worker::capture_ffmpeg`). Not compiled. (RightKit audit r12 V4)
