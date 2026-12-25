@@ -45,12 +45,15 @@ use super::store::{
     file_present, is_plaintext_sqlite, key_is_usable, key_store_error, scan_candidates,
     EncryptedStoreConfig, SlotRead,
 };
-use super::transition::{journal_path as transition_journal_path, StoreTransition, TransitionKind};
+use super::transition::{
+    current_key, journal_path as transition_journal_path, StoreTransition, TransitionKind,
+};
 use crate::recover::{
     quarantine_database_journaled_notified, recorded_quarantine, resume_quarantine, with_suffix,
     QuarantineResume, QuarantineStep, QUARANTINE_JOURNAL_SUFFIX,
 };
 use crate::{DbError, QuarantineStamp, SidecarPolicy};
+use rightkit_fs::FileKey;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -353,6 +356,87 @@ fn remove_journal(db: &Path) {
     let _ = std::fs::remove_file(journal_path(db));
 }
 
+/// The store as an opener saw it before it asked for the exclusive guard: which file is the
+/// database, whether any journal or move list still owes work on it, and (when the opener read
+/// them) the stored primary and pending keys, which a recovery can change without touching a file.
+pub(super) struct StoreSeen {
+    main: Option<FileKey>,
+    owed: bool,
+    keys: Option<StoredKeys>,
+}
+
+/// The primary and pending keys.
+type StoredKeys = (Option<Key>, Option<Key>);
+
+/// `None` when either slot cannot be read.
+fn stored_keys(ks: &mut dyn ProtectedKeySession) -> Option<StoredKeys> {
+    let primary = ks.read_primary().ok()?;
+    let pending = ks.read_pending().ok()?;
+    Some((primary, pending.map(|pending| pending.key)))
+}
+
+impl StoreSeen {
+    /// Reads only. A file or journal that cannot be examined counts as absent or owed, so it never
+    /// reads as settled.
+    pub(super) fn of(cfg: &EncryptedStoreConfig) -> Self {
+        let path = cfg.db.effective_path();
+        let db = cfg.db.path.as_path();
+        let owed = [
+            transition_journal_path(db),
+            transition_journal_path(&path),
+            with_suffix(db, RESTORE_JOURNAL_SUFFIX),
+            with_suffix(&path, RESTORE_JOURNAL_SUFFIX),
+            with_suffix(&path, QUARANTINE_JOURNAL_SUFFIX),
+            journal_path(db),
+            orphan_list_path(&path),
+        ]
+        .iter()
+        .any(|record| !matches!(presence(record), Ok(false)));
+        Self {
+            main: current_key(&path).ok().flatten(),
+            owed,
+            keys: None,
+        }
+    }
+
+    /// Also remember the stored keys. The caller holds the store guard and the rotation lock.
+    pub(super) fn with_keys(mut self, ks: &mut dyn ProtectedKeySession) -> Self {
+        self.keys = stored_keys(ks);
+        self
+    }
+
+    /// True when the database is there with no work owed on it, and it is another file, or owes
+    /// nothing any more, or has other stored keys than when this was seen: another opener got
+    /// there, and this one has to look again instead of acting. It opens nothing and decides
+    /// nothing about the keys. Ask only while no transition is part way through (under either
+    /// store guard).
+    pub(super) fn settled_since(&self, cfg: &EncryptedStoreConfig) -> bool {
+        let now = Self::of(cfg);
+        if now.main.is_none() || now.owed {
+            return false;
+        }
+        if now.main != self.main || self.owed {
+            return true;
+        }
+        let Some(seen) = &self.keys else {
+            return false;
+        };
+        cfg.key_store
+            .lock_rotation(cfg.transition.poll)
+            .ok()
+            .and_then(|mut session| stored_keys(&mut *session))
+            .is_some_and(|now| now != *seen)
+    }
+}
+
+/// How an attempt at a rebuild ended.
+pub(super) enum Rebuild {
+    /// It had its turn: the report, or `None` when there was nothing for it to do.
+    Ran(Option<RebuildReport>),
+    /// Another opener settled the store first; nothing was done here. Open it again.
+    Superseded,
+}
+
 /// Before every open and before any writer connection exists: adopt the host's own quarantine
 /// record, settle what an earlier open left half done (a quarantine journal or a rebuild record),
 /// then protect orphan sidecars. The order is fixed: every journal first, orphan protection last,
@@ -365,10 +449,14 @@ pub(super) fn settle_interrupted(
 ) -> Result<Option<RebuildReport>, LifecycleError> {
     adopt_legacy_journal(cfg)?;
     let path = cfg.db.effective_path();
+    let seen = StoreSeen::of(cfg);
     let report = if presence(&with_suffix(&path, QUARANTINE_JOURNAL_SUFFIX))?
         || (presence(&journal_path(&cfg.db.path))? && !leftover_for_reader(cfg, &path)?)
     {
-        rebuild(cfg, faults, false)?
+        match rebuild(cfg, faults, false, &seen)? {
+            Rebuild::Ran(report) => report,
+            Rebuild::Superseded => None,
+        }
     } else {
         None
     };
@@ -1173,30 +1261,37 @@ fn finish_orphan_moves(moves: &[RecordedMove]) -> Result<(), LifecycleError> {
 }
 
 /// After `open` failed with `KeyMissing` or `NoKeyOpens`: rebuild if the policy allows it.
-/// `Ok(None)` means "not eligible": the caller returns its original error and nothing changed.
+/// `Ran(None)` means "not eligible": the caller returns its original error and nothing changed.
+/// `seen` is the store as it was before that failed open.
 pub(super) fn rebuild_after_failure(
     cfg: &EncryptedStoreConfig,
     faults: &dyn Faults,
-) -> Result<Option<RebuildReport>, LifecycleError> {
-    rebuild(cfg, faults, true)
+    seen: &StoreSeen,
+) -> Result<Rebuild, LifecycleError> {
+    rebuild(cfg, faults, true, seen)
 }
 
 fn rebuild(
     cfg: &EncryptedStoreConfig,
     faults: &dyn Faults,
     fresh: bool,
-) -> Result<Option<RebuildReport>, LifecycleError> {
+    seen: &StoreSeen,
+) -> Result<Rebuild, LifecycleError> {
     if fresh && cfg.rebuild.is_none() {
-        return Ok(None);
+        return Ok(Rebuild::Ran(None));
     }
-    let transition = StoreTransition::begin(
+    let Some(transition) = StoreTransition::begin_unless(
         TransitionKind::Recover,
-        &[cfg.db.path.as_path()],
+        &cfg.db.path,
         &cfg.transition,
-    )?;
+        || seen.settled_since(cfg),
+    )?
+    else {
+        return Ok(Rebuild::Superseded);
+    };
     let result = rebuild_locked(cfg, faults);
     transition.settle();
-    result
+    result.map(Rebuild::Ran)
 }
 
 fn rebuild_locked(
