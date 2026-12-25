@@ -127,6 +127,9 @@ struct RunParams {
     music_level: Option<f64>,
     /// Job id for `recipe.cancel`; defaults to `recipe-<pid>`.
     job: Option<String>,
+    /// Render the timeline as it is: the recipe neither cuts, places music nor sets cards.
+    #[serde(default)]
+    keep_timeline: bool,
 }
 
 #[derive(Default)]
@@ -210,8 +213,33 @@ fn load_state(dir: &Path) -> RunState {
     }
 }
 
-/// Stages that edit the timeline. Their record holds only while that edit is still applied.
-const TIMELINE_STAGES: [&str; 2] = ["cut", "music"];
+/// Stages that edit the timeline. Their record holds only while that edit is still there.
+const TIMELINE_STAGES: [&str; 3] = ["cut", "music", "cards"];
+
+/// The recorded stages whose edit is no longer on the timeline.
+fn missing_stages(project: &Project, done: &Map<String, Value>) -> Vec<&'static str> {
+    TIMELINE_STAGES
+        .into_iter()
+        .filter(|stage| {
+            let Some(record) = done.get(*stage) else {
+                return false;
+            };
+            match record.get("cards") {
+                Some(cards) => json!(project.timeline().cards) != *cards,
+                None => !still_applied(project, record),
+            }
+        })
+        .collect()
+}
+
+/// Whether anything was edited after the recipe's own last edit.
+fn edited_since(project: &Project, done: &Map<String, Value>) -> bool {
+    TIMELINE_STAGES
+        .iter()
+        .filter_map(|stage| done.get(*stage)?["cursor"].as_u64())
+        .max()
+        .is_some_and(|last| project.cursor() as u64 != last)
+}
 
 /// Whether the timeline still holds what a stage recorded: its revision is applied, not undone,
 /// and not replaced by other edits. A record without a `head` (written earlier) is judged by the
@@ -453,15 +481,32 @@ pub fn run<H: RecipeHost>(
     let (_guard, cancel) = host.register_job(&job)?;
 
     let mut st = load_state(dir);
+    // The cut goes in at the start of the track, so the recipe never redoes it on its own: that
+    // could put it in front of clips the user added since. It stops and asks instead.
+    if !q.keep_timeline {
+        let missing = missing_stages(&p, &st.done);
+        if !missing.is_empty() {
+            return Err(bad(format!(
+                "recipe.run stopped: what it added in step {} is no longer on the timeline (undone or edited over). Nothing was changed. Redo it and run again, or run with keep_timeline: true to render the timeline as it is.",
+                missing.join(", ")
+            )));
+        }
+        if st.signature != signature && st.done.contains_key("cut") && edited_since(&p, &st.done) {
+            return Err(bad("recipe.run stopped: the recipe changed and the timeline was edited since the last run, so cutting again would put the new cut in front of those edits. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+        }
+    }
     if st.signature != signature {
         st = RunState {
             signature: signature.clone(),
             done: Map::new(),
         };
     }
-    st.done.retain(|stage, record| {
-        !TIMELINE_STAGES.contains(&stage.as_str()) || still_applied(&p, record)
-    });
+    if q.keep_timeline {
+        for stage in TIMELINE_STAGES {
+            let left = json!({"left": true, "cursor": p.cursor(), "head": p.store.head_hash()});
+            st.done.insert(stage.into(), left);
+        }
+    }
     let mark = |st: &mut RunState, key: &str, v: Value| -> Result<(), ProjectError> {
         st.done.insert(key.into(), v);
         save_state(dir, &signature, &st.done)
@@ -735,10 +780,19 @@ pub fn run<H: RecipeHost>(
     {
         let mut project = Project::open(dir, Access::Write)?;
         let want = recipe_cards(&typed, project.timeline().fps, defaults.card_colour)?;
-        if project.timeline().cards != want {
+        let left = st.done.get("cards").is_some_and(|r| r["left"] == true);
+        if !left && project.timeline().cards != want {
             project
-                .edit(rightkit_timeline::Action::SetCards { cards: want })
+                .edit(rightkit_timeline::Action::SetCards {
+                    cards: want.clone(),
+                })
                 .map_err(|e| bad(format!("cards: {e}")))?;
+            let record = json!({
+                "cards": want,
+                "cursor": project.cursor(),
+                "head": project.store.head_hash(),
+            });
+            mark(&mut st, "cards", record)?;
         }
     }
 
@@ -912,7 +966,35 @@ mod tests {
     use rightkit_timeline::{Action, Fps};
 
     #[test]
-    fn a_stage_whose_edit_was_undone_or_edited_over_runs_again() {
+    fn only_the_stages_that_are_gone_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        Project::init(dir.path(), Some("p"), Fps::new(30, 1).unwrap()).unwrap();
+        let mut p = Project::open(dir.path(), Access::Write).unwrap();
+        p.edit(Action::AddVideoTrack {
+            track_id: "cut".into(),
+        })
+        .unwrap();
+        let mut done = Map::new();
+        done.insert(
+            "cut".into(),
+            json!({"cursor": p.cursor(), "head": p.store.head_hash()}),
+        );
+        done.insert("cards".into(), json!({"cards": []}));
+        assert!(missing_stages(&p, &done).is_empty());
+        assert!(!edited_since(&p, &done));
+        p.edit(Action::AddVideoTrack {
+            track_id: "mine".into(),
+        })
+        .unwrap();
+        assert!(missing_stages(&p, &done).is_empty());
+        assert!(edited_since(&p, &done));
+        p.undo(None).unwrap();
+        p.undo(None).unwrap();
+        assert_eq!(missing_stages(&p, &done), ["cut"]);
+    }
+
+    #[test]
+    fn a_stage_whose_edit_was_undone_or_edited_over_is_no_longer_applied() {
         let dir = tempfile::tempdir().unwrap();
         Project::init(dir.path(), Some("p"), Fps::new(30, 1).unwrap()).unwrap();
         let mut p = Project::open(dir.path(), Access::Write).unwrap();

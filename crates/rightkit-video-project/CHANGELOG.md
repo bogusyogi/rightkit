@@ -4,7 +4,7 @@
 - **Changed:** `audio.reverb_throw` writes only a new file: an output that already exists is refused, so a rerun needs the earlier output removed or renamed. Its volume measurement now has the same time limit as its other steps (new `worker::capture_ffmpeg`). Not compiled. (RightKit audit r12 V4)
 
 
-- **Fixed:** `recipe.run` after an undo skipped the cut and the music as done and rendered the uncut timeline. Each now records its timeline revision and runs again once that revision is undone or edited over. Not compiled. (RightKit audit r12 V5)
+- **Changed:** `recipe.run` stops and names the step when a cut, music bed or cards it added were undone or edited over, or when the recipe changed after later edits; it changes nothing then. `keep_timeline: true` renders the timeline as it is. Before, it skipped the step as done. Not compiled. (RightKit audit r12 V5)
 
 - **Fixed:** a replaced source file put its waveform into the cache under the old content id; the file is now hashed before it is decoded. Not compiled, no test. (RightKit audit r12 V9)
 
