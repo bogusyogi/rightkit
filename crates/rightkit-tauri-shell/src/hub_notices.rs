@@ -32,6 +32,8 @@ enum Notice {
     Show(&'static str),
     Select(&'static str),
     State,
+    /// Only macOS posts it.
+    #[cfg(any(target_os = "macos", test))]
     Restart,
 }
 
@@ -91,6 +93,7 @@ impl HubNotices {
                     .emit(app, self.section_event, section.to_string())
             }
             Notice::State => self.carry_on.emit(app, self.state_event, String::new()),
+            #[cfg(any(target_os = "macos", test))]
             Notice::Restart => (self.restart)(),
         }
     }
