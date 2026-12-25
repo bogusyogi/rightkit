@@ -22,7 +22,7 @@ pub(crate) fn crc32(chunks: &[&[u8]]) -> u32 {
     !crc
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     for &byte in data {
@@ -32,7 +32,7 @@ fn adler32(data: &[u8]) -> u32 {
     (b << 16) | a
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(kind);
@@ -42,7 +42,7 @@ fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 
 /// zlib stream of stored (uncompressed) deflate blocks over `raw`. Empty input still gets one final
 /// empty block, so the result is always a complete, valid stream.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn zlib_stored(raw: &[u8]) -> Vec<u8> {
     let mut z = Vec::with_capacity(raw.len() + raw.len() / 65535 * 5 + 16);
     z.extend_from_slice(&[0x78, 0x01]);
@@ -82,7 +82,7 @@ pub(crate) fn unpremultiply_rgba(pixels: &mut [u8]) {
 }
 
 /// Encode straight-alpha RGBA8 pixels (`width * height * 4` bytes) as a PNG.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let stride = (width as usize).checked_mul(4)?;
     if width == 0 || height == 0 || rgba.len() != stride.checked_mul(height as usize)? {
