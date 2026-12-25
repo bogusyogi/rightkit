@@ -352,7 +352,7 @@ extra_b = ["cargo test -p rightkit-asr --locked --release --features xnnpack --l
 extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib xnnpack"]
 
 [workspace.rightkit-browser]
-features = "host-env,cookie-export,install"
+features = "host-env,cookie-export,install,secret-fill"
 
 [workspace.rightkit-child-process]
 features = "tokio"
