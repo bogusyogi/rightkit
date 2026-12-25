@@ -31,7 +31,8 @@ pub enum Shape {
     /// The token after `Bearer`, or after `Authorization: Basic`.
     Bearer,
     Telegram,
-    /// The password of `scheme://user:password@host`.
+    /// The password of `scheme://user:password@host`, of `user:password@host:port` and of
+    /// `curl -u user:password`.
     UrlPassword,
     /// The value of `name=value`, `name: value` or `"name": "value"` under a secret name.
     Assigned,
@@ -130,6 +131,34 @@ const MARKERS: &[&str] = &[
 
 const PEM_BEGIN: &[u8] = concat!("-----", "BEGIN ").as_bytes();
 const PEM_END: &[u8] = concat!("-----", "END ").as_bytes();
+
+/// Last words of a type name that stands where a value would, besides [`PLAIN_VALUES`].
+const TYPE_WORDS: &[&str] = &["bytes", "SecretStr", "SecretString", "SecureString"];
+
+/// Type constructors: what follows their `[` or `<` is a type.
+const TYPE_BUILDERS: &[&str] = &[
+    "Annotated",
+    "Arc",
+    "Array",
+    "BTreeMap",
+    "Box",
+    "Cow",
+    "Dict",
+    "Final",
+    "HashMap",
+    "List",
+    "Option",
+    "Optional",
+    "Promise",
+    "Result",
+    "Secret",
+    "Set",
+    "Union",
+    "Vec",
+    "Zeroizing",
+    "dict",
+    "list",
+];
 
 /// Secrets known by their shape alone, in order and apart from each other.
 pub fn tokens(text: &[u8]) -> Vec<Found> {
@@ -654,11 +683,309 @@ fn is_marker(value: &[u8]) -> bool {
         .any(|marker| value.starts_with(marker.as_bytes()))
 }
 
+/// Whether `host:port` starts `rest` and the port ends there.
+fn starts_with_host_and_port(rest: &[u8]) -> bool {
+    let host = match rest.first() {
+        Some(b'[') => rest
+            .iter()
+            .position(|b| *b == b']')
+            .map_or(0, |close| close + 1),
+        _ => rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            .count(),
+    };
+    if host == 0 || rest.get(host) != Some(&b':') {
+        return false;
+    }
+    let digits = rest[host + 1..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    (1..=5).contains(&digits)
+        && rest
+            .get(host + 1 + digits)
+            .is_none_or(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'@')))
+}
+
+/// A value that stands where a secret goes and is not one: a marker, a shell or template
+/// variable, `<password>`.
+fn is_stand_in(value: &[u8]) -> bool {
+    if is_marker(value) || is_placeholder(value) {
+        return true;
+    }
+    match value {
+        [b'$', b'{' | b'(', ..] => true,
+        [b'$', name @ ..] => {
+            !name.is_empty() && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        }
+        [b'%', .., b'%'] | [b'{', .., b'}'] => true,
+        _ => !value.is_empty() && value.iter().all(|b| *b == b'*'),
+    }
+}
+
+/// `<string>`, `<your-token>`.
+fn is_placeholder(value: &[u8]) -> bool {
+    let end = value
+        .iter()
+        .rposition(|b| !b")]};,.".contains(b))
+        .map_or(0, |last| last + 1);
+    match &value[..end] {
+        [b'<', inner @ .., b'>'] => {
+            !inner.is_empty()
+                && inner
+                    .iter()
+                    .all(|b| b.is_ascii_alphabetic() || b"_-. |".contains(b))
+        }
+        _ => false,
+    }
+}
+
+/// The password of `user:password@host:port` written with no scheme, as a proxy setting is.
+/// The port tells it from an address (`mailto:a@b.example`) and a remote (`git@host:org/repo`).
+fn bare_passwords(text: &[u8]) -> Vec<Found> {
+    // As far back as a user and password are looked for.
+    const REACH: usize = 1024;
+    let mut found = Vec::new();
+    for at in 0..text.len() {
+        if text[at] != b'@' || !starts_with_host_and_port(&text[at + 1..text.len().min(at + 300)]) {
+            continue;
+        }
+        let floor = at.saturating_sub(REACH);
+        let delimiter = |b: &u8| {
+            b.is_ascii_whitespace() || matches!(b, b'/' | b'"' | b'\'' | b'`' | b'<' | b'>')
+        };
+        let Some(start) = text[floor..at]
+            .iter()
+            .rposition(delimiter)
+            .map(|last| floor + last + 1)
+            .or((floor == 0).then_some(0))
+        else {
+            continue;
+        };
+        // After `//` it is a URL's authority, which `url_passwords` reads.
+        if text[..start].ends_with(b"//") {
+            continue;
+        }
+        let part = &text[start..at];
+        let Some(colon) = part.iter().position(|b| *b == b':') else {
+            continue;
+        };
+        // What stands before the user, as in `proxy=user:pw@host:80`, is not part of it.
+        let user = part[..colon]
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"._%+-".contains(b))
+            .count();
+        let password = &part[colon + 1..];
+        if user == 0 || password.is_empty() || is_stand_in(password) {
+            continue;
+        }
+        found.push(Found {
+            from: start + colon + 1,
+            start: start + colon + 1,
+            end: at,
+            shape: Shape::UrlPassword,
+        });
+    }
+    found
+}
+
+/// The next word of the shell command that goes on at `from`: `None` at its end (a line break
+/// with nothing continuing it, `|`, `;`, `&` or a comment). Quoted parts keep their spaces.
+fn next_argument(text: &[u8], from: usize) -> Option<(usize, usize)> {
+    let mut start = from;
+    loop {
+        match *text.get(start)? {
+            b' ' | b'\t' | b'\r' => start += 1,
+            // A line continued by a shell, PowerShell or cmd.
+            b'\\' | b'`' | b'^' if matches!(text.get(start + 1), Some(b'\n' | b'\r')) => {
+                start += 1;
+                if text.get(start) == Some(&b'\r') {
+                    start += 1;
+                }
+                if text.get(start) == Some(&b'\n') {
+                    start += 1;
+                }
+            }
+            b'\n' | b'|' | b';' | b'&' | b'#' => return None,
+            _ => break,
+        }
+    }
+    let mut end = start;
+    while let Some(&b) = text.get(end) {
+        match b {
+            b' ' | b'\t' | b'\r' | b'\n' | b'|' | b';' => break,
+            b'"' | b'\'' => {
+                end = text[end + 1..]
+                    .iter()
+                    .position(|c| *c == b)
+                    .map_or(text.len(), |close| end + close + 2);
+            }
+            b'\\' => end += 2,
+            _ => end += 1,
+        }
+    }
+    Some((start, end.min(text.len())))
+}
+
+/// The password in the `user:password` that `text[start..end]` holds, quoted or not.
+fn user_password(text: &[u8], start: usize, end: usize) -> Option<Found> {
+    let word = &text[..end];
+    let outer = Quote::at(word, start);
+    let start = outer.map_or(start, |quote| quote.end);
+    let colon = start + word.get(start..)?.iter().position(|b| *b == b':')?;
+    // `user:'password'` quotes the password alone.
+    let inner = Quote::at(word, colon + 1);
+    let from = inner.map_or(colon + 1, |quote| quote.end);
+    let open = inner.or(outer);
+    let mut to = from;
+    while to < end && !matches!(word[to], b'\n' | b'\r') {
+        match Quote::at(word, to) {
+            Some(quote) if open.is_none_or(|open| quote.closes(open)) => break,
+            Some(quote) => to = quote.end,
+            None => to += 1,
+        }
+    }
+    let password = &text[from..to];
+    // In single quotes a `$` is part of the password.
+    let literal = open.is_some_and(|quote| quote.mark == b'\'') && password.starts_with(b"$");
+    (!password.is_empty() && (literal || !is_stand_in(password))).then_some(Found {
+        from,
+        start: from,
+        end: to,
+        shape: Shape::UrlPassword,
+    })
+}
+
+/// The password of `curl -u user:password` and `--user`, at any length.
+fn curl_passwords(text: &[u8]) -> Vec<Found> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(next) = position(&text[at..], b"curl") {
+        let name = at + next;
+        at = name + 4;
+        // `libcurl` and `my-curl` are something else.
+        if name > 0 && is_key_byte(text[name - 1]) {
+            continue;
+        }
+        let mut i = if text[at..].starts_with(b".exe") {
+            at + 4
+        } else {
+            at
+        };
+        if !text.get(i).is_some_and(|b| is_blank(*b)) {
+            continue;
+        }
+        let mut user_follows = false;
+        // No command is read further than this, which keeps a long line of mentions cheap.
+        let text = &text[..text.len().min(at + 4096)];
+        while let Some((start, end)) = next_argument(text, i) {
+            i = end;
+            let argument = &text[start..end];
+            // `-u`, or `u` ending a group of short flags: `-sSu`.
+            let group = argument.len() > 1
+                && argument[0] == b'-'
+                && argument.ends_with(b"u")
+                && argument[1..].iter().all(u8::is_ascii_alphabetic);
+            let value = if user_follows {
+                Some(start)
+            } else if argument.starts_with(b"--user=") {
+                Some(start + b"--user=".len())
+            } else if !group && argument.len() > 2 && argument.starts_with(b"-u") {
+                Some(start + 2)
+            } else {
+                None
+            };
+            user_follows = !user_follows && (group || argument == b"--user");
+            found.extend(value.and_then(|value| user_password(text, value, end)));
+        }
+    }
+    found
+}
+
+/// Whether the value of `name: value` is code and not the secret: a placeholder (`<string>`),
+/// or, unquoted, a type (`&str`, `Optional[str]`) or a call (`z.string()`). `rest` is the text
+/// from the value's start and `len` the value's length.
+fn is_code(rest: &[u8], len: usize, quoted: bool) -> bool {
+    let value = &rest[..len];
+    is_placeholder(value) || (!quoted && (is_type(value) || is_call(rest, len)))
+}
+
+fn is_type(value: &[u8]) -> bool {
+    // `&str`, `&'a str` (cut at its quote), `&mut String`.
+    if let Some(referred) = value.strip_prefix(b"&".as_slice()) {
+        return referred.is_empty() || referred == b"mut" || is_type(referred);
+    }
+    let end = value
+        .iter()
+        .rposition(|b| !b"()[]{}<>|?.;:,".contains(b))
+        .map_or(0, |last| last + 1);
+    let word = &value[..end];
+    let is_one_of = |words: &[&str]| {
+        words
+            .iter()
+            .any(|known| word.eq_ignore_ascii_case(known.as_bytes()))
+    };
+    if is_one_of(PLAIN_VALUES) || is_one_of(TYPE_WORDS) {
+        return true;
+    }
+    let Some(open) = word.iter().position(|b| matches!(b, b'[' | b'<')) else {
+        return false;
+    };
+    let (head, tail) = (&word[..open], &word[open + 1..]);
+    TYPE_BUILDERS.iter().any(|known| head == known.as_bytes())
+        && (is_type(tail)
+            || tail
+                .iter()
+                .all(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'.' | b':')))
+}
+
+/// `name(`, `a.b(` or `A::b(` that its line closes. A digit after the `(` is a password's
+/// (`Summer(2024)`), and so is anything that runs on after the `)`.
+fn is_call(rest: &[u8], len: usize) -> bool {
+    let head = rest[..len]
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'?'))
+        .count();
+    if head == 0 || head >= len || rest[head] != b'(' || rest[0].is_ascii_digit() {
+        return false;
+    }
+    let after = &rest[head + 1..rest.len().min(head + 513)];
+    let line = &after[..after
+        .iter()
+        .position(|b| matches!(b, b'\n' | b'\r'))
+        .unwrap_or(after.len())];
+    // A call broken over lines, named in a way a password is not.
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return rest[..head].iter().any(|b| matches!(b, b'.' | b':'));
+    }
+    if line[0].is_ascii_digit() {
+        return false;
+    }
+    let mut depth = 1usize;
+    for (at, b) in line.iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return line.get(at + 1).is_none_or(|next| {
+                next.is_ascii_whitespace() || b".?;,)]}\"'\\<>:".contains(next)
+            });
+        }
+    }
+    false
+}
+
 type Accept<'a> = dyn Fn(&[u8], bool) -> bool + 'a;
 
 fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
     let keys = private_keys(text);
-    let urls = url_passwords(text);
+    let mut urls = url_passwords(text);
+    urls.extend(bare_passwords(text));
+    urls.extend(curl_passwords(text));
     let mut found = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -724,6 +1051,7 @@ fn scan(text: &[u8], accept: Option<&Accept<'_>>) -> Vec<Found> {
         if !is_marker(value)
             && !value.eq_ignore_ascii_case(b"bearer")
             && !is_plain_value(word, value)
+            && !is_code(&text[value_start..], value.len(), quoted)
             && (strong || looks_random(value))
             && accept(value, quoted)
         {
@@ -832,6 +1160,24 @@ mod tests {
         ] {
             row(Shape::UrlPassword, text.into(), password.into());
         }
+        for (text, password) in [
+            ("proxy user:hunter2x@proxy.corp:3128 set", "hunter2x"),
+            ("HTTPS_PROXY=user:p@ss99@10.0.0.1:8080", "p@ss99"),
+            ("to corp.user:pw9@[::1]:3128.", "pw9"),
+            ("curl -u admin:hunter2x https://h.example/x", "hunter2x"),
+            (
+                "curl --user 'admin:correct horse' https://h.example",
+                "correct horse",
+            ),
+            ("curl -sSu admin:pw9 h.example", "pw9"),
+            ("curl -uadmin:pw9 h.example", "pw9"),
+            ("curl.exe --user=admin:pw9 h.example", "pw9"),
+            ("curl -s \\\n  -u \"admin:pw9\" h.example", "pw9"),
+            ("curl https://h.example/?a=1&b=2 -u admin:'$pw9'", "$pw9"),
+            (r#"{"cmd": "curl -u admin:pw9"}"#, "pw9"),
+        ] {
+            row(Shape::UrlPassword, text.into(), password.into());
+        }
         row(
             Shape::Bearer,
             r#"{"Authorization": "Basic dXNlcjpw"}"#.into(),
@@ -876,6 +1222,12 @@ mod tests {
             ),
             ("private_key: abcdef123456", "abcdef123456"),
             ("credential=abcdef123456", "abcdef123456"),
+            // Passwords that look a little like code.
+            ("password=Summer(2024)xx", "Summer(2024)xx"),
+            ("password=P(a)ssw0rd9", "P(a)ssw0rd9"),
+            ("password=abc(defgh1", "abc(defgh1"),
+            ("password=&hunter2secret", "&hunter2secret"),
+            ("password=<hunter2!>", "<hunter2!>"),
             (
                 "session_key=Zq7aK9mP2xL5vN8bR3tW6yHd",
                 "Zq7aK9mP2xL5vN8bR3tW6yHd",
@@ -926,6 +1278,20 @@ mod tests {
             "token=[redacted]",
             "password=[[CR_SECRET_ASSIGNED_1]]",
             "GET http://localhost:3000?email=someone@example.com",
+            "write to someone@example.com or mailto:someone@example.com",
+            "git@github.com:org/repo.git",
+            "origin\tgit@host.example:1234/repo (fetch)",
+            "scp deploy@host.example:22",
+            "image: nginx:1.25@sha256:4c0fdaa8b6341bfd",
+            "http://localhost:3000?to=someone@example.com:25",
+            "proxy user:${PASS}@proxy.corp:3128",
+            "curl -u admin https://h.example",
+            r#"curl -u "$USER:$PASS" https://h.example"#,
+            "curl -u <user>:<password> https://h.example",
+            "curl --user-agent demo:1.0 https://h.example",
+            "curl https://h.example | docker run -u 1000:1000 image",
+            "docker run --user 1000:1000 image",
+            "git push -u origin main:main",
         ] {
             assert_eq!(found(text), Vec::new(), "{text}");
         }
@@ -951,6 +1317,21 @@ mod tests {
             "credential_type: service_account",
             "api_key_id=abcdefgh",
             "tokenCount: abcdefgh",
+            // Calls, types and placeholders.
+            "token: z.string()",
+            "password: z.string().min(8),",
+            r#"api_key: os.getenv("API_KEY")"#,
+            "secret: String::from(\n",
+            "password: Optional[str]",
+            "secret: String,",
+            "password: &str)",
+            "token: &'a str",
+            "client_secret: Option<String>,",
+            "secrets: HashMap<String, String>",
+            "token: Promise<string>",
+            "password: SecretStr",
+            "token: <string>",
+            r#""password": "<string>""#,
         ] {
             // The strictest caller: it takes every value it is asked about.
             assert_eq!(find(text.as_bytes(), |_, _| true), Vec::new(), "{text}");

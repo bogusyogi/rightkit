@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.9
+- Security (not compiled): `secrets` also masks the password of `user:password@host:port` written with no scheme and of `curl -u`/`--user`, and no longer masks code under a secret name (a call, a type, `<string>`).
 - Security (not compiled): `validate_endpoint` reads the URL with the `url` crate (new dependency) and refuses what it cannot read; cleartext needs a loopback host written literally.
 
 - Not compiled: `secrets` no longer masks harmless coding text (type and schema words; digits under token, key and secret names; names ending in `tokens`, `_count`, `_limit`, `_expiry`, `_type`, `_id`; `secretary`, which is not the word `secret`). Named values keep their name for every caller, `whole` included. Added: URL passwords of any length, `Basic` under a quoted `Authorization`, `pin` as a name.

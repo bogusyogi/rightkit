@@ -1,6 +1,10 @@
 //! The one reader for a trust decision on a URL. Parsing is the `url` crate's (WHATWG, what
-//! reqwest uses), so a host is never taken apart by hand. A URL it cannot read, or that the two
-//! clients would read differently, is refused.
+//! reqwest uses), so a host is never taken apart by hand.
+//!
+//! The rule in the clients: a URL is parsed once, when the request (or a redirect hop) is taken
+//! in; every decision reads that `url::Url`, and that object, never the caller's string, is what
+//! the transport is given. [`parse_url_target`] is for a caller that sends the string itself
+//! with another transport, so it also refuses a URL the two clients would read differently.
 //!
 //! No feature is needed: [`parse_url_target`] is available with `default-features = false`.
 
@@ -101,11 +105,8 @@ pub fn parse_url_target(url: &str) -> Result<UrlTarget, UrlRefusal> {
     if url.chars().any(is_forbidden) {
         return Err(UrlRefusal::ForbiddenCharacter);
     }
-    let Reading {
-        mut target,
-        url: parsed,
-        ..
-    } = read_url(url)?;
+    let mut target = read_url(url)?.target;
+    let normalized = target.path_segments.take();
     let sent: ureq::http::Uri = url.parse().map_err(|_| UrlRefusal::TransportsDiffer)?;
     let scheme_agrees = sent
         .scheme_str()
@@ -125,8 +126,9 @@ pub fn parse_url_target(url: &str) -> Result<UrlTarget, UrlRefusal> {
     if !scheme_agrees || !host_agrees || sent.port_u16().unwrap_or(default_port) != target.port {
         return Err(UrlRefusal::TransportsDiffer);
     }
+    // The caller sends the string, so a `..` the `url` crate would have removed counts too.
     target.path_segments = credential_path_segments(sent.path())
-        .filter(|segments| credential_path_segments(parsed.path()).as_ref() == Some(segments));
+        .filter(|segments| normalized.as_ref() == Some(segments));
     Ok(target)
 }
 
@@ -178,30 +180,78 @@ pub(crate) fn read_url(raw: &str) -> Result<Reading<'_>, UrlRefusal> {
         ParseError::InvalidIpv4Address => UrlRefusal::NotAnIpv4Address,
         _ => UrlRefusal::Unreadable,
     })?;
-    if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
+    if !is_web_scheme(url.scheme()) {
         return Err(UrlRefusal::Scheme);
     }
     let authority = written_authority(raw, url.scheme()).ok_or(UrlRefusal::NoAuthority)?;
     if authority.chars().any(is_forbidden) {
         return Err(UrlRefusal::ForbiddenCharacter);
     }
-    let host = url
-        .host()
-        .map(|h| canonical(&h))
-        .filter(|h| !h.is_empty())
-        .ok_or(UrlRefusal::NoAuthority)?;
-    let target = UrlTarget {
-        scheme: url.scheme().to_string(),
-        host,
-        port: url.port_or_known_default().ok_or(UrlRefusal::Unreadable)?,
-        userinfo: !url.username().is_empty() || url.password().is_some() || authority.contains('@'),
-        path_segments: None,
-    };
+    let mut target = target_of(&url)?;
+    // `https://@host` names no user, and the parsed object forgets the `@`.
+    target.userinfo |= authority.contains('@');
     Ok(Reading {
         target,
         url,
         authority,
     })
+}
+
+fn is_web_scheme(scheme: &str) -> bool {
+    matches!(scheme, "http" | "https" | "ws" | "wss")
+}
+
+/// The canonical host of a parsed URL: what every client decision on it is about.
+pub(crate) fn url_host(url: &Url) -> Option<String> {
+    url.host().map(|h| canonical(&h)).filter(|h| !h.is_empty())
+}
+
+/// What a parsed URL names, path included. It reads the object only, so it describes exactly
+/// what a transport given that object sends.
+pub(crate) fn target_of(url: &Url) -> Result<UrlTarget, UrlRefusal> {
+    if !is_web_scheme(url.scheme()) {
+        return Err(UrlRefusal::Scheme);
+    }
+    Ok(UrlTarget {
+        scheme: url.scheme().to_string(),
+        host: url_host(url).ok_or(UrlRefusal::NoAuthority)?,
+        port: url.port_or_known_default().ok_or(UrlRefusal::Unreadable)?,
+        userinfo: !url.username().is_empty() || url.password().is_some(),
+        path_segments: credential_path_segments(url.path()),
+    })
+}
+
+/// A request URL (or a redirect target) as a client takes it in: parsed once.
+#[derive(Clone, Debug)]
+pub(crate) struct EntryUrl {
+    pub(crate) url: Url,
+    /// Set when the text spelled an IPv4 host some other way than the dotted quad `url` holds.
+    /// The parser folds the spelling, so this is the one thing the object cannot say.
+    pub(crate) folded_ipv4: Option<Ipv4Addr>,
+}
+
+/// Parse an absolute URL written `scheme://host`. `None` for anything else, `https:host` and
+/// `https:/host` included.
+pub(crate) fn enter(raw: &str) -> Option<EntryUrl> {
+    let url = Url::parse(raw).ok()?;
+    let authority = written_authority(raw, url.scheme())?;
+    let folded_ipv4 = match url.host()? {
+        Host::Ipv4(addr) if !spells_dotted_quad(authority, addr) => Some(addr),
+        _ => None,
+    };
+    Some(EntryUrl { url, folded_ipv4 })
+}
+
+/// True when the authority's host text is `addr` as a plain dotted quad. A yes/no on the
+/// spelling: no host is taken from the text.
+fn spells_dotted_quad(authority: &str, addr: Ipv4Addr) -> bool {
+    // The parser trims trailing spaces and controls and ends an authority at a backslash.
+    let authority = authority.trim_end_matches(|c: char| c <= ' ');
+    let end = authority.find('\\').unwrap_or(authority.len());
+    let host_port = authority[..end].rsplit('@').next().unwrap_or_default();
+    host_port
+        .strip_prefix(addr.to_string().as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
 /// `Url::parse` also accepts `https:host`, `https:/host`, `https:///host` and leading spaces.

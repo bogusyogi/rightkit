@@ -7,9 +7,11 @@
 //! response is returned as-is. A 3xx without `Location` is returned as-is.
 
 use ureq::http::Uri;
+use url::Url;
 
 use crate::client::Method;
 use crate::netpolicy::{ApprovedOrigins, RedirectRefusal};
+use crate::url_target::{enter, url_host, EntryUrl};
 
 const BODY_HEADERS: [&str; 6] = [
     "content-type",
@@ -50,6 +52,45 @@ pub(crate) fn require_https(
     })
 }
 
+/// A `Host` header replaces the name the server reads, so a caller's own must name the URL
+/// that was judged, on every hop: `host:port`, or `host` alone when the URL writes no port.
+/// Nothing is sent otherwise.
+pub(crate) fn require_same_host(
+    headers: &[(String, String)],
+    url: &Url,
+) -> Result<(), crate::error::HttpError> {
+    let host = url.host_str().unwrap_or("");
+    let judged = host.strip_suffix('.').unwrap_or(host);
+    let same = |value: &str| {
+        let value = value.trim_matches(|c| c == ' ' || c == '\t');
+        let (name, port) = match value.rsplit_once(':') {
+            // `[::1]` holds colons and no port.
+            Some((name, port)) if !port.ends_with(']') => (name, Some(port)),
+            _ => (value, None),
+        };
+        let name = name.strip_suffix('.').unwrap_or(name);
+        name.eq_ignore_ascii_case(judged)
+            && match port {
+                Some(port) => url
+                    .port_or_known_default()
+                    .is_some_and(|judged| port == judged.to_string()),
+                None => url.port().is_none(),
+            }
+    };
+    if headers
+        .iter()
+        .all(|(name, value)| !name.eq_ignore_ascii_case("host") || same(value))
+    {
+        return Ok(());
+    }
+    Err(crate::error::HttpError::AddressDenied {
+        host: host.to_string(),
+        addr: None,
+        class: None,
+        reason: "the Host header names another host or port than the URL".to_string(),
+    })
+}
+
 pub(crate) fn is_redirect_status(status: u16) -> bool {
     (300..400).contains(&status) && status != 304
 }
@@ -86,22 +127,48 @@ pub(crate) fn strip_cross_origin(headers: &mut Vec<(String, String)>, secrets: &
     });
 }
 
-/// Shape and origin rules for one resolved redirect target, on strings only: the URL must be
-/// an absolute http(s) URL without whitespace, control characters or backslashes, at most
-/// [`crate::netpolicy::MAX_REDIRECT_URL_LEN`] bytes, with a nonzero port, must not
-/// carry userinfo, and, when the request has an approved set, must be at the origin of
-/// `request_url` or in the set. The check the clients and
-/// [`crate::netpolicy::check_redirect_target`] share.
-pub(crate) fn vet_target(
-    request_url: &str,
-    next_url: &str,
+/// What the redirect rules read: the parsed URL a client sends, or the string a caller of
+/// [`crate::netpolicy::check_redirect_target`] sends itself.
+pub(crate) trait RedirectUrl {
+    fn text(&self) -> &str;
+    /// Canonical origin of an http(s) URL and whether it carries userinfo.
+    fn parts(&self) -> Option<((String, String, u16), bool)>;
+}
+
+impl RedirectUrl for str {
+    fn text(&self) -> &str {
+        self
+    }
+
+    fn parts(&self) -> Option<((String, String, u16), bool)> {
+        crate::netpolicy::url_origin_parts(self)
+    }
+}
+
+impl RedirectUrl for Url {
+    fn text(&self) -> &str {
+        self.as_str()
+    }
+
+    fn parts(&self) -> Option<((String, String, u16), bool)> {
+        crate::netpolicy::url_object_origin(self)
+    }
+}
+
+/// Shape and origin rules for one resolved redirect target: an http(s) URL, at most
+/// [`crate::netpolicy::MAX_REDIRECT_URL_LEN`] bytes, with a nonzero port, without userinfo,
+/// and, when the request has an approved set, at the origin of `request_url` or in the set. A
+/// string must also be written `scheme://host` without whitespace, control characters or
+/// backslashes. The check the clients and [`crate::netpolicy::check_redirect_target`] share.
+pub(crate) fn vet_target<T: RedirectUrl + ?Sized>(
+    request_url: &T,
+    next_url: &T,
     approved: Option<&ApprovedOrigins>,
 ) -> Result<(), RedirectRefusal> {
-    if next_url.len() > crate::netpolicy::MAX_REDIRECT_URL_LEN {
+    if next_url.text().len() > crate::netpolicy::MAX_REDIRECT_URL_LEN {
         return Err(RedirectRefusal::TooLong);
     }
-    let (next, userinfo) =
-        crate::netpolicy::url_origin_parts(next_url).ok_or(RedirectRefusal::Malformed)?;
+    let (next, userinfo) = next_url.parts().ok_or(RedirectRefusal::Malformed)?;
     if next.2 == 0 {
         return Err(RedirectRefusal::Malformed);
     }
@@ -111,35 +178,68 @@ pub(crate) fn vet_target(
     let Some(approved) = approved else {
         return Ok(());
     };
-    let own_origin = crate::netpolicy::url_origin_parts(request_url).map(|(origin, _)| origin);
-    if own_origin.as_ref() == Some(&next) || approved.allows(next_url) {
+    let own_origin = request_url.parts().map(|(origin, _)| origin);
+    if own_origin.as_ref() == Some(&next) || approved.contains(&next) {
         return Ok(());
     }
     Err(RedirectRefusal::UnapprovedOrigin)
 }
 
-/// The typed error for a `Location` that is absent or does not resolve: `answering_url` is
-/// the hop that sent the redirect, whose host the error names (the target is unknown).
-pub(crate) fn unusable_location(answering_url: &str) -> crate::error::HttpError {
-    crate::error::HttpError::RedirectRefused {
-        host: host_of(answering_url).unwrap_or_default(),
-        reason: RedirectRefusal::UnusableLocation,
-    }
-}
-
 /// [`vet_target`] for the clients: the refusal as a typed [`crate::error::HttpError`]. The
 /// error names the target's host only, never its path, query or userinfo.
-pub(crate) fn vet_redirect(
-    request_url: &str,
-    next_url: &str,
+pub(crate) fn vet_redirect<T: RedirectUrl + ?Sized>(
+    request_url: &T,
+    next_url: &T,
     approved: Option<&ApprovedOrigins>,
 ) -> Result<(), crate::error::HttpError> {
     vet_target(request_url, next_url, approved).map_err(|reason| {
         crate::error::HttpError::RedirectRefused {
-            host: host_of(next_url).unwrap_or_default(),
+            host: next_url.parts().map(|(o, _)| o.1).unwrap_or_default(),
             reason,
         }
     })
+}
+
+/// The next hop a client follows: `location` resolved against the object of the hop that
+/// answered, parsed once. An absolute `Location` is read as a request URL is; a relative one
+/// keeps the answering host and no userinfo. A refusal names the answering host, because the
+/// target is unknown.
+pub(crate) fn next_hop(base: &Url, location: &str) -> Result<EntryUrl, crate::error::HttpError> {
+    let refused = |reason: RedirectRefusal| crate::error::HttpError::RedirectRefused {
+        host: url_host(base).unwrap_or_default(),
+        reason,
+    };
+    let unusable = || refused(RedirectRefusal::UnusableLocation);
+    let location = location.trim().split('#').next().unwrap_or("");
+    if location.is_empty()
+        || location
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(unusable());
+    }
+    // The parser reads `\` as `/`, so `\\host` would name another host.
+    if location.contains('\\') {
+        return Err(refused(RedirectRefusal::Malformed));
+    }
+    let first_segment = location.split(['/', '?']).next().unwrap_or("");
+    let next = if first_segment.contains(':') {
+        enter(location).ok_or_else(unusable)?
+    } else if location.starts_with("//") {
+        enter(&format!("{}:{location}", base.scheme())).ok_or_else(unusable)?
+    } else {
+        let mut base = base.clone();
+        base.set_username("").map_err(|()| unusable())?;
+        base.set_password(None).map_err(|()| unusable())?;
+        EntryUrl {
+            url: base.join(location).map_err(|_| unusable())?,
+            folded_ipv4: None,
+        }
+    };
+    if !matches!(next.url.scheme(), "http" | "https") {
+        return Err(unusable());
+    }
+    Ok(next)
 }
 
 /// Drop body-describing headers when a redirect turns the request into a bodiless `GET`.
@@ -149,8 +249,8 @@ pub(crate) fn strip_body_headers(headers: &mut Vec<(String, String)>) {
 
 /// Canonical `(scheme, host, port)` of an absolute http(s) URL, or `None`. A `None` on either
 /// side of a redirect is another origin.
-pub(crate) fn origin(url: &str) -> Option<(String, String, u16)> {
-    crate::netpolicy::authority_origin(url).map(|(origin, _)| origin)
+pub(crate) fn origin<T: RedirectUrl + ?Sized>(url: &T) -> Option<(String, String, u16)> {
+    url.parts().map(|(origin, _)| origin)
 }
 
 /// Scheme of an absolute URL, lowercased.
@@ -159,21 +259,8 @@ pub(crate) fn scheme_of(url: &str) -> Option<String> {
     Some(uri.scheme_str()?.to_ascii_lowercase())
 }
 
-/// Host of an absolute URL exactly as written (case, trailing dot and legacy IPv4 spelling
-/// kept), for the non-canonical spelling check.
-#[cfg(feature = "async")]
-pub(crate) fn raw_host_of(url: &str) -> Option<String> {
-    let uri: Uri = url.parse().ok()?;
-    Some(uri.host()?.to_string())
-}
-
-/// Host of an absolute URL, as `ureq` will connect to it.
-pub(crate) fn host_of(url: &str) -> Option<String> {
-    let uri: Uri = url.parse().ok()?;
-    Some(crate::netpolicy::normalize_host(uri.host()?))
-}
-
-/// Resolve a `Location` value against the URL of the request that produced it. Returns
+/// Resolve a `Location` value against the URL of the request that produced it, as strings,
+/// for [`crate::netpolicy::check_redirect_target`] only: the clients use [`next_hop`]. Returns
 /// `None` for an empty, unparsable or non-http(s) target. The fragment is dropped.
 pub(crate) fn resolve_location(base: &str, location: &str) -> Option<String> {
     let location = location.trim().split('#').next().unwrap_or("");

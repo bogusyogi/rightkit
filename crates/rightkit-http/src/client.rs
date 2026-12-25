@@ -13,7 +13,10 @@ use crate::netpolicy::{denial_in_chain, normalize_host, AddressPolicy, VettingRe
 use crate::redirect;
 use crate::retry::{parse_retry_after, AttemptBudgets, RetryPolicy};
 use crate::sse::SseReader;
-use crate::urlredact::{redact_url, redact_urls_in_text, url_secret_parts};
+use crate::url_target::{self, EntryUrl};
+use crate::urlredact::{
+    redact_proxy_url, redact_url, redact_urls_in_text, url_secret_parts, url_spellings,
+};
 
 pub(crate) const REDACTED: &str = "[redacted]";
 
@@ -237,9 +240,13 @@ impl fmt::Debug for ProxyMode {
         match self {
             ProxyMode::None => f.write_str("None"),
             ProxyMode::Environment => f.write_str("Environment"),
-            ProxyMode::Explicit(url) => write!(f, "Explicit({})", redact_url(url)),
+            ProxyMode::Explicit(url) => write!(f, "Explicit({})", redact_proxy_url(url)),
             ProxyMode::System => f.write_str("System"),
-            ProxyMode::SystemForUrl(url) => write!(f, "SystemForUrl({})", redact_url(url)),
+            // A request URL, unless it was written without a scheme.
+            ProxyMode::SystemForUrl(url) if url.contains("://") => {
+                write!(f, "SystemForUrl({})", redact_url(url))
+            }
+            ProxyMode::SystemForUrl(url) => write!(f, "SystemForUrl({})", redact_proxy_url(url)),
         }
     }
 }
@@ -508,15 +515,6 @@ impl SystemRoutes {
     }
 }
 
-/// Lowercase scheme and host (no brackets, no trailing dot) of a request URI, as proxy
-/// routing needs them.
-pub(crate) fn uri_scheme_and_host(uri: &ureq::http::Uri) -> (String, String) {
-    (
-        uri.scheme_str().unwrap_or("").to_ascii_lowercase(),
-        normalize_host(uri.host().unwrap_or("")),
-    )
-}
-
 /// Proxy from environment-style variables read through `get`. Empty values are unset.
 pub(crate) fn proxy_from_lookup(
     get: &dyn Fn(&str) -> Option<String>,
@@ -609,11 +607,11 @@ pub(crate) fn resolve_system_for_url(
     get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(Option<ResolvedProxy>, ProxyModeUsed), HttpError> {
     use crate::system_proxy::UrlRoute;
-    let Some((scheme, host)) = crate::system_proxy::scheme_and_host(url) else {
-        return Err(HttpError::InvalidRequest(
-            "invalid URL for system proxy resolution".into(),
-        ));
-    };
+    let unroutable = || HttpError::InvalidRequest("invalid URL for system proxy resolution".into());
+    // Parsed once: the resolver and the static bypass list are asked about the same URL.
+    let parsed = url::Url::parse(url).map_err(|_| unroutable())?;
+    let url = parsed.as_str();
+    let (scheme, host) = crate::system_proxy::scheme_and_host(url).ok_or_else(unroutable)?;
     let from_route =
         |route: UrlRoute| -> Result<(Option<ResolvedProxy>, ProxyModeUsed), HttpError> {
             match route {
@@ -971,17 +969,14 @@ impl fmt::Debug for Request {
                 let shown = if redirect::is_secret_header_name(k) {
                     REDACTED.to_string()
                 } else {
-                    redact_str(&redact_urls_in_text(v), &sorted_values(&self.secret_values))
+                    redact_text(v, &sorted_values(&self.secret_values))
                 };
                 (k.clone(), shown)
             })
             .collect();
         f.debug_struct("Request")
             .field("method", &self.method)
-            .field(
-                "url",
-                &redact_str(&redact_url(&self.url), &self.secret_values),
-            )
+            .field("url", &redact_request_url(&self.url, &self.secret_values))
             .field("headers", &headers)
             .field("body_len", &self.body.len())
             .field("timeout", &self.timeout)
@@ -1405,7 +1400,7 @@ impl fmt::Debug for ResponseHead {
             .field("headers", &redact_headers_with(&self.headers, &self.redact))
             .field(
                 "final_url",
-                &redact_str(&redact_url(&self.final_url), &self.redact),
+                &redact_request_url(&self.final_url, &self.redact),
             )
             .field("hops", &self.hops)
             .field("attempts", &self.attempts)
@@ -1890,6 +1885,9 @@ impl Client {
             .map_err(|e| HttpError::InvalidRequest(e.to_string()))?;
         let max = policy.max_attempts.max(1);
         let deadline = req.deadline.map(|d| Instant::now() + d);
+        // Parsed once, here. Everything after reads this object, and it is what ureq is given.
+        let target = url_target::enter(&req.url)
+            .ok_or_else(|| HttpError::InvalidRequest("invalid URL".into()))?;
         let mut budgets = AttemptBudgets::new();
         let mut attempt = 0u32;
         loop {
@@ -1912,7 +1910,7 @@ impl Client {
             attempt += 1;
             if let Some(hook) = &self.config.on_attempt {
                 hook(&AttemptEvent {
-                    url: redact_str(&redact_url(&req.url), values),
+                    url: redact_request_url(&req.url, values),
                     method: req.method,
                     attempt,
                     max_attempts: max,
@@ -1923,7 +1921,7 @@ impl Client {
             }
             let mut identity = None;
             let (reason, delay) =
-                match self.once(req, attempt_total, values, attempt, &mut identity) {
+                match self.once(req, &target, attempt_total, values, attempt, &mut identity) {
                     Ok(raw) => {
                         let retryable = policy.is_retryable_status(raw.status)
                             && (req.method.is_idempotent() || req.retry_unsafe_statuses);
@@ -2003,9 +2001,9 @@ impl Client {
                 };
             if let Some(obs) = &self.config.on_retry {
                 obs(&RetryEvent {
-                    url: redact_str(&redact_url(&req.url), values),
+                    url: redact_request_url(&req.url, values),
                     retry: attempt,
-                    reason: redact_str(&redact_urls_in_text(&reason), values),
+                    reason: redact_text(&reason, values),
                     delay,
                 });
             }
@@ -2026,6 +2024,7 @@ impl Client {
     fn once(
         &self,
         req: &Request,
+        target: &EntryUrl,
         total: Option<Duration>,
         secrets: &[String],
         attempt: u32,
@@ -2033,7 +2032,7 @@ impl Client {
     ) -> Result<Raw, HttpError> {
         let started = Instant::now();
         let mut method = req.method;
-        let mut url = req.url.clone();
+        let mut url = target.clone();
         let mut headers = req.headers.clone();
         if !self.compression
             && !headers
@@ -2045,7 +2044,7 @@ impl Client {
         // The credential scope binds the first request as well as later hops: outside
         // it, credentials are stripped exactly as for a cross-origin hop.
         if let Some(scope) = &req.credential_scope {
-            if !scope.allows(&url) {
+            if !scope.allows_url(&url.url) {
                 redirect::strip_cross_origin(&mut headers, secrets);
             }
         }
@@ -2067,7 +2066,13 @@ impl Client {
                     Some(left)
                 }
             };
-            *identity = Some((url.clone(), method, hops, None));
+            // The first hop is shown as written, so a secret in it still matches when scrubbed.
+            let shown = if hops == 0 {
+                req.url.clone()
+            } else {
+                url.url.to_string()
+            };
+            *identity = Some((shown, method, hops, None));
             let raw = match self.once_hop(method, &url, &headers, &body, remaining, hops > 0) {
                 Ok(raw) => raw,
                 Err(e) if hops > 0 => {
@@ -2083,21 +2088,21 @@ impl Client {
             };
             if self.config.max_redirects == 0 || !redirect::is_redirect_status(raw.status) {
                 return Ok(Raw {
-                    final_url: url,
+                    final_url: url.url.into(),
                     hops,
                     ..raw
                 });
             }
             let Some(location) = header_of(&raw.headers, "location") else {
                 return Ok(Raw {
-                    final_url: url,
+                    final_url: url.url.into(),
                     hops,
                     ..raw
                 });
             };
             let Some(next_method) = redirect::redirect_method(raw.status, method) else {
                 return Ok(Raw {
-                    final_url: url,
+                    final_url: url.url.into(),
                     hops,
                     ..raw
                 });
@@ -2120,39 +2125,37 @@ impl Client {
                     return Err(HttpError::transport("too many redirects", Phase::Redirect));
                 }
                 return Ok(Raw {
-                    final_url: url,
+                    final_url: url.url.into(),
                     hops,
                     ..raw
                 });
             }
             hops += 1;
-            let next_url = redirect::resolve_location(&url, location)
-                .ok_or_else(|| redirect::unusable_location(&url))?;
-            if let (Some(from), Some(to), Some(host)) = (
-                redirect::scheme_of(&url),
-                redirect::scheme_of(&next_url),
-                redirect::host_of(&next_url),
-            ) {
-                // `https_only` first: its error names the rule the caller set, where the
-                // address policy's downgrade refusal (always on) would hide it.
-                redirect::require_https(self.config.https_only, &to, &host, true)?;
-                self.config
-                    .address_policy
-                    .check_redirect_scheme(&from, &to, &host)
-                    .map_err(|d| HttpError::from(d).into_redirect_phase())?;
-            }
+            let next = redirect::next_hop(&url.url, location)?;
+            let host = url_target::url_host(&next.url).unwrap_or_default();
+            // `https_only` first: its error names the rule the caller set, where the
+            // address policy's downgrade refusal (always on) would hide it.
+            redirect::require_https(self.config.https_only, next.url.scheme(), &host, true)?;
+            self.config
+                .address_policy
+                .check_redirect_scheme(url.url.scheme(), next.url.scheme(), &host)
+                .map_err(|d| HttpError::from(d).into_redirect_phase())?;
             // Shape and approved-origin rules, after the scheme rules above so their errors
             // keep precedence. Nothing is sent to a refused target.
-            redirect::vet_redirect(&req.url, &next_url, req.approved_redirect_origins.as_ref())?;
+            redirect::vet_redirect(
+                &target.url,
+                &next.url,
+                req.approved_redirect_origins.as_ref(),
+            )?;
             let same_origin = matches!(
-                (redirect::origin(&url), redirect::origin(&next_url)),
+                (redirect::origin(&url.url), redirect::origin(&next.url)),
                 (Some(from), Some(to)) if from == to
             );
             if !same_origin {
                 redirect::strip_cross_origin(&mut headers, secrets);
             }
             if let Some(scope) = &req.credential_scope {
-                if !scope.allows(&next_url) {
+                if !scope.allows_url(&next.url) {
                     redirect::strip_cross_origin(&mut headers, secrets);
                 }
             }
@@ -2161,7 +2164,7 @@ impl Client {
                 redirect::strip_body_headers(&mut headers);
             }
             method = next_method;
-            url = next_url;
+            url = next;
             // `raw` (and its connection) is dropped here before the next hop.
         }
     }
@@ -2169,17 +2172,29 @@ impl Client {
     fn once_hop(
         &self,
         method: Method,
-        url: &str,
+        target: &EntryUrl,
         headers: &[(String, String)],
         body: &[u8],
         total: Option<Duration>,
         redirect_hop: bool,
     ) -> Result<Raw, HttpError> {
+        redirect::require_same_host(headers, &target.url)?;
+        // ureq is given this object's serialization, so it connects to the host judged.
+        let mut sent = target.url.clone();
+        let authorization = take_basic_auth(&mut sent);
         let mut builder = ureq::http::Request::builder()
             .method(method.as_str())
-            .uri(url);
+            .uri(sent.as_str());
         for (k, v) in headers {
             builder = builder.header(k.as_str(), v.as_str());
+        }
+        if let Some(value) = authorization {
+            if !headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+            {
+                builder = builder.header("authorization", value);
+            }
         }
         // ureq frames a `Vec` body, even an empty one, with `Content-Length: 0`, which GET,
         // HEAD and DELETE must not carry. `()` has no body and no body headers. POST, PUT and
@@ -2190,12 +2205,12 @@ impl Client {
             let request = builder
                 .body(())
                 .map_err(|_| HttpError::InvalidRequest("request could not be built".into()))?;
-            self.run_hop(request, total, redirect_hop)
+            self.run_hop(request, target, total, redirect_hop)
         } else {
             let request = builder
                 .body(body.to_vec())
                 .map_err(|_| HttpError::InvalidRequest("request could not be built".into()))?;
-            self.run_hop(request, total, redirect_hop)
+            self.run_hop(request, target, total, redirect_hop)
         }
     }
 
@@ -2203,6 +2218,7 @@ impl Client {
     fn run_hop<S: ureq::AsSendBody>(
         &self,
         request: ureq::http::Request<S>,
+        target: &EntryUrl,
         total: Option<Duration>,
         redirect_hop: bool,
     ) -> Result<Raw, HttpError> {
@@ -2216,16 +2232,16 @@ impl Client {
         }
         // Every hop, not only the first, so a path that skips the redirect loop still
         // cannot reach plain http.
+        let url = &target.url;
         redirect::require_https(
             self.config.https_only,
-            request.uri().scheme_str().unwrap_or(""),
-            request.uri().host().unwrap_or(""),
+            url.scheme(),
+            url.host_str().unwrap_or(""),
             redirect_hop,
         )?;
-        self.config
-            .address_policy
-            .check_path(&request.uri().to_string())?;
-        let (via_proxy, hop_proxy) = self.vet_proxied_destination(request.uri())?;
+        self.config.address_policy.admit_url(target)?;
+        self.config.address_policy.check_url_object(url)?;
+        let (via_proxy, hop_proxy) = self.vet_proxied_destination(url, request.uri())?;
         let _scope = ViaProxy::enter(via_proxy);
         let mut configured = self.agent.configure_request(request);
         if let Some(proxy) = hop_proxy {
@@ -2279,33 +2295,65 @@ impl Client {
     /// that proxy (the agent itself carries none then).
     fn vet_proxied_destination(
         &self,
+        url: &url::Url,
         uri: &ureq::http::Uri,
     ) -> Result<(bool, Option<ureq::Proxy>), HttpError> {
         let policy = &self.config.address_policy;
+        let host = url_target::url_host(url).unwrap_or_default();
         if let Some(routes) = &self.routes {
-            let (scheme, host) = uri_scheme_and_host(uri);
-            let Some(proxy) = routes.proxy_for(&scheme, &host) else {
+            let Some(proxy) = routes.proxy_for(url.scheme(), &host) else {
                 // Bypassed or no endpoint for this scheme: a direct connection, vetted by
                 // the resolver like any other.
                 return Ok((false, None));
             };
-            let raw_host = uri.host().unwrap_or("");
-            policy.admit(&scheme, raw_host)?;
-            policy.vet_via_proxy(raw_host)?;
+            policy.vet_via_proxy(&host)?;
             return Ok((true, Some(proxy.ureq.clone())));
         }
         let Some(proxy) = &self.proxy else {
             return Ok((false, None));
         };
+        // ureq's own NO_PROXY matcher, on the URI ureq connects with.
         if proxy.is_no_proxy(uri) {
             return Ok((false, None));
         }
-        let scheme = uri.scheme_str().unwrap_or("").to_ascii_lowercase();
-        let raw_host = uri.host().unwrap_or("");
-        policy.admit(&scheme, raw_host)?;
-        policy.vet_via_proxy(raw_host)?;
+        policy.vet_via_proxy(&host)?;
         Ok((true, None))
     }
+}
+
+/// Move `user:password@` out of the URL into a `Basic` value, percent-decoded, as reqwest does.
+fn take_basic_auth(url: &mut url::Url) -> Option<String> {
+    if url.username().is_empty() && url.password().is_none() {
+        return None;
+    }
+    let pair = format!(
+        "{}:{}",
+        percent_decode_component(url.username()),
+        percent_decode_component(url.password().unwrap_or(""))
+    );
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    Some(format!("Basic {}", base64(pair.as_bytes())))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let mut group = 0u32;
+        for (i, byte) in chunk.iter().enumerate() {
+            group |= u32::from(*byte) << (16 - 8 * i);
+        }
+        for i in 0..4 {
+            if i <= chunk.len() {
+                let index = (group >> (18 - 6 * i)) & 63;
+                out.push(char::from(ALPHABET[index as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn sorted_values(values: &[String]) -> Vec<String> {
@@ -2341,7 +2389,12 @@ pub(crate) fn redact_headers_with(
     headers: &[(String, String)],
     values: &[String],
 ) -> Vec<(String, String)> {
-    redact_headers_for_debug(headers)
+    // Before the URL headers are rewritten, which would percent-encode a secret.
+    let scrubbed: Vec<(String, String)> = headers
+        .iter()
+        .map(|(k, v)| (k.clone(), redact_str(v, values)))
+        .collect();
+    redact_headers_for_debug(&scrubbed)
         .into_iter()
         .map(|(k, v)| (k, redact_str(&v, values)))
         .collect()
@@ -2395,7 +2448,7 @@ pub(crate) fn observe_attempt_outcome(
         return;
     };
     observer(&AttemptOutcome {
-        url: redact_str(&redact_url(url), values),
+        url: redact_request_url(url, values),
         method: *method,
         attempt,
         redirect_hop: *redirect_hop,
@@ -2405,7 +2458,7 @@ pub(crate) fn observe_attempt_outcome(
             .unwrap_or_default(),
         error_class: error.map(HttpError::class),
         error_phase: error.and_then(HttpError::phase),
-        error: error.map(|e| redact_str(&redact_urls_in_text(&e.to_string()), values)),
+        error: error.map(|e| redact_text(&e.to_string(), values)),
         delivery: match error {
             // A redirect hop's own phase (read before the chain's error is relabelled) wins
             // over the relabelled error, which can only say "may have been delivered".
@@ -2442,7 +2495,7 @@ impl Read for GuardReader {
                 return e;
             }
             let text = e.to_string();
-            let scrubbed = redact_str(&redact_urls_in_text(&text), &self.values);
+            let scrubbed = redact_text(&text, &self.values);
             if scrubbed == text {
                 e
             } else {
@@ -2518,22 +2571,37 @@ pub(crate) fn status_error(
     }
 }
 
-/// Replace every occurrence of each secret value with `[redacted]`.
+/// Replace every occurrence of each secret value with `[redacted]`, also as a URL writes it:
+/// the parser percent-encodes braces, spaces and non-ASCII.
 pub(crate) fn redact_str(text: &str, values: &[String]) -> String {
     let mut out = text.to_string();
-    for value in values {
-        if !value.is_empty() && out.contains(value.as_str()) {
-            out = out.replace(value.as_str(), REDACTED);
+    for value in values.iter().filter(|v| !v.is_empty()) {
+        for written in std::iter::once(value.clone()).chain(url_spellings(value)) {
+            if out.contains(written.as_str()) {
+                out = out.replace(written.as_str(), REDACTED);
+            }
         }
     }
     out
+}
+
+/// Free text made safe: secrets go first, while they still read as configured, then every URL
+/// is rewritten, then whatever the rewrite brought out goes too.
+pub(crate) fn redact_text(text: &str, values: &[String]) -> String {
+    redact_str(&redact_urls_in_text(&redact_str(text, values)), values)
+}
+
+/// A request URL for an event. Secrets are replaced before the URL is rewritten, because the
+/// parser's percent-encoding would hide them from the second pass.
+pub(crate) fn redact_request_url(url: &str, values: &[String]) -> String {
+    redact_str(&redact_url(&redact_str(url, values)), values)
 }
 
 /// Scrub secret values from the text of any error variant.
 pub(crate) fn scrub_error(err: HttpError, values: &[String]) -> HttpError {
     // Free-text messages lose secret values and any URL query or userinfo. A `Status`
     // body is the server's response and only loses secret values.
-    let r = |s: String| redact_str(&redact_urls_in_text(&s), values);
+    let r = |s: String| redact_text(&s, values);
     match err {
         HttpError::InvalidRequest(m) => HttpError::InvalidRequest(r(m)),
         HttpError::Transport {
@@ -2727,6 +2795,54 @@ mod tests {
         assert_eq!(
             redact_str("bad secret-token-123 and secret", &values),
             "bad [redacted] and [redacted]"
+        );
+    }
+
+    #[test]
+    fn a_secret_the_url_parser_would_encode_is_still_scrubbed() {
+        for secret in ["a{b}c d", "clé-secrète", "p<w>\"x\"", "k|e^y`{z}"] {
+            let values = vec![secret.to_string()];
+            let url = format!("https://h.example/v1/{secret}/x?q=1");
+            // As configured, and as `url::Url` has already rewritten it.
+            let parsed = url::Url::parse(&url).unwrap().to_string();
+            let headers = [("Location".to_string(), url.clone())];
+            for shown in [
+                redact_request_url(&url, &values),
+                redact_request_url(&parsed, &values),
+                redact_text(&format!("error sending {url}: refused"), &values),
+                redact_text(&format!("error sending {parsed}: refused"), &values),
+                format!("{:?}", redact_headers_with(&headers, &values)),
+            ] {
+                assert!(shown.contains("/v1/[redacted]/x"), "{secret}: {shown}");
+            }
+        }
+        // The marker that ends a URL in free text stays whole.
+        assert_eq!(
+            redact_text("at https://h.example/tok-9.", &["tok-9".to_string()]),
+            "at https://h.example/[redacted]."
+        );
+    }
+
+    #[test]
+    fn a_proxy_without_a_scheme_hides_its_credentials() {
+        for (setting, want) in [
+            ("user:pw-9@proxy:3128", "proxy:3128"),
+            ("user:p@pw-9@proxy:3128", "proxy:3128"),
+            ("user:pw/pw-9@proxy:3128", "proxy:3128"),
+            ("user:p://pw-9@proxy:3128", "proxy:3128"),
+            ("http://user:pw/pw-9@proxy:3128", "http://proxy:3128"),
+            ("http://user:12/pw-9@proxy:3128", "http://proxy:3128"),
+            ("proxy:3128", "proxy:3128"),
+        ] {
+            assert_eq!(
+                format!("{:?}", ProxyMode::Explicit(setting.into())),
+                format!("Explicit({want})"),
+                "{setting}"
+            );
+        }
+        assert_eq!(
+            format!("{:?}", ProxyMode::SystemForUrl("user:pw-9@host:80".into())),
+            "SystemForUrl(host:80)"
         );
     }
 
