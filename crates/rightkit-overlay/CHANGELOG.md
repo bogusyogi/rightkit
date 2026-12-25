@@ -2,6 +2,8 @@
 
 ## 0.2.5
 
+- New `squircle::Squircle`, the continuous-corner coverage that `rightkit-overlay-win` and `rightkit-win-ui` each had. Not compiled.
+
 - End-to-end test of capture exclusion (#413).
 
 ## 0.2.4

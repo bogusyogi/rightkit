@@ -70,7 +70,6 @@ mod geometry;
 mod hover;
 mod paint;
 mod path;
-mod squircle;
 mod text;
 mod window;
 

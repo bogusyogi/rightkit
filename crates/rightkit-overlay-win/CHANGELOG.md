@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.9
+- Continuous corners are painted with `rightkit_overlay::squircle` (needs 0.2.5). Not compiled.
 - Changed, moved from a host, not compiled: `lease_runner::LeaseHost` and `takeover_runner::TakeoverHost` replace `current` and `end` with `ask` and `tell`; the runners build the requests. rightkit-automation is no longer optional.
 - Moved from a host, not compiled. Additive: `splash_card::{CardActions, CardHooks, CardPress, NoteWork}` and `splash_progress::local_taskbar_clock` (Windows; adds the `Win32_System_SystemInformation` feature of `windows-sys`).
 

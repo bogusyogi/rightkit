@@ -3,13 +3,12 @@
 //! curvature; the continuous corner leaves each side 1.5287 radii from the vertex and eases into
 //! the turn, so it reads flatter and softer than a circular arc of the same radius.
 //!
-//! Carried over from the Pulse notch canvas (`windows/src/canvas.rs`, `Continuous`): the same
-//! three cubic Bézier segments per corner, a lookup table of the curve, and exact coverage by
-//! corner tests plus an 8 x 8 sub-sample grid only on the pixels the edge crosses. Pure code, no
-//! Win32.
+//! Three cubic Bézier segments per corner, a lookup table of the curve, and exact coverage by
+//! corner tests plus an 8 x 8 sub-sample grid only on the pixels the edge crosses. The painting
+//! crates share this; each blends the coverage into its own buffer.
 
 /// How far a continuous corner reaches along each side, in radii.
-pub(crate) const REACH: f32 = 1.528_665;
+pub const REACH: f32 = 1.528_665;
 
 /// The three cubic Béziers of one continuous corner, in radii: from where it leaves the side to
 /// where it meets the other, as `(distance from the side, distance from the top edge)`.
@@ -40,7 +39,7 @@ const STEPS: usize = 64;
 const SAMPLES: usize = 8;
 
 /// A rectangle with continuous corners, in device pixels.
-pub(crate) struct Squircle {
+pub struct Squircle {
     x: f32,
     y: f32,
     w: f32,
@@ -56,7 +55,7 @@ impl Squircle {
     /// `rect` is `(x, y, width, height)`. A corner takes no more than half of the shorter side,
     /// so `radius` is capped at `min(w, h) / 2 / REACH`; a negative or NaN radius is a plain
     /// rectangle.
-    pub(crate) fn new((x, y, w, h): (f32, f32, f32, f32), radius: f32) -> Self {
+    pub fn new((x, y, w, h): (f32, f32, f32, f32), radius: f32) -> Self {
         let cap = w.min(h).max(0.0) / 2.0 / REACH;
         let radius = if radius.is_nan() {
             0.0
@@ -92,7 +91,7 @@ impl Squircle {
     }
 
     /// Whether the point is inside the shape.
-    pub(crate) fn contains(&self, sx: f32, sy: f32) -> bool {
+    pub fn contains(&self, sx: f32, sy: f32) -> bool {
         let u = (sx - self.x).min(self.x + self.w - sx);
         let v = (sy - self.y).min(self.y + self.h - sy);
         if u < 0.0 || v < 0.0 {
@@ -115,7 +114,7 @@ impl Squircle {
     }
 
     /// The share of the device pixel `(px, py)` the shape covers, `0.0..=1.0`.
-    pub(crate) fn coverage(&self, px: i32, py: i32) -> f32 {
+    pub fn coverage(&self, px: i32, py: i32) -> f32 {
         let (x0, y0) = (px as f32, py as f32);
         let across = (x0 - self.x).min(self.x + self.w - x0 - 1.0);
         let down = (y0 - self.y).min(self.y + self.h - y0 - 1.0);
