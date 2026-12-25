@@ -88,29 +88,39 @@ export interface BackgroundBrowser {
   action: {
     setBadgeText(details: { tabId?: number; text: string }): Promise<void>;
   };
+  scripting?: {
+    executeScript(request: {
+      target: { tabId: number; documentIds: [string] };
+      files: [string];
+    }): Promise<Array<{ frameId: number; documentId?: string }>>;
+  };
   alarms: {
     create(name: string, info: { periodInMinutes: number }): void | Promise<void>;
     onAlarm: { addListener(listener: (alarm: { name: string }) => void): void };
   };
 }
 
-export interface BackgroundOptions {
+interface CommonBackgroundOptions {
   // The native messaging host's name.
   hostName: string;
   // The extension page whose messages count as the person's own gesture.
   popupPage: string;
-  pollAlarm: string;
   // The limits below default to BACKGROUND_DEFAULTS.
   requestTimeoutMs?: number;
   pollMinutes?: number;
   maxMatches?: number;
   maxChoices?: number;
   maxItemIdChars?: number;
-  // Toolbar badge text: a confirmed agent session, no confirmation, and a capture waiting on a tab.
-  badge: { locked: string; unconfirmed: string; pending: string };
   cardLabels: CardLabels;
   addressLabels: AddressLabels;
 }
+
+export type BackgroundOptions = CommonBackgroundOptions & (
+  // The packaged isolated script is loaded on a selected fill, never on page load. Status is popup-only.
+  { gesturePageScript: string; pollAlarm?: never; badge?: never }
+  // Legacy static clients retain their poll, toolbar status and pending capture.
+  | { gesturePageScript?: never; pollAlarm: string; badge: { locked: string; unconfirmed: string; pending: string } }
+);
 
 export const BACKGROUND_DEFAULTS = {
   requestTimeoutMs: 15000,
@@ -170,12 +180,14 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
 
   function applyLock(event: LockEvent): LockState {
     lockState = next(lockState, event);
-    if (mustPurge(lockState)) dropAllPending();
-    if (lockState.kind !== announced) {
-      announced = lockState.kind;
-      const text = lockState.kind === "open" ? "" : options.badge[lockState.kind];
-      api.action.setBadgeText({ text }).catch(() => {});
-      void broadcastLock(lockState.kind);
+    if (options.gesturePageScript === undefined) {
+      if (mustPurge(lockState)) dropAllPending();
+      if (lockState.kind !== announced) {
+        announced = lockState.kind;
+        const text = lockState.kind === "open" ? "" : options.badge[lockState.kind];
+        api.action.setBadgeText({ text }).catch(() => {});
+        void broadcastLock(lockState.kind);
+      }
     }
     return lockState;
   }
@@ -262,6 +274,19 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
     describePage,
   };
 
+  async function prepareGesturePage(tabId: number, documentId: string): Promise<void> {
+    const script = options.gesturePageScript;
+    if (script === undefined) return;
+    if (!api.scripting) throw new Refusal("describe_failed");
+    const results = await api.scripting.executeScript({
+      target: { tabId, documentIds: [documentId] },
+      files: [script],
+    }).catch(() => { throw new Refusal("describe_failed"); });
+    if (results.length !== 1 || results[0]?.frameId !== 0 || results[0]?.documentId !== documentId) {
+      throw new Refusal("navigated");
+    }
+  }
+
   const wire: FillWire = {
     ports,
     call: hostCall,
@@ -273,6 +298,21 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
   };
 
   // ---- operations -----------------------------------------------------------------------------------------------
+
+  function wireForGesture(documentId: unknown): FillWire {
+    if (options.gesturePageScript === undefined) return wire;
+    if (typeof documentId !== "string" || documentId.length === 0) throw new Refusal("navigated");
+    return {
+      ...wire,
+      ports: {
+        ...ports,
+        preparePage: async (target) => {
+          if (target.documentId !== documentId) throw new Refusal("navigated");
+          await prepareGesturePage(target.tabId, target.documentId);
+        },
+      },
+    };
+  }
 
   async function choicesOf(target: FillTarget, kind: "card" | "identity") {
     const found = await hostCall("profiles", { ...pageParams(target), kind });
@@ -297,18 +337,22 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
     out.exists = status.exists === true;
     out.unlocked = status.unlocked === true;
     if (!out.unlocked) return out;
+    if (options.gesturePageScript !== undefined) await requireActiveTab(tabId);
     const target = await fillTarget(tabId);
     out.origin = target.origin;
+    if (options.gesturePageScript !== undefined) out.documentId = target.documentId;
     const items = summariesOf(await hostCall("matches", pageParams(target)), options.maxMatches);
     out.matches = items;
     out.cards = await choicesOf(target, "card");
     out.addresses = await choicesOf(target, "identity");
-    const captured = pending.get(tabId, now(), target.origin);
-    if (captured) {
-      const update = proposeUpdate(captured.username, items);
-      out.pending = { username: captured.username, updateId: update ? update.id : null, updateTitle: update ? update.title : null };
-    } else {
-      clearBadge(tabId);
+    if (options.gesturePageScript === undefined) {
+      const captured = pending.get(tabId, now(), target.origin);
+      if (captured) {
+        const update = proposeUpdate(captured.username, items);
+        out.pending = { username: captured.username, updateId: update ? update.id : null, updateTitle: update ? update.title : null };
+      } else {
+        clearBadge(tabId);
+      }
     }
     return out;
   }
@@ -357,31 +401,36 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
         return popupState(message.tabId as number);
       case POPUP_MESSAGES.fill:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
-        await fillLogin(wire, message.tabId as number, message.itemId);
+        await fillLogin(wireForGesture(message.documentId), message.tabId as number, message.itemId);
         return {};
       case POPUP_MESSAGES.card:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
-        await fillCard(wire, message.tabId as number, message.itemId, message.withCode);
+        await fillCard(wireForGesture(message.documentId), message.tabId as number, message.itemId, message.withCode);
         return {};
       case POPUP_MESSAGES.address:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
-        await fillAddress(wire, message.tabId as number, message.itemId, message.addressId);
+        await fillAddress(wireForGesture(message.documentId), message.tabId as number, message.itemId, message.addressId);
         return {};
       case POPUP_MESSAGES.save:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
+        if (options.gesturePageScript !== undefined) throw new Refusal("nothing_to_save");
         await saveCaptured(message.tabId as number, message.updateId);
         return {};
       case POPUP_MESSAGES.dismiss:
         if (!fromPopup(sender)) throw new Refusal("bad_sender");
-        if (typeof message.tabId === "number" && pending.drop(message.tabId)) clearBadge(message.tabId);
+        if (options.gesturePageScript === undefined && typeof message.tabId === "number" && pending.drop(message.tabId)) {
+          clearBadge(message.tabId);
+        }
         return {};
       case PAGE_MESSAGES.lockState: {
-        // The content script learns the state for its notice. A recent confirmation is reused for this; an operation never is.
+        if (options.gesturePageScript !== undefined) throw new Refusal("bad_message");
+        // The static content script learns the state for its notice. A recent confirmation is reused for this; an operation never is.
         if (!fromTopFrameContent(sender)) throw new Refusal("bad_sender");
         const state = guard(lockState, "list", now()).allow ? lockState : await confirm();
         return { state: state.kind };
       }
       case PAGE_MESSAGES.captured: {
+        if (options.gesturePageScript !== undefined) throw new Refusal("bad_message");
         // The origin is the browser's own report of the sender, not a field of the message.
         if (!fromTopFrameContent(sender)) throw new Refusal("bad_sender");
         const proposal = proposeOrigin(sender.url as string);
@@ -407,6 +456,9 @@ export function startBackground(api: BackgroundBrowser, given: BackgroundOptions
     );
     return true; // answer asynchronously
   });
+
+  // Gesture-only consumers do not observe navigation or poll the native host as pages come and go.
+  if (options.gesturePageScript !== undefined) return;
 
   // A captured password never follows the user to another origin, and never outlives its tab.
   api.webNavigation.onCommitted.addListener((details) => {

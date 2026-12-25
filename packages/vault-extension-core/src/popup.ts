@@ -135,6 +135,7 @@ export async function startPopup(api: PopupBrowser, options: PopupOptions): Prom
     if (!state.exists) return options.onView({ kind: "noVault" });
     if (!state.unlocked) return options.onView({ kind: "appLocked" });
 
+    const target = typeof state.documentId === "string" ? { documentId: state.documentId } : {};
     const list = (value: unknown): Summary[] => (Array.isArray(value) ? (value as Summary[]) : []);
     const waiting = state.pending as { username: string; updateId: string | null; updateTitle: string | null } | null;
     const pending: PopupPending | null = waiting
@@ -163,19 +164,19 @@ export async function startPopup(api: PopupBrowser, options: PopupOptions): Prom
         id: item.id,
         title: item.title,
         username: item.username,
-        fill: () => fill(tabId, { type: POPUP_MESSAGES.fill, tabId, itemId: item.id }),
+        fill: () => fill(tabId, { type: POPUP_MESSAGES.fill, tabId, itemId: item.id, ...target }),
       })),
       cards: list(state.cards).map((card) => ({
         id: card.id,
         title: card.title,
         label: card.label,
-        fill: (withCode: boolean) => fill(tabId, { type: POPUP_MESSAGES.card, tabId, itemId: card.id, withCode }),
+        fill: (withCode: boolean) => fill(tabId, { type: POPUP_MESSAGES.card, tabId, itemId: card.id, withCode, ...target }),
       })),
       addresses: list(state.addresses).map((address) => ({
         id: address.id,
         title: address.title,
         label: address.label,
-        fill: () => fill(tabId, { type: POPUP_MESSAGES.address, tabId, itemId: address.id, addressId: address.address }),
+        fill: () => fill(tabId, { type: POPUP_MESSAGES.address, tabId, itemId: address.id, addressId: address.address, ...target }),
       })),
     });
   }

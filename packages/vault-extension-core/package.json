@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/vault-extension-core",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Rules and headless engine of a password-vault browser extension: background controller, page agent, frame and origin checks, lockdown state, pending captures, account choice, form classification, card and address fill plans, generation policy and site rules.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

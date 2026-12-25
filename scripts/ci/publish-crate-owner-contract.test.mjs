@@ -15,8 +15,9 @@ export function assertCrateOwnerDoc(doc) {
   assert.deepEqual(doc.permissions, { contents: "read" });
   assert.equal(publish.needs, "plan");
   assert.equal(publish.environment, "release");
-  assert.equal(String(publish.strategy["max-parallel"]), "1", "one crate at a time, so a dependency is in the index first");
-  assert.equal(String(publish.strategy["fail-fast"]), "true", "a refused crate stops the ones after it");
+  assert.equal(String(doc.on.workflow_dispatch.inputs.parallel.default), "1", "one crate at a time unless asked, so a dependency is in the index first");
+  assert.equal(publish.strategy["max-parallel"], "${{ fromJSON(inputs.parallel) }}");
+  assert.equal(publish.strategy["fail-fast"], "${{ inputs.parallel == '1' }}", "one at a time, a refused crate stops the ones after it");
   for (const job of [plan, publish]) {
     assert.equal(job["continue-on-error"], undefined);
     for (const step of job.steps) {
@@ -32,11 +33,18 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(checks, /merge-base --is-ancestor "\$COMMIT" origin\/main \|\| \{ .*exit 1; \}/);
   assert.match(checks, /is not publishable"; exit 1/);
   assert.match(checks, /is already on crates\.io"; exit 1/);
+  assert.match(checks, /\[\[ "\$PARALLEL" =~ \^\[1-9\]\[0-9\]\?\$ \]\] \|\| \{ .*exit 1; \}/);
+  assert.match(checks, /select\(\.kind != "dev"\)/);
+  assert.match(checks, /test -z "\$needs" \|\| \{ .*publish with parallel=1"; exit 1; \}/);
   const run = text(publish);
   const order = ["cargo clippy --locked", "cargo test --locked", "cargo package --locked", "cargo check --locked", "owner-upload.mjs"].map((s) => run.indexOf(s));
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), "lint, test, package, check the archive, upload");
   assert.match(run, /-- -D warnings/);
   assert.match(run, /rust-toolchain\.toml/);
+  assert.match(run, /\.target_directory/);
+  assert.ok(run.includes('cargo package --locked --manifest-path "$manifest" --target-dir "$target"'));
+  assert.ok(run.includes('archive="$target/package/$CRATE-$version.crate"'));
+  assert.ok(run.includes('extracted="$target/package/$CRATE-$version"'));
   assert.doesNotMatch(JSON.stringify([doc.env ?? null, plan, publish.env]), /secrets\./, "no secret outside a publish step");
   const holders = publish.steps.filter((s) => /secrets\./.test(JSON.stringify(s)));
   assert.equal(holders.length, 1);
@@ -52,9 +60,17 @@ const mutations = [
   ["the token reaches the whole job", (d) => { d.jobs.publish.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
   ["the token reaches the tests", (d) => { step(d.jobs.publish, /cargo test/).env = { T: "${{ secrets.CARGO_REGISTRY_TOKEN }}" }; }],
   ["crates publish side by side", (d) => { d.jobs.publish.strategy["max-parallel"] = "4"; }],
+  ["crates publish side by side unasked", (d) => { d.on.workflow_dispatch.inputs.parallel.default = "4"; }],
+  ["a refused crate no longer stops the ones after it", (d) => { d.jobs.publish.strategy["fail-fast"] = "false"; }],
+  ["dependent crates publish side by side", (d) => { const s = step(d.jobs.plan, /is already on crates/); s.run = s.run.replace('test -z "$needs"', 'echo'); }],
+  ["parallel is not checked", (d) => { const s = step(d.jobs.plan, /refs\/heads\/main/); s.run = s.run.replace('[[ "$PARALLEL"', 'true "$PARALLEL"'); }],
   ["the tests go", (d) => { const s = step(d.jobs.publish, /cargo test/); s.run = s.run.replace("cargo test", "cargo build"); }],
   ["lint findings pass", (d) => { const s = step(d.jobs.publish, /cargo clippy/); s.run = s.run.replace("-- -D warnings", ""); }],
   ["a failed test is ignored", (d) => { step(d.jobs.publish, /cargo test/)["continue-on-error"] = "true"; }],
+  ["the archive is read from the member directory instead of Cargo's target", (d) => {
+    const s = step(d.jobs.publish, /cargo package/);
+    s.run = s.run.replace('archive="$target/package/', 'archive="$PWD/crates/$CRATE/target/package/');
+  }],
   ["the archive is not checked", (d) => { const s = step(d.jobs.publish, /cargo check/); s.run = s.run.replace("cargo check --locked", "echo"); }],
   ["any commit publishes", (d) => { d.jobs.plan.steps = d.jobs.plan.steps.filter((s) => !/is-ancestor/.test(String(s.run ?? ""))); }],
   ["an input lands in a script", (d) => { d.jobs.plan.steps[0].run += "\necho ${{ inputs.crates }}"; }],
