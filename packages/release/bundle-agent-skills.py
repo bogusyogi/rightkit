@@ -25,6 +25,7 @@ library only, so it runs from an Xcode build phase with the system Python.
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import os
 import shutil
@@ -63,6 +64,20 @@ def fetch_pinned(lock: dict, cache: Path) -> Path:
     return checkout
 
 
+# The two lists that decide where a skill runs. A form of them this cannot read stops the bundle: passing it over
+# would put the skill on the phone.
+PLACEMENT_KEYS = ("effects", "hostRequirements")
+
+
+def scalar(key: str | None, value: str) -> str:
+    value = value.strip()
+    if key in PLACEMENT_KEYS:
+        value = re.sub(r"\s+#.*$", "", value)
+        if value[:1] in ("[", "{", "&", "*", "!") or value[:1] in ('"', "'") and value[-1:] != value[:1]:
+            fail(f"cannot read {key}: {value!r}; write it as a list of names")
+    return value.strip("\"'")
+
+
 def frontmatter(text: str) -> dict:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -74,18 +89,25 @@ def frontmatter(text: str) -> dict:
             break
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if not line.startswith((" ", "\t")) and ":" in line:
+        if not line.startswith((" ", "\t", "- ")) and ":" in line:
             key, _, value = line.partition(":")
             key = key.strip()
             value = value.strip()
+            if key in PLACEMENT_KEYS:
+                value = re.sub(r"(^|\s+)#.*$", "", value)
+            inline = re.fullmatch(r"\[([^\[\]{}]*)\]", value)
             if value in ("", "|", ">"):
+                if key in PLACEMENT_KEYS and value:
+                    fail(f"cannot read {key}: {value!r}; write it as a list of names")
                 out[key] = []
-            elif value.startswith("[") and value.endswith("]"):
-                out[key] = [item.strip().strip("\"'") for item in value[1:-1].split(",") if item.strip()]
+            elif inline:
+                out[key] = [scalar(key, item) for item in inline.group(1).split(",") if item.strip()]
             else:
-                out[key] = value.strip("\"'")
+                out[key] = scalar(key, value)
         elif key is not None and line.strip().startswith("- ") and isinstance(out.get(key), list):
-            out[key].append(line.strip()[2:].strip().strip("\"'"))
+            out[key].append(scalar(key, line.strip()[2:]))
+        elif key in PLACEMENT_KEYS:
+            fail(f"cannot read {key} at {line.strip()!r}; write it as a list of names")
     return out
 
 

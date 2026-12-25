@@ -147,6 +147,11 @@ Var RkInstalledExe
     !insertmacro RK_INSTALL_STEP unlink "${DIR}"
     ${If} $0 S== "0"
       RMDir /r "${DIR}"
+    ${Else}
+      DetailPrint "Not deleted, a folder link in it could not be removed: ${DIR}"
+      !ifmacrodef RkLog
+        !insertmacro RkLog "not deleted, a folder link could not be removed: ${DIR}"
+      !endif
     ${EndIf}
   ${EndIf}
 !macroend
