@@ -164,7 +164,9 @@ fn a_program_cannot_be_started_although_a_setting_names_one() {
 #[test]
 fn only_reading_commands_are_taken() {
     let repo = Repo::new();
-    let refused: [&[&str]; 9] = [
+    let refused: [&[&str]; 11] = [
+        &["grep", "-nOtouch pwned", "x"],
+        &["grep", "--open-files-in=touch pwned", "x"],
         &[],
         &["switch", "main"],
         &["-C", "elsewhere", "status"],

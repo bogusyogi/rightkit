@@ -35,16 +35,21 @@ const EXPLORE_SYMBOL_CAP: usize = 12;
 const EXPLORE_BODY_SYMBOLS: usize = 2;
 const EXPLORE_BODY_LINES: usize = 40;
 const EXPLORE_EDGE_CAP: i64 = 3;
-const REFUSED_FLAG_PREFIXES: [&str; 5] = [
-    "--pre",
-    "--open-files-in-pager",
-    "-O",
-    "--hostname-bin",
-    "--config",
-];
-const LISTING_FLAGS: [&str; 12] = [
+// The only flags passed on to the search tool. `rg` and `git grep` have flags that run a program or
+// follow links, and git takes a shortened long name, so a name counts only when it is listed whole.
+const SWITCH_LETTERS: &str = "niFwxvclqoHhsIaEP";
+// The rest of a cluster after one of these letters is its value.
+const VALUE_LETTERS: &str = "eABCmgt";
+const SWITCH_NAMES: &str = "ignore-case case-sensitive smart-case line-number no-line-number \
+    with-filename no-filename fixed-strings word-regexp line-regexp invert-match count \
+    count-matches files files-with-matches files-without-match only-matching quiet no-messages \
+    extended-regexp basic-regexp perl-regexp pcre2 multiline column vimgrep heading no-heading \
+    hidden no-ignore untracked text";
+// Also written `--name=value`.
+const VALUE_NAMES: &str = "max-count max-depth context after-context before-context glob iglob \
+    type type-not color regexp";
+const LISTING_FLAGS: [&str; 11] = [
     "-l",
-    "-L",
     "-c",
     "-q",
     "-o",
@@ -393,16 +398,37 @@ fn tool_answer(run: std::io::Result<RunOutput>) -> Result<(i32, Vec<u8>, bool), 
     Ok((code, output.stdout.bytes, output.stdout.truncated))
 }
 
+fn flag_allowed(flag: &str) -> bool {
+    let listed = |names: &str, name: &str| names.split_whitespace().any(|entry| entry == name);
+    if flag == "--" {
+        return true;
+    }
+    if let Some(long) = flag.strip_prefix("--") {
+        return match long.split_once('=') {
+            Some((name, _)) => listed(VALUE_NAMES, name),
+            None => listed(SWITCH_NAMES, long) || listed(VALUE_NAMES, long),
+        };
+    }
+    for letter in flag.chars().skip(1) {
+        if VALUE_LETTERS.contains(letter) {
+            return true;
+        }
+        if !SWITCH_LETTERS.contains(letter) {
+            return false;
+        }
+    }
+    true
+}
+
+// Every word starting with `-` is checked, also a separate value or one after `--`: the three tools
+// do not agree on which word is a value. A pattern starting with `-` is written `-e-pattern`.
 fn refused(args: &[String], root: &Path) -> Result<(), BlueprintError> {
     for arg in args {
         if arg.starts_with('-') {
-            if REFUSED_FLAG_PREFIXES
-                .iter()
-                .any(|prefix| arg.starts_with(prefix))
-            {
+            if !flag_allowed(arg) {
                 return Err(BlueprintError::new(
                     "blueprint_grep_flag_refused",
-                    format!("{arg} runs another program and is refused"),
+                    format!("{arg} is not a flag this search passes on"),
                 ));
             }
             continue;
@@ -746,4 +772,52 @@ pub fn explore(
     extra.insert("symbolsShown".into(), json!(shown));
     extra.insert("budgetBytes".into(), json!(budget));
     Ok(answer("explore", text, label, extra))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_search_flags_are_passed_on() {
+        let root = std::env::temp_dir();
+        let refuses = |arg: &str| refused(&[arg.to_owned()], &root).is_err();
+        for arg in [
+            "-nOtouch pwned",
+            "--open-files-in=touch pwned",
+            "-Osh",
+            "--open-files-in-pager=sh",
+            "--pre=sh",
+            "--hostname-bin=sh",
+            "-z",
+            "-L",
+            "--follow",
+            "-f/etc/passwd",
+        ] {
+            assert!(refuses(arg), "{arg} is passed on");
+        }
+        // What the hook's rewrite writes, then clusters and attached values.
+        for arg in [
+            "-n",
+            "-i",
+            "-F",
+            "-w",
+            "-l",
+            "-H",
+            "-s",
+            "-v",
+            "-c",
+            "--no-filename",
+            "--files-without-match",
+            "--no-messages",
+            "--with-filename",
+            "-inw",
+            "-A3",
+            "-e-Ox",
+            "--glob=*.rs",
+            "--",
+        ] {
+            assert!(!refuses(arg), "{arg} is refused");
+        }
+    }
 }

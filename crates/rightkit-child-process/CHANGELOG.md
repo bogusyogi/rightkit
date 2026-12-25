@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Security, not compiled:** `run_git_read` refuses `git grep` with `-O` or `--open-files-in-pager`, also shortened or in a cluster; only the process limit, which does not hold root on Linux, stopped the program before.
+
 ## 0.5.20
 - Additive, moved from a host, not compiled: `reveal::show_item`, which opens a folder on Windows and reveals everything else.
 - **Security:** `StderrTail` cutting an over-budget line could take a URL's `https://` or `?` away and keep its query, which a later redactor then missed. The rest of a URL cut that way is now dropped. Not compiled or run.
