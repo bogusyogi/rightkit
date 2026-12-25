@@ -405,7 +405,7 @@ fn runtime_ready() -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("ONNX Runtime is not bound; call rightkit_asr_kws_runtime_init first".into())
+        Err("ONNX Runtime is not bound; call rightkit_dictation_kws_runtime_init (asr alone: rightkit_asr_kws_runtime_init) first".into())
     }
 }
 

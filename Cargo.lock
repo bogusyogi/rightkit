@@ -10474,6 +10474,7 @@ version = "0.5.0"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-approvals",
+ "rightkit-logs",
  "rightkit-time",
  "serde",
  "serde_json",
@@ -10536,6 +10537,7 @@ dependencies = [
  "rightkit-crypto",
  "rightkit-db",
  "rightkit-fs",
+ "rightkit-logs",
  "serde",
  "serde_json",
 ]
@@ -10612,6 +10614,7 @@ dependencies = [
  "regex",
  "rightkit-child-process",
  "rightkit-evidence-contracts",
+ "rightkit-logs",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -10647,6 +10650,7 @@ dependencies = [
  "rightkit-approvals",
  "rightkit-crypto",
  "rightkit-http",
+ "rightkit-policy-rules",
  "rightkit-sandbox",
  "serde",
  "serde_json",
@@ -10850,6 +10854,7 @@ version = "0.1.5"
 dependencies = [
  "regex",
  "rightkit-fs",
+ "rightkit-logs",
  "serde",
  "serde_json",
  "tempfile",
@@ -11139,7 +11144,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-autoedit"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "chrono",
@@ -11570,6 +11575,7 @@ dependencies = [
  "rightkit-context-core",
  "rightkit-context-protocol",
  "rightkit-context-provider-sdk",
+ "rightkit-logs",
  "rightkit-repo-graph",
  "rightkit-time",
  "serde",
@@ -12102,7 +12108,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -12302,7 +12308,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-edit-plan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "rightkit-fs",
@@ -12673,6 +12679,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "ureq",
+ "url",
  "webpki-roots",
 ]
 
@@ -13046,7 +13053,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-store"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -13707,7 +13714,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-policy-rules"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hex",
  "proptest",
@@ -14139,7 +14146,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-search"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "ignore",
  "regex",
