@@ -127,7 +127,7 @@ let package = Package(
         .testTarget(name: "RightKitCloudSyncTests", dependencies: ["RightKitCloudSync"]),
         // Transcript library and phone -> Mac queue sync of a desktop ingestion app, and its synced-credential switch.
         .target(name: "RightKitIngestSync", dependencies: ["RightKitCloudSync", "RightKitAppleCredentials", "RightKitLicense", "RightKitIngest"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "RightKitIngestSyncTests", dependencies: ["RightKitIngestSync", "RightKitIngest", "RightKitCloudSync", "RightKitFS"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "RightKitIngestSyncTests", dependencies: ["RightKitIngestSync", "RightKitAppleCredentials", "RightKitIngest", "RightKitCloudSync", "RightKitFS"],swiftSettings: [.swiftLanguageMode(.v5)]),
         // App Group primitives, share-extension intake queue, Live Activity lifecycle, WatchConnectivity
         // delivery ledger. Foundation-only (ActivityKit/WatchConnectivity guarded by canImport).
         .target(name: "RightKitStore", dependencies: ["RightKitFS", "RightKitJobQueue"]),
@@ -307,7 +307,11 @@ let package = Package(
             .target(name: "RightKitEngineClient", condition: .when(platforms: [.macOS])),
             .target(name: "RightKitSystem", condition: .when(platforms: [.macOS])),
         ]),
-        .testTarget(name: "RightKitApprovalsTests", dependencies: ["RightKitApprovals", "RightKitCredentials"]),
+        .testTarget(name: "RightKitApprovalsTests", dependencies: [
+            "RightKitApprovals", "RightKitCredentials",
+            .target(name: "RightKitEngineClient", condition: .when(platforms: [.macOS])),
+            .target(name: "RightKitSystem", condition: .when(platforms: [.macOS])),
+        ]),
         .target(name: "RightKitTranscriptContent"),
         .testTarget(name: "RightKitTranscriptContentTests", dependencies: ["RightKitTranscriptContent"]),
         // Display value model for response surfaces: bounded text segmentation, composition, compact excerpts. Foundation only.

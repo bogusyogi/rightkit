@@ -32,6 +32,8 @@ public final class ElevatedMoveFlow {
     private let move: @Sendable ([String]) async -> [String]?
     private let loop: RightKitPollLoop
     private var helperChecked = RightKitTimedValue<Bool>()
+    /// The answer the engine has not taken yet.
+    private var unreported: (request: Request, body: Data)?
 
     /// `move` returns the paths that were moved, or nil when no answer came.
     public init(
@@ -83,13 +85,28 @@ public final class ElevatedMoveFlow {
     }
 
     private func serve() async {
-        while let request = await engine.reply("apps.elevate.next").flatMap(Request.init) {
-            let approved = confirm(request)
-            var moved: [String]?
-            if approved { moved = await move(request.paths) }
-            let body = Self.report(id: request.id, paths: request.paths, approved: approved, moved: moved)
-            guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
-            _ = try? await engine.call("apps.elevate.complete", params: data)
+        await serve(
+            next: { [engine] in await engine.reply("apps.elevate.next").flatMap(Request.init) },
+            complete: { [engine] body in _ = try await engine.call("apps.elevate.complete", params: body) })
+    }
+
+    /// An answer the engine did not take is kept, so the same request is only reported again, never
+    /// asked about again.
+    func serve(
+        next: @MainActor () async -> Request?, complete: @MainActor (Data) async throws -> Void
+    ) async {
+        while let request = await next() {
+            if unreported?.request != request {
+                let approved = confirm(request)
+                var moved: [String]?
+                if approved { moved = await move(request.paths) }
+                let body = Self.report(id: request.id, paths: request.paths, approved: approved, moved: moved)
+                guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+                unreported = (request, data)
+            }
+            guard let body = unreported?.body else { return }
+            do { try await complete(body) } catch { return }
+            unreported = nil
         }
     }
 }

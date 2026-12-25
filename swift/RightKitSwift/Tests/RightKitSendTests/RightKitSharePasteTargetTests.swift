@@ -12,7 +12,7 @@ final class RightKitSharePasteTargetTests: XCTestCase {
     private let denied = #"{"fingerprint":"denied","alias":"denied","state":"deny"}"#
 
     private func open(_ devices: [String], running: Bool = true,
-                         age: TimeInterval = 0,
+                         age: TimeInterval = 0, heldSend: TimeInterval = 1,
                          pasteboard: NSPasteboard = NSPasteboard(name: .init("share-paste-tests"))) async throws -> RightKitShareSession<PasteHost> {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -34,7 +34,7 @@ final class RightKitSharePasteTargetTests: XCTestCase {
                                           shelfURL: folder.appendingPathComponent("shelf.json"),
                                           textCap: 16, tileCap: 8, truncatedMark: "~"),
             timings: RightKitShareTimings(choose: 1, sendStart: 1, sendProblem: 1, noteProblem: 1, note: 1,
-                                          afterHover: 1, heldSend: 1, receipt: 1),
+                                          afterHover: 1, heldSend: heldSend, receipt: 1),
             pasteboard: pasteboard)
     }
 
@@ -81,6 +81,16 @@ final class RightKitSharePasteTargetTests: XCTestCase {
         withExtendedLifetime(host) {}
     }
 
+    func testAHeldSendThatWaitedTooLongIsSaidNotToHaveGone() async throws {
+        let session = try await open([desk], running: false, heldSend: 0)
+        let host = PasteHost()
+        session.host = host
+        session.send(urls: [], text: "late")
+        let running = #"{"running":true,"devices":[],"incoming":[],"transfers":[],"updatedAt":0}"#
+        session.apply(try JSONDecoder().decode(RightKitShareState.self, from: Data(running.utf8)))
+        XCTAssertEqual(host.stopped, 1)
+    }
+
     func testThePasteChordIsTakenOnlyOverATargetWhileSharingRuns() async throws {
         let up = try await open([desk])
         XCTAssertTrue(up.capturesPaste(hovered: true))
@@ -108,7 +118,8 @@ private final class PasteHost: RightKitShareSessionHost {
     func notePrompt(title: String, detail: String, problem: Bool, actionLabel: String?) -> String { "" }
     func sendSummary(urls: [URL], text: String?) -> String { "" }
     func noteSharingStarting() {}
-    func noteSharingStopped(_ error: String?) {}
+    var stopped = 0
+    func noteSharingStopped(_ error: String?) { stopped += 1 }
     func noteSendNotice(_ text: String) {}
     func shareSent(to peer: RightKitShareDevice, detail: String?) {}
     func announce(_ outcome: RightKitShareOutcome, of transfer: RightKitShareTransfer, saveFolder: String?) {}

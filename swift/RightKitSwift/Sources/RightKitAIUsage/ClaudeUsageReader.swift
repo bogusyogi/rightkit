@@ -636,8 +636,13 @@ public actor ClaudeUsageReader: UsageSource {
             )
         }
 
-        let quiet = keychain.isWaitingForPrompt || keychain.isAskingAgain
-        guard let credentials = quiet ? keychain.held : (try? keychain.load()) else { return nil }
+        // Asked on the main actor: the answer is the last reading, and a missing or expired one is read
+        // on the keychain queue for the next ask.
+        let held = keychain.held
+        if held?.isExpired != false, !(keychain.isWaitingForPrompt || keychain.isAskingAgain) {
+            keychainQueue.async { [keychain] in _ = try? keychain.load() }
+        }
+        guard let credentials = held else { return nil }
         return UsageAccount(
             label: profile.signedInAddress(),
             plan: credentials.subscriptionType,

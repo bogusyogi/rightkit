@@ -35,7 +35,7 @@ final class ApprovalTests: XCTestCase {
             "action": "776de34af417717f27cf0b87e8f64cc16c9a05a574c47dc776deb9b0c8f950ed",
         ]
         let change = OwnerSettingsChange.parse(command, domain: "example.settings.v1", words: words)
-        XCTAssertEqual(change?.reason, "Quiet: 3 items")
+        XCTAssertEqual(change?.reason, "Quiet [quiet]: 3 items: \u{201C}a\"b\u{201D}, on, 3")
         XCTAssertNil(OwnerSettingsChange.parse(command, domain: "other", words: words))
         command["value"] = ["a\"b", false, 3] as [Any]
         XCTAssertNil(OwnerSettingsChange.parse(command, domain: "example.settings.v1", words: words))

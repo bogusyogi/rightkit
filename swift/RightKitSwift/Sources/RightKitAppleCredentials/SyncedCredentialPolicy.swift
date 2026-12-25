@@ -10,8 +10,9 @@ public enum CredentialSyncOutcome: Equatable, Sendable {
     case seededRemote
     /// Both copies exist and carry the same value.
     case unchanged
-    /// Both copies exist and differ. BOTH are preserved untouched; the UI must report an
-    /// actionable conflict. The value itself is never logged.
+    /// Both copies exist and differ, or the only copy is on this device and is the value recorded as
+    /// deleted. Copies are preserved untouched; the UI must report an actionable conflict. The value
+    /// itself is never logged.
     case conflict
     /// The synchronized copy held a deletion (a tombstone) and the local copy was erased. Produced by
     /// ``SyncedEnvelopeStore``; the plain-account reconciler never reports it.
@@ -135,6 +136,12 @@ public struct SyncedCredentialReconciler: Sendable {
         case .unchanged: return .unchanged
         case .conflict: return .conflict
         case let .seedRemote(local):
+            // A leftover copy of what was deleted elsewhere is not sent back; a value saved since is.
+            switch deletionRecords.read(account, scope: .synced, broadSynced: true) {
+            case .failure: return .unreadable
+            case let .success(deleted) where deleted == SyncedCredentialPolicy.digest(of: local): return .conflict
+            case .success: break
+            }
             guard case .success = store.write(local, account: account, scope: .synced) else { return .unavailable }
             _ = deletionRecords.delete(account, scope: .synced)
             return .seededRemote
@@ -213,9 +220,14 @@ public struct SyncedCredentialReconciler: Sendable {
     public func write(_ raw: String, account: String) -> Result<Void, AppleCredentialError> {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            if isSyncEnabled,
-               case let .failure(error) = deletionRecords.write("deleted", account: account, scope: .synced) {
-                return .failure(error)
+            if isSyncEnabled {
+                // The record holds the digest of what was deleted; a second removal keeps it.
+                let gone = lenientValue(account, .synced) ?? lenientValue(account, .device)
+                let recorded = try? deletionRecords.read(account, scope: .synced, broadSynced: true).get()
+                let mark = gone.map(SyncedCredentialPolicy.digest(of:)) ?? recorded ?? "deleted"
+                if case let .failure(error) = deletionRecords.write(mark, account: account, scope: .synced) {
+                    return .failure(error)
+                }
             }
             return store.deleteEverywhere(account)
         }
