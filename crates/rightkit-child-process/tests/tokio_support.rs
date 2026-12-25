@@ -84,6 +84,22 @@ mod unix {
     }
 
     #[tokio::test]
+    async fn terminate_tree_stops_the_members_an_exited_leader_left_behind() {
+        let mut child = leader("sleep 30 & exit 3");
+        let pgid = child.id().expect("pid") as i32;
+        // The leader exits on its own and stays unreaped: nothing here waits for it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let status = tokio_support::terminate_tree(
+            &mut child,
+            TerminationOptions::default().with_grace(Duration::from_secs(2)),
+        )
+        .await
+        .expect("terminate");
+        assert_eq!(status.code(), Some(3));
+        assert!(!alive(-pgid), "the group still has members");
+    }
+
+    #[tokio::test]
     async fn terminate_process_group_empties_a_group_without_a_child_handle() {
         let child = leader("sleep 600 & wait");
         let pgid = child.id().expect("pid");

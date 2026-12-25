@@ -137,16 +137,28 @@ pub async fn terminate_session(
 /// leader's exit status once it is reaped; `TimedOut` if it is still not gone ten seconds
 /// after the forced stage.
 ///
+/// A leader that has exited but that the caller has not yet waited for is reaped here, and the
+/// members still in the group it led (Unix) get the same stages. After the caller's own `wait`
+/// or `try_wait` the group is no longer known here, so nothing is signalled.
+///
 /// No lock or thread is held across the awaits, so dropping the future between stages leaves
 /// the child signalled but possibly unreaped.
 pub async fn terminate_tree(
     child: &mut Child,
     options: TerminationOptions,
 ) -> io::Result<ExitStatus> {
+    // Read before `try_wait`, which reaps an exited leader and forgets its pid.
+    let pid = child.id();
     if let Some(status) = child.try_wait()? {
+        // The leader is gone; members of the group it led may not be. A group under its pid can
+        // only be that one, because a pid is not reused while a group carries its number.
+        #[cfg(unix)]
+        if let Some(pgid) = pid.and_then(NonZeroU32::new) {
+            terminate_process_group(pgid, options).await?;
+        }
         return Ok(status);
     }
-    let Some(pid) = child.id() else {
+    let Some(pid) = pid else {
         return wait_bounded(child).await;
     };
     terminate_platform(child, pid, options).await

@@ -642,17 +642,25 @@ mod tests {
         for _ in 0..QUEUE_CHUNKS {
             sender.send(Message::Stdout(vec![b'x'])).unwrap();
         }
+        // Production readers are running before the drain starts, so thread start-up (which a
+        // loaded Windows host can stretch past a short grace) must not count against it.
+        let running = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let reader_running = running.clone();
         let reader = std::thread::spawn(move || {
+            reader_running.wait();
             for _ in 0..QUEUE_CHUNKS {
                 if sender.send(Message::Stdout(vec![b'x'])).is_err() {
                     return;
                 }
             }
         });
+        // The grace is also all the time the reader has to be scheduled for its refills, so it
+        // is generous; the first callback still outlasts it.
+        let grace = Duration::from_millis(500);
         let mut count = 0;
         let mut on_stdout = |chunk: &[u8]| {
             if count == 0 {
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(grace + Duration::from_millis(100));
             }
             count += chunk.len();
         };
@@ -665,7 +673,8 @@ mod tests {
                 stderr_tail: Tail::new(8),
                 splitter: LineSplitter::default(),
             };
-            drain_output(&receiver, &mut sinks, Duration::from_millis(50));
+            running.wait();
+            drain_output(&receiver, &mut sinks, grace);
         }
         // Disconnect before joining even when the regression reappears.
         drop(receiver);
