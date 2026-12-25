@@ -43,7 +43,7 @@ impl SessionEngine {
             command_verifiers: crate::verify_fanout::default_command_verifiers(
                 &self.workspace_root,
             ),
-            budgets: crate::verify_fanout::VerifyBudgets::default(),
+            budgets: crate::host_options::verify_budgets(),
         }
     }
 

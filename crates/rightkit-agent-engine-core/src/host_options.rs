@@ -298,3 +298,22 @@ host_option!(
     set_compaction_pins_open_tasks,
     compaction_pins_open_tasks
 );
+
+static VERIFY_BUDGETS: std::sync::RwLock<Option<crate::verify_fanout::VerifyBudgets>> =
+    std::sync::RwLock::new(None);
+
+/// The bounds verification runs under in this process, in place of the defaults: a host whose
+/// projects build or test slowly raises them here.
+pub fn set_verify_budgets(budgets: crate::verify_fanout::VerifyBudgets) {
+    *VERIFY_BUDGETS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(budgets);
+}
+
+pub(crate) fn verify_budgets() -> crate::verify_fanout::VerifyBudgets {
+    VERIFY_BUDGETS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .unwrap_or_default()
+}

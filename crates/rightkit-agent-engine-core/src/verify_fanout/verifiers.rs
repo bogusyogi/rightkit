@@ -266,6 +266,15 @@ pub(crate) struct VerifierTask {
     pub run: Pin<Box<dyn Future<Output = VerifierOutcome> + Send>>,
 }
 
+/// The bound of one command unit: the test run has its own.
+fn command_budget(category: FindingCategory, budgets: &VerifyBudgets) -> Duration {
+    if category == FindingCategory::Test {
+        budgets.per_test
+    } else {
+        budgets.per_verifier
+    }
+}
+
 /// Run verifier units concurrently under the budgets.
 ///
 /// Pi-donor shape (see module doc): all admitted units run concurrently;
@@ -1666,7 +1675,7 @@ pub(crate) fn build_units(
                     subject: None,
                     requirement: VerifierRequirement::Required,
                     covered_paths: covered,
-                    budget: budgets.per_verifier,
+                    budget: command_budget(spec.category, budgets),
                     run: Box::pin(
                         async move { run_command_unit(spec, root, unit_paths).await },
                     ),
