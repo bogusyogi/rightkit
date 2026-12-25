@@ -84,7 +84,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.deepEqual(publish.strategy, { "fail-fast": "${{ needs.plan.outputs.width == '1' }}", "max-parallel": "${{ fromJSON(needs.plan.outputs.width) }}", matrix: "${{ fromJSON(needs.plan.outputs.matrix) }}" }, "one crate at a time stops at a refusal; a wider publication does not");
   assert.equal(check.concurrency, undefined, "no job has a queue: GitHub keeps one running and one waiting job per group, so the entries of a matrix would cancel each other");
   assert.equal(publish.concurrency, undefined, "no job has a queue: the run's queue is the one above");
-  assert.deepEqual(check.env, { CRATE: "${{ matrix.crate }}", SYSTEM: "${{ inputs.system }}" });
+  assert.deepEqual(check.env, { CRATE: "${{ matrix.crate }}", SYSTEM: "${{ inputs.system }}", ONLY: "${{ inputs.only }}" });
   assert.deepEqual(publish.env, { CRATE: "${{ matrix.crate }}" });
   for (const job of [plan, publish, check]) {
     assert.equal(job["continue-on-error"], undefined);
@@ -99,7 +99,7 @@ export function assertCrateOwnerDoc(doc) {
       assert.equal(step["continue-on-error"], undefined);
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
       if (job !== check) assert.equal(step.if, undefined, "the plan and the publishing job skip no step");
-      else if (step.if !== undefined) assert.match(String(step.if), /inputs\.system|matrix\.crate/, "a check skips a step only by its system or crate");
+      else if (step.if !== undefined) assert.match(String(step.if), /inputs\.system|matrix\.crate|^\$\{\{ always\(\) && steps\.lint\.outputs\.reached == 'true' && inputs\.only == '' \}\}$/, "a check skips a step only by its system or crate; packaging also follows a red lint or test, never a set-up that failed");
     }
   }
   // Only the upload holds the registry token; the proof holds the run's own token and nothing that publishes.
@@ -115,7 +115,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(inputsStep.run, /\^\[0-9a-f\]\{40\}\$/, "a full commit SHA");
   assert.match(inputsStep.run, /\^rightkit-\[a-z0-9-\]\+/, "crate names are rightkit-<name>");
   assert.match(inputsStep.run, /\[\[ "\$PARALLEL" =~/, "the width is checked");
-  assert.deepEqual(Object.keys(inputsStep.env).sort(), ["CHECK_ONLY", "COMMIT", "CRATES", "PARALLEL", "PROOF_RUNS", "REF", "SYSTEM"]);
+  assert.deepEqual(Object.keys(inputsStep.env).sort(), ["CHECK_ONLY", "COMMIT", "CRATES", "ONLY", "PARALLEL", "PROOF_RUNS", "REF", "SYSTEM"]);
   assert.match(inputsStep.run, /refs\/heads\//, "a check may name any branch");
   assert.match(inputsStep.run, /test "\$REF" = refs\/heads\/main/, "a publication is tested to come from main");
   assert.match(inputsStep.run, /publish from main/, "a publication is from main");
@@ -160,6 +160,22 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(lint.run, /cargo test --locked/);
   assert.match(lint.run, /ulimit -c 0/);
   assert.match(stepNamed(check, CHECK_PACK).run, /check-pack\.mjs "\$CRATE" "\$SYSTEM"/);
+  // A check's lint runs every row and keeps each red to the end; the archive follows a lint that reached its end, never a set-up that failed
+  assert.equal(lint.id, "lint", "the lint step is named so the archive can read whether it reached its end");
+  assert.match(lint.run, /reds=/, "a red is kept, not exited at");
+  assert.match(lint.run, /-ne 101/, "cargo's status 101 is a red result; any other status is no result");
+  assert.match(lint.run, /echo "reached=true" >> "\$GITHUB_OUTPUT"/, "the step says it reached its end");
+  assert.match(lint.run, /cat "\$reds"; exit 1/, "the step ends red with its list");
+  assert.equal(stepNamed(check, CHECK_PACK).if, "${{ always() && steps.lint.outputs.reached == 'true' && inputs.only == '' }}", "the archive runs after a red lint, not after a set-up that failed, and not for only");
+  assert.equal(doc["run-name"], "publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}${{ inputs.only != '' && ' only' || '' }}", "a check with only ends its title in only");
+  const onlyInput = doc.on.workflow_dispatch.inputs.only;
+  assert.ok(onlyInput, "only is an input");
+  assert.equal(onlyInput.type, "string", "only is text of test names");
+  assert.equal(String(onlyInput.default ?? ""), "", "only is empty by default");
+  assert.equal(check.env?.ONLY, "${{ inputs.only }}", "the check's tests read only");
+  assert.equal(stepNamed(plan, INPUTS).env?.ONLY, "${{ inputs.only }}", "the inputs are checked for only");
+  assert.ok(stepNamed(plan, INPUTS).run.includes("^[A-Za-z0-9_:]+(\\ [A-Za-z0-9_:]+)*$"), "only is checked against its names' form");
+  assert.match(stepNamed(plan, INPUTS).run, /only is for a check/, "only is refused for a publication");
   // The publishing job: the proof first, then the same qualification, the archive, and the upload last
   assert.match(String(stepsOf(publish)[1].uses ?? ""), /^actions\/setup-node@/, "node is set up before the proof, so its version is the one named");
   assert.equal(stepsOf(publish)[2].name, PROOF, "without a proof no later step runs");
@@ -223,6 +239,12 @@ const mutations = [
   ["a check runs the linux-only sandbox without its check flag", (d) => { delete stepNamed(d.jobs.check, CHROME).env; }],
   ["the check's lint is not told its system", (d) => { stepNamed(d.jobs.check, LINT).run = stepNamed(d.jobs.check, LINT).run.replace('"$CRATE" "$SYSTEM"', '"$CRATE"'); }],
   ["the check's archive is linux-only", (d) => { stepNamed(d.jobs.check, CHECK_PACK).run = 'node scripts/ci/check-pack.mjs "$CRATE"'; }],
+  ["the archive runs after a set-up that failed", (d) => { stepNamed(d.jobs.check, CHECK_PACK).if = "${{ always() }}"; }],
+  ["the archive runs with only", (d) => { stepNamed(d.jobs.check, CHECK_PACK).if = "${{ always() && steps.lint.outputs.reached == 'true' }}"; }],
+  ["a red row stops the lint at once", (d) => { const step = stepNamed(d.jobs.check, LINT); step.run = step.run.replace('cat "$reds"; exit 1', "exit 1"); }],
+  ["only takes any text", (d) => { d.on.workflow_dispatch.inputs.only.type = "choice"; }],
+  ["the title does not end in only", (d) => { d["run-name"] = "publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}"; }],
+  ["the plan does not check only's names", (d) => { const step = stepNamed(d.jobs.plan, INPUTS); step.run = step.run.replace(/\[\[ "\$ONLY" =~[^\n]*\n/, ""); }],
   ["the check's system is not an input", (d) => { d.jobs.check.env.SYSTEM = "linux"; }],
   ["the check's name drops its system", (d) => { d.jobs.check.name = "check (${{ matrix.crate }})"; }],
   ["the token reaches the whole publishing job", (d) => { d.jobs.publish.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
@@ -281,7 +303,7 @@ const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 const tmp = (prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); made.push(dir); return dir; };
 const SHA = (n) => String(n).repeat(40).slice(0, 40);
-const INPUT_DEFAULTS = { crates: "rightkit-fx-linux", commit: SHA("a"), system: "linux", parallel: "", check_only: "false", proof_runs: "", new_names: "false" };
+const INPUT_DEFAULTS = { crates: "rightkit-fx-linux", commit: SHA("a"), system: "linux", parallel: "", check_only: "false", proof_runs: "", new_names: "false", only: "" };
 const GITHUB_DEFAULTS = { ref: "refs/heads/main", sha: SHA("b"), run_id: "1", token: "stand-in-token", repository: REPOSITORY };
 
 const git = (dir, ...args) => {
@@ -632,4 +654,127 @@ test("a list that may be empty is written for the Mac's Bash 3.2, where an empty
     const bare = text.split("\n").filter((line) => /(?<!\+)"\$\{(?:args|display)\[@\]\}"/.test(line));
     assert.deepEqual(bare, [], file);
   }
+});
+
+// ---- only, the lint's rows, and the title (added with the check's per-row lint) ----
+
+/** A scratch tree: a row printer that prints two rows, and a stand-in for the build tool that logs each call and fails as the environment says. */
+function lintFixture() {
+  const dir = tmp("rk-lint-");
+  fs.mkdirSync(path.join(dir, "scripts", "ci"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "scripts", "ci", "linux-feature-rows.mjs"), 'process.stdout.write("test\\ntest --features x\\n");\n');
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "cargo"), [
+    "#!/usr/bin/env bash",
+    "# A stand-in for the build tool: it logs each call and fails as the test's environment says.",
+    'printf \'%s\\n\' "$*" >> "$CARGO_LOG"',
+    'if [ -n "${CARGO_MISSING:-}" ]; then echo "cargo: command not found" >&2; exit 127; fi',
+    'case "$1" in',
+    '  clippy) if [ -n "${FAIL_CLIPPY:-}" ]; then echo "error: lint failed"; exit 101; fi ;;',
+    '  test)',
+    '    if [ -n "${FAIL_DISK:-}" ]; then echo "error: No space left on device (os error 28)" >&2; exit 101; fi',
+    '    args=("$@"); n=${#args[@]}',
+    '    if [ "$n" -ge 2 ] && [ "${args[n-2]}" = -- ]; then',
+    '      count=0; case " ${KNOWN_TESTS:-} " in *" ${args[n-1]} "*) count=1 ;; esac',
+    '      echo "running $count tests"',
+    '    else',
+    '      echo "running 1 test"',
+    '    fi',
+    '    if [ -n "${FAIL_TEST:-}" ] && [[ " $* " == *" $FAIL_TEST "* ]]; then echo "test result: FAILED"; exit 101; fi',
+    "    ;;",
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const log = path.join(dir, "calls.log");
+  fs.writeFileSync(log, "");
+  return { dir, bin, log };
+}
+const lintRun = (doc, fx, env = {}, inputs = {}) => runStep(doc, "check", LINT, {
+  cwd: fx.dir, inputs: { ...inputs }, matrix: { crate: "rightkit-fx-linux" },
+  extra: { bin: fx.bin, CARGO_LOG: fx.log, ...env },
+});
+const calls = (fx) => fs.readFileSync(fx.log, "utf8").split("\n").filter(Boolean);
+const reds = (output) => output.split("\n").filter((line) => line.startsWith("red: "));
+
+test("only: the inputs take test names of letters, digits, _ and : separated by single spaces, for a check alone", async () => {
+  const doc = load();
+  const run = (inputs, github = {}) => runStep(doc, "plan", INPUTS, { cwd: ROOT, inputs, github });
+  const branch = { ref: "refs/heads/fix-x" };
+  assert.equal((await run({ check_only: "true", only: "alpha beta:gamma_1" }, branch)).status, 0, "names of the allowed form pass");
+  assert.equal((await run({ check_only: "true", only: "" }, branch)).status, 0, "empty is the default and passes");
+  const bad = await run({ check_only: "true", only: "a;b" }, branch);
+  assert.equal(bad.status, 1);
+  assert.match(bad.output, /only must be test names/, "a name with a symbol is refused");
+  const doubled = await run({ check_only: "true", only: "a  b" }, branch);
+  assert.equal(doubled.status, 1, "two spaces between names are refused");
+  const publication = await run({ proof_runs: "7", only: "alpha" });
+  assert.equal(publication.status, 1);
+  assert.match(publication.output, /only is for a check/, "only is refused for a publication");
+});
+
+test("only: a check's title ends in only, and publish-proof's title form cannot read it as a full check", () => {
+  const source = fs.readFileSync(path.join(ROOT, "scripts", "ci", "publish-proof.mjs"), "utf8");
+  const literal = /^const CHECK_TITLE = (\/.+\/);$/m.exec(source);
+  assert.ok(literal, "publish-proof.mjs keeps its check title in CHECK_TITLE");
+  const checkTitle = new Function(`return ${literal[1]};`)();
+  const sha = SHA("c");
+  assert.equal(checkTitle.test(`publish-crate-owner rightkit-fx-linux @ ${sha} (check only)`), true, "a full check's title is read");
+  assert.equal(checkTitle.test(`publish-crate-owner rightkit-fx-linux @ ${sha} (check only) only`), false, "an only check's title is not");
+});
+
+test("lint: a red clippy does not stop the tests; every row runs and the step ends red with one line per red", async () => {
+  const doc = load();
+  const fx = lintFixture();
+  const result = await lintRun(doc, fx, { FAIL_CLIPPY: "1" });
+  assert.equal(result.status, 1);
+  assert.deepEqual(reds(result.output), ["red: clippy", "red: clippy --features x"], "one line per red row");
+  assert.equal(calls(fx).filter((line) => line.startsWith("test ")).length, 2, "both test rows ran after their clippy was red");
+  assert.equal(result.outputs.reached, "true", "the lint reached its end");
+});
+
+test("lint: one failing test program does not hide the others; the red row is named", async () => {
+  const doc = load();
+  const fx = lintFixture();
+  const result = await lintRun(doc, fx, { FAIL_TEST: "x" });
+  assert.equal(result.status, 1);
+  assert.deepEqual(reds(result.output), ["red: test --features x"]);
+  assert.equal(calls(fx).filter((line) => line.startsWith("test ")).length, 2, "the row after the red one ran too");
+});
+
+test("lint: a missing build tool and a full disk are no result: they end the step at once with their own text", async () => {
+  const doc = load();
+  const missing = lintFixture();
+  const absent = await lintRun(doc, missing, { CARGO_MISSING: "1" });
+  assert.equal(absent.status, 1);
+  assert.match(absent.output, /no result: exit 127/);
+  assert.equal(calls(missing).length, 1, "nothing ran after the first call");
+  assert.deepEqual(reds(absent.output), [], "no red line: it is no result");
+  assert.equal(absent.outputs.reached, undefined, "the step did not reach its end");
+  const full = lintFixture();
+  const disk = await lintRun(doc, full, { FAIL_DISK: "1" });
+  assert.equal(disk.status, 1);
+  assert.match(disk.output, /no result: the disk is full/);
+  assert.equal(calls(full).filter((line) => line.startsWith("test ")).length, 1, "the test row that ran was the last");
+});
+
+test("lint: only runs the named tests with each row's features, leaves clippy out, and a name that runs no test is red", async () => {
+  const doc = load();
+  const fx = lintFixture();
+  const result = await lintRun(doc, fx, { KNOWN_TESTS: "alpha" }, { only: "alpha gamma" });
+  assert.equal(result.status, 1);
+  assert.deepEqual(reds(result.output), ["red: test gamma matched no test", "red: test --features x gamma matched no test"]);
+  const lines = calls(fx);
+  assert.equal(lines.some((line) => line.startsWith("clippy")), false, "clippy is left out");
+  assert.equal(lines.length, 4, "each of the two rows runs each of the two names");
+  assert.ok(lines.every((line) => /^test .*-- (alpha|gamma)$/.test(line)), "every call is a test named by a filter");
+});
+
+test("lint: an only check whose names all run is green and reaches its end", async () => {
+  const doc = load();
+  const fx = lintFixture();
+  const result = await lintRun(doc, fx, { KNOWN_TESTS: "alpha" }, { only: "alpha" });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(reds(result.output), []);
+  assert.equal(result.outputs.reached, "true");
 });

@@ -312,3 +312,50 @@ test("--max must be a whole number of at least 1, and anything else is refused",
     await assert.rejects(planBatches({ root: dir, commit: sha, names: ["a"], indexBase: NO_REGISTRY, max }), (error) => /--max must be a whole number of at least 1/.test(error.message));
   }
 });
+
+test("a comment after a table header is dropped at any position in the line", async () => {
+  const { parseManifest } = await import("./publish-batch.mjs");
+  for (const gap of [" ", "  ", "   "]) {
+    const manifest = parseManifest(`[package]\nname = "a"\nversion = "0.1.0"\n\n[dependencies]${gap}# the crate needs b\nb = { path = "../b" }\n`);
+    assert.deepEqual(manifest.deps.map((dep) => dep.key), ["b"], JSON.stringify(gap));
+  }
+});
+
+test("a string dependency is neither a path nor inherited, even when the workspace declares its name", async () => {
+  const { dir, sha } = repo({
+    ...base,
+    "Cargo.toml": SHARED,
+    ...crateFiles("b"),
+    ...crateFiles("a", { deps: 'b = "0.2.0"\n' }),
+  });
+  assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["a", "b"], indexBase: NO_REGISTRY }), { batches: [["a", "b"]] });
+});
+
+test("a crates folder with no Cargo.toml in a directory is read as no crate there", async () => {
+  const { dir, sha } = repo({ ...base, "crates/notes/README.md": "not a crate\n", ...crateFiles("a") });
+  assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["a"], indexBase: NO_REGISTRY }), { batches: [["a"]] });
+});
+
+test("a crate needed by a held crate is held even when it is listed after the crates that need it", async () => {
+  const { dir, sha } = repo({
+    ...base,
+    ...crateFiles("c"),
+    ...crateFiles("d", { deps: dep("c", "0.2.0") }),
+    ...crateFiles("e", { deps: dep("d", "0.2.0") }),
+    "ci/known-red.json": JSON.stringify({ macos: { "rust:c": "red" } }) + "\n",
+  });
+  assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["e", "d", "c"], indexBase: NO_REGISTRY, withoutRed: true }), {
+    batches: [],
+    held: [
+      { crate: "e", reason: "needs d, which is held" },
+      { crate: "d", reason: "needs c, which is held" },
+      { crate: "c", reason: "listed in ci/known-red.json under macos (rust:c)" },
+    ],
+  });
+});
+
+test("the command with a commit and no crate is refused as usage, exit 2", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a") });
+  const io = { root: dir, indexBase: NO_REGISTRY, out: () => {}, err: () => {} };
+  assert.equal(await main([sha], io), 2);
+});

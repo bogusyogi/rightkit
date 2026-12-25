@@ -23,7 +23,7 @@ const PNPM = "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413";
 const INPUTS = "Check the inputs";
 const FOLDER = "The package folder is a public @rightkit package";
 const SCRIPTS = "The package has its lint, typecheck and test scripts";
-const PUBLISH = "Publish with provenance and read it back";
+const REPORT = "Report the checks that were red";const PUBLISH = "Publish with provenance and read it back";
 
 const stepsOf = (job) => job.steps ?? [];
 const runOf = (job) => stepsOf(job).map((s) => String(s.run ?? "")).join("\n");
@@ -35,8 +35,21 @@ export function stepNamed(job, name) {
 
 /** The contract of the workflow's shape. Throws an AssertionError naming the first statement that does not hold. */
 export function assertOwnerDoc(doc) {
-  const { publish, check } = doc.jobs;
-  assert.deepEqual(Object.keys(doc.jobs).sort(), ["check", "publish"], "a publication and a check, and no other job");
+  const { proof, publish, check } = doc.jobs;
+  assert.deepEqual(Object.keys(doc.jobs).sort(), ["check", "proof", "publish"], "a proof, a publication and a check, and no other job");
+  assert.ok(doc.on.workflow_dispatch.inputs.proof_runs, "proof_runs is an input");
+  assert.equal(doc.on.workflow_dispatch.inputs.proof_runs.type, "string");
+  assert.equal(String(doc.on.workflow_dispatch.inputs.proof_runs.default ?? ""), "", "proof_runs is named by a publication and is empty otherwise");
+  assert.notEqual(doc.on.workflow_dispatch.inputs.proof_runs.required, true, "the proof is asked of a publication by the proof job, not of a check");
+  // The proof reads the named runs with no key: no environment, no secret, no id token, and it is the only job before the publication
+  assert.equal(proof.if, "${{ !inputs.check_only }}", "a publication takes its proof");
+  assert.equal(proof.environment, undefined, "the proof holds no environment and so no key");
+  assert.deepEqual(proof.permissions, { actions: "read", contents: "read" }, "the proof reads the runs of its check, and nothing else");
+  assert.equal(String(proof["timeout-minutes"]), "15");
+  assert.doesNotMatch(JSON.stringify(proof), /secrets\.|id-token|environment/, "the proof holds no key");
+  assert.match(runOf(proof), /node scripts\/ci\/publish-npm-proof\.mjs "\$COMMIT" "\$PACKAGE" "\$\{runs\[@\]\}"/, "the proof is read before anything is published");
+  assert.match(stepNamed(proof, "A passed check of this package on this commit's code").env.GITHUB_TOKEN, /github\.token/);
+  assert.equal(check.name, "check (${{ inputs.package }})", "the check's job is named as publish-npm-proof.mjs reads it");
   assert.equal(doc.jobs["main-green"], undefined, "no main-green job: a publication never waits for a green ci run");
   assert.doesNotMatch(JSON.stringify(doc), /main-green/, "nothing in the workflow references main-green");
   assert.equal(String(doc.on.workflow_dispatch.inputs.check_only.default), "false", "a run publishes unless asked only to check");
@@ -45,7 +58,7 @@ export function assertOwnerDoc(doc) {
   assert.deepEqual(doc.concurrency, { group: "${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}", "cancel-in-progress": "false" }, "a run queues as a whole: a check by its run, a publication with the other npm publications");
   assert.equal(publish.if, "${{ !inputs.check_only }}");
   assert.equal(check.if, "${{ inputs.check_only }}");
-  assert.equal(publish.needs, undefined, "publish waits on no other gate");
+  assert.equal(publish.needs, "proof", "publish starts only after the proof, and holds no key before it");
   assert.equal(check.needs, undefined, "a check waits on no other gate");
   assert.equal(publish["continue-on-error"], undefined);
   assert.equal(check["continue-on-error"], undefined);
@@ -59,11 +72,12 @@ export function assertOwnerDoc(doc) {
   assert.equal(check.environment, undefined, "a check has no environment");
   assert.equal(check.permissions, undefined, "a check reads only, as the workflow does");
   assert.doesNotMatch(JSON.stringify(check), /secrets\.|id-token|merge-base|environment/, "a check holds no key, no token and needs no main");
-  for (const job of [publish, check]) {
+  for (const job of [proof, publish, check]) {
     assert.deepEqual(job.defaults, { run: { shell: "bash" } });
     for (const step of stepsOf(job)) {
-      assert.equal(step["continue-on-error"], undefined);
-      assert.equal(step.if, undefined, "no step is skipped");
+      const reported = job === check && ["pack", "lint", "typecheck", "test"].includes(step.id); // the report ends the job red
+      if (!reported) assert.equal(step["continue-on-error"], undefined);
+      if (!(job === check && step.name === REPORT)) assert.equal(step.if, undefined, "no step is skipped");
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
     }
   }
@@ -90,7 +104,20 @@ export function assertOwnerDoc(doc) {
   assert.match(checkRun, /pnpm --dir "\$PACKAGE" run test/);
   const order = ["pack-npm.sh", "run lint", "run typecheck", "run test"].map((s) => checkRun.indexOf(s));
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), "pack, lint, types, tests");
-  assert.match(stepsOf(check).at(-1).run, /run test/, "the tests are the last step of a check");
+  // Each check after the guard runs whatever the one before found; the report at the end is the step that ends the job red, with a line per red check
+  const guard = stepsOf(check).find((s) => s.name === SCRIPTS);
+  assert.equal(guard.id, "guard", "the guard is named so the checks after it can read it");
+  for (const id of ["pack", "lint", "typecheck", "test"]) {
+    const step = stepsOf(check).find((s) => s.id === id);
+    assert.ok(step, `a check step with id ${id}`);
+    assert.equal(String(step["continue-on-error"]), "true", `${id} runs whatever the one before found`);
+  }
+  const report = stepNamed(check, REPORT);
+  assert.equal(stepsOf(check).at(-1), report, "the report is the last step of a check");
+  assert.equal(report.if, "${{ always() && steps.guard.outcome == 'success' }}", "the report runs when the guard passed, and not after a set-up that failed");
+  assert.match(report.run, /exit "\$failed"/, "the job ends red when a check was red");
+  assert.match(report.run, /red: /, "each red check is named on its own line");
+  assert.deepEqual(publish.permissions, { contents: "read", "id-token": "write" }, "the publish job reads no run: the proof does");
   assert.equal(stepsOf(check).some((s) => s.uses === SETUP_NODE), true);
   assert.equal(stepsOf(check).some((s) => s.uses === PNPM), true);
   assert.equal(stepsOf(check)[0].name, INPUTS);
@@ -105,6 +132,13 @@ test("the committed publish-npm-owner workflow holds its contract", () => {
 
 const mutations = [
   ["a second job gates publish again", (d) => { d.jobs.gate = { "runs-on": "ubuntu-24.04", steps: [{ run: "true" }] }; d.jobs.publish.needs = "gate"; }],
+  ["the publication no longer waits for its proof", (d) => { delete d.jobs.publish.needs; }],
+  ["the proof holds the environment", (d) => { d.jobs.proof.environment = "release"; }],
+  ["the proof takes the key", (d) => { d.jobs.proof.steps.push({ name: "Key", env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" }, run: "true" }); }],
+  ["the proof reads no run", (d) => { d.jobs.proof.steps = d.jobs.proof.steps.filter((x) => !/publish-npm-proof/.test(String(x.run ?? ""))); }],
+  ["the proof is skipped for a publication", (d) => { delete d.jobs.proof.if; }],
+  ["the check is not named by its package", (d) => { d.jobs.check.name = "check"; }],
+  ["proof_runs is not an input", (d) => { delete d.on.workflow_dispatch.inputs.proof_runs; }],
   ["publish ignores failure", (d) => { d.jobs.publish["continue-on-error"] = "true"; }],
   ["a package exclusion by folder returns", (d) => { d.jobs.publish.steps[0].run += '\nif [[ "$PACKAGE" == "packages/release" ]]; then exit 1; fi'; }],
   ["a package exclusion by name returns", (d) => { const s = stepNamed(d.jobs.publish, PUBLISH); s.run = 'if [[ "$name" == "@rightkit/release" ]]; then exit 1; fi\n' + s.run; }],
@@ -122,6 +156,11 @@ const mutations = [
   ["a check skips the tests", (d) => { d.jobs.check.steps = stepsOf(d.jobs.check).filter((s) => !/run test/.test(String(s.run ?? ""))); }],
   ["a check does not pack", (d) => { d.jobs.check.steps = stepsOf(d.jobs.check).filter((s) => !/pack-npm/.test(String(s.run ?? ""))); }],
   ["a check publishes", (d) => { d.jobs.check.steps.push({ name: "Publish", run: 'npm publish --provenance --access public "$RUNNER_TEMP/packed/package.tgz"' }); }],
+  ["a check stops at its first red", (d) => { const step = stepsOf(d.jobs.check).find((s) => s.id === "lint"); delete step["continue-on-error"]; }],
+  ["the report is not last", (d) => { const steps = stepsOf(d.jobs.check); const at = steps.findIndex((s) => s.name === REPORT); const [report] = steps.splice(at, 1); steps.splice(steps.indexOf(steps.find((s) => s.id === "pack")), 0, report); }],
+  ["the report runs with no guard", (d) => { stepNamed(d.jobs.check, REPORT).if = "${{ always() }}"; }],
+  ["the report is left out", (d) => { d.jobs.check.steps = stepsOf(d.jobs.check).filter((s) => s.name !== REPORT); }],
+  ["the publish job reads the runs", (d) => { d.jobs.publish.permissions.actions = "read"; }],
   ["the publish queue is shared with the crates", (d) => { d.concurrency.group = "publish"; }],
   ["a check holds the publish queue", (d) => { d.concurrency.group = "publish-npm"; }],
   ["a job queues on its own", (d) => { d.jobs.publish.concurrency = { group: "publish-npm", "cancel-in-progress": false }; }],

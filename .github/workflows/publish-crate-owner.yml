@@ -8,7 +8,7 @@
 # Each crate is linted, tested and packaged on that system, with the tools of the branch it was started from (the commit's own
 # scripts/ci is replaced by the branch's), and a crate the system does not list (check-systems.mjs) is refused by name in plan.
 name: publish-crate-owner
-run-name: publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}
+run-name: publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}${{ inputs.only != '' && ' only' || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +41,10 @@ on:
         description: Names never published before go into a queue of their own
         type: boolean
         default: false
+      only:
+        description: A check only; test names separated by spaces. Clippy and packaging are left out and only these tests run; the title ends in only
+        type: string
+        default: ""
 permissions:
   contents: read
 # Queues belong to the run, not to a matrix job: GitHub keeps one running and one waiting job per group and cancels the rest, so a
@@ -69,8 +73,13 @@ jobs:
           CHECK_ONLY: ${{ inputs.check_only }}
           SYSTEM: ${{ inputs.system }}
           PROOF_RUNS: ${{ inputs.proof_runs }}
+          ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail
+          if [ -n "$ONLY" ]; then
+            [[ "$ONLY" =~ ^[A-Za-z0-9_:]+(\ [A-Za-z0-9_:]+)*$ ]] || { echo "::error::only must be test names of letters, digits, _ and : separated by single spaces"; exit 1; }
+            [ "$CHECK_ONLY" = true ] || { echo "::error::only is for a check: set check_only"; exit 1; }
+          fi
           [[ "$SYSTEM" =~ ^(linux|macos|windows)$ ]] || { echo "::error::system must be linux, macos or windows"; exit 1; }
           [[ "$PARALLEL" =~ ^([1-9][0-9]?)?$ ]] || { echo "::error::parallel must be a whole number from 1 to 99, or empty for the default"; exit 1; }
           if [ "$CHECK_ONLY" = true ]; then
@@ -290,6 +299,7 @@ jobs:
     env:
       CRATE: ${{ matrix.crate }}
       SYSTEM: ${{ inputs.system }}
+      ONLY: ${{ inputs.only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -355,23 +365,62 @@ jobs:
           sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
+        id: lint
         run: |
-          set -euo pipefail
-          node scripts/ci/linux-feature-rows.mjs "$CRATE" "$SYSTEM" > "$RUNNER_TEMP/rows"
+          set +e
+          set -uo pipefail
+          # Every row runs. A red clippy or test is kept and named at the end, so one lint warning does not stop the tests and one failing
+          # test program does not hide the others. Cargo exits 101 for a red lint or test; any other status, a full disk or no cargo is no
+          # result and ends the step at once with its own text.
+          node scripts/ci/linux-feature-rows.mjs "$CRATE" "$SYSTEM" > "$RUNNER_TEMP/rows" || { echo "::error::$CRATE has no feature rows for $SYSTEM"; exit 1; }
           # rightkit-tauri-shell's tests open real windows (close_approval, relaunch and their like): GTK needs a display.
           display=()
           if [ "$SYSTEM" = linux ] && [ "$CRATE" = rightkit-tauri-shell ]; then display=(xvfb-run -a); fi
           ulimit -c 0
-          while read -r kind set; do
+          reds="$RUNNER_TEMP/lint-reds"
+          : > "$reds"
+          # run_step <label> <command...>: shows the output, keeps it in step.log and returns the command's status.
+          run_step() {
+            local label="$1"
+            shift
+            : > "$RUNNER_TEMP/step.log"
+            "$@" < /dev/null 2>&1 | tee "$RUNNER_TEMP/step.log"
+            local status=${PIPESTATUS[0]}
+            if grep -q "No space left on device" "$RUNNER_TEMP/step.log"; then echo "::error::$label: no result: the disk is full"; exit 1; fi
+            if [ "$status" -ne 0 ] && [ "$status" -ne 101 ]; then echo "::error::$label: no result: exit $status"; exit 1; fi
+            return "$status"
+          }
+          while read -r kind features; do
             args=()
-            [ -z "$set" ] || read -r -a args <<< "$set"
-            echo "::group::clippy $CRATE $set"
-            cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} -- -D warnings < /dev/null
-            echo "::endgroup::"
+            [ -z "$features" ] || read -r -a args <<< "$features"
+            if [ -z "$ONLY" ]; then
+              echo "::group::clippy $CRATE $features"
+              run_step "clippy $CRATE $features" cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} -- -D warnings
+              status=$?
+              [ "$status" -eq 0 ] || echo "red: clippy${features:+ $features}" >> "$reds"
+              echo "::endgroup::"
+            fi
             [ "$kind" = test ] || continue
-            echo "::group::test $CRATE $set"
-            ${display[@]+"${display[@]}"} cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} < /dev/null
-            echo "::endgroup::"
+            if [ -z "$ONLY" ]; then
+              echo "::group::test $CRATE $features"
+              run_step "test $CRATE $features" ${display[@]+"${display[@]}"} cargo test --locked --no-fail-fast --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"}
+              status=$?
+              [ "$status" -eq 0 ] || echo "red: test${features:+ $features}" >> "$reds"
+              echo "::endgroup::"
+            else
+              for name in $ONLY; do
+                echo "::group::test $CRATE $features $name"
+                run_step "test $CRATE $features $name" ${display[@]+"${display[@]}"} cargo test --locked --no-fail-fast --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} -- "$name"
+                status=$?
+                # A name that runs no test in any test program passes cargo's status, so it is red here.
+                grep -Eq '^running [1-9][0-9]* tests?$' "$RUNNER_TEMP/step.log" || echo "red: test${features:+ $features} $name matched no test" >> "$reds"
+                [ "$status" -eq 0 ] || echo "red: test${features:+ $features} $name" >> "$reds"
+                echo "::endgroup::"
+              done
+            fi
           done < "$RUNNER_TEMP/rows"
+          echo "reached=true" >> "$GITHUB_OUTPUT"
+          if [ -s "$reds" ]; then cat "$reds"; exit 1; fi
       - name: Package the crate with the siblings crates.io lacks and check the archive
+        if: ${{ always() && steps.lint.outputs.reached == 'true' && inputs.only == '' }}
         run: node scripts/ci/check-pack.mjs "$CRATE" "$SYSTEM"

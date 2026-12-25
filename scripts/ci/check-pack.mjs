@@ -4,6 +4,7 @@
 // siblings taken from the workspace. Nothing is uploaded. The feature rows are those of the system named (linux, macos or windows).
 //   check-pack.mjs <crate> [linux|macos|windows]   (default: linux)
 import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { hostOf } from "./check-systems.mjs";
@@ -71,6 +72,19 @@ export async function liveVersions(name, index = "https://index.crates.io") {
   return lines.filter((line) => !line.yanked && !line.vers.includes("-")).map((line) => line.vers);
 }
 
+/**
+ * What the archive's lock file pins at another version than the workspace gives: [["name@pinned", "workspace version"], ...]. Such a crate
+ * would be in the build twice, once from crates.io and once from the workspace, and their types do not match (rightkit-spend, 26 December 2026).
+ */
+export function pinnedElsewhere(lock, patched) {
+  const own = new Map(patched.map((p) => [p.name, p.version]));
+  return lock.split(/^\[\[package\]\]\s*$/m).slice(1).flatMap((block) => {
+    const name = /^name = "([^"]+)"/m.exec(block)?.[1];
+    const version = /^version = "([^"]+)"/m.exec(block)?.[1];
+    return own.has(name) && version !== own.get(name) ? [[`${name}@${version}`, own.get(name)]] : [];
+  });
+}
+
 function cargo(args) {
   console.log(`cargo ${args.join(" ")}`);
   const { status } = spawnSync("cargo", args, { stdio: "inherit" });
@@ -88,6 +102,9 @@ async function main(crate, system) {
   const { version } = metadata.packages.find((p) => p.name === crate);
   const extracted = path.join(target, "package", `${crate}-${version}`, "Cargo.toml");
   const patches = patched.flatMap((p) => ["--config", `patch.crates-io.${p.name}.path=${JSON.stringify(path.dirname(p.manifest_path))}`]);
+  for (const [pinned, version] of patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : []) {
+    cargo(["update", ...patches, "--manifest-path", extracted, "-p", pinned, "--precise", version]);
+  }
   const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate, system], { encoding: "utf8" }).trim().split("\n");
   for (const row of rows) {
     const [, ...set] = row.split(" ");
