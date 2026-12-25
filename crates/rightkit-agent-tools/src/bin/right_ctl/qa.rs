@@ -707,6 +707,22 @@ mod tests {
         let mut printed = std::io::BufReader::new(child.stdout.take().unwrap());
         std::io::BufRead::read_line(&mut printed, &mut line).unwrap();
         let helper = line.trim().to_owned();
+        // `$!` is printed once the shell forks; until it execs, the helper is still the shell.
+        let forked = NonZeroU32::new(helper.parse().unwrap()).unwrap();
+        let deadline = Instant::now() + STOP_GRACE;
+        loop {
+            let seen = AdoptedIdentity::capture(forked)
+                .unwrap()
+                .and_then(|p| p.exe().map(Path::to_path_buf));
+            if seen.as_ref().is_some_and(|exe| exe.ends_with("sleep")) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the helper is {seen:?}, not sleep"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let pid = NonZeroU32::new(child.id()).unwrap();
         let app = AdoptedIdentity::capture(pid).unwrap().unwrap();
         let started = app.start_token();
