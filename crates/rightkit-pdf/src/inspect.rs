@@ -706,7 +706,10 @@ pub(crate) fn resolve_rect(doc: &Document, page_dict: &Dictionary, key: &[u8]) -
     let obj = resolve_inherited(doc, page_dict, key)?;
     let obj = deref_obj(doc, obj)?;
     let arr = obj.as_array().ok()?;
-    let nums: Vec<f64> = arr.iter().filter_map(object_number).collect();
+    let nums: Vec<f64> = arr
+        .iter()
+        .filter_map(|item| deref_obj(doc, item).and_then(object_number))
+        .collect();
     if nums.len() != 4 {
         return None;
     }
@@ -1769,7 +1772,11 @@ fn parse_simple_widths(doc: &Document, font_dict: &Dictionary) -> (f64, i64, i64
         .ok()
         .and_then(|o| deref_obj(doc, o))
         .and_then(|o| o.as_array().ok())
-        .map(|arr| arr.iter().filter_map(object_number).collect())
+        .map(|arr| {
+            arr.iter()
+                .map(|item| deref_obj(doc, item).and_then(object_number).unwrap_or(0.0))
+                .collect()
+        })
         .unwrap_or_default();
     let missing_width = font_dict
         .get(b"FontDescriptor")
@@ -1846,20 +1853,25 @@ fn parse_cid_widths_within(
 
     let mut budget = budget_total;
     if let Ok(w_obj) = cid_dict.get(b"W") {
-        if let Some(Object::Array(items)) = deref_obj(doc, w_obj) {
+        if let Some(Object::Array(entries)) = deref_obj(doc, w_obj) {
+            // Numbers may be given by reference.
+            let items: Vec<&Object> = entries
+                .iter()
+                .map(|item| deref_obj(doc, item).unwrap_or(item))
+                .collect();
             let mut i = 0usize;
             'entries: while i < items.len() {
-                if object_number(&items[i]).is_none() {
+                if object_number(items[i]).is_none() {
                     break;
                 }
                 if i + 1 >= items.len() {
                     break;
                 }
-                match deref_obj(doc, &items[i + 1]) {
-                    Some(Object::Array(widths)) => {
+                match items[i + 1] {
+                    Object::Array(widths) => {
                         // `c_first [w0 w1 ...]`: bounded by the array, by the CID space and by the
                         // work budget.
-                        if let Some(start) = cid_operand(&items[i]) {
+                        if let Some(start) = cid_operand(items[i]) {
                             for (offset, w) in widths.iter().enumerate() {
                                 let Some(cid) = start.checked_add(offset as u32) else {
                                     break;
@@ -1872,7 +1884,7 @@ fn parse_cid_widths_within(
                                     break 'entries;
                                 }
                                 budget -= 1;
-                                if let Some(wv) = object_number(w) {
+                                if let Some(wv) = deref_obj(doc, w).and_then(object_number) {
                                     map.insert(cid, wv);
                                 }
                             }
@@ -1883,16 +1895,16 @@ fn parse_cid_widths_within(
                         if i + 2 >= items.len() {
                             break;
                         }
-                        let Some(c_last) = object_number(&items[i + 1]) else {
+                        let Some(c_last) = object_number(items[i + 1]) else {
                             break;
                         };
-                        let Some(wv) = object_number(&items[i + 2]) else {
+                        let Some(wv) = object_number(items[i + 2]) else {
                             break;
                         };
                         // `c_first c_last w`: clamp the range to the CID space (at most 65 536
                         // entries however the file words it), skip a range that starts outside
                         // it, and charge the whole range to the work budget.
-                        if let Some(start) = cid_operand(&items[i]) {
+                        if let Some(start) = cid_operand(items[i]) {
                             if c_last.is_finite() && c_last >= f64::from(start) {
                                 let end = c_last.min(f64::from(MAX_CID)) as u32;
                                 let count = (end - start) as usize + 1;
