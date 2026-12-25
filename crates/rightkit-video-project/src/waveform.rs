@@ -137,7 +137,26 @@ fn waveform_key(source_id: &str, bars: usize) -> CacheKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{peaks, rms_envelope};
+    use super::{m_media_waveform, peaks, rms_envelope};
+    use crate::ProjectError;
+    use rightkit_engine_host::env::Env;
+    use serde_json::json;
+
+    #[test]
+    fn a_replaced_source_file_is_refused_before_any_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (project, record) = crate::testing::project_with_source(dir.path(), b"one").unwrap();
+        std::fs::write(project.source_path(&record), b"two").unwrap();
+        drop(project);
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-waveform").unwrap();
+        let env = Env::new("windows", None, suite.app_root("app").unwrap(), None);
+        let params = json!({"source": record.id.as_str()});
+        let refused = m_media_waveform(dir.path(), &params, &env, &[], false);
+        assert!(matches!(
+            refused,
+            Err(ProjectError::SourceHashMismatch { .. })
+        ));
+    }
 
     #[test]
     fn envelope_has_one_rms_value_per_10_ms_and_keeps_a_short_tail() {

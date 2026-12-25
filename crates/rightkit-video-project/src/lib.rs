@@ -63,6 +63,8 @@ pub mod render;
 pub mod reuse;
 pub mod source;
 pub mod still;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod tools;
 #[cfg(feature = "transcribe")]
 pub mod transcribe;

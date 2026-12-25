@@ -30,6 +30,8 @@ bundle = ["dep:rightkit-media-gen-client", "dep:tempfile", "rightkit-fs/digest"]
 doctor-rows = ["dep:rightkit-doctor", "dep:rightkit-color"]
 # Channel recipes: validation (`channel_recipe`, against the presets a render accepts), the saved library
 # (`recipe_library`) and, with `engine-commands`, the `recipe` run. Adds rightkit-color and rightkit-crypto.
+# `testing`: a project with one registered source, for tests in other crates.
+test-support = []
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde", "clock"] }
