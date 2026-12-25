@@ -148,6 +148,16 @@ pub fn capture_ffmpeg(
     cmd: &FfmpegCommand,
     timeout: std::time::Duration,
 ) -> Result<rk::Captured, ProjectError> {
+    capture_ffmpeg_until(ffmpeg, cmd, timeout, &Arc::new(AtomicBool::new(false)))
+}
+
+/// [`capture_ffmpeg`] that also ends, with [`ProjectError::RenderCancelled`], once `cancel` is set.
+pub fn capture_ffmpeg_until(
+    ffmpeg: &Path,
+    cmd: &FfmpegCommand,
+    timeout: std::time::Duration,
+    cancel: &Arc<AtomicBool>,
+) -> Result<rk::Captured, ProjectError> {
     let verified = rk::verify_ffmpeg_handle(
         ffmpeg,
         rk::EXPORT_ASS_ZIMG_VARIANT,
@@ -157,7 +167,8 @@ pub fn capture_ffmpeg(
         rk::verify_ffmpeg_handle(ffmpeg, rk::EXPORT_ASS_VARIANT, crate::tools::VERIFY_TIMEOUT)
     })
     .map_err(|e| ProjectError::MediaToolMissing(e.to_string()))?;
-    rk::run_capture(&verified, cmd, timeout, &rk::CancellationToken::new())
+    let token = rk::CancellationToken::from_flag(Arc::clone(cancel));
+    rk::run_capture(&verified, cmd, timeout, &token)
         .map_err(|e| map_run_error(ffmpeg, "ffmpeg", timeout, e))
 }
 

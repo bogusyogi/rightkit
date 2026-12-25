@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use rightkit_color::{BuildEnv, ColorError, ColorPlan, FrameStats, Grade};
 use rightkit_engine_host::env::Env;
@@ -373,7 +375,7 @@ impl Finishing {
         request: FinishRequest<'_>,
         face_tracks: impl FnOnce(bool) -> Result<Option<FaceTracks>, ProjectError>,
     ) -> Result<RenderFinish, ProjectError> {
-        self.assemble(env, p, tools, request, false, face_tracks)
+        self.assemble(env, p, tools, request, None, face_tracks)
     }
 
     /// [`Finishing::render_finish`] for the main render: when captions burn and no style is set,
@@ -384,9 +386,10 @@ impl Finishing {
         p: &Project,
         tools: &MediaTools,
         request: FinishRequest<'_>,
+        cancel: &Arc<AtomicBool>,
         face_tracks: impl FnOnce(bool) -> Result<Option<FaceTracks>, ProjectError>,
     ) -> Result<RenderFinish, ProjectError> {
-        self.assemble(env, p, tools, request, true, face_tracks)
+        self.assemble(env, p, tools, request, Some(cancel), face_tracks)
     }
 
     fn assemble(
@@ -395,7 +398,8 @@ impl Finishing {
         p: &Project,
         tools: &MediaTools,
         request: FinishRequest<'_>,
-        place_captions: bool,
+        // The main render's cancel flag; only that render places captions.
+        place_captions: Option<&Arc<AtomicBool>>,
         face_tracks: impl FnOnce(bool) -> Result<Option<FaceTracks>, ProjectError>,
     ) -> Result<RenderFinish, ProjectError> {
         let FinishRequest {
@@ -408,8 +412,11 @@ impl Finishing {
         let mut caption_style = caption_style_in_force(&settings);
         let mut caption_placement = Value::Null;
         // A dry run starts no media tool, so it reports no placement.
-        if place_captions && write && !track.cues.is_empty() && caption_style.is_none() {
-            (caption_style, caption_placement) = captions::placement::choose(p, tools, preset)?;
+        if let Some(cancel) = place_captions {
+            if write && !track.cues.is_empty() && caption_style.is_none() {
+                (caption_style, caption_placement) =
+                    captions::placement::choose(p, tools, preset, cancel)?;
+            }
         }
         let face_tracks = face_tracks(framing_auto_approves(&p.dir, env, !write)?)?;
         let color_dir = p.dir.join(RENDERS_DIR).join(".color");

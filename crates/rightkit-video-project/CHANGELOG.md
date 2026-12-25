@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- **Fixed:** cancelling a render did not stop automatic caption placement; it does now. Not compiled. (RightKit audit r12 V6)
+
 - **Fixed:** waveforms cached before the content check could still be served; they are computed again. Not compiled. (RightKit audit r12 V9)
 - **Changed:** placing narration registers (and so hashes) the asset once instead of twice. Not compiled. (RightKit audit r12 V11)
 

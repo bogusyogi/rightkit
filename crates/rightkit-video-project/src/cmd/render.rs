@@ -95,6 +95,7 @@ pub fn m_render<H: RenderHost>(
             preset,
             write: !dry_run,
         },
+        &cancel,
         |auto| host.face_tracks(&p, p.timeline(), preset, auto, progress),
     )?;
     let caption_placement = std::mem::take(&mut finish.caption_placement);
