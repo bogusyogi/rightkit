@@ -813,11 +813,34 @@ async fn lifecycle_start_stop_and_crash_events_carry_session_reason_and_time() {
     let p = s.new_page("about:blank").await.unwrap();
     let went = tokio::time::timeout(Duration::from_secs(5), p.goto("chrome://crash")).await;
     if !wait_kind(&events, LifecycleKind::Crash).await {
-        // A page that still answers did not crash; one that does not, crashed unreported.
+        // Late or never: give it a minute more, then say what the page and Chrome's processes do.
+        // Nothing here holds the lock across the panic: the session's last event is recorded in it.
+        let since = Instant::now();
+        let mut late = None;
+        while late.is_none() && since.elapsed() < Duration::from_secs(60) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let seen = events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == LifecycleKind::Crash);
+            late = seen.then(|| since.elapsed());
+        }
         let answers = tokio::time::timeout(Duration::from_secs(5), p.eval("1+1")).await;
+        let listed = Command::new("ps")
+            .args(["-eo", "pid,ppid,stat,wchan:32,args"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        let chrome: Vec<String> = listed
+            .lines()
+            .filter(|line| line.contains("--type=") || line.contains("crashpad"))
+            .map(|line| line.chars().take(200).collect())
+            .collect();
+        let seen = events.lock().unwrap().clone();
         panic!(
-            "no renderer crash event: goto said {went:?}; the page then said {answers:?}; events {:?}",
-            events.lock().unwrap()
+            "no renderer crash event in 10 s; after a further wait: {late:?}; goto said {went:?}; the page then said {answers:?}; events {seen:?}; processes:\n{}",
+            chrome.join("\n")
         );
     }
     {
