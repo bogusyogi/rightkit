@@ -1,6 +1,6 @@
 //! Typed input to a background shell passes the same destructive guard as a shell command. The
 //! shell reads typed text as a command, so a refused line must not reach the process.
-#![cfg(unix)]
+#![cfg(all(unix, feature = "host"))]
 
 use rightkit_agent_coding_tools::background_shell::{spawn_background, BgStore, ProcessTool};
 use rightkit_agent_coding_tools::context::ToolContext;
