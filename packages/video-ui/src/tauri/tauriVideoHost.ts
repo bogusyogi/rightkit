@@ -42,6 +42,9 @@ export function tauriVideoHost(): Required<VideoHost> {
   // The session commands run off the main thread in no fixed order; queued here so that a close
   // cannot overtake an open or a play made before it.
   const session = orderedQueue();
+  // The last open or close asked for.
+  let newest = 0;
+  const close = () => session(() => invoke<void>("playback_close"));
   return {
     engine: {
       // Tagged call from @rightkit/tauri-shell: events echo the tag, failures reject typed.
@@ -71,9 +74,21 @@ export function tauriVideoHost(): Required<VideoHost> {
       },
     },
     playback: {
-      open: (params) => session(() => invoke<PlaybackMeta>("playback_open", { params, toolsDir: null })),
+      open: (params) => {
+        const mine = ++newest;
+        return session(
+          () => invoke<PlaybackMeta>("playback_open", { params, toolsDir: null }),
+          // It answered after the page was told it failed: close it, unless something newer was asked.
+          () => {
+            if (mine === newest) close().catch(() => undefined);
+          },
+        );
+      },
       refreshFinishing: (dir) => invoke<PlaybackMeta | null>("playback_refresh_finishing", { dir, toolsDir: null }),
-      close: () => session(() => invoke<void>("playback_close")),
+      close: () => {
+        newest += 1;
+        return close();
+      },
       status: () => session(() => invoke<PlaybackMeta>("playback_status")),
       control: (cmd, value, value2) => session(() => invoke<PlaybackMeta>("playback_control", { cmd, value, value2 })),
       frame: () => invoke<ArrayBuffer | Uint8Array>("playback_frame"),

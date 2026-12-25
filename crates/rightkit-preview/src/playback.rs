@@ -1,5 +1,6 @@
 //! Process-wide playback state: one session at a time, and the rebuild that replaces it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -12,6 +13,8 @@ use crate::session::Session;
 #[derive(Default)]
 pub struct Playback {
     session: Mutex<Option<Session>>,
+    /// Counts every open as it starts and every close, so a slow open can tell it is out of date.
+    asked: AtomicU64,
     /// Serialises [`Playback::refresh`] rebuilds.
     refreshing: Mutex<()>,
 }
@@ -29,15 +32,32 @@ impl Playback {
         Ok(f(session))
     }
 
-    /// Makes `session` the open one and returns its status.
-    pub fn open(&self, session: Session) -> Result<Value, PreviewError> {
+    /// Numbers an open as it starts; hand the number to [`Playback::open`].
+    pub fn ticket(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether no open or close came after `ticket`.
+    fn is_latest(&self, ticket: u64) -> bool {
+        self.asked.load(Ordering::SeqCst) == ticket
+    }
+
+    /// Makes `session` the open one and returns its status. An open overtaken by a later open or
+    /// close drops its session and is refused.
+    pub fn open(&self, ticket: u64, session: Session) -> Result<Value, PreviewError> {
         let meta = session.status(Instant::now());
-        *self.lock()? = Some(session);
+        let mut guard = self.lock()?;
+        if !self.is_latest(ticket) {
+            return Err(bad("a later open or close replaced this playback_open"));
+        }
+        *guard = Some(session);
         Ok(meta)
     }
 
     pub fn close(&self) -> Result<(), PreviewError> {
-        *self.lock()? = None;
+        let mut guard = self.lock()?;
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        *guard = None;
         Ok(())
     }
 
@@ -90,5 +110,22 @@ impl Playback {
             session.control("play", 0.0, 0.0)?;
         }
         Ok(session.status(Instant::now()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Playback;
+
+    #[test]
+    fn a_later_open_or_close_overtakes_an_open() {
+        let playback = Playback::default();
+        let first = playback.ticket();
+        assert!(playback.is_latest(first));
+        let second = playback.ticket();
+        assert!(!playback.is_latest(first));
+        assert!(playback.is_latest(second));
+        playback.close().unwrap();
+        assert!(!playback.is_latest(second));
     }
 }
