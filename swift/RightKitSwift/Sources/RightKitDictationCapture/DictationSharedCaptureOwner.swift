@@ -137,7 +137,7 @@ where CommandKind: RawRepresentable & Equatable & Sendable, CommandKind.RawValue
         ownerClaim().release()
     }
 
-    fileprivate func ownerClaim() -> RecordingOwnerClaim {
+    public func ownerClaim() -> RecordingOwnerClaim {
         RecordingOwnerClaim(configuration: group, ttl: ownerTTL, owner: ownerHandle, record: record)
     }
 
@@ -168,7 +168,15 @@ private func retainingCapture(record: @escaping @Sendable (String, [String: Any]
     return WarmAudioCapture(configuration: configuration)
 }
 
-extension DictationSpeechCaptureHost where Self: DictationSharedCaptureOwner<CommandKind> {
+/// A ``DictationEngineCaptureOwnerState`` that holds the App Group recording lease.
+@MainActor
+public protocol DictationSharedCaptureOwnerState: DictationEngineCaptureOwnerState {
+    func ownerClaim() -> RecordingOwnerClaim
+}
+
+extension DictationSharedCaptureOwner: DictationSharedCaptureOwnerState {}
+
+extension DictationSpeechCaptureHost where Self: DictationSharedCaptureOwnerState {
     public func writeOwner() throws {
         try RecordingOwnership.claim(
             ownerClaim(),
