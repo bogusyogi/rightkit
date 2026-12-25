@@ -38,18 +38,7 @@ libc = "0.2"
 # OLE DB (Win32_System_Search + Win32_Storage_IndexServer for DBID), the SCM probe for the
 # WSearch service, and DeviceIoControl on a volume handle for the USN journal.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
-  "Win32_Foundation",
-  "Win32_Security",
-  "Win32_Storage_FileSystem",
-  "Win32_Storage_IndexServer",
-  "Win32_System_Com",
-  "Win32_System_IO",
-  "Win32_System_Ole",
-  "Win32_System_Search",
-  "Win32_System_Services",
-  "Win32_System_Variant",
-] }
+windows = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

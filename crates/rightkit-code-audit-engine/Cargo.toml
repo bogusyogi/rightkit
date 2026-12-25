@@ -33,7 +33,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 thiserror = { version = "2.0.21" }
 walkdir = { version = "2.5.0" }
 tokio-util = { version = "0.7.20", features = ["rt"] }
-tokio = { version = "1.54.1", features = ["full"] }
+tokio = { workspace = true }
 toml = { version = "1.1.8" }
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }

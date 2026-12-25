@@ -39,4 +39,4 @@ rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-web-session = { version = "0.2.0", path = "../rightkit-web-session" }
 serde_json = "1.0.154"
 # The bounded wait for iroh after this computer wakes (`run.rs`).
-tokio = { version = "1", default-features = false, features = ["time"] }
+tokio = { workspace = true }

@@ -22,7 +22,7 @@ serde_json = { version = "1" }
 globset = { version = "0.4" }
 thiserror = { version = "2" }
 toml = { version = "1.1" }
-tokio = { version = "1", features = ["net", "macros", "rt"] }
+tokio = { workspace = true }
 tree-sitter = { version = "0.27" }
 tree-sitter-bash = { version = "0.25" }
 rightkit-agent-engine-protocol = { version = ">=0.4.0, <0.6.0", path = "../rightkit-agent-engine-protocol" }

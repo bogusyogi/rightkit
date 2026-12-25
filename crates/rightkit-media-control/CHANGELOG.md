@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- Windows: use the shared RightKit Windows SDK 0.62 feature inventory, preserving the crate’s API and platform activation.
+
 ## 0.1.3
 - Add `restore_any_blocking(reason, timeout) -> bool`: `restore_any` that waits, up to `timeout`, until the worker has processed the restore and every command queued before it. The quit path calls it so players paused for a recording are resumed before the process exits (HeardRight #357). `restore_any` is unchanged. Additive.
 

@@ -38,7 +38,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 getrandom = "0.4"
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 rightkit-mcp = {version = "0.11.0", path = "../rightkit-mcp", optional = true}
 rightkit-db = { version = "0.5.12", default-features = false, path = "../rightkit-db", optional = true }
 
@@ -49,7 +49,7 @@ object = { version = "0.39.1", default-features = false, features = ["pe", "read
 # Grant-store tests link SQLite through the bundled build; the library leaves the provider to the host.
 rightkit-db = { version = "0.5.12", default-features = false, features = ["bundled"], path = "../rightkit-db" }
 tempfile = "3"
-tokio = {version = "1", features = ["full", "test-util"]}
+tokio = { workspace = true, features = ["test-util"] }
 
 [[bin]]
 name = "right-ctl"

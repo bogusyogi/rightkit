@@ -75,7 +75,7 @@ block2 = { version = "0.6.2", optional = true }
 # Windows file identity (volume serial + file id) read from an opened handle; see `commit.rs`. Only
 # that: the file replacement itself is rightkit-fs's.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true }
 
 # Test-only: the JSON wire-shape tests in model, inspect and compose (the optional normal
 # dependency of the same name exists only with `edit`).

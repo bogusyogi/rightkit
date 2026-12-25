@@ -39,7 +39,7 @@ rightkit-ocr = { version = "0.3.0", default-features = false, features = ["nativ
 serde = { version = "1.0.229", features = ["derive"] }
 # The command line rereads persisted f64 word timings; keep their exact values.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+tokio = { workspace = true }
 crossbeam-channel = "0.5.17"
 parking_lot = "0.13.0"
 url = "2.5.8"

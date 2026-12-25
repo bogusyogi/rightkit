@@ -36,5 +36,5 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 # The typed secret fill (`BrowserPage::fill_secret`) of rightkit-browser is always on for this crate's sessions.
 # tokio runs the crate's futures on a runtime that exists only while a session does.
 rightkit-browser = { version = "0.3.16", path = "../rightkit-browser", optional = true, features = ["secret-fill"] }
-tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 libc = "0.2"

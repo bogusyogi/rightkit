@@ -23,7 +23,7 @@ sha2 = { version = "0.11" }
 hex = { version = "0.4.3" }
 regex = { version = "1.13.1" }
 thiserror = { version = "2.0.20" }
-tokio = { version = "1.53.3", features = ["full"] }
+tokio = { workspace = true }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 toml = { version = "1.1", optional = true }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto", optional = true }
@@ -77,4 +77,4 @@ coding-os-keyring = ["coding", "rightkit-agent-coding-tools/os-keyring", "rightk
 
 [dev-dependencies]
 tempfile = { version = "3" }
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }

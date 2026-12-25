@@ -16,7 +16,7 @@ rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto", optional = tr
 async-trait = {version = "0.1", optional = true}
 serde = {version = "1", features = ["derive"], optional = true}
 serde_json = {version = "1", optional = true}
-tokio = {version = "1", features = ["io-util", "macros", "process", "sync", "time", "rt", "rt-multi-thread"], optional = true}
+tokio = { workspace = true, optional = true }
 tokio-util = {version = "0.7", optional = true}
 
 [features]
@@ -31,7 +31,7 @@ execution = ["dep:rightkit-crypto", "dep:async-trait", "dep:serde", "dep:serde_j
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security"] }
+windows = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

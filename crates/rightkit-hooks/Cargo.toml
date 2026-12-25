@@ -23,10 +23,10 @@ rightkit-child-process = {version = "0.5.7", path = "../rightkit-child-process",
 rightkit-env = {version = "0.1.0", path = "../rightkit-env", optional = true}
 rightkit-sys = {version = "0.1.0", path = "../rightkit-sys", optional = true}
 thiserror = {version = "2", optional = true}
-tokio = {version = "1", features = ["full"], optional = true}
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
-tokio = {version = "1", features = ["macros", "rt-multi-thread"]}
+tokio = { workspace = true }
 
 [package.metadata.rightkit]
 continuous = false

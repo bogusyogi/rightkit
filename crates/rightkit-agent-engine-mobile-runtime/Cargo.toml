@@ -31,7 +31,7 @@ rightkit-agent-orchestration = {version = "0.2.0", path = "../rightkit-agent-orc
 async-trait = {version = "0.1"}
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1"}
-tokio = {version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"]}
+tokio = { workspace = true }
 url = {version = "2"}
 git2 = {version = "0.21.0", default-features = false, features = ["vendored-libgit2"]}
 rightkit-http = {version = "0.4.0", default-features = false, features = ["async"], path = "../rightkit-http"}

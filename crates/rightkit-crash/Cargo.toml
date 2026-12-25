@@ -42,14 +42,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"], optio
 zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = [
-  "Win32_Foundation",
-  "Win32_Storage_FileSystem",
-  "Win32_System_Diagnostics_Debug",
-  "Win32_System_Kernel",
-  "Win32_System_Memory",
-  "Win32_System_Threading",
-] }
+windows-sys = { workspace = true }
 
 [package.metadata.rightkit]
 continuous = "held-resource"
