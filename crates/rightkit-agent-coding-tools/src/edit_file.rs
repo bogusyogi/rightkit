@@ -337,6 +337,14 @@ mod tests {
         ctx
     }
 
+    #[tokio::test]
+    async fn the_preview_shows_nothing_of_a_file_that_may_not_be_read() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "KEY=secret-value\n").unwrap();
+        let args = json!({"path": ".env", "old_string": "secret", "new_string": "other"});
+        assert_eq!(EditFileTool.preview(&args, &ctx(dir.path())).await, None);
+    }
+
     async fn read_hashline(ctx: &ToolContext, file: &std::path::Path, line: usize) -> String {
         let result = ReadFileTool
             .execute(json!({"path": file.to_str().unwrap()}), ctx)
