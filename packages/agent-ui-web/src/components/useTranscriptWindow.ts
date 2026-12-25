@@ -45,6 +45,41 @@ export function computeWindow(
   return { startIdx, endIdx: Math.min(endIdx, total), offsetTop, totalHeight }
 }
 
+function matchesQuery(msg: Msg, query: string): boolean {
+  return query !== '' && msg.text.toLowerCase().includes(query.toLowerCase())
+}
+
+export function matchingMessageIds(msgs: Msg[], query: string): string[] {
+  return msgs.filter(msg => matchesQuery(msg, query)).map(msg => msg.id)
+}
+
+/** The match `step` places on from `index`, wrapping at both ends; 0 when nothing matches. */
+export function stepMatch(index: number, count: number, step: 1 | -1): number {
+  return count === 0 ? 0 : (index + step + count) % count
+}
+
+// Search over a transcript; pass the result to useTranscriptWindow. A new query starts at its first match.
+export function useTranscriptSearch(msgs: Msg[]) {
+  const [searchQuery, setQuery] = useState('')
+  const [currentMatchIndex, setIndex] = useState(0)
+  const matchingIds = matchingMessageIds(msgs, searchQuery)
+  function setSearchQuery(query: string) {
+    setQuery(query)
+    setIndex(0)
+  }
+  function step(by: 1 | -1) {
+    setIndex(index => stepMatch(index, matchingIds.length, by))
+  }
+  return {
+    searchQuery,
+    setSearchQuery,
+    currentMatchIndex,
+    matchingIds,
+    previousMatch: () => step(-1),
+    nextMatch: () => step(1),
+  }
+}
+
 export interface TranscriptRow {
   msg: Msg
   highlighted: boolean
@@ -122,7 +157,7 @@ export function useTranscriptWindow({ msgs, searchQuery, currentMatchIndex, matc
 
   const { startIdx, endIdx, offsetTop, totalHeight } = virtual
   const rows: TranscriptRow[] = msgs.slice(startIdx, endIdx).map(m => {
-    const isMatch = !!(searchQuery && m.text.toLowerCase().includes(searchQuery.toLowerCase()))
+    const isMatch = matchesQuery(m, searchQuery)
     const isCurrent = isMatch && matchingIds[currentMatchIndex] === m.id
     return { msg: m, highlighted: isMatch, currentMatch: isCurrent }
   })

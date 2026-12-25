@@ -1,27 +1,12 @@
 import type { Attachment } from '../contexts/SessionContext.js'
 
 export interface CommandInfo { name: string; description: string; usage: string }
-export interface CommandResult {
-  success: boolean
-  output: string
-  action:
-    | 'none'
-    | 'clear_chat'
-    | 'compact_context'
-    | 'list_sessions'
-    | 'submit_message'
-    | 'conduct_goal'
-    | { none: null }
-    | { clear_chat: null }
-    | { compact_context: null }
-    | { switch_session: string }
-    | { list_sessions: null }
-    | { submit_message: string }
-    | { conduct_goal: string }
-}
 
-export function commandActionKind(action: CommandResult['action']) {
-  return typeof action === 'string' ? action : Object.keys(action)[0] ?? 'none'
+/** Commands to offer while the first word of the text is a command name being typed. */
+export function matchCommands<T extends { name: string }>(text: string, commands: readonly T[], limit = 8): T[] {
+  if (!text.startsWith('/') || text.includes(' ')) return []
+  const typed = text.slice(1).toLowerCase()
+  return commands.filter(command => command.name.toLowerCase().startsWith(typed)).slice(0, limit)
 }
 
 // ── Image helpers ─────────────────────────────────────────────────────────────
@@ -40,4 +25,17 @@ export async function fileToAttachment(file: File): Promise<Attachment | null> {
     reader.onerror = reject
     reader.readAsDataURL(file)
   })
+}
+
+/** Attachments for the accepted images among the files; a file that is not one, or cannot be read, is left out. */
+export async function filesToAttachments(files: ArrayLike<File>): Promise<Attachment[]> {
+  const results = await Promise.all(Array.from(files, file => fileToAttachment(file).catch(() => null)))
+  return results.filter((attachment): attachment is Attachment => attachment !== null)
+}
+
+/** Accepted images in a paste; null when it has none, so the host leaves the paste to the browser. */
+export function imageFilesFromClipboard(items: ArrayLike<Pick<DataTransferItem, 'type' | 'getAsFile'>>): File[] | null {
+  const images = Array.from(items).filter(item => ACCEPTED_TYPES.includes(item.type))
+  if (images.length === 0) return null
+  return images.map(item => item.getAsFile()).filter((file): file is File => file !== null)
 }

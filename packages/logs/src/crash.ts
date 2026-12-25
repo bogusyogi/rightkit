@@ -1,4 +1,5 @@
 import type { LogsClient, LogsInvoke } from './index.js';
+import { redactSignedQueryValues, redactUrlTokens } from './urls.js';
 
 /** Tauri command the app registers; it deserializes a `WindowErrorReport` and calls
  * `rightkit_crash::record_window_error`. */
@@ -93,29 +94,13 @@ const SCRUBBERS: Array<[RegExp, string]> = [
   [/([A-Za-z]:\\Users\\)[^\\/\s:)]+/g, '$1<user>'],
 ];
 
-function redactCrashUrls(text: string): string {
-  return text.replace(
-    /([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s"'<>`)\]},]+)/g,
-    (_match, scheme: string, token: string) => {
-      const beforeFragment = token.split('#')[0] ?? token;
-      const queryAt = beforeFragment.indexOf('?');
-      const head = queryAt >= 0 ? beforeFragment.slice(0, queryAt) : beforeFragment;
-      const slashAt = head.indexOf('/');
-      const authority = slashAt >= 0 ? head.slice(0, slashAt) : head;
-      const path = slashAt >= 0 ? head.slice(slashAt) : '';
-      const hostPort = authority.split('@').at(-1) ?? authority;
-      return `${scheme}${hostPort}${path}${queryAt >= 0 ? '?[redacted]' : ''}`;
-    },
-  );
-}
-
 /** Removes URL query/fragment, known secrets and secret-shaped text. Pure. */
 export function scrubWindowCrashText(text: string, redactValues: readonly string[] = []): string {
   let out = String(text ?? '');
   for (const secret of [...redactValues].filter(Boolean).sort((a, b) => b.length - a.length)) {
     out = out.split(secret).join('[redacted]');
   }
-  out = redactCrashUrls(out);
+  out = redactSignedQueryValues(redactUrlTokens(out));
   for (const [pattern, replacement] of SCRUBBERS) out = out.replace(pattern, replacement);
   return out;
 }

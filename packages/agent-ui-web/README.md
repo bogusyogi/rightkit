@@ -14,6 +14,7 @@ Rules, state and daemon connection for a browser client of a coding-agent daemon
 |---|---|
 | `@rightkit/agent-ui-web` | Every module whose exported names do not collide (generated barrel). |
 | `@rightkit/agent-ui-web/appName` | `setHostAppName`, `hostAppName`. |
+| `@rightkit/agent-ui-web/offlineShell.js` | Classic script for a service worker; defines `serveOfflineShell`. Serve the file and load it with `importScripts()`. |
 
 ## Peer dependencies
 
