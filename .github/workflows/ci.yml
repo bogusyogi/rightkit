@@ -284,6 +284,10 @@ jobs:
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
+      # A Server image lacks two permissions Windows 11 gives app containers; the script says which.
+      - name: Give app containers the Windows 11 device permissions
+        shell: pwsh
+        run: ./scripts/ci/appcontainer-devices.ps1
       - name: Gate shard
         timeout-minutes: 20
         shell: bash
