@@ -408,7 +408,7 @@ export const RUNTIME_PROOF_WORKLOADS = Object.freeze({
   "rightkit-job-queue": Object.freeze(["budget", "pool_budget"]),
   "rightkit-qa": Object.freeze(["budget"]),
   "rightkit-daemon": Object.freeze(["local", "remote-loopback"]),
-  "rightkit-tauri-shell": Object.freeze(["native-shell-wv2-0_38", "native-shell-wv2-0_39", "native-host-wv2-0_38", "native-host-wv2-0_39"]),
+  "rightkit-tauri-shell": Object.freeze(["native-shell-wv2-0_39", "native-host-wv2-0_39"]),
 });
 // Repeats per workload; a test asserts these equal WINDOW_POLICY in scripts/ci/local-runtime-proof.mjs.
 export const LOCAL_RUNTIME_MIN_REPEATS = 3;
