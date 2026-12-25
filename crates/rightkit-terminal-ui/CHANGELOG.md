@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.0
+
+- **Fixed** (not compiled): a pull request with no check run is no longer shown as "checks passing".
 - Approval card: nothing in its body is left out or cut at the right edge (command, diff, paths, reasons, the "always" rule); a body taller than the card moves with PageUp and PageDown, and allow is off until its last row has been on screen. Not compiled.
 - In "Show / hide models", Space on a searched list did nothing or flipped a model the wrong way; it now flips the row shown. Not compiled.
 - Reverting a deleted file in the diff review did not bring it back, and reverting a new file left it empty; both now restore the earlier state. Not compiled.
