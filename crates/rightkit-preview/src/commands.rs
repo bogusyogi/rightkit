@@ -134,26 +134,40 @@ pub async fn playback_refresh_finishing<R: Runtime>(
     .map_err(internal)?
 }
 
+// Close joins the render and decode threads, and status and control wait for the session that
+// `playback_frame` holds while it composes: none of them may run on the main thread.
+
 #[tauri::command]
-pub fn playback_close(preview: State<'_, Arc<Preview>>) -> Result<(), PreviewError> {
-    preview.playback().close()
+pub async fn playback_close(preview: State<'_, Arc<Preview>>) -> Result<(), PreviewError> {
+    let preview = Arc::clone(&preview);
+    tauri::async_runtime::spawn_blocking(move || preview.playback().close())
+        .await
+        .map_err(internal)?
 }
 
 #[tauri::command]
-pub fn playback_status(preview: State<'_, Arc<Preview>>) -> Result<Value, PreviewError> {
-    preview.playback().status()
+pub async fn playback_status(preview: State<'_, Arc<Preview>>) -> Result<Value, PreviewError> {
+    let preview = Arc::clone(&preview);
+    tauri::async_runtime::spawn_blocking(move || preview.playback().status())
+        .await
+        .map_err(internal)?
 }
 
 #[tauri::command]
-pub fn playback_control(
+pub async fn playback_control(
     preview: State<'_, Arc<Preview>>,
     cmd: String,
     value: Option<f64>,
     value2: Option<f64>,
 ) -> Result<Value, PreviewError> {
-    preview
-        .playback()
-        .control(&cmd, value.unwrap_or(0.0), value2.unwrap_or(0.0))
+    let preview = Arc::clone(&preview);
+    tauri::async_runtime::spawn_blocking(move || {
+        preview
+            .playback()
+            .control(&cmd, value.unwrap_or(0.0), value2.unwrap_or(0.0))
+    })
+    .await
+    .map_err(internal)?
 }
 
 /// See [`crate::set_gain`].
