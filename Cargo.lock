@@ -11322,7 +11322,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.20"
+version = "0.5.21"
 dependencies = [
  "libc 0.2.191",
  "tempfile",
