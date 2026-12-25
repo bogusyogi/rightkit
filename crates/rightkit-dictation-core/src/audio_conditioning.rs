@@ -1,3 +1,3 @@
-//! Capture-side conditioning of PCM before ASR: `rightkit-audio` owns the code.
+//! Capture-side conditioning of PCM before ASR: `rightkit-vad` owns the code.
 
-pub use rightkit_audio::conditioning::{condition_for_asr, rms};
+pub use rightkit_vad::conditioning::{condition_for_asr, rms};

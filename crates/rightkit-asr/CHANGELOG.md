@@ -4,7 +4,7 @@ All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
-- `conditioning` is now a re-export of `rightkit-audio::conditioning` (new dependency, without capture); paths and behaviour are unchanged. Not compiled. (RightKit audit.)
+- `conditioning` is now a re-export of `rightkit-vad::conditioning`; paths and behaviour are unchanged. Not compiled. (RightKit audit.)
 - The keyword-spotting C surface is now the only copy: `rightkit-dictation-ffi` forwards to it, and its tests moved here. Not compiled. (RightKit audit C5)
 - The numpy log-mel oracle of the CoreML front end and its filter bank move into `scripts/` from a host app. Not part of the published package.
 - German and Portuguese transcripts lost the word "um" ("Ich treffe dich um fünf"). Only "uh" is now removed unless the speech is known to be English (`strip_mandatory_fillers_text_for`, additive); Parakeet has no language, so English speakers will see "um" again there. Not compiled.

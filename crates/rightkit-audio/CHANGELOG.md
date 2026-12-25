@@ -2,7 +2,6 @@
 
 ## 0.4.9
 
-- New `conditioning` module: `condition_for_asr` and `rms`, moved from `rightkit-dictation-core`. Not compiled. (RightKit audit.)
 - Additive, moved from a host, not compiled: `setup::calibration_engine::require_engine`.
 - Fix: on macOS, memory could build up on long-lived threads that read or requested microphone permission. Those calls now drain their own autorelease pool. Not compiled.
 - A voice calibration recording left by a crash is removed at the next start, after a reboot too. `pcm_dir` must now be a folder only this computer writes. Not compiled.

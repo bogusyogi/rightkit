@@ -1,4 +1,4 @@
-//! ASR-facing audio conditioning of mono PCM, the one front end every app feeds Parakeet.
+//! Sample level and conditioning before speech detection and recognition, of mono PCM.
 //! `rightkit-asr` and `rightkit-dictation-core` re-export it.
 
 /// Apply the app's ASR-facing audio conditioning policy to a mono f32 buffer.

@@ -19,6 +19,7 @@
 //!   dropped, because Silero is recurrent. A scorer failure yields `None`
 //!   ("unknown"), never silence.
 
+pub mod conditioning;
 #[cfg(feature = "silero")]
 mod scorer;
 #[cfg(feature = "silero")]
