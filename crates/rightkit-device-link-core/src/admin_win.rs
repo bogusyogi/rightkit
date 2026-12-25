@@ -22,6 +22,8 @@ const ERROR_PIPE_BUSY: i32 = 231;
 const BUSY_TRIES: u32 = 30;
 const PING_BUSY_TRIES: u32 = 5;
 const PING_DEADLINE: Duration = Duration::from_secs(1);
+/// Longer than the service waits for the command to end before it answers.
+const STOP_DEADLINE: Duration = Duration::from_secs(45);
 
 /// What the host's installed service is called. No field has a default.
 #[derive(Clone, Copy, Debug)]
@@ -216,6 +218,29 @@ impl WindowsService {
             .read_until(b'\n', &mut line)
             .map_err(|_| Exchange::Unknown)?;
         serde_json::from_slice(&line).map_err(|_| Exchange::Unknown)
+    }
+
+    /// Has the service end this phone's command, and returns once it has ended. With no service
+    /// installed and running, nothing of it runs.
+    fn stop_phone(&'static self, phone_id: &str) -> Result<(), PhoneError> {
+        let (tx, rx) = mpsc::channel();
+        let request = json!({ "v": 1, "op": "stop", "phoneId": phone_id });
+        std::thread::Builder::new()
+            .name("admin-stop".into())
+            .spawn(move || {
+                let reply = self.exchange(request, None);
+                match tx.send(reply) {
+                    Ok(()) | Err(mpsc::SendError(_)) => {}
+                }
+            })
+            .map_err(|_| self.unanswered())?;
+        match rx.recv_timeout(STOP_DEADLINE) {
+            Ok(Ok(reply)) if reply.get("ok") == Some(&Value::Bool(true)) => Ok(()),
+            Ok(Ok(reply)) => Err(self.refused(&reply)),
+            Ok(Err(Exchange::NotSent(e))) if e.code == self.not_installed().code => Ok(()),
+            Ok(Err(Exchange::NotSent(e))) => Err(e),
+            Ok(Err(Exchange::Unknown)) | Err(_) => Err(self.unanswered()),
+        }
     }
 
     fn refused(&self, reply: &Value) -> PhoneError {
@@ -473,6 +498,9 @@ impl rightkit_owner_approvals::OwnerKeyService for WindowsService {
 }
 
 impl Elevator for WinElevator {
+    fn switch_off(&self, phone_id: &str) -> Result<(), PhoneError> {
+        self.0.stop_phone(phone_id)
+    }
     fn mode(&self) -> &'static str {
         "service"
     }

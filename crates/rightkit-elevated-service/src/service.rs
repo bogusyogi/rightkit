@@ -358,6 +358,16 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             "another approved command is running; try again when it ends",
         );
     };
+    // Held until this function returns, so a switch-off is answered only when the command is over.
+    let Some(phone) = str_field(request, "phoneId", 128) else {
+        return refusal("invalid", "the request is incomplete");
+    };
+    let Some(_claim) = run::claim(phone, issued) else {
+        return refusal(
+            "revoked",
+            "administrator access was switched off; nothing ran",
+        );
+    };
     // Used up only now: a refusal above leaves the approval to be sent again.
     match consume(&format!("n:{nonce}")) {
         Ok(true) => {}
@@ -502,6 +512,23 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
     }
 }
 
+/// How long a switch-off waits for the phone's command to end before saying it has not.
+const SWITCH_OFF_LIMIT: Duration = Duration::from_secs(30);
+
+fn handle_stop(request: &Value) -> Value {
+    let Some(phone) = str_field(request, "phoneId", 128) else {
+        return refusal("invalid", "the phone is missing");
+    };
+    if run::switch_off(phone, now_ms(), SWITCH_OFF_LIMIT) {
+        json!({ "ok": true })
+    } else {
+        refusal(
+            "still_running",
+            "the command did not end; it may still be running",
+        )
+    }
+}
+
 fn handle_line(line: &[u8], pid: u32) -> Value {
     let Ok(mut request) = serde_json::from_slice::<Value>(line) else {
         return refusal("invalid", "the request is not JSON");
@@ -537,6 +564,12 @@ fn handle_line(line: &[u8], pid: u32) -> Value {
             ownerkeys::list()
         }
         Some("run") => handle_run(&request, password, pid),
+        Some("stop") => {
+            if let Some(text) = password {
+                wipe_string(text);
+            }
+            handle_stop(&request)
+        }
         _ => {
             if let Some(text) = password {
                 wipe_string(text);
@@ -1209,6 +1242,13 @@ mod tests {
             || {},
         ));
         drop(stuck);
+    }
+
+    #[test]
+    fn a_stop_names_its_phone_and_answers_at_once_when_nothing_runs() {
+        assert_eq!(handle_line(br#"{"op":"stop"}"#, 1)["code"], "invalid");
+        let reply = handle_line(br#"{"op":"stop","phoneId":"dev_idle"}"#, 1);
+        assert_eq!(reply["ok"], true);
     }
 
     #[test]

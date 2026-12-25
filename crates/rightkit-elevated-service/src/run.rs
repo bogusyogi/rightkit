@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Read;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
@@ -21,8 +22,9 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
@@ -72,12 +74,27 @@ struct Active {
     /// The running program's job handle. It is listed only while its `Listed` lives, so the handle
     /// is open whenever it is read under the lock.
     job: Option<usize>,
+    /// The phone whose command is claimed, until its program and everything it started has ended.
+    phone: Option<String>,
+    /// That phone was switched off: its program is ended, or never resumed.
+    halted: bool,
+    /// When each phone was last switched off; a command asked for up to then does not start.
+    switched_off: BTreeMap<String, u64>,
 }
+
+/// The most phones whose switch-off is remembered.
+const SWITCHED_OFF_MAX: usize = 256;
 
 static ACTIVE: Mutex<Active> = Mutex::new(Active {
     stopping: false,
     job: None,
+    phone: None,
+    halted: false,
+    switched_off: BTreeMap::new(),
 });
+
+/// Signalled when a claimed command has ended.
+static ENDED: Condvar = Condvar::new();
 
 /// Held only for a few statements, never across a wait, so `stop` cannot deadlock with a run.
 fn active() -> MutexGuard<'static, Active> {
@@ -92,11 +109,105 @@ impl Drop for Listed {
     }
 }
 
-/// Lists the job for `stop`. `None` once the service is stopping: the program must not be resumed.
+fn end_job(active: &Active) {
+    if let Some(job) = active.job {
+        // SAFETY: a listed job handle is open, and it stays listed while this lock is held.
+        let ended = unsafe { TerminateJobObject(HANDLE(job as *mut c_void), 1) };
+        if let Err(error) = ended {
+            crate::service::log("warn", &format!("the job was not ended: {error}"));
+        }
+    }
+}
+
+/// A phone's command, from before it starts until it has ended.
+pub struct Claim(());
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut active = active();
+        active.phone = None;
+        active.halted = false;
+        drop(active);
+        ENDED.notify_all();
+    }
+}
+
+/// Names the phone whose command is about to run. `None` where that phone was switched off after it
+/// asked. Call it while holding the run lock, and keep the result until the program has ended.
+pub fn claim(phone: &str, asked_ms: u64) -> Option<Claim> {
+    let mut active = active();
+    if active
+        .switched_off
+        .get(phone)
+        .is_some_and(|at| asked_ms <= *at)
+    {
+        return None;
+    }
+    active.phone = Some(phone.to_string());
+    active.halted = false;
+    Some(Claim(()))
+}
+
+/// Switches one phone's commands off: none asked for up to `now_ms` starts, and the running one is
+/// ended with everything it started. `true` once none of it is left, `false` if some still is after
+/// `limit`.
+pub fn switch_off(phone: &str, now_ms: u64, limit: Duration) -> bool {
+    let mut active = active();
+    if active.switched_off.len() >= SWITCHED_OFF_MAX
+        && !active.switched_off.contains_key(phone)
+        && let Some(oldest) = active
+            .switched_off
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(phone, _)| phone.clone())
+    {
+        active.switched_off.remove(&oldest);
+    }
+    active.switched_off.insert(phone.to_string(), now_ms);
+    if active.phone.as_deref() != Some(phone) {
+        return true;
+    }
+    active.halted = true;
+    end_job(&active);
+    let (_active, waited) = ENDED
+        .wait_timeout_while(active, limit, |active| active.halted)
+        .unwrap_or_else(|e| e.into_inner());
+    !waited.timed_out()
+}
+
+/// Returns once no process of the job is left: ending a job is not immediate, and the program may
+/// have started others.
+fn wait_empty(job: &Owned) {
+    loop {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: `job.0` is the job handle `job` owns, and `info` is the structure this class
+        // fills, with its own size.
+        let asked = unsafe {
+            QueryInformationJobObject(
+                Some(job.0),
+                JobObjectBasicAccountingInformation,
+                std::ptr::addr_of_mut!(info).cast::<c_void>(),
+                size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                None,
+            )
+        };
+        match asked {
+            Ok(()) if info.ActiveProcesses > 0 => std::thread::sleep(Duration::from_millis(20)),
+            Ok(()) => return,
+            Err(error) => {
+                crate::service::log("warn", &format!("the job could not be asked: {error}"));
+                return;
+            }
+        }
+    }
+}
+
+/// Lists the job for `stop` and `switch_off`. `None` once the service is stopping or the claiming
+/// phone is switched off: the program must not be resumed.
 /// Declare the result after `job`, so that it is dropped before the handle closes.
 fn list_job(job: &Owned) -> Option<Listed> {
     let mut active = active();
-    if active.stopping {
+    if active.stopping || active.halted {
         return None;
     }
     active.job = Some(job.0.0 as usize);
@@ -108,13 +219,7 @@ fn list_job(job: &Owned) -> Option<Listed> {
 pub fn stop() {
     let mut active = active();
     active.stopping = true;
-    if let Some(job) = active.job {
-        // SAFETY: a listed job handle is open, and it stays listed while this lock is held.
-        let ended = unsafe { TerminateJobObject(HANDLE(job as *mut c_void), 1) };
-        if let Err(error) = ended {
-            crate::service::log("warn", &format!("the job was not ended: {error}"));
-        }
-    }
+    end_job(&active);
 }
 
 /// Whether `stop` has been called: from then on the service takes no new work.
@@ -471,7 +576,14 @@ pub fn execute(
         }
         let Some(_listed) = list_job(&job) else {
             end_suspended(&process);
-            return Err(failed("the service is stopping; nothing ran"));
+            return Err(if stopping() {
+                failed("the service is stopping; nothing ran")
+            } else {
+                refused(
+                    "revoked",
+                    "administrator access was switched off; nothing ran",
+                )
+            });
         };
         ResumeThread(thread.0);
         drop(out_w);
@@ -502,10 +614,18 @@ pub fn execute(
         // Ending a job is not immediate. Return only once the process is gone: the caller releases
         // the pinned files when this function returns.
         WaitForSingleObject(process.0, INFINITE);
+        wait_empty(&job);
+        let halted = active().halted;
         let (mut stdout, cut_out) = out_reader.join().unwrap_or_default();
         let (mut stderr, cut_err) = err_reader.join().unwrap_or_default();
         scrub(&mut stdout, secret);
         scrub(&mut stderr, secret);
+        if halted {
+            return Err(refused(
+                "revoked",
+                "administrator access was switched off while the command ran; it was ended, and what it had done by then stays done",
+            ));
+        }
         Ok(Outcome {
             exit_code: (!timed_out).then_some(code as i32),
             stdout: String::from_utf8_lossy(&stdout).into_owned(),
@@ -527,6 +647,47 @@ pub fn temp_dir(data: &Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// This process's own token: enough to start a program the way the service does.
+    fn own_token() -> Owned {
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let mut token = HANDLE::default();
+        // SAFETY: the pseudo handle of this process is always valid, and `token` is a local.
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token) }.unwrap();
+        Owned(token)
+    }
+
+    #[test]
+    fn switching_a_phone_off_ends_its_command_and_what_that_started() {
+        let claim = claim("dev_on", 10).unwrap();
+        let runner = std::thread::spawn(move || {
+            let _claim = claim;
+            let root = std::env::var("SystemRoot").unwrap();
+            let cmd = format!(r"{root}\System32\cmd.exe");
+            // `ping` is a second process, holding the output pipe for two minutes.
+            let line = format!("\"{cmd}\" /d /c ping -n 120 127.0.0.1");
+            let env = crate::policy::environment(&std::env::temp_dir());
+            execute(&own_token(), &cmd, &line, &root, &env, b"unused")
+        });
+        let started = std::time::Instant::now();
+        while active().job.is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(30) && !runner.is_finished(),
+                "the command did not start"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(switch_off("dev_on", 20, Duration::from_secs(20)));
+        assert!(matches!(
+            runner.join().unwrap(),
+            Err(RunError::Refused("revoked", _))
+        ));
+        assert!(started.elapsed() < Duration::from_secs(60));
+        // What was asked for before the switch-off never starts; a later one and other phones do.
+        assert!(super::claim("dev_on", 15).is_none());
+        drop(super::claim("dev_on", 21).unwrap());
+        drop(super::claim("dev_other", 5).unwrap());
+    }
 
     fn logon_failure(code: u32) -> windows::core::Error {
         windows::core::Error::from(windows::core::HRESULT::from_win32(code))

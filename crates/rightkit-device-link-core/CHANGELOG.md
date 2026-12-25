@@ -6,7 +6,7 @@
 
 - Fixed (not compiled), Linux: a keyring that exists but fails to read gives its error; it no longer leads to a new identity in a file, which every paired device would see as a stranger.
 
-- Security (not compiled), Unix: switching a phone's administrator access off now stops a command it approved, before the next step or while it runs. On Windows nothing is sent to the elevated service after the switch-off, the wait for a busy pipe included; a command the service already received runs to its end, since the service takes no stop.
+- Security (not compiled), Unix: switching a phone's administrator access off now stops a command it approved, before the next step or while it runs. On Windows nothing is sent to the elevated service after the switch-off, the wait for a busy pipe included, and the service is told to end the phone's command and everything it started (`Elevator::switch_off`, `rightkit-elevated-service` `stop`); `set_admin_access` returns `stop_unconfirmed` where that cannot be confirmed.
 
 - Fixed (not compiled): the files of one phone transfer together stay within its announced total; each was compared alone.
 

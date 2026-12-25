@@ -3,7 +3,6 @@
     "rust:rightkit-agent-server": "Two findings are open (rightkit#2960): a browser the agent's own tool opens during a pause does not pause, and a chat's account rule trusts the client's threadStarted."
   },
   "windows": {
-    "rust:rightkit-device-link-core": "Switching admin access off does not stop a command Pulse's admin service already received (K-027-3); that needs a stop request in the service (rightkit#2960).",
     "rust:rightkit-agent-server": "Two findings are open (rightkit#2960): a browser the agent's own tool opens during a pause does not pause, and a chat's account rule trusts the client's threadStarted."
   }
 }

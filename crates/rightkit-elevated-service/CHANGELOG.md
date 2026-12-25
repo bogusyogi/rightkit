@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- New, not compiled: `stop` with a `phoneId` ends that phone's running command and every process it started, and answers only when none is left; a command the phone asked for before it does not start. `still_running` says it could not be confirmed. A stopped command answers `revoked`.
 - Security, not compiled: what runs is the file that was checked. After looking a path up as the program that asked, the service holds that same file, by its volume and identity, and starts it and names it to the program by its own path, never by the caller's drive letters. The working folder is held the same way. A client that connects at the identification level is told so.
 - Security, not compiled: paths are looked up as the program that asked, not as SYSTEM, so a command naming a file it cannot read is refused; device and verbatim names, a name ending in a space or dot, a rooted link target and a defined drive letter are refused; keys with no owner on record are removed at install. A client that connects without allowing impersonation is refused.
 - Security, not compiled: a working folder, program or file that is not on a local drive, directly or through a link, is refused before the service opens it; a phone-key file that cannot be read is no longer written over; the approval is used up only after the busy and locked-out refusals; uninstall and a change of owner remove the approval keys; `admin.log` is rotated at 4 MiB.

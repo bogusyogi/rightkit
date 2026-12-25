@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,7 +11,7 @@ use rightkit_owner_approvals::admin_sig;
 use serde_json::{Value, json};
 
 use crate::chat_confirm::{APPROVAL_ID_PREFIX, ChatConfirms, ConfirmConfig, Submission};
-use crate::phone_admin::{Admin, AdminState, Elevator};
+use crate::phone_admin::{Admin, Elevator};
 use crate::phone_attachment::HeldAttachment;
 use crate::phone_typing;
 use crate::policy::is_phone_platform;
@@ -245,6 +244,7 @@ impl Phone {
     ) -> Result<(), PhoneError> {
         let written = self.policy.set_admin(device_id, pairing_id, allow);
         let mut revocation: Result<(), PhoneError> = Ok(());
+        let mut stopped: Result<(), PhoneError> = Ok(());
         #[cfg(not(unix))]
         if allow && written.is_ok() {
             revocation = admin_sig::clear_local_revocation(&self.admin_root, device_id);
@@ -252,18 +252,10 @@ impl Phone {
         if !allow && written.is_ok() {
             revocation = admin_sig::revoke_device_local(&self.admin_root, device_id, now_ms());
             lock(&self.offers).remove(device_id);
-            for entry in lock(&self.admin.entries).iter() {
-                if matches!(entry.state, AdminState::Running)
-                    && entry
-                        .approver
-                        .as_ref()
-                        .is_some_and(|(d, p)| d == device_id && p == pairing_id)
-                {
-                    entry.cancel.store(true, Ordering::SeqCst);
-                }
-            }
+            let elevator = lock(&self.elevator).clone();
+            stopped = self.admin.switch_off(&*elevator, device_id, pairing_id);
         }
-        written.and(revocation)
+        written.and(stopped).and(revocation)
     }
 
     pub fn admin_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
