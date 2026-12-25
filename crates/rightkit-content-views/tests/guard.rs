@@ -4,7 +4,6 @@
 //! asked with `--run`, on a desktop where a window disturbs nobody.
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,7 +22,7 @@ fn lines(log: &Log) -> Vec<String> {
     log.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
-/// The page asks, reports through its title, then tries to leave. Only its first load does: a page that is put back stays.
+/// The page asks, reports through its title, then tries to leave.
 fn hostile(port: u16) -> String {
     format!(
         "<title>start</title><script>(async () => {{
@@ -38,20 +37,24 @@ fn hostile(port: u16) -> String {
     )
 }
 
-fn answer(mut stream: TcpStream, port: u16, loads: &AtomicU32, asked: &Log) -> std::io::Result<()> {
+fn answer(mut stream: TcpStream, port: u16, asked: &Log) -> std::io::Result<()> {
     let mut first = String::new();
     BufReader::new(stream.try_clone()?).read_line(&mut first)?;
     let path = first.split(' ').nth(1).unwrap_or("").to_owned();
     add(asked, path.clone());
     let (status, body) = match path.as_str() {
-        "/" if loads.fetch_add(1, Ordering::SeqCst) == 0 => ("200 OK", hostile(port)),
-        "/" => ("200 OK", "<title>put back</title>".into()),
-        "/bounce" => ("302 Found", String::new()),
+        "/" => ("200 OK", hostile(port)),
+        "/bounce" | "/redirecting" => ("302 Found", String::new()),
         _ => ("200 OK", "<title>OUTSIDE</title>".into()),
+    };
+    let outside = if path == "/redirecting" {
+        "out-start"
+    } else {
+        "out-popup"
     };
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nLocation: http://localhost:{port}/out-popup\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nLocation: http://localhost:{port}/{outside}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
 }
@@ -66,9 +69,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (asked, refused, titles) = (Log::default(), Log::default(), Log::default());
     let server_log = asked.clone();
     std::thread::spawn(move || {
-        let loads = AtomicU32::new(0);
         for stream in listener.incoming().flatten() {
-            if let Err(error) = answer(stream, port, &loads, &server_log) {
+            if let Err(error) = answer(stream, port, &server_log) {
                 eprintln!("serve: {error}");
             }
         }
@@ -77,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (refusing, refusals) = std::sync::mpsc::channel::<String>();
     let (off, seen) = (refused.clone(), titles.clone());
     let profile = std::env::temp_dir().join(format!("content-views-guard-{}", std::process::id()));
+    let redirecting = profile.with_extension("redirecting");
     let app = tauri::Builder::default()
         .setup(move |app| {
             tauri::window::WindowBuilder::new(app, "main")
@@ -122,6 +125,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 whole,
             )?;
+            views.create(
+                ViewSpec {
+                    key: "b".into(),
+                    url: Url::parse(&format!("http://127.0.0.1:{port}/redirecting"))?,
+                    profile: ProfileSlot {
+                        data_dir: redirecting,
+                        store_id: store_id("guard-redirect"),
+                    },
+                    allow: Arc::new(|url| url.host_str() == Some("127.0.0.1")),
+                    policy: OriginPolicy::Enforce,
+                    user_agent: None,
+                    popup_title: "popup".into(),
+                },
+                whole,
+            )?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 // Up to the page leaving, then until nothing more happens (its popup closes, the last page returns).
@@ -146,16 +164,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let says = |what: &str| answered.is_some_and(|title| title.contains(what));
                 let mac = cfg!(target_os = "macos");
                 let checks = [
+                    (
+                        "a start page that redirects away is refused once",
+                        refused.iter().filter(|p| *p == "/out-start").count() == 1,
+                    ),
+                    ("its view is closed on macOS", !mac || !views.exists("b")),
                     ("the page asked", answered.is_some()),
                     ("nothing was granted", !says("granted")),
                     ("nothing was left waiting", !says("no answer")),
                     ("leaving was refused", refused.iter().any(|p| p == "/out-page")),
+                    // macOS closes a view whose page left; Windows stops it from leaving.
                     (
-                        "the view is on the allowed site",
-                        at.starts_with("http://127.0.0.1"),
+                        "the view is closed or still on the allowed site",
+                        if mac {
+                            !views.exists("a")
+                        } else {
+                            at.starts_with("http://127.0.0.1")
+                        },
                     ),
                     ("no popup stayed open", popups == 0),
-                    // Windows may send the request before it refuses, and drops it; macOS replaces the page once it has loaded.
+                    // Windows may send the request before it refuses, and drops it; macOS closes the view once the page has arrived.
                     (
                         "the outside page was never shown",
                         mac || !titles.iter().any(|title| title == "OUTSIDE"),

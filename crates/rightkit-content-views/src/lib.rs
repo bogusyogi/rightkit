@@ -10,8 +10,9 @@
 //! - **Origin policy.** Every top-level navigation and every popup is checked by the caller's
 //!   allow function. `Log` lets it through and reports it; `Enforce` blocks it. Windows asks before
 //!   the main frame loads. macOS asks for every frame without saying which, so there a web page is
-//!   judged when it takes over the main frame, and is replaced by the last allowed one. `about:` is
-//!   exempt, a `blob:` page is judged by the origin that made it, and `data:` has no exemption.
+//!   judged when it takes over the main frame: its first request has been sent by then, and a refused
+//!   one closes the view or popup and is reported. `about:` is exempt, a `blob:` page is judged by
+//!   the origin that made it, and `data:` has no exemption.
 //! - **Popups** (`window.open`, used by sign-in and payment pages) open as separate windows that
 //!   inherit the opener's configuration and profile, are held to the same origin and download
 //!   rules, are capped per view, and close with it. A popup's own popups are refused.
@@ -303,7 +304,7 @@ impl<R: Runtime> ContentViews<R> {
         });
         let guard_popup = guard.clone();
         let guard_page = guard.clone();
-        let last_allowed = Mutex::new(spec.url.clone());
+        let closing = AtomicBool::new(false);
         let held_labels = Arc::clone(&self.held);
         held(&held_labels).remove(&label);
 
@@ -320,16 +321,7 @@ impl<R: Runtime> ContentViews<R> {
                     }
                     return;
                 }
-                let mut last = last_allowed.lock().unwrap_or_else(|p| p.into_inner());
-                if guard_page.may_stay(page.url()) {
-                    if (guard_page.allow)(page.url()) {
-                        *last = page.url().clone();
-                    }
-                } else if wv.navigate(last.clone()).is_err() {
-                    // Replaced, not asked to go back: the page cannot refuse. A view that cannot be
-                    // steered must not keep showing it.
-                    close_later(&guard_page.app, guard_page.view_label.clone());
-                }
+                guard_page.committed(page.url(), &guard_page.view_label, &closing);
             })
             .on_new_window(move |url, features| guard_popup.new_window(url, features))
             .on_document_title_changed(move |_wv, title| {
@@ -517,14 +509,36 @@ impl<R: Runtime> Guard<R> {
     /// Asked before a load. False cancels it.
     fn before_load(&self, url: &Url) -> bool {
         let web = matches!(url.scheme(), "http" | "https");
-        // An embedded frame may be anyone's; `may_stay` judges the page itself.
+        // An embedded frame may be anyone's; `committed` judges the page itself.
         (ASKED_FOR_EVERY_FRAME && web) || self.navigation(url)
     }
 
-    /// Asked once a page has taken over the main frame. False means it must be replaced.
-    /// Where only the main frame is asked about, `before_load` has judged it already.
-    fn may_stay(&self, url: &Url) -> bool {
-        !ASKED_FOR_EVERY_FRAME || self.navigation(url)
+    /// Asked once a page has taken over the main frame of the view or popup `label`. Where only the main frame is asked
+    /// about, `before_load` has judged it already.
+    fn committed(&self, url: &Url, label: &str, closing: &AtomicBool) {
+        if !ASKED_FOR_EVERY_FRAME {
+            return;
+        }
+        let verdict = on_commit(permitted(self.allow.as_ref(), url), self.policy, closing);
+        if verdict == Commit::Nothing {
+            return;
+        }
+        let close = (verdict == Commit::CloseAndReport).then(|| {
+            let popups = (label == self.view_label).then(|| self.popups.clone());
+            (self.app.clone(), label.to_owned(), popups)
+        });
+        let (hook, key, refused) = (self.on_off_list.clone(), self.key.clone(), url.clone());
+        tauri::async_runtime::spawn(async move {
+            // Closed before the report, so the host hears of a view that is going. No other page is put in its place:
+            // the refused one could cancel that, or a redirect could bring it back for ever.
+            if let Some((app, label, popups)) = close {
+                close_now(&app, &label);
+                for popup in popups.map(|p| p.close(&key)).unwrap_or_default() {
+                    close_now(&app, &popup);
+                }
+            }
+            hook(&key, &refused);
+        });
     }
 
     /// Whether `url` may load. A refused URL is reported, and let through under `Log`.
@@ -562,6 +576,7 @@ impl<R: Runtime> Guard<R> {
             POPUP_SEQ.fetch_add(1, Ordering::Relaxed)
         );
         let (refused_label, page_label) = (label.clone(), label.clone());
+        let closing = AtomicBool::new(false);
         let built =
             WebviewWindowBuilder::new(&self.app, label.clone(), WebviewUrl::External(blank))
                 .window_features(features)
@@ -576,8 +591,8 @@ impl<R: Runtime> Guard<R> {
                     go
                 })
                 .on_page_load(move |_window, page| {
-                    if page.event() == PageLoadEvent::Started && !guard_page.may_stay(page.url()) {
-                        close_later(&guard_page.app, page_label.clone());
+                    if page.event() == PageLoadEvent::Started {
+                        guard_page.committed(page.url(), &page_label, &closing);
                     }
                 })
                 .on_download(|_wv, event| allows_download(&event))
@@ -597,18 +612,43 @@ impl<R: Runtime> Guard<R> {
     }
 }
 
+/// What a page that has taken over the main frame calls for.
+#[derive(Debug, PartialEq, Eq)]
+enum Commit {
+    Nothing,
+    Report,
+    CloseAndReport,
+}
+
+/// Under `Enforce` the first refused page closes its view, and `closing` makes that happen once: whatever the view still
+/// loads before it is gone is ignored.
+fn on_commit(allowed: bool, policy: OriginPolicy, closing: &AtomicBool) -> Commit {
+    if allowed {
+        Commit::Nothing
+    } else if policy == OriginPolicy::Log {
+        Commit::Report
+    } else if closing.swap(true, Ordering::SeqCst) {
+        Commit::Nothing
+    } else {
+        Commit::CloseAndReport
+    }
+}
+
 /// Close a view or popup once its own callback has returned.
 fn close_later<R: Runtime>(app: &AppHandle<R>, label: String) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let closed = match app.get_webview_window(&label) {
-            Some(window) => window.close(),
-            None => app.get_webview(&label).map_or(Ok(()), |view| view.close()),
-        };
-        if let Err(e) = closed {
-            eprintln!("close {label}: {e}");
-        }
-    });
+    tauri::async_runtime::spawn(async move { close_now(&app, &label) });
+}
+
+/// Not to be called from a web view callback.
+fn close_now<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    let closed = match app.get_webview_window(label) {
+        Some(window) => window.close(),
+        None => app.get_webview(label).map_or(Ok(()), |view| view.close()),
+    };
+    if let Err(e) = closed {
+        eprintln!("close {label}: {e}");
+    }
 }
 
 /// A page's request for a device permission is refused without a prompt. Autoplay and local fonts
@@ -748,6 +788,18 @@ mod tests {
         assert!(table.close("a").is_empty());
         // The refused build freed the slot, and a view opened again under the key takes popups.
         assert!(table.begin("a").unwrap().commit("p-2".into()));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn a_refused_start_that_redirects_closes_once_and_is_reported_once() {
+        let closing = AtomicBool::new(false);
+        let enforce = |allowed| on_commit(allowed, OriginPolicy::Enforce, &closing);
+        assert_eq!(enforce(true), Commit::Nothing);
+        assert_eq!(enforce(false), Commit::CloseAndReport);
+        assert_eq!(enforce(false), Commit::Nothing);
+        let log = on_commit(false, OriginPolicy::Log, &AtomicBool::new(false));
+        assert_eq!(log, Commit::Report);
     }
 
     // rk-test: pure

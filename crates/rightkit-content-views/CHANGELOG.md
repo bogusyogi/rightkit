@@ -7,7 +7,7 @@
 - `data:` is no longer exempt from the allow rule, and `blob:` is judged by the origin that made it. Popups follow the view's navigation and download rules; a popup's own popups are refused.
 - `ContentViews::new` takes a `ViewsConfig` (parent, prefix, popup prefix, popup cap). `Rect::clamped` replaces NaN.
 - Camera, microphone, screen capture, location, notifications, clipboard reading, sensors, MIDI, automatic downloads, file access and window management are refused without a prompt. Autoplay and protected playback keep the engine's rule.
-- On macOS an embedded frame from another site now loads; until now every frame was held to the allow rule. The main page is judged once it starts loading and, if refused, replaced by the last allowed one, so its first request has already been sent.
+- On macOS an embedded frame from another site now loads; until now every frame was held to the allow rule. The main page is judged once it starts loading: a refused one closes the view or popup and is reported once. Its first request has already been sent, with that slot's cookies.
 - A pause request stays in force until the view is shown again (`PAUSE_MEDIA`, `RELEASE_MEDIA`).
 - A popup that leaves the allowed sites closes. A view or popup is closed after its own callback returns.
 - `tests/guard.rs` puts a hostile page in a real view. It opens windows, so it runs only with `--test guard -- --run`.
