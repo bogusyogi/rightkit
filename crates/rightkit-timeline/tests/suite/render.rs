@@ -121,3 +121,14 @@ fn ntsc_project_frame_counts_use_one_rule() {
     assert_eq!(plan.total_frames, 30);
     assert_eq!(plan.audio.total, fps.frame_to_ticks(30));
 }
+
+#[test]
+fn linked_camera_audio_is_heard_once() {
+    let s = store_with(vec![
+        video_source("cam", 10.0, true),
+        insert("c", "cam", 0, 0.0, 2.0),
+        narration("n", "cam", 0.0, 0.0, 2.0, Some("c")),
+    ]);
+    let plan = compile(s.timeline()).unwrap();
+    assert_eq!(plan.audio.layers.len(), 1, "{:?}", plan.audio.layers);
+}
