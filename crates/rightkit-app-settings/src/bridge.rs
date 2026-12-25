@@ -996,6 +996,9 @@ impl DefaultOnSetting {
     /// The choice stored in `document`, or `None` when nothing is stored yet.
     pub fn stored(&self, document: &Document) -> Result<Option<bool>, String> {
         let stored = document.get().map_err(|e| e.to_string())?;
+        if stored.is_none() && document.damaged() {
+            return Err("the settings file is damaged".into());
+        }
         Ok(stored.map(|state| {
             state
                 .value
@@ -1006,7 +1009,8 @@ impl DefaultOnSetting {
     }
 
     /// The choice for a reader that runs before the app opens its settings: off when the document
-    /// cannot be opened (`None`) or read, for the person may have turned it off.
+    /// cannot be opened (`None`) or read, for the person may have turned it off. A damaged document is
+    /// replaced by one that holds that off.
     pub fn persisted(&self, document: Option<&Document>, fallback: impl FnOnce() -> bool) -> bool {
         self.startup(document, fallback)
     }
@@ -1028,7 +1032,16 @@ impl DefaultOnSetting {
         match self.stored(document) {
             Ok(Some(enabled)) => enabled,
             Ok(None) => fallback(),
-            Err(_) => false,
+            Err(_) => {
+                // The next write sets a damaged file aside, and a new one without this key reads as on.
+                if document.damaged() {
+                    let mut off = Map::new();
+                    off.insert(self.key.to_string(), Value::Bool(false));
+                    // A failed write leaves the file damaged, which reads as off again.
+                    document.patch(0, &Value::Object(off), None).ok();
+                }
+                false
+            }
         }
     }
 }
@@ -1173,6 +1186,18 @@ mod legacy_settings_tests {
         let flag = DefaultOnSetting::new("diagnostics");
         assert!(!flag.persisted(None, || true));
         assert!(!flag.startup(None, || true));
+
+        // Damaged with no backup: off, and the off is what the next reader and writer find.
+        let folder = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            folder.path().join("settings.json"),
+            b"{ \"diagnostics\": fal",
+        )
+        .expect("write");
+        let document = open(folder.path());
+        assert!(flag.stored(&document).is_err());
+        assert!(!flag.startup(Some(&document), || true));
+        assert_eq!(flag.stored(&document), Ok(Some(false)));
         flag.apply(None, |_| panic!("no document"));
     }
 }

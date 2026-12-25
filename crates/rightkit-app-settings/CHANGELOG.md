@@ -1,6 +1,7 @@
 # Changelog
 ## 0.4.7
 
+- Security, not compiled: a damaged settings file with no backup no longer reads as nothing chosen for a default-on switch: it reads off and the off is saved; `SettingsBackend::damaged` added.
 - Security, not compiled: saves run one at a time, so a failed save's undo cannot take away another's change (`apply` must not save through the same bridge); `DefaultOnSetting` reads as off when its document cannot be opened or read; a command file is taken before it runs, so an unwritable result cannot run it again; an oversized command file is refused; the policy is checked before `text_command`.
 - Tests: each notch command reaches its own effect. Not compiled or run.
 - Additive, moved from a host, not compiled: `SettingsView::opted_in`, a switch that is off until set.

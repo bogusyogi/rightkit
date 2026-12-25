@@ -292,9 +292,11 @@ impl CommandChannel {
         let command = self
             .parse(text)
             .filter(|command| self.policy.is_owner_command(&command.name))?;
-        Some(match host.owner_text_command(&command, text) {
-            Some(outcome) => outcome,
-            None => self.gated(&command, true, host),
+        Some(match self.policy.refusal(&command, true) {
+            Some(reason) => Outcome::Rejected(reason),
+            None => host
+                .owner_text_command(&command, text)
+                .unwrap_or_else(|| host.apply(&command)),
         })
     }
 
