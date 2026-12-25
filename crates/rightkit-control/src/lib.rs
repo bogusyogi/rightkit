@@ -17,3 +17,5 @@ pub use service::{builder, owner_session, CommandError, Control, OwnerSession};
 #[cfg(all(target_os = "macos", feature = "live-window-test"))]
 #[doc(hidden)]
 pub use service::live;
+
+// Check branch only: selects this crate for a hosted run; never merged.
