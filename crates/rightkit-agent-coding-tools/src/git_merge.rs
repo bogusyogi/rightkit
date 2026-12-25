@@ -545,6 +545,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn merge_abort_keeps_a_change_the_merge_did_not_touch() {
+        let (dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "a\n", "a");
+        commit_file(&repo, "b.txt", "base\n", "b");
+        let base = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.branch("feature", &base, false).unwrap();
+        commit_file(&repo, "b.txt", "main change\n", "main change");
+        repo.set_head("refs/heads/feature").unwrap();
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout.force();
+        repo.checkout_head(Some(&mut checkout)).unwrap();
+        commit_file(&repo, "b.txt", "feature change\n", "feature change");
+        std::fs::write(dir.path().join("a.txt"), "own work\n").unwrap();
+
+        let run = |operation: &'static str| {
+            let ctx = ctx(dir.path(), PermissionMode::Bypass);
+            async move {
+                let args = json!({"operation": operation, "source": "main"});
+                GitMergeTool.execute(args, &ctx).await
+            }
+        };
+        let started = run("merge_start").await;
+        assert!(started.content.contains("conflicts"), "{}", started.content);
+        let aborted = run("merge_abort").await;
+        assert!(!aborted.is_error, "{}", aborted.content);
+
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(read("a.txt"), "own work\n");
+        assert_eq!(read("b.txt").replace("\r\n", "\n"), "feature change\n");
+        assert_eq!(repo.state(), git2::RepositoryState::Clean);
+    }
+
+    #[tokio::test]
     async fn merge_conflicts_never_auto_resolved_and_requires_explicit_resolution() {
         let (dir, repo) = init_repo();
         commit_file(&repo, "a.txt", "base\n", "base");
