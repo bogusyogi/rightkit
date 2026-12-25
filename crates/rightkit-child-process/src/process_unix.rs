@@ -513,7 +513,11 @@ fn run_watchdog(
             if events.iter().any(|e| e.ident == supervisor as usize) {
                 parent_dead = true;
             } else if count == 0 {
-                libc::_exit(0); // the window passed: the child left on its own
+                // The window passed: the child left on its own. What it left in the group keeps
+                // the supervisor watched, looking again each window, until the group is empty.
+                if libc::kill(-child, 0) != 0 {
+                    libc::_exit(0);
+                }
             } else if events.iter().any(|e| e.ident == child as usize) {
                 child_left = true;
             }
@@ -617,10 +621,11 @@ fn run_watchdog(
         };
         // `ESRCH` for the supervisor: it died before the watch began, so act at once.
         let mut parent_dead = !polling && parent_open_error == libc::ESRCH;
+        let mut child_left = false;
         while !parent_dead {
             if polling {
                 parent_dead = gone(-1, supervisor, 0);
-                if !parent_dead && gone(-1, child, 0) {
+                if !parent_dead && (child_left || gone(-1, child, 0)) {
                     // Same window as below: a child killed by the death signal goes with the
                     // supervisor.
                     libc::nanosleep(
@@ -630,12 +635,14 @@ fn run_watchdog(
                         },
                         std::ptr::null_mut(),
                     );
-                    if !gone(-1, supervisor, 0) {
+                    if gone(-1, supervisor, 0) {
+                        parent_dead = true;
+                    } else if libc::kill(-child, 0) != 0 {
                         libc::_exit(0);
+                    } else {
+                        child_left = true;
                     }
-                    parent_dead = true;
-                }
-                if !parent_dead {
+                } else if !parent_dead {
                     libc::nanosleep(&step, std::ptr::null_mut());
                 }
                 continue;
@@ -652,7 +659,9 @@ fn run_watchdog(
                     revents: 0,
                 },
             ];
-            let ready = libc::poll(entries.as_mut_ptr(), 2, -1);
+            // Once the child has left, the supervisor alone is polled, a window at a time.
+            let (watched, millis) = if child_left { (1, 200) } else { (2, -1) };
+            let ready = libc::poll(entries.as_mut_ptr(), watched, millis);
             if ready < 0 {
                 if errno() == libc::EINTR {
                     continue;
@@ -661,20 +670,17 @@ fn run_watchdog(
             }
             if entries[0].revents != 0 {
                 parent_dead = true;
+            } else if child_left {
+                // What the child left in its group keeps the supervisor watched until the group
+                // is empty.
+                if libc::kill(-child, 0) != 0 {
+                    libc::_exit(0);
+                }
             } else if entries[1].revents != 0 {
                 // The direct child's death signal fires with the supervisor's exit, so a child
-                // exit can be reported a moment before the supervisor's: give the supervisor a
-                // short window before deciding the child left on its own.
-                let mut parent = libc::pollfd {
-                    fd: parent_fd,
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                if libc::poll(&mut parent, 1, 200) > 0 && parent.revents != 0 {
-                    parent_dead = true;
-                } else {
-                    libc::_exit(0); // the child left first: nothing to do
-                }
+                // exit can be reported a moment before the supervisor's: the next look gives the
+                // supervisor a window before deciding the child left on its own.
+                child_left = true;
             }
         }
         // The child itself is no guide here: the direct child's death signal fires

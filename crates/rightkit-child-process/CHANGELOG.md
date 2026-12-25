@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.22
+- **Security, not compiled:** the parent-death watchdog ended 200 ms after a group's leader left, so a member still running was not ended when the supervisor died later. It now watches the supervisor until the group is empty.
+
 ## 0.5.21
 - **Security, not compiled:** `run_git_read` refuses `git grep` with `-O` or `--open-files-in-pager`, also shortened or in a cluster; only the process limit, which does not hold root on Linux, stopped the program before.
 
