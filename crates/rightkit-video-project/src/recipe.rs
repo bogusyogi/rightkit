@@ -226,7 +226,7 @@ fn missing_stages(project: &Project, done: &Map<String, Value>) -> Vec<&'static 
             };
             match record.get("cards") {
                 Some(cards) => json!(project.timeline().cards) != *cards,
-                None => !still_applied(project, record),
+                None => !still_applied(project, record) || all_removed(project, record),
             }
         })
         .collect()
@@ -270,6 +270,18 @@ fn remove_added(dir: &Path, record: &Value, drop_bed: bool) -> Result<usize, Pro
             .map_err(|e| bad(format!("cut: {e}")))?;
     }
     Ok(start)
+}
+
+/// Whether every clip the recorded step created has been taken off the timeline.
+fn all_removed(project: &Project, record: &Value) -> bool {
+    let (on_video, on_audio) = clip_ids(project);
+    let (video, audio) = (recorded(record, "video"), recorded(record, "audio"));
+    let (created, on) = if video.is_empty() {
+        (audio, on_audio)
+    } else {
+        (video, on_video)
+    };
+    !created.is_empty() && created.iter().all(|id| !on.contains(id))
 }
 
 /// Whether anything was edited after the recipe's own last edit.
@@ -527,7 +539,7 @@ pub fn run<H: RecipeHost>(
         let missing = missing_stages(&p, &st.done);
         if !missing.is_empty() {
             return Err(bad(format!(
-                "recipe.run stopped: what it added in step {} is no longer on the timeline (undone or edited over). Nothing was changed. Redo it and run again, or run with keep_timeline: true to render the timeline as it is.",
+                "recipe.run stopped: what it added in step {} is no longer on the timeline (undone, removed or edited over). Nothing was changed. Bring it back and run again, or run with keep_timeline: true to render the timeline as it is.",
                 missing.join(", ")
             )));
         }
@@ -541,7 +553,7 @@ pub fn run<H: RecipeHost>(
                 return Err(bad("recipe.run stopped: the recipe changed and the timeline was edited since the last run, so cutting again would put the new cut in front of those edits. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
             }
             if recorded(cut, "video").is_empty() && recorded(cut, "audio").is_empty() {
-                return Err(bad("recipe.run stopped: the recipe changed and the clips of the earlier cut were not recorded, so it cannot be replaced. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
+                return Err(bad("recipe.run stopped: the recipe changed and it owns no clips of an earlier cut to replace (the timeline was left as it is), so cutting again would add in front of what is there. Nothing was changed. Run with keep_timeline: true to render the timeline as it is.".to_string()));
             }
         }
     }
@@ -1217,6 +1229,54 @@ mod tests {
         let mut project = Project::open(changed.path(), Access::Write).unwrap();
         project.undo(None).unwrap();
         assert_eq!(clip_ids(&project), first);
+    }
+
+    #[test]
+    fn keep_timeline_owns_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        project_with_video(dir.path());
+        let first = cut(dir.path(), "natural");
+        let keep = json!({"style": "natural", "keep_timeline": true});
+        run(&Host, dir.path(), &keep, false, &mut |_| {}).unwrap();
+        let changed = run(
+            &Host,
+            dir.path(),
+            &json!({"style": "tight"}),
+            false,
+            &mut |_| {},
+        );
+        assert!(changed.is_err());
+        assert_eq!(
+            clip_ids(&Project::open(dir.path(), Access::Read).unwrap()),
+            first
+        );
+    }
+
+    #[test]
+    fn a_timeline_emptied_by_hand_is_neither_skipped_nor_cut_again() {
+        let dir = tempfile::tempdir().unwrap();
+        project_with_video(dir.path());
+        let (video, audio) = cut(dir.path(), "natural");
+        let mut project = Project::open(dir.path(), Access::Write).unwrap();
+        for clip_id in audio {
+            project.edit(Action::RemoveAudioClip { clip_id }).unwrap();
+        }
+        for clip_id in video {
+            project.edit(Action::RemoveClip { clip_id }).unwrap();
+        }
+        drop(project);
+        for style in ["natural", "tight"] {
+            let run = run(
+                &Host,
+                dir.path(),
+                &json!({"style": style}),
+                false,
+                &mut |_| {},
+            );
+            assert!(run.is_err(), "{style}");
+        }
+        let after = clip_ids(&Project::open(dir.path(), Access::Read).unwrap());
+        assert!(after.0.is_empty() && after.1.is_empty());
     }
 
     #[test]
