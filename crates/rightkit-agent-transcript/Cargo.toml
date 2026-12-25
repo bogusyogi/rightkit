@@ -18,6 +18,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
 regex = { version = "1" }
+# The one table of secret shapes.
+rightkit-logs = { version = "0.4.9", default-features = false, path = "../rightkit-logs" }
 rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 
 [dev-dependencies]

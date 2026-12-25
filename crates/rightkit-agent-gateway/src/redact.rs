@@ -4,7 +4,8 @@
 //! `chat_read` returns. It is a net for the common cases, not a guarantee: a secret in a form it
 //! does not know passes through, and so does the partial prefix of one that a length cut split.
 //!
-//! Redacted, each replaced by `[redacted]`:
+//! Redacted, each replaced by `[redacted]`: every shape and named value of
+//! `rightkit_logs::secrets` (a named value from 8 characters), and:
 //! A known key prefix whose run of key characters reaches the end of the text or the `…(truncated)`
 //! marker is redacted at any length, so the per-turn cut cannot leave the start of a key.
 //! * `sk-` keys (OpenAI, Anthropic: `sk-proj-`, `sk-ant-`): `sk-` and 20 or more key characters;
@@ -31,6 +32,7 @@
 //! names, such as a pairing key. A gateway runs it as its release gate: seed fake secrets, run
 //! every method, and fail if it finds one in an output or the audit log.
 
+use rightkit_logs::secrets as shared;
 use std::ops::Range;
 
 const MASK: &str = "[redacted]";
@@ -145,6 +147,14 @@ fn plain_secrets(bytes: &[u8]) -> Vec<Range<usize>> {
         from = end;
     }
     orphan_pem_ends(bytes, from..bytes.len(), &mut found);
+    // The workspace's shapes and names, on top of the pass above, which keeps the cut-off and
+    // terminal-colour rules. Key blocks stay this module's, which bounds them to `CONTEXT`.
+    found.extend(
+        shared::find(bytes, |value, _| value.len() >= 8)
+            .into_iter()
+            .filter(|secret| secret.shape != shared::Shape::PrivateKey)
+            .map(|secret| secret.start..secret.end),
+    );
     found
 }
 

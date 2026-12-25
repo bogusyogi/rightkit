@@ -15,6 +15,8 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+# The one table of secret shapes.
+rightkit-logs = { version = "0.4.9", default-features = false, path = "../rightkit-logs" }
 rightkit-context-core = { version = "0.2.0", path = "../rightkit-context-core" }
 rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
 rightkit-context-provider-sdk = { version = "0.2.0", path = "../rightkit-context-provider-sdk" }

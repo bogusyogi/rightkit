@@ -1,10 +1,12 @@
 //! Shared secret detection (A195).
 //!
-//! Pure scanner used by the engine's reversible redactor (model boundary) and
-//! by the storage layer's irreversible persistence redaction. It reports byte
-//! spans of secrets; callers decide the replacement. Raw values are never
-//! logged or retained here.
+//! Used by the engine's reversible redactor (model boundary) and by the storage
+//! layer's irreversible persistence redaction. The shapes themselves are the
+//! workspace's one table, `rightkit_logs::secrets`; this module is the engine's
+//! policy over it: which named values count and what stands for a secret.
+//! Raw values are never logged or retained here.
 
+use rightkit_logs::secrets::{self, Shape};
 use std::borrow::Cow;
 
 /// Prefix shared by every redaction placeholder.
@@ -13,17 +15,6 @@ pub const SECRET_PLACEHOLDER_OPEN: &str = "[[CR_SECRET_";
 pub const SECRET_PLACEHOLDER_CLOSE: &str = "]]";
 
 const MIN_ASSIGNED_VALUE_LEN: usize = 8;
-const NAME_KEYWORDS: &[&str] = &[
-    "SECRET",
-    "TOKEN",
-    "PASSWORD",
-    "PASSWD",
-    "API_KEY",
-    "APIKEY",
-    "PRIVATE_KEY",
-    "ACCESS_KEY",
-    "CREDENTIAL",
-];
 
 /// One detected secret: byte range `start..end` of the scanned text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,295 +24,39 @@ pub struct SecretSpan {
     pub kind: &'static str,
 }
 
-fn is_tok(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'
-}
-
-fn classify(run: &str, after_bearer: bool) -> Option<&'static str> {
-    let len = run.len();
-    if run.starts_with("sk-ant-") && len >= 20 {
-        return Some("ANTHROPIC");
-    }
-    if run.starts_with("sk-") && len >= 20 {
-        return Some("APIKEY");
-    }
-    if run.starts_with("gh")
-        && matches!(
-            run.as_bytes().get(2),
-            Some(b'p' | b'o' | b'u' | b's' | b'r')
-        )
-        && run.as_bytes().get(3) == Some(&b'_')
-        && len >= 20
-    {
-        return Some("GITHUB");
-    }
-    if run.starts_with(concat!("github", "_pat_")) && len >= 30 {
-        return Some("GITHUB");
-    }
-    if (run.starts_with("AKIA") || run.starts_with("ASIA"))
-        && len == 20
-        && run
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    {
-        return Some("AWS");
-    }
-    if run.starts_with("AIza") && len == 39 {
-        return Some("GOOGLE");
-    }
-    if run.starts_with("xox")
-        && len >= 15
-        && matches!(
-            run.as_bytes().get(3),
-            Some(b'b' | b'a' | b'p' | b'r' | b's')
-        )
-        && run.as_bytes().get(4) == Some(&b'-')
-    {
-        return Some("SLACK");
-    }
-    if run.starts_with("eyJ") && len >= 30 {
-        let parts: Vec<&str> = run.split('.').collect();
-        if parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) {
-            return Some("JWT");
-        }
-    }
-    if after_bearer && len >= 16 {
-        return Some("BEARER");
-    }
-    None
-}
-
-fn name_is_secretish(name: &str) -> bool {
-    let norm = name.to_ascii_uppercase().replace('-', "_");
-    NAME_KEYWORDS.iter().any(|k| norm.contains(k))
-}
-
-/// Weaker key-like names (`KEY`, `AUTH`, `PASS`, ...). A value after one of these is a secret only
-/// when it also looks random (see [`looks_random`]), so plain settings such as `key: name` stay.
-const WEAK_NAME_KEYWORDS: &[&str] = &["KEY", "AUTH", "PASS", "PWD", "SIGNATURE", "COOKIE"];
-
-fn name_is_weakly_secretish(name: &str) -> bool {
-    let norm = name.to_ascii_uppercase().replace('-', "_");
-    WEAK_NAME_KEYWORDS.iter().any(|k| norm.contains(k))
-}
-
-/// A long value with mixed character classes and high per-character entropy: a generated token,
-/// not a word, a path, a URL or a version string.
-fn looks_random(value: &str) -> bool {
-    const MIN_RANDOM_LEN: usize = 24;
-    if value.len() < MIN_RANDOM_LEN
-        || value.starts_with(SECRET_PLACEHOLDER_OPEN)
-        || value.starts_with(['/', '.', '~'])
-        || value.contains("://")
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b))
-    {
-        return false;
-    }
-    let classes = [
-        value.bytes().any(|b| b.is_ascii_lowercase()),
-        value.bytes().any(|b| b.is_ascii_uppercase()),
-        value.bytes().any(|b| b.is_ascii_digit()),
-    ]
-    .into_iter()
-    .filter(|present| *present)
-    .count();
-    if classes < 2 {
-        return false;
-    }
-    let mut counts = [0usize; 256];
-    for b in value.bytes() {
-        counts[b as usize] += 1;
-    }
-    let len = value.len() as f64;
-    let entropy: f64 = counts
-        .iter()
-        .filter(|&&c| c > 0)
-        .map(|&c| {
-            let p = c as f64 / len;
-            -p * p.log2()
-        })
-        .sum();
-    entropy >= 3.5
-}
-
-fn ends_with_bearer(prefix: &str) -> bool {
-    let b = prefix.as_bytes();
-    b.len() >= 7 && b[b.len() - 7..].eq_ignore_ascii_case(b"bearer ")
-}
-
-/// A quote with the backslashes before it: none in plain text, one in JSON inside a string, three
-/// one level further in.
-#[derive(Clone, Copy)]
-struct Quote {
-    mark: u8,
-    escapes: usize,
-    end: usize,
-}
-
-impl Quote {
-    fn at(b: &[u8], start: usize) -> Option<Self> {
-        let mut i = start;
-        while i < b.len() && b[i] == b'\\' {
-            i += 1;
-        }
-        (i < b.len() && matches!(b[i], b'"' | b'\'')).then(|| Self {
-            mark: b[i],
-            escapes: i - start,
-            end: i + 1,
-        })
-    }
-
-    /// Whether `self` ends the value `open` began: the same mark at the same level (escaped
-    /// backslashes may stand before it), or any quote of a level further out.
-    fn closes(self, open: Self) -> bool {
-        self.escapes < open.escapes
-            || (self.mark == open.mark && self.escapes % (2 * (open.escapes + 1)) == open.escapes)
-    }
-}
-
-/// Byte span of the value in `NAME=value`, `NAME: value`, `"name": "value"`
-/// style assignments, where `name_end` is the end of the name token.
-fn assigned_value_span(s: &str, name_end: usize) -> Option<(usize, usize)> {
-    let b = s.as_bytes();
-    let n = b.len();
-    let mut i = Quote::at(b, name_end).map_or(name_end, |quote| quote.end);
-    while i < n && b[i] == b' ' {
-        i += 1;
-    }
-    if i >= n || (b[i] != b'=' && b[i] != b':') {
-        return None;
-    }
-    i += 1;
-    while i < n && b[i] == b' ' {
-        i += 1;
-    }
-    let open = Quote::at(b, i);
-    i = open.map_or(i, |quote| quote.end);
-    let vs = i;
-    while i < n && !b[i].is_ascii_whitespace() && !matches!(b[i], b',' | b';' | b'}' | b']') {
-        if let Some(quote) = Quote::at(b, i) {
-            if open.is_none_or(|open| quote.closes(open)) {
-                break;
-            }
-            i = quote.end;
-        } else if b[i] == b'\\' {
-            while i < n && b[i] == b'\\' {
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-    }
-    if i > vs {
-        Some((vs, i))
-    } else {
-        None
-    }
-}
-
-fn pem_spans(text: &str) -> Vec<SecretSpan> {
-    let mut spans = Vec::new();
-    let mut base = 0usize;
-    while let Some(rel) = text[base..].find("-----BEGIN ") {
-        let begin = base + rel;
-        let after = &text[begin..];
-        let header_end = match after[11..].find("-----") {
-            Some(e) => e + 11 + 5,
-            None => break,
-        };
-        if !after[..header_end].contains("PRIVATE KEY") {
-            base = begin + header_end;
-            continue;
-        }
-        // Unterminated block: redact through end of text (fail closed).
-        let block_end = match after.find("-----END ") {
-            Some(e) => after[e + 9..]
-                .find("-----")
-                .map(|x| e + 9 + x + 5)
-                .unwrap_or(after.len()),
-            None => after.len(),
-        };
-        spans.push(SecretSpan {
-            start: begin,
-            end: begin + block_end,
-            kind: "PRIVATEKEY",
-        });
-        base = begin + block_end;
-    }
-    spans
-}
-
 /// Find every secret in `text`, as non-overlapping spans sorted by start.
 pub fn find_secrets(text: &str) -> Vec<SecretSpan> {
-    let pem = pem_spans(text);
-    let in_pem = |i: usize| pem.iter().any(|s| i >= s.start && i < s.end);
-    let bytes = text.as_bytes();
-    let n = bytes.len();
-    let mut found: Vec<SecretSpan> = Vec::new();
-    let mut i = 0usize;
-    while i < n {
-        if !is_tok(bytes[i]) {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < n && is_tok(bytes[i]) {
-            i += 1;
-        }
-        let mut end = i;
-        while end > start && bytes[end - 1] == b'.' {
-            end -= 1;
-        }
-        if end == start || in_pem(start) {
-            continue;
-        }
-        let run = &text[start..end];
-        if let Some(kind) = classify(run, ends_with_bearer(&text[..start])) {
-            found.push(SecretSpan { start, end, kind });
-            continue;
-        }
-        if !name_is_secretish(run) && name_is_weakly_secretish(run) {
-            if let Some((vs, ve)) = assigned_value_span(text, end) {
-                if looks_random(&text[vs..ve]) {
-                    found.push(SecretSpan {
-                        start: vs,
-                        end: ve,
-                        kind: "ASSIGNED",
-                    });
-                    i = ve;
-                }
-            }
-        }
-        if name_is_secretish(run) {
-            if let Some((vs, ve)) = assigned_value_span(text, end) {
-                let value = &text[vs..ve];
-                if value.len() >= MIN_ASSIGNED_VALUE_LEN
-                    && !value.starts_with(SECRET_PLACEHOLDER_OPEN)
-                {
-                    found.push(SecretSpan {
-                        start: vs,
-                        end: ve,
-                        kind: "ASSIGNED",
-                    });
-                    i = ve;
-                }
-            }
-        }
+    secrets::find(text.as_bytes(), |value, _| {
+        value.len() >= MIN_ASSIGNED_VALUE_LEN
+    })
+    .into_iter()
+    .map(|found| SecretSpan {
+        start: found.start,
+        end: found.end,
+        kind: kind(found.shape),
+    })
+    .collect()
+}
+
+/// The word in the placeholder of a secret of `shape`.
+fn kind(shape: Shape) -> &'static str {
+    match shape {
+        Shape::PrivateKey => "PRIVATEKEY",
+        Shape::Anthropic => "ANTHROPIC",
+        Shape::GitHub => "GITHUB",
+        Shape::GitLab => "GITLAB",
+        Shape::Aws => "AWS",
+        Shape::Google => "GOOGLE",
+        Shape::OAuth => "OAUTH",
+        Shape::Slack => "SLACK",
+        Shape::Package => "PACKAGE",
+        Shape::Jwt => "JWT",
+        Shape::Bearer => "BEARER",
+        Shape::Telegram => "TELEGRAM",
+        Shape::UrlPassword => "URLPASSWORD",
+        Shape::Assigned => "ASSIGNED",
+        _ => "APIKEY",
     }
-    found.extend(pem);
-    found.sort_by_key(|s| (s.start, std::cmp::Reverse(s.end)));
-    // `PRIVATE_KEY="-----BEGIN ..."` is both an assigned value and a PEM block. Callers slice
-    // between spans, so spans that overlap become one.
-    let mut spans: Vec<SecretSpan> = Vec::with_capacity(found.len());
-    for span in found {
-        match spans.last_mut() {
-            Some(last) if span.start < last.end => last.end = last.end.max(span.end),
-            _ => spans.push(span),
-        }
-    }
-    spans
 }
 
 /// Whether `value`, stored under `name` in structured data (a JSON member), is a secret as a
@@ -331,10 +66,10 @@ pub fn is_secret_value(name: &str, value: &str) -> bool {
     if name.contains(SECRET_PLACEHOLDER_OPEN) || value.contains(SECRET_PLACEHOLDER_OPEN) {
         return false;
     }
-    if name_is_secretish(name) {
+    if secrets::is_secret_name(name.as_bytes()) {
         value.len() >= MIN_ASSIGNED_VALUE_LEN
     } else {
-        name_is_weakly_secretish(name) && looks_random(value)
+        secrets::is_weak_secret_name(name.as_bytes()) && secrets::looks_random(value.as_bytes())
     }
 }
 

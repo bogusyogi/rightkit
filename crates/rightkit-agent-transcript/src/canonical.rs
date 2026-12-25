@@ -57,6 +57,7 @@ const PARSER_SOURCES: &[(&str, &[u8])] = &[
     ("lib.rs", include_bytes!("lib.rs")),
     ("parser.rs", include_bytes!("parser.rs")),
     ("redact.rs", include_bytes!("redact.rs")),
+    ("secrets.rs", rightkit_logs::secrets::SOURCE),
     ("source.rs", include_bytes!("source.rs")),
 ];
 

@@ -1,12 +1,13 @@
 //! Write-time screening for durable memory (ENG-81).
 //!
 //! Every candidate memory passes through [`screen`] before it may reach the
-//! store. Screening is deliberately conservative and dependency-free (no
-//! regex crate in this workspace member): it rejects anything that looks
+//! store. Screening is deliberately conservative (no regex crate; the secret
+//! shapes are `rightkit_logs::secrets`): it rejects anything that looks
 //! like a secret/credential, anything empty or too short to be a durable
 //! fact, and a short list of volatile/ephemeral junk phrases that pollute
 //! recall without adding information.
 
+use rightkit_logs::secrets;
 use serde::{Deserialize, Serialize};
 
 /// Why a candidate memory was rejected at write time.
@@ -135,6 +136,11 @@ fn looks_like_credential(trimmed: &str) -> bool {
         .iter()
         .any(|kw| keyword_near_assignment(&lower, kw))
     {
+        return true;
+    }
+
+    // The workspace's shapes, and its named values from 8 characters.
+    if !secrets::find(trimmed.as_bytes(), |value, _| value.len() >= 8).is_empty() {
         return true;
     }
 

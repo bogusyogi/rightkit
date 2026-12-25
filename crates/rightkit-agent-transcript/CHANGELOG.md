@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Security, not compiled: `redact` takes its shapes from `rightkit_logs::secrets`; it missed `GITHUB_TOKEN=`, `client_secret=`, JSON passwords, key blocks without an END line, `AIza` and `ASIA`. Text stored before this is not changed.
 - Additive, moved from a host, not compiled: `peer_mirror::mirror_known`, the mirror pass that does nothing while the switch or the pairings are unknown.
 - Additive, written, not compiled: `peer_mirror::PullFailure::from_code`.
 - Changed before its first release: `peer_mirror` tells `MirrorHost::revoked` of a refusing device also when no mirror of it is left on disk, on every pull it refuses, so that what a host read from it before is revoked too. Not compiled.

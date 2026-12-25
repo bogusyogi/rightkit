@@ -9,6 +9,7 @@
 // 543859ccba421e88e144d961a20bb3c21aad3e0a: adapters, classifier, redaction,
 // evidence, and event contracts under context/engine/crates/membrane-transcript/src.
 use regex::Regex;
+use rightkit_logs::secrets::{self, Shape};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -1044,98 +1045,57 @@ pub(super) fn redact_text(value: &str) -> String {
 }
 
 fn redact(value: &str) -> String {
-    static PATTERNS: OnceLock<Vec<(Regex, bool)>> = OnceLock::new();
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     let patterns = PATTERNS.get_or_init(|| {
         vec![
-            // First: a later rule that took `-----BEGIN` would leave the key body.
-            (
-                Regex::new(
-                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-                )
-                .unwrap(),
-                true,
-            ),
-            (Regex::new(r"\bsk-[A-Za-z0-9_-]{16,}\b").unwrap(), false),
-            (
-                Regex::new(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b").unwrap(),
-                false,
-            ),
-            (
-                Regex::new(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b").unwrap(),
-                false,
-            ),
-            (Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap(), false),
-            (
-                Regex::new(r"\bxox[bap]-[A-Za-z0-9-]{10,}\b").unwrap(),
-                false,
-            ),
-            (
-                Regex::new(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}").unwrap(),
-                false,
-            ),
-            (
-                Regex::new(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b")
-                    .unwrap(),
-                false,
-            ),
             // A quoted value goes whole, spaces and all, before the next rule can cut it
             // at its first space. What adjoins it goes too, and runs on across `:` or `=`,
             // so that no name is taken while its value stays.
-            (
-                Regex::new(concat!(
-                    r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*",
-                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
-                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'"#,
-                    r"|\s*[:=]\s*|[^\s:=])*",
-                ))
-                .unwrap(),
-                false,
-            ),
+            Regex::new(concat!(
+                r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*",
+                r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
+                r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'"#,
+                r"|\s*[:=]\s*|[^\s:=])*",
+            ))
+            .unwrap(),
             // A secret under a name that stands alone. Keep this rule as it is: the wider
             // one below only adds to what it removes.
-            (
-                Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
-                    .unwrap(),
-                false,
-            ),
+            Regex::new(r"(?i)\b(password|passphrase|api[_-]?key|secret|token)\s*[:=]\s*\S{6,}")
+                .unwrap(),
             // Joined and quoted names. The value takes any child names before it
             // (`db_secret: password: x`). After a quoted name (JSON) a bare value ends at a
             // comma or brace. After a bare name it runs through adjoining quoted parts to
             // whitespace or a closing string (`",`, `"}`); it keeps a password's commas.
-            (
-                Regex::new(concat!(
-                    r"(?i)(?:password|passwd|passphrase|api[_-]?key|secret|token)",
-                    r"(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?",
-                    r"(?:[_-](?:prod|production|stage|staging|dev|test|live))?",
-                    // After a quoted name.
-                    r#"(?:\\*["']\s*[:=]\s*"#,
-                    r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
-                    r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|[^\s,}]{6,})"#,
-                    // After a bare name.
-                    r"|\s*[:=]\s*",
-                    r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
-                    r#"(?:(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
-                    r#"(?:(?:[^\s",}\]]|"[^\s,}\]])(?:[^\s"]|"[^\s,}\]])*)?"#,
-                    r#"|(?:[^\s"]|"[^\s,}\]]){6,}))"#,
-                ))
-                .unwrap(),
-                false,
-            ),
+            Regex::new(concat!(
+                r"(?i)(?:password|passwd|passphrase|api[_-]?key|secret|token)",
+                r"(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?",
+                r"(?:[_-](?:prod|production|stage|staging|dev|test|live))?",
+                // After a quoted name.
+                r#"(?:\\*["']\s*[:=]\s*"#,
+                r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
+                r#"(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}'|[^\s,}]{6,})"#,
+                // After a bare name.
+                r"|\s*[:=]\s*",
+                r#"(?:(?:[{\[]\s*)*(?:\\*"[\w.-]+\\*"|\\*'[\w.-]+\\*'|[\w.-]+)\s*[:=]\s*)*"#,
+                r#"(?:(?:\\+"[^"\n]{4,}?\\+"|"(?:\\.|[^"\\\n]){4,}"|'[^'\n]{4,}')"#,
+                r#"(?:(?:[^\s",}\]]|"[^\s,}\]])(?:[^\s"]|"[^\s,}\]])*)?"#,
+                r#"|(?:[^\s"]|"[^\s,}\]]){6,}))"#,
+            ))
+            .unwrap(),
         ]
     });
-    let mut result = value.to_string();
-    for (pattern, binary) in patterns {
-        result = pattern
-            .replace_all(
-                &result,
-                if *binary {
-                    "[BINARY_BLOB_REMOVED]"
-                } else {
-                    "[REDACTED]"
-                },
-            )
-            .into_owned();
+    // The shared shapes first: a name rule that took `-----BEGIN` would leave the key body.
+    let marker = |shape: Shape| match shape {
+        Shape::PrivateKey => "[BINARY_BLOB_REMOVED]",
+        _ => "[REDACTED]",
+    };
+    let mut result = secrets::replace(value, &secrets::tokens(value.as_bytes()), true, marker);
+    for pattern in patterns {
+        result = pattern.replace_all(&result, "[REDACTED]").into_owned();
     }
+    // Then the shared names the rules above do not know.
+    let named = secrets::find(result.as_bytes(), |value, _| value.len() >= 8);
+    result = secrets::replace(&result, &named, true, marker);
     // Donor redaction also removes unlabelled base64-like blobs. Preserve
     // their non-base64 anchor so surrounding prose remains intact.
     static BASE64_BLOB: OnceLock<Regex> = OnceLock::new();

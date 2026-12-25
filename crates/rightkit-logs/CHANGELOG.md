@@ -2,6 +2,7 @@
 
 ## 0.4.9
 
+- Security, not compiled: new `secrets`, the one table of secret shapes for the workspace; every other scanner calls it. `scrub_text` and the functions over it now also redact what it finds (more shapes, `name=value` and quoted values under secret names, key blocks to their end).
 - Security (not compiled): `http://localhost:80@evil.example` passed as loopback and logs went to evil.example in cleartext.
 
 ## 0.4.8

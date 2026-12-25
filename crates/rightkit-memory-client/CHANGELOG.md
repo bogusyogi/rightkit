@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Security, not compiled: screening also rejects what `rightkit_logs::secrets` finds; `rightkit-logs` is now always a dependency.
 - **Breaking** (not yet published): `enrolment::ClientCommand` takes `binary: Option<&Path>` and `captured`, and `ClientTexts` has `off`. `run` does `context-hook` and `context run` itself and exits 2 without the memory program. Moved from a host, not compiled.
 - Additive, moved from a host, not compiled (feature `transcript-host`): `transcript_host::{TranscriptSources::sync_protected, ProtectedSync}`, the manifest sync under the host's protected settings.
 - Feature `transcript-host`: `transcript_host`, with `TranscriptSources::sync_local`: this computer's Codex and Claude transcript folders and the rule for an ended pairing, from the app. Written, not compiled.

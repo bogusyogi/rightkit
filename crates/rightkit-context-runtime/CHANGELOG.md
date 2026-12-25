@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Security, not compiled: the pushed-memory secret check takes its shapes from `rightkit_logs::secrets`. Transcripts the ledger already stored are not redacted again.
 - Additive, from a host, not compiled: `push::compress::llmlingua_assets_from_store` (feature `llmlingua-onnx`) fetches the catalogued model into the host\'s named store.
 - Fixed: `blueprint path A B` answered found with an empty path; the two words are now its `from` and `to`.
 - Fixed (Windows): tools installed with npm or pnpm (`eslint`, `tsc`, `typescript-language-server`, `pyright`) did not start, because the `sh` script beside their `.cmd` was picked. The `.cmd`'s node script is now run with `node.exe`, with read access to its `node_modules`; a `.cmd` with no such script is not run, because `cmd.exe` would read file names as commands. Not compiled.

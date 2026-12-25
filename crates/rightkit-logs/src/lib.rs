@@ -24,6 +24,7 @@ mod recent;
 mod redact;
 mod rotate;
 pub mod scrub;
+pub mod secrets;
 mod series;
 pub mod source_guard;
 #[cfg(feature = "tracing")]

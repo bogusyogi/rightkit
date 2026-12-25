@@ -521,13 +521,17 @@ fn banned_patterns() -> &'static [(&'static str, Regex)] {
 /// token or key (a type or variable after `:`, an environment variable) passes.
 /// Never under a password name, and only when a delimiter ends the value and
 /// nothing is assigned after it.
-pub(crate) struct SecretRule(Regex);
+/// Without a pattern, the rule is the workspace's token shapes (`rightkit_logs::secrets`).
+pub(crate) struct SecretRule(Option<Regex>);
 
 impl SecretRule {
     pub(crate) fn is_match(&self, text: &str) -> bool {
-        self.0
-            .captures_iter(text)
-            .any(|found| !names_no_secret(text, &found))
+        match &self.0 {
+            Some(rule) => rule
+                .captures_iter(text)
+                .any(|found| !names_no_secret(text, &found)),
+            None => !rightkit_logs::secrets::tokens(text.as_bytes()).is_empty(),
+        }
     }
 }
 
@@ -566,26 +570,6 @@ fn names_no_secret(text: &str, found: &Captures<'_>) -> bool {
 pub(crate) fn secret_patterns() -> &'static [(&'static str, SecretRule)] {
     static RE: LazyLock<Vec<(&'static str, SecretRule)>> = LazyLock::new(|| {
         let rules = vec![
-            (
-                "OpenAI-like key",
-                Regex::new(r"\bsk-[A-Za-z0-9_-]{20,}\b").unwrap(),
-            ),
-            (
-                "GitHub token",
-                Regex::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b").unwrap(),
-            ),
-            (
-                "Slack token",
-                Regex::new(r"\bxox[a-z]-[A-Za-z0-9-]{10,}\b").unwrap(),
-            ),
-            (
-                "AWS access key",
-                Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap(),
-            ),
-            (
-                "private key",
-                Regex::new(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----").unwrap(),
-            ),
             // A name that stands alone. Keep this rule as it is: the wider one below
             // only adds to what it flags.
             (
@@ -604,19 +588,11 @@ pub(crate) fn secret_patterns() -> &'static [(&'static str, SecretRule)] {
                 ))
                 .unwrap(),
             ),
-            (
-                "authorization header",
-                Regex::new(r"(?i)\bAuthorization\s*:\s*(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}")
-                    .unwrap(),
-            ),
-            (
-                "bearer credential",
-                Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}").unwrap(),
-            ),
         ];
         rules
             .into_iter()
-            .map(|(name, regex)| (name, SecretRule(regex)))
+            .map(|(name, regex)| (name, SecretRule(Some(regex))))
+            .chain([("token shape", SecretRule(None))])
             .collect()
     });
     &RE
