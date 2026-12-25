@@ -43,3 +43,5 @@ pub mod volumes;
 
 pub use model::*;
 pub use scan::{FilesystemProvider, StdFilesystemProvider, scan, scan_paths, scan_with_provider};
+
+// Check branch only: selects this crate for a hosted run; never merged.

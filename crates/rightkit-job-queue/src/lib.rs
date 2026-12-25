@@ -169,3 +169,5 @@ pub mod db {
 
 #[cfg(test)]
 mod test_programs;
+
+// Check branch only: selects this crate for a hosted run; never merged.
