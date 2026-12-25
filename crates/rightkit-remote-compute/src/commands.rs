@@ -534,3 +534,27 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
     save_workers(ctx, &workers)?;
     Ok(w)
 }
+
+#[cfg(test)]
+mod register_workdir_tests {
+    use super::*;
+
+    #[test]
+    fn register_refuses_a_workdir_that_a_teardown_must_not_remove() {
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-register-workdir-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = Context::new(dir.clone());
+        for spec in [
+            json!({"driver": "ssh", "ssh": {"host": "h", "workdir": "~"}}),
+            json!({"driver": "vast", "vast": {"workdir": "/root"}}),
+        ] {
+            let e = worker_action(&ctx, &json!({"action": "register", "spec": spec}))
+                .expect_err("refused");
+            assert_eq!(e.code, "invalid_spec", "{}", e.message);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

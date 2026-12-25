@@ -1211,3 +1211,52 @@ mod vast_lease_tests {
         assert!(lease_onstart(None, 1.0).contains("sleep 660;"));
     }
 }
+
+#[cfg(test)]
+mod workdir_tests {
+    use super::*;
+
+    fn worker(ssh: Value) -> Value {
+        json!({"worker_id": "w", "spec": {"ssh": ssh}})
+    }
+
+    #[test]
+    fn a_workdir_that_is_not_a_folder_of_its_own_is_refused_before_anything_is_sent() {
+        for bad in [
+            "~",
+            "~/",
+            "/",
+            "/root",
+            "/tmp",
+            "/home/someone",
+            "/Users/someone",
+            "/root/..",
+            "~/a/../..",
+            "relative/dir",
+            "~/x; echo",
+            "/srv/a b",
+            "/srv/$(id)",
+            "~other/x",
+            "",
+        ] {
+            let spec = worker(json!({"host": "workdir-test.invalid", "workdir": bad}));
+            let e = SshDriver.teardown(&spec).expect_err(bad);
+            assert_eq!(e.code, "invalid_spec", "{bad:?}: {}", e.message);
+        }
+    }
+
+    #[test]
+    fn a_user_that_reads_as_an_option_is_refused() {
+        let spec = worker(json!({"host": "workdir-test.invalid", "user": "-V"}));
+        let e = SshDriver.teardown(&spec).expect_err("refused");
+        assert_eq!(e.code, "invalid_spec", "{}", e.message);
+    }
+
+    #[test]
+    fn a_folder_of_its_own_is_accepted() {
+        for good in ["~/rk-media", "/root/rk-media", "/home/u/rk", "/srv/jobs/"] {
+            let spec = worker(json!({"host": "h", "workdir": good}));
+            assert!(ssh_cfg(&spec).is_ok(), "{good}");
+        }
+    }
+}
