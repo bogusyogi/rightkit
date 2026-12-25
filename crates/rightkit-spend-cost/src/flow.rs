@@ -407,8 +407,12 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                         .commit_unknown_in(tx, reservation_id, Some(reason.as_str()))?;
                 // The ledger flags a ceiling commit as an overrun so that it blocks; it is shown
                 // as billed unknown, not over.
-                self.store
-                    .set_shown_flags(tx, reservation_id, false, Some(reason.as_str()))?;
+                self.store.set_shown_flags(
+                    tx,
+                    &res.reservation_id,
+                    false,
+                    Some(reason.as_str()),
+                )?;
                 Ok(out)
             }
             Settle::Actual(actual) => {
@@ -431,8 +435,12 @@ impl<S: CostStore, H: Host> CostBook<S, H> {
                         )?;
                         format!("actual exceeds estimate by {difference}; taken from the allowance")
                     };
-                    self.store
-                        .set_shown_flags(tx, reservation_id, over, Some(reason.as_str()))?;
+                    self.store.set_shown_flags(
+                        tx,
+                        &res.reservation_id,
+                        over,
+                        Some(reason.as_str()),
+                    )?;
                 }
                 Ok(out)
             }

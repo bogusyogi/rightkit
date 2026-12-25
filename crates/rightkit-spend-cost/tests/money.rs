@@ -542,6 +542,26 @@ fn reports_under_an_unknown_bill_add_up_and_never_count_less_than_the_ceiling() 
 }
 
 #[test]
+fn shown_flags_do_not_depend_on_how_the_caller_spells_the_reservation_id() {
+    fn shown(spell: fn(&str) -> String) -> [(bool, Option<String>); 2] {
+        let (book, _) = book();
+        let id = held(&book, "q1");
+        let unknown = book
+            .commit_unknown(&scope(), &spell(&id), None)
+            .unwrap()
+            .reservation;
+        book.acknowledge_overrun(&scope(), &id, None).unwrap();
+        let id = held(&book, "q2");
+        let over = book.commit(&scope(), &spell(&id), 150).unwrap().reservation;
+        [unknown, over].map(|r| (r.over_reservation, r.reason))
+    }
+    assert_eq!(
+        shown(|id: &str| id.replacen("res-", "res-0", 1)),
+        shown(str::to_owned)
+    );
+}
+
+#[test]
 fn money_writes_need_an_authorized_author() {
     let (book, host) = book();
     let id = book
