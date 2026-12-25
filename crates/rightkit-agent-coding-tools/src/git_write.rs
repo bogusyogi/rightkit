@@ -223,11 +223,15 @@ fn staged_diff(repo: &Repository, paths: &[String]) -> Result<String, String> {
         .map_err(|error| format!("Read staged diff: {error}"))?;
     let mut output = Vec::new();
     diff.print(git2::DiffFormat::Patch, |_delta, _hunk, line| {
-        if matches!(line.origin(), '+' | '-' | ' ') {
-            output.push(line.origin() as u8);
+        // Returning false makes libgit2 report an error, after the index is already written: stop
+        // collecting and let it go on.
+        if output.len() <= 256 * 1024 {
+            if matches!(line.origin(), '+' | '-' | ' ') {
+                output.push(line.origin() as u8);
+            }
+            output.extend_from_slice(line.content());
         }
-        output.extend_from_slice(line.content());
-        output.len() <= 256 * 1024
+        true
     })
     .map_err(|error| format!("Format staged diff: {error}"))?;
     if output.len() > 256 * 1024 {
