@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Fix: rc.43 refused every Windows NSIS package. 7-Zip does not list the uninstaller of an installer with a Welcome or Finish page, which every app has. The release now also accepts the record written when `makensis` had the uninstaller signed and verified. No app template changes.
+
 ## 0.6.120-rc.43
 - Fix: the uninstaller of a Windows NSIS install was not signed. The shipped template (and `nsis-template`) now has it signed by the release's own signer, and the release refuses a finished installer whose uninstaller is not signed by it. An app with its own copy of the template must take the `rk-sign-uninstaller` block, or its release fails.
 

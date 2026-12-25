@@ -152,10 +152,12 @@ export function nsisInstallersOf(target) {
  * installer of which any member cannot be listed or extracted. Programs and DLLs with no valid signature are named and returned for the
  * evidence, not refused: apps ship other people's programs this way today, and nothing here signs a bundled resource. NSIS's own
  * plugins ($PLUGINSDIR) are not asked for a signature. The uninstaller is: `checkUninstaller(file)` throws unless this release
- * signed it, and that refuses the installer, as does a missing one where `requireUninstaller` is set. `isSigned(file)` answers for one
+ * signed it, and that refuses the installer, as does a missing one where `requireUninstaller` is set. 7-Zip does not list the
+ * uninstaller of every installer (none with a Welcome or Finish page), so a missing one is passed where `uninstallerSignedAtBuild` says
+ * the release's signer signed one while makensis built it. `isSigned(file)` answers for one
  * extracted file and throws when it cannot check.
  */
-export function inspectNsisContents(installer, { isSigned, checkUninstaller = null, requireUninstaller = false, log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
+export function inspectNsisContents(installer, { isSigned, checkUninstaller = null, requireUninstaller = false, uninstallerSignedAtBuild = false, log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
   const listed = listNsisPayload(installer, { sevenZip, run });
   if (!listed.length) throw new Error(`${installer} lists no member; an installer that cannot be inspected is refused`);
   const destination = mkdtempSync(path.join(tempRoot, "right-nsis-contents-"));
@@ -180,7 +182,10 @@ export function inspectNsisContents(installer, { isSigned, checkUninstaller = nu
       if (!/\.(?:exe|dll)$/.test(leaf) || name.startsWith("$PLUGINSDIR") || leaf === "uninstall.exe") continue;
       if (!isSigned(path.join(destination, name))) unsigned[kind].push(name);
     }
-    if (requireUninstaller && !uninstallers) throw new Error(`${installer} holds no uninstall.exe to check, so the uninstaller it installs cannot be proven signed`);
+    if (requireUninstaller && !uninstallers) {
+      if (!uninstallerSignedAtBuild) throw new Error(`${installer} holds no uninstall.exe that can be read and none was signed while it was built, so the uninstaller it installs cannot be proven signed. Its installer template must hold the rk-sign-uninstaller block of @rightkit/release's templates/nsis-in-place-upgrade.nsi`);
+      log(`right-release: ${path.basename(installer)}: 7-Zip does not list its uninstaller; it was signed and verified while makensis built it`);
+    }
     for (const [kind, what] of [["exe", "programs"], ["dll", "DLLs"]]) {
       if (unsigned[kind].length) log(`right-release: WARNING: ${path.basename(installer)} carries ${what} with no valid signature: ${unsigned[kind].join(", ")}`);
     }

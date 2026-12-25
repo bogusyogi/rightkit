@@ -43,6 +43,7 @@ import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRight
 import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
 import { inspectNsisContents, nsisInstallersOf, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { signedUninstallerCount } from "./sign-uninstaller.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
@@ -828,10 +829,12 @@ for (const rel of target.artifacts ?? []) {
 if (nativeFinalization) await completeNativeFinalization(nativeFinalization, { root, target, nativeAssembly });
 
 // The files a config names are not all an installer carries: every member of a finished one is read before it is signed or goes further.
-const installerContents = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p)).map((installer) => {
+const builtInstallers = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p));
+const uninstallerSignedAtBuild = builtInstallers.length > 0 && signedUninstallerCount() >= builtInstallers.length;
+const installerContents = builtInstallers.map((installer) => {
   if (opts.dryRun) return console.log(`dry-run: open every member of ${path.basename(installer)}`);
   const requireUninstaller = /-before-nsis-v1$/.test(target.signingContract ?? "");
-  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller }); } catch (error) { return fail(error.message); }
+  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller, uninstallerSignedAtBuild }); } catch (error) { return fail(error.message); }
 });
 
 if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNING_CONTRACT) {

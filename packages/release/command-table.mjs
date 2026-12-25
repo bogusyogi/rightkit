@@ -187,6 +187,7 @@ export const SCRIPT_TABLE = Object.freeze({
   "sign-candidate.mjs": POLICY_TIERS.hostAdmitted,
   "sign-mac-files.mjs": POLICY_TIERS.hostAdmitted,
   "sign-macos.mjs": POLICY_TIERS.hostAdmitted,
+  "sign-uninstaller.mjs": POLICY_TIERS.hostAdmitted,
   "sign-updater.mjs": POLICY_TIERS.hostAdmitted,
   "sign-windows.mjs": POLICY_TIERS.hostAdmitted,
   "signing-agent-client.mjs": POLICY_TIERS.hostAdmitted,

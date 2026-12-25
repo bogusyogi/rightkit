@@ -9,6 +9,7 @@ import test from "node:test";
 import { inspectNsisContents, resolveSevenZip } from "./nsis-payload.mjs";
 import { deriveInPlaceUpgradeTemplate } from "./nsis-upgrade-template.mjs";
 import { uninstallerSigningEnv } from "./sign-windows.mjs";
+import { signedUninstallerCount, signUninstaller } from "./sign-uninstaller.mjs";
 
 const template = readFileSync(new URL("./templates/nsis-in-place-upgrade.nsi", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const block = template.slice(template.indexOf("; >>> rk-sign-uninstaller"), template.indexOf("; <<< rk-sign-uninstaller"));
@@ -19,11 +20,11 @@ const skip = (process.platform !== "win32" && "not run: an NSIS uninstaller is b
 
 const check = (file) => { if (!readFileSync(file).includes("RK-TEST-SIGNED")) throw new Error("No signature found"); };
 
-function build(root, env, signer) {
+function build(root, env, signer, head = []) {
   const script = path.join(root, "setup.nsi");
   const installer = path.join(root, "setup.exe");
   writeFileSync(path.join(root, "sign.mjs"), signer);
-  writeFileSync(script, `\uFEFF${["Unicode true", "RequestExecutionLevel user", `OutFile "${installer}"`, 'Name "Demo"', '!define UNINSTALLERSIGNCOMMAND ""', block,
+  writeFileSync(script, `\uFEFF${["Unicode true", "RequestExecutionLevel user", `OutFile "${installer}"`, 'Name "Demo"', '!define UNINSTALLERSIGNCOMMAND ""', block, ...head,
     "Section", 'WriteUninstaller "$INSTDIR\\uninstall.exe"', "SectionEnd", 'Section "Uninstall"', "SectionEnd", ""].join("\n")}`);
   const made = spawnSync(makensis, ["/V2", script], { encoding: "utf8", env: { ...process.env, ...env } });
   return { installer, status: made.status, output: `${made.stdout}\n${made.stderr}` };
@@ -47,6 +48,27 @@ test("without them the uninstaller is unsigned and the finished check refuses th
   assert.throws(() => inspectNsisContents(made.installer, { isSigned: () => true, checkUninstaller: check, log: () => {} }), /not signed by this release/);
 }));
 
+// Every installer an app really ships has these pages, and 7-Zip 24.08 does not list the uninstaller of one (BadCmd=13): rc.43 refused
+// every Windows package, and the installers above, which have no page, did not show it.
+const PAGES = ["!include MUI2.nsh", "!insertmacro MUI_PAGE_WELCOME", "!insertmacro MUI_PAGE_INSTFILES", '!insertmacro MUI_LANGUAGE "English"'];
+test("an installer with a welcome page passes when its uninstaller was signed as it was built, and only then", { skip }, () => inRoot((root) => {
+  // The signer makensis runs is the release's own wrapper, with only the signing itself stood in for.
+  const env = signed(root);
+  const wrapper = new URL("./sign-uninstaller.mjs", import.meta.url).href;
+  const made = build(root, env, `import { appendFileSync } from "node:fs";\nimport { signUninstaller } from "${wrapper}";\nprocess.exit(signUninstaller(process.argv.slice(2), { sign: ([file]) => { appendFileSync(file, "RK-TEST-SIGNED"); return 0; } }));\n`, PAGES);
+  assert.equal(made.status, 0, made.output);
+  assert.equal(signedUninstallerCount(env), 1);
+  const inspect = (uninstallerSignedAtBuild) => inspectNsisContents(made.installer, { isSigned: () => true, checkUninstaller: check, requireUninstaller: true, uninstallerSignedAtBuild, log: () => {} });
+  inspect(true);
+  assert.throws(() => inspect(false), /holds no uninstall\.exe/);
+}));
+test("a signing that fails records nothing, and the release names a signer that records", () => inRoot((root) => {
+  const env = uninstallerSigningEnv();
+  assert.equal(signUninstaller(["x.tmp"], { sign: () => 1, env }), 1);
+  assert.equal(signedUninstallerCount(env), 0);
+  assert.ok(env.RIGHT_RELEASE_SIGN_WINDOWS.endsWith("sign-uninstaller.mjs") && existsSync(env.RIGHT_RELEASE_SIGN_WINDOWS));
+  assert.notEqual(uninstallerSigningEnv().RIGHT_RELEASE_UNINSTALLER_PROOF, env.RIGHT_RELEASE_UNINSTALLER_PROOF, "a record is for one release");
+}));
 test("a signer that fails stops the installer build", { skip }, () => inRoot((root) => {
   const made = build(root, signed(root), "process.exit(1);\n");
   assert.notEqual(made.status, 0, made.output);
