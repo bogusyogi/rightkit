@@ -2,23 +2,43 @@
 //! file, so a structure that repeats page text (a bookmark, a link, a form value, metadata) does
 //! not have to be known by name to be found.
 //!
-//! The one thing not searched is the operand of a text-showing operator in readable content: that
-//! is text a page shows outside every mark (the text under a mark is checked by position).
+//! The operand of a text-showing operator in content that is drawn is not searched here: page text
+//! is checked by where it is, and what annotation appearances show is given to [`find`] decoded
+//! through their fonts. Content that nothing draws is searched whole.
+//!
+//! A removed piece of fewer than three letters and digits is looked for as whole words, and only in
+//! text that is shown or read out: those appearances and the entries of [`SHOWN`]. It is never
+//! looked for in the bytes of a font, colour profile or other data.
 
 use std::collections::HashSet;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
-use super::{content_users, deref_obj, RemovedText};
-use crate::inspect::{ContentBudget, MAX_DECOMPRESSED_BYTES};
+use super::{content_users, deref_obj, hidden, stored, RemovedText};
+use crate::inspect::ContentBudget;
 
 /// Fewest letters and digits for which a removed run is looked for.
 const MIN_PHRASE: usize = 3;
 /// Fewest letters and digits for which one word of a run is looked for by itself.
 const MIN_WORD: usize = 4;
+/// The entries whose strings a reader shows or reads out.
+const SHOWN: [&[u8]; 9] = [
+    b"Contents",
+    b"V",
+    b"DV",
+    b"RV",
+    b"Opt",
+    b"ActualText",
+    b"Alt",
+    b"Title",
+    b"Subject",
+];
 /// Fewest for a run looked for in binary data (pixels, font programs, colour profiles, CMaps),
 /// where short matches are chance and typeface makers' own words are common.
 const MIN_BINARY: usize = 6;
+/// Past this, a picture's data is searched as bytes: a reading of it as text is several times its
+/// size.
+const MAX_READ: usize = 8 << 20;
 /// Words too common to say that a string repeats what was removed.
 const COMMON: [&str; 16] = [
     "that", "this", "with", "from", "have", "will", "your", "been", "were", "they", "their",
@@ -38,6 +58,8 @@ struct Needle {
     /// The same with its own case, for binary data.
     exact: Option<String>,
     words: Vec<String>,
+    /// The words of a run too short to be looked for inside other text.
+    short: Vec<String>,
 }
 
 /// One spelling for what reads the same: ligatures, quotes, dashes, white space.
@@ -70,6 +92,15 @@ fn weight(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
+/// The words of `text`, without the marks around them.
+fn tokens(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn needles(removed: &[RemovedText]) -> Vec<Needle> {
     removed
         .iter()
@@ -83,13 +114,21 @@ fn needles(removed: &[RemovedText]) -> Vec<Needle> {
                 .filter(|word| weight(word) >= MIN_WORD && !COMMON.contains(word))
                 .map(str::to_string)
                 .collect();
+            let short = if weight(&phrase) < MIN_PHRASE {
+                tokens(&lower)
+            } else {
+                Vec::new()
+            };
             let needle = Needle {
                 page: removed.page,
                 phrase: (weight(&phrase) >= MIN_PHRASE).then_some(phrase),
                 exact: (weight(&exact) >= MIN_BINARY).then_some(exact),
                 words,
+                short,
             };
-            (needle.phrase.is_some() || !needle.words.is_empty()).then_some(needle)
+            let looked_for =
+                needle.phrase.is_some() || !needle.words.is_empty() || !needle.short.is_empty();
+            looked_for.then_some(needle)
         })
         .collect()
 }
@@ -108,7 +147,12 @@ fn readings(bytes: &[u8]) -> Vec<String> {
         out.extend(std::str::from_utf8(bytes).ok().map(str::to_string));
     }
     let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|p| unit([p[0], p[1]])).collect();
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| unit([p[0], p[1]]))
+            .collect();
         String::from_utf16_lossy(&units)
     };
     out.push(utf16(bytes, u16::from_be_bytes));
@@ -211,7 +255,7 @@ fn literal_string(bytes: &[u8], mut at: usize) -> (Vec<u8>, usize) {
 }
 
 /// XML character references undone.
-fn unescape_xml(text: &str) -> String {
+pub(super) fn unescape_xml(text: &str) -> String {
     let mut parts = text.split('&');
     let mut out = parts.next().unwrap_or_default().to_string();
     for part in parts {
@@ -257,9 +301,36 @@ fn is_date(bytes: &[u8]) -> bool {
     })
 }
 
-struct Search(Vec<Needle>);
+struct Search<'a>(Vec<Needle>, &'a Document);
 
-impl Search {
+impl Search<'_> {
+    /// Whole words of the short runs, in text that is shown.
+    fn short(&self, text: &str) -> Option<Left> {
+        let words = tokens(&fold(text, true));
+        let found = self.0.iter().find(|needle| {
+            !needle.short.is_empty()
+                && words
+                    .windows(needle.short.len())
+                    .any(|window| window == needle.short)
+        });
+        found.map(|needle| Left::Text(needle.page))
+    }
+
+    fn short_value(&self, object: &Object) -> Option<Left> {
+        match deref_obj(self.1, object)? {
+            Object::String(bytes, _) => self.short(&pdf_text(bytes)),
+            Object::Array(items) => items.iter().find_map(|item| match item {
+                Object::String(bytes, _) => self.short(&pdf_text(bytes)),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
+    fn shown(&self, text: &str) -> Option<Left> {
+        self.text(text).or_else(|| self.short(text))
+    }
+
     fn text(&self, text: &str) -> Option<Left> {
         let spaced = fold(text, true);
         let tight = squeeze(&spaced);
@@ -296,6 +367,15 @@ impl Search {
     fn dict(&self, dict: &Dictionary) -> Option<Left> {
         // `(Adobe) (Identity)` of a CID font names a character collection, not text.
         let collection = dict.has(b"Registry") && dict.has(b"Ordering");
+        // The `/Contents` of a signature is binary.
+        let shown = SHOWN
+            .iter()
+            .filter(|_| !dict.has(b"ByteRange"))
+            .filter_map(|key| dict.get(key).ok())
+            .find_map(|value| self.short_value(value));
+        if shown.is_some() {
+            return shown;
+        }
         dict.iter().find_map(|(key, value)| match value {
             _ if collection && matches!(key.as_slice(), b"Registry" | b"Ordering") => None,
             // A named destination can be a name.
@@ -304,22 +384,39 @@ impl Search {
         })
     }
 
-    fn body(&self, stream: &Stream, font: bool, inline_image: bool) -> Option<Left> {
+    /// The runs looked for in binary data, as their bytes in UTF-8 and UTF-16BE.
+    fn in_bytes(&self, data: &[u8]) -> Option<Left> {
+        let has = |run: &[u8]| data.windows(run.len()).any(|window| window == run);
+        let found = self.0.iter().find(|needle| {
+            needle.exact.as_ref().is_some_and(|run| {
+                let wide: Vec<u8> = run.encode_utf16().flat_map(u16::to_be_bytes).collect();
+                has(run.as_bytes()) || has(&wide)
+            })
+        });
+        found.map(|needle| Left::Text(needle.page))
+    }
+
+    /// `numbers` marks data that is not text: a font program, or the file's own cross-reference
+    /// stream, whose offsets spell short runs by chance.
+    fn body(&self, stream: &Stream, numbers: bool, inline_image: bool) -> Option<Left> {
         let dict = &stream.dict;
         let image = inline_image
             || (dict.has(b"Width") && dict.has(b"Height"))
             || dict
                 .get(b"Subtype")
                 .is_ok_and(|o| o.as_name().is_ok_and(|n| n == b"Image"));
-        let decoded = match stream.decompressed_content_with_limit(MAX_DECOMPRESSED_BYTES) {
-            Ok(decoded) => decoded,
-            // JPEG and fax data are searched as stored.
-            Err(_) if image => stream.content.clone(),
-            Err(_) => return self.0.first().map(|needle| Left::Unreadable(needle.page)),
+        // Codec data is binary, searched as it is stored.
+        let coded = stored::coded(stream).map(|coded| coded.data);
+        let binary = coded.is_some();
+        let Some(decoded) = coded.or_else(|| stored::decoded(stream)) else {
+            return self.0.first().map(|needle| Left::Unreadable(needle.page));
         };
         let profile = dict.has(b"N") && !dict.has(b"Type");
         let cmap = decoded.windows(9).any(|w| w == b"begincmap");
-        if image || font || profile || cmap {
+        if image && decoded.len() > MAX_READ {
+            return self.in_bytes(&decoded);
+        }
+        if binary || image || numbers || profile || cmap {
             return readings(&decoded).iter().find_map(|text| {
                 let tight = squeeze(&fold(text, false));
                 let found = self
@@ -355,11 +452,27 @@ fn font_programs(doc: &Document) -> HashSet<ObjectId> {
         .collect()
 }
 
+/// Says whether a shown string repeats removed text.
+pub(super) fn matcher<'a>(
+    doc: &'a Document,
+    removed: &[RemovedText],
+) -> impl Fn(&str) -> bool + 'a {
+    let search = Search(needles(removed), doc);
+    move |text| search.shown(text).is_some()
+}
+
 /// The first place in `doc` that still holds removed text, or that cannot be read to tell.
-pub(super) fn find(doc: &Document, removed: &[RemovedText]) -> Option<Left> {
-    let search = Search(needles(removed));
+pub(super) fn find(
+    doc: &Document,
+    removed: &[RemovedText],
+    appearances: &[String],
+) -> Option<Left> {
+    let search = Search(needles(removed), doc);
     if search.0.is_empty() {
         return None;
+    }
+    if let Some(left) = appearances.iter().find_map(|text| search.shown(text)) {
+        return Some(left);
     }
 
     // Content is read as operators, so that what a page shows elsewhere is told from the rest.
@@ -368,8 +481,11 @@ pub(super) fn find(doc: &Document, removed: &[RemovedText]) -> Option<Left> {
         .filter_map(|user| user.streams)
         .collect();
     groups.extend(doc.page_iter().map(|page| doc.get_page_contents(page)));
+    let drawn = hidden::drawn_streams(doc);
     for group in &mut groups {
-        group.retain(|id| doc.get_object(*id).is_ok_and(|o| o.as_stream().is_ok()));
+        group.retain(|id| {
+            drawn.contains(id) && doc.get_object(*id).is_ok_and(|o| o.as_stream().is_ok())
+        });
     }
     groups.retain(|group| !group.is_empty());
     groups.sort();
@@ -377,6 +493,7 @@ pub(super) fn find(doc: &Document, removed: &[RemovedText]) -> Option<Left> {
     let content: HashSet<ObjectId> = groups.iter().flatten().copied().collect();
 
     let fonts = font_programs(doc);
+    let index = stored::own_index(doc);
     if let Some(left) = search.dict(&doc.trailer) {
         return Some(left);
     }
@@ -386,7 +503,8 @@ pub(super) fn find(doc: &Document, removed: &[RemovedText]) -> Option<Left> {
                 if content.contains(id) {
                     None
                 } else {
-                    search.body(stream, fonts.contains(id), false)
+                    let numbers = fonts.contains(id) || index == Some(*id);
+                    search.body(stream, numbers, false)
                 }
             }),
             other => search.value(other),

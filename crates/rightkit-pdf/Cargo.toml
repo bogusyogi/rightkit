@@ -33,7 +33,7 @@ extract = ["dep:pdf-extract"]
 # XObjects only (no PDFium); JPEG and PNG through `image` with just those two codecs.
 raster = ["dep:image"]
 # Redaction: remove text, images, paths and annotations under marked areas, fail closed, full rewrite (`src/redact.rs`).
-redact = []
+redact = ["dep:subsetter", "dep:ttf-parser", "dep:image"]
 # AcroForm: list fields, set values, generate appearances, typed refusals (`src/forms.rs`).
 forms = []
 # Size reduction: unused-object clean-up, stream compression, measured image downsampling (`src/optimize.rs`).

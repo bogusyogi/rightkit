@@ -1,24 +1,24 @@
-//! The content of a marked page: a removed run of text is one number, whatever it was.
+//! The content of an edited page, written again from what it still shows.
 //!
-//! Between two things the page still shows on a line there is at most one `TJ` number (or one move)
-//! for everything that was taken out between them: the sum. Where nothing shown depends on it (the
-//! end of a line or of a text object) there is none. Groups that show nothing are left out.
+//! Between two things the page still shows, a removed run leaves **one position move** and nothing
+//! else: one `TJ` number, or one `Tm` where the run crossed a line move. State operators are held
+//! until something shown needs them, so every change made between two shown things collapses to its
+//! final value, a setting that only removed content used is not written, and a `q`, `BT` or marked
+//! content group that shows nothing is left out. A clip is held the same way: it is written only
+//! when something shown is drawn inside it, and a clip whose shape was made under a mark refuses
+//! the page instead of being written.
 
 use std::collections::HashMap;
 
 use lopdf::content::Operation;
 use lopdf::{Document, Object, ObjectId};
 
-use super::{deref_obj, matrix_of, number_object, numbers};
-use crate::inspect::resolve_inherited;
+use super::{bounds_of, deref_obj, hits_inclusive, matrix_of, number_object, numbers};
+use crate::inspect::{object_number, resolve_inherited};
+use crate::model::{Matrix, PdfRect};
 
-/// The text state that says what a `TJ` number or a move is worth.
-#[derive(Clone, Copy)]
-struct State {
-    size: f64,
-    scale: f64,
-    leading: f64,
-}
+/// How far a rectangle may reach past a mark and still count as made under it.
+const UNDER: f64 = 0.5;
 
 /// The font sizes the page's `ExtGState` entries set.
 pub(super) fn font_sizes(doc: &Document, page_id: ObjectId) -> HashMap<Vec<u8>, f64> {
@@ -63,32 +63,291 @@ fn rounded(value: f64, unit: f64) -> f64 {
     (value * unit).round() / unit
 }
 
-/// What has been moved over since the last thing shown.
-struct Pending {
+fn matrix_operands(m: Matrix, unit: f64) -> Vec<Object> {
+    [m.a, m.b, m.c, m.d, m.e, m.f]
+        .map(|v| number_object(rounded(v, unit)))
+        .into()
+}
+
+/// The input state that says what a number, a move or a path is worth. Saved by `q`.
+#[derive(Clone, Copy)]
+struct State {
+    size: f64,
+    scale: f64,
+    leading: f64,
+    render: f64,
+    ctm: Matrix,
+}
+
+/// Something not written yet.
+enum Deferred {
+    State(Operation),
+    Clip(Vec<Operation>),
+    /// A clip made under a mark: nothing shown may follow it.
+    ClipUnderMark,
+}
+
+struct Frame {
+    queue: Vec<Deferred>,
+    /// What the output has in force, by setting.
+    current: HashMap<String, (String, Vec<Object>)>,
     state: State,
-    /// Line moves, each with the leading in force when it was made.
+}
+
+/// An open `q`, `BT` or marked content group, written when something in it shows.
+struct Group {
+    closer: &'static str,
+    opener: Operation,
+    written: bool,
+    /// A text object that clipped to glyphs and lost one of them.
+    clip_cut: bool,
+}
+
+/// The setting an operator sets.
+fn setting(op: &Operation) -> String {
+    match op.operator.as_str() {
+        "g" | "rg" | "k" | "cs" => "fill".to_string(),
+        "sc" | "scn" => "fill colour".to_string(),
+        "G" | "RG" | "K" | "CS" => "stroke".to_string(),
+        "SC" | "SCN" => "stroke colour".to_string(),
+        "gs" => {
+            let name = op.operands.first().and_then(|o| o.as_name().ok());
+            format!("gs {}", String::from_utf8_lossy(name.unwrap_or_default()))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// The colour set within a space that a new space resets.
+fn within(setting: &str) -> Option<&'static str> {
+    match setting {
+        "fill" => Some("fill colour"),
+        "stroke" => Some("stroke colour"),
+        _ => None,
+    }
+}
+
+/// True for a path that is one rectangle with sides along the page.
+fn is_rectangle(points: &[(f64, f64)]) -> bool {
+    let along = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 0.01 || (a.1 - b.1).abs() < 0.01;
+    matches!(points.len(), 4 | 5)
+        && (0..points.len()).all(|i| along(points[i], points[(i + 1) % points.len()]))
+}
+
+/// A clip path is under a mark when it is a rectangle lying wholly inside one, or any other shape
+/// that reaches into one.
+fn under_mark(points: &[(f64, f64)], rects: &[PdfRect]) -> bool {
+    let Some(b) = bounds_of(points) else {
+        return false;
+    };
+    if !is_rectangle(points) {
+        return hits_inclusive(rects, &b);
+    }
+    rects.iter().any(|r| {
+        b.x >= r.x - UNDER
+            && b.y >= r.y - UNDER
+            && b.x + b.width <= r.x + r.width + UNDER
+            && b.y + b.height <= r.y + r.height + UNDER
+    })
+}
+
+struct Rewriter<'a> {
+    rects: &'a [PdfRect],
+    out: Vec<Operation>,
+    /// The page's state and one frame for each open `q`.
+    frames: Vec<Frame>,
+    groups: Vec<Group>,
+    /// The input's text line matrix.
+    line: Matrix,
+    /// Line moves not written yet, each with the leading in force when it was made.
     moves: Vec<(Operation, f64)>,
     /// Pen movement since the last line move, in text space.
     advance: f64,
+    /// Something was removed since the last thing shown.
+    cut: bool,
+    /// The output's line matrix is not the input's.
+    detached: bool,
+    path: Vec<Operation>,
+    points: Vec<(f64, f64)>,
+    clip: Option<Operation>,
 }
 
-impl Pending {
-    fn drop_moves(&mut self, out: &mut Vec<Operation>) {
-        // `TD` also sets the leading, which outlasts the move.
-        if self.moves.iter().any(|(op, _)| op.operator == "TD") {
-            let leading = number_object(self.state.leading);
-            out.push(Operation::new("TL", vec![leading]));
+impl Rewriter<'_> {
+    fn top(&mut self) -> &mut Frame {
+        let last = self.frames.len() - 1;
+        &mut self.frames[last]
+    }
+
+    fn state(&self) -> State {
+        self.frames[self.frames.len() - 1].state
+    }
+
+    fn defer(&mut self, op: Operation) {
+        let queue = &mut self.top().queue;
+        if op.operator == "cm" {
+            // Join the last transform when nothing since depends on it.
+            for entry in queue.iter_mut().rev() {
+                match entry {
+                    Deferred::State(before) if before.operator == "cm" => {
+                        let next = matrix_of(&numbers(&op.operands));
+                        let first = matrix_of(&numbers(&before.operands));
+                        if let (Some(next), Some(first)) = (next, first) {
+                            before.operands = matrix_operands(next.then(first), 1e6);
+                            return;
+                        }
+                        break;
+                    }
+                    Deferred::State(before) if before.operator != "gs" => continue,
+                    _ => break,
+                }
+            }
+            queue.push(Deferred::State(op));
+            return;
         }
-        self.moves.clear();
+        let new = setting(&op);
+        let start = queue
+            .iter()
+            .rposition(|entry| !matches!(entry, Deferred::State(_)))
+            .map_or(0, |index| index + 1);
+        let tail = queue.split_off(start);
+        queue.extend(tail.into_iter().filter(|entry| match entry {
+            Deferred::State(before) if before.operator != "cm" => {
+                let old = setting(before);
+                old != new && Some(old.as_str()) != within(&new)
+            }
+            _ => true,
+        }));
+        queue.push(Deferred::State(op));
+    }
+
+    /// Writes what frame `index` holds. `None` when it holds a clip made under a mark.
+    fn flush(&mut self, index: usize) -> Option<()> {
+        let held = self.frames[index].queue.len();
+        self.flush_first(index, held)
+    }
+
+    /// Writes what frame `index` holds that may not stand inside a text object, and what was held
+    /// before it.
+    fn flush_outside_text(&mut self, index: usize) -> Option<()> {
+        let count = self.frames[index]
+            .queue
+            .iter()
+            .rposition(|entry| !matches!(entry, Deferred::State(op) if op.operator != "cm"))
+            .map_or(0, |last| last + 1);
+        self.flush_first(index, count)
+    }
+
+    fn flush_first(&mut self, index: usize, count: usize) -> Option<()> {
+        let frame = &mut self.frames[index];
+        let held: Vec<Deferred> = frame.queue.drain(..count).collect();
+        for entry in held {
+            match entry {
+                Deferred::ClipUnderMark => return None,
+                Deferred::Clip(ops) => self.out.extend(ops),
+                Deferred::State(op) => {
+                    if op.operator == "gs" {
+                        frame.current.clear();
+                    } else if op.operator != "cm" {
+                        let name = setting(&op);
+                        let value = (op.operator.clone(), op.operands.clone());
+                        if frame.current.get(&name) == Some(&value) {
+                            continue;
+                        }
+                        if let Some(colour) = within(&name) {
+                            frame.current.remove(colour);
+                        }
+                        frame.current.insert(name, value);
+                    }
+                    self.out.push(op);
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Writes every open group and all held state: something is about to be shown.
+    fn open(&mut self) -> Option<()> {
+        let mut depth = 0;
+        for index in 0..self.groups.len() {
+            let (closer, written) = (self.groups[index].closer, self.groups[index].written);
+            if !written {
+                match closer {
+                    "Q" => self.flush(depth)?,
+                    "ET" => self.flush_outside_text(depth)?,
+                    _ => {}
+                }
+                let opener = self.groups[index].opener.clone();
+                self.out.push(opener);
+                self.groups[index].written = true;
+                if closer == "Q" {
+                    self.frames[depth + 1].current = self.frames[depth].current.clone();
+                }
+            }
+            if closer == "Q" {
+                depth += 1;
+            }
+        }
+        self.flush(depth)
+    }
+
+    fn group(&mut self, closer: &'static str, opener: Operation) {
+        self.groups.push(Group {
+            closer,
+            opener,
+            written: false,
+            clip_cut: false,
+        });
+    }
+
+    fn close(&mut self, closer: &'static str) {
+        let Some(index) = self.groups.iter().rposition(|g| g.closer == closer) else {
+            return;
+        };
+        let group = self.groups.remove(index);
+        if closer == "Q" {
+            self.frames.pop();
+        }
+        if group.written {
+            self.out.push(Operation::new(closer, vec![]));
+        }
+        if group.clip_cut {
+            self.top().queue.push(Deferred::ClipUnderMark);
+        }
+    }
+
+    fn line_move(&mut self, mut op: Operation) {
         self.advance = 0.0;
+        let n = numbers(&op.operands);
+        match (op.operator.as_str(), &n[..]) {
+            ("Tm", _) => {
+                if let Some(m) = matrix_of(&n) {
+                    self.line = m;
+                }
+            }
+            ("Td", &[x, y]) => self.line = Matrix::translation(x, y).then(self.line),
+            // `TD` also sets the leading, which outlasts the move.
+            ("TD", &[x, y]) => {
+                self.line = Matrix::translation(x, y).then(self.line);
+                self.top().state.leading = -y;
+                self.defer(Operation::new("TL", vec![number_object(-y)]));
+                op.operator = "Td".to_string();
+            }
+            ("T*", _) => {
+                let down = -self.state().leading;
+                self.line = Matrix::translation(0.0, down).then(self.line);
+            }
+            _ => {}
+        }
+        let leading = self.state().leading;
+        self.moves.push((op, leading));
     }
 
     /// Writes the line moves as one: the last `Tm`, then the sum of the relative ones after it.
-    fn flush_moves(&mut self, out: &mut Vec<Operation>) {
+    fn flush_moves(&mut self) {
+        let now = self.state().leading;
         if let [(op, leading)] = self.moves.as_slice() {
-            let same = *leading == self.state.leading;
-            if same || matches!(op.operator.as_str(), "Td" | "Tm") {
-                out.push(op.clone());
+            if op.operator != "T*" || *leading == now {
+                self.out.push(op.clone());
                 self.moves.clear();
                 return;
             }
@@ -107,36 +366,50 @@ impl Pending {
                 y += dy;
             }
         }
-        if self.moves.iter().any(|(op, _)| op.operator == "TD") {
-            let leading = number_object(self.state.leading);
-            out.push(Operation::new("TL", vec![leading]));
-        }
         if let Some(index) = matrix {
-            out.push(self.moves[index].0.clone());
+            self.out.push(self.moves[index].0.clone());
         }
         if after < self.moves.len() {
             let to = [x, y].map(|v| number_object(rounded(v, 1e4)));
-            out.push(Operation::new("Td", to.into()));
+            self.out.push(Operation::new("Td", to.into()));
         }
         self.moves.clear();
     }
 
-    fn line_move(&mut self, op: Operation) {
-        self.advance = 0.0;
-        if let ("TD", [_, y]) = (op.operator.as_str(), &numbers(&op.operands)[..]) {
-            self.state.leading = -y;
-        }
-        self.moves.push((op, self.state.leading));
-    }
-
-    /// Writes the show of `items`, or only remembers how far it moved when it shows nothing.
-    fn show(&mut self, items: &[Object], out: &mut Vec<Operation>) {
-        let step = self.state.size * self.state.scale / 1000.0;
+    /// Writes the show of `items`, or only remembers how far it moved when it shows nothing. A
+    /// boolean in `items` marks the place of a removed glyph.
+    fn show(&mut self, items: &[Object]) -> Option<()> {
+        let state = self.state();
+        let step = state.size * state.scale / 1000.0;
         let mut array: Vec<Object> = Vec::new();
+        let mut moved = None;
         for item in items {
-            if let Some(number) = crate::inspect::object_number(item) {
+            if matches!(item, Object::Boolean(_)) {
+                self.cut = true;
+                if state.render >= 4.0 {
+                    if let Some(text) = self.groups.iter_mut().rev().find(|g| g.closer == "ET") {
+                        text.clip_cut = true;
+                    }
+                }
+            } else if let Some(number) = object_number(item) {
                 self.advance -= number * step;
             } else if shown(item) {
+                // Line moves come before the whole show. Once one of its strings is taken, a run
+                // cut further along is a number inside it: moving the line then would move the
+                // strings already taken.
+                if array.is_empty() && !self.moves.is_empty() && (self.cut || self.detached) {
+                    let to = if self.cut {
+                        Matrix::translation(self.advance, 0.0).then(self.line)
+                    } else {
+                        self.line
+                    };
+                    self.detached = self.cut && self.advance != 0.0;
+                    if self.cut {
+                        self.advance = 0.0;
+                    }
+                    self.moves.clear();
+                    moved = Some(Operation::new("Tm", matrix_operands(to, 1e4)));
+                }
                 if step != 0.0 {
                     let number = rounded(-self.advance / step, 1e3);
                     if number != 0.0 {
@@ -144,189 +417,212 @@ impl Pending {
                     }
                 }
                 self.advance = 0.0;
+                self.cut = false;
                 array.push(item.clone());
             }
         }
         if array.is_empty() {
-            return;
+            return Some(());
         }
-        self.flush_moves(out);
+        self.open()?;
+        match moved {
+            Some(op) => self.out.push(op),
+            None => self.flush_moves(),
+        }
         let op = match array.as_slice() {
             [text @ Object::String(..)] => Operation::new("Tj", vec![text.clone()]),
             _ => Operation::new("TJ", vec![Object::Array(array)]),
         };
-        out.push(op);
+        self.out.push(op);
+        Some(())
     }
-}
 
-/// `ops`, the whole content of a page, with every removed run written once.
-pub(super) fn merge(ops: Vec<Operation>, sizes: &HashMap<Vec<u8>, f64>) -> Vec<Operation> {
-    let mut pending = Pending {
-        state: State {
-            size: 0.0,
-            scale: 1.0,
-            leading: 0.0,
-        },
-        moves: Vec::new(),
-        advance: 0.0,
-    };
-    let mut saved: Vec<State> = Vec::new();
-    let mut out: Vec<Operation> = Vec::with_capacity(ops.len());
-    for op in ops {
+    fn run(&mut self, op: Operation, sizes: &HashMap<Vec<u8>, f64>) -> Option<()> {
         let value = numbers(&op.operands).last().copied();
         match op.operator.as_str() {
-            "T*" | "Td" | "TD" | "Tm" => {
-                pending.line_move(op);
-                continue;
+            "q" => {
+                let state = self.state();
+                self.frames.push(Frame {
+                    queue: Vec::new(),
+                    current: HashMap::new(),
+                    state,
+                });
+                self.group("Q", op);
             }
-            "Tj" => {
-                pending.show(&op.operands, &mut out);
-                continue;
+            "Q" => self.close("Q"),
+            "BT" => {
+                self.line = Matrix::IDENTITY;
+                self.moves.clear();
+                self.advance = 0.0;
+                self.detached = false;
+                self.group("ET", op);
             }
+            "ET" => {
+                self.moves.clear();
+                self.close("ET");
+            }
+            "BMC" | "BDC" => self.group("EMC", op),
+            "EMC" => self.close("EMC"),
+            // Marked points put nothing on the page.
+            "MP" | "DP" => {}
+            "cm" => {
+                if let Some(m) = matrix_of(&numbers(&op.operands)) {
+                    let state = &mut self.top().state;
+                    state.ctm = m.then(state.ctm);
+                }
+                self.defer(op);
+            }
+            "Tf" => {
+                if let Some(size) = value {
+                    self.top().state.size = size;
+                }
+                self.defer(op);
+            }
+            "Tz" => {
+                if let Some(scale) = value {
+                    self.top().state.scale = scale / 100.0;
+                }
+                self.defer(op);
+            }
+            "TL" => {
+                if let Some(leading) = value {
+                    self.top().state.leading = leading;
+                }
+                self.defer(op);
+            }
+            "Tr" => {
+                if let Some(render) = value {
+                    self.top().state.render = render;
+                }
+                self.defer(op);
+            }
+            "gs" => {
+                let name = op.operands.first().and_then(|o| o.as_name().ok());
+                if let Some(size) = name.and_then(|name| sizes.get(name)) {
+                    self.top().state.size = *size;
+                }
+                self.defer(op);
+            }
+            "Tc" | "Tw" | "Ts" | "w" | "J" | "j" | "M" | "d" | "ri" | "i" | "CS" | "cs" | "SC"
+            | "SCN" | "sc" | "scn" | "G" | "g" | "RG" | "rg" | "K" | "k" => self.defer(op),
+            "T*" | "Td" | "TD" | "Tm" => self.line_move(op),
+            "Tj" => self.show(&op.operands)?,
             "TJ" => {
                 if let Some(Object::Array(items)) = op.operands.first() {
-                    pending.show(items, &mut out);
+                    self.show(items)?;
                 }
-                continue;
             }
             // `'` and `"` are a move and a show.
             "'" | "\"" => {
                 if let [word, letter, _] = &op.operands[..] {
-                    out.push(Operation::new("Tw", vec![word.clone()]));
-                    out.push(Operation::new("Tc", vec![letter.clone()]));
+                    self.defer(Operation::new("Tw", vec![word.clone()]));
+                    self.defer(Operation::new("Tc", vec![letter.clone()]));
                 }
-                pending.line_move(Operation::new("T*", vec![]));
+                self.line_move(Operation::new("T*", vec![]));
                 if let Some(text) = op.operands.last() {
-                    pending.show(std::slice::from_ref(text), &mut out);
-                }
-                continue;
-            }
-            "BT" => {
-                pending.moves.clear();
-                pending.advance = 0.0;
-            }
-            "ET" => pending.drop_moves(&mut out),
-            "Tf" => pending.state.size = value.unwrap_or(pending.state.size),
-            "Tz" => pending.state.scale = value.map_or(pending.state.scale, |v| v / 100.0),
-            "TL" => pending.state.leading = value.unwrap_or(pending.state.leading),
-            "gs" => {
-                let name = op.operands.first().and_then(|o| o.as_name().ok());
-                if let Some(size) = name.and_then(|name| sizes.get(name)) {
-                    pending.state.size = *size;
+                    self.show(std::slice::from_ref(text))?;
                 }
             }
-            "q" => saved.push(pending.state),
-            "Q" => pending.state = saved.pop().unwrap_or(pending.state),
-            _ => {}
-        }
-        out.push(op);
-    }
-    once_per_setting(one_transform(without_empty_groups(out)))
-}
-
-/// Operators that put nothing on the page.
-fn is_silent(operator: &str) -> bool {
-    const SILENT: [&str; 48] = [
-        "q", "Q", "BT", "ET", "BMC", "BDC", "EMC", "MP", "DP", "cm", "w", "J", "j", "M", "d", "ri",
-        "i", "gs", "CS", "cs", "SC", "SCN", "sc", "scn", "G", "g", "RG", "rg", "K", "k", "Tc",
-        "Tw", "Tz", "TL", "Tf", "Tr", "Ts", "m", "l", "c", "v", "y", "h", "re", "n", "W", "W*",
-        "Td",
-    ];
-    SILENT.contains(&operator)
-}
-
-/// Leaves out each `q`..`Q` that shows nothing, the `BT`/`ET` of a text object that shows nothing
-/// and marked content with nothing in it.
-fn without_empty_groups(ops: Vec<Operation>) -> Vec<Operation> {
-    let mut out: Vec<Operation> = Vec::with_capacity(ops.len());
-    // Open groups: the operator that closes each, where it starts, whether it shows anything.
-    let mut open: Vec<(&str, usize, bool)> = Vec::new();
-    for op in ops {
-        let closer = match op.operator.as_str() {
-            "q" => Some("Q"),
-            "BT" => Some("ET"),
-            "BMC" | "BDC" => Some("EMC"),
-            _ => None,
-        };
-        if let Some(closer) = closer {
-            open.push((closer, out.len(), false));
-        } else if open.last().is_some_and(|group| group.0 == op.operator) {
-            if let Some((closer, start, shows)) = open.pop() {
-                if let Some(outer) = open.last_mut() {
-                    outer.2 |= shows;
-                }
-                match closer {
-                    "Q" if !shows => {
-                        out.truncate(start);
-                        continue;
+            "m" | "l" | "c" | "v" | "y" | "re" => {
+                let n = numbers(&op.operands);
+                let ctm = self.state().ctm;
+                if op.operator == "re" {
+                    if let [x, y, w, h] = n[..] {
+                        for corner in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)] {
+                            self.points.push(ctm.transform(corner));
+                        }
                     }
-                    "ET" if !shows => {
-                        out.remove(start);
-                        continue;
+                } else {
+                    for pair in n.as_chunks::<2>().0 {
+                        self.points.push(ctm.transform((pair[0], pair[1])));
                     }
-                    "EMC" if out.len() == start + 1 => {
-                        out.pop();
-                        continue;
-                    }
-                    _ => {}
                 }
+                self.path.push(op);
             }
-        } else if !is_silent(&op.operator) || matches!(op.operator.as_str(), "Q" | "ET" | "EMC") {
-            // A closer out of turn keeps everything that is open.
-            open.iter_mut().for_each(|group| group.2 = true);
-        }
-        out.push(op);
-    }
-    out
-}
-
-fn is_setting(op: &Operation) -> bool {
-    matches!(
-        op.operator.as_str(),
-        "Tf" | "Tc" | "Tw" | "Tz" | "TL" | "Tr" | "Ts"
-    )
-}
-
-/// Makes one `cm` of those with nothing but text settings between them: a move of the page space
-/// for each removed piece is one move for the run.
-fn one_transform(ops: Vec<Operation>) -> Vec<Operation> {
-    let mut out: Vec<Operation> = Vec::with_capacity(ops.len());
-    // Where the `cm` that the next one can join is.
-    let mut last: Option<usize> = None;
-    for op in ops {
-        if op.operator == "cm" {
-            let next = matrix_of(&numbers(&op.operands));
-            let first = last.and_then(|index| matrix_of(&numbers(&out[index].operands)));
-            if let (Some(index), Some(first), Some(next)) = (last, first, next) {
-                let m = next.then(first);
-                out[index].operands = [m.a, m.b, m.c, m.d, m.e, m.f]
-                    .map(|v| number_object(rounded(v, 1e6)))
-                    .into();
-                continue;
+            "h" => self.path.push(op),
+            "W" | "W*" => self.clip = Some(op),
+            "n" => {
+                if let Some(clip) = self.clip.take() {
+                    let entry = if under_mark(&self.points, self.rects) {
+                        Deferred::ClipUnderMark
+                    } else {
+                        let mut ops = std::mem::take(&mut self.path);
+                        ops.push(clip);
+                        ops.push(op);
+                        Deferred::Clip(ops)
+                    };
+                    self.top().queue.push(entry);
+                }
+                self.path.clear();
+                self.points.clear();
             }
-            last = Some(out.len());
-        } else if !is_setting(&op) {
-            last = None;
+            "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                self.open()?;
+                self.out.append(&mut self.path);
+                let clip = self.clip.take();
+                self.out.extend(clip);
+                self.out.push(op);
+                self.points.clear();
+            }
+            _ => {
+                self.open()?;
+                self.out.push(op);
+            }
         }
-        out.push(op);
+        Some(())
     }
-    out
 }
 
-/// Drops a text setting that only repeats the one in force.
-fn once_per_setting(ops: Vec<Operation>) -> Vec<Operation> {
-    let mut out: Vec<Operation> = Vec::with_capacity(ops.len());
+/// `ops`, the whole content of a page, written again, with the number of `q` it leaves open.
+/// `None` when something shown would be drawn inside a clip made under one of `rects`.
+pub(super) fn rewrite(
+    ops: Vec<Operation>,
+    sizes: &HashMap<Vec<u8>, f64>,
+    rects: &[PdfRect],
+) -> Option<(Vec<Operation>, usize)> {
+    // The settings a page starts with, so that returning to one writes nothing.
+    let current = [("Tc", 0), ("Tw", 0), ("Tz", 100), ("Ts", 0), ("Tr", 0)]
+        .into_iter()
+        .map(|(name, value)| {
+            let value = (name.to_string(), vec![Object::Integer(value)]);
+            (name.to_string(), value)
+        })
+        .collect();
+    let mut rewriter = Rewriter {
+        rects,
+        out: Vec::with_capacity(ops.len()),
+        frames: vec![Frame {
+            queue: Vec::new(),
+            current,
+            state: State {
+                size: 0.0,
+                scale: 1.0,
+                leading: 0.0,
+                render: 0.0,
+                ctm: Matrix::IDENTITY,
+            },
+        }],
+        groups: Vec::new(),
+        line: Matrix::IDENTITY,
+        moves: Vec::new(),
+        advance: 0.0,
+        cut: false,
+        detached: false,
+        path: Vec::new(),
+        points: Vec::new(),
+        clip: None,
+    };
     for op in ops {
-        let repeats = is_setting(&op)
-            && out
-                .iter()
-                .rev()
-                .take_while(|before| is_setting(before))
-                .find(|before| before.operator == op.operator)
-                .is_some_and(|before| before.operands == op.operands);
-        if !repeats {
-            out.push(op);
+        rewriter.run(op, sizes)?;
+    }
+    let mut out = rewriter.out;
+    let mut open = 0;
+    for group in rewriter.groups.iter().rev().filter(|group| group.written) {
+        if group.closer == "Q" {
+            open += 1;
+        } else {
+            out.push(Operation::new(group.closer, vec![]));
         }
     }
-    out
+    Some((out, open))
 }

@@ -33,6 +33,11 @@ export function PdfRedactBar({
         {describeAreaCount(count)} Blacking out removes the text, images
         and drawings under each area from a new copy. The original file is not changed.
       </p>
+      <p style={noteStyle}>
+        What stays: the size of each gap, which can hint at how long the removed text was, and
+        everything outside the marks. Digital signatures on the document will no longer be valid in
+        the copy.
+      </p>
 
       {count > 0 ? (
         <ul style={listStyle} aria-label="Marked areas">

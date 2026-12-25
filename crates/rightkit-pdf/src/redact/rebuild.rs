@@ -11,8 +11,11 @@ use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
 
 use super::{deref_obj, drop_annotations, forget};
 
-const CATALOG: [&[u8]; 6] = [
+/// The language and the viewer settings stay: they say how to read and show the pages.
+const CATALOG: [&[u8]; 8] = [
     b"Type",
+    b"Lang",
+    b"ViewerPreferences",
     b"Version",
     b"Pages",
     b"AcroForm",
@@ -268,7 +271,10 @@ fn named_destinations(doc: &Document) -> HashMap<Vec<u8>, Object> {
             let value = node.get(key).ok().and_then(|o| deref_obj(doc, o));
             value.and_then(|o| o.as_array().ok())
         };
-        for pair in array(b"Names").into_iter().flat_map(|n| n.chunks_exact(2)) {
+        for pair in array(b"Names")
+            .into_iter()
+            .flat_map(|n| n.as_chunks::<2>().0)
+        {
             if let (Object::String(name, _), Some(found)) = (&pair[0], target(&pair[1])) {
                 out.insert(name.clone(), found);
             }
