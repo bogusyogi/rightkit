@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-media-services"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play."
