@@ -1196,6 +1196,9 @@ impl SessionEngine {
             assurance_broker: {
                 {
                     crate::assurance_broker::AssuranceBroker::open(assurance_broker_path)
+                        .inspect_err(|error| {
+                            tracing::warn!(%error, "the assurance ledger could not be opened")
+                        })
                         .ok()
                         .map(|broker| Arc::new(Mutex::new(broker)))
                 }

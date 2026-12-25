@@ -476,6 +476,11 @@ impl AssuranceBroker {
         let Ok(body) = fs::read_to_string(&self.path) else {
             return Ok(());
         };
+        // Close off a torn last line, or the next record would be written onto its end.
+        if !body.is_empty() && !body.ends_with('\n') {
+            rightkit_fs::append_record(&self.path, b"\n", rightkit_fs::AppendOptions::default())
+                .map_err(std::io::Error::other)?;
+        }
         for line in body.lines().filter(|line| !line.trim().is_empty()) {
             // Whoever can write the workspace can write this file: a line counts only with the
             // host's signature, and one without it is passed over.
