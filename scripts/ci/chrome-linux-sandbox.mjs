@@ -12,6 +12,7 @@ const REPOSITORY = "bogusyogi/rightkit";
 export const PROFILE_PATH = "/etc/apparmor.d/rightkit-ci-chrome";
 const WORKFLOW_ROOTS = new Map([
   ["publish.yml", "chrome-for-testing"],
+  ["publish-crate-owner.yml", "chrome-for-testing"],
   ["chrome-native-diagnostic.yml", "rightkit-chrome-managed"],
 ]);
 const need = (ok, message) => { if (!ok) throw new Error(`Chrome Linux sandbox refused: ${message}`); };
