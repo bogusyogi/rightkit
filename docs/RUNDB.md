@@ -33,9 +33,9 @@ A `Store` must be one that the product can fill again from its sources, because 
 - **`Sync`** makes the tables, calls the product's `Fill`, and makes a snapshot when the last one is a day old. `Fill` runs outside any transaction and begins its own.
 - **`Read`** writes nothing: it makes no file and changes none. When the database is gone or empty, or its `-wal` or `-shm` file is missing, it answers from the newest snapshot, and says so.
 - **A newer version** of the tables is refused and not touched. An older one goes through the product's `Upgrade`, in one transaction; without it, it is refused.
-- **Snapshots** are standalone files that passed SQLite's integrity check. Two are kept.
+- **Snapshots** are standalone files that passed SQLite's integrity check. Two are kept. One with a date in the future is used last and removed first.
 - **A damaged database** is replaced by `Sync`: the newest good snapshot plus what the sources hold after its cursors. The damaged files are moved to a quarantine folder, whole. A database that is gone or empty while its snapshots are there is restored in the same way. A locked, full, read-only or newer database is not damage.
-- **A crash during the replacement** is ended by the next `Sync`: an intent file names every file with its size and SHA-256. A file that matches neither the old one nor the new one stops everything.
+- **A crash during the replacement** is ended by the next `Sync`: an intent file names every file with its size and SHA-256. A file that matches neither the old one nor the new one stops everything. The `-shm` file is known by its name only: SQLite makes it again and never saves it.
 
 Files beside `<name>.db`: `<name>.lock`, `<name>.intent.json`, `<name>.restored`, `<name>.snapshots/`, `<name>.quarantine/`.
 

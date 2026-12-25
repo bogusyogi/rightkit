@@ -26,26 +26,37 @@ func Digest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// quoted is a value with its quotes. An escaped quote does not end it, the quotes
+// may be escaped themselves (JSON inside JSON), and one that is cut off goes on to the end.
+const quoted = `"(?:[^"\\]|\\.)*"?|'[^']*'?|\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"|\\+["'][^"']*["']?`
+
+// begins is the start of a word, also after a line end that is written as \n.
+const begins = `(?:\b|\\[nrt])`
+
 var (
-	secretName  = lazy(`(?i)\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|private[_-]?key)[\w-]*)(["']?\s*[:=]\s*)(?:(?:bearer|basic)\s+)?("[^"]*"|'[^']*'|\S+)`)
-	secretShape = lazy(`\b(?:gh[pousr]_\w{16,}|github_pat_\w{16,}|sk-[\w-]{16,}|xox[abprs]-[\w-]{10,}|AKIA[A-Z0-9]{12,}|cio[\w-]{20,}|npm_\w{20,}|eyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]+)?)`)
-	ranCommand  = lazy("(?i)(command line:|exit successfully:|failed to run(?: custom build command for)?|command failed:?|\\$ ).*")
-	header      = lazy(`(?i)\b((?:authorization|cookie)["']?\s*[:=]\s*).*`)
-	flagValue   = lazy(`(?i)(^|[\s"'])(--?[\w-]*(?:token|secret|password|passwd|api[_-]?key|credential|private[_-]?key)[\w-]*)\s+("[^"]*"|'[^']*'|\S+)`)
-	bearer      = lazy(`(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}`)
-	inURL       = lazy(`(\w+://)[^/\s]+@`)
-	urlQuery    = lazy(`(\w+://[^\s?"'` + "`" + `]+)\?[^\s"'` + "`" + `]+`)
-	assigned    = lazy(`\b([A-Z][A-Z0-9_]{2,})=("[^"]*"|'[^']*'|\S+)`)
-	longCode    = lazy(`\b[A-Za-z0-9+/_-]{40,}={0,2}`)
-	personal    = lazy(`(?im)(/Users/|/home/|[A-Z]:\\+Users\\+)(?:[^/\\\s"':]+(?: [^/\\\s"':]+){0,3}([/\\"'])|[^/\\\s"':]+ [^/\\\s"':]+(:|$)|[^/\\\s"']+)`)
-	numbers     = lazy(`\b\d+(?:\.\d+)*\b`)
-	hexes       = lazy(`\b(?:0x)?[0-9a-f]{8,}\b`)
-	paths       = lazy(`(?:[A-Za-z]:)?[/\\][^\s"'` + "`" + `:]*[/\\]([^\s"'` + "`" + `:/\\]+)`)
+	secretName  = lazy(`(?i)\b([\w-]*(?:token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|private[_-]?key)[\w-]*)((?:\\*["'])?\s*[:=]\s*)(?:(?:bearer|basic)\s+)?(` + quoted + `|\S+)`)
+	privateKey  = lazy(`(?s)-----BEGIN [^-]*-----.*?(?:-----END [^-]*-----|\z)|(?:[A-Za-z0-9+/=]+(?:\s|\\[nr])+)+-----END [^-]*-----`)
+	secretShape = lazy(begins + `(?:gh[pousr]_\w{16,}|github_pat_\w{16,}|gl(?:pat|ptt|dt|rt|cbt|ft|soat|imt|agent)-[\w.-]{16,}|sk-[\w-]{16,}|[rs]k_(?:live|test)_\w{10,}|whsec_\w{16,}` +
+		`|xox[abeprs]-[\w-]{10,}|xapp-[\w-]{10,}|(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{12,}|AIza[\w-]{30,}|GOCSPX-[\w-]{16,}|ya29\.[\w-]{16,}|hf_[A-Za-z0-9]{16,}|cio[\w-]{20,}|npm_\w{20,}` +
+		`|SG\.[\w-]{16,}\.[\w-]{16,}|eyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]+)?)`)
+	ranCommand = lazy("(?i)(command line:|exit successfully:|failed to run(?: custom build command for)?|command failed:?|\\$ ).*")
+	header     = lazy(`(?i)\b((?:authorization|cookie)(?:\\*["'])?\s*[:=]\s*).*`)
+	flagValue  = lazy(`(?i)(^|[\s"'])(--?[\w-]*(?:token|secret|password|passwd|api[_-]?key|credential|private[_-]?key)[\w-]*)(?:\\*["'])?[\s,]+(` + quoted + `|\S+)`)
+	bearer     = lazy(`(?i)` + begins + `(bearer|basic)\s+[\w.~+/=-]{8,}`)
+	inURL      = lazy(`(\w+://)[^/\s]+@`)
+	urlQuery   = lazy(`(\w+://[^\s?"'` + "`" + `]+)\?[^\s"'` + "`" + `]+`)
+	assigned   = lazy(`\b([A-Z][A-Z0-9_]{2,})=(` + quoted + `|\S+)`)
+	longCode   = lazy(`\b[A-Za-z0-9+/_-]{40,}={0,2}`)
+	personal   = lazy(`(?im)(/Users/|/home/|[A-Z]:\\+Users\\+)(?:[^/\\\s"':]+(?: [^/\\\s"':]+){0,3}([/\\"'])|[^/\\\s"':]+ [^/\\\s"':]+(:|$)|[^/\\\s"']+)`)
+	numbers    = lazy(`\b\d+(?:\.\d+)*\b`)
+	hexes      = lazy(`\b(?:0x)?[0-9a-f]{8,}\b`)
+	paths      = lazy(`(?:[A-Za-z]:)?[/\\][^\s"'` + "`" + `:]*[/\\]([^\s"'` + "`" + `:/\\]+)`)
 )
 
 // Redact takes out what may be a secret, a command with its arguments, the value of a variable or the name of an account.
 // It knows shapes, not secrets: what looks like none of them stays.
 func Redact(text string) string {
+	text = privateKey().ReplaceAllString(text, "***")
 	text = ranCommand().ReplaceAllString(text, "$1 ***")
 	text = inURL().ReplaceAllString(text, "$1***@")
 	text = urlQuery().ReplaceAllString(text, "$1?***")

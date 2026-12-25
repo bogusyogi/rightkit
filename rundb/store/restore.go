@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/bogusyogi/rightkit/rundb"
@@ -80,11 +81,17 @@ func (s *Store) restore(ctx context.Context, found error, report *Report) error 
 	} else if err = f.Close(); err != nil {
 		return err
 	}
-	for _, side := range []string{"", "-wal", "-shm"} {
-		file, err := look(s.Path + side)
-		if errors.Is(err, os.ErrNotExist) {
+	for _, side := range append([]string{""}, sideFiles...) {
+		if !exists(s.Path + side) {
 			continue
-		} else if err != nil {
+		}
+		if side != "-shm" { // what is hashed must be the same after a power loss
+			if err := keepFile(s.Path + side); err != nil {
+				return err
+			}
+		}
+		file, err := look(s.Path + side)
+		if err != nil {
 			return err
 		}
 		in.Old = append(in.Old, file)
@@ -198,7 +205,9 @@ func (s *Store) survey(in intent) (old []where, waiting, placed bool, err error)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, false, nil
 		}
-		return true, got.Size == file.Size && got.SHA == file.SHA, err
+		// SQLite makes the -shm file again from the -wal file and never saves it, so
+		// after a power loss it can hold anything.
+		return true, strings.HasSuffix(file.Name, "-shm") || got.Size == file.Size && got.SHA == file.SHA, err
 	}
 	var there bool
 	if there, waiting, err = is(s.replacement(), in.Replacement); err != nil {

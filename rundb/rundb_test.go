@@ -279,11 +279,56 @@ func TestNoSecretArgumentOrAccountIsKept(t *testing.T) {
 	}
 }
 
+func TestEveryKnownShapeOfASecretGoes(t *testing.T) {
+	const s = "a1B2c3D4e5F6g7H8i9J0"
+	body := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n", 3)
+	for name, c := range map[string][2]string{ // the text, and what must not stay of it
+		"google key":              {"AIza" + "Sy" + s + s[:13], s[:13]},
+		"google client secret":    {"GOCSPX-" + s, s},
+		"google token":            {"ya29." + s, s},
+		"stripe secret key":       {"sk_" + "live_" + s, s},
+		"stripe restricted key":   {"rk_" + "live_" + s, s},
+		"stripe test key":         {"sk_" + "test_" + s, s},
+		"stripe webhook":          {"whsec_" + s, s},
+		"gitlab":                  {"glpat-" + s, s},
+		"gitlab with dots":        {"glpat-" + s + ".01.abc123", "abc123"},
+		"gitlab runner":           {"glrt-" + s, s},
+		"hugging face":            {"hf_" + s, s},
+		"aws key":                 {"AKIA" + "ABCDEFGHIJKLMNOP", "ABCDEFGH"},
+		"aws temporary key":       {"ASIA" + "ABCDEFGHIJKLMNOP", "ABCDEFGH"},
+		"slack app":               {"xapp-1-" + s, s},
+		"sendgrid":                {"SG." + s + "." + s, s},
+		"pem":                     {"-----BEGIN PRIVATE KEY-----\n" + body + "Qx7=\n-----END PRIVATE KEY-----", "Qx7="},
+		"pem, one line":           {strings.ReplaceAll("-----BEGIN RSA PRIVATE KEY-----\n"+body+"Qx7=\n-----END RSA PRIVATE KEY-----", "\n", `\n`), "Qx7="},
+		"pem without its end":     {"-----BEGIN EC PRIVATE KEY-----\n" + body + "Qx7=\n", "Qx7="},
+		"pem without its start":   {body + "Qx7=\n-----END PRIVATE KEY-----", "Qx7="},
+		"escaped json":            {`{\"password\":\"x7q\",\"n\":1}`, "x7q"},
+		"json escaped twice":      {`{\\\"password\\\":\\\"x7q\\\"}`, "x7q"},
+		"json with a space":       {`{\"password\": \"ab x7q\"}`, "x7q"},
+		"a quote in the value":    {`{"password":"ab\"cd x7q"}`, "x7q"},
+		"an escaped quote in it":  {`{\"password\":\"ab\\\"cd x7q\"}`, "x7q"},
+		"a value cut off":         {`{"password":"ab x7q`, "x7q"},
+		"a flag in a list":        {`["--password","ab x7q"]`, "x7q"},
+		"a flag in a quoted list": {`["--password" "ab x7q"]`, "x7q"},
+	} {
+		for _, text := range []string{c[0], "it said " + c[0] + " and ended", `it said:\n` + c[0]} {
+			for _, got := range []string{Redact(text), SignatureOf(text), Excerpt(text)} {
+				if strings.Contains(got, c[1]) {
+					t.Errorf("%s: %q became %q", name, text, got)
+				}
+			}
+		}
+	}
+}
+
 func TestWhatIsNoSecretStays(t *testing.T) {
 	for _, text := range []string{
 		"open crates/rightkit-agent-server/src/api2/routes_handlers: denied",
 		"D:/Work/ClaudeProfiles/RightKitSwift2/Sources/RightKitDiagnostics/Report",
 		"database is locked after 20 ms",
+		`{\"name\":\"stop\",\"count\":3}`,
+		"task_test_something_longer and risk-assessment-of-the-hooks",
+		"hf_hub_download_to_folder: the disk is full",
 	} {
 		if got := Redact(text); got != text {
 			t.Errorf("%q became %q", text, got)
