@@ -305,6 +305,23 @@ fn assemble_id_of(input: &AssembleInput) -> String {
     }
 }
 
+/// Why a run stored with input `old` cannot go on with `new`. Only what is generated or already built counts: a
+/// refusal sends the caller to a new id, which buys every shot again.
+fn conflict(old: &Value, new: &Value, built: bool) -> Option<&'static str> {
+    if ["prompt", "shots", "narration", "titles"]
+        .iter()
+        .any(|k| old[*k] != new[*k])
+    {
+        return Some("already exists with different input; choose another assemble_id");
+    }
+    if built && !new["narration"].is_null() && old["duck_db"] != new["duck_db"] {
+        return Some(
+            "has its timeline built with another duck_db; repeat the earlier duck_db (another assemble_id would buy every shot again)",
+        );
+    }
+    None
+}
+
 pub(crate) const ASSEMBLE_JOB_PREFIX: &str = "assemble-";
 
 /// Registry key [`cancel`] stops an assemble under.
@@ -374,15 +391,24 @@ pub fn assemble(
     };
     let existing = load_state(&dir, &aid)?;
     let mut st = match existing {
-        Some(st) => {
-            if st.input != serde_json::to_value(&input).unwrap_or(Value::Null)
-                && st.project_id == project_id
-            {
-                return Err(Error::new(
-                    "assemble_conflict",
-                    format!("assemble id {aid} already exists with different input; choose another assemble_id"),
-                ));
+        Some(mut st) => {
+            let next = serde_json::to_value(&input).unwrap_or(Value::Null);
+            if st.project_id == project_id {
+                if let Some(why) = conflict(&st.input, &next, st.timeline_built) {
+                    return Err(Error::new(
+                        "assemble_conflict",
+                        format!("assemble id {aid} {why}"),
+                    ));
+                }
             }
+            // A render made with other settings is not this call's render.
+            if ["preset", "encoder", "out"]
+                .iter()
+                .any(|k| st.input[*k] != next[*k])
+            {
+                st.render = None;
+            }
+            st.input = next;
             st
         }
         None => State {
@@ -747,5 +773,103 @@ mod tests {
             items[0].request_id,
             items_for(&input, "other", "run")[0].request_id
         );
+    }
+
+    // The engine is absent: a call that tried to generate again would fail.
+    #[test]
+    fn a_built_assemble_takes_new_render_choices_without_buying_again() {
+        use crate::host::Defaults;
+        use rightkit_job_queue::InlineCancelRegistry;
+        use rightkit_timeline::Fps;
+        use rightkit_video_project::place::Tracks;
+        use std::cell::Cell;
+        use std::time::Duration;
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("project");
+        Project::init(&dir, None, Fps::new(30, 1).unwrap()).unwrap();
+        let project = Project::open(&dir, Access::Read).unwrap();
+        let (dir, project_id) = (project.dir.clone(), project.meta.id.clone());
+        drop(project);
+        std::fs::create_dir_all(dir.join("imports")).unwrap();
+        std::fs::create_dir_all(dir.join("renders")).unwrap();
+        let first: AssembleInput = serde_json::from_value(json!({
+            "prompt": "p", "preset": "youtube", "out": "cut",
+            "shots": [{"kind": "video", "duration_s": 5.0, "provider": "a", "model": "m"}],
+        }))
+        .unwrap();
+        let aid = assemble_id_of(&first);
+        let mut st = State {
+            schema: 1,
+            assemble_id: aid.clone(),
+            project_id,
+            input: serde_json::to_value(&first).unwrap(),
+            updated: 0,
+            status: "done".into(),
+            stage: "done".into(),
+            error: None,
+            requests: BTreeMap::new(),
+            timeline_built: true,
+            render: None,
+        };
+        save_state(&dir, &mut st).unwrap();
+
+        let engine = || -> Result<PathBuf> { Ok(PathBuf::from("absent")) };
+        let tools = || -> Result<MediaTools> {
+            Ok(MediaTools {
+                ffmpeg: PathBuf::from("absent"),
+                ffprobe: PathBuf::from("absent"),
+            })
+        };
+        let jobs = InlineCancelRegistry::new();
+        let sink: Sink = Arc::new(|_| {});
+        let host = Host {
+            consumer: "host",
+            engine_id: "engine",
+            engine_name: "Engine",
+            engine: &engine,
+            tools: &tools,
+            tracks: Tracks {
+                video: "V1",
+                narration: "A1",
+                music: "M1",
+            },
+            title_track: "T1",
+            defaults: Defaults {
+                still_s: 3.0,
+                duck_db: 12.0,
+                gain_db: 24.0,
+                poll_ms: 10,
+                wait_timeout: Duration::from_secs(1),
+                max_shots: 1,
+            },
+            jobs: &jobs,
+            sink,
+        };
+        let renders = Cell::new(0);
+        let render = |call: RenderCall<'_>, _: &mut dyn FnMut(&Value)| -> Result<Value> {
+            renders.set(renders.get() + 1);
+            std::fs::write(call.dir.join("renders").join("cut.mp4"), b"x").unwrap();
+            Ok(json!({"preset": call.preset}))
+        };
+        let run = |input: AssembleInput| {
+            let req = AssembleReq {
+                dir: dir.clone(),
+                input,
+            };
+            assemble(&host, req, false, &render)
+        };
+
+        let mut wanted = first.clone();
+        wanted.render = true;
+        assert_eq!(run(wanted.clone()).unwrap()["render"]["preset"], "youtube");
+        wanted.preset = "reels".into();
+        assert_eq!(run(wanted.clone()).unwrap()["render"]["preset"], "reels");
+        assert_eq!(renders.get(), 2);
+
+        wanted.assemble_id = Some(aid);
+        wanted.prompt = "another".into();
+        let refused = run(wanted).unwrap_err();
+        assert_eq!(refused.code("engine"), "assemble_conflict");
     }
 }

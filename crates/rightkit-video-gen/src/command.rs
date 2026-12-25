@@ -236,6 +236,22 @@ mod tests {
         Journal::open(dir).read().unwrap().requests.len()
     }
 
+    // B-roll with no start can never be placed, so it must not be bought.
+    #[test]
+    fn a_placement_that_cannot_work_is_refused_before_the_engine() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = project(root.path());
+        let jobs = InlineCancelRegistry::new();
+        let params = json!({"dir": dir, "kind": "broll", "place": true,
+            "input": {"provider": "p", "model": "m", "prompt": "a"}});
+
+        let (reply, looked) = call(&jobs, "generate", params, false);
+
+        assert_eq!(reply.unwrap().unwrap_err().code(), "bad_input");
+        assert_eq!(looked, 0);
+        assert_eq!(requests(&dir), 0);
+    }
+
     #[test]
     fn a_dry_run_submits_nothing() {
         let root = tempfile::tempdir().unwrap();

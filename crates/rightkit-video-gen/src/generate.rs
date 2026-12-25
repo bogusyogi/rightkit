@@ -163,6 +163,75 @@ impl GenerateReq {
     }
 }
 
+/// The same failure, naming the request that was already submitted.
+fn with_request_id(e: Error, engine_id: &str, rid: &str) -> Error {
+    Error::new(
+        &e.code(engine_id),
+        format!(
+            "{e} (request_id {rid}: repeat the call with this request_id, or it is bought again)"
+        ),
+    )
+}
+
+/// Refuses placement arguments that fail [`place::place`] whatever the engine returns.
+fn check_placement(
+    project: &Project,
+    video_track: &str,
+    kind: RequestedKind,
+    input: &GenerateInput,
+) -> Result<()> {
+    let mode = match &input.place_mode {
+        Some(m) => PlaceMode::parse(m)?,
+        None => kind.default_place_mode(),
+    };
+    let visual = matches!(mode, PlaceMode::Append | PlaceMode::Broll);
+    match kind.engine_kind() {
+        MediaKind::Voice if visual => {
+            return Err(Error::bad("audio is placed as narration or music"));
+        }
+        MediaKind::Image if !visual => {
+            return Err(Error::bad("an image is placed with append or broll"));
+        }
+        _ => {}
+    }
+    if matches!(mode, PlaceMode::Append) {
+        return Ok(());
+    }
+    if input.start_s.is_some_and(|s| !(s >= 0.0 && s.is_finite())) {
+        return Err(Error::bad("start_s must be >= 0"));
+    }
+    let timeline = project.timeline();
+    if matches!(mode, PlaceMode::Narration) && input.start_s.is_none() {
+        if let Some(clip) = &input.link_clip {
+            if timeline.find_video_clip(clip).is_none() {
+                return Err(Error::bad(format!("unknown clip to link: {clip}")));
+            }
+        }
+    }
+    if !matches!(mode, PlaceMode::Broll) {
+        return Ok(());
+    }
+    let Some(start_s) = input.start_s else {
+        return Err(Error::bad("broll placement needs start_s"));
+    };
+    let frame = |s: f64| timeline.fps.ticks_to_frame(place::secs_to_ticks(s));
+    let track_end = timeline
+        .video_tracks
+        .iter()
+        .find(|t| t.id == video_track)
+        .and_then(|t| timeline.placements(t).pop())
+        .map_or(0, |p| p.start_frame + p.frames);
+    if frame(start_s) >= track_end {
+        return Err(Error::bad(format!(
+            "broll start {start_s}s is past the end of {video_track}"
+        )));
+    }
+    if input.end_s.is_some_and(|e| frame(e) <= frame(start_s)) {
+        return Err(Error::bad("broll range end must be after its start"));
+    }
+    Ok(())
+}
+
 /// Registry key a host registers a running `generate` under, so [`crate::cancel_request`] stops
 /// its wait.
 pub fn generate_job(request_id: &str) -> String {
@@ -196,6 +265,10 @@ pub fn generate(
     }
     let project = Project::open(&dir, Access::Read)?;
     let dir = project.dir.clone();
+    // A placement that can never work is refused before the asset is bought.
+    if place {
+        check_placement(&project, host.tracks.video, kind, &input)?;
+    }
     drop(project);
     let spec = GenerateSpec {
         kind: kind.engine_kind(),
@@ -235,7 +308,11 @@ pub fn generate(
         planned.as_ref().map(|(_, intent)| intent.clone()),
     )?;
     let rid = sub.request_id.clone();
-    let job = orch.wait(&rid, &host.wait_options(input.poll_ms, cancel))?;
+    // A caller that named no request_id gets a new one on a repeat and pays again, unless it is told this one.
+    let paid = |e: Error| with_request_id(e, host.engine_id, &rid);
+    let job = orch
+        .wait(&rid, &host.wait_options(input.poll_ms, cancel))
+        .map_err(|e| paid(e.into()))?;
     if job.status != "complete" {
         let code = if job.status == "cancelled" {
             "cancelled"
@@ -247,8 +324,9 @@ pub fn generate(
             format!("{} job {}: {}", host.engine_name, job.status, job.error),
         ));
     }
-    let records = orch.import_unacked(&rid)?;
-    orch.record_cost(&sub.job_id, job.est_usd, job.actual_usd)?;
+    let records = orch.import_unacked(&rid).map_err(|e| paid(e.into()))?;
+    orch.record_cost(&sub.job_id, job.est_usd, job.actual_usd)
+        .map_err(|e| paid(e.into()))?;
     if records.is_empty() {
         return Err(Error::new(
             "import_failed",
@@ -256,9 +334,10 @@ pub fn generate(
         ));
     }
     if let Some(imported) = records_source(&dir, &records)? {
-        let mut project = Project::open(&dir, Access::Write)?;
+        let mut project = Project::open(&dir, Access::Write).map_err(|e| paid(e.into()))?;
         let placed = place_generated(&mut project, &tools, host.tracks.video, &imported)
-            .inspect_err(|_| spend_placement(&orch, &rid))?;
+            .inspect_err(|_| spend_placement(&orch, &rid))
+            .map_err(paid)?;
         orch.ack_imports(records)?;
         let _ = orch.flush_acks();
         return Ok(json!({
@@ -270,7 +349,8 @@ pub fn generate(
             "revision": project.revision_summary(),
         }));
     }
-    let mut project = Project::open(&dir, Access::Write)?;
+    // Another writer holding the project is a usual failure here.
+    let mut project = Project::open(&dir, Access::Write).map_err(|e| paid(e.into()))?;
     let mut imports = Vec::new();
     let mut placed = Vec::new();
     for rec in &records {
@@ -278,7 +358,11 @@ pub fn generate(
         let info = if is_still(rec, spec.kind) {
             None
         } else {
-            Some(register_in_place(&mut project, &tools, &rec.media_rel, Some(&rec.blake3))?.info)
+            Some(
+                register_in_place(&mut project, &tools, &rec.media_rel, Some(&rec.blake3))
+                    .map_err(|e| paid(e.into()))?
+                    .info,
+            )
         };
         (host.sink)(
             json!({"event": "import.done", "request_id": rid, "job_id": rec.job_id,
@@ -317,7 +401,7 @@ pub fn generate(
             Ok(placed) => placed,
             Err(e) => {
                 spend_placement(&orch, &rid);
-                return Err(e.into());
+                return Err(paid(e.into()));
             }
         };
     }
