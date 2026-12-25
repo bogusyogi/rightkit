@@ -73,16 +73,24 @@ where
     }
 }
 
+/// 32 hex digits from the system's random source. The pipe's name and key are what keep another
+/// program from reaching it, so they are never built from the time and a counter.
+fn secret_token() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| format!("no randomness: {error}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 impl VendorMcpPipe {
     #[cfg(windows)]
     pub fn start<H: VendorMcpHandler>(mut server: H) -> Result<Self, String> {
         use tokio::net::windows::named_pipe::ServerOptions;
         let name = format!(
             r"\\.\pipe\{app}-vendor-{}",
-            rightkit_agent_engine_protocol::uuid_v7(),
+            secret_token()?,
             app = server.pipe_app()
         );
-        let key = rightkit_agent_engine_protocol::uuid_v7().to_string();
+        let key = secret_token()?;
         let listener = ServerOptions::new()
             .first_pipe_instance(true)
             .reject_remote_clients(true)
@@ -125,9 +133,8 @@ impl VendorMcpPipe {
         // The socket lives in its own folder that only this user can enter, so no other user can
         // reach it; the key is still required from whoever connects. The path is kept short:
         // a Unix socket path has a small fixed limit (104 bytes on macOS).
-        // The last characters are the random ones; the first are only the time.
-        let id = rightkit_agent_engine_protocol::uuid_v7().to_string();
-        let folder = std::env::temp_dir().join(format!("vendor-{}", &id[id.len() - 12..]));
+        let id = secret_token()?;
+        let folder = std::env::temp_dir().join(format!("vendor-{}", &id[..12]));
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&folder)
@@ -142,7 +149,7 @@ impl VendorMcpPipe {
             let _ = std::fs::remove_dir_all(&folder);
             return Err(format!("protect vendor approval socket: {error}"));
         }
-        let key = rightkit_agent_engine_protocol::uuid_v7().to_string();
+        let key = secret_token()?;
         let expected = key.clone();
         let task = tokio::spawn(async move {
             tracing::info!(
@@ -253,5 +260,19 @@ where
                 return 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod token_tests {
+    #[test]
+    fn a_token_is_long_hex_and_does_not_repeat() {
+        let (a, b) = (
+            super::secret_token().unwrap(),
+            super::secret_token().unwrap(),
+        );
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 }

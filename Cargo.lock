@@ -10868,6 +10868,7 @@ version = "0.4.1"
 dependencies = [
  "async-trait",
  "futures",
+ "getrandom 0.4.3",
  "libc 0.2.191",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
