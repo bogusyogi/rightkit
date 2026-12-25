@@ -114,3 +114,27 @@ fn findings_export_sarif_after_build() {
     .expect("findings");
     assert_eq!(findings["kind"], "findings.get");
 }
+
+#[test]
+fn findings_over_changed_files_are_not_called_current() {
+    let _serial = serial();
+    let repo = fixture();
+    let r = repo.path();
+    write(r, "web/broken.ts", "import { x } from \"./gone.js\";\n");
+    build(r);
+    let ask = |input: Value| {
+        cli::run_query(
+            "e2e-findings",
+            Operation::FindingsGet,
+            root_str(r),
+            input,
+            Some(30_000),
+        )
+        .expect("findings")
+    };
+    // "." is the whole repository, not a filter that matches nothing.
+    let all = ask(json!({}));
+    assert_eq!(ask(json!({"paths": ["."]}))["findings"], all["findings"]);
+    write(r, "web/util.ts", "export const changed = 1;\n");
+    assert_eq!(ask(json!({}))["freshness"], "stale");
+}
