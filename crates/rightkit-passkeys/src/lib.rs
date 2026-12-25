@@ -72,3 +72,5 @@ pub use extensions::{
 };
 /// The matcher types the context is built from, re-exported so a consumer links exactly one copy.
 pub use rightkit_password_vault::{AppId, MatchPolicy, PublicSuffixList, Refusal, WebOrigin};
+
+// Check branch only: selects this crate for a hosted run; never merged.

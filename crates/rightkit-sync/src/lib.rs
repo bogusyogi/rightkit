@@ -59,3 +59,5 @@ pub use schedule::{
 pub use storage::{FileStorage, LedgerStorage};
 pub use traits::*;
 pub use zone_copy::{copy_zone, ZoneCopy};
+
+// Check branch only: selects this crate for a hosted run; never merged.

@@ -109,3 +109,5 @@ pub fn min_sdk() -> u32 {
 pub fn log_debug(level: LogLevel, tag: String, message: String) {
     logcat::write(level, &tag, &message);
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.

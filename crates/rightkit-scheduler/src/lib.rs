@@ -34,3 +34,5 @@ pub use runner::{
 pub use store::{ScheduleRecords, ScheduleStore, ScheduleStoreError};
 pub use time::{current_epoch_minute, next_due_epoch_minute_in_time_zone};
 pub use timezone::{normalize_time_zone, time_zone_offset_minutes_at};
+
+// Check branch only: selects this crate for a hosted run; never merged.
