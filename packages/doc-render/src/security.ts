@@ -1,19 +1,8 @@
 import DOMPurify from "dompurify";
-import { hasControlCharacter, safeLinkHref, type LinkPolicy } from "./link.js";
+import { hasControlCharacter, safeImageHref, safeLinkHref, type LinkPolicy } from "./link.js";
 
-export { safeLinkHref, type LinkPolicy };
+export { safeImageHref, safeLinkHref, type LinkPolicy };
 
-
-/** Relative image references are safe in a host-controlled document root; remote images use the
- * same strict URL policy as links. Data URLs are intentionally unavailable. */
-export function safeImageHref(href?: string): string | undefined {
-  if (!href) return undefined;
-  const trimmed = href.trim();
-  if (!trimmed || hasControlCharacter(trimmed) || /^data:|^javascript:|^vbscript:/i.test(trimmed)) return undefined;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return safeLinkHref(trimmed);
-  if (trimmed.startsWith("//") || trimmed.startsWith("\\\\")) return undefined;
-  return trimmed;
-}
 
 const FORBIDDEN_TAGS = ["script", "style", "iframe", "object", "embed", "form", "base", "meta", "link", "template", "svg", "math", "canvas"];
 /** Every attribute that can carry a URL. Anything but `href`/`src` is never admitted. */
@@ -24,7 +13,8 @@ export const URI_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "actio
 export function resolveImageSource(src: string | undefined, options: SanitizeOptions = {}): string | undefined {
   let safe = safeImageHref(src);
   if (safe && options.resolveImageSrc && !/^[a-z][a-z0-9+.-]*:/i.test(safe)) {
-    const resolved = options.resolveImageSrc(safe);
+    // The hook gets the path as written, so a quote in a file name is not encoded.
+    const resolved = options.resolveImageSrc(src!.trim());
     safe = resolved && !hasControlCharacter(resolved) ? resolved : undefined;
   }
   return safe;

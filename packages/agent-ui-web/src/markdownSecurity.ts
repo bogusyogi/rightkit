@@ -53,6 +53,15 @@ function asRead(value: string): string {
   return out.replace(/[\u0000-\u0020\u007f-\u009f\s]/g, "");
 }
 
+/** A scheme-less address that could still be taken for one with a scheme. */
+function disguised(probe: string): boolean {
+  if (probe.split(/[/?#]/, 1)[0].includes(":")) return true;
+  // An entity left before the first / ? #; a plain "&", as in "Q&A.md", is none.
+  return /^[^/?#]*&(?:#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*;)/i.test(probe);
+}
+
+const quoted = (value: string) => value.replace(/"/g, "%22").replace(/'/g, "%27");
+
 /** Allow only links that can leave the application through an explicit host adapter. */
 export function safeLinkHref(href?: string, policy: LinkPolicy = {}): string | undefined {
   if (!href) return undefined;
@@ -64,9 +73,9 @@ export function safeLinkHref(href?: string, policy: LinkPolicy = {}): string | u
   if (protocol !== trimmed.match(SCHEME)?.[1].toLowerCase()) return undefined;
   if (!protocol) {
     if (!policy.allowRelative) return undefined;
-    if (/[:&]/.test(probe.split(/[/?#]/, 1)[0])) return undefined;
+    if (disguised(probe)) return undefined;
     if (probe.startsWith("//") || probe.includes("\\") || /[<>`]/.test(probe) || /\s/.test(trimmed)) return undefined;
-    return trimmed.replace(/"/g, "%22").replace(/'/g, "%27");
+    return quoted(trimmed);
   }
   if (policy.allowTel && protocol === "tel") return TEL.test(trimmed) ? trimmed : undefined;
   if (protocol !== "http" && protocol !== "https" && protocol !== "mailto") return undefined;
@@ -77,4 +86,15 @@ export function safeLinkHref(href?: string, policy: LinkPolicy = {}): string | u
   } catch {
     return undefined;
   }
+}
+
+/** An image address: a relative one, or one {@link safeLinkHref} allows. Never data or another host without a scheme. */
+export function safeImageHref(href?: string): string | undefined {
+  if (!href) return undefined;
+  const trimmed = href.trim();
+  if (!trimmed || hasControlCharacter(trimmed)) return undefined;
+  const probe = asRead(trimmed);
+  if (SCHEME.test(probe) || SCHEME.test(trimmed)) return safeLinkHref(trimmed);
+  if (disguised(probe) || /^[\\/]{2}/.test(probe)) return undefined;
+  return quoted(trimmed);
 }
