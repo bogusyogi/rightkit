@@ -244,7 +244,7 @@ fn command_for_entry(entry: &Path) -> (String, Vec<String>) {
             let python = default_python();
             #[cfg(windows)]
             if python == "py" {
-                return (python, vec!["-3.11".into(), entry_s]);
+                return (python, vec!["-3".into(), entry_s]);
             }
             (python, vec![entry_s])
         }
@@ -595,5 +595,18 @@ pub fn check_plugin_active_for_session(
             "plugin '{}' is disabled for session '{}'",
             manifest.id, session_id
         )))
+    }
+}
+
+#[cfg(all(test, windows))]
+mod python_tests {
+    use super::*;
+
+    #[test]
+    fn the_python_launcher_takes_any_python_3() {
+        let (program, args) = command_for_entry(Path::new("plugin.py"));
+        if program == "py" {
+            assert_eq!(args, ["-3", "plugin.py"]);
+        }
     }
 }

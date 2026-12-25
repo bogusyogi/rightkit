@@ -72,18 +72,19 @@ impl OwnerInput {
 }
 
 /// The system's watch: see the module notes. At most one is live per process on Windows (the hooks are
-/// process-wide); a second `start` while one lives reports unknown.
+/// process-wide); a second `start` while one lives reports unknown, and so does one made while the
+/// thread of an earlier watch that started too late, or could not be told to stop, is still running.
 pub struct SystemInputWatch {
     live: bool,
     #[cfg(windows)]
-    hook: Option<windows_hook::Hook>,
+    hook: Option<Hook>,
 }
 
 impl SystemInputWatch {
     pub fn start() -> Self {
         #[cfg(windows)]
         {
-            let hook = windows_hook::Hook::start();
+            let hook = windows_hook::start();
             Self {
                 live: hook.is_some(),
                 hook,
@@ -147,18 +148,111 @@ mod mac {
     }
 }
 
+/// Waits for the hook thread to report its thread id. A thread that refused is joined. A late one
+/// is not: nobody holds its id to post `WM_QUIT`, so a join could block for good. Dropping `ready`
+/// fails its rendezvous send, and it unhooks and exits.
+#[cfg(any(windows, test))]
+fn await_hook(
+    ready: std::sync::mpsc::Receiver<Option<u32>>,
+    join: std::thread::JoinHandle<()>,
+    wait: std::time::Duration,
+) -> Option<(u32, std::thread::JoinHandle<()>)> {
+    use std::sync::mpsc::RecvTimeoutError;
+    match ready.recv_timeout(wait) {
+        Ok(Some(thread_id)) => Some((thread_id, join)),
+        Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+            let _ = join.join();
+            None
+        }
+        Err(RecvTimeoutError::Timeout) => None,
+    }
+}
+
+/// The right to run the one hook thread. It is owned by that thread, so it is free again only when
+/// the thread has ended (by return or by panic), or when the thread could not be spawned.
+#[cfg(any(windows, test))]
+struct Permit(&'static std::sync::atomic::AtomicBool);
+
+#[cfg(any(windows, test))]
+impl Permit {
+    fn take(active: &'static std::sync::atomic::AtomicBool) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        active
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Self(active))
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A running hook thread. Dropping it asks the thread to stop and, if the request was accepted,
+/// joins it.
+#[cfg(any(windows, test))]
+struct Hook {
+    thread_id: u32,
+    /// Posts the stop message to the thread; false when it was not accepted.
+    stop: fn(u32) -> bool,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(any(windows, test))]
+impl Drop for Hook {
+    fn drop(&mut self) {
+        let accepted = (self.stop)(self.thread_id);
+        if let Some(join) = self.join.take() {
+            // A thread that was not told to stop may never end: it is left running and keeps
+            // its permit, so no second hook starts beside it.
+            if accepted {
+                let _ = join.join();
+            }
+        }
+    }
+}
+
+/// Runs `work` on the one hook thread and waits up to `wait` for it to report. `work` installs the
+/// hooks, sends its thread id (`None` when refused), pumps until told to stop and removes the hooks.
+/// `None` when the permit is taken, the thread cannot start, refuses or reports too late.
+#[cfg(any(windows, test))]
+fn start_hook(
+    active: &'static std::sync::atomic::AtomicBool,
+    wait: std::time::Duration,
+    stop: fn(u32) -> bool,
+    work: impl FnOnce(std::sync::mpsc::SyncSender<Option<u32>>) + Send + 'static,
+) -> Option<Hook> {
+    let permit = Permit::take(active)?;
+    // Rendezvous: the send fails once the caller has stopped waiting.
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(0);
+    let join = std::thread::Builder::new()
+        .name("rightkit-input-watch".into())
+        .spawn(move || {
+            let _permit = permit;
+            work(ready_tx);
+        })
+        .ok()?;
+    let (thread_id, join) = await_hook(ready_rx, join, wait)?;
+    Some(Hook {
+        thread_id,
+        stop,
+        join: Some(join),
+    })
+}
+
 #[cfg(windows)]
 mod windows_hook {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::mpsc;
-    use std::thread::JoinHandle;
     use std::time::Duration;
 
     use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-        MSG, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_QUIT,
+        CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+        UnhookWindowsHookEx, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_QUIT, WM_USER,
     };
 
     /// `HC_ACTION`: the hook procedure's `code` for an event to process.
@@ -207,74 +301,166 @@ mod windows_hook {
         CallNextHookEx(None, code, wparam, lparam)
     }
 
-    /// The hook thread. Dropping it ends the message loop, removes both hooks and joins.
-    pub struct Hook {
-        thread_id: u32,
-        join: Option<JoinHandle<()>>,
-    }
-
-    impl Hook {
-        /// `None` when another hook of this module is live, the thread cannot start, or a hook is refused.
-        pub fn start() -> Option<Hook> {
-            if ACTIVE
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
-                return None;
-            }
-            let (tx, rx) = mpsc::channel();
-            let spawned = std::thread::Builder::new()
-                .name("rightkit-input-watch".into())
-                .spawn(move || {
-                    // SAFETY: both hooks are installed and removed on this thread, which runs the
-                    // message loop low-level hooks need; the procedures above are `extern "system"`.
-                    unsafe {
-                        let thread_id = GetCurrentThreadId();
-                        let keyboard =
-                            SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_keyboard), None, 0);
-                        let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), None, 0);
-                        let both = keyboard.is_ok() && mouse.is_ok();
-                        let _ = tx.send(both.then_some(thread_id));
-                        if both {
-                            let mut message = MSG::default();
-                            while GetMessageW(&mut message, None, 0, 0).0 > 0 {}
-                        }
-                        if let Ok(hook) = keyboard {
-                            let _ = UnhookWindowsHookEx(hook);
-                        }
-                        if let Ok(hook) = mouse {
-                            let _ = UnhookWindowsHookEx(hook);
-                        }
-                    }
-                });
-            let Ok(join) = spawned else {
-                ACTIVE.store(false, Ordering::SeqCst);
-                return None;
-            };
-            match rx.recv_timeout(Duration::from_secs(2)) {
-                Ok(Some(thread_id)) => Some(Hook {
-                    thread_id,
-                    join: Some(join),
-                }),
-                _ => {
-                    let _ = join.join();
-                    ACTIVE.store(false, Ordering::SeqCst);
-                    None
+    /// `None` when another hook of this module is live or its thread has not ended yet, the thread
+    /// cannot start or reports too late, or a hook is refused.
+    pub(super) fn start() -> Option<super::Hook> {
+        super::start_hook(&ACTIVE, Duration::from_secs(2), post_quit, |ready| {
+            // SAFETY: both hooks are installed and removed on this thread, which runs the message
+            // loop low-level hooks need; the procedures above are `extern "system"`. `message` is
+            // a live local for each call that writes to it.
+            unsafe {
+                let thread_id = GetCurrentThreadId();
+                let mut message = MSG::default();
+                // Creates this thread's message queue before its id is reported, so a stop posted
+                // straight after `start` returns has a queue to land in.
+                let _ = PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE);
+                let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_keyboard), None, 0);
+                let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), None, 0);
+                let both = keyboard.is_ok() && mouse.is_ok();
+                let awaited = ready.send(both.then_some(thread_id)).is_ok();
+                if both && awaited {
+                    while GetMessageW(&mut message, None, 0, 0).0 > 0 {}
+                }
+                if let Ok(hook) = keyboard {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+                if let Ok(hook) = mouse {
+                    let _ = UnhookWindowsHookEx(hook);
                 }
             }
-        }
+        })
     }
 
-    impl Drop for Hook {
-        fn drop(&mut self) {
-            // SAFETY: posts WM_QUIT to the hook thread's own queue, which ends its message loop.
-            unsafe {
-                let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-            }
-            if let Some(join) = self.join.take() {
-                let _ = join.join();
-            }
-            ACTIVE.store(false, Ordering::SeqCst);
-        }
+    /// Posts `WM_QUIT`, which ends the hook thread's message loop. False when it was not accepted.
+    fn post_quit(thread_id: u32) -> bool {
+        // SAFETY: plain integers, no pointers. The caller still holds the thread's handle, so the
+        // id cannot have been reused for another thread.
+        unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_ok()
+    }
+}
+
+#[cfg(test)]
+mod await_hook_tests {
+    use super::await_hook;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_hook_thread_that_never_reports_in_time_is_not_joined() {
+        let (ready_tx, ready_rx) = mpsc::sync_channel(0);
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (late_tx, late_rx) = mpsc::channel();
+        // Stands for a hook thread that stays busy past the wait, then reports.
+        let hook_thread = std::thread::spawn(move || {
+            let _ = release_rx.recv();
+            let _ = late_tx.send(ready_tx.send(Some(1)).is_err());
+        });
+        // The wait runs on its own thread: a join of the busy thread never returns, and that has
+        // to fail here rather than hang the suite.
+        let (returned_tx, returned_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let refused = await_hook(ready_rx, hook_thread, Duration::from_millis(20)).is_none();
+            let _ = returned_tx.send(refused);
+        });
+        assert_eq!(returned_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        let _ = release_tx.send(());
+        assert_eq!(late_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+}
+
+/// The hook lifecycle with a stand-in for the hook thread's work; no hook is installed.
+#[cfg(test)]
+mod hook_lifecycle_tests {
+    use super::{start_hook, Hook};
+    use std::cell::RefCell;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
+    use std::time::Duration;
+
+    const BOUND: Duration = Duration::from_secs(5);
+
+    thread_local! {
+        /// Dropped when its thread exits, which is after the thread has released its permit.
+        static AT_EXIT: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `call` on its own thread, so that a call that blocks fails the test.
+    fn bounded<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(call());
+        });
+        rx.recv_timeout(BOUND).expect("the call blocked")
+    }
+
+    fn reports_at_once(ready: SyncSender<Option<u32>>) {
+        let _ = ready.send(Some(2));
+    }
+
+    fn start_now(active: &'static AtomicBool) -> Option<Hook> {
+        bounded(move || start_hook(active, BOUND, |_| true, reports_at_once))
+    }
+
+    #[test]
+    fn a_late_hook_thread_keeps_the_permit_until_it_ends() {
+        static ACTIVE: AtomicBool = AtomicBool::new(false);
+        let (report_tx, report_rx) = mpsc::channel::<()>();
+        let (refused_tx, refused_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+        let (ended_tx, ended_rx) = mpsc::channel::<()>();
+        let late = bounded(move || {
+            start_hook(
+                &ACTIVE,
+                Duration::from_millis(20),
+                |_| true,
+                move |ready| {
+                    AT_EXIT.set(Some(ended_tx));
+                    let _ = report_rx.recv();
+                    let _ = refused_tx.send(ready.send(Some(1)).is_err());
+                    // Stands for removing the hooks.
+                    let _ = finish_rx.recv();
+                },
+            )
+        });
+        assert!(late.is_none());
+        assert!(start_now(&ACTIVE).is_none(), "still installing");
+        let _ = report_tx.send(());
+        assert_eq!(refused_rx.recv_timeout(BOUND), Ok(true));
+        assert!(start_now(&ACTIVE).is_none(), "still removing");
+        let _ = finish_tx.send(());
+        assert_eq!(
+            ended_rx.recv_timeout(BOUND),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert!(start_now(&ACTIVE).is_some());
+    }
+
+    #[test]
+    fn a_refused_stop_message_neither_blocks_nor_frees_the_permit() {
+        static ACTIVE: AtomicBool = AtomicBool::new(false);
+        let (quit_tx, quit_rx) = mpsc::channel::<()>();
+        let (ended_tx, ended_rx) = mpsc::channel::<()>();
+        let hook = bounded(move || {
+            start_hook(
+                &ACTIVE,
+                BOUND,
+                |_| false,
+                move |ready| {
+                    AT_EXIT.set(Some(ended_tx));
+                    let _ = ready.send(Some(1));
+                    // Stands for the message loop.
+                    let _ = quit_rx.recv();
+                },
+            )
+        });
+        let hook = hook.expect("the stand-in reported");
+        bounded(move || drop(hook));
+        assert!(start_now(&ACTIVE).is_none(), "the thread still runs");
+        let _ = quit_tx.send(());
+        assert_eq!(
+            ended_rx.recv_timeout(BOUND),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert!(start_now(&ACTIVE).is_some());
     }
 }

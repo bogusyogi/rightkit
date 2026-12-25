@@ -541,7 +541,7 @@ pub fn attach_stored_oauth_tokens(
         } else {
             tracing::info!(event = "mcp.oauth.token", server = %name, outcome = "refused_origin_mismatch");
             eprintln!(
-                "[mcp] stored OAuth token for '{name}' was issued for another origin; not attached"
+                "[mcp] stored OAuth token for '{name}' was issued for another origin, or the server URL has a user name or password in it; not attached"
             );
         }
     }

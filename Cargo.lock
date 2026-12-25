@@ -11135,6 +11135,7 @@ dependencies = [
  "objc2-foundation",
  "rightkit-child-process",
  "rightkit-roots",
+ "rightkit-wait",
  "serde_json",
  "windows 0.62.2",
  "windows-sys 0.61.2",
