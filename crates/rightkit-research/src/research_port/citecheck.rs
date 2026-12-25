@@ -310,6 +310,13 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_not_proven_by_a_longer_one() {
+        let evidence = vec![evidence_row("e1", "The price rose by 12 dollars in 2026.")];
+        let report = check("The price rose by 2 dollars [+e1].\n", &evidence).unwrap();
+        assert_eq!(report["ok"], false, "{report}");
+    }
+
+    #[test]
     fn splitter_breaks_only_on_terminal_punctuation_before_capital_or_bracket() {
         assert_eq!(
             split_sentences("First claim. Second claim [+a]."),
