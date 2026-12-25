@@ -2078,6 +2078,9 @@ mod tests {
         if std::env::var_os(TREE_WAIT).is_some() {
             grandchild.wait().unwrap();
         }
+        // Without a wait the grandchild outlives this root on purpose. Clippy's
+        // `zombie_processes` accepts that only when the exit is unconditional.
+        std::process::exit(0);
     }
 
     /// An owned tree whose root starts a grandchild (left in the root's private job) and
