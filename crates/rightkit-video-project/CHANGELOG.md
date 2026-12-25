@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Changed:** placing narration registers (and so hashes) the asset once instead of twice. Not compiled. (RightKit audit r12 V11)
+
 - **Fixed:** two caption previews at once shared their temp files, and a hung ffmpeg hung the preview. Each has its own folder now, and both ffmpeg runs end after 60 s. Not compiled. (RightKit audit r12 V12)
 
 - **Changed:** `media.waveform` no longer holds the decoded audio in memory; new `waveform::RmsEnvelope` builds the envelope from pieces. Bar edges are now whole milliseconds. Not compiled. (RightKit audit r12 V10)
