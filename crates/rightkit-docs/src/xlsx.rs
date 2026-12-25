@@ -1240,6 +1240,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_cell_in_the_last_column_does_not_widen_every_row() {
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for row in 0..6_000 {
+            sheet.write(row, 0, "a").unwrap();
+            sheet.write(row, 1, "b").unwrap();
+        }
+        sheet.write(0, 16_383, "far").unwrap();
+        let bytes = workbook.save_to_buffer().unwrap();
+        let read =
+            crate::read(crate::Source::Bytes(&bytes), &crate::ReadOptions::default()).unwrap();
+        assert!(read.text.len() < 1_000_000, "{}", read.text.len());
+        assert!(read.text.contains("a\tb\tfar"));
+    }
+
+    #[test]
     fn excel_serials_become_iso_dates_in_both_date_systems() {
         assert_eq!(
             serial_to_iso(45_000.0, false).as_deref(),
@@ -1284,6 +1300,7 @@ mod tests {
             "=CALL(\"x\")",
             "=REGISTER(\"x\")",
             "=EXEC(\"calc\")",
+            "=IMAGE(\"https://example.com/x.png\")",
             "=cmd|'/c calc'!A0",
             "='[Book.xlsx]S'!A1",
             "=[1]Sheet1!A1",
