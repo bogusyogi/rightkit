@@ -17,7 +17,6 @@ fn main() {
         dir.join("missing-stream-server"),
         dir.join("cache"),
         ClientLimits {
-            cache_limit_bytes: None,
             idle_stop: Duration::from_secs(60),
             open_timeout: Duration::from_secs(40),
         },

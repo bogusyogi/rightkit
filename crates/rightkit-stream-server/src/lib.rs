@@ -11,7 +11,7 @@
 //! It is started as
 //!
 //! ```text
-//! <binary> --cache-dir <dir> [--cache-limit-bytes <n>]
+//! <binary> --cache-dir <dir>
 //! ```
 //!
 //! and speaks one JSON object per line, requests on stdin (each with a numeric `id`) and answers on stdout. Its first
@@ -26,8 +26,17 @@
 //!
 //! Errors: `{"id":n,"error":{"code":"…","message":"…"}}`. The process exits when stdin closes.
 //!
-//! The file is served at `http://127.0.0.1:<port>/s/<lease>`. Who may read it is the sidecar's to enforce: the lease
-//! should be the only way to reach a file, and a request from a web page refused.
+//! The file is served at `http://127.0.0.1:<port>/s/<lease>`. This crate only builds that address; everything that
+//! keeps it private is the sidecar's duty:
+//!
+//! - a lease is 256 bits from the operating system's random source, and the only way to reach a file;
+//! - the listener is bound to 127.0.0.1 alone and answers `GET` and `HEAD` of `/s/<lease>`, nothing else;
+//! - a request from a web page is refused: any with an `Origin` header, or a `Host` other than `127.0.0.1:<port>`;
+//! - an open that fails or runs out of the sidecar's own time leaves nothing served, and a revoked lease is not served.
+//!
+//! An open or a revoke that goes unanswered here is treated as still served: the sidecar is stopped as soon as no other
+//! lease is held. A sidecar whose output ends, or is not readable as lines, is stopped and the next lease starts
+//! another.
 //!
 //! A lease URL is a capability. Hand it to the player through its private control channel; never log it, never put
 //! it on a command line, and never give it to a web page.
