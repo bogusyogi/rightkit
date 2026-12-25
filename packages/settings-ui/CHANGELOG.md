@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: `useLauncherDraft` dropped text typed after Save when the saved copy came back. A draft with unsaved typing is now kept, also when the saved lists change elsewhere. Not compiled.
 - Rules moved from an app, additive, not compiled: `./rows-logic` `offeredWhenPublished`, `subSettingsShown` (now behind `windowManagementView().shown`), `onWindowsHost` and `numberBounds`; `./window-shortcuts-logic` `shortcutsReset`; `./account-logins-logic` `providerShortName`.
 
 - `./headless` `HISTORY_RETENTIONS`, `dictationLanguageOptions` (no `yue`), `pushToTalkKeys` and the type `PushToTalkKey`. Moved from an app; additive. Not compiled.

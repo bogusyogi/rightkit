@@ -148,26 +148,28 @@ export function withHotkey(list: ShortcutHotkey[], name: string, next: string): 
 /** The draft of the lists: the saved configuration until something is edited, the rule for saving, and the save. */
 export function useLauncherDraft(raw: unknown, onSave: (next: LauncherConfig) => void, labels: LauncherAliasLabels) {
   const key = typeof raw === "string" ? raw : "";
-  const [draft, setDraft] = useState<LauncherConfig>(() => parseLauncherConfig(key));
-  const [dirty, setDirty] = useState(false);
-
+  // `sent` is the draft the last Save handed on.
+  const [{ draft, dirty }, setState] = useState<{ draft: LauncherConfig; dirty: boolean; sent: LauncherConfig | null }>(
+    () => ({ draft: parseLauncherConfig(key), dirty: false, sent: null }),
+  );
+  // A saved copy replaces the draft only when nothing was typed since the draft was read or saved.
   useEffect(() => {
-    setDraft(parseLauncherConfig(key));
-    setDirty(false);
+    setState((state) =>
+      state.dirty && state.draft !== state.sent ? state : { draft: parseLauncherConfig(key), dirty: false, sent: null },
+    );
   }, [key]);
-
-  const edit = (next: LauncherConfig) => {
-    setDraft(next);
-    setDirty(true);
-  };
+  const edit = (next: LauncherConfig) => setState((state) => ({ ...state, draft: next, dirty: true }));
   /** Saving waits until the edited aliases and hotkeys are free of clashes. */
   const saveBlocked = !dirty
     || draft.shortcutAliases.some((_, i) => aliasProblem(labels, draft.shortcutAliases, i) !== null)
     || draft.shortcutHotkeys.some((h) => hotkeyTakenBy(draft.shortcutHotkeys, h.shortcut, h.hotkey) !== null);
-  const save = () => onSave({
-    ...draft,
-    shortcutAliases: draft.shortcutAliases.map((a) => ({ shortcut: a.shortcut.trim(), alias: a.alias.trim() })),
-  });
+  const save = () => {
+    setState((state) => ({ ...state, sent: draft }));
+    onSave({
+      ...draft,
+      shortcutAliases: draft.shortcutAliases.map((a) => ({ shortcut: a.shortcut.trim(), alias: a.alias.trim() })),
+    });
+  };
   return { draft, edit, dirty, saveBlocked, save };
 }
 
