@@ -52,6 +52,17 @@ test("only phone-capable skills and their text files are bundled, and the catalo
   assert.match(catalog.skills[2].reasons[0], /process-exec/);
 });
 
+test("an effect written on one line keeps its skill off the phone", (t) => {
+  const repo = fixture(t);
+  writeFileSync(path.join(repo.source, "skills/shell/SKILL.md"), "---\nname: shell\neffects: [network, process-exec]\n---\n");
+  writeFileSync(path.join(repo.source, "skills/graph/SKILL.md"), "---\nname: graph\neffects: process-exec\n---\n");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { cwd: repo.source, encoding: "utf8" }).trim();
+  git("commit", "-qam", "one line");
+  const { out, result } = bundle(repo, git("rev-parse", "HEAD"));
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ["shell", "graph"]) assert.ok(!existsSync(path.join(out, name)), name);
+});
+
 test("a checkout at another commit is refused", (t) => {
   const repo = fixture(t);
   const { out, result } = bundle(repo, "0".repeat(40));

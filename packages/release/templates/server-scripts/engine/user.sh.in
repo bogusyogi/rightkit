@@ -35,7 +35,7 @@ id "$OLD_USER" >/dev/null || { echo "no user $OLD_USER: set OLD_USER"; exit 1; }
 [[ "$HOOK_USER" == "$OLD_USER" ]] || { echo "chat session owner must match OLD_USER"; exit 1; }
 HOOK_HOME=$(getent passwd "$HOOK_USER" | cut -d: -f6)
 [[ "$HOOK_HOME" == /* && "$HOOK_HOME" != *$'\n'* ]] || { echo "invalid session home"; exit 1; }
-for required in rsync diff nft python3 visudo runuser; do command -v "$required" >/dev/null || { echo "missing $required"; exit 1; }; done
+for required in tar diff nft python3 visudo runuser; do command -v "$required" >/dev/null || { echo "missing $required"; exit 1; }; done
 if [[ -f "$NEW_HOME/.chat-state-separated" && ! -d "$NEW_STATE" ]]; then
   echo "ERROR: split-state marker exists but engine state is missing; restore engine backup before rerunning"; exit 1
 fi
@@ -81,6 +81,21 @@ chmod 0755 "$BIN_DIR/agent-plugins/plugin/hooks/run-@NAME@"
 rm -f /usr/local/bin/@NAME@
 ln -s "$BIN_DIR/@NAME@" /usr/local/bin/@NAME@
 
+# The old state is in an account's own home and is that account's to change, so root does not act on it by name:
+# every folder from the home down is a real one, and what reads or writes there runs as that account.
+require_own_path() { # <user> <path>
+  local home path="$2" owner
+  home=$(getent passwd "$1" | cut -d: -f6)
+  while [[ "$path" != / && "$path" != . && "$path" != "$home" ]]; do
+    [[ ! -L "$path" ]] || { echo "ERROR: $path is a link; make it a real folder and rerun"; exit 1; }
+    if [[ -e "$path" && "$path" == "$home"/* ]]; then
+      owner=$(stat -c %U "$path")
+      [[ "$owner" == "$1" || "$owner" == root ]] || { echo "ERROR: $path belongs to $owner, not $1; fix it and rerun"; exit 1; }
+    fi
+    path=$(dirname "$path")
+  done
+}
+require_own_path "$OLD_USER" "$OLD_STATE"
 if [[ -f "$NEW_HOME/.chat-state-separated" && -d "$NEW_STATE" ]]; then
   echo "engine and chat state already separated; retaining both"
 elif [[ -d "$OLD_STATE" ]]; then
@@ -93,11 +108,12 @@ elif [[ -d "$OLD_STATE" ]]; then
   chmod -R go-rwx "$BACKUP"
   install -d -m 0700 -o "$NEW_USER" -g "$NEW_USER" "$NEW_HOME/.local" "$NEW_HOME/.local/share" "$NEW_HOME/.local/share/@VENDOR@"
   install -d -m 0700 -o "$NEW_USER" -g "$NEW_USER" "$NEW_STATE"
-  rsync -a --exclude 'resident.json' --exclude '*.sock' "$OLD_STATE"/ "$NEW_STATE"/
+  runuser -u "$OLD_USER" -- tar -C "$OLD_STATE" --exclude=resident.json --exclude='*.sock' -cf - . \
+    | runuser -u "$NEW_USER" -- tar -C "$NEW_STATE" -xf -
   chown -R "$NEW_USER:$NEW_USER" "$NEW_HOME/.local"
   chmod -R go-rwx "$NEW_HOME/.local"
-  if diff -rq --exclude resident.json --exclude '*.sock' "$OLD_STATE" "$NEW_STATE" >/dev/null; then
-    rm -rf --one-file-system "$OLD_STATE"
+  if diff -rq --no-dereference --exclude resident.json --exclude '*.sock' "$OLD_STATE" "$NEW_STATE" >/dev/null; then
+    runuser -u "$OLD_USER" -- rm -rf --one-file-system "$OLD_STATE"
     echo "state moved: $OLD_STATE -> $NEW_STATE (backup $BACKUP/state)"
   else
     echo "ERROR: copy differs from the original; old state left in place, backup at $BACKUP"; exit 1
@@ -200,11 +216,10 @@ EOF
 rm -f /etc/sudoers.d/@NAME@-hook-user
 if [[ "$HOOK_MODE" == bridge ]]; then
   if [[ ! -f "$NEW_HOME/.chat-state-separated" ]]; then
-    install -d -m 0700 -o "$HOOK_USER" -g "$(id -gn "$HOOK_USER")" "$OLD_STATE"
+    runuser -u "$HOOK_USER" -- install -d -m 0700 "$OLD_STATE"
     if [[ -d "$NEW_STATE/chat" ]]; then
-      cp -a "$NEW_STATE/chat" "$OLD_STATE/chat"
-      chown -R "$HOOK_USER:$(id -gn "$HOOK_USER")" "$OLD_STATE/chat"
-      chmod -R go-rwx "$OLD_STATE/chat"
+      tar -C "$NEW_STATE" -cf - chat | runuser -u "$HOOK_USER" -- tar -C "$OLD_STATE" -xpf -
+      runuser -u "$HOOK_USER" -- chmod -R go-rwx "$OLD_STATE/chat"
       rm -rf --one-file-system "$NEW_STATE/chat"
     fi
     touch "$NEW_HOME/.chat-state-separated"

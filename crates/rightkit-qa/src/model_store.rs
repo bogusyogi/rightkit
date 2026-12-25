@@ -116,6 +116,24 @@ fn snapshot(root: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
+/// What a tree holds under the top-level names `keep` takes, one line per entry. A folder's modified
+/// time is left out: a lock file made in it changes that and nothing that is copied.
+#[cfg(any(windows, test))]
+fn cache_stamp(root: &Path, keep: impl Fn(&str) -> bool) -> Result<String> {
+    Ok(snapshot(root)?
+        .into_iter()
+        .filter(|(path, _)| keep(path.split('/').next().unwrap_or(path)))
+        .map(|(path, state)| {
+            let state = if state.starts_with("dir ") {
+                "dir"
+            } else {
+                &state
+            };
+            format!("{path}: {state}\n")
+        })
+        .collect())
+}
+
 /// Runs `read` (which may only read the store) between two snapshots of the whole store, and fails
 /// if any entry was added, removed, or changed size or modified time.
 pub fn read_unchanged<T>(store: &Path, read: impl FnOnce() -> T) -> Result<T> {
@@ -258,16 +276,15 @@ fn private_models(run_dir: &Path, config: &IsolatedSuite<'_>) -> Result<PathBuf>
     };
     read_unchanged(real, || -> Result<PathBuf> {
         let cache = parent.join("models-cache");
-        // The cache is reused between runs, so it must hold every model the store has now:
-        // one built before a model was installed (or under an older filter) is rebuilt.
-        let wanted: Vec<String> = std::fs::read_dir(real)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| !config.skip(n))
-            .collect();
-        if cache.exists() && wanted.iter().any(|n| !cache.join(n).exists()) {
+        // The cache is reused between runs only while it is still what was copied: a model can be
+        // updated under the same name, and the app under test can write into the cache.
+        // `models-cache.key` records the store and the cache as they were when it was made.
+        let key_file = parent.join("models-cache.key");
+        let of_store = cache_stamp(real, |name| !config.skip(name))?;
+        let key = |of_cache: String| format!("{of_store}--\n{of_cache}");
+        if cache.exists()
+            && std::fs::read_to_string(&key_file).ok() != Some(key(cache_stamp(&cache, |_| true)?))
+        {
             std::fs::remove_dir_all(&cache)?;
         }
         if !cache.exists() {
@@ -303,6 +320,7 @@ fn private_models(run_dir: &Path, config: &IsolatedSuite<'_>) -> Result<PathBuf>
                 }
             }
             std::fs::rename(&partial, &cache)?;
+            std::fs::write(&key_file, key(cache_stamp(&cache, |_| true)?))?;
         }
         Ok(cache)
     })?
@@ -361,6 +379,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(store);
     }
 
+    #[test]
+    fn the_cache_stamp_changes_with_a_file_and_not_with_a_lock() {
+        let store = scratch("stamp");
+        std::fs::create_dir_all(store.join("model")).unwrap();
+        std::fs::write(store.join("model/weights"), b"1").unwrap();
+        let before = cache_stamp(&store, |_| true).unwrap();
+        std::fs::write(store.join("model/weights.lock"), b"").unwrap();
+        assert_eq!(cache_stamp(&store, |_| true).unwrap(), before);
+        assert_eq!(cache_stamp(&store, |name| name != "model").unwrap(), "");
+        std::fs::write(store.join("model/weights"), b"22").unwrap();
+        assert_ne!(cache_stamp(&store, |_| true).unwrap(), before);
+        let _ = std::fs::remove_dir_all(store);
+    }
     #[cfg(target_os = "macos")]
     #[test]
     fn a_symlinked_model_is_cloned_as_its_own_copy() {

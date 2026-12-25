@@ -51,7 +51,10 @@ function config() {
       },
     },
     development: {
-      targets: { win: { build: [{ cmd: "cargo", args: ["build"] }], install: { kind: "tauri-authenticode" } } },
+      targets: {
+        win: { build: [{ cmd: "cargo", args: ["build"] }], install: { kind: "tauri-authenticode" } },
+        mac: { build: [{ cmd: "cargo", args: ["build"] }], install: { kind: "tauri-devid" } },
+      },
     },
   };
 }
@@ -123,6 +126,7 @@ test("a missing or undeclared NSIS template or hooks file fails the release", (t
 test("a QA policy that would check nothing fails the release", (t) => {
   const failures = (edit) => problems(t, edit).failures.join("\n");
   assert.match(failures((c) => { c.releasePolicy.qa.installKind = {}; }), /installKind names no system/);
+  assert.match(failures((c) => { delete c.development.targets.mac; }), /installKind\.mac has no development\.targets\.mac/);
   assert.match(failures((c) => { c.releasePolicy.qa.installKind = { windows: "tauri-authenticode" }; }), /windows is not a known setting/);
   assert.match(failures((c) => { c.releasePolicy.qa.installKind = { win: "" }; }), /system without a kind/);
   assert.match(failures((c) => { delete c.releasePolicy.qa.distMarkers; }), /distMarkers is missing/);

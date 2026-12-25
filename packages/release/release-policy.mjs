@@ -55,6 +55,12 @@ function qaProblems(config, policy) {
 
   const targets = Object.entries(development?.targets ?? {});
   if (!targets.length) failures.push("development.targets is missing, so no development build is checked");
+  // Both ways round: a system that names a kind has a development build to hold to it.
+  if (desktop && targets.length) {
+    for (const system of Object.keys(policy.installKind)) {
+      if (!Object.hasOwn(development.targets, system)) failures.push(`releasePolicy.qa.installKind.${system} has no development.targets.${system}, so nothing checks it`);
+    }
+  }
   for (const [system, target] of targets) {
     const fail = (reason) => failures.push(`development.targets.${system}: ${reason}`);
     const build = list(target?.build);
