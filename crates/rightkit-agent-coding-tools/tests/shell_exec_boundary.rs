@@ -1,7 +1,7 @@
 //! With the exec-boundary guard on, the shell tool reads the script a command runs and refuses it
 //! when that script holds a catastrophic command (rightkit#1986, coderight#457). Its own binary,
 //! because the host option is set once per process.
-#![cfg(unix)]
+#![cfg(all(unix, feature = "host"))]
 
 use rightkit_agent_coding_tools::context::ToolContext;
 use rightkit_agent_coding_tools::shell::{set_shell_exec_boundary_guard, ShellTool};
