@@ -3023,7 +3023,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.20"
+version = "0.5.21"
 dependencies = [
  "libc",
  "windows 0.62.2",
@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc",
  "serde",

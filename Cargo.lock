@@ -11286,7 +11286,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.20"
+version = "0.5.21"
 dependencies = [
  "libc 0.2.191",
  "tempfile",
@@ -11471,6 +11471,18 @@ dependencies = [
 [[package]]
 name = "rightkit-content-proof"
 version = "0.1.2"
+
+[[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "tauri",
+ "url",
+ "webview2-com 0.39.1",
+ "windows-core 0.62.2",
+]
 
 [[package]]
 name = "rightkit-context"
@@ -13107,6 +13119,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-media-library"
+version = "0.1.0"
+dependencies = [
+ "rightkit-credentials",
+ "rightkit-db",
+ "rightkit-http",
+ "serde_json",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "rightkit-media-pipeline"
 version = "0.3.0"
 dependencies = [
@@ -13132,7 +13156,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-services"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -13266,6 +13290,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "rightkit-mpv"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-sidecar",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13405,7 +13444,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -13948,7 +13987,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc 0.2.191",
  "serde",
@@ -14029,6 +14068,30 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "rightkit-stream-server"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-sidecar",
+ "serde_json",
+]
+
+[[package]]
+name = "rightkit-stremio"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]

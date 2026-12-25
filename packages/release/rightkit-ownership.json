@@ -1470,6 +1470,16 @@
       ]
     },
     {
+      "package": "rightkit-content-views",
+      "capability": "embedded-content-views",
+      "summary": "Remote pages as child web views of an app window, with per-slot profiles and an origin rule",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-context",
       "capability": "context",
       "summary": "Context, memory and repository-graph commands for coding agents: the membrane CLI, hook entry points and the resident a host app supervises.; declaration-only detection (no precise implementation fingerprint)",
@@ -3589,6 +3599,17 @@
       ]
     },
     {
+      "package": "rightkit-media-library",
+      "capability": "media-library",
+      "summary": "Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-media-pipeline",
       "capability": "media-production-pipelines",
       "summary": "Named production pipelines and campaign production stack; declaration-only detection (no precise implementation fingerprint)",
@@ -3746,6 +3767,16 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Declaration-only and gated: the take module is not built; this capability reserves the name until a producer is named (decision record docs/design/motion-owner.md)."
+      ]
+    },
+    {
+      "package": "rightkit-mpv",
+      "capability": "mpv-playback",
+      "summary": "mpv as a supervised helper over a private JSON IPC channel, and the Windows child window it renders into",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -5051,6 +5082,28 @@
       "policyNotes": [
         "Declaration-only: the ledger tables and reservation state machine are not an ownership fingerprint.",
         "Price rows live in rightkit-llm; the ledger stores opaque route and price-version text; an allowance holds no currency and a reservation holds only the currency text the caller passes."
+      ]
+    },
+    {
+      "package": "rightkit-stream-server",
+      "capability": "stream-server",
+      "summary": "Supervisor and lease client for an on-demand loopback stream-server sidecar that the application supplies.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-stremio",
+      "capability": "stremio-addons",
+      "summary": "Neutral parts of a Stremio add-on client: add-on URL rules, opaque stream candidates with private addresses refused, and the account key in the OS credential store.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {

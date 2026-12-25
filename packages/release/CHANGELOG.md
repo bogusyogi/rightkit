@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.120-rc.45
+- Catalog owners for the Stream crates (content views, media library, mpv, stremio, stream server).
+
 ## 0.6.120-rc.44
 - Fix: rc.43 refused every Windows NSIS package. 7-Zip does not list the uninstaller of an installer with a Welcome or Finish page, which every app has. The release now also accepts the record written when `makensis` had the uninstaller signed and verified. No app template changes.
 
