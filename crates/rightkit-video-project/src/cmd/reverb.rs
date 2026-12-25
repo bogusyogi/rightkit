@@ -13,10 +13,12 @@ use std::time::Duration;
 
 use rightkit_engine_host::env::Env;
 use rightkit_ffmpeg::FfmpegCommand;
+use rightkit_fs::atomic::AtomicWriteOptions;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::engine::{bad, io_err, media_tools};
+use crate::fsutil::owned_ffmpeg_output;
 use crate::worker::{
     run_ffmpeg, spawn_ffmpeg, wait_with_output, RunOptions, StdioMode, StdioPolicy,
 };
@@ -36,6 +38,7 @@ const WET: f64 = 1.0;
 const PEAK_DB: f64 = -3.0;
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(300);
+const TEMP_OWNER: &str = "rightkit-video-project:reverb";
 
 #[derive(Deserialize)]
 struct Params {
@@ -102,6 +105,21 @@ fn throw_start(duration_s: f64, throw_s: f64) -> Result<(f64, i64), ProjectError
     Ok((start, (start * 1000.0).round_ties_even() as i64))
 }
 
+/// Whether `output` names the input file, however either path is spelled.
+fn same_file(input: &Path, output: &Path) -> bool {
+    input == output
+        || matches!((input.canonicalize(), output.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Puts the finished file at `output` whole: a failure leaves what was there.
+fn publish(made: &Path, output: &Path) -> Result<(), ProjectError> {
+    let temp = owned_ffmpeg_output(output, TEMP_OWNER)?;
+    std::fs::copy(made, temp.path())
+        .map_err(io_err(format!("writing beside {}", output.display())))?;
+    temp.publish(AtomicWriteOptions::default())
+        .map_err(|e| ProjectError::io(format!("publishing {}", output.display()), e.into()))
+}
+
 /// `max_volume` in dB from a `volumedetect` report.
 fn parse_max_volume(report: &str) -> Option<f64> {
     report
@@ -118,7 +136,7 @@ fn reverb_throw(params: &Value, env: &Env, dry_run: bool) -> Result<Value, Proje
     if !q.input.is_file() {
         return Err(bad(format!("no input file {}", q.input.display())));
     }
-    if q.input == q.output {
+    if same_file(&q.input, &q.output) {
         return Err(bad("output must differ from input"));
     }
     if dry_run {
@@ -227,7 +245,11 @@ fn render(
     // 5. Normalize the peak.
     let gain = PEAK_DB - max_volume(tools, &raw)?;
     let volume = format!("volume={gain:.2}dB");
-    step(tools, &[], &raw, &["-af", &volume], &q.output)?;
+    let normal = work
+        .join("out")
+        .with_extension(q.output.extension().unwrap_or_default());
+    step(tools, &[], &raw, &["-af", &volume], &normal)?;
+    publish(&normal, &q.output)?;
     Ok((gain * 100.0).round() / 100.0)
 }
 
@@ -342,6 +364,15 @@ mod tests {
             (t.throw_s, t.reverb, t.tail_pad_s, t.wet),
             (0.7, 78.0, 4.0, 1.0)
         );
+    }
+
+    #[test]
+    fn another_spelling_of_the_input_is_still_the_input() {
+        let d = tempfile::tempdir().unwrap();
+        let input = d.path().join("a.wav");
+        std::fs::write(&input, b"x").unwrap();
+        assert!(same_file(&input, &d.path().join(".").join("a.wav")));
+        assert!(!same_file(&input, &d.path().join("b.wav")));
     }
 
     #[test]
