@@ -1788,7 +1788,7 @@ pub(crate) fn build_units(
             subject: None,
             requirement,
             covered_paths: applicable.clone(),
-            budget: budgets.per_verifier,
+            budget: command_budget(spec.category, budgets),
             run: Box::pin(async move { run_command_unit(spec, root, applicable).await }),
         });
     }
