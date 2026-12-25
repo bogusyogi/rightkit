@@ -2,7 +2,7 @@
 
 ## 0.2.3 (unpublished)
 
-- New subpath `link`: `safeLinkHref` alone, with no imports. Not compiled.
+- New subpath `link`: `safeLinkHref` alone, from `@rightkit/agent-ui-web` (new dependency). Addresses are judged with entities decoded; quotes in relative links are encoded instead of refused. Not compiled.
 - Added normalizeMarkdownSource: LF line endings and no blank lines at the end.
 - Requires `dompurify` ^3.4.18 (GHSA-qm7q-q8h9-jg8q).
 
