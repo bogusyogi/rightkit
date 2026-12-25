@@ -268,7 +268,7 @@ mod platform {
     use std::ffi::{c_char, c_int, CString};
     use std::os::unix::io::RawFd;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::thread::JoinHandle;
 
     pub const SUPPORTED: bool = true;
@@ -304,20 +304,10 @@ mod platform {
         fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     }
 
-    /// Run one libnotify post or registration at a time. libnotify sets itself up inside a
-    /// process's first calls, and a second thread calling during that setup can find the shared
-    /// delivery port switched on but not yet created: the registration then fails with status
-    /// 1000000 (`NOTIFY_STATUS_FAILED`; the system log says code 19, seen on macOS 27.0.1).
-    fn serialized<T>(call: impl FnOnce() -> T) -> T {
-        static LIBNOTIFY: Mutex<()> = Mutex::new(());
-        let _guard = LIBNOTIFY.lock().unwrap_or_else(|e| e.into_inner());
-        call()
-    }
-
     pub fn post(name: &str) -> Result<(), SignalError> {
         let name = CString::new(name).map_err(|_| SignalError::InvalidName(name.to_owned()))?;
         // SAFETY: `name` is a NUL-terminated C string that lives for the call.
-        let status = serialized(|| unsafe { notify_post(name.as_ptr()) });
+        let status = unsafe { notify_post(name.as_ptr()) };
         if status == NOTIFY_STATUS_OK {
             Ok(())
         } else {
@@ -361,9 +351,8 @@ mod platform {
                 CString::new(name.as_str()).map_err(|_| SignalError::InvalidName(name.clone()))?;
             let (mut fd, mut token): (c_int, c_int) = (-1, 0);
             // SAFETY: `c_name` is NUL-terminated; both out pointers are valid for the call.
-            let status = serialized(|| unsafe {
-                notify_register_file_descriptor(c_name.as_ptr(), &mut fd, 0, &mut token)
-            });
+            let status =
+                unsafe { notify_register_file_descriptor(c_name.as_ptr(), &mut fd, 0, &mut token) };
             if status != NOTIFY_STATUS_OK || fd < 0 {
                 // Earlier registrations are cancelled by their `Drop`.
                 return Err(SignalError::Os(format!(
