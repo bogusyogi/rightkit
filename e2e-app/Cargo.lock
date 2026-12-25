@@ -6352,6 +6352,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-context-protocol"
+version = "0.3.0"
+dependencies = [
+ "rightkit-fs",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rightkit-contracts"
 version = "0.1.11"
 dependencies = [
@@ -6542,6 +6552,7 @@ dependencies = [
 name = "rightkit-hooks"
 version = "0.4.1"
 dependencies = [
+ "rightkit-context-protocol",
  "serde",
  "serde_json",
 ]
