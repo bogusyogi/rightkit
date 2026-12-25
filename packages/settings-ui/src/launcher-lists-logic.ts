@@ -151,14 +151,19 @@ const asSaved = (draft: LauncherConfig): LauncherConfig => ({
   shortcutAliases: draft.shortcutAliases.map((a) => ({ shortcut: a.shortcut.trim(), alias: a.alias.trim() })),
 });
 
-/** One text for one configuration, however it was written. */
-const canonical = (raw: string) => JSON.stringify(parseLauncherConfig(raw));
+/** One text for one value: keys sorted at every depth, so a host's key order does not matter. */
+const canonical = (config: LauncherConfig) =>
+  JSON.stringify(config, (_, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value,
+  );
 
 /** A draft that holds nothing of its own: the saved configuration. */
 const savedDraft = (raw: string) => ({
   draft: parseLauncherConfig(raw),
   dirty: false,
-  sent: null as string | null,
+  sent: [] as string[],
   outsideChanged: false,
   warned: false,
 });
@@ -170,13 +175,17 @@ const savedDraft = (raw: string) => ({
  */
 export function useLauncherDraft(raw: unknown, onSave: (next: LauncherConfig) => void, labels: LauncherAliasLabels) {
   const key = typeof raw === "string" ? raw : "";
-  // `sent` is what the last Save handed on; a copy equal to it is that Save arriving.
+  // `sent` is what the Saves still in flight handed on; a copy equal to one of them is that Save arriving.
   const [{ draft, dirty, outsideChanged, warned }, setState] = useState(() => savedDraft(key));
   useEffect(() => {
     setState((state) => {
-      const own = canonical(key) === state.sent;
-      if (!state.dirty || (own && canonical(JSON.stringify(asSaved(state.draft))) === state.sent)) return savedDraft(key);
-      return own ? state : { ...state, outsideChanged: true, warned: false };
+      if (!state.dirty) return savedDraft(key);
+      const saved = canonical(parseLauncherConfig(key));
+      const at = state.sent.lastIndexOf(saved);
+      if (at < 0) return { ...state, outsideChanged: true, warned: false };
+      const sent = state.sent.slice(at + 1);
+      if (sent.length === 0 && canonical(asSaved(state.draft)) === saved) return savedDraft(key);
+      return { ...state, sent, outsideChanged: false, warned: false };
     });
   }, [key]);
   const edit = (next: LauncherConfig) => setState((state) => ({ ...state, draft: next, dirty: true }));
@@ -190,8 +199,7 @@ export function useLauncherDraft(raw: unknown, onSave: (next: LauncherConfig) =>
       return false;
     }
     const next = asSaved(draft);
-    const sent = canonical(JSON.stringify(next));
-    setState((state) => ({ ...state, sent, outsideChanged: false, warned: false }));
+    setState((state) => ({ ...state, sent: [...state.sent, canonical(next)], outsideChanged: false, warned: false }));
     onSave(next);
     return true;
   };

@@ -46,6 +46,45 @@ describe("useLauncherDraft", () => {
     expect(hook.result.current.outsideChanged).toBe(false);
   });
 
+  it("reads a saved copy with another key order as its own", () => {
+    const { hook, type, sent } = mount();
+    act(() =>
+      hook.result.current.edit({ ...hook.result.current.draft, shortcutAliases: [{ shortcut: "s", alias: "a" }] }),
+    );
+    act(() => void hook.result.current.save());
+    type("later");
+    const { shortcutAliases, ...rest } = sent[0]!;
+    hook.rerender({
+      raw: JSON.stringify({ shortcutAliases: shortcutAliases.map(({ shortcut, alias }) => ({ alias, shortcut })), ...rest }),
+    });
+    expect(hook.result.current.outsideChanged).toBe(false);
+    expect(hook.result.current.draft.fileFolders).toEqual(["later"]);
+  });
+
+  it("with two Saves in flight, ends clean and without a warning at the last copy", () => {
+    const { hook, type, sent } = mount();
+    type("first");
+    act(() => void hook.result.current.save());
+    type("second");
+    act(() => void hook.result.current.save());
+    hook.rerender({ raw: JSON.stringify(sent[0]) });
+    expect(hook.result.current.outsideChanged).toBe(false);
+    hook.rerender({ raw: JSON.stringify(sent[1]) });
+    expect(hook.result.current.outsideChanged).toBe(false);
+    expect(hook.result.current.dirty).toBe(false);
+  });
+
+  it("clears the warning when the Save arrives after all", () => {
+    const { hook, type, outside, echo } = mount();
+    type("mine");
+    act(() => void hook.result.current.save());
+    outside("theirs");
+    expect(hook.result.current.outsideChanged).toBe(true);
+    echo();
+    expect(hook.result.current.outsideChanged).toBe(false);
+    expect(hook.result.current.dirty).toBe(false);
+  });
+
   it("reload takes the copy saved outside", () => {
     const { hook, type, outside } = mount();
     type("mine");
