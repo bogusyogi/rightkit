@@ -71,7 +71,7 @@ reads = ["scripts", ".github/workflows", "packages/release", "packages/ci", "doc
 [[check]]
 id = "ci-script-contracts"
 kind = "node"
-cmd = "node --test scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/linux-feature-rows.test.mjs scripts/ci/check-pack.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/owner-upload.test.mjs scripts/ci/publish-proof.test.mjs scripts/ci/publish-batch.test.mjs scripts/ci/workflow-job-limits.test.mjs"
+cmd = "node --test scripts/ci/published-contents.test.mjs scripts/ci/ci-plan-selection.test.mjs scripts/ci/select.test.mjs scripts/ci/rightkit-dispatch.test.mjs scripts/ci/merge-batch.test.mjs scripts/ci/publish-npm-owner-contract.test.mjs scripts/ci/publish-npm-proof.test.mjs scripts/ci/publish-crate-owner-contract.test.mjs scripts/ci/check-systems.test.mjs scripts/ci/linux-feature-rows.test.mjs scripts/ci/check-pack.test.mjs scripts/ci/chrome-linux-sandbox.test.mjs scripts/ci/owner-upload.test.mjs scripts/ci/publish-proof.test.mjs scripts/ci/publish-batch.test.mjs scripts/ci/workflow-job-limits.test.mjs"
 reads = ["scripts/ci", ".github/workflows", "packages/release/workflow-yaml.mjs"]
 
 [[check]]

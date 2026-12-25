@@ -5,7 +5,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { checkJobName, main, parseCheckJobName, proveCrate, WORKFLOW } from "./publish-proof.mjs";
+import { fileURLToPath } from "node:url";
+import { checkJobName, main, outsideImports, parseCheckJobName, proveCrate, TESTED_ENTRIES, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
 
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -148,7 +149,7 @@ test("a pass from a commit with another Cargo.lock entry of this crate is refuse
 });
 
 test("a pass from a commit with another steering file is refused, and the refusal names that file", async () => {
-  const steering = ["rust-toolchain.toml", "Cargo.toml", ".gate.toml", "scripts/ci/check.mjs", WORKFLOW, "ci/gate.config.json", "package.json", "pnpm-lock.yaml"];
+  const steering = [...TESTED_INPUTS, "ci/zig.json", "scripts/ci/check.mjs", WORKFLOW];
   for (const file of steering) {
     const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
     const content = file.endsWith(".json") ? '{"changed": true}\n' : `${base[file] ?? ""}# changed\n`;
@@ -397,4 +398,53 @@ test("the command takes a commit, a crate and at least one run id, and exits 2 w
   assert.equal(await main(["", "x", "1"], io), 2);
   assert.equal(await main([sha, "", "1"], io), 2);
   assert.equal(await main([sha, "x"], io), 2);
+});
+
+const ROOT_OF_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+test("a crate written for no system is refused, and the refusal says it has no system to prove", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "ci/gate.config.json": JSON.stringify({ rust: { x: { platforms: [] } } }) + "\n" });
+  await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha) }, jobs: { 1: [job("check (x)")] } }), (error) => /no system to prove/.test(error.message));
+});
+
+test("a crate written only for macOS is proven by its macOS job, without a Linux job", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "ci/gate.config.json": JSON.stringify({ rust: { x: { platforms: ["darwin"] } } }) + "\n" });
+  assert.deepEqual(await attempt({ root: dir, commit: sha, runs: { 1: run(sha) }, jobs: { 1: [job("check (x, macos)")] } }), { commit: sha, proofs: { macos: "1" } });
+});
+
+test("the files the tests read by import from outside scripts/ci are exactly the tested inputs, with the Linux-only checks as entries", async () => {
+  assert.deepEqual(TESTED_ENTRIES, ["scripts/ci/linux-feature-rows.mjs", "scripts/ci/check-pack.mjs"]);
+  assert.deepEqual(outsideImports(ROOT_OF_REPO, TESTED_ENTRIES), ["packages/release/feature-sets.mjs"]);
+  assert.deepEqual(untrackedImports(ROOT_OF_REPO, TESTED_ENTRIES, TESTED_INPUTS), []);
+  for (const file of ["packages/release/feature-sets.mjs", "ci/gate.config.json", ".cargo/config.toml", "clippy.toml", "rust-toolchain.toml"]) {
+    assert.ok(TESTED_INPUTS.includes(file), file);
+  }
+});
+
+test("an import from outside scripts/ci that the list does not name is reported, and the walk follows imports of imports", async () => {
+  const { dir: root } = repo({
+    "scripts/ci/entry.mjs": 'import { a } from "../../packages/a/x.mjs";\nexport const b = 1;\n',
+    "packages/a/x.mjs": 'import { y } from "../../tools/y.mjs";\nimport { z } from "./z.mjs";\nexport const a = y + z;\n',
+    "packages/a/z.mjs": "export const z = 1;\n",
+    "tools/y.mjs": 'export const y = await import("../tools/none.mjs").catch(() => 1);\n',
+  });
+  assert.deepEqual(outsideImports(root, ["scripts/ci/entry.mjs"]), ["packages/a/x.mjs", "packages/a/z.mjs", "tools/none.mjs", "tools/y.mjs"]);
+  assert.deepEqual(untrackedImports(root, ["scripts/ci/entry.mjs"], ["packages/a/x.mjs"]), ["packages/a/z.mjs", "tools/none.mjs", "tools/y.mjs"]);
+});
+
+test("a change to .cargo/config.toml, clippy.toml, feature-sets.mjs or a ci/*.json between the tested commit and the wanted one is refused, and the file is named", async () => {
+  for (const file of [".cargo/config.toml", "clippy.toml", "packages/release/feature-sets.mjs", "ci/zig.json"]) {
+    const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
+    const second = commit(dir, { [file]: file.endsWith(".json") ? '{"changed": true}\n' : "# changed\n" });
+    await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(file), file);
+  }
+});
+
+test("imports that form a cycle are walked once each, and the walk ends", async () => {
+  const { dir: root } = repo({
+    "scripts/ci/entry.mjs": 'import { x } from "../../packages/a/x.mjs";\nexport const e = x;\n',
+    "packages/a/x.mjs": 'import { y } from "./y.mjs";\nexport const x = y;\n',
+    "packages/a/y.mjs": 'import { x } from "./x.mjs";\nexport const y = x;\n',
+  });
+  assert.deepEqual(outsideImports(root, ["scripts/ci/entry.mjs"]), ["packages/a/x.mjs", "packages/a/y.mjs"]);
 });

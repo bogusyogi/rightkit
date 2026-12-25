@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
-import { fromWorkspace, liveVersions, meets } from "./check-pack.mjs";
+import { fromWorkspace, liveVersions, meets, pinnedElsewhere } from "./check-pack.mjs";
 
 const crate = (name, ...dependencies) => ({ id: name, name, version: "1.1.0", dependencies });
 const path = (name, req = "^1.1.0") => ({ name, req, path: `/w/crates/${name}` });
@@ -85,4 +85,12 @@ test("the crates.io index gives the versions a requirement can pick: not yanked,
     server.close();
     server.closeAllConnections();
   }
+});
+
+test("a crate taken from the workspace that the archive's lock file pins at another version is lifted, and nothing else", () => {
+  const lock = [["rightkit-approvals", "0.2.4"], ["rightkit-fs", "0.5.6"], ["serde", "1.0.0"], ["rightkit-time", "0.1.1"]]
+    .map(([name, version]) => `[[package]]\nname = "${name}"\nversion = "${version}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n`).join("\n");
+  const patched = [{ name: "rightkit-approvals", version: "0.2.5" }, { name: "rightkit-fs", version: "0.5.6" }, { name: "rightkit-db", version: "0.5.14" }];
+  assert.deepEqual(pinnedElsewhere(`version = 4\n\n${lock}`, patched), [["rightkit-approvals@0.2.4", "0.2.5"]]);
+  assert.deepEqual(pinnedElsewhere("version = 4\n", patched), []);
 });

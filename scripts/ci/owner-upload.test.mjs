@@ -69,7 +69,7 @@ const readMetadata = (inner) => {
 // connection closes after the store), status (200), body (OK_BODY), headers, indexSum (a checksum the index serves instead).
 // `versions` holds what the version API knows, `index` what the index lists, `api` overrides the version API's answer.
 async function registry(onPut = () => ({})) {
-  const state = { versions: new Map(), index: new Map(), uploads: [], puts: 0, apiGets: 0, indexGets: 0, api: null, violations: [] };
+  const state = { versions: new Map(), index: new Map(), yanked: new Set(), uploads: [], puts: 0, apiGets: 0, indexGets: 0, api: null, violations: [] };
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -117,7 +117,7 @@ async function registry(onPut = () => ({})) {
       const checksum = state.versions.get(`${api[1]}@${api[2]}`);
       if (checksum === undefined) { res.writeHead(404, JSON_HEADERS); res.end(JSON.stringify({ errors: [{ detail: "Not Found" }] })); return; }
       res.writeHead(200, JSON_HEADERS);
-      res.end(JSON.stringify({ version: { crate: api[1], num: api[2], checksum } }));
+      res.end(JSON.stringify({ version: { crate: api[1], num: api[2], checksum, yanked: state.yanked.has(`${api[1]}@${api[2]}`) } }));
       return;
     }
     if (req.method !== "GET") { state.violations.push(`${req.method} ${url.pathname} is not a read`); res.writeHead(405); res.end(); return; }
@@ -503,4 +503,15 @@ test("(o) a redirect on the publish is not followed: the token goes nowhere else
   await assert.rejects(upload(reg, packed.out), (error) => /nothing sent again/.test(error.message));
   assert.equal(elsewhere.state.puts, 0, "the redirect target received nothing");
   assert.equal(reg.state.puts, 1, "the publish was sent once, to the registry");
+});
+
+test("(p) a version live with the same checksum but yanked is refused with the words live but yanked, not counted as done, and nothing is sent", async (t) => {
+  const packed = pack();
+  const reg = await registry();
+  t.after(reg.close);
+  publishedAt(reg, packed.sha256);
+  reg.state.yanked.add(KEY);
+  await assert.rejects(upload(reg, packed.out), (error) => /live but yanked/.test(error.message) && error.message.includes(packed.sha256));
+  assert.equal(reg.state.puts, 0, "no upload is sent");
+  clean(reg);
 });

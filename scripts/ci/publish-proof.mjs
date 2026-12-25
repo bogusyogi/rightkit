@@ -5,6 +5,7 @@
 // tested commit, and the check files of the branch.
 //   publish-proof.mjs <commit> <crate> <run-id>...   prints { "commit", "proofs": { "<system>": "<run-id>" } }; refuses with the reason
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { systemsFor } from "./check-systems.mjs";
@@ -17,8 +18,36 @@ const SYSTEMS = ["linux", "macos", "windows"];
 const CHECK_JOB = /^check \(([A-Za-z0-9_-]+)(?:, (macos|windows))?\)$/;
 // The title of a check run: "publish-crate-owner <crates> @ <commit> (check only)", the commit being the one it tested.
 const CHECK_TITLE = /^publish-crate-owner ((?:[A-Za-z0-9_-]+ )*[A-Za-z0-9_-]+) @ ([0-9a-f]{40}) \(check only\)$/;
-// Files that steer the code every build uses: a change to them, between the tested commit and the wanted one, counts for every crate.
-const CODE_STEERING = ["rust-toolchain.toml", "Cargo.toml", ".gate.toml", "package.json", "pnpm-lock.yaml"];
+// The Linux-only checks, and the files they read from outside scripts/ci (by import, followed through imports, and by the explicit reads
+// in TESTED_INPUTS). A change to any of them between the tested commit and the wanted one counts for every crate. The check takes only
+// scripts/ci (and its workflow) from its own branch; everything else comes from the tested commit.
+export const TESTED_ENTRIES = ["scripts/ci/linux-feature-rows.mjs", "scripts/ci/check-pack.mjs"];
+export const TESTED_INPUTS = [".cargo/config.toml", "clippy.toml", "rust-toolchain.toml", "Cargo.toml", ".gate.toml", "package.json", "pnpm-lock.yaml", "ci/gate.config.json", "packages/release/feature-sets.mjs"];
+const IMPORT = /\b(?:from|import)\s*\(?\s*"(\.[^"]+)"/g;
+
+/** Every file outside scripts/ci that the entries import, directly or through other imports, relative to the repository root. */
+export function outsideImports(root, entries) {
+  const found = new Set();
+  const seen = new Set();
+  const stack = [...entries];
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!fs.existsSync(path.join(root, file))) continue;
+    for (const match of fs.readFileSync(path.join(root, file), "utf8").matchAll(IMPORT)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1]));
+      if (!target.startsWith("scripts/ci/")) found.add(target);
+      stack.push(target);
+    }
+  }
+  return [...found].sort();
+}
+
+/** The outside imports that the list does not name. */
+export function untrackedImports(root, entries, tested = TESTED_INPUTS) {
+  return outsideImports(root, entries).filter((file) => !tested.includes(file));
+}
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
 /** The name of the job that checks one crate on one system: linux has the plain name, the others carry their system. */
@@ -124,7 +153,10 @@ function codeDifference(root, from, to, crate) {
   for (const file of changedFiles(root, from, to)) {
     const dir = dirs.find((candidate) => file.startsWith(`${candidate}/`));
     if (dir) return `${file} is in ${dir}, the crate or a crate it needs`;
-    if (CODE_STEERING.includes(file)) return `${file} steers every build`;
+    if (TESTED_INPUTS.includes(file)) return `${file} is an input of the tests`;
+    if (file === "ci/known-red.json") {
+      if (redEntryOf(root, from, crate) !== redEntryOf(root, to, crate)) return `${file}: the entry of ${crate} differs`;
+    } else if (/^ci\/[^/]+\.json$/.test(file)) return `${file} is configuration of the tests`;
     if (file === "Cargo.lock") {
       const old = lockEntries(gitFile(root, from, "Cargo.lock"));
       const next = lockEntries(gitFile(root, to, "Cargo.lock"));
@@ -136,14 +168,11 @@ function codeDifference(root, from, to, crate) {
   return null;
 }
 
-/** What differs between two commits in the check itself, or null: its workflow, its scripts, ci/*.json (known-red only for this crate's entry). */
-function checkDifference(root, from, to, crate) {
+/** What differs between the branch and the wanted commit in the check itself, or null: its workflow and its scripts. */
+function checkDifference(root, from, to) {
   for (const file of changedFiles(root, from, to)) {
     if (file === WORKFLOW) return `${file} is the check's workflow`;
     if (file.startsWith("scripts/ci/")) return `${file} is the check's own script`;
-    if (file === "ci/known-red.json") {
-      if (redEntryOf(root, from, crate) !== redEntryOf(root, to, crate)) return `${file}: the entry of ${crate} differs`;
-    } else if (/^ci\/[^/]+\.json$/.test(file)) return `${file} is the check's configuration`;
   }
   return null;
 }
@@ -168,6 +197,7 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
   if (!repo) throw new Error("no repository: set GITHUB_REPOSITORY");
   const sha = resolveCommit(root, commit);
   const systems = systemsFor(crate, root);
+  if (systems.length === 0) throw new Error(`${crate}: no system to prove: its platforms list names none`);
   const proofs = {};
   const problems = Object.fromEntries(systems.map((system) => [system, []]));
   for (const runId of runIds) {
@@ -182,7 +212,7 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
     const publishing = jobs.find((job) => job.name.startsWith("publish") && job.conclusion !== "skipped");
     if (jobs.length === 0 || publishing) throw new Error(`run ${runId} would publish or has no jobs: ${publishing ? `job "${publishing.name}" is ${publishing.conclusion ?? "not finished"}` : "no jobs"}`);
     const tested = title[2] === sha ? null : reasonOf(() => codeDifference(root, resolveCommit(root, title[2]), sha, crate));
-    const checked = info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha, crate));
+    const checked = info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha));
     const reason = [tested, checked].filter(Boolean).join("; ") || null;
     for (const system of systems) {
       if (proofs[system]) continue;

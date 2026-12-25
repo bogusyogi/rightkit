@@ -61,6 +61,8 @@ async function liveChecksum(ctx, unit) {
   let doc;
   try { doc = JSON.parse(text); } catch { doc = null; }
   if (!response.ok || typeof doc?.version?.checksum !== "string") throw new Error(`HTTP ${response.status} from the crates.io version API for ${label}; not read as a version`);
+  // A yanked version is live but no release: it is not counted as done, and nothing is sent for it.
+  if (doc.version.yanked === true) throw new Error(`${label} is live but yanked (checksum ${doc.version.checksum}); not counted as done, nothing sent`);
   return doc.version.checksum;
 }
 

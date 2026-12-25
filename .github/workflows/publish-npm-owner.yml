@@ -4,7 +4,9 @@
 # required (GC-T23a); starting it is still the owner's decision (rightkit#1326). A run started again finds its version live: the same
 # integrity counts as done, another integrity is refused.
 # check_only=true lints, type-checks, tests and packs the package from any branch, with no environment and no key, and publishes nothing.
-#   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
+# A publication takes proof_runs first: the run ids of passed checks (check_only) of this package on this commit's code. The proof job
+# holds no key and reads the runs (scripts/ci/publish-npm-proof.mjs); the publish job, which holds the key, starts only after it passed.
+#   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha> -f proof_runs="<run-id>"
 name: publish-npm-owner
 run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}
 on:
@@ -22,6 +24,10 @@ on:
         description: Lint, type-check, test and pack the package; publish nothing and hold no key
         type: boolean
         default: false
+      proof_runs:
+        description: Run ids of passed checks of this package on the commit's code; required for a publication
+        type: string
+        default: ""
 permissions:
   contents: read
 # Queues belong to the run: a group shared by matrix entries would cancel most of them. A check queues by its run id.
@@ -29,7 +35,49 @@ concurrency:
   group: ${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}
   cancel-in-progress: false
 jobs:
+  proof:
+    if: ${{ !inputs.check_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          PACKAGE: ${{ inputs.package }}
+          COMMIT: ${{ inputs.commit }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          [[ "$PROOF_RUNS" =~ ^[0-9]+(\ [0-9]+)*$ ]] || { echo "::error::a publication needs proof_runs: the run ids of its passed checks, separated by spaces"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Node is set up before the proof runs, so the proof's version is the one named here, not the runner's.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: A passed check of this package on this commit's code
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          PACKAGE: ${{ inputs.package }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
+        run: |
+          set -euo pipefail
+          read -r -a runs <<< "$PROOF_RUNS"
+          node scripts/ci/publish-npm-proof.mjs "$COMMIT" "$PACKAGE" "${runs[@]}"
   publish:
+    needs: proof
     if: ${{ !inputs.check_only }}
     runs-on: ubuntu-24.04
     environment: release
@@ -112,6 +160,7 @@ jobs:
           echo "::error::$name@$version not visible on npm after publish"; exit 1
   check:
     if: ${{ inputs.check_only }}
+    name: check (${{ inputs.package }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -149,6 +198,7 @@ jobs:
           package_json_file: package.json
           run_install: false
       - name: The package has its lint, typecheck and test scripts
+        id: guard
         env:
           PACKAGE: ${{ inputs.package }}
         run: |
@@ -160,15 +210,42 @@ jobs:
             for (const script of missing) console.log("::error::" + manifest.name + " has no " + script + " script");
             process.exit(missing.length ? 1 : 0);
           ' "$PACKAGE"
+      # Each check after the guard runs whatever the one before found; the report at the end is what makes the job red, with a line per red check.
       - name: Build and pack the package at this commit
+        id: pack
+        continue-on-error: true
         env:
           PACKAGE: ${{ inputs.package }}
         run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
-      - name: Lint, type-check and test the package
+      - name: Lint the package
+        id: lint
+        continue-on-error: true
         env:
           PACKAGE: ${{ inputs.package }}
+        run: pnpm --dir "$PACKAGE" run lint
+      - name: Type-check the package
+        id: typecheck
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: pnpm --dir "$PACKAGE" run typecheck
+      - name: Test the package
+        id: test
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: pnpm --dir "$PACKAGE" run test
+      - name: Report the checks that were red
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        env:
+          PACK: ${{ steps.pack.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          TEST: ${{ steps.test.outcome }}
         run: |
-          set -euo pipefail
-          pnpm --dir "$PACKAGE" run lint
-          pnpm --dir "$PACKAGE" run typecheck
-          pnpm --dir "$PACKAGE" run test
+          set -uo pipefail
+          failed=0
+          for pair in "pack:$PACK" "lint:$LINT" "typecheck:$TYPECHECK" "test:$TEST"; do
+            if [ "${pair#*:}" != success ]; then echo "red: ${pair%%:*}"; failed=1; fi
+          done
+          exit "$failed"
