@@ -491,6 +491,8 @@ pub fn expected_text_checks(commands: &[PdfEditCommand]) -> Vec<ExpectedTextChec
             // Markup adds no text, so there is no text to find after composition.
             PdfEditCommand::AddMarkup { .. } => None,
         })
+        // Deleted text: a page may be left with no text at all, and nothing to look for.
+        .filter(|check| !check.text.is_empty())
         .collect()
 }
 
