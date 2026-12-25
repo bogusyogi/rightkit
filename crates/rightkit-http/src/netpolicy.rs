@@ -30,6 +30,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::{HttpError, Phase};
+use crate::url_target::{
+    canonical, canonical_url_host, is_forbidden, parse_url_target, read_url, writes_ipv4,
+    written_authority, UrlRefusal,
+};
 
 /// Address class of a destination. Everything except `Public` is denied by default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -616,6 +620,8 @@ impl AddressPolicy {
         } else {
             None
         };
+        // The scope is matched against the canonical host a URL is read as.
+        let host = canonical_url_host(&host).unwrap_or(host);
         self.path_prefixes.push((host, segments));
         self
     }
@@ -623,7 +629,8 @@ impl AddressPolicy {
     /// Path-scope check for one absolute URL under [`AddressPolicy::first_party_path_prefix`]:
     /// `Ok` when the host has no prefix scope or the URL's path is inside one. Other
     /// transports call it next to [`AddressPolicy::resolve_vetted`] (which sees a host, not a
-    /// path). The clients run it themselves on every hop.
+    /// path). The clients run it themselves on every hop. With any scope set, a URL that
+    /// [`crate::parse_url_target`] refuses is refused on every host.
     pub fn check_url_path(&self, url: &str) -> Result<(), HttpError> {
         self.check_path(url).map_err(HttpError::from)
     }
@@ -632,9 +639,8 @@ impl AddressPolicy {
         if self.path_prefixes.is_empty() {
             return Ok(());
         }
-        // A URL the scope cannot read is refused: the transport may still send it, as it does one
-        // with a backslash in its query, and its path would go unchecked.
-        let Some(parts) = url_authority_parts(url) else {
+        // A URL the scope cannot read is refused: a transport may still send it.
+        let Ok(target) = parse_url_target(url) else {
             return Err(denial(
                 "",
                 None,
@@ -642,23 +648,20 @@ impl AddressPolicy {
                 "URL cannot be read against the first-party path scope",
             ));
         };
-        if !self.path_prefixes.iter().any(|(h, _)| *h == parts.host) {
+        let scoped = |h: &str| h.trim_end_matches('.') == target.host().trim_end_matches('.');
+        if !self.path_prefixes.iter().any(|(h, _)| scoped(h)) {
             return Ok(());
         }
-        let path = parts.tail.split(['?', '#']).next().unwrap_or("");
-        let inside = credential_path_segments(path).is_some_and(|segments| {
+        let inside = target.path_segments().is_some_and(|segments| {
             self.path_prefixes.iter().any(|(h, prefix)| {
-                *h == parts.host
-                    && prefix
-                        .as_ref()
-                        .is_some_and(|p| segments.len() >= p.len() && segments[..p.len()] == p[..])
+                scoped(h) && prefix.as_ref().is_some_and(|p| segments.starts_with(p))
             })
         });
         if inside {
             Ok(())
         } else {
             Err(denial(
-                &parts.host,
+                target.host(),
                 None,
                 None,
                 "path is outside the first-party path scope",
@@ -765,9 +768,11 @@ impl AddressPolicy {
     /// metadata, `deny_ranges`, `deny_if`) still apply. A `url` with no parsable host leaves
     /// the policy unchanged.
     pub fn allow_host_of(self, url: &str) -> Self {
-        match host_of_url(url) {
-            Some(host) => self.allow_if(vec![host], |_| true),
-            None => self,
+        let hosts = hosts_of_url(url);
+        if hosts.is_empty() {
+            self
+        } else {
+            self.allow_if(hosts, |_| true)
         }
     }
 
@@ -1390,83 +1395,44 @@ impl CredentialScope {
 
 /// `(scheme, canonical host, port, decoded path segments, had userinfo)` of an absolute
 /// http(s) URL, or `None` when the URL (or its path) is outside every credential scope:
-/// another scheme, no host, whitespace/control/backslash anywhere, a bad port, or a path
-/// segment that is `.`/`..` or decodes to text containing a separator.
+/// whatever [`parse_url_target`] refuses, another scheme, or a path segment that is `.`/`..`
+/// or decodes to text containing a separator.
 fn credential_url_parts(url: &str) -> Option<(String, String, u16, Vec<String>, bool)> {
-    let p = url_authority_parts(url)?;
-    let path = p.tail.split(['?', '#']).next().unwrap_or("");
-    let segments = credential_path_segments(path)?;
-    Some((p.scheme, p.host, p.port, segments, p.userinfo))
-}
-
-/// Canonical origin and shape of an absolute http(s) URL string, before any path rules.
-struct UrlAuthorityParts<'a> {
-    scheme: String,
-    /// Lowercased, brackets and one trailing dot removed (see `normalize_host`).
-    host: String,
-    port: u16,
-    /// The authority carried `user[:password]@`.
-    userinfo: bool,
-    /// Everything from the first `/`, `?` or `#` after the authority (possibly empty).
-    tail: &'a str,
-}
-
-/// Split an absolute http(s) URL into its canonical origin, the userinfo flag and the rest.
-/// `None` for another scheme, no host, whitespace/control/backslash anywhere, or a bad
-/// port. Shared by [`CredentialScope`], [`ApprovedOrigins`] and the redirect shape check, so
-/// all three read an origin the same way.
-fn url_authority_parts(url: &str) -> Option<UrlAuthorityParts<'_>> {
-    if url
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-    {
+    let target = parse_url_target(url).ok()?;
+    if !matches!(target.scheme(), "http" | "https") {
         return None;
     }
-    let (scheme, rest) = url.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return None;
-    }
-    let scheme = scheme.to_ascii_lowercase();
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    let (host_port, userinfo) = match authority.rsplit_once('@') {
-        Some((_, host_port)) => (host_port, true),
-        None => (authority, false),
-    };
-    let (raw_host, port) = if let Some(inner) = host_port.strip_prefix('[') {
-        let (literal, after) = inner.split_once(']')?;
-        let port = match after {
-            "" => None,
-            _ => Some(after.strip_prefix(':')?.parse().ok()?),
-        };
-        (literal, port)
-    } else if let Some((host, port)) = host_port.rsplit_once(':') {
-        if port.is_empty() {
-            (host, None)
-        } else {
-            (host, Some(port.parse().ok()?))
-        }
-    } else {
-        (host_port, None)
-    };
-    if raw_host.is_empty() {
-        return None;
-    }
-    let port = port.unwrap_or(if scheme == "https" { 443 } else { 80 });
-    Some(UrlAuthorityParts {
-        scheme,
-        host: normalize_host(raw_host),
-        port,
-        userinfo,
-        tail,
-    })
+    Some((
+        target.scheme().to_string(),
+        target.host().to_string(),
+        target.port(),
+        target.path_segments()?.to_vec(),
+        target.has_userinfo(),
+    ))
 }
 
 /// Canonical `(scheme, host, port)` of an absolute http(s) URL and whether its authority
-/// carries userinfo; `None` when the string is not a URL this crate will follow.
+/// carries userinfo, checking the authority only (see [`read_url`]).
+pub(crate) fn authority_origin(url: &str) -> Option<((String, String, u16), bool)> {
+    let target = read_url(url).ok()?.target;
+    if !matches!(target.scheme(), "http" | "https") {
+        return None;
+    }
+    let origin = (
+        target.scheme().to_string(),
+        target.host().to_string(),
+        target.port(),
+    );
+    Some((origin, target.has_userinfo()))
+}
+
+/// [`authority_origin`] for a string this crate may follow: `None` also when whitespace, a
+/// control character or a backslash is anywhere in it.
 pub(crate) fn url_origin_parts(url: &str) -> Option<((String, String, u16), bool)> {
-    let parts = url_authority_parts(url)?;
-    Some(((parts.scheme, parts.host, parts.port), parts.userinfo))
+    if url.chars().any(is_forbidden) {
+        return None;
+    }
+    authority_origin(url)
 }
 
 /// The origins a request's redirects may reach besides the origin the request itself
@@ -1513,11 +1479,17 @@ impl ApprovedOrigins {
 
     /// Add one origin (same rules as [`ApprovedOrigins::parse`]); `None` when it is refused.
     pub fn with_origin(mut self, origin: &str) -> Option<Self> {
-        let parts = url_authority_parts(origin)?;
-        if parts.userinfo || !(parts.tail.is_empty() || parts.tail == "/") {
+        let (key, userinfo) = url_origin_parts(origin)?;
+        let read = read_url(origin).ok()?;
+        // An origin only: nothing written after the authority but one `/`.
+        let bare = origin.strip_suffix('/').unwrap_or(origin);
+        if userinfo
+            || origin.contains(['?', '#'])
+            || read.url.path() != "/"
+            || !bare.ends_with(read.authority)
+        {
             return None;
         }
-        let key = (parts.scheme, parts.host, parts.port);
         if !self.origins.contains(&key) {
             self.origins.push(key);
         }
@@ -1527,11 +1499,7 @@ impl ApprovedOrigins {
     /// True when `url` is at one of the listed origins. The request's own origin is not
     /// listed here; the clients add it when they check a hop.
     pub fn allows(&self, url: &str) -> bool {
-        url_authority_parts(url).is_some_and(|parts| {
-            self.origins
-                .iter()
-                .any(|(s, h, p)| *s == parts.scheme && *h == parts.host && *p == parts.port)
-        })
+        url_origin_parts(url).is_some_and(|(key, _)| self.origins.contains(&key))
     }
 }
 
@@ -1611,7 +1579,7 @@ pub fn check_redirect_target(
 
 /// Decoded, non-empty path segments, or `None` when a segment is `.`/`..` (as written or
 /// after decoding), decodes to text containing `/` or `\`, or carries a malformed escape.
-fn credential_path_segments(path: &str) -> Option<Vec<String>> {
+pub(crate) fn credential_path_segments(path: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for raw in path.split('/') {
         if raw.is_empty() {
@@ -1723,56 +1691,46 @@ impl Error for UrlPolicyError {}
 /// The SSRF guard of [`crate::Client`] still vets the resolved addresses on every request.
 /// Query strings and fragments are allowed and not inspected.
 pub fn validate_public_https_url(url: &str) -> Result<(), UrlPolicyError> {
-    let (scheme, rest) = url.split_once("://").ok_or(UrlPolicyError::NotHttps)?;
-    if !scheme.eq_ignore_ascii_case("https") {
+    if !url
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         return Err(UrlPolicyError::NotHttps);
     }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') {
+    let read = read_url(url).map_err(|refusal| match refusal {
+        UrlRefusal::NoAuthority => UrlPolicyError::NoHost,
+        _ => UrlPolicyError::Malformed,
+    })?;
+    if read.target.has_userinfo() {
         return Err(UrlPolicyError::Credentials);
     }
-    // Split the authority into host and optional port first. A bracketed host is an IPv6
-    // literal; anything else splits at the last colon.
-    let (bracketed, raw_host, port) = if let Some(inner) = authority.strip_prefix('[') {
-        let (literal, after) = inner.split_once(']').ok_or(UrlPolicyError::Malformed)?;
-        let port = match after {
-            "" => None,
-            _ => Some(after.strip_prefix(':').ok_or(UrlPolicyError::Malformed)?),
-        };
-        (true, literal, port)
-    } else {
-        match authority.rsplit_once(':') {
-            Some((host, port)) => (false, host, Some(port)),
-            None => (false, authority, None),
-        }
-    };
-    if let Some(port) = port {
-        validate_url_port(port)?;
+    if read.target.port() == 0 {
+        return Err(UrlPolicyError::Malformed);
     }
-    if bracketed {
-        let addr = raw_host
-            .parse::<Ipv6Addr>()
-            .map_err(|_| UrlPolicyError::Malformed)?;
-        return if classify_ip(IpAddr::V6(addr)) == AddressClass::Public {
+    let public = |ip: IpAddr| -> Result<(), UrlPolicyError> {
+        if classify_ip(ip) == AddressClass::Public {
             Ok(())
         } else {
             Err(UrlPolicyError::NonPublicHost)
-        };
+        }
+    };
+    match read.url.host() {
+        Some(url::Host::Ipv6(addr)) => return public(IpAddr::V6(addr)),
+        Some(url::Host::Ipv4(addr)) => {
+            if !writes_ipv4("https", read.authority, addr) {
+                return Err(UrlPolicyError::Malformed);
+            }
+            return public(IpAddr::V4(addr));
+        }
+        _ => {}
     }
-    // Normalize before any classification: decode percent escapes, lowercase, and drop the
-    // trailing root dots, so `localhost.` and `%31%32%37.0.0.1` cannot pass as public names.
-    // Delimiters are rejected here, for unbracketed text only.
-    let host = normalize_url_host(raw_host)?;
-    if let Some(parsed) = parse_host_ip(&host) {
+    // Every trailing root dot goes, so `localhost..` cannot pass as a public name.
+    let host = read.target.host().trim_end_matches('.');
+    if let Some(parsed) = parse_host_ip(host) {
         if parsed.kind == HostIpKind::Ipv4Legacy {
             return Err(UrlPolicyError::Malformed);
         }
-        return if classify_ip(parsed.addr) == AddressClass::Public {
-            Ok(())
-        } else {
-            Err(UrlPolicyError::NonPublicHost)
-        };
+        return public(parsed.addr);
     }
     let local_name = host == "localhost"
         || host.ends_with(".localhost")
@@ -1784,92 +1742,37 @@ pub fn validate_public_https_url(url: &str) -> Result<(), UrlPolicyError> {
     Ok(())
 }
 
-/// Accept an empty port (the scheme default) or a decimal port in `1..=65535`.
-fn validate_url_port(port: &str) -> Result<(), UrlPolicyError> {
-    if port.is_empty() {
-        return Ok(());
-    }
-    if !port.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(UrlPolicyError::Malformed);
-    }
-    match port.parse::<u16>() {
-        Ok(0) | Err(_) => Err(UrlPolicyError::Malformed),
-        Ok(_) => Ok(()),
-    }
-}
-
-/// Percent-decode a URL host, lowercase it, and strip trailing root dots. Escapes must be
-/// two hex digits and the decoded host must not contain delimiters, controls or whitespace.
-fn normalize_url_host(raw: &str) -> Result<String, UrlPolicyError> {
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let digits = bytes.get(i + 1..i + 3).ok_or(UrlPolicyError::Malformed)?;
-            if !digits.iter().all(u8::is_ascii_hexdigit) {
-                return Err(UrlPolicyError::Malformed);
-            }
-            let text = std::str::from_utf8(digits).map_err(|_| UrlPolicyError::Malformed)?;
-            decoded.push(u8::from_str_radix(text, 16).map_err(|_| UrlPolicyError::Malformed)?);
-            i += 3;
-        } else {
-            decoded.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let text = String::from_utf8(decoded).map_err(|_| UrlPolicyError::Malformed)?;
-    if text.chars().any(|c| {
-        c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '/' | '\\' | '?' | '#' | '@' | '%' | '[' | ']' | ':')
-    }) {
-        return Err(UrlPolicyError::Malformed);
-    }
-    let host = text.to_ascii_lowercase();
-    let host = host.trim_end_matches('.');
-    if host.is_empty() {
-        return Err(UrlPolicyError::NoHost);
-    }
-    Ok(host.to_string())
-}
-
-/// The host of an `http` or `https` URL as written: scheme, userinfo, port and path are
-/// removed, and IPv6 literals lose their brackets. `None` when no non-empty host is present.
-fn host_of_url(url: &str) -> Option<String> {
-    let rest = url.trim();
-    let rest = match rest.find("://") {
-        Some(i)
-            if rest[..i]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.') =>
-        {
-            &rest[i + 3..]
-        }
-        Some(_) => return None,
-        None => rest,
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let authority = match authority.rfind('@') {
-        Some(at) => &authority[at + 1..],
-        None => authority,
-    };
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
-        let end = bracketed.find(']')?;
-        &bracketed[..end]
+/// The hosts of a URL, or of a bare `host[:port]`, as the async client spells it and in the
+/// canonical form (they differ only for an IPv4-mapped IPv6 literal). Empty when the URL
+/// cannot be read.
+fn hosts_of_url(url: &str) -> Vec<String> {
+    let raw = url.trim();
+    let text = if raw.contains("://") {
+        raw.to_string()
     } else {
-        match authority.rfind(':') {
-            Some(colon) => &authority[..colon],
-            None => authority,
-        }
+        format!("http://{raw}")
     };
-    let host = host.trim_end_matches('.');
-    if host.is_empty() {
-        None
-    } else {
-        Some(host.to_string())
+    let Ok(parsed) = url::Url::parse(&text) else {
+        return Vec::new();
+    };
+    let readable = written_authority(&text, parsed.scheme())
+        .is_some_and(|authority| !authority.chars().any(is_forbidden));
+    if !readable {
+        return Vec::new();
     }
+    let Some(sent) = parsed
+        .host_str()
+        .map(normalize_host)
+        .filter(|h| !h.is_empty())
+    else {
+        return Vec::new();
+    };
+    let mut hosts = vec![sent];
+    if let Some(host) = parsed.host() {
+        hosts.push(canonical(&host));
+    }
+    hosts.dedup();
+    hosts
 }
 
 #[cfg(test)]
@@ -2089,7 +1992,7 @@ mod path_scope_tests {
 
     #[test]
     fn a_url_the_path_scope_cannot_read_is_refused() {
-        let policy = AddressPolicy::first_party(["allowed.example"])
+        let policy = AddressPolicy::first_party(vec!["allowed.example".to_string()])
             .first_party_path_prefix("allowed.example", "/api");
         assert!(policy
             .check_url_path("https://allowed.example/api/a")

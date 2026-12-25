@@ -2,8 +2,16 @@
 
 ## 0.4.4
 
+Security. Not compiled.
+
+- Hosts were split out of URLs by hand, so a host the transport decodes (`allowed%2Eexample`, IDNA spellings) or a URL the splitter could not read skipped `first_party_path_prefix` and was still sent. Trust decisions on a URL now parse with the `url` crate (new dependency, no feature needed).
+- New `parse_url_target`, `UrlTarget`, `UrlRefusal` and `canonical_url_host`.
+- With a path prefix set, `check_url_path` and both clients refuse, on every host, a URL that cannot be read or that the two clients would read differently: whitespace, a control character or a backslash anywhere, no `//`, a percent-encoded or non-ASCII host, a legacy IPv4 spelling (even under `allow_legacy_ipv4`). `ws` and `wss` URLs are judged by path.
+- `CredentialScope` refuses the same shapes: write an internationalised host as `xn--`.
+- `ApprovedOrigins`, `allow_host_of` and redirect origins compare canonical hosts (IDNA, percent escapes and IPv4 spellings folded). A redirect from or to a URL whose origin cannot be read drops credentials.
+- `validate_public_https_url` reports a backslash before `@` as `Malformed` (was `Credentials`), and refuses malformed numeric hosts (`1.2.3.4.5`), percent-encoded IPv4 with a port, and spellings that only fold to an address or a local name (`１２７.０.０.１`, `printer。local`).
+- `ensure_public_http_url` refuses `localhost..`, a host the `url` crate cannot read (bad punycode) and non-ASCII symbols in userinfo.
 - Additive (not compiled): `netpolicy::hard_block` is public, for `rightkit-browser`.
-- Security (not compiled): a URL with a backslash skipped `first_party_path_prefix` and was still sent. A URL the scope cannot read is now refused.
 
 ## 0.4.3
 
