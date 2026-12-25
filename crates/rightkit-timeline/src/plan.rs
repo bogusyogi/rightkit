@@ -337,11 +337,12 @@ pub fn compile(tl: &Timeline) -> Result<RenderPlan, TimelineError> {
                 .frame_to_ticks(place.frames)
                 .min(Ticks(clip.source_out.0 - clip.source_in.0));
             let output_start = Ticks(fps.frame_to_ticks(place.start_frame).0 + shift.0);
+            // The linked clip carries this occurrence's sound, with a microphone or without.
+            if has_linked_camera_audio {
+                cursor = place.start_frame + place.frames;
+                continue;
+            }
             if let Some(attachment) = tl.mic_attachment(&clip.source) {
-                if has_linked_camera_audio {
-                    cursor = place.start_frame + place.frames;
-                    continue;
-                }
                 let mic_input = table.index(tl, &attachment.microphone)?;
                 let mic_duration = tl
                     .source(&attachment.microphone)
