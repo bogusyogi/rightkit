@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- **Fixed (not compiled):** a render that misses the loudness tolerance no longer replaces the older delivery first; the file is checked where it was written.
+
 - **Fixed:** cancelling a render did not stop automatic caption placement; it does now. Not compiled. (RightKit audit r12 V6)
 
 - **Fixed:** waveforms cached before the content check could still be served; they are computed again. Not compiled. (RightKit audit r12 V9)

@@ -39,7 +39,7 @@ impl EncoderChoice {
             other => {
                 return Err(ProjectError::BadInput(format!(
                     "unknown encoder {other:?}: expected auto, videotoolbox, nvenc or mf"
-                )))
+                )));
             }
         })
     }
@@ -325,7 +325,7 @@ pub(crate) fn refuse_linked_outputs(dir: &Path, files: &[&Path]) -> Result<(), P
                     return Err(ProjectError::BadInput(format!(
                         "{} is a link: a render does not write through a link in a project",
                         at.display()
-                    )))
+                    )));
                 }
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
@@ -352,7 +352,7 @@ fn build_command(
         (_, false) => {
             return Err(ProjectError::MediaToolMissing(
                 "the title font is missing from the engine bundle (runtime/fonts)".into(),
-            ))
+            ));
         }
     };
     let built = build_ffmpeg_render_styled(req, assets.as_ref(), style)?;
@@ -794,46 +794,47 @@ pub fn execute(
     )?;
     // Looked at again: the encode can run for a long time.
     refuse_linked_outputs(&prepared.dir, &written)?;
-    let bytes = finalize(temp.path(), &prepared.final_path)?;
-    drop(temp);
-    // Loudness pass 3: measure what was delivered, so the report states the real result.
-    let loudness = match pending {
-        None => None,
-        Some((target, None)) => Some(loudness::report(target, None, None)),
-        Some((target, Some(measured))) => {
-            let after = loudness::measure_file(
-                &tools.ffmpeg,
-                &prepared.final_path,
-                &target,
-                opts.timeout,
-                &opts.cancel,
-            )?;
-            let report = loudness::report(target, Some(measured), Some(after));
-            // Delivered loudness is verified, not assumed: outside tolerance is a
-            // render failure, never a silent degrade. One exception: for high-crest
-            // material `loudnorm` correctly undershoots integrated to satisfy the
-            // true-peak ceiling — that is mastering working, not a miss. Undershoot
-            // is only accepted when the delivered peak sits at the ceiling; anything
-            // else (overshoot, TP breach, or low level with peak headroom) fails.
-            let tp_bound_undershoot = after.input_i
-                < target.integrated_lufs - crate::loudness::TOLERANCE_LU
-                && after.input_tp <= -1.0
-                && after.input_tp >= target.true_peak_db - 0.6;
-            if !report.within_tolerance && !tp_bound_undershoot {
-                return Err(ProjectError::RenderFailed {
-                    message: format!(
-                        "delivered loudness out of tolerance: {:.2} LUFS / {:.2} dBTP \
+    // Loudness pass 3 measures the finished file before it replaces an older delivery.
+    let (bytes, loudness) = deliver(temp.path(), &prepared.final_path, |rendered| {
+        Ok(match pending {
+            None => None,
+            Some((target, None)) => Some(loudness::report(target, None, None)),
+            Some((target, Some(measured))) => {
+                let after = loudness::measure_file(
+                    &tools.ffmpeg,
+                    rendered,
+                    &target,
+                    opts.timeout,
+                    &opts.cancel,
+                )?;
+                let report = loudness::report(target, Some(measured), Some(after));
+                // Delivered loudness is verified, not assumed: outside tolerance is a
+                // render failure, never a silent degrade. One exception: for high-crest
+                // material `loudnorm` correctly undershoots integrated to satisfy the
+                // true-peak ceiling — that is mastering working, not a miss. Undershoot
+                // is only accepted when the delivered peak sits at the ceiling; anything
+                // else (overshoot, TP breach, or low level with peak headroom) fails.
+                let tp_bound_undershoot = after.input_i
+                    < target.integrated_lufs - crate::loudness::TOLERANCE_LU
+                    && after.input_tp <= -1.0
+                    && after.input_tp >= target.true_peak_db - 0.6;
+                if !report.within_tolerance && !tp_bound_undershoot {
+                    return Err(ProjectError::RenderFailed {
+                        message: format!(
+                            "delivered loudness out of tolerance: {:.2} LUFS / {:.2} dBTP \
                          (target {:.1} LUFS ± {:.1}, TP <= -1.0)",
-                        after.input_i,
-                        after.input_tp,
-                        target.integrated_lufs,
-                        crate::loudness::TOLERANCE_LU,
-                    ),
-                });
+                            after.input_i,
+                            after.input_tp,
+                            target.integrated_lufs,
+                            crate::loudness::TOLERANCE_LU,
+                        ),
+                    });
+                }
+                Some(report)
             }
-            Some(report)
-        }
-    };
+        })
+    })?;
+    drop(temp);
     let record_path = write_render_record(prepared, opts, &loudness, bytes)?;
     Ok(RenderReport {
         output: prepared.final_path.clone(),
@@ -974,6 +975,17 @@ fn write_render_record(
     text.push(b'\n');
     crate::fsutil::atomic_write(&path, &text)?;
     Ok(path)
+}
+
+/// Checks the finished file where it was written, then puts it in place: a failed check leaves an
+/// older delivery as it was.
+fn deliver<T>(
+    partial: &Path,
+    dest: &Path,
+    check: impl FnOnce(&Path) -> Result<T, ProjectError>,
+) -> Result<(u64, T), ProjectError> {
+    let checked = check(partial)?;
+    Ok((finalize(partial, dest)?, checked))
 }
 
 fn finalize(partial: &Path, dest: &Path) -> Result<u64, ProjectError> {
