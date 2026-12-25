@@ -1,5 +1,7 @@
 # Changelog
 ## 0.3.0
+
+- **Fixed** (not compiled): an installed and approved Codex plugin was always reported as not installed; the table names were compared with quotes the reader had removed.
 - Additive, moved from an app, not compiled: `chat::cli::run` records an Antigravity chat itself (`antigravity::register_host`) before any command, warning under `CliHost::program` (the brand command by default).
 - Additive, moved from a host, not compiled: `chat::cross_user::engine_call_or`, the cross-user call with its fall back to the local engine.
 - Additive, moved from an app (bogusyogi/prana#774): `chat::Store::own_relay_age_ms`. Not compiled.
