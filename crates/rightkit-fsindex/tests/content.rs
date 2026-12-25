@@ -7,15 +7,19 @@ mod settled;
 mod static_config;
 #[path = "common/tree.rs"]
 mod tree;
+#[cfg(target_os = "macos")]
 #[path = "common/wait_for.rs"]
 mod wait_for;
 
+#[cfg(any(windows, target_os = "macos"))]
 use config::config;
 use rightkit_fsindex::{Error, Index};
 use static_config::static_config;
 use tree::tree;
+#[cfg(target_os = "macos")]
 use wait_for::wait_for;
 
+#[cfg(any(windows, target_os = "macos"))]
 fn cfg_with(
     root: &std::path::Path,
     f: impl Fn(&mut rightkit_fsindex::ContentConfig),
@@ -36,6 +40,8 @@ fn off_by_default_at_runtime() {
     ));
 }
 
+// macOS only: Windows lists indexed locations only, and a temporary folder is not one.
+#[cfg(target_os = "macos")]
 #[test]
 fn allowlist_size_type_and_exclusions() {
     let t = tree();
@@ -72,6 +78,8 @@ fn allowlist_size_type_and_exclusions() {
     assert!(idx.content_search("ne", 10).is_err());
 }
 
+// macOS only: the Windows Search backend has no change feed.
+#[cfg(target_os = "macos")]
 #[test]
 fn content_follows_live_changes() {
     let t = tree();
@@ -94,4 +102,36 @@ fn content_follows_live_changes() {
     wait_for(&idx, "removed", |i| {
         i.content_search("epsilon", 5).unwrap().is_empty()
     });
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_outside_the_search_index_has_no_content_hits() {
+    let t = tree();
+    std::fs::write(t.root.join("a.txt"), "needle in a haystack").unwrap();
+    let idx = Index::open(cfg_with(&t.root, |c| {
+        c.enabled = true;
+        c.allowlist = vec![t.root.clone()];
+    }))
+    .unwrap();
+    assert!(idx.content_search("needle", 10).unwrap().is_empty());
+    let status = rightkit_fsindex::windows_search_status(Some(&t.root));
+    assert_eq!(status.scope_indexed, Some(false));
+    assert_eq!(
+        status.reason,
+        Some("scope is not covered by the Windows Search index")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn watching_is_refused() {
+    let t = tree();
+    let Err(Error::Unsupported(reason)) = Index::open(config(&t.root)) else {
+        panic!("an index that watches opened on Windows Search");
+    };
+    assert_eq!(
+        reason,
+        "Windows Search has no change feed; open with Config::watch = false"
+    );
 }
