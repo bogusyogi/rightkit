@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- **Security (macOS): a write-confined command could run code outside its sandbox** with the user's full rights: `open` on a `.command` file or an app it had written, an Apple event to another app, or `launchctl submit`. The write-only profile (`write_only_profile`, `write_only_profile_with`, `ConfinementMode::WriteOnly`, `run_git_write`) now denies `lsopen`, `appleevent-send` and `job-creation`. A command that needs one of these, such as a tool that opens a browser, is now refused; the host must do it with the user's approval. Other system services stay reachable. Not compiled.
+
 ## 0.7.1
 
 - On Windows Server, where a sandboxed program cannot resolve a drive letter, a failed git listing says so instead of repeating git's "Permission denied". Not compiled.

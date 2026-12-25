@@ -79,7 +79,8 @@ pub(crate) fn is_held(folder: &Path) -> bool {
 
 /// Runs `git <args>` in `folder` so that it, and whatever the repository's config makes it start, can
 /// write only in the repository (its top folder, and for a linked worktree the data it shares), has
-/// no network and, on Linux and macOS, no local sockets. On macOS launch services stay reachable.
+/// no network and, on Linux and macOS, no local sockets. On macOS `open`, Apple events and launchd job
+/// creation are refused; other system services stay reachable.
 /// Hooks and the file monitor are off. `input` goes to its standard input.
 ///
 /// Windows: git runs a filter through a shell that cannot start in an app container. `Unsupported`,
