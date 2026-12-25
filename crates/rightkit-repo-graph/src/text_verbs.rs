@@ -821,3 +821,17 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod secret_grep_tests {
+    use super::*;
+
+    #[test]
+    fn grep_refuses_a_secret_file_as_read_does() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "KEY=1\n").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let args = ["KEY".to_string(), ".env".to_string()];
+        assert!(refused(&args, &root).is_err());
+    }
+}
