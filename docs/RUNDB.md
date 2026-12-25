@@ -28,6 +28,10 @@ A start and its end are two records with one `run_id`. A run without an end is `
 
 `ReadTail` reads the whole lines after a cursor. A line without an end is left for the next read. A file that is smaller, begins otherwise, or differs in the 64 bytes before the cursor is another file: it is read from its start under the next generation. The product stores the cursor in the same transaction as the rows.
 
+## Export
+
+`Export` writes records into a new folder: `records.ndjson`, and then `manifest.json` with the counts, what is known to be missing, and the SHA-256 of the records. A folder without a manifest is no complete export. Absolute paths become `path-` and 16 digits of a digest, the same for the same path. The digest hides a path from a reader, not from someone who guesses it. `HidePaths` works on patterns: where the last part of a path has a space in it, what follows the space stays.
+
 ## The database
 
 A `Store` must be one that the product can fill again from its sources, because a damaged one is replaced.
