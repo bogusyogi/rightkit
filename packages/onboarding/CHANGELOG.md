@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.18
+- A re-acceptance with legal as the only step completes setup (`onComplete`) instead of showing an empty "Step 0 of 0" screen.
+
 ## 0.6.17 (unpublished)
 - `legalReceiptPortThen` is built on `createLegalReceiptThen`, so the follow-up rule exists once; `createLegalReceiptThen` now resolves with what `create` resolved. Tests for the order. Not run.
 - `STANDARD_FEATURE_NEEDS` and `withStandardNeeds`: the permissions each standard feature needs. Moved from an app; additive. Written, not compiled.
