@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Security** (not compiled): `grep` refuses a secret file named as a path, as `read` does.
+
 - **Fixed** (not compiled): the resident service no longer answers a refresh with the stored answer of an identical earlier one, after the files changed.
 
 - **Fixed** (not compiled): findings were always reported `current`; they are `stale` when the files changed after the build. `paths: ["."]` no longer filters everything away.

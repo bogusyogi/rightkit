@@ -434,6 +434,15 @@ fn refused(args: &[String], root: &Path) -> Result<(), BlueprintError> {
             continue;
         }
         let candidate = root.join(arg);
+        let secret = candidate
+            .file_name()
+            .is_some_and(|leaf| crate::analysis_scope::is_secret_file(&leaf.to_string_lossy()));
+        if secret && candidate.is_file() {
+            return Err(BlueprintError::new(
+                "blueprint_read_denied",
+                "secret files are never read",
+            ));
+        }
         if candidate.exists() && is_confined_path(root, &candidate, true).is_err() {
             return Err(BlueprintError::new(
                 "root_escape",
