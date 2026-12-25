@@ -648,15 +648,17 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(rect.width, rect.height))
             .map_err(|e| e.to_string())?;
-        let silenced = {
-            let mut away = self.shared.away();
-            away.hidden.remove(wv.label());
-            away.parked.remove(wv.label());
-            away.silenced.remove(wv.label())
-        };
+        let silenced = self.shared.away().silenced.contains(wv.label());
         engine::thaw(&wv)?;
         if silenced {
             engine::silence(&wv, false)?;
+        }
+        // Only now: after a failed thaw or unmute the view is still parked, and the next `show` tries again.
+        {
+            let mut away = self.shared.away();
+            away.hidden.remove(wv.label());
+            away.parked.remove(wv.label());
+            away.silenced.remove(wv.label());
         }
         let pair = backgrounds(&self.shared.backgrounds)
             .get(wv.label())
