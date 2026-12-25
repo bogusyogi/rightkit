@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **Changed:** `windows_audio_lifecycle` is now a re-export of `rightkit_audio::lifecycle`, which had the same code. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C4)
+
 ## 0.4.0
 
 - Fix, not compiled, no test (needs a real microphone): after a recording the next press opened the microphone cold and could lose the first word. The worker reopens it paused, once, when it is idle. (audit mailright-018-2)
