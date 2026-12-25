@@ -5,6 +5,8 @@
 //! projection is checked against that record, then exercised through its
 //! native or authorized external route.
 
+#[path = "../src/native_providers/legacy_checks/cargo_free_base.rs"]
+mod cargo_free_base;
 #[path = "common/isolated_path.rs"]
 mod isolated_path;
 
@@ -22,7 +24,8 @@ use std::{
 use async_trait::async_trait;
 use rightkit_code_audit_engine::{
     native_providers::legacy_checks::{
-        resolve_request, spec, specs, CommandShape, LegacyCheckDispatcher, ResolveError,
+        resolve_request, spec, specs, AuditScratch, CommandShape, LegacyCheckDispatcher,
+        ResolveError,
     },
     AuditPlan, AuditProvider, InventoryEntry, InventoryEnvelope, NativeProviderRegistry,
     ProviderExecutor, ProviderKind,
@@ -371,6 +374,24 @@ fn write_tool(root: &std::path::Path, name: &str) {
     let path = root.join("node_modules/.bin").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, format!("fixture executable: {name}\n")).unwrap();
+}
+
+// The Cargo resolution copy lives in scratch, which must sit outside any host
+// Cargo configuration. One per registry: the copy directory is exclusive.
+struct CargoScratch(PathBuf, Arc<AuditScratch>);
+impl CargoScratch {
+    fn new(root: &std::path::Path, label: &str) -> Self {
+        let mut name = root.file_name().unwrap().to_os_string();
+        name.push(format!("-scratch-{label}"));
+        let path = cargo_free_base::cargo_config_free_base().join(name);
+        let scratch = Arc::new(AuditScratch::with_scratch_dir(root, &path).unwrap());
+        Self(path, scratch)
+    }
+}
+impl Drop for CargoScratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 // FakeTool supplies execution; these distinct local bytes provide only the
@@ -1004,8 +1025,10 @@ fn authorized_external_success_is_receipt_and_denominator_bound_for_all_external
     let cargo_inventory = cargo_outdated_fixture_inventory(&root);
     let cargo_plan = plan_for(&records, &cargo_inventory);
     let plan = plan_for(&records, &inventory);
-    let registry =
-        NativeProviderRegistry::new(&root).with_external_project_tool(Arc::new(FakeTool {
+    let scratch = CargoScratch::new(&root, "authorized");
+    let registry = NativeProviderRegistry::new(&root)
+        .with_scratch(scratch.1.clone())
+        .with_external_project_tool(Arc::new(FakeTool {
             state: ExecutionState::Completed,
             // `duplication` (jscpd)'s parser (`legacy_checks::parsers::jscpd`)
             // requires `statistics.total.clones` or an array `duplicates`
@@ -1338,14 +1361,18 @@ fn invalid_external_output_and_terminal_failure_stay_unproven_for_each_external_
     let cargo_inventory = cargo_outdated_fixture_inventory(&root);
     let cargo_plan = plan_for(&records, &cargo_inventory);
     let plan = plan_for(&records, &inventory);
-    let invalid_registry =
-        NativeProviderRegistry::new(&root).with_external_project_tool(Arc::new(FakeTool {
+    let invalid_scratch = CargoScratch::new(&root, "invalid");
+    let invalid_registry = NativeProviderRegistry::new(&root)
+        .with_scratch(invalid_scratch.1.clone())
+        .with_external_project_tool(Arc::new(FakeTool {
             state: ExecutionState::Completed,
             // Whitespace is neither a JSON object nor a parseable text diagnostic.
             body: Some(b" \n".to_vec()),
         }));
-    let failed_registry =
-        NativeProviderRegistry::new(&root).with_external_project_tool(Arc::new(FakeTool {
+    let failed_scratch = CargoScratch::new(&root, "failed");
+    let failed_registry = NativeProviderRegistry::new(&root)
+        .with_scratch(failed_scratch.1.clone())
+        .with_external_project_tool(Arc::new(FakeTool {
             state: ExecutionState::Timeout,
             body: None,
         }));

@@ -6,9 +6,10 @@ use super::keystore::{
     Key, KeySource, KeyStoreError, PendingKey, ProtectedKeySession, ProtectedKeyStore,
 };
 use super::rebuild::{
-    rebuild_after_failure, settle_interrupted, RebuildHooks, RebuildPolicy, RebuildReport,
+    rebuild_after_failure, settle_interrupted, Rebuild, RebuildHooks, RebuildPolicy, RebuildReport,
+    StoreSeen,
 };
-use super::rotate::{recover_with_guard, Faults, NoFaults, RecoveryOutcome};
+use super::rotate::{recover_locked, Faults, NoFaults, RecoveryOutcome};
 use super::transition::{
     acquire_shared, journal_exists, next_id, JournalState, RootIdentity, StoreTransition,
     TransitionKind, TransitionOptions,
@@ -534,10 +535,13 @@ pub(super) struct Established {
 ///
 /// A clean store (journal absent, primary key opens, no pending key) takes the fast path under the
 /// shared guard only. Anything else drops the shared guard, reconciles under the exclusive guard
-/// and tries again, at most three times.
+/// and tries again, at most three times. An opener still waiting for that guard goes back to the
+/// shared path instead once [`StoreSeen::settled_since`] says another one has settled the store.
+/// `last_seen` receives the store as it was when it was last found to need reconciling.
 pub(super) fn establish(
     cfg: &EncryptedStoreConfig,
     faults: &dyn Faults,
+    last_seen: &mut Option<StoreSeen>,
 ) -> Result<Established, LifecycleError> {
     let mut accept_unclean = false;
     // Why the last reconciliation could not make key storage canonical, for the caller.
@@ -565,9 +569,22 @@ pub(super) fn establish(
                 });
             }
             Selection::Recover => {
+                // Taken under the shared guard, so no transition is part way through.
+                let seen = last_seen.insert(StoreSeen::of(cfg).with_keys(&mut *session));
                 drop(session);
                 drop(guard);
-                let report = recover_with_guard(cfg, faults)?;
+                let Some(transition) = StoreTransition::begin_unless(
+                    TransitionKind::Recover,
+                    &cfg.db.path,
+                    &cfg.transition,
+                    || seen.settled_since(cfg),
+                )?
+                else {
+                    continue;
+                };
+                let report = recover_locked(cfg, &transition, faults);
+                transition.settle();
+                let report = report?;
                 match report.outcome {
                     RecoveryOutcome::Blocked(reason) => {
                         return Err(reason.into_error(&cfg.db.effective_path()));
@@ -592,20 +609,27 @@ pub(super) fn establish_with_rebuild(
     cfg: &EncryptedStoreConfig,
     faults: &dyn Faults,
 ) -> Result<(Established, Option<RebuildReport>), LifecycleError> {
-    let mut report = settle_interrupted(cfg, faults)?;
-    match establish(cfg, faults) {
-        Ok(established) => Ok((established, report)),
-        Err(error @ (LifecycleError::KeyMissing | LifecycleError::NoKeyOpens { .. })) => {
-            match rebuild_after_failure(cfg, faults)? {
-                Some(rebuilt) => {
-                    report = Some(rebuilt);
-                    Ok((establish(cfg, faults)?, report))
-                }
-                None => Err(error),
+    let report = settle_interrupted(cfg, faults)?;
+    for _ in 0..3 {
+        let mut seen = None;
+        let error = match establish(cfg, faults, &mut seen) {
+            Ok(established) => return Ok((established, report)),
+            Err(error @ (LifecycleError::KeyMissing | LifecycleError::NoKeyOpens { .. })) => error,
+            Err(error) => return Err(error),
+        };
+        let seen = seen.unwrap_or_else(|| StoreSeen::of(cfg));
+        match rebuild_after_failure(cfg, faults, &seen)? {
+            Rebuild::Ran(Some(rebuilt)) => {
+                return Ok((establish(cfg, faults, &mut None)?, Some(rebuilt)));
             }
+            Rebuild::Ran(None) => return Err(error),
+            // The failure is about a store that has changed since.
+            Rebuild::Superseded => {}
         }
-        Err(error) => Err(error),
     }
+    Err(LifecycleError::busy(
+        "the store kept changing while it was being opened",
+    ))
 }
 
 /// Explicit relocation settlement has already selected this root. Ordinary open must not
@@ -1180,7 +1204,7 @@ impl EncryptedStore {
     /// leaves the store blocked with the reason.
     pub(super) fn resume(&self) -> Result<(), LifecycleError> {
         let cfg = self.config();
-        match establish(&cfg, &NoFaults) {
+        match establish(&cfg, &NoFaults, &mut None) {
             Ok(established) => {
                 self.install(established, &cfg);
                 Ok(())
