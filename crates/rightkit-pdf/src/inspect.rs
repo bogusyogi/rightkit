@@ -1265,7 +1265,7 @@ fn charset_names(descriptor: &Dictionary) -> HashSet<Vec<u8>> {
 }
 
 /// The character a glyph name stands for, by the PDF library's own name table.
-fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
+pub(crate) fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
     let mut encoding = Dictionary::new();
     encoding.set("Type", Object::Name(b"Encoding".to_vec()));
     encoding.set(
@@ -1287,7 +1287,7 @@ fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
 
 /// Code to glyph name of a `/Differences` array (mirrors the engine's own cursor rule: an integer
 /// sets the next code, every name takes one code and advances).
-fn differences_names(items: &[Object]) -> HashMap<u32, &Vec<u8>> {
+pub(crate) fn differences_names(items: &[Object]) -> HashMap<u32, &Vec<u8>> {
     let mut names = HashMap::new();
     let mut current: i64 = 0;
     for item in items {
@@ -2173,6 +2173,43 @@ fn parse_to_unicode(
 
     work.cmap_assignments = work.cmap_assignments.saturating_sub(allowed - budget);
     (map, exact)
+}
+
+/// The character map `font` carries, by code, and whether all of it was read.
+#[cfg(feature = "redact")]
+pub(crate) fn to_unicode(doc: &Document, font: &Dictionary) -> (HashMap<u32, String>, bool) {
+    parse_to_unicode(doc, font, &mut FontWork::new())
+}
+
+/// The default width, the widths by CID of a Type0 font, and whether all of them were read.
+#[cfg(feature = "redact")]
+pub(crate) fn cid_widths(doc: &Document, font: &Dictionary) -> (f64, HashMap<u32, f64>, bool) {
+    parse_cid_widths_charged(doc, font, &mut FontWork::new())
+}
+
+/// What the codes of `font` read as, with the bytes of one code, for text the page graph does not
+/// walk.
+#[cfg(feature = "redact")]
+pub(crate) fn font_unicode(doc: &Document, font: &Dictionary) -> (usize, HashMap<u32, String>) {
+    if font
+        .get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|subtype| subtype == b"Type0")
+    {
+        return (2, to_unicode(doc, font).0);
+    }
+    let Ok(encoding) = font.get_font_encoding_with_limit(doc, MAX_FONT_ENCODING_BYTES) else {
+        return (1, HashMap::new());
+    };
+    let map = (0u32..=255)
+        .filter_map(|code| {
+            Document::decode_text(&encoding, &[code as u8])
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|s| (code, s))
+        })
+        .collect();
+    (1, map)
 }
 
 fn extract_blocks<'a>(text: &'a str, begin: &str, end: &str) -> Vec<&'a str> {

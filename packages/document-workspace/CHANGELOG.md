@@ -8,6 +8,7 @@
   - `configureDocumentWorkspace` requires `notices`, the words of every message the hooks show; `settings` is gone, the host composes its own settings screen.
   - `./theme.css` is gone. `./styles.css` holds only the sheets of the packages the viewers use; the host styles the viewers' own class names.
 - The document viewers and editors stay components of this package.
+- The black-out panel says what stays in the copy: the size of each gap and everything outside the marks, and that digital signatures will no longer be valid.
 
 ## 0.3.27
 
