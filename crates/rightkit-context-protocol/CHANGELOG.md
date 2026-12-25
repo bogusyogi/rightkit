@@ -2,6 +2,7 @@
 
 ## 0.2.3
 
+- **Breaking:** the hook dispatch result and host response are generic over the event name (`HookEventName`, default `HookEvent`); `is_deny_boundary` is a method of that trait. A response without `hookSpecificOutput` now reads back. Not compiled.
 - **Breaking:** token, character and ceiling counts are `u64` (were `u32`). New `ContextCandidateSetV1::from_host_value` reads a host's set, dropping keys the contract does not name. Not compiled. (RightKit audit.)
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
