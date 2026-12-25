@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.11
+- The bundled Source Serif 4 font ships with its licence text (`assets/OFL-SourceSerif4.txt`, SIL Open Font License 1.1).
+
+**Not compiled or tested.** `redact` rules:
+
+- A removed run of text is one position move; state changes between two shown things collapse to their final value, and content that shows nothing is not written.
+- A font that drew a removed glyph holds no character-map entry, width, glyph name or outline for a code no longer shown, and numbers its codes from the redacted document alone. An embedded simple TrueType or CFF font that needs new codes is written again as Type0/`Identity-H`, with word spacing as `TJ` numbers. Classic Type1 (`FontFile`) and Type 3 fonts, Type0 encodings other than `Identity-H` and a code whose glyph cannot be found are refused.
+- Pixels outside a mark are shown content. A gray or RGB 8-bit JPEG under a mark is painted over, with its soft mask and mask, and stored losslessly; a shared image gets a copy for the marked place. A CMYK JPEG, JPEG 2000, fax or JBIG2 image under a mark is refused. Codec data kept as it is holds picture only.
+- A mark on any widget of a form field clears the field on all of its widgets. Its values, and what removed annotations said, are removed text. A field that still shows removed text is refused by name.
+- A form that nothing draws leaves the file, and content that nothing draws is searched whole.
+- Every refusal about a document names the page, the reason and what the person can do.
+- A clip made under a mark is written only if nothing shown uses it; otherwise the page is refused.
+- Content of layers that are off and appearances that are not shown are removed; a form, pattern or appearance holding content of an off layer is refused.
+- With `sanitize`, the file holds only what showing its pages needs. Bookmarks, named destinations, threads, page labels, the structure tree, attachments, XMP and private data, thumbnails, `/Info`, `/XFA`, layer names, scripts and every action but going somewhere are gone. A link that used a named destination keeps its target. `/Lang` and `/ViewerPreferences` stay.
+- No string or stream holds the removed text, except as text a page shows outside every mark. A piece shorter than three characters is matched as whole words in shown text only.
+- Every stream is stored as the encoding of what it decodes to. One that cannot be read refuses the file and names the page and object: indirect or unknown filters, filtered inline images, malformed codec data.
+- A file is checked only with the removed text: `verify_redacted_against` and `host::redact_apply::verify_saved_against`. `verify_redacted` and `verify_saved` keep their signatures, are deprecated and return `NeedsRemovedText`. `host::save_flow::verify_redacted_file` checks only a candidate prepared by the same process and refuses any other file.
+- New: `RedactOutcome::removed_text`, `RemovedText`, `RedactReport::signatures_invalidated`; `RedactError` has `UnreadableStream`, `UnsupportedFont`, `UnsupportedImage`, `FieldRepeats`, `NeedsRemovedText`, `ClipInUse` and `HiddenContent`. The `redact` feature now needs `subsetter`, `ttf-parser` and `image`.
+- **Redact again, from the original, any file made with an earlier version.**
+
 ## 0.3.10
 
 - macOS: the native thumbnail rail is removed on every change away from `thumbs`, including to the outline.
