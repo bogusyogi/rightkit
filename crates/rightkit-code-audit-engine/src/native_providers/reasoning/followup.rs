@@ -483,7 +483,7 @@ pub(super) fn variant_receipt_paths(
 
 /// Called by the variant-lens ingest: seal `<followup>/variant-ledger.json`
 /// from the authenticated receipts plus the host-recorded per-part inputs. The
-/// optional result field `variantLedger` carries `unresolved`, `matched` and
+/// optional result field `variantLedger` carries `unresolved`, `matched` (required with entries) and
 /// `rootCause {rule, sink, missingControl}`; otherwise the signature derives
 /// from the packet's variant seeds. Unresolved variants keep the pass
 /// incomplete.
@@ -544,6 +544,13 @@ pub(super) fn record_variant_pass(
         Err(error) => return Err(io(error, "could not read the variant ledger input")),
     };
     let key = part.map_or_else(|| "0".to_owned(), |number| number.to_string());
+    // A missing count would read as zero and then be raised to what was examined, closing the gap
+    // with nothing said about the places never looked at.
+    if !entries.is_empty() && submitted.get("matched").is_none_or(Value::is_null) {
+        return Err(invalid(
+            "variantLedger.matched is missing: a ledger with entries says how many places matched",
+        ));
+    }
     input["parts"][&key] = json!({"entries": entries, "matched": count("matched")?});
     if input.get("rootCause").is_none() {
         let seeds = packet
