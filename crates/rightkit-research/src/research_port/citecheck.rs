@@ -186,12 +186,12 @@ fn grade(sentence: &str, evidence: &Value) -> (String, String) {
         .map(|found| found.as_str().replace(',', ""))
         .collect();
     let blob = support_blob(evidence);
-    let blob_numbers = blob.replace(',', "");
-    if !numbers.is_empty()
-        && !numbers
-            .iter()
-            .all(|number| blob_numbers.contains(number.as_str()))
-    {
+    // Whole numbers: "2" is not proven by "12" or by "2026".
+    let blob_numbers: BTreeSet<String> = number_re()
+        .find_iter(&blob)
+        .map(|found| found.as_str().replace(',', ""))
+        .collect();
+    if !numbers.is_empty() && !numbers.iter().all(|number| blob_numbers.contains(number)) {
         return (
             "unsupported".to_string(),
             format!(
