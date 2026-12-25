@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.4
+
+Security. Not compiled.
+
+- `first_party_path_prefix` given a URL scopes that URL's host; given a host it cannot read, the policy refuses every host.
+- A host named in a rule (`allow_if`, `allow_host_of`, first-party, path prefix, private resolution) is read by the same parser as a URL's host, so another spelling of an address still names it; one that cannot be read is dropped. A first-party list left empty admits nothing.
+- The same holds for the host given to `resolve_vetted`, `resolve_vetted_async` and the transports' resolvers: the IPv4 spelling rule reads it as written, everything else reads it as the URL parser does (IDNA, percent escapes, every trailing dot), and one it cannot read (`""`, `.`, `not a host`) is `AddressDenied`.
+- Hosts were split out of URLs by hand, so a host the transport decodes (`allowed%2Eexample`, IDNA spellings) or a URL the splitter could not read skipped `first_party_path_prefix` and was still sent. Trust decisions on a URL now parse with the `url` crate (new dependency, no feature needed).
+- New `parse_url_target`, `UrlTarget`, `UrlRefusal` and `canonical_url_host`.
+- The rule in both clients: a URL is parsed once, when the request or a redirect hop is taken in; every decision (HTTPS only, address policy, path and credential scopes, proxy route, redirect origins, redaction) reads that `url::Url`, and that object, never the caller's string, is what reqwest or ureq is given. `https:metadata.goog` was judged as host `https` and sent to `metadata.goog`.
+- A request URL not written `scheme://host` is `InvalidRequest`. A legacy or percent-encoded IPv4 spelling is refused unless `allow_legacy_ipv4`.
+- The blocking client therefore sends what the async client sends: host lowercased and IDNA encoded, default port dropped, `..` resolved, unsafe characters percent-encoded, `user:password@` percent-decoded into `Basic` authorization. `final_url` is that URL.
+- `check_url_path` and `CredentialScope::allows`, given a string another transport will send, refuse one that cannot be read or that two parsers would read differently: whitespace, a control character or a backslash anywhere, no `//`, a percent-encoded or non-ASCII host (write an internationalised host as `xn--`), a legacy IPv4 spelling. `ws` and `wss` URLs are judged by path.
+- `ApprovedOrigins`, `allow_host_of`, first-party hosts and redirect origins compare canonical hosts (IDNA, percent escapes, IPv4 and IPv6 spellings folded).
+- Userinfo is redacted however the URL is written (`https:user:pw@host` reached logs).
+- `ProxyMode::SystemForUrl` reads its URL with the same parser.
+- `validate_public_https_url` reports a backslash before `@` as `Malformed` (was `Credentials`), and refuses malformed numeric hosts (`1.2.3.4.5`), percent-encoded IPv4 with a port, and spellings that only fold to an address or a local name (`１２７.０.０.１`, `printer。local`).
+- `ensure_public_http_url` refuses `localhost..`, a host the `url` crate cannot read (bad punycode) and non-ASCII symbols in userinfo.
+
 ## 0.4.3
 
 - A caller that needs HTTP/2 could not have it; `ClientConfig::http2` with the new `http2` feature now offers it on the async client, off by default. A `ClientConfig` literal without `..` must add the field. Not compiled.

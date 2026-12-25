@@ -142,7 +142,7 @@ let client = Client::new(ClientConfig::default().address_policy(policy));
 ```
 
 - `deny_ranges` and `deny_if` always win over `allow_if`. Link-local and metadata destinations cannot be allowed by any hook.
-- `allow_if(hosts, pred)` applies only to the exactly listed hosts (ASCII case-insensitive, one trailing dot ignored) and only to addresses for which `pred` is true.
+- `allow_if(hosts, pred)` applies only to the exactly listed hosts (compared as the URL parser reads them: case, IDNA, IP spellings and trailing dots folded; an unreadable entry is dropped) and only to addresses for which `pred` is true.
 - `Client::first_party(hosts)` / `ClientConfig::first_party(hosts)` pin the allowed host set: exact host match, HTTPS only, on every redirect hop. The resolved addresses of those hosts are classified with the public-web classes too, so a listed name that resolves to a private address is refused. An on-premises server opts in per host with `AddressPolicy::allow_private_resolution(host)`; link-local and metadata destinations, `deny_ranges` and `deny_if` still apply. Use it for license checks and model downloads.
 - `AddressPolicy::with_resolver` replaces the system resolver (offline tests, pinned DNS).
 - Proxies: see [Proxies](#proxies). The default is no proxy, and environment variables are ignored. Through a proxy only literals and names can be checked.
@@ -226,7 +226,7 @@ Windows machines with `<local>` or per-scheme proxies next to a static proxy no 
 
 ## First-party path scope
 
-`AddressPolicy::first_party_path_prefix(host, "/api")` confines a first-party host to a path prefix (whole decoded segments, several prefixes per host allowed; `.`/`..`, encoded separators and backslashes refused; a refused prefix admits nothing). It is checked on the first request and on every redirect hop in `Client` and `AsyncClient`, and for other transports by `AddressPolicy::check_url_path(url)`. A refusal is `HttpError::AddressDenied` and nothing is sent (#744).
+`AddressPolicy::first_party_path_prefix(host, "/api")` confines a first-party host to a path prefix (whole decoded segments, several prefixes per host allowed; `.`/`..`, encoded separators and backslashes refused; a refused prefix admits nothing). It is checked on the first request and on every redirect hop in `Client` and `AsyncClient`, and for other transports by `AddressPolicy::check_url_path(url)`. A refusal is `HttpError::AddressDenied` and nothing is sent (#744). Both clients parse a URL once and judge the `url::Url` they send, so `..` is resolved before it is judged; `check_url_path` judges a string another transport will send and refuses it. A URL given for `host` scopes that URL's host; a host that cannot be read makes the policy refuse every host.
 
 ## Adapter contract for foreign transports (TLS-fingerprint clients)
 
