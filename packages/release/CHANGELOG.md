@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.120-rc.41
+- EN3 allows Tauri's headless test runtime in test code (`tauri::test::mock_builder`, `mock_context`, `MockRuntime`): the toolkit's own, with nothing of the app's replaced. Every other mock and fake rule stays.
+- Snapshot lock on Windows: a release counts the job again for a few seconds when a child that has just exited is still counted, and a kept lock is reported.
+
 ## 0.6.120-rc.40
 - EN1 retired (orthic OD-44); EN3 allows plain made-up data in unit and integration tests; EN findings carry a fix text; repository list names `orthic-labs/stream`.
 ## 0.6.120-rc.39

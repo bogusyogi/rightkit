@@ -768,8 +768,11 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
       if (!heldAt(targetFile)) return;
       // A release is the one time the holder's count decides whether the lock goes, so a host under load (its job holder answering
       // after the 5 s every other count allows) does not leave this process's own lock held (pack26, 2026-12-02: a 28 s test, then busy).
-      const patient = (file, o) => windowsJobLive(file, { ...o, query: (f, q) => queryJobHolder(f, { ...q, timeoutMs: RELEASE_COUNT_MS }) });
-      const live = liveLockChildren(targetFile, { self: 1, windowsJob: patient });
+      const patient = (file, o) => windowsJobLive(file, { ...o, query: (f, q) => (windowsOps.query ?? queryJobHolder)(f, { ...q, timeoutMs: RELEASE_COUNT_MS }) });
+      let live = liveLockChildren(targetFile, { self: 1, platform, windowsJob: patient });
+      // Windows counts a child that has just exited (git, its console host) in the job for a moment longer: count again
+      // for a few seconds before leaving the lock behind.
+      for (const end = Date.now() + 5000; live.length && platform === "win32" && Date.now() < end;) { sleepMs(50); live = liveLockChildren(targetFile, { self: 1, platform, windowsJob: patient }); }
       if (live.length) { release.kept = live.map(String); return; }
       try { fs.rmSync(childrenDirOf(targetFile), { recursive: true, force: true }); } catch {  }
       fs.rmSync(targetFile, { force: true });
@@ -1337,6 +1340,7 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
   } finally {
     if (syncMarkerWritten) { try { fs.rmSync(syncMarkerWritten, { force: true }); } catch {  } }
     if (!joined) release();
+    if (!joined && release.kept) console.error(`snapshot: the lock is kept, its holder still counts: ${release.kept.join(", ")}`);
   }
 }
 

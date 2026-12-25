@@ -24,6 +24,9 @@ export const EN_EXCEPTABLE = Object.freeze(["EN3", "EN5", "EN6"]);
 // `seed_` only counts when it names seeded data (seed_users, seed_data, seed_rows ...); seed_ids, seed_32 and
 // seed_attempts are traversal starts, key material and in-memory loads of real data, not fake data.
 const FAKE = /(?:\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|\b(?:mock_|fake_|Mock(?!ups?(?![a-z]))|Fake|Stub|dummy[_ ]?data|fixture))/;
+// Tauri's headless test runtime is the toolkit's own: the code under test is real and nothing of ours is replaced, so these
+// names are allowed in test code and nowhere else.
+const TOOLKIT_TEST_RUNTIME = /\b(?:tauri::test::)?(?:mock_builder|mock_context|MockRuntime)\b/g;
 const TEST_PATH = /\.test\.|(^|\/)(?:tests?|__tests__)\//;
 const PLAIN_DATA = /\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|dummy[_ ]?data|fixtures?/gi;
 // A test that replaces one of the app's own modules (a relative or source-alias specifier) tests the replacement.
@@ -129,10 +132,14 @@ export function scanEnforcement(files = [], { journeyCrates = new Set(), excepti
     // Unit and integration tests may hold made-up plain data; a journey crate and shipped code may not. In Rust the
     // inline test module, from its `#[cfg(test)]` on, is test code.
     if (!inJourney(p)) {
-      if (TEST_PATH.test(norm(p))) fakeText = fakeText.replace(PLAIN_DATA, " ");
+      const inTest = (part) => {
+        const own = /\btauri::test\b/.test(part) ? part.replace(TOOLKIT_TEST_RUNTIME, " ") : part;
+        return own.replace(PLAIN_DATA, " ");
+      };
+      if (TEST_PATH.test(norm(p))) fakeText = inTest(fakeText);
       else if (/\.rs$/i.test(p)) {
         const at = fakeText.indexOf("#[cfg(test)]");
-        if (at >= 0) fakeText = fakeText.slice(0, at) + fakeText.slice(at).replace(PLAIN_DATA, " ");
+        if (at >= 0) fakeText = fakeText.slice(0, at) + inTest(fakeText.slice(at));
       }
     }
     if ((FAKE.test(fakeText) || OWN_MODULE_MOCK.test(fakeText)) && !isExceptionFile(p)) fails.push({ id: "EN3", path: p, detail: "mock, fake or stub, or made-up data outside a unit or integration test" });
