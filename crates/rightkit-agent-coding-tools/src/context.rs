@@ -634,6 +634,9 @@ pub struct ToolContext {
     pub trust_store: Option<Arc<Mutex<dyn ArtifactTrustStore + Send>>>,
     /// Optional GitHub config for the github tool.
     pub github_token: Option<String>,
+    /// The GitHub Enterprise API address from the host's own settings; `None` is github.com. Tool
+    /// arguments never set it: the token goes to this address.
+    pub github_api_base: Option<String>,
     /// Optional web search config.
     pub web_search_config: Option<crate::web_search::WebSearchConfig>,
     /// Per-session image-provider credentials supplied directly by a host.
@@ -738,6 +741,7 @@ impl ToolContext {
             sandbox_retry_grant: None,
             trust_store: None,
             github_token: None,
+            github_api_base: None,
             web_search_config: None,
             image_provider_keys: HashMap::new(),
             cloudflare_config: None,
@@ -810,6 +814,11 @@ impl ToolContext {
 
     pub fn sandbox_permission_mode(&self) -> PermissionMode {
         self.sandbox_permission_mode.unwrap_or(self.permission_mode)
+    }
+
+    pub fn with_github_api_base(mut self, address: impl Into<String>) -> Self {
+        self.github_api_base = Some(address.into());
+        self
     }
 
     pub fn with_github_token(mut self, token: impl Into<String>) -> Self {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- **Breaking:** the `github` tool takes its API address from `ToolContext::github_api_base` (https only, default github.com), no longer from a `base_url` argument.
 - What the candidate holds on top of the published 0.3.1.
 
 ## 0.3.1
