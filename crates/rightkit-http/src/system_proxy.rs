@@ -48,13 +48,13 @@ pub(crate) enum UrlRoute {
 
 /// A request URL reduced to what proxy routing needs: lowercase scheme and host (no brackets).
 pub(crate) fn scheme_and_host(url: &str) -> Option<(String, String)> {
-    let uri: ureq::http::Uri = url.parse().ok()?;
-    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let parsed = url::Url::parse(url).ok()?;
+    let scheme = parsed.scheme().to_string();
     if scheme != "http" && scheme != "https" {
         return None;
     }
-    let host = uri
-        .host()?
+    let host = parsed
+        .host_str()?
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();

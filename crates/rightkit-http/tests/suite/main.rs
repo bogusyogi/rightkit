@@ -35,3 +35,4 @@ mod second_read_async;
 mod send_headers;
 mod third_read;
 mod trust_https;
+mod url_entry;
