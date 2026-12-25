@@ -670,17 +670,19 @@ pub(super) fn reconcile(
 }
 
 #[cfg(test)]
+#[path = "cargo_free_base.rs"]
+mod cargo_free_base;
+
+#[cfg(test)]
 mod tests {
+    use super::cargo_free_base::cargo_config_free_base;
     use super::*;
     use crate::inventory::{FilesystemInventorySource, InventoryDenominator, InventorySource};
 
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
-            let base = std::env::var_os("RUNNER_TEMP")
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let path = base.join(format!(
+            let path = cargo_config_free_base().join(format!(
                 "rust-outdated-copy-control-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
@@ -788,6 +790,21 @@ mod tests {
         fs::write(
             fixture.0.join("source/.cargo/config.toml"),
             "[build]\ntarget-dir = \"/outside\"\n",
+        )
+        .unwrap();
+        assert!(
+            matches!(fixture.prepare_result(), Err(reason) if reason == "copy-cargo-config-unproven")
+        );
+    }
+
+    #[test]
+    fn resolution_copy_refuses_cargo_configuration_above_the_copy() {
+        let fixture = Fixture::new();
+        // Outside the source inventory, but an ancestor of the copy under `run`.
+        fs::create_dir(fixture.0.join(".cargo")).unwrap();
+        fs::write(
+            fixture.0.join(".cargo/config.toml"),
+            "[build]\nrustc-wrapper = \"outside\"\n",
         )
         .unwrap();
         assert!(
