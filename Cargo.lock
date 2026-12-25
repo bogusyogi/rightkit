@@ -10823,7 +10823,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.12"
+version = "0.4.13"
 dependencies = [
  "getrandom 0.4.3",
  "object",
@@ -11216,7 +11216,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-browser"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "async-tungstenite 0.35.0",
  "chromiumoxide",
@@ -11227,6 +11227,7 @@ dependencies = [
  "rightkit-credentials",
  "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-models",
  "rightkit-sandbox",
  "serde",
