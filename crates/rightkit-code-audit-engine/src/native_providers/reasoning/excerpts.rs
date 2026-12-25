@@ -242,7 +242,11 @@ pub(crate) fn redact_secrets(line: &str) -> (String, bool) {
     // Every `=` and `:` of the line: the name is what stands before it since the last boundary,
     // the value what follows. Spans are found first and replaced from the end.
     let mut spans: Vec<(usize, usize)> = Vec::new();
-    for (at, _) in line.match_indices(['=', ':']) {
+    for (at, sign) in line.match_indices(['=', ':']) {
+        // `auth::Validator` is a path, not a name and its value.
+        if sign == ":" && (line[..at].ends_with(':') || line[at + 1..].starts_with(':')) {
+            continue;
+        }
         let start = line[..at]
             .rfind(['{', ',', ';', '(', ')'])
             .map_or(0, |boundary| boundary + 1);
