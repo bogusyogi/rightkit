@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, State, Webview, WebviewWindow, Wry};
+use tauri::{AppHandle, Manager, State, Webview, WebviewWindow, Window, Wry};
 
 use crate::caller_gate::CallerError;
 use crate::clipboard::{Board, ClipboardContent, ClipboardItem, SecretClipboard};
 use crate::menu::MenuItemState;
+use crate::shell_window::shell_window;
 use crate::tray::TrayUpdate;
 use crate::windows::WindowSpec;
 use crate::{b64, Module, ShellState};
@@ -171,7 +172,7 @@ pub fn rk_shell_status(
 pub fn rk_shell_window(
     webview: Webview<Wry>,
     action: String,
-    window: WebviewWindow<Wry>,
+    window: Window<Wry>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_window").map_err(|e| e.to_string())?;
     let r: Result<(), String> = match action.as_str() {
@@ -231,7 +232,7 @@ pub fn rk_shell_window(
 #[tauri::command]
 pub fn rk_shell_force_close(
     webview: Webview<Wry>,
-    window: WebviewWindow<Wry>,
+    window: Window<Wry>,
     state: State<'_, ShellState>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_force_close").map_err(|e| e.to_string())?;
@@ -391,7 +392,7 @@ pub async fn rk_shell_pick_folder(
 pub fn rk_shell_set_fullscreen(
     webview: Webview<Wry>,
     on: bool,
-    window: WebviewWindow<Wry>,
+    window: Window<Wry>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_set_fullscreen").map_err(|e| e.to_string())?;
     window.set_fullscreen(on).map_err(|e| e.to_string())
@@ -770,7 +771,7 @@ pub fn rk_shell_capabilities(
 pub fn rk_shell_set_theme(
     webview: Webview<Wry>,
     theme: String,
-    window: WebviewWindow<Wry>,
+    window: Window<Wry>,
 ) -> Result<(), String> {
     guard_command(&webview, "rk_shell_set_theme").map_err(|e| e.to_string())?;
     let t = match theme.as_str() {
@@ -822,7 +823,7 @@ pub async fn rk_shell_notify(
     // A frontmost app's banner is suppressed by the OS; ask for the gentler attention cue instead.
     if outcome.delivered {
         let main = app.state::<ShellState>().main_label.clone();
-        if let Some(w) = app.get_webview_window(&main) {
+        if let Some(w) = shell_window(&app, &main) {
             if w.is_focused().unwrap_or(false) {
                 let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
             }
@@ -865,7 +866,7 @@ pub fn rk_shell_badge(
 ) -> Result<u32, ShellError> {
     guard_command(&webview, "rk_shell_badge")?;
     let n = state.notifications.set_badge(count);
-    if let Some(w) = app.get_webview_window(&state.main_label) {
+    if let Some(w) = shell_window(&app, &state.main_label) {
         w.set_badge_count((n > 0).then_some(i64::from(n)))
             .map_err(|e| ShellError::Other(format!("set badge count: {e}")))?;
     }

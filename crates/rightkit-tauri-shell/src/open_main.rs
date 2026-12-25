@@ -1,6 +1,7 @@
 //! Opening an application's main window on a section: a pending first run takes its place; else the
 //! window is opened or told the section, then revealed and, on macOS, put in the Dock and focused.
 
+use crate::shell_window::shell_window;
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::carry_on::CarryOn;
@@ -45,7 +46,7 @@ impl MainWindow {
                 || self.first_run.intercept(&handle, &section),
                 || {
                     handle.state::<PendingRoute>().open(
-                        handle.get_webview_window(self.label).is_some(),
+                        shell_window(&handle, self.label).is_some(),
                         route,
                         || (self.create)(&handle),
                         |section| self.carry_on.emit(&handle, self.section_event, section),

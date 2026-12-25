@@ -37,7 +37,10 @@ content-devtools = ["tauri/devtools", "tauri/unstable"]
 qa-probes = []
 logs = ["dep:rightkit-logs"]
 # Native event delivery rechecks each live webview; Tauri gates webview lookup behind unstable.
-host-services = ["dep:rightkit-app-settings", "rightkit-app-settings/bridge", "dep:sha2", "tauri/unstable"]
+host-services = ["dep:rightkit-app-settings", "rightkit-app-settings/bridge", "dep:sha2", "multiwebview"]
+# Finds a window that holds a second webview. An app without `host-services` whose window gets one
+# (`rightkit-content-views`, `add_child`) selects this.
+multiwebview = ["tauri/unstable"]
 crash = ["dep:rightkit-crash"]
 license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials", "dep:rightkit-device", "dep:rightkit-http", "rightkit-fs/digest"]
 # Quick Access fill (Windows): a global hotkey, a native picker and verified typing over the engine sidecar.

@@ -9,11 +9,14 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, Wry,
+};
 
 use crate::lifecycle::{reveal_mode, RevealMode, RevealSource};
 use crate::nav::WindowOpenDecision;
 use crate::opener::open_checked;
+use crate::shell_window::{shell_window, ShellWindow};
 use crate::{ShellState, EVENT_WINDOW};
 
 /// App event announcing initial window placement (`phase` `"begin"` / `"done"`), so a
@@ -526,7 +529,7 @@ pub(crate) fn release_modal(app: &AppHandle<Wry>, child_label: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(child_label);
-    if let Some(parent) = parent.and_then(|p| app.get_webview_window(&p)) {
+    if let Some(parent) = parent.and_then(|p| shell_window(app, &p)) {
         let _ = parent.set_enabled(true);
         let _ = parent.set_focus();
     }
@@ -538,7 +541,7 @@ pub fn opens_visible(spec: &WindowSpec) -> bool {
 
 pub fn open(app: &AppHandle<Wry>, spec: &WindowSpec) -> Result<String, String> {
     let label = safe_label(&spec.label).ok_or("invalid window label")?;
-    if let Some(w) = app.get_webview_window(&label) {
+    if let Some(w) = shell_window(app, &label) {
         reveal_with(app, Some(&label), RevealSource::OpenWindow);
         return Ok(w.label().to_owned());
     }
@@ -748,7 +751,7 @@ pub fn apply_reveal<T: RevealTarget>(
 
 struct WindowReveal<'a> {
     app: &'a AppHandle<Wry>,
-    w: &'a WebviewWindow<Wry>,
+    w: Window<Wry>,
 }
 
 impl RevealTarget for WindowReveal<'_> {
@@ -781,11 +784,11 @@ impl RevealTarget for WindowReveal<'_> {
         // so errors are returned to the caller after WindowServer applies the order.
         #[cfg(target_os = "macos")]
         {
-            dispatch_native(self.w, order_back_native)
+            dispatch_native(&self.w, order_back_native)
         }
         #[cfg(windows)]
         {
-            show_without_activation(self.w)
+            show_without_activation(&self.w)
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
@@ -798,7 +801,7 @@ impl RevealTarget for WindowReveal<'_> {
 /// (a hidden QA launch, a background start) brings the window up without taking focus. Calls
 /// user32 directly, so no Windows-crate feature is needed.
 #[cfg(windows)]
-fn show_without_activation(w: &WebviewWindow<Wry>) -> Result<(), String> {
+fn show_without_activation(w: &Window<Wry>) -> Result<(), String> {
     const SW_SHOWNOACTIVATE: i32 = 4;
     #[link(name = "user32")]
     extern "system" {
@@ -817,15 +820,18 @@ fn show_without_activation(w: &WebviewWindow<Wry>) -> Result<(), String> {
 /// reveal; every caller reaches it through [`crate::lifecycle::reveal_mode`].
 pub(crate) fn show_window(
     app: &AppHandle<Wry>,
-    w: &WebviewWindow<Wry>,
+    w: &impl ShellWindow,
     source: RevealSource,
     style: RevealStyle,
 ) -> Result<bool, String> {
     let mode = reveal_mode(app, source);
+    let w = w.as_window();
     apply_reveal(mode, style, &mut WindowReveal { app, w })
 }
 
-fn reveal_window(app: &AppHandle<Wry>, w: &WebviewWindow<Wry>, source: RevealSource) {
+fn reveal_window(app: &AppHandle<Wry>, w: &impl ShellWindow, source: RevealSource) {
+    let w = w.as_window();
+    let w = &w;
     let shown = show_window(app, w, source, RevealStyle::Full).unwrap_or(false);
     if shown && w.label() == app.state::<ShellState>().main_label {
         crate::idle::note_visible(app);
@@ -833,10 +839,11 @@ fn reveal_window(app: &AppHandle<Wry>, w: &WebviewWindow<Wry>, source: RevealSou
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn dispatch_native<T, F>(w: &WebviewWindow<Wry>, f: F) -> Result<T, String>
+pub(crate) fn dispatch_native<W, T, F>(w: &W, f: F) -> Result<T, String>
 where
+    W: crate::shell_window::MainThread,
     T: Send + 'static,
-    F: FnOnce(&WebviewWindow<Wry>) -> Result<T, String> + Send + 'static,
+    F: FnOnce(&W) -> Result<T, String> + Send + 'static,
 {
     let Some(state) = w.app_handle().try_state::<ShellState>() else {
         return Err("shell state unavailable for native dispatch".into());
@@ -852,7 +859,7 @@ where
     let cancelled_task = std::sync::Arc::clone(&cancelled);
     let app = w.app_handle().clone();
     let window = w.clone();
-    w.run_on_main_thread(move || {
+    w.on_main(move || {
         if cancelled_task.load(std::sync::atomic::Ordering::Acquire) {
             let _ = tx.send(Err("native dispatch cancelled".into()));
             return;
@@ -879,7 +886,7 @@ where
 
 // Dispatched to the main thread only on macOS.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn order_back_native(w: &WebviewWindow<Wry>) -> Result<(), String> {
+fn order_back_native(w: &Window<Wry>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSWindow;
@@ -948,17 +955,17 @@ pub fn open_in_place_of(
     hidden_label: &str,
     spec: &WindowSpec,
 ) -> Result<bool, String> {
-    if let Some(hidden) = app.get_webview_window(hidden_label) {
+    if let Some(hidden) = shell_window(app, hidden_label) {
         if let Err(error) = hidden.hide() {
             eprintln!("[window] hide failed and was ignored: {error:?}");
         }
     }
-    if app.get_webview_window(&spec.label).is_some() {
+    if shell_window(app, &spec.label).is_some() {
         reveal(app, Some(&spec.label));
         return Ok(false);
     }
     open(app, spec)?;
-    if let Some(window) = app.get_webview_window(&spec.label) {
+    if let Some(window) = shell_window(app, &spec.label) {
         if let Err(error) = window.set_focus() {
             eprintln!("[window] set_focus failed and was ignored: {error:?}");
         }
@@ -982,8 +989,7 @@ pub fn reveal_unshown_after(app: &AppHandle<Wry>, label: &'static str, wait: std
             let started = std::time::Instant::now();
             while started.elapsed() < wait && !SHOWN.load(SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(250));
-                let shown = watched
-                    .get_webview_window(label)
+                let shown = shell_window(&watched, label)
                     .is_some_and(|window| window.is_visible().unwrap_or(false));
                 SHOWN.fetch_or(shown, SeqCst);
             }
@@ -1005,9 +1011,8 @@ pub fn reveal_with(app: &AppHandle<Wry>, label: Option<&str>, source: RevealSour
     }
     let main = app.state::<ShellState>().main_label.clone();
     let label = label.unwrap_or(&main);
-    if let Some(w) = app
-        .get_webview_window(label)
-        .or_else(|| ensure_main(app, label))
+    if let Some(w) =
+        shell_window(app, label).or_else(|| ensure_main(app, label).map(|w| w.as_window()))
     {
         reveal_window(app, &w, source);
     }
@@ -1054,8 +1059,9 @@ fn ensure_main(app: &AppHandle<Wry>, label: &str) -> Option<WebviewWindow<Wry>> 
 /// because a destroy raises no close request.
 pub(crate) fn hide_or_destroy(
     app: &AppHandle<Wry>,
-    window: &WebviewWindow<Wry>,
+    window: &impl ShellWindow,
 ) -> tauri::Result<bool> {
+    let window = window.as_window();
     let state = app.state::<ShellState>();
     if state.destroy_on_hide && window.label() == state.main_label {
         if state.modules.contains(crate::Module::WindowState) {
@@ -1070,14 +1076,14 @@ pub(crate) fn hide_or_destroy(
 
 /// Hide when visible and focused-or-visible, otherwise reveal (tray left-click behaviour).
 pub fn toggle(app: &AppHandle<Wry>, label: &str) {
-    if app.get_webview_window(label).is_none() {
+    if shell_window(app, label).is_none() {
         // A destroyed main window (`DestroyAndRecreate`) comes back on the tray click.
         if let Some(w) = ensure_main(app, label) {
             reveal_window(app, &w, RevealSource::Tray);
         }
         return;
     }
-    if let Some(w) = app.get_webview_window(label) {
+    if let Some(w) = shell_window(app, label) {
         if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) {
             let destroyed = hide_or_destroy(app, &w).unwrap_or(false);
             if w.label() == app.state::<ShellState>().main_label {

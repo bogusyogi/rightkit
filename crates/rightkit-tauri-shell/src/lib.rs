@@ -182,6 +182,7 @@ pub(crate) mod winapi {
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 mod permissions;
+mod shell_window;
 pub mod windows;
 #[cfg(all(feature = "companion", windows))]
 pub mod windows_notices;
@@ -1361,7 +1362,7 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
                     lifecycle::qa_hidden(),
                 )
             {
-                if let Some(w) = app.get_webview_window(&label) {
+                if let Some(w) = crate::shell_window::shell_window(&app, &label) {
                     // Through the guard: a never-show host gets nothing here.
                     if let Err(e) = crate::windows::show_window(
                         &app,

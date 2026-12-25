@@ -416,7 +416,7 @@ impl WindowStateStore {
         let raw = match std::fs::read_to_string(legacy_file) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(LegacyImport::NoLegacyFile)
+                return Ok(LegacyImport::NoLegacyFile);
             }
             Err(e) => return Err(format!("read {}: {e}", legacy_file.display())),
         };
@@ -557,7 +557,7 @@ impl WindowStateStore {
         label: &str,
         token: u64,
     ) -> Result<(), String> {
-        let Some(window) = app.get_webview_window(label) else {
+        let Some(window) = crate::shell_window::shell_window(app, label) else {
             return Ok(());
         };
         if window.is_fullscreen().unwrap_or(false) {

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use tauri::{AppHandle, Manager, Runtime, Wry};
 
+use crate::shell_window::shell_window;
 use crate::windows::WindowSpec;
 
 /// What the host supplies to open its first window.
@@ -135,7 +136,7 @@ impl MainReveal {
             first(reason);
         }
         if !restored {
-            if let Some(window) = app.get_webview_window(label) {
+            if let Some(window) = shell_window(app, label) {
                 if let Err(error) = window.maximize() {
                     eprintln!("[window] maximize failed and was ignored: {error:?}");
                 }

@@ -2,6 +2,8 @@
 
 ## 0.9.1
 
+- Fixed, not compiled: with a second webview in the main window (`rightkit-content-views`, `add_child`), `rk_shell_window`, `rk_shell_force_close`, `rk_shell_set_fullscreen` and `rk_shell_set_theme` were refused, a close to the tray hid nothing, and the tray and a second launch showed nothing; the window's size and place were no longer saved. They now work on the window. New feature `multiwebview` (part of `host-services`): an app without `host-services` selects it.
+- Still not working with a second webview: named surfaces (`apply_surface`), the macOS traffic-light offset, and popups or modals parented to that window.
 - **Security** (not compiled): the four `supported_pro_bridge_commands!` commands also require the calling page to be the app's own, as the shell's commands do; a window label alone is not enough.
 
 - Additive, not compiled: feature `update-free` with `update::free::{FreeUpdates, PublicAuthority}`: the Right Suite update host of an app that sells nothing (every release for everyone, no key on any request) and the one-time removal of what its licensed builds stored.
