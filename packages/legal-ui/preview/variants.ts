@@ -7,11 +7,10 @@ import type { LegalGateDocument, LegalGateProps, LegalGateTheme } from "../src/i
  * gate to light mode for every app (2026-07-17), regardless of the app's own
  * theme setting.
  *
- * Fonts: the wordmark face is LOCKED to Tanker suite-wide; the preview loads
- * `preview/fonts/Tanker-400.woff2` (copied from viewright/public/fonts) via
- * @font-face in index.html. Body renders in Hanken Grotesk (loaded from
- * heardright's public fonts) as the fallback for each app's own body face,
- * which is acceptable for body only — never for the wordmarks.
+ * Fonts: the wordmark family name stays "Tanker", an alias that index.html points
+ * at `preview/fonts/HankenGrotesk-600.woff2` (SIL OFL 1.1). Body renders in
+ * Hanken Grotesk (loaded from heardright's public fonts) as the fallback for
+ * each app's own body face.
  */
 
 export interface AppVariant {

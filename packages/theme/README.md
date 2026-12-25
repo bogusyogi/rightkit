@@ -63,6 +63,8 @@ In a brand file `wordmark` is the product name (`"CutRight"`); it is information
 
 A `wordmark` that is a font-family list (two or more comma-separated entries, one of them a lower-case CSS generic family such as `sans-serif` or `system-ui`) is a mistake: it has no effect, and `applyBrand` reports it once with `console.warn` outside production builds (the brand is still applied). `parseBrand` accepts it. A product name is never matched: it would need a comma and a bare generic family keyword.
 
+`@rightkit/theme/wordmark.css` declares the family `"Tanker"`. The name is an alias: the face is Hanken Grotesk SemiBold, under the SIL Open Font License 1.1 (`fonts/OFL-HankenGrotesk.txt`), not this package's MIT or Apache-2.0.
+
 ### First-paint script
 
 `themeBootScript(storageKey, { defaultChoice?, alwaysPaintDataTheme?, darkRemovesAttribute?, qaOverride? })` returns the inline `<head>` script that sets `data-theme` before any bundle loads. It is the one implementation; `@rightkit/react-shell`'s `themeBootScript(options)` calls it. `qaOverride: "light" | "dark"` beats the stored choice. The script text changes only when `qaOverride` is passed, so an existing CSP hash stays valid.

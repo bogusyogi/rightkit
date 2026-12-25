@@ -58,7 +58,7 @@
     "@rightkit/tauri": "0.4.9",
     "@rightkit/tauri-shell": "0.1.6",
     "@rightkit/terminal-ui": "0.2.0",
-    "@rightkit/theme": "0.3.6",
+    "@rightkit/theme": "0.3.7",
     "@rightkit/vault-extension-core": "0.3.2",
     "@rightkit/vault-ui": "0.3.0",
     "@rightkit/vault-web": "0.4.0",
@@ -704,7 +704,8 @@
       "0.3.0",
       "0.3.1",
       "0.3.4",
-      "0.3.5"
+      "0.3.5",
+      "0.3.6"
     ],
     "@rightkit/updates": [
       "0.2.4"
