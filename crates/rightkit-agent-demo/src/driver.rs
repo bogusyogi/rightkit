@@ -363,7 +363,22 @@ impl Driver {
                     ),
                 ))
             }
-            _ => Err(DemoError::raw("act_failed", why)),
+            // Sent with no proof either way: not a failure, and the caller must not send it again.
+            ResultKind::Unconfirmed => Err(DemoError::raw(
+                "act_unconfirmed",
+                format!(
+                    "sent but not confirmed; it may still take effect, so do not send it again: \
+                     check the target{}",
+                    if why.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({why})")
+                    }
+                ),
+            )),
+            ResultKind::Done | ResultKind::Changed | ResultKind::Failed => {
+                Err(DemoError::raw("act_failed", why))
+            }
         }
     }
 }
