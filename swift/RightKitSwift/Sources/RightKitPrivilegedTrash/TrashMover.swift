@@ -9,8 +9,8 @@ public enum RightKitTrashMoveOutcome: Equatable, Sendable {
     case noFreeName
 }
 
-/// The file operations of a root helper's move to Trash. The caller applies ``RightKitTrashPolicy``
-/// first and checks that the requesting process belongs to an administrator and to the user it names.
+/// The file operations of a root helper's move to Trash. The caller checks that the requesting process
+/// belongs to an administrator and to the user it names.
 ///
 /// The user controls folders these operations pass through, so nothing is renamed or given away by a
 /// full path: folders are opened refusing any link on the way, and ownership changes only through an
@@ -55,7 +55,23 @@ public enum RightKitTrashMover {
     /// Renames `path` into `trash` without replacing anything there, numbering the name if needed,
     /// then gives the moved tree to the user. A link in either folder's path fails the move. A file
     /// with more than one hard link keeps its owner.
-    public static func move(_ path: String, toTrash trash: String, uid: uid_t, gid: gid_t) -> RightKitTrashMoveOutcome {
+    ///
+    /// `policy` is applied to the item under the folder that was opened, where that folder is now, so a
+    /// folder swapped in after the caller looked at `path` is judged for itself. A refusal fails with
+    /// `EPERM`.
+    public static func move(
+        _ path: String, toTrash trash: String, uid: uid_t, gid: gid_t,
+        policy: RightKitTrashPolicy = RightKitTrashPolicy()
+    ) -> RightKitTrashMoveOutcome {
+        move(path, toTrash: trash, uid: uid, gid: gid, refusal: { opened in
+            policy.refusal(for: opened).map { "policy: \($0)" }
+        })
+    }
+
+    /// The same move, with `refusal` asked about the item's path under the opened folder.
+    static func move(
+        _ path: String, toTrash trash: String, uid: uid_t, gid: gid_t, refusal: (String) -> String?
+    ) -> RightKitTrashMoveOutcome {
         let name = (path as NSString).lastPathComponent
         guard !["", "/", ".", ".."].contains(name) else { return failed(EINVAL) }
         let stem = (name as NSString).deletingPathExtension
@@ -73,6 +89,11 @@ public enum RightKitTrashMover {
         // Opened before the rename and held across it: ownership goes to this very item.
         let item = openEntry(in: from, name)
         defer { if item >= 0 { close(item) } }
+
+        guard let parent = currentPath(of: from) else { return failed(errno) }
+        if let why = refusal((parent as NSString).appendingPathComponent(name)) {
+            return .failed(code: Int(EPERM), reason: why)
+        }
 
         for n in 1...1000 {
             let candidate = n == 1 ? name : (ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
@@ -94,6 +115,15 @@ public enum RightKitTrashMover {
 
     private static func failed(_ code: Int32) -> RightKitTrashMoveOutcome {
         .failed(code: Int(code), reason: String(cString: strerror(code)))
+    }
+
+    /// Where the open `folder` is now, as the system names it. nil, with `errno` set, when it cannot say.
+    private static func currentPath(of folder: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        return buffer.withUnsafeMutableBytes { bytes in
+            guard let start = bytes.baseAddress, fcntl(folder, F_GETPATH, start) == 0 else { return nil }
+            return String(cString: start.assumingMemoryBound(to: CChar.self))
+        }
     }
 
     /// Opens a file, folder or link in `folder` without following it. -1 for anything else.

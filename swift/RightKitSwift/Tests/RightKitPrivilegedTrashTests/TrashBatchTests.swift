@@ -37,6 +37,40 @@ final class TrashBatchTests: XCTestCase {
         XCTAssertEqual(rows.map { $0["detail"] }, ["policy: outsideAllowedLocations"])
     }
 
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.withLock { value } }
+        func set() { lock.withLock { value = true } }
+    }
+
+    /// The client gives up while the batch runs: its connection lets go, the batch does not.
+    func testABatchInFlightKeepsTheServiceUp() {
+        let exited = Flag()
+        let exitedMidBatch = Flag()
+        let expiry = expectation(description: "exits after the batch")
+        let idle = RightKitTrashService.IdleExit(delay: 0.05, queue: DispatchQueue(label: "idle")) {
+            exited.set()
+            expiry.fulfill()
+        }
+        idle.hold()
+        let batch = RightKitTrashService.Batch(
+            callerUID: getuid(), words: words,
+            refusal: { _ in
+                idle.release()
+                Thread.sleep(forTimeInterval: 0.3)
+                if exited.isSet { exitedMidBatch.set() }
+                return "no"
+            },
+            event: { _ in }, administrator: { _ in true }, trashDirectory: { _ in ("/nowhere", 0) },
+            idle: idle)
+
+        batch.moveToTrash(paths: ["/Library/Caches/x"], forUser: getuid()) { _ in }
+
+        XCTAssertFalse(exitedMidBatch.isSet)
+        wait(for: [expiry], timeout: 5)
+    }
+
     func testAdministratorsAreThoseInTheAdminGroup() {
         XCTAssertTrue(RightKitTrashService.isAdministrator(0))
         XCTAssertFalse(RightKitTrashService.isAdministrator(uid_t(bitPattern: -2)))

@@ -44,7 +44,8 @@ final class TrashMoverTests: XCTestCase {
     }
 
     private func move(_ relative: String, gid: gid_t) -> RightKitTrashMoveOutcome {
-        RightKitTrashMover.move(at(relative), toTrash: at("trash"), uid: getuid(), gid: gid)
+        // No refusal: these folders are outside what the policy allows.
+        RightKitTrashMover.move(at(relative), toTrash: at("trash"), uid: getuid(), gid: gid, refusal: { _ in nil })
     }
 
     func testMovesATreeAndGivesEveryEntryToTheUser() throws {
@@ -71,7 +72,8 @@ final class TrashMoverTests: XCTestCase {
         makeFile("from/file")
         try FileManager.default.createSymbolicLink(atPath: at("linked"), withDestinationPath: at("outside"))
 
-        let outcome = RightKitTrashMover.move(at("from/file"), toTrash: at("linked"), uid: getuid(), gid: getgid())
+        let outcome = RightKitTrashMover.move(
+            at("from/file"), toTrash: at("linked"), uid: getuid(), gid: getgid(), refusal: { _ in nil })
 
         guard case .failed = outcome else { return XCTFail("followed the link") }
         XCTAssertNotNil(group("from/file"))
@@ -103,6 +105,35 @@ final class TrashMoverTests: XCTestCase {
 
         XCTAssertEqual(group("outside/file"), before)
         XCTAssertEqual(group("trash/App"), gid)
+    }
+
+    /// A name in another case stands for any name that no longer says which folder was opened.
+    func testTheRefusalIsAskedAboutTheOpenedFolderNotTheName() throws {
+        makeFile("from/file")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: at("FROM/file")), "case-sensitive volume")
+        var asked: [String] = []
+
+        let outcome = RightKitTrashMover.move(
+            at("FROM/file"), toTrash: at("trash"), uid: getuid(), gid: getgid(),
+            refusal: {
+                asked.append($0)
+                return "no"
+            })
+
+        XCTAssertEqual(asked, [at("from/file")])
+        XCTAssertEqual(outcome, .failed(code: Int(EPERM), reason: "no"))
+        XCTAssertNotNil(group("from/file"))
+        XCTAssertNil(group("trash/file"))
+    }
+
+    func testTheMoverAppliesThePolicyItself() {
+        makeFile("from/file")
+
+        let outcome = RightKitTrashMover.move(at("from/file"), toTrash: at("trash"), uid: getuid(), gid: getgid())
+
+        guard case .failed(let code, _) = outcome else { return XCTFail("moved what the policy refuses") }
+        XCTAssertEqual(code, Int(EPERM))
+        XCTAssertNotNil(group("from/file"))
     }
 
     func testATrashThatIsALinkIsNotPrepared() throws {

@@ -29,15 +29,15 @@ public final class ElevatedMoveFlow {
     private let engine: HostEngineLink
     private let helperEnabled: @MainActor () -> Bool
     private let confirm: @MainActor (Request) -> Bool
-    private let move: @Sendable ([String]) async -> [String]
+    private let move: @Sendable ([String]) async -> [String]?
     private let loop: RightKitPollLoop
     private var helperChecked = RightKitTimedValue<Bool>()
 
-    /// `move` returns the paths that were moved.
+    /// `move` returns the paths that were moved, or nil when no answer came.
     public init(
         engine: HostEngineLink, interval: TimeInterval = 3, tolerance: TimeInterval = 1,
         helperEnabled: @escaping @MainActor () -> Bool, confirm: @escaping @MainActor (Request) -> Bool,
-        move: @escaping @Sendable ([String]) async -> [String]
+        move: @escaping @Sendable ([String]) async -> [String]?
     ) {
         self.engine = engine
         self.helperEnabled = helperEnabled
@@ -63,10 +63,19 @@ public final class ElevatedMoveFlow {
         loop.run { [weak self] in await self?.serve() }
     }
 
+    /// With no answer, what is reported as moved is what is no longer where it was, never a guess
+    /// that nothing moved.
+    nonisolated static func gone(_ paths: [String]) -> [String] {
+        paths.filter { path in
+            var info = stat()
+            return lstat(path, &info) != 0 && errno == ENOENT
+        }
+    }
+
     private func serve() async {
         while let request = await engine.reply("apps.elevate.next").flatMap(Request.init) {
             let approved = confirm(request)
-            let moved = approved ? await move(request.paths) : []
+            let moved = approved ? await move(request.paths) ?? Self.gone(request.paths) : []
             let body: [String: Any] = ["id": request.id, "moved": moved, "declined": !approved]
             guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
             _ = try? await engine.call("apps.elevate.complete", params: data)
