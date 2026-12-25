@@ -170,7 +170,25 @@ impl WindowsService {
         password: Option<&Secret>,
         busy_tries: u32,
     ) -> Result<Value, Exchange> {
+        self.exchange_unless(request, password, busy_tries, &AtomicBool::new(false))
+    }
+
+    /// [`Self::exchange_with`] that sends nothing once `stop` is set: the wait for a busy pipe can
+    /// be long, so it is asked again after it.
+    fn exchange_unless(
+        &self,
+        request: Value,
+        password: Option<&Secret>,
+        busy_tries: u32,
+        stop: &AtomicBool,
+    ) -> Result<Value, Exchange> {
         let mut pipe = self.connect(busy_tries).map_err(Exchange::NotSent)?;
+        if stop.load(Ordering::SeqCst) {
+            return Err(Exchange::NotSent(PhoneError::new(
+                "revoked",
+                "the owner switched this phone's administrator access off; nothing ran",
+            )));
+        }
         let base = serde_json::to_vec(&request).map_err(|_| {
             Exchange::NotSent(PhoneError::new("invalid", "the request cannot be encoded"))
         })?;
@@ -564,7 +582,10 @@ impl Elevator for WinElevator {
             "phoneId": approval.phone_id,
             "computerId": approval.computer_id,
         });
-        let reply = match self.0.exchange(line, Some(&secret)) {
+        let reply = match self
+            .0
+            .exchange_unless(line, Some(&secret), BUSY_TRIES, &bound.cancel)
+        {
             Ok(reply) => reply,
             Err(Exchange::NotSent(e)) => return Err(fail(e)),
             Err(Exchange::Unknown) => {
