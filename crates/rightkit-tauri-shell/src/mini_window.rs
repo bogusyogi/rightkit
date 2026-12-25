@@ -5,7 +5,8 @@
 //! geometry is not saved as its normal one.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, TryLockError};
 
 use serde::{Deserialize, Serialize};
 use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Window};
@@ -28,11 +29,23 @@ pub struct MiniSpec {
 
 /// The window as it was before mini mode.
 struct Before {
-    position: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
+    fullscreen: bool,
     maximized: bool,
+    /// Where and how large it was when neither full screen nor maximised: desktop pixels, logical size. None if mini
+    /// mode failed before they could be read.
+    normal: Option<(PhysicalPosition<i32>, LogicalSize<f64>)>,
     /// It got all the way into mini mode, so where it is now is worth remembering.
     arrived: bool,
+}
+
+/// A monitor's work area in desktop pixels, and its scale.
+#[derive(Debug, Clone, Copy)]
+struct Area {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    scale: f64,
 }
 
 /// How the small window was left. Logical pixels.
@@ -78,7 +91,9 @@ impl Place {
 pub struct MiniWindow {
     spec: MiniSpec,
     file: PathBuf,
+    /// Held while the window is being changed, which waits for the main thread. The main thread never waits for it.
     before: Mutex<Option<Before>>,
+    on: AtomicBool,
 }
 
 impl MiniWindow {
@@ -88,42 +103,52 @@ impl MiniWindow {
             spec,
             file,
             before: Mutex::new(None),
+            on: AtomicBool::new(false),
         }
     }
 
+    /// Safe on any thread, also while `set` runs.
     pub fn is_on(&self) -> bool {
-        self.before().is_some()
+        self.on.load(Ordering::SeqCst)
     }
 
-    fn before(&self) -> MutexGuard<'_, Option<Before>> {
-        self.before.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Turns mini mode on or off; `Ok(false)` when it already was. A window with child web views is a [`Window`], not a
-    /// `WebviewWindow`, so the caller passes that. If a step fails, mini mode counts as on: turning it off restores the
-    /// window.
+    /// Turns mini mode on or off. `Ok(false)` when nothing was done: it already was, or another call is changing the
+    /// window. A window with child web views is a [`Window`], not a `WebviewWindow`, so the caller passes that. If a
+    /// step fails, mini mode counts as on: turning it off restores the window.
     pub fn set<R: Runtime>(&self, window: &Window<R>, on: bool) -> Result<bool, String> {
-        let mut before = self.before();
+        let mut before = match self.before.try_lock() {
+            Ok(before) => before,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+        };
         if before.is_some() == on {
             return Ok(false);
         }
         let text = |e: tauri::Error| e.to_string();
         if on {
             let as_it_was = Before {
+                fullscreen: window.is_fullscreen().map_err(text)?,
                 maximized: window.is_maximized().map_err(text)?,
-                position: window.outer_position().map_err(text)?,
-                size: window.inner_size().map_err(text)?,
+                normal: None,
                 arrived: false,
             };
             hold_state(window);
             // Kept before anything is changed, so a step that fails half way can still be undone.
             let saved = before.insert(as_it_was);
-            if window.is_fullscreen().map_err(text)? {
+            self.on.store(true, Ordering::SeqCst);
+            if saved.fullscreen {
                 window.set_fullscreen(false).map_err(text)?;
             }
+            // Asked again: leaving full screen can bring a maximised window back.
+            saved.maximized |= window.is_maximized().map_err(text)?;
             if saved.maximized {
                 window.unmaximize().map_err(text)?;
             }
+            let scale = window.scale_factor().map_err(text)?;
+            saved.normal = Some((
+                window.outer_position().map_err(text)?,
+                window.inner_size().map_err(text)?.to_logical(scale),
+            ));
             window
                 .set_min_size(Some(self.spec.smallest))
                 .map_err(text)?;
@@ -146,7 +171,16 @@ impl MiniWindow {
             window.set_always_on_top(true).map_err(text)?;
             saved.arrived = true;
         } else if let Some(saved) = before.as_ref() {
-            if saved.arrived {
+            // The small window may itself have been made full screen or maximised: that is not its size.
+            let fullscreen = window.is_fullscreen().map_err(text)?;
+            let maximized = window.is_maximized().map_err(text)?;
+            if fullscreen {
+                window.set_fullscreen(false).map_err(text)?;
+            }
+            if maximized {
+                window.unmaximize().map_err(text)?;
+            }
+            if saved.arrived && !fullscreen && !maximized {
                 if let Err(e) = self.remember(window) {
                     eprintln!("rightkit-tauri-shell: the small window was not remembered: {e}");
                 }
@@ -155,13 +189,21 @@ impl MiniWindow {
             window
                 .set_min_size(Some(self.spec.normal_smallest))
                 .map_err(text)?;
-            window.set_size(saved.size).map_err(text)?;
-            window.set_position(saved.position).map_err(text)?;
+            if let Some((at, size)) = saved.normal {
+                // The monitor it was on may be gone or at another scale. Moved first, so the size is applied there.
+                let (at, size) = back_to(at, size, &areas(window)?);
+                window.set_position(at).map_err(text)?;
+                window.set_size(size).map_err(text)?;
+            }
             if saved.maximized {
                 window.maximize().map_err(text)?;
             }
+            if saved.fullscreen {
+                window.set_fullscreen(true).map_err(text)?;
+            }
             // Dropped only now: a failed restore keeps what is needed to try again.
             *before = None;
+            self.on.store(false, Ordering::SeqCst);
             release_state(window);
         }
         Ok(true)
@@ -210,6 +252,65 @@ fn release_state<R: Runtime>(window: &Window<R>) {
     if let Some(shell) = window.try_state::<ShellState>() {
         shell.windows.release(window.label());
     }
+}
+
+/// The work areas of the monitors that are there now, the window's own first.
+fn areas<R: Runtime>(window: &Window<R>) -> Result<Vec<Area>, String> {
+    let text = |e: tauri::Error| e.to_string();
+    let current = window.current_monitor().map_err(text)?;
+    let all = window.available_monitors().map_err(text)?;
+    Ok(current
+        .into_iter()
+        .chain(all)
+        .map(|monitor| {
+            let area = monitor.work_area();
+            Area {
+                x: area.position.x,
+                y: area.position.y,
+                width: area.size.width,
+                height: area.size.height,
+                scale: monitor.scale_factor(),
+            }
+        })
+        .collect())
+}
+
+/// Where a window goes back to: on the monitor that holds most of where it was, else the first; no larger than that work
+/// area and wholly inside it. The size is logical, so it looks the same at another scale.
+fn back_to(
+    at: PhysicalPosition<i32>,
+    size: LogicalSize<f64>,
+    areas: &[Area],
+) -> (PhysicalPosition<i32>, LogicalSize<f64>) {
+    let shared = |start: i32, own: f64, from: i32, length: u32| {
+        let end = (i64::from(start) + own as i64).min(i64::from(from) + i64::from(length));
+        (end - i64::from(start).max(i64::from(from))).max(0)
+    };
+    let overlap = |a: &Area| {
+        shared(at.x, size.width * a.scale, a.x, a.width)
+            * shared(at.y, size.height * a.scale, a.y, a.height)
+    };
+    let Some(area) = areas.iter().copied().reduce(|best, next| {
+        if overlap(&next) > overlap(&best) {
+            next
+        } else {
+            best
+        }
+    }) else {
+        return (at, size);
+    };
+    let width = (size.width * area.scale).min(f64::from(area.width));
+    let height = (size.height * area.scale).min(f64::from(area.height));
+    let inside = |v: i32, from: i32, length: u32, own: f64| {
+        v.min(from + (f64::from(length) - own) as i32).max(from)
+    };
+    (
+        PhysicalPosition::new(
+            inside(at.x, area.x, area.width, width),
+            inside(at.y, area.y, area.height, height),
+        ),
+        LogicalSize::new(width / area.scale, height / area.scale),
+    )
 }
 
 /// The chosen corner of a work area, `margin` away from its edges.
@@ -262,45 +363,120 @@ mod tests {
 
     // rk-test: pure
     #[test]
-    fn it_sits_in_the_corner_and_never_leaves_the_screen() {
-        let first = Place::first(&SPEC);
+    fn it_sits_in_the_chosen_corner_and_never_leaves_the_screen() {
         let window = PhysicalSize::new(480, 310);
-        let at = |x, y, w, h| {
-            corner(
-                first,
+        // right, bottom, work area (x, y, width, height), expected position
+        for (right, bottom, (x, y, w, h), expected) in [
+            (true, true, (0, 0, 1920, 1040), (1424, 714)),
+            (true, true, (-1920, 100, 1920, 1080), (-496, 854)),
+            (true, true, (0, 0, 400, 300), (0, 0)),
+            (false, false, (100, 0, 1920, 1040), (116, 16)),
+        ] {
+            let place = Place {
+                right,
+                bottom,
+                ..Place::first(&SPEC)
+            };
+            let at = corner(
+                place,
                 PhysicalPosition::new(x, y),
                 PhysicalSize::new(w, h),
                 window,
                 16,
-            )
-        };
-        assert_eq!(at(0, 0, 1920, 1040), PhysicalPosition::new(1424, 714));
-        assert_eq!(at(-1920, 100, 1920, 1080), PhysicalPosition::new(-496, 854));
-        assert_eq!(at(0, 0, 400, 300), PhysicalPosition::new(0, 0));
-        let top_left = Place {
-            right: false,
-            bottom: false,
-            ..first
-        };
-        let area = (PhysicalPosition::new(100, 0), PhysicalSize::new(1920, 1040));
-        assert_eq!(
-            corner(top_left, area.0, area.1, window, 16),
-            PhysicalPosition::new(116, 16)
-        );
+            );
+            assert_eq!((at.x, at.y), expected);
+        }
     }
 
     // rk-test: pure
     #[test]
     fn the_nearest_corner_and_a_sane_size_are_remembered() {
-        assert!(far_half(0, 1920, 1424, 480));
-        assert!(!far_half(0, 1920, 100, 480));
-        assert!(far_half(-1920, 1920, -496, 480));
-        let odd = Place {
-            width: f64::NAN,
-            height: 9e9,
-            ..Place::first(&SPEC)
+        for (start, length, window, far) in [
+            (0, 1920, 1424, true),
+            (0, 1920, 100, false),
+            (-1920, 1920, -496, true),
+        ] {
+            assert_eq!(far_half(start, length, window, 480), far);
+        }
+        for ((width, height), expected) in [
+            ((480.0, 310.0), (480.0, 310.0)),
+            ((f64::NAN, 9e9), (320.0, 560.0)),
+            ((1.0, f64::INFINITY), (320.0, 220.0)),
+        ] {
+            let place = Place {
+                width,
+                height,
+                ..Place::first(&SPEC)
+            };
+            assert_eq!(place.size(&SPEC), LogicalSize::new(expected.0, expected.1));
+        }
+    }
+
+    // rk-test: pure
+    #[test]
+    fn it_goes_back_onto_a_monitor_that_is_there() {
+        let area = |x, width, height, scale| Area {
+            x,
+            y: 0,
+            width,
+            height,
+            scale,
         };
-        assert_eq!(odd.size(&SPEC), LogicalSize::new(320.0, 560.0));
-        assert_eq!(Place::first(&SPEC).size(&SPEC), SPEC.size);
+        let laptop = area(0, 1920, 1040, 1.0);
+        let dense = area(0, 3840, 2080, 2.0);
+        let left = area(-2560, 2560, 1400, 1.0);
+        // was at, logical size, monitors, position, logical size
+        for (at, size, areas, to, back) in [
+            // Nothing changed.
+            (
+                (100, 50),
+                (1200.0, 800.0),
+                vec![laptop],
+                (100, 50),
+                (1200.0, 800.0),
+            ),
+            // Its monitor is gone.
+            (
+                (-2000, 50),
+                (1200.0, 800.0),
+                vec![laptop],
+                (0, 50),
+                (1200.0, 800.0),
+            ),
+            // Another monitor is the window's own now, but the one it was on is still there.
+            (
+                (-2000, 50),
+                (1200.0, 800.0),
+                vec![laptop, left],
+                (-2000, 50),
+                (1200.0, 800.0),
+            ),
+            // The scale doubled: the same logical size, moved to fit.
+            (
+                (900, 50),
+                (1600.0, 900.0),
+                vec![dense],
+                (640, 50),
+                (1600.0, 900.0),
+            ),
+            // Larger than what is there.
+            (
+                (300, 300),
+                (2560.0, 1400.0),
+                vec![laptop],
+                (0, 0),
+                (1920.0, 1040.0),
+            ),
+            // No monitor reported.
+            ((5, 5), (960.0, 560.0), vec![], (5, 5), (960.0, 560.0)),
+        ] {
+            let (position, logical) = back_to(
+                PhysicalPosition::new(at.0, at.1),
+                LogicalSize::new(size.0, size.1),
+                &areas,
+            );
+            assert_eq!((position.x, position.y), to, "from {at:?}");
+            assert_eq!((logical.width, logical.height), back, "from {at:?}");
+        }
     }
 }
