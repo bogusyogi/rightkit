@@ -347,7 +347,7 @@ features = "assembly"
 features = "bridge,sql"
 
 [workspace.rightkit-asr]
-features = "cohere,onnx-tdt"
+features = "cohere,onnx-tdt,kws-ffi"
 extra_b = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib --no-run"]
 extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib xnnpack"]
 
