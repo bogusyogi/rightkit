@@ -57,6 +57,8 @@ impl Local {
             },
         );
     }
+    // Only the cipher and Drive tests read a record back by id.
+    #[cfg(any(feature = "cipher", feature = "drive"))]
     pub fn text(&self, id: &str) -> Option<String> {
         self.0.lock().unwrap().get(id).map(|n| n.text.clone())
     }
