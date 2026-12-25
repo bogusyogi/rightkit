@@ -134,11 +134,11 @@ jobs:
       # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
       # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
       - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
-        env:
-          RIGHTKIT_CHROME_FOR_TESTING_ROOT: ${{ runner.temp }}/chrome-for-testing
-          RIGHTKIT_CHROME_FOR_TESTING: ${{ runner.temp }}/chrome-for-testing/current/chrome-linux64/chrome
         run: |
           set -euo pipefail
+          # The crate's managed install: a default build finds Chrome there and reads no variable naming another place.
+          export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"
+          export RIGHTKIT_CHROME_FOR_TESTING="$RIGHTKIT_CHROME_FOR_TESTING_ROOT/current/chrome-linux64/chrome"
           needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: [process.env.CRATE] } })))')
           [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
           node scripts/ci/provision-chrome.mjs
@@ -221,11 +221,11 @@ jobs:
       # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
       # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
       - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
-        env:
-          RIGHTKIT_CHROME_FOR_TESTING_ROOT: ${{ runner.temp }}/chrome-for-testing
-          RIGHTKIT_CHROME_FOR_TESTING: ${{ runner.temp }}/chrome-for-testing/current/chrome-linux64/chrome
         run: |
           set -euo pipefail
+          # The crate's managed install: a default build finds Chrome there and reads no variable naming another place.
+          export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"
+          export RIGHTKIT_CHROME_FOR_TESTING="$RIGHTKIT_CHROME_FOR_TESTING_ROOT/current/chrome-linux64/chrome"
           needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: [process.env.CRATE] } })))')
           [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
           node scripts/ci/provision-chrome.mjs

@@ -12,7 +12,8 @@ const REPOSITORY = "bogusyogi/rightkit";
 export const PROFILE_PATH = "/etc/apparmor.d/rightkit-ci-chrome";
 const WORKFLOW_ROOTS = new Map([
   ["publish.yml", "chrome-for-testing"],
-  ["publish-crate-owner.yml", "chrome-for-testing"],
+  // Where an ordinary build of rightkit-browser looks: without its `host-env` feature it reads no variable naming another place.
+  ["publish-crate-owner.yml", "~/.local/share/Orthic Labs/shared/chrome-for-testing"],
   ["chrome-native-diagnostic.yml", "rightkit-chrome-managed"],
 ]);
 const need = (ok, message) => { if (!ok) throw new Error(`Chrome Linux sandbox refused: ${message}`); };
@@ -27,7 +28,10 @@ export function validateContext({ env, event, platform = process.platform, arch 
   need(event?.repository?.full_name === REPOSITORY && event.repository.private === false && event.repository.default_branch === "main", "public repository event identity required");
   need(typeof env.RUNNER_TEMP === "string" && path.posix.isAbsolute(env.RUNNER_TEMP) && path.posix.normalize(env.RUNNER_TEMP) === env.RUNNER_TEMP && env.RUNNER_TEMP !== "/", "canonical runner temp required");
   need(!/[\x00-\x1f\x7f]/.test(env.RUNNER_TEMP), "control characters in runner temp");
-  const root = path.posix.join(env.RUNNER_TEMP, WORKFLOW_ROOTS.get(workflow));
+  const managed = WORKFLOW_ROOTS.get(workflow);
+  const [base, folder] = managed.startsWith("~/") ? [env.HOME, managed.slice(2)] : [env.RUNNER_TEMP, managed];
+  need(typeof base === "string" && path.posix.isAbsolute(base) && path.posix.normalize(base) === base && base !== "/" && !/[\x00-\x1f\x7f]/.test(base), "canonical home or runner temp required");
+  const root = path.posix.join(base, folder);
   const executable = path.posix.join(root, "current/chrome-linux64/chrome");
   need(env.RIGHTKIT_CHROME_FOR_TESTING_ROOT === root && env.RIGHTKIT_CHROME_FOR_TESTING === executable, "exact managed Chrome path required");
   return { root, executable, marker: path.posix.join(root, "current/install.json") };
