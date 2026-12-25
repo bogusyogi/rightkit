@@ -130,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
       # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
       # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
       - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
@@ -148,6 +148,9 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/ci/linux-feature-rows.mjs "$CRATE" > "$RUNNER_TEMP/rows"
+          # rightkit-tauri-shell's tests open real windows (close_approval, relaunch and their like): GTK needs a display.
+          display=()
+          [ "$CRATE" != rightkit-tauri-shell ] || display=(xvfb-run -a)
           while read -r kind set; do
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
@@ -156,7 +159,7 @@ jobs:
             echo "::endgroup::"
             [ "$kind" = test ] || continue
             echo "::group::test $CRATE $set"
-            cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
+            "${display[@]}" cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
             echo "::endgroup::"
           done < "$RUNNER_TEMP/rows"
       - name: Package the crate once and check the archive against registry dependencies
@@ -217,7 +220,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
       # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
       # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
       - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
@@ -235,6 +238,9 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/ci/linux-feature-rows.mjs "$CRATE" > "$RUNNER_TEMP/rows"
+          # rightkit-tauri-shell's tests open real windows (close_approval, relaunch and their like): GTK needs a display.
+          display=()
+          [ "$CRATE" != rightkit-tauri-shell ] || display=(xvfb-run -a)
           while read -r kind set; do
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
@@ -243,7 +249,7 @@ jobs:
             echo "::endgroup::"
             [ "$kind" = test ] || continue
             echo "::group::test $CRATE $set"
-            cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
+            "${display[@]}" cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
             echo "::endgroup::"
           done < "$RUNNER_TEMP/rows"
       - name: Package the crate with the siblings crates.io lacks and check the archive
