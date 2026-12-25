@@ -28,6 +28,39 @@ export function statusAction(status: AutoUpdateStatus): StatusAction | null {
   return null;
 }
 
+/** The host operations behind the offered actions. */
+export interface StatusActionPort {
+  /** `upgrade`. */
+  openPricing(): unknown;
+  /** `install`. */
+  install(): Promise<unknown>;
+  /** `restart`. */
+  restart(): unknown;
+  /** `retry`, and a row's own check button. */
+  check(): Promise<unknown>;
+}
+
+/**
+ * Runs the operation of an action. A rejected install or check is dropped: the update session publishes the failure as
+ * its status.
+ */
+export function runStatusAction(kind: StatusActionKind, port: StatusActionPort): void {
+  switch (kind) {
+    case 'upgrade':
+      void port.openPricing();
+      return;
+    case 'install':
+      void port.install().catch(() => undefined);
+      return;
+    case 'restart':
+      void port.restart();
+      return;
+    case 'retry':
+      void port.check().catch(() => undefined);
+      return;
+  }
+}
+
 /** True while a check or a download runs (the row shows a spinner instead of a button). */
 export function isStatusBusy(status: AutoUpdateStatus): boolean {
   return status.kind === 'checking' || status.kind === 'downloading';

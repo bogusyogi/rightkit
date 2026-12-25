@@ -614,7 +614,7 @@ package = [
 [workspace.app-update]
 dir = "packages/app-update"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-app-update/tests/boot_probation_vectors.json"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
 tests = ["pnpm run typecheck", "pnpm run test"]

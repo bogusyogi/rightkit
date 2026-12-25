@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAutoUpdateClient, type RuntimeUpdate } from '../src/index.js';
+import { relaunchForUpdate } from '../src/native/index.js';
 
 function patch(install = vi.fn(async () => {})): RuntimeUpdate {
   return { version: '1.2.3', rawJson: { tier: 'patch' }, downloadAndInstall: install };
@@ -51,5 +52,17 @@ describe('relaunchAfterInstall', () => {
     await client.checkOnce();
     expect(await client.installAvailable()).toMatchObject({ kind: 'error', message: 'no relaunch' });
     expect(onError).toHaveBeenCalled();
+  });
+});
+
+describe('relaunchForUpdate linux option', () => {
+  const refused = { invoke: async () => { throw new Error('no helper'); } };
+
+  it('runs the plugin relaunch on linux and rethrows elsewhere', async () => {
+    const relaunch = vi.fn();
+    await relaunchForUpdate(refused, { linux: { platform: () => 'linux', relaunch } });
+    expect(relaunch).toHaveBeenCalledOnce();
+    await expect(relaunchForUpdate(refused, { linux: { platform: () => 'macos', relaunch } })).rejects.toThrow('no helper');
+    expect(relaunch).toHaveBeenCalledOnce();
   });
 });
