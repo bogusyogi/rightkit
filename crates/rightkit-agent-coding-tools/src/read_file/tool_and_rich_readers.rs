@@ -514,14 +514,14 @@ fn read_image_file(path: &Path) -> ToolResult {
     let (bytes, width, height) =
         downscale_for_provider(&bytes, mime, width, height).unwrap_or((bytes, width, height));
     let encoded = rightkit_crypto::base64_encode(&bytes);
+    let data_url = format!("data:{mime};base64,{encoded}");
     ToolResult::ok(format!(
-        "Image file: {}\nsize: {} bytes\nmime: {}\ndimensions: {width}x{height}\ndata_url: data:{};base64,{}",
+        "Image file: {}\nsize: {} bytes\nmime: {}\ndimensions: {width}x{height}\ndata_url: {data_url}",
         path.display(),
         bytes.len(),
         mime,
-        mime,
-        encoded
     ))
+    .with_image(data_url)
 }
 
 /// A PNG or JPEG whose longest edge is over the provider limit, scaled to fit it and re-encoded in

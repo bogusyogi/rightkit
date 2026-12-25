@@ -80,7 +80,8 @@ fn valid_keys(keys: &str) -> bool {
         })
 }
 
-async fn screenshot_block() -> Result<String, String> {
+/// The screen as a text block and as the image to attach.
+async fn screenshot_block() -> Result<(String, String), String> {
     let png = helper("import", &["-window".into(), "root".into(), "png:-".into()]).await?;
     if png.len() > MAX_SCREENSHOT_BYTES {
         return Err(format!("screenshot too large ({} bytes)", png.len()));
@@ -92,11 +93,15 @@ async fn screenshot_block() -> Result<String, String> {
         .await
         .map(|bytes| String::from_utf8_lossy(&bytes).trim().replace(' ', "x"))
         .unwrap_or_else(|_| "unknown".into());
-    Ok(format!(
-        "[image-block]\npath: screen\nsize: {} bytes\nmime: image/png\ndimensions: {geometry}\ndata_url: data:image/png;base64,{}",
-        png.len(),
+    let data_url = format!(
+        "data:image/png;base64,{}",
         rightkit_crypto::base64_encode(&png)
-    ))
+    );
+    let block = format!(
+        "[image-block]\npath: screen\nsize: {} bytes\nmime: image/png\ndimensions: {geometry}\ndata_url: {data_url}",
+        png.len(),
+    );
+    Ok((block, data_url))
 }
 
 #[async_trait::async_trait]
@@ -240,7 +245,10 @@ impl Tool for ComputerUseTool {
         };
         tokio::time::sleep(Duration::from_millis(150)).await;
         match screenshot_block().await {
-            Ok(block) => ToolResult::ok(format!("action: {action}\npointer: {location}\n{block}")),
+            Ok((block, image)) => {
+                ToolResult::ok(format!("action: {action}\npointer: {location}\n{block}"))
+                    .with_image(image)
+            }
             Err(message) => {
                 ToolResult::error(format!("{action} done; screenshot failed: {message}"))
             }

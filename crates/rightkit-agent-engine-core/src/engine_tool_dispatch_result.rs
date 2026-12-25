@@ -329,7 +329,7 @@ impl SessionEngine {
             self.store_tool_output(&call.name, &result.content, result.media_type.as_deref());
         if !result.is_error {
             self.pending_view_images
-                .extend(extract_view_images(&call.id, &result.content));
+                .extend(extract_view_images(&call.id, &result));
         }
 
         // Apply read-dedup cache for read_file tool.

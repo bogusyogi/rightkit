@@ -25,6 +25,9 @@ pub struct ToolResult {
     pub is_error: bool,
     pub process_id: Option<String>,
     pub media_type: Option<String>,
+    /// Images (`data:image/...;base64,` URLs) a tool that makes images hands to the model. Only
+    /// these are attached: nothing in `content` is, whatever it looks like.
+    pub image_data_urls: Vec<String>,
     pub mutations: Vec<WorkspaceMutation>,
     /// Evidence-backed sandbox denial consumed by the shared EFF-001
     /// approval path. Kept out of model-controlled tool arguments.
@@ -39,6 +42,7 @@ impl ToolResult {
             is_error: false,
             process_id: None,
             media_type: None,
+            image_data_urls: Vec::new(),
             mutations: Vec::new(),
             #[cfg(feature = "host")]
             sandbox_denial: None,
@@ -51,6 +55,7 @@ impl ToolResult {
             is_error: true,
             process_id: None,
             media_type: None,
+            image_data_urls: Vec::new(),
             mutations: Vec::new(),
             #[cfg(feature = "host")]
             sandbox_denial: None,
@@ -59,6 +64,11 @@ impl ToolResult {
 
     pub fn with_process_id(mut self, pid: Option<String>) -> Self {
         self.process_id = pid;
+        self
+    }
+
+    pub fn with_image(mut self, data_url: impl Into<String>) -> Self {
+        self.image_data_urls.push(data_url.into());
         self
     }
 

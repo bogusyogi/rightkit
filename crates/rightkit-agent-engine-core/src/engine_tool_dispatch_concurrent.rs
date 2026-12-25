@@ -72,7 +72,7 @@ impl SessionEngine {
         self.observe_tool_result_provenance(&call.name);
         if !result.is_error {
             self.pending_view_images
-                .extend(extract_view_images(&call.id, &result.content));
+                .extend(extract_view_images(&call.id, &result));
         }
         self.record_tool_runtime_span(
             MiddlewarePhase::PostToolCall,
@@ -712,7 +712,7 @@ impl SessionEngine {
             self.observe_tool_result_provenance(&call.name);
             if !result.is_error {
                 self.pending_view_images
-                    .extend(extract_view_images(&call.id, &result.content));
+                    .extend(extract_view_images(&call.id, &result));
             }
             self.record_tool_runtime_span(
                 MiddlewarePhase::PostToolCall,

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.3.2
+
+- **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
 - Fixed (not compiled): `merge_abort` puts back only what the merge changed; it was a hard reset that also dropped unrelated work.
 - Fixed (not compiled): staging a change over 256 KiB reported a failure although it was staged.
 - Fixed (not compiled): Fly.io `list_apps` asked a wrong address and `destroy_machine` lost `force=true`; the query was sent inside the path.

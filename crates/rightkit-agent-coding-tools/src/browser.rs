@@ -3113,12 +3113,14 @@ impl Tool for BrowserScreenshotTool {
         // `[image-block]` is the marker the Tauri transcript renders inline — the same
         // contract `view_image` uses. Without it this is just a base64 blob.
         let encoded = rightkit_crypto::base64_encode(&bytes);
+        let data_url = format!("data:image/png;base64,{encoded}");
         ToolResult::ok(format!(
-            "[image-block]\npath: {} ({})\nsize: {} bytes\nmime: image/png\ndata_url: data:image/png;base64,{encoded}",
+            "[image-block]\npath: {} ({})\nsize: {} bytes\nmime: image/png\ndata_url: {data_url}",
             session.url().await,
             session.id,
             bytes.len(),
         ))
+        .with_image(data_url)
     }
 }
 

@@ -1,6 +1,8 @@
 # Changelog
 ## 0.3.0
 
+- **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
+
 - **Security** (not compiled): every assurance ledger line is signed with a key of the host kept outside the workspace and checked when read; a line written by hand no longer counts as proof. Ledgers written before this are not trusted.
 
 - **Security:** the host an approval card names is read with the `url` crate (new dependency); an unreadable address is named as such. Not compiled.
