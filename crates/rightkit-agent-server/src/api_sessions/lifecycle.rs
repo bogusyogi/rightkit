@@ -1299,6 +1299,8 @@ async fn fork_session_once(
     if state.get_session(&id).is_some() {
         return Err(StatusCode::CONFLICT);
     }
+    // The id may be that of a deleted session.
+    lock_recover(&state.deleted_session_ids, "deleted_session_ids").remove(&id);
     let id_for_storage = id.clone();
     let parent_id_for_storage = parent_id.clone();
     let title_override = body.title;
@@ -2732,10 +2734,7 @@ mod tombstone_tests {
             )
         };
 
-        assert_eq!(
-            delete("never-was").await.err(),
-            Some(StatusCode::NOT_FOUND)
-        );
+        assert_eq!(delete("never-was").await.err(), Some(StatusCode::NOT_FOUND));
         assert!(!marked(&state, "never-was"));
 
         create();
