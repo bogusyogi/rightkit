@@ -107,3 +107,5 @@ pub const MAX_ROSTER_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_ROSTER_ENTRIES: usize = 4096;
 /// The largest integer a JavaScript number holds exactly: 2^53 - 1.
 pub const MAX_SAFE_SECONDS: f64 = 9_007_199_254_740_991.0;
+
+// Check branch only: selects this crate for a hosted run; never merged.

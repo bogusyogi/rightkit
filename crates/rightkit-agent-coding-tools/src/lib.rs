@@ -205,3 +205,5 @@ pub use spawn_subagent::{
 };
 pub use tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};
 pub use web_search::WebSearchConfig;
+
+// Check branch only: selects this crate for a hosted run; never merged.

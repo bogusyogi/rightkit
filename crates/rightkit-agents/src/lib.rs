@@ -44,3 +44,5 @@ pub use event::{ApprovalDetails, AssistantError, TurnFailureReason};
 #[allow(missing_docs, clippy::all, rustdoc::all, unused)]
 #[cfg(windows)]
 pub mod vendor_mcp_pipe;
+
+// Check branch only: selects this crate for a hosted run; never merged.

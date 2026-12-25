@@ -126,3 +126,5 @@ fn add_app_control(tb: &mut Toolbox, suite: &Suite, profile: AppProfile) -> Resu
 pub fn shared(tb: Toolbox) -> Arc<Toolbox> {
     Arc::new(tb)
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.

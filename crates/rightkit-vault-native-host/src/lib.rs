@@ -204,3 +204,5 @@ mod tests {
         assert_eq!(engine_file_name("engine"), expected);
     }
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.

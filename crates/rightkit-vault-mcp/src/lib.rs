@@ -46,3 +46,5 @@ pub use schema::{validate_args, ToolCatalog, TOOL_NAMES};
 pub use sdk::{AgentClient, AuthRequest, BrowserLogin, ServiceCall, SshSign};
 pub use server::{build_host, serve_stdio, AgentServerConfig, MAX_FRAME_BYTES, SERVER_NAME};
 pub use types::{ReceiptView, ServiceInfo, SessionDeclaration, ToolOutcome, ToolStatus};
+
+// Check branch only: selects this crate for a hosted run; never merged.
