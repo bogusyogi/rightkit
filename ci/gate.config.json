@@ -513,6 +513,16 @@
         }
       ]
     },
+    "rightkit-sync": {
+      "checkFeatureSets": [
+        [
+          "--all-features",
+          "--features",
+          "rightkit-db/sqlcipher-libtomcrypt"
+        ]
+      ],
+      "checkFeatureSetsReason": "history-recovery takes rightkit-db's encrypted lifecycle and leaves the SQLCipher provider to the host; the check picks one, as a host does"
+    },
     "rightkit-transcript-library": {
       "featureSets": [
         [],
