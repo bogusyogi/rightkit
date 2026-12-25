@@ -81,9 +81,11 @@ fn degradation_label(reason: DegradationReason) -> &'static str {
 
 // ---- Planner input/output --------------------------------------------------
 
+// `remote = "Self"` makes the derived reader and writer inherent, so that reading can also note
+// what the host set reader dropped.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct PlannerInput {
-    #[serde(deserialize_with = "host_candidate_set")]
     pub candidate_set: ContextCandidateSetV1,
     pub max_tokens: usize,
     /// Optional lower character ceiling selected for the active model. Exact rendered character
@@ -117,19 +119,37 @@ pub struct PlannerInput {
     /// qualification evidence lands.
     #[serde(default)]
     pub reserved_lanes: Option<Vec<(String, usize)>>,
+    /// The host sent an overlay identity that could not be read, and it was dropped. Set by
+    /// deserialization; a caller that reads the set itself sets it.
+    #[serde(default)]
+    pub overlay_identity_unreadable: bool,
+}
+
+impl Serialize for PlannerInput {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PlannerInput {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let mut unreadable = false;
+        if let Some(slot) = value.get_mut("candidate_set") {
+            let (set, dropped) =
+                ContextCandidateSetV1::from_host_value(slot.take()).map_err(Error::custom)?;
+            *slot = serde_json::to_value(set).map_err(Error::custom)?;
+            unreadable = dropped;
+        }
+        let mut input = Self::deserialize(value).map_err(Error::custom)?;
+        input.overlay_identity_unreadable |= unreadable;
+        Ok(input)
+    }
 }
 
 fn default_accepted_versions() -> Vec<u32> {
     vec![2]
-}
-
-fn host_candidate_set<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<ContextCandidateSetV1, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    ContextCandidateSetV1::from_host_value(value)
-        .map(|(set, _)| set)
-        .map_err(serde::de::Error::custom)
 }
 
 // ---- Errors ---------------------------------------------------------------
@@ -185,6 +205,9 @@ pub struct PlannerOutput {
     pub observed_release_generation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_generation_status: Option<ReleaseGenerationStatus>,
+    /// `unreadable` when the host's overlay identity was dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_identity_diagnostic: Option<String>,
     pub structured_event: StructuredFallbackEvent,
 }
 
@@ -781,6 +804,9 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             .observed_release_generation
             .clone(),
         release_generation_status: input.candidate_set.freshness.release_generation_status,
+        overlay_identity_diagnostic: input
+            .overlay_identity_unreadable
+            .then(|| "unreadable".to_owned()),
         structured_event,
     })
 }
