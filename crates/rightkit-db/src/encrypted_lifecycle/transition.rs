@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, DefaultHasher, Hasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const JOURNAL_MAGIC: &str = "rightkit-db-transition.v1";
 // Older readers must refuse relocation metadata rather than apply legacy abandon semantics.
@@ -681,6 +681,46 @@ impl StoreTransition {
             roots: ordered,
             _guards: guards,
         })
+    }
+
+    /// [`StoreTransition::begin`] for an opener, which gives up with `Ok(None)` (holding nothing)
+    /// once `settled` says another opener has done the work. That opener keeps the shared guard for
+    /// as long as its store is open, so waiting on for the exclusive guard would end in `Busy`
+    /// whatever the timeout. `settled` is asked only while no transition can be part way through:
+    /// between waits of one `poll` under a shared guard (not at all while another holds the
+    /// exclusive one), and under an exclusive guard just taken. The whole wait stays within
+    /// [`TransitionOptions::acquire_timeout`].
+    pub(super) fn begin_unless(
+        kind: TransitionKind,
+        root: &Path,
+        options: &TransitionOptions,
+        settled: impl Fn() -> bool,
+    ) -> Result<Option<Self>, LifecycleError> {
+        let started = Instant::now();
+        loop {
+            let remaining = options.acquire_timeout.saturating_sub(started.elapsed());
+            let mut slice = options.clone();
+            slice.acquire_timeout = remaining.min(options.poll.max(Duration::from_millis(1)));
+            match Self::begin(kind, &[root], &slice) {
+                Ok(transition) => return Ok((!settled()).then_some(transition)),
+                Err(error) if !error.is_busy() => return Err(error),
+                Err(_) => {}
+            }
+            let mut glance = options.clone();
+            glance.acquire_timeout = Duration::ZERO;
+            if let Ok(_shared) = acquire_shared(root, &glance) {
+                if settled() {
+                    return Ok(None);
+                }
+            }
+            if started.elapsed() >= options.acquire_timeout {
+                return Err(LifecycleError::busy(format!(
+                    "another process or reader is using {}: timed out after {} ms waiting for the store lock",
+                    root.display(),
+                    started.elapsed().as_millis()
+                )));
+            }
+        }
     }
 
     pub fn kind(&self) -> TransitionKind {

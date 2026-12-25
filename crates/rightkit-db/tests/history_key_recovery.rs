@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,8 +21,9 @@ use rightkit_db::encrypted_lifecycle::{
 };
 use rightkit_db::rusqlite::Connection;
 use rightkit_db::{
-    DbError, DbOptions, DurabilityProfile, JournalSelect, QuarantineStamp, Zeroizing,
+    DbError, DbOptions, DurabilityProfile, JournalSelect, QuarantineStamp, StoreLock, Zeroizing,
 };
+use rightkit_fs::LockOptions;
 
 const KEY_A: &str = "dGhyb3dhd2F5LXRlc3Qta2V5LW9ubHk9PQ==";
 const KEY_B: &str = "b3RoZXIta2V5LW5vdC10aGUtcmlnaHQ=";
@@ -34,6 +36,8 @@ struct Slots {
     recovery: Option<String>,
     unreachable: bool,
     fail_promote: bool,
+    /// Told once, at the next read of the pending slot.
+    on_pending_read: Option<Sender<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -80,7 +84,11 @@ impl ProtectedKeySession for MemoryKeys {
     }
 
     fn read_pending(&mut self) -> Result<Option<PendingKey>, KeyStoreError> {
-        Ok(self.slots().pending.as_deref().map(|value| PendingKey {
+        let mut slots = self.slots();
+        if let Some(told) = slots.on_pending_read.take() {
+            let _ = told.send(());
+        }
+        Ok(slots.pending.as_deref().map(|value| PendingKey {
             key: key(value),
             revision: PendingRevision(value.to_string()),
         }))
@@ -375,6 +383,36 @@ fn concurrent_opens_perform_exactly_one_recovery() {
     });
     assert_eq!(folder.set_aside().len(), 1);
     assert_ne!(keys.primary().as_deref(), Some(KEY_A));
+}
+
+/// Another opener restored the primary key (no file or journal changes) and keeps its store open.
+#[test]
+fn waiting_opener_sees_a_key_only_recovery_behind_an_open_store() {
+    let folder = Folder::new();
+    let keys = MemoryKeys::holding(KEY_A);
+    seeded(&folder, &keys);
+    let (told, waiting) = channel();
+    {
+        let mut slots = keys.slots();
+        slots.primary = None;
+        slots.on_pending_read = Some(told);
+    }
+    let open_store_guard = StoreLock::shared(&folder.db(), &LockOptions::default()).unwrap();
+
+    std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| open(&folder, &keys, false).map(|store| rows(&store)));
+        // With no primary key, the pending slot is first read once the opener has to recover.
+        waiting
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the opener reaches recovery");
+        keys.slots().primary = Some(KEY_A.to_string());
+        assert_eq!(
+            waiter.join().unwrap().expect("opens beside the open store"),
+            ["kept"]
+        );
+    });
+    drop(open_store_guard);
+    assert!(folder.set_aside().is_empty());
 }
 
 #[test]
