@@ -210,15 +210,10 @@ impl Tool for CloudflareTool {
                     Ok(value) => value,
                     Err(error) => return ToolResult::error(error),
                 };
-                let bytes = match tokio::fs::read(&file).await {
+                let bytes = match upload_bytes(&file, local).await {
                     Ok(value) => value,
-                    Err(error) => {
-                        return ToolResult::error(format!("Could not read {local}: {error}"))
-                    }
+                    Err(error) => return ToolResult::error(error),
                 };
-                if bytes.len() > 25 * 1024 * 1024 {
-                    return ToolResult::error("R2 upload exceeds 25 MiB on-device limit.");
-                }
                 let content_type = args
                     .get("content_type")
                     .and_then(Value::as_str)
@@ -303,6 +298,26 @@ fn bounded(value: &str) -> String {
     format!("{}\n[truncated]", &value[..end])
 }
 
+const R2_UPLOAD_MAX: u64 = 25 * 1024 * 1024;
+
+/// The bytes of a file to upload. Its size is looked at before anything is read.
+async fn upload_bytes(file: &std::path::Path, shown: &str) -> Result<Vec<u8>, String> {
+    let unreadable = |error: std::io::Error| format!("Could not read {shown}: {error}");
+    let found = tokio::fs::metadata(file).await.map_err(unreadable)?;
+    if !found.is_file() {
+        return Err(format!("{shown} is not a file."));
+    }
+    if found.len() > R2_UPLOAD_MAX {
+        return Err("R2 upload exceeds 25 MiB on-device limit.".to_string());
+    }
+    let bytes = tokio::fs::read(file).await.map_err(unreadable)?;
+    // It may have grown since.
+    if bytes.len() as u64 > R2_UPLOAD_MAX {
+        return Err("R2 upload exceeds 25 MiB on-device limit.".to_string());
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,5 +334,23 @@ mod tests {
     fn required_rejects_blank_values() {
         let args = json!({"project": "  "});
         assert!(required(&args, "project").is_err());
+    }
+}
+
+#[cfg(test)]
+mod upload_size_tests {
+    use super::upload_bytes;
+
+    #[tokio::test]
+    async fn a_file_over_the_limit_is_refused_without_being_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.bin");
+        // Sparse: three gigabytes long, nothing written.
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(3 << 30)
+            .unwrap();
+        let refused = upload_bytes(&path, "big.bin").await.unwrap_err();
+        assert!(refused.contains("25 MiB"), "{refused}");
     }
 }
