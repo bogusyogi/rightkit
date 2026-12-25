@@ -59,6 +59,7 @@ pub(crate) mod cpp;
 pub(crate) mod cpp;
 #[cfg(target_os = "macos")]
 pub mod coreml;
+pub mod abi;
 pub mod languages;
 // The verified load needs the native-library catalog, which is not built for Android with whisper.cpp.
 #[cfg(not(target_os = "android"))]

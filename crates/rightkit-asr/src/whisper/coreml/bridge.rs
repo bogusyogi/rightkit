@@ -329,6 +329,76 @@ pub fn i32_set(arr: &MLMultiArray, idx: usize, val: i32) {
     }
 }
 
+/// Set every element of a C-contiguous Float16 array.
+///
+/// # Panics
+///
+/// When `arr` is not Float16.
+pub(crate) fn f16_fill(arr: &MLMultiArray, val: f32) {
+    unsafe {
+        let count = arr.count() as usize;
+        assert!(arr.dataType() == MLMultiArrayDataType::Float16, "MLMultiArray element type mismatch");
+        std::slice::from_raw_parts_mut(arr.dataPointer().as_ptr() as *mut f16, count).fill(f16::from_f32(val));
+    }
+}
+
+/// Set every element of a C-contiguous Int32 array.
+///
+/// # Panics
+///
+/// When `arr` is not Int32.
+pub(crate) fn i32_fill(arr: &MLMultiArray, val: i32) {
+    unsafe {
+        let count = arr.count() as usize;
+        assert!(arr.dataType() == MLMultiArrayDataType::Int32, "MLMultiArray element type mismatch");
+        std::slice::from_raw_parts_mut(arr.dataPointer().as_ptr() as *mut i32, count).fill(val);
+    }
+}
+
+/// Copy a Float16 `update` of `rows` channels, held in one dimension, into column `column` of a
+/// C-contiguous `rows x pitch` Float16 `cache`, as raw bits and honouring the source's strides.
+/// Returns false, writing nothing, when `update` is not of that shape.
+///
+/// # Panics
+///
+/// When `cache` is not Float16 or does not hold column `column`.
+pub(crate) fn f16_copy_column(
+    update: &MLMultiArray,
+    cache: &MLMultiArray,
+    rows: usize,
+    pitch: usize,
+    column: usize,
+) -> bool {
+    // SAFETY: shape/strides/dataType are read on live arrays; the source walk stays inside the
+    // extent they describe and the asserts keep the destination inside the cache.
+    unsafe {
+        assert!(cache.dataType() == MLMultiArrayDataType::Float16, "MLMultiArray element type mismatch");
+        assert!(
+            column < pitch && rows.checked_mul(pitch).is_some_and(|n| n <= cache.count() as usize),
+            "MLMultiArray column out of range"
+        );
+        if update.dataType() != MLMultiArrayDataType::Float16 {
+            return false;
+        }
+        let shape: Vec<usize> = update.shape().iter().map(|n| n.integerValue() as usize).collect();
+        let strides: Vec<isize> = update.strides().iter().map(|n| n.integerValue()).collect();
+        if shape.len() != strides.len() || shape.iter().product::<usize>() != rows {
+            return false;
+        }
+        // The single non-unit dim carries the channels (C order).
+        let Some(axis) = shape.iter().position(|&d| d == rows) else {
+            return false;
+        };
+        let stride = strides[axis];
+        let src = update.dataPointer().as_ptr() as *const u16;
+        let dst = cache.dataPointer().as_ptr() as *mut u16;
+        for c in 0..rows {
+            *dst.add(c * pitch + column) = *src.offset(c as isize * stride);
+        }
+        true
+    }
+}
+
 unsafe fn check_element(arr: &MLMultiArray, idx: usize, dt: MLMultiArrayDataType) {
     let (actual, count) = unsafe { (arr.dataType(), arr.count()) };
     assert!(actual == dt, "MLMultiArray element type mismatch");
