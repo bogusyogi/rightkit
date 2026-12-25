@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1
+## 0.3.0
 
 - **Breaking:** budget and reconciliation counts are `u64`, like the contract. Not compiled. (RightKit audit.)
 - `FederationCommitLedger::commit` refuses a decision of another schema, one that is not `approved`, and one with a required field empty. Before, a parsed `rejected` decision committed.

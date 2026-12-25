@@ -19,7 +19,7 @@ path = "src/main.rs"
 
 [dependencies]
 rightkit-context-runtime = { version = "0.2.0", path = "../rightkit-context-runtime" }
-rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
+rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
 rightkit-context-client = { version = "0.2.0", path = "../rightkit-context-client" }
 rightkit-repo-graph = { version = "0.5.0", path = "../rightkit-repo-graph" }
 rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }

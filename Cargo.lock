@@ -11562,7 +11562,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "rightkit-context-protocol",
  "serde",
@@ -11592,7 +11592,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-protocol"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "rightkit-fs",
  "rightkit-logs",
@@ -11603,7 +11603,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-provider-sdk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-trait",
  "rightkit-context-protocol",
@@ -13335,9 +13335,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-core"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "rayon",
+ "rightkit-context-protocol",
  "rightkit-embed",
  "rightkit-fs",
  "rightkit-time",

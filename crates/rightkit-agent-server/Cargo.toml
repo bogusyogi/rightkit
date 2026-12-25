@@ -76,7 +76,7 @@ rightkit-db = { version = "0.5.11", path = "../rightkit-db", features = ["bundle
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["supervisor"] }
 rightkit-github = { version = "0.3.0", path = "../rightkit-github" }
 rightkit-scheduler = { version = "0.4.0", path = "../rightkit-scheduler" }
-rightkit-context-protocol = { version = "0.2.1", path = "../rightkit-context-protocol" }
+rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
 rightkit-bot-messaging = { version = "0.4.0", path = "../rightkit-bot-messaging" }
 rightkit-mcp = { version = "0.11.0", path = "../rightkit-mcp", features = ["agent_mcp", "agent_mcp-os-keyring", "agent_mcp-host-env", "advanced-http"] }
 rightkit-agents = { version = "0.4.0", path = "../rightkit-agents", features = ["agent_acp", "agent_host"] }

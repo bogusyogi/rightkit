@@ -2,6 +2,7 @@
 
 ## 0.2.1 (unpublished)
 
+- A relative image or link name with ":" before its first slash (`12:30.png`) is refused; write `./12:30.png`.
 - **Security:** `safeLinkHref` now owns the link policy for `@rightkit/doc-render` too: it judges an address with entities decoded, and takes the `allowTel` and `allowRelative` options. `safeImageHref` is here too, under the same rule. No new dependency. Not compiled.
 
 ## 0.2.0

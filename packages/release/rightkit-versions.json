@@ -862,10 +862,10 @@
     "rightkit-content-views": "0.1.0",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
-    "rightkit-context-core": "0.2.1",
+    "rightkit-context-core": "0.3.0",
     "rightkit-context-federation": "0.3.0",
-    "rightkit-context-protocol": "0.2.3",
-    "rightkit-context-provider-sdk": "0.2.0",
+    "rightkit-context-protocol": "0.3.0",
+    "rightkit-context-provider-sdk": "0.2.1",
     "rightkit-context-runtime": "0.2.0",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.1",
@@ -962,7 +962,7 @@
     "rightkit-media-services": "0.1.1",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
-    "rightkit-memory-core": "0.2.3",
+    "rightkit-memory-core": "0.3.0",
     "rightkit-memory-store": "0.3.0",
     "rightkit-mesh": "0.3.0",
     "rightkit-models": "0.7.10",
@@ -1410,6 +1410,9 @@
     }
   },
   "legacyCargo": {
+    "rightkit-context-provider-sdk": [
+      "0.2.0"
+    ],
     "rightkit-pipeline": [
       "0.2.0"
     ],

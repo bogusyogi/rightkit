@@ -62,8 +62,8 @@ rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }
 rightkit-onnx = { version = "0.3.0", path = "../rightkit-onnx" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
 rightkit-file-watch = { version = "0.4.2", path = "../rightkit-file-watch" }
-rightkit-context-core = { version = "0.2.0", path = "../rightkit-context-core" }
-rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
+rightkit-context-core = { version = "0.3.0", path = "../rightkit-context-core" }
+rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
 
 [dev-dependencies]
 tempfile = { version = "3" }
