@@ -4964,7 +4964,7 @@
       "pkId": "PK251",
       "id": "ci/consumers/rightkit-agent-coding-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "dc66baa5f7a198a819f780ef3a2918985b503be27ac1960b39904d2795a4a7a7",
+        "Cargo.toml": "cd1694cea406c5f9e6715ee7bd4d1e0ad51dcb4ba85757e4c6b51b390dcd86ea",
         "README.md": "869a94a5e9d713d8a403923427381947e95f3b61ab0ebea9ec8d28a851b036b7",
         "src/main.rs": "84a6ef8ee020b776525e6efd185c1e649458f162e44450a3d5df504951d37273"
       }

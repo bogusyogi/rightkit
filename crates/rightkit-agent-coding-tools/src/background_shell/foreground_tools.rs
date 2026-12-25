@@ -49,6 +49,7 @@ pub fn record_foreground_process(
             attached: true,
         }),
         human: Default::default(),
+        typed: Default::default(),
     });
     lock_recover(store, "background_shell.store").insert(row_id.clone(), shell);
     notify_shell_event();
@@ -186,7 +187,15 @@ impl Tool for ProcessTool {
                     Some(value) => value,
                     None => return ToolResult::error("invalid_request: input_sequence is required"),
                 };
+                let _typing = shell.typed.gate.lock().await;
+                *lock_recover(&shell.typed.workspace_root, "background_shell.typed") =
+                    ctx.workspace_root.clone();
                 if operation == "eof" {
+                    if let Some(refusal) =
+                        shell.typed_refusal(shell.held_agent_input(epoch), &[], true)
+                    {
+                        return ToolResult::error(refusal);
+                    }
                     return match shell.close_stdin_with_lease(epoch, sequence).await {
                         Ok(lease) => ToolResult::ok(json!({"processId": process_id, "eof": true, "leaseEpoch": lease.epoch, "nextInputSequence": lease.next_input_sequence, "lastAckedInputSequence": lease.last_acked_input_sequence}).to_string()),
                         Err(error) => ToolResult::error(error),
@@ -196,11 +205,6 @@ impl Tool for ProcessTool {
                     Ok(bytes) => bytes,
                     Err(error) => return ToolResult::error(error),
                 };
-                if let Some(refusal) =
-                    typed_input_refusal(&String::from_utf8_lossy(&bytes), &ctx.workspace_root)
-                {
-                    return ToolResult::error(refusal);
-                }
                 // #291: a human attached to this PTY always wins the input.
                 match shell.write_agent_input_with_lease(&bytes, epoch, sequence).await {
                     Ok(AgentInputOutcome::Written(lease)) => ToolResult::ok(json!({"processId": process_id, "bytesWritten": bytes.len(), "leaseEpoch": lease.epoch, "nextInputSequence": lease.next_input_sequence, "lastAckedInputSequence": lease.last_acked_input_sequence}).to_string()),
@@ -555,9 +559,9 @@ impl Tool for KillShellTool {
     }
 }
 
-/// Why typed input is refused. A shell reads it as commands, so it gets the refusals the shell
+/// Why typed text is refused. A shell reads it as commands, so it gets the refusals the shell
 /// tool gives the same command in any permission mode.
-fn typed_input_refusal(input: &str, workspace_root: &Path) -> Option<String> {
+fn typed_command_refusal(input: &str, workspace_root: &Path) -> Option<String> {
     let owner = rightkit_agent_policy::OwningProcess::current();
     for command in typed_readings(input) {
         if let Some(reason) = rightkit_agent_policy::catastrophic_reason(&command) {
@@ -582,12 +586,7 @@ fn typed_input_refusal(input: &str, workspace_root: &Path) -> Option<String> {
             return Some(refusal);
         }
     }
-    input
-        .split(['\r', '\n'])
-        .any(keys_rewrite_typed_text)
-        .then(|| {
-            "Blocked by destructive guard (line-editing keys change the typed text, so it cannot be checked): send the keys on their own, or the finished line without them.".to_string()
-        })
+    None
 }
 
 /// The command texts a shell may read from typed input: with control keys doing nothing, with each
@@ -622,46 +621,6 @@ fn typed_readings(input: &str) -> Vec<String> {
         }
     }
     readings
-}
-
-/// Whether keys in this line make the shell read other text than any of [`typed_readings`]: an
-/// erase or swap key after text, or a step back with text on both sides.
-fn keys_rewrite_typed_text(line: &str) -> bool {
-    // Ctrl-D, Backspace, Ctrl-K, Ctrl-T, Ctrl-U, Ctrl-W, DEL, Delete, Meta-D.
-    const ERASE: [&str; 9] = [
-        "\u{4}",
-        "\u{8}",
-        "\u{b}",
-        "\u{14}",
-        "\u{15}",
-        "\u{17}",
-        "\u{7f}",
-        "\u{1b}[3~",
-        "\u{1b}d",
-    ];
-    // Ctrl-A, Ctrl-B, Left, Home, Meta-B.
-    const STEP_BACK: [&str; 8] = [
-        "\u{1}",
-        "\u{2}",
-        "\u{1b}[D",
-        "\u{1b}OD",
-        "\u{1b}[H",
-        "\u{1b}OH",
-        "\u{1b}[1~",
-        "\u{1b}b",
-    ];
-    let has_text = |part: &str| {
-        !strip_terminal_escapes(&part.replace("\u{1b}O", "\u{1b}["))
-            .trim()
-            .is_empty()
-    };
-    ERASE.iter().any(|key| {
-        line.match_indices(*key)
-            .any(|(at, _)| has_text(&line[..at]))
-    }) || STEP_BACK.iter().any(|key| {
-        line.match_indices(*key)
-            .any(|(at, found)| has_text(&line[..at]) && has_text(&line[at + found.len()..]))
-    })
 }
 
 fn decode_process_input(args: &Value) -> Result<Vec<u8>, String> {
