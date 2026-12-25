@@ -250,8 +250,12 @@ fn recorded(record: &Value, key: &str) -> Vec<String> {
 }
 
 /// Takes off the clips an earlier cut added, and the recipe's music bed when this run places none,
-/// as one revision. Returns the cursor before it.
-fn remove_added(dir: &Path, record: &Value, drop_bed: bool) -> Result<usize, ProjectError> {
+/// as one revision. Returns the cursor before it and the head after it.
+fn remove_added(
+    dir: &Path,
+    record: &Value,
+    drop_bed: bool,
+) -> Result<(usize, String), ProjectError> {
     let mut project = Project::open(dir, Access::Write)?;
     let (video, audio) = (recorded(record, "video"), recorded(record, "audio"));
     let (on_video, on_audio) = clip_ids(&project);
@@ -269,7 +273,7 @@ fn remove_added(dir: &Path, record: &Value, drop_bed: bool) -> Result<usize, Pro
             .edit(rightkit_timeline::Action::Batch { actions })
             .map_err(|e| bad(format!("cut: {e}")))?;
     }
-    Ok(start)
+    Ok((start, project.store.head_hash()))
 }
 
 /// Whether every clip the recorded step created has been taken off the timeline.
@@ -717,16 +721,19 @@ pub fn run<H: RecipeHost>(
         let applied = match applied {
             Ok(v) => v,
             Err(e) => {
-                if let Some(start) = replaced {
+                if let Some((start, removed)) = &replaced {
+                    // Put the old cut back, unless something else was edited while the new one ran.
                     let mut project = Project::open(dir, Access::Write)?;
-                    project.store.rewind(start)?;
-                    project.save_timeline()?;
+                    if project.store.head_hash() == *removed {
+                        project.store.rewind(*start)?;
+                        project.save_timeline()?;
+                    }
                 }
                 emit_stage(progress, "cut", "failed", None, Some(e.to_string()));
                 return Err(e);
             }
         };
-        if let Some(start) = replaced {
+        if let Some((start, _)) = replaced {
             let mut project = Project::open(dir, Access::Write)?;
             project.store.squash(start)?;
             project.save_timeline()?;
