@@ -950,11 +950,14 @@ async fn host_policy_set_handler<S: BrowserWorkspaceServices>(
     if host.is_empty() {
         return Err(missing_field("host"));
     }
-    if host.contains('/') || host.contains(' ') {
+    // A look-up is by host alone, so a rule with a port would match nothing. An IPv6 address
+    // is written in brackets, as a URL's host is.
+    let ipv6 = host.starts_with('[') && host.ends_with(']');
+    if host.contains('/') || host.contains(' ') || (host.contains(':') && !ipv6) {
         return Err(workspace_error(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "host must be a bare hostname.".into(),
+            "host must be a bare hostname, with no port.".into(),
         ));
     }
     if req.trusted_private_network == Some(true) && req.decision != HostPolicyDecision::Allow {
