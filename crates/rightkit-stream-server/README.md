@@ -18,7 +18,7 @@ player.open(&lease.url);
 streams.revoke(&lease);
 ```
 
-A lease URL is a capability: never log it or give it to a web page. A `StreamError::Failed` displays the sidecar's
+A lease URL is a capability: never log it or give it to a web page. `is_live` says whether a held lease is still served. A `StreamError::Failed` displays the sidecar's
 message; its `code` is a field of its own, for the app to choose its words by.
 
 `rightkit-job-queue`'s `ChildSupervisor` is not used: it polls a readiness probe that must not block and hands the pipes
