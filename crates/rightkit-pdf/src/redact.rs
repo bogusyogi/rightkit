@@ -1964,7 +1964,7 @@ fn apply(
 ) -> Result<RedactOutcome, RedactError> {
     let groups = group_by_page(marks)?;
     let mut doc = load_pdf(source).map_err(|e| RedactError::Parse(e.to_string()))?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(RedactError::Encrypted);
     }
     rebuild::own_annotations(&mut doc);
@@ -2150,7 +2150,7 @@ fn verify(
         *rects = shrunk(rects);
     }
     let mut doc = load_pdf(bytes).map_err(|e| RedactError::Parse(e.to_string()))?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(RedactError::Encrypted);
     }
     let failed = |page: u32, what: &'static str| RedactError::VerificationFailed { page, what };

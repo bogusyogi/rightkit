@@ -172,7 +172,7 @@ pub fn compose_candidate_on_base(
     }
 
     let mut doc = inspect::load_pdf(base).map_err(|_| PdfEditError::MalformedContent)?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(PdfEditError::EncryptedDocument);
     }
 
@@ -1334,7 +1334,7 @@ fn apply_add_text(
     appearance: &PdfTextAppearance,
     fonts: &dyn PdfFontResolver,
 ) -> Result<(u32, Option<Isolated>), PdfEditError> {
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(doc) {
         return Err(PdfEditError::EncryptedDocument);
     }
     let page_id = pages_lookup(doc, page)?;
@@ -1372,7 +1372,7 @@ fn apply_add_markup(
     quads: &[f64],
     color: PdfColor,
 ) -> Result<(u32, Option<Isolated>), PdfEditError> {
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(doc) {
         return Err(PdfEditError::EncryptedDocument);
     }
     validate_markup(id, quads, &color)?;

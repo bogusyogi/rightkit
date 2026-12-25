@@ -593,7 +593,7 @@ fn placed_widgets(
 
 fn load(bytes: &[u8]) -> Result<Document, FormError> {
     let doc = load_pdf(bytes).map_err(|e| FormError::Parse(e.to_string()))?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(FormError::Encrypted);
     }
     Ok(doc)

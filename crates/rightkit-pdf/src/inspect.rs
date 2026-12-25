@@ -355,6 +355,12 @@ const OPERANDS_CLOSER: &[u8] = b"\nn";
 // Byte entry point
 // -------------------------------------------------------------------------------------------
 
+/// True for a document that is or was encrypted. The reader opens one that has only an owner
+/// password and drops its `/Encrypt`: saving it would lose the owner's protection unnoticed.
+pub(crate) fn is_protected(doc: &Document) -> bool {
+    doc.was_encrypted() || doc.is_encrypted()
+}
+
 /// Loads `bytes` as a PDF and walks page `page`, deriving the document digest itself.
 ///
 /// This is the seam the app crate's `inspect_pdf_page` command calls, so the Tauri adapter never
@@ -377,7 +383,7 @@ pub fn walk_page_graph(
     document_sha256: &str,
     page: u32,
 ) -> Result<PdfPageGraph, PdfEditError> {
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(doc) {
         return Err(PdfEditError::EncryptedDocument);
     }
 

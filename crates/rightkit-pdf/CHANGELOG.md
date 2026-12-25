@@ -2,6 +2,8 @@
 
 ## 0.3.11
 
+- Security (not compiled): a PDF protected only by an owner password is refused as encrypted by every editing, merging, redacting and rendering entry, not only by the text reader.
+
 **Not compiled or tested.** `redact` rules:
 
 - A removed run of text is one number, or one move, holding its total advance; where no shown text depends on it there is none.
