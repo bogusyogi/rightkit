@@ -56,7 +56,7 @@ struct Session {
     helpers: Vec<Helper>,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Helper {
     pid: NonZeroU32,
     started: (u64, u64),
@@ -169,8 +169,14 @@ impl Session {
                 started: (started.major, started.minor),
                 exe: process.exe().map(Path::to_path_buf),
             };
-            if !self.helpers.contains(&helper) {
-                self.helpers.push(helper);
+            // The same process keeps its pid and start time across `exec`; only its path changes.
+            match self
+                .helpers
+                .iter_mut()
+                .find(|known| known.pid == helper.pid && known.started == helper.started)
+            {
+                Some(known) => known.exe = helper.exe.or(known.exe.take()),
+                None => self.helpers.push(helper),
             }
         }
         self.record(dir)
@@ -734,6 +740,9 @@ mod tests {
             visible: false,
             helpers: Vec::new(),
         };
+        session.note_helpers(&root).unwrap();
+        // A helper first seen before it exec'd is the same helper afterwards.
+        session.helpers[0].exe = Some(PathBuf::from("/bin/bash"));
         session.note_helpers(&root).unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
