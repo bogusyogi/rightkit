@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.1.6 (unpublished)
+## 0.2.0 (unpublished)
+- **Changed, source-incompatible:** `reframe_track` is now the one copy, taken from `rightkit-reframe`: the crop holds still inside `SmoothingParams::dead_zone` (new field, default 0: no dead zone, as before), `SmoothingParams` serializes, and `source` is a `String` instead of `&'static str` (the collapsed anchor is no longer `Copy`). Not compiled. (RightKit audit C3)
 - Source-incompatible with the 0.1.6 of RightKit 50b1210a6, which was never published (the published 0.1.4 has none of these APIs, so the number stays): `cmd::render::RenderHost::finish` is replaced by `finishing()` and `face_tracks()`, the latter returning the face tracks alone; only `cmd::render` places captions, so `FinishRequest::place_captions` is removed; and the framing closure of `Finishing::render_finish` now takes whether to approve the framing without a reviewer. Not compiled.
 - Additive, moved from CutRight, not compiled: `batch::Thumbnail`, the frame a `media.thumbnail` reply made, for `BatchHost::thumbnail`.
 - Moved from CutRight, not compiled: `engine::cancel_job` (the `{job}` cancel reply) and `finishing::framing_auto_approves` (a dry run never approves framing).

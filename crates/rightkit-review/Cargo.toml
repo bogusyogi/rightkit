@@ -44,7 +44,7 @@ thiserror = { version = "2.0.20", optional = true }
 icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data"], optional = true }
 chrono = { version = "0.4", features = ["serde", "clock"], optional = true }
 tempfile = { version = "3", optional = true }
-rightkit-video-project = { version = "0.1.6", path = "../rightkit-video-project", optional = true }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-features = false, optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3", "zip"], optional = true }

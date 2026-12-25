@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- **Changed:** `track` is now a re-export of `rightkit_video_project::reframe_track`, which holds this crate's code; `rightkit-video-project` is no longer optional. The path is deprecated and stays for hosts. Planning behaves as before; `SmoothingParams::default()` itself now has no dead zone, so a direct caller of `track` sets `dead_zone: 0.02` for the old behaviour. Not compiled. (RightKit audit C3)
+
 ## 0.3.0
 
 - Breaking: `ort_rt::dylib_candidates` is removed. `ort_rt::configure` binds through `rightkit_onnx::bind_app_runtime`, the one list of places an app's bundled runtime sits, and on Windows its folder now goes on `PATH`. Not compiled.

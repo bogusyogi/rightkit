@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-reframe"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Tracked 9:16 reframe for Right Suite video apps: ONNX face detection (YuNet; CoreML, DirectML or CPU), subject tracking, a smoothed crop path, and approval-gated crop plans."
@@ -15,13 +15,13 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# The project's `reframe.*` commands and the framing step of a delivery render (`cmd`). Adds rightkit-video-project
-# (project, sources, transcripts, bundled tools) and rightkit-engine-host (for `env::Env`).
-engine-commands = ["dep:rightkit-engine-host", "dep:rightkit-video-project", "rightkit-video-project/engine-commands"]
+# The project's `reframe.*` commands and the framing step of a delivery render (`cmd`). Adds rightkit-video-project's
+# engine commands (project, sources, transcripts, bundled tools) and rightkit-engine-host (for `env::Env`).
+engine-commands = ["dep:rightkit-engine-host", "rightkit-video-project/engine-commands"]
 
 [dependencies]
 rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
-rightkit-video-project = { version = "0.1.5", path = "../rightkit-video-project", optional = true }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project" }
 chrono = { version = "0.4", features = ["serde", "clock"] }
 rightkit-models = { version = "0.7.0", path = "../rightkit-models" }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
