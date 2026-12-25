@@ -18,7 +18,8 @@
     "rust:rightkit-dictation-text-pipeline": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
     "rust:rightkit-text-polish": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
     "rust:rightkit-agent-engine-attention": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
-    "rust:rightkit-memory-core": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry."
+    "rust:rightkit-memory-core": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
+    "rust:rightkit-docs": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry."
   },
   "windows": {
     "rust:rightkit-pdf": "0.3.11 on the candidate is the version before the reader's rounds: redaction can leave removed text in the file. Publish only the reviewed PDF lane, then remove this entry.",
@@ -38,6 +39,7 @@
     "rust:rightkit-dictation-text-pipeline": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
     "rust:rightkit-text-polish": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
     "rust:rightkit-agent-engine-attention": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
-    "rust:rightkit-memory-core": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry."
+    "rust:rightkit-memory-core": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry.",
+    "rust:rightkit-docs": "A confirmed defect from review is not yet repaired with a green test. Do not publish until the repair's test is green, then remove this entry."
   }
 }
