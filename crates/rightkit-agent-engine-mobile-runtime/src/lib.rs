@@ -412,6 +412,9 @@ pub struct MobileRuntime {
     /// `drain_events`, and so a host that never drains at all still gets a
     /// durable record of everything that happened.
     journal_cursor: AtomicI64,
+    /// Tool names by call id, for the journal: a call can start in one mirrored batch and end in a
+    /// later one.
+    call_names: Mutex<HashMap<String, String>>,
 }
 
 /// Deterministic idempotency nonce for a journal record minted inside this
@@ -793,6 +796,7 @@ impl MobileRuntime {
             journal: Mutex::new(journal),
             audit_log,
             journal_cursor: AtomicI64::new(high_water),
+            call_names: Mutex::new(HashMap::new()),
         })
     }
 
@@ -842,8 +846,8 @@ impl MobileRuntime {
         let (steer_tx, steer_rx) = tokio::sync::mpsc::channel(16);
         engine.set_steer_receiver(steer_rx);
         self.set_steer_sender(Some(steer_tx));
-        let result = engine
-            .submit_user_message(text)
+        let result = self
+            .mirroring(engine.submit_user_message(text))
             .await
             .map_err(|error| RuntimeError::Engine(error.to_string()));
         self.close_steering(&mut engine);
@@ -863,6 +867,55 @@ impl MobileRuntime {
         result
     }
 
+    /// Runs `turn` while mirroring what it publishes: the conduit holds only the last events, so
+    /// waiting for the end loses the first ones of a long turn.
+    async fn mirroring<T>(&self, turn: impl std::future::Future<Output = T>) -> T {
+        use rightkit_agent_engine_core::conduit::ConduitReceive;
+        const BATCH: u64 = 128;
+        let mut live = self.conduit.subscribe();
+        tokio::pin!(turn);
+        let mut unmirrored = 0u64;
+        loop {
+            tokio::select! {
+                // Events first: what is waiting is mirrored before the turn publishes more.
+                biased;
+                received = live.recv() => {
+                    unmirrored += match received {
+                        ConduitReceive::Event(_) => 1,
+                        ConduitReceive::Lagged { missed } => missed,
+                        ConduitReceive::Closed => break,
+                    };
+                    if unmirrored >= BATCH {
+                        self.journal_new_events();
+                        unmirrored = 0;
+                    }
+                }
+                result = &mut turn => return result,
+            }
+        }
+        turn.await
+    }
+
+    /// The events after `after` that are still held. When some are gone already, says so and goes
+    /// on from the oldest one instead of returning nothing for good.
+    fn held_after(&self, after: i64) -> Vec<ProtocolEvent> {
+        use rightkit_agent_engine_core::conduit::ConduitReplay;
+        match self.conduit.replay_after(after) {
+            ConduitReplay::Events(events) => events,
+            ConduitReplay::ResyncRequired {
+                oldest_available_seq,
+                ..
+            } => {
+                eprintln!(
+                    "{}: events after {after} are no longer held; going on from {oldest_available_seq}",
+                    rightkit_agent_config::host_slug()
+                );
+                self.conduit
+                    .events_after(oldest_available_seq.saturating_sub(1))
+            }
+        }
+    }
+
     /// Mirror every conduit event published since the last time this was
     /// called into the durable journal and the redacted audit log, advancing
     /// `journal_cursor` independently of the host-facing `cursor`. Called
@@ -870,15 +923,18 @@ impl MobileRuntime {
     /// to mirror is simply a no-op).
     fn journal_new_events(&self) {
         let after = self.journal_cursor.load(Ordering::SeqCst);
-        let events = self.conduit.events_after(after);
+        let events = self.held_after(after);
         let Some(last) = events.last() else {
             return;
         };
         let last_seq = rightkit_agent_engine_core::conduit::seq_of(last);
         // ENG-93: the transcript's tool message carries only the call id, so
-        // resolve names from the call events of this same batch. A call whose
-        // name is not in the batch is recorded under its id.
-        let mut call_names: HashMap<String, String> = HashMap::new();
+        // resolve names from the call events seen so far. A call whose
+        // name was never seen is recorded under its id.
+        let mut call_names = self
+            .call_names
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for event in &events {
             if let ProtocolEvent::ToolCallStarted { call, .. }
             | ProtocolEvent::ToolApprovalRequested { call, .. } = event
@@ -1020,7 +1076,7 @@ impl MobileRuntime {
     /// Safe to call while [`Self::submit`] is in flight on another thread.
     pub fn drain_events(&self) -> Vec<ProtocolEvent> {
         let after = self.cursor.load(Ordering::SeqCst);
-        let events = self.conduit.events_after(after);
+        let events = self.held_after(after);
         if let Some(last) = events.last() {
             self.cursor.store(
                 rightkit_agent_engine_core::conduit::seq_of(last),

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0
+
+- **Fixed** (not compiled): a turn with more events than the conduit holds is journalled whole, and the journal and event drain go on after a gap instead of stopping for good.
 - Fix: a file fetched with `lfsFetch` showed as modified, blocked pull, switch, merge and rebase, and could be committed as raw bytes. It now counts as unchanged, keeps its content unless the operation changes that file, and staging an edited LFS file is refused. Not compiled.
 - Fix: `push` and `tagPush` sent the pointer of a file added with `lfsTrack` without its content. A push adding an LFS file that origin never had is now refused with the file named, because upload is not supported. Not compiled.
 - Fix: a save made to a fetched LFS file while pull, switch or merge was swapping it, or while it was being filled, could be overwritten. The file is now read again right before each write, and a changed one is left alone. Not compiled.
