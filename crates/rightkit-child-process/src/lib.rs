@@ -131,3 +131,5 @@ pub use windows_job::{ExitReason, WindowsJob, WindowsJobBuilder, DEFAULT_ACTIVE_
 mod job_keeper;
 #[cfg(windows)]
 pub use job_keeper::JobKeeper;
+
+// Check branch only: selects this crate for a hosted run; never merged.
