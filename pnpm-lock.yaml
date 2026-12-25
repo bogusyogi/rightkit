@@ -593,6 +593,9 @@ importers:
 
   packages/doc-render:
     dependencies:
+      '@rightkit/agent-ui-web':
+        specifier: workspace:^
+        version: link:../agent-ui-web
       '@types/mdast':
         specifier: ^4.0.4
         version: 4.0.4
