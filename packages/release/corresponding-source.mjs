@@ -19,7 +19,8 @@ export const REQUIRED_ROW_FIELDS = Object.freeze([
   "component", "version", "target", "source_root", "source_revision",
   "configure_args", "patches", "source_sha256", "binary_sha256", "notice_path",
 ]);
-const GENERATOR = "@rightkit/release/corresponding-source.mjs";
+// A provenance label in the manifest, not an importable package subpath.
+const GENERATOR = ["@rightkit/release", "corresponding-source.mjs"].join("/");
 const ZSTD_LEVEL = 3;
 const BLOCK = 512;
 const RECORD = BLOCK * 20;

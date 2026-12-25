@@ -100,7 +100,9 @@ test("no push range (nothing to compare) runs nothing", () => {
 // no other pull-request or push job runs it.
 test("the publish route runs the suites of @rightkit/release and @rightkit/ci, every test file of each", () => {
   const globs = PUBLISH_ROUTE_SUITES.filter(([command, args]) => command === "node" && args[0] === "--test").flatMap(([, args]) => args.slice(1));
-  for (const glob of ["packages/release/*.test.mjs", "packages/release/gate/*.test.mjs", "packages/ci/*.test.mjs", "scripts/ci/*.test.mjs"]) assert.ok(globs.includes(glob), `${glob} is run`);
+  assert.deepEqual(PUBLISH_ROUTE_SUITES.filter(([, args]) => args[0] === "packages/release/scripts/run-tests.mjs"),
+    [["node", ["packages/release/scripts/run-tests.mjs", "gate-admission-fill.test.mjs"]]], "release tests use the mandatory guarded launcher");
+  for (const glob of ["packages/ci/*.test.mjs", "scripts/ci/*.test.mjs"]) assert.ok(globs.includes(glob), `${glob} is run`);
   // @rightkit/ci's package.json lists its test files by name; the route's glob must not run fewer.
   const listed = JSON.parse(fs.readFileSync(path.join(REPO, "packages/ci/package.json"), "utf8")).scripts.test.split(/\s+/).filter((word) => word.endsWith(".test.mjs"));
   const present = fs.readdirSync(path.join(REPO, "packages/ci")).filter((name) => name.endsWith(".test.mjs"));

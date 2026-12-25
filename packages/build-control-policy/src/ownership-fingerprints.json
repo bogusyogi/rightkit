@@ -1581,7 +1581,7 @@
     {
       "package": "rightkit-contrast",
       "capability": "color-contrast",
-      "summary": "WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours",
+      "summary": "WCAG relative luminance, contrast ratio, readable ink on a background, pair audits and OKLCH conversion for sRGB colours",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

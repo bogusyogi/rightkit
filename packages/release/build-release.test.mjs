@@ -223,11 +223,31 @@ const buildOf = (config, args, { env = {}, platform = "mac" } = {}) => spawnSync
   cwd: path.dirname(config), encoding: "utf8", env: managedEnv(config, { platform, env }),
 });
 
-test("general build dry-run is filesystem-pure, prints the admission rows and never starts its package command", { skip: NEEDS_MAC_SESSION },() => {
+test("general build dry-run is filesystem-pure, prints the admission rows and never starts its package command", { skip: NEEDS_MAC_SESSION }, () => {
   const config = fixture({ platform: "mac", macSigning: true, packageCommand: { cmd: "false" }, configExtra: { assembly: { mac: {} } } });
   const root = path.dirname(config);
+  const control = tempRoot("right-dry-run-control-");
+  const env = { RUSTRIGHT_CONTROL_ROOT: control };
+  if (process.platform === "linux") {
+    // Linux has no managed Gate installation. For the positive case, use the
+    // same explicit hosted runner layout the production door validates.
+    const missing = buildOf(config, ["--dry-run"], { env: { ...env, RK_GATE: "" } });
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /host-gate: the RustRight gate is not installed/);
+    assert.match(missing.stderr, /host-hardening-blocklist:/);
+    assert.doesNotMatch(missing.stdout, /build dry-run: fixture/);
+    const gateDir = path.join(control, "gate-bin");
+    fs.mkdirSync(gateDir);
+    const gate = path.join(gateDir, "gate");
+    writeFileSync(gate, '#!/bin/sh\n[ "$1" = version ] || exit 42\nprintf "simple-gate 99.0.0\\n"\n', { mode: 0o700 });
+    Object.assign(env, { GITHUB_ACTIONS: "true", RUNNER_TEMP: control, GATE_HOME: path.join(control, "gate-home"), RK_GATE: gate });
+  }
+  writeFileSync(path.join(control, "hardening-blocklist.json"), JSON.stringify({
+    schemaVersion: 1, kind: "rightkit-hardening-blocklist",
+    content: [{ id: "synthetic", pattern: "test-only-forbidden-token", message: "synthetic test rule" }],
+  }));
   const before = readdirSync(root).sort();
-  const result = buildOf(config, ["--dry-run"]);
+  const result = buildOf(config, ["--dry-run"], { env });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /build dry-run: fixture 1\.0\.0 mac/);
   assert.match(result.stdout, /admission: \d+ rows, 0 failed/);

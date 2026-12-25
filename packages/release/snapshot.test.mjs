@@ -14,7 +14,7 @@ import { spawn, spawnSync } from "./background-process.mjs";
 import { SnapshotError, hostManagedRootFor, keyPath, neutralIgnored, repoKey, repositoryOf, requireManagedRoot, resolveCommit, treeEntries, snapshotCommand, snapshotRoot, snapshotTree, syncSnapshot, verifySnapshot, acquireSnapshotLock } from "./snapshot.mjs";
 import { HOST_CONFIG_SCHEMA, hostConfigFile, readSnapshotRootConfig } from "./snapshot-root-config.mjs";
 import { SEALED_ATTRIBUTES, SEALED_GIT, createSealedGitDir, sealedConfigArgs, sealedEnv } from "./snapshot-git.mjs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { posixOnly, emptyConfig, git, tmp, write, commitAll, canLink, commitLink, fromRoot, assertNoLinkHost, fixture, mtimes, hostConfig, noConfig, refusesPath, dirLinkType, dependencyFixture, blobOf } from "./test-support/snapshot-fixture.mjs";
 
 // ============================================================================================================================
@@ -270,7 +270,7 @@ fs.renameSync = (from, to) => { const r = rename(from, to); if (String(to).start
 syncSnapshot({ checkout: a.checkout, rev: a.rev, root: a.root });
 fs.writeFileSync(a.ready + ".completed", "the sync finished before it could be killed");
 `);
-  const env = { ...process.env, NODE_OPTIONS: "", RK_L5S_ARGS: JSON.stringify({ snapshot: pathToFileURL(path.resolve("snapshot.mjs")).href, checkout: repo, rev, root, dir, killAfter, ready }) };
+  const env = { ...process.env, NODE_OPTIONS: "", RK_L5S_ARGS: JSON.stringify({ snapshot: new URL("./snapshot.mjs", import.meta.url).href, checkout: repo, rev, root, dir, killAfter, ready }) };
   delete env.RIGHTKIT_BUILD_OWNERSHIP; delete env.RIGHTKIT_BUILD_OWNERSHIP_FILE;
   const child = spawn(process.execPath, [driver], { env, stdio: ["ignore", "ignore", "inherit"], detached: process.platform !== "win32" });
   await new Promise((res) => child.on("exit", res));
@@ -468,7 +468,7 @@ test("5.15 native: sync and verify beneath the real managed root (a test-only su
 // Row 5.16: the Linux root, end to end through the CLI (the resolution rules are tested with the root tests above).
 test("5.16 native Linux root: a configured root is honoured by the CLI; with no file, XDG state; with neither, ~/.local/state; RIGHTKIT_SNAPSHOT_ROOT changes nothing", { skip: process.platform === "linux" ? false : "the Linux root rule; the resolution is also asserted for platform linux on every host" }, (t) => {
   const f = fixture(t);
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-l5s-root-test-")));
+  const home = fs.realpathSync(fs.mkdtempSync(fileURLToPath(new URL("../../../rk-l5s-root-test-", import.meta.url))));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const run = (o) => { const out = [], err = []; const code = snapshotCommand({ cwd: f.repo, platform: "linux", out: (m) => out.push(m), err: (m) => err.push(m), ...o }, ["--commit", f.commit, "--json"]); return { code, out, err }; };
   const key = repoKey(keyPath(f.repo));

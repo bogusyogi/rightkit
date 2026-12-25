@@ -10,6 +10,9 @@ import test from "node:test";
 import { stageSidecars } from "./stage-sidecar.mjs";
 
 const TRIPLE = "x86_64-unknown-linux-gnu";
+// Hosted CI runs real, offline Cargo metadata; the actual build remains the stand-in below.
+const cargoToolEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+  /^(PATH|HOME|USERPROFILE|SYSTEMROOT|CARGO_HOME|RUSTUP_HOME|RUSTUP_TOOLCHAIN)$/i.test(name)));
 const stream = (bin, executable) => `${JSON.stringify({ reason: "compiler-artifact", executable, target: { name: bin, kind: ["bin"] } })}\n`;
 
 /** snapshot/app holds the committed manifest; checkout/app is what a newer HEAD left: no Cargo.toml at all (the directory was deleted). */
@@ -48,7 +51,7 @@ function fakeCargo(t, { dir }) {
 test("[GB-16 sidecar] the output directory is resolved in the snapshot and mapped to the checkout: a checkout that no longer has the crate's directory changes nothing", async (t) => {
   const roots = split(t);
   const { run, calls, metadata: asked } = fakeCargo(t, roots);
-  const result = await stageSidecars({ appRoot: roots.snapshot, cacheRoot: roots.checkout, target: TRIPLE, manifest: [{ kind: "cargo-bin", package: "eng", bin: "eng" }], deps: { now: () => "2026-10-31T00:00:00.000Z", pid: 7, log: () => {}, env: {}, run } });
+  const result = await stageSidecars({ appRoot: roots.snapshot, cacheRoot: roots.checkout, target: TRIPLE, manifest: [{ kind: "cargo-bin", package: "eng", bin: "eng" }], deps: { now: () => "2026-10-31T00:00:00.000Z", pid: 7, log: () => {}, env: cargoToolEnv, run } });
   assert.equal(result.files[0].path.endsWith("eng-" + TRIPLE), true, JSON.stringify(result.files));
   // A hosted runner runs the real cargo, which the guard does not log; there the mapped target below is the proof.
   if (!hostedCi()) {
@@ -65,7 +68,7 @@ test("[GB-16 sidecar] the output directory is resolved in the snapshot and mappe
 test("[GB-16 sidecar] a dirty or different manifest in the checkout is never read (the snapshot's committed manifest decides)", async (t) => {
   const roots = split(t, { checkoutManifest: "THIS IS NOT A MANIFEST\n" });
   const { run, calls, metadata: asked } = fakeCargo(t, roots);
-  await stageSidecars({ appRoot: roots.snapshot, cacheRoot: roots.checkout, target: TRIPLE, manifest: [{ kind: "cargo-bin", package: "eng", bin: "eng", manifestPath: "Cargo.toml" }], deps: { now: () => "2026-10-31T00:00:00.000Z", pid: 7, log: () => {}, env: {}, run } });
+  await stageSidecars({ appRoot: roots.snapshot, cacheRoot: roots.checkout, target: TRIPLE, manifest: [{ kind: "cargo-bin", package: "eng", bin: "eng", manifestPath: "Cargo.toml" }], deps: { now: () => "2026-10-31T00:00:00.000Z", pid: 7, log: () => {}, env: cargoToolEnv, run } });
   if (!hostedCi()) {
     const metadata = asked();
     assert.ok(metadata.length > 0 && metadata.every((c) => c.args[c.args.indexOf("--manifest-path") + 1] === path.join(roots.snapshot, "Cargo.toml")), JSON.stringify(metadata));

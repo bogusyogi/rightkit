@@ -23,6 +23,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./cli/right-release.mjs` | bin | target of the `right-release` bin; `@rightkit/legal` resolves it with `createRequire().resolve`, scripts in four apps and Legion spawn it by path |
 | `./command-resolve.mjs` | sdk | README (Entry points): `resolveCommand`, `resolvePnpmCli` |
 | `./config-inspect.mjs` | sdk | README (Release config inspection): strict read-only M24 config inspection |
+| `./cross-targets.mjs` | sdk | README (Native release targets): host Rust target and platform eligibility helpers |
 | `./development-signing.mjs` | app-import | imported by heardright |
 | `./direct-bootstrap.mjs` | app-import | imported by coderight, legion |
 | `./disk-policy.mjs` | app-import | imported by pulse |
@@ -36,6 +37,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./installer-art.mjs` | app-import | imported by heardright |
 | `./legal-contract.mjs` | app-import | imported by coderight, heardright, mailright, viewright |
 | `./linux-guest.mjs` | sdk | README (Linux guest scripts): run as a program to write a Linux archive's install and uninstall scripts |
+| `./linux-installer.mjs` | sdk | README (Linux install tarball): package a CLI binary with its installer and checksum |
 | `./linux-setup.mjs` | sdk | README (The gate on a host without the broker): `setup` and `readPins` are the SDK behind `rightkit-linux-setup`; no app imports it |
 | `./macos-file-evidence.mjs` | app-import | imported by legion |
 | `./macos-notarization.mjs` | app-import | imported by heardright |
