@@ -220,8 +220,7 @@ fn f5_huge_retry_after_does_not_panic_and_is_capped() {
     // Since commit 1d20bf75c a Retry-After over max_retry_after defers: no retry, no sleep.
     let err = c
         .send(&Request::get(server.url("/")))
-        .err()
-        .expect("a Retry-After over the cap defers");
+        .expect_err("a Retry-After over the cap defers");
     match err {
         HttpError::Status {
             status: 503,
