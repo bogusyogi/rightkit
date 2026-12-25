@@ -637,6 +637,8 @@ pub fn m_autoedit_apply(
         save_evidence()?;
         return Ok(json!({
             "status": "already_applied",
+            // This call created none of them.
+            "clips": {"video": [], "audio": []},
             "group": group.id,
             "sources": resolved.len(),
             "revision": pw.revision_summary(),
@@ -649,6 +651,7 @@ pub fn m_autoedit_apply(
         "status": "applied",
         "rules": tuned.report,
         "group": group.id,
+        "clips": {"video": group.video_clip_ids, "audio": group.audio_clip_ids},
         "sources": resolved.len(),
         "revision": pw.revision_summary(),
         "applied": resolved.iter().map(|(pl, r)| json!({
