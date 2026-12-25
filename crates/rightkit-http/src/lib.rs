@@ -66,3 +66,5 @@ pub use untrusted::{
 
 #[cfg(feature = "async")]
 pub use async_client::{AsyncClient, AsyncStreamResponse, BodyStream, SseStream};
+
+// Check branch only: selects this crate for a hosted run; never merged.
