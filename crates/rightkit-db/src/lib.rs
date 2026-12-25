@@ -365,7 +365,8 @@ impl DbOptions {
     fn open_existing_at(&self, path: &Path, access: OpenFlags) -> Result<Connection> {
         let key = self.key_pragma_value()?;
         let writable = access.contains(OpenFlags::SQLITE_OPEN_READ_WRITE);
-        let _pin = pin_store_path(path, writable, false)?;
+        // `path` may be a URI here: the pin holds the file SQLite will open, not the URI text.
+        let _pin = pin_store_path(&uri_filename(path)?, writable, false)?;
         let conn = open_store(
             path,
             access | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -554,6 +555,60 @@ pub fn open_existing_writer(path: impl AsRef<Path>) -> Result<Connection> {
 /// Default-options private in-memory database.
 pub fn open_in_memory() -> Result<Connection> {
     DbOptions::new(":memory:").open_in_memory()
+}
+
+/// The file SQLite opens for `name` under `SQLITE_OPEN_URI`, for the Windows pin: the path part of a
+/// `file:` URI, read as SQLite's `sqlite3ParseUri` and Windows VFS read it. Any other name is
+/// returned unchanged, and so is a URI with a remote authority, which SQLite itself refuses. A path
+/// that does not decode to UTF-8 is an error: no pin could hold the file SQLite would open.
+fn uri_filename(name: &Path) -> Result<PathBuf> {
+    let unchanged = || Ok(name.to_path_buf());
+    let Some(mut rest) = name.to_str().and_then(|text| text.strip_prefix("file:")) else {
+        return unchanged();
+    };
+    if let Some(after) = rest.strip_prefix("//") {
+        let end = after.find('/').unwrap_or(after.len());
+        if !matches!(&after[..end], "" | "localhost") {
+            return unchanged();
+        }
+        rest = &after[end..];
+    }
+    let end = rest.find(['?', '#']).unwrap_or(rest.len());
+    let mut input = &rest.as_bytes()[..end];
+    let mut decoded = Vec::with_capacity(input.len());
+    while let Some((&byte, tail)) = input.split_first() {
+        let escape = match tail {
+            [high, low, ..] if byte == b'%' => char::from(*high)
+                .to_digit(16)
+                .zip(char::from(*low).to_digit(16)),
+            _ => None,
+        };
+        match escape {
+            // SQLite drops the rest of the path at `%00`.
+            Some((0, 0)) => break,
+            Some((high, low)) => {
+                decoded.push((high * 16 + low) as u8);
+                input = &tail[2..];
+            }
+            None => {
+                decoded.push(byte);
+                input = tail;
+            }
+        }
+    }
+    let Ok(mut file) = String::from_utf8(decoded) else {
+        let reason = std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the file: URI path is not UTF-8",
+        );
+        return Err(rightkit_fs::FsError::io(name, reason).into());
+    };
+    // The Windows VFS drops the "/" in front of a drive letter or a `\\?\` prefix.
+    let drive = matches!(file.as_bytes(), [b'/', letter, b':', ..] if letter.is_ascii_alphabetic());
+    if drive || file.starts_with("/\\\\?\\") {
+        file.remove(0);
+    }
+    Ok(PathBuf::from(file))
 }
 
 /// Open the store file through SQLite with `SQLITE_OPEN_NOFOLLOW`, so a link at the store file's own
@@ -1321,4 +1376,31 @@ pub fn optimize_on_open(conn: &Connection) -> Result<()> {
 pub fn optimize_boundary(conn: &Connection) -> Result<()> {
     conn.execute_batch("PRAGMA optimize;")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_filename_names_the_file_sqlite_opens() {
+        for (name, file) in [
+            (
+                "file:/D:/a/uri%20space%20%23%20percent%25.sqlite?mode=ro&immutable=1",
+                "D:/a/uri space # percent%.sqlite",
+            ),
+            ("file:///D:/a/x.db", "D:/a/x.db"),
+            ("file://localhost/D:/a/x.db#part", "D:/a/x.db"),
+            ("file:x%00y.db?mode=ro", "x"),
+            ("file:50%.db", "50%.db"),
+            // Left unchanged: SQLite refuses a remote authority.
+            ("file://server/share/x.db", "file://server/share/x.db"),
+            // Not a URI.
+            ("D:/a/x%20y.db", "D:/a/x%20y.db"),
+        ] {
+            let named = uri_filename(Path::new(name)).unwrap();
+            assert_eq!(named, PathBuf::from(file), "{name}");
+        }
+        assert!(uri_filename(Path::new("file:%FF.db")).is_err());
+    }
 }

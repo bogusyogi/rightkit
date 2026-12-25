@@ -217,11 +217,18 @@ mod tests {
             panic!("the promised copy was not published");
         };
         let seen = clipboard_sequence_number();
+        promised.mark_posted();
         let (text, restore_over) = read_clipboard_text(seen);
-        assert_eq!(text.as_deref(), Some("on demand"));
-        assert_ne!(restore_over, seen, "the read did not render the copy");
-        assert_eq!(restore_over, clipboard_sequence_number());
+        // Read before the restore, and try the restore before any assert can end the test.
+        let renders = promised.receipt().count;
+        let after_close = clipboard_sequence_number();
         let _ = restore_general_clipboard_if_unchanged(saved, restore_over);
+        assert_eq!(text.as_deref(), Some("on demand"));
+        assert_ne!(
+            restore_over, seen,
+            "the read did not render the copy: renders {renders}, sequence after close {after_close}"
+        );
+        assert_eq!(restore_over, after_close);
         drop(promised);
     }
 }
