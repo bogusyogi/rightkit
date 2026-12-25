@@ -468,6 +468,13 @@ build = [
 ]
 tests = ["go vet ./...", "go test ./..."]
 
+[workspace.rundb-go]
+dir = "rundb"
+kind = "go"
+toolchain = "go1.27.5"
+build = ["go build ./..."]
+tests = ["go vet ./...", "go test ./..."]
+
 [workspace.qa-owner-go]
 dir = "qa/go"
 kind = "go"

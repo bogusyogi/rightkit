@@ -1,0 +1,44 @@
+# rundb: the shared run record
+
+`rundb/` is a Go module for products that keep a record of their own runs and want to query it with SQLite. Gate's `gate-ledger` and Legion's `telemetry` command use it. It has no command, starts nothing and sends nothing.
+
+It is not `rightkit-ledger` (money) and not `rightkit-db` (an application's own data).
+
+## Two packages
+
+| Package | Holds | Imports SQLite |
+|---|---|---|
+| `rundb` | Record, redaction, journal, cursor reader, process check | No. `go list -deps` proves it |
+| `rundb/store` | Opening, lock, snapshots, restore, names of errors | Yes |
+| `rundb/store/storetest` | The suite a product runs against its own tables | Yes, in tests |
+
+A hook or a build may import `rundb`. It must never import `rundb/store`.
+
+## Recording
+
+`Append` adds one record with one write to an append-only file. It takes no lock, tries once and does not wait for the disk. The record stands between two line ends, so a record that was torn before it is lost alone. A record is at most 8 KiB, line ends included; a longer one is refused with `ErrTooLong`.
+
+A start and its end are two records with one `run_id`. A run without an end is `interrupted` only when `StateOf` says that its process is gone. `StateOf` answers "gone" only when that is sure: with a start time that is not known, a process that has the number proves nothing. A process on another machine must not be asked for.
+
+`Redact` runs before anything is stored, and before `Excerpt` cuts a text to 2,048 bytes. It is a list of patterns: a secret of an unknown shape can pass, a value after a one-letter flag such as `-p` can, and so can the second word of a Windows account name with more text after it. Excerpts stay on the machine.
+
+## Reading files
+
+`ReadTail` reads the whole lines after a cursor. A line without an end is left for the next read. A file that is smaller, begins otherwise, or differs in the 64 bytes before the cursor is another file: it is read from its start under the next generation. The product stores the cursor in the same transaction as the rows.
+
+## The database
+
+A `Store` must be one that the product can fill again from its sources, because a damaged one is replaced.
+
+- **`Sync`** makes the tables, calls the product's `Fill`, and makes a snapshot when the last one is a day old. `Fill` runs outside any transaction and begins its own.
+- **`Read`** writes nothing: it makes no file and changes none. When the database is gone or empty, or its `-wal` or `-shm` file is missing, it answers from the newest snapshot, and says so.
+- **A newer version** of the tables is refused and not touched. An older one goes through the product's `Upgrade`, in one transaction; without it, it is refused.
+- **Snapshots** are standalone files that passed SQLite's integrity check. Two are kept. One with a date in the future is used last and removed first.
+- **A damaged database** is replaced by `Sync`: the newest good snapshot plus what the sources hold after its cursors. The damaged files are moved to a quarantine folder, whole. A database that is gone or empty while its snapshots are there is restored in the same way. A locked, full, read-only or newer database is not damage.
+- **A crash during the replacement** is ended by the next `Sync`: an intent file names every file with its size and SHA-256. A file that matches neither the old one nor the new one stops everything. The `-shm` file is known by its name only: SQLite makes it again and never saves it.
+
+Files beside `<name>.db`: `<name>.lock`, `<name>.intent.json`, `<name>.restored`, `<name>.snapshots/`, `<name>.quarantine/`.
+
+## A product's part
+
+It brings a schema and its version, `Upgrade` once there is a second version, `Fill`, and its queries. It passes a `storetest.Subject` to `storetest.Run` in its own tests: the suite names each synthetic input, writes it for a journal, and says what the product's tables must then count. A process has one session of a database open at a time. It pins this module by commit, and prints `rundb.Version`. A change here goes into every product before any of them is released with it.
