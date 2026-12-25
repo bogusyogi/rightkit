@@ -72,18 +72,30 @@ impl RuleFiles {
     }
 
     pub fn log_only(&self) -> BTreeMap<String, u32> {
-        std::fs::read(self.dir.join(LOG_ONLY_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        self.read_log_only().unwrap_or_default()
     }
 
+    /// True for every rule while the list is damaged: a rule must not act for real by mistake.
     pub fn is_log_only(&self, instruction_id: &str) -> bool {
-        self.log_only().contains_key(instruction_id)
+        self.read_log_only()
+            .is_none_or(|list| list.contains_key(instruction_id))
+    }
+
+    /// `None` when the list is there but cannot be read.
+    fn read_log_only(&self) -> Option<BTreeMap<String, u32>> {
+        match std::fs::read(self.dir.join(LOG_ONLY_FILE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+            Err(_) => None,
+        }
     }
 
     fn set_log_only(&self, id: &str, revision: Option<u32>) {
-        let mut map = self.log_only();
+        // Writing over a damaged list would drop its other entries.
+        let Some(mut map) = self.read_log_only() else {
+            (self.warn)("rules.log_only_damaged", LOG_ONLY_FILE.to_string());
+            return;
+        };
         let changed = match revision {
             Some(revision) => map.insert(id.to_string(), revision) != Some(revision),
             None => map.remove(id).is_some(),
