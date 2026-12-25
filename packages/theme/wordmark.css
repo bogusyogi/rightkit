@@ -1,7 +1,9 @@
-/* The suite wordmark face (Tanker, 400). Import it once where the wordmark renders; the file ships in ./fonts. */
+/* The suite wordmark face. "Tanker" is kept as the family name so existing stacks still resolve; it now draws
+   Hanken Grotesk SemiBold (SIL OFL 1.1, ./fonts/OFL-HankenGrotesk.txt). Import it once where the wordmark
+   renders; the file ships in ./fonts. */
 @font-face {
   font-family: "Tanker";
-  src: url("./fonts/Tanker-400.woff2") format("woff2");
+  src: url("./fonts/HankenGrotesk-600.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
