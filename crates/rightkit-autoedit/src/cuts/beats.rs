@@ -113,9 +113,13 @@ fn clips(words: &[W], beats: &[KeepSpan], cfg: &BeatCutConfig) -> Vec<BeatClip> 
     }
 
     let mut record_frame = 0;
+    // The padding must not play the same source twice: a clip starts no earlier than the last one ended.
+    let mut previous_end = f64::MIN;
     spans
         .into_iter()
         .map(|(start_s, end_s)| {
+            let start_s = start_s.max(previous_end);
+            previous_end = end_s;
             let start_frame = (start_s.max(0.0) * cfg.fps).round_ties_even() as i64;
             let end_frame = (end_s * cfg.fps).round_ties_even() as i64;
             let text = words
@@ -182,6 +186,8 @@ mod tests {
         assert_eq!(text, ["This is", "tight.", "Next"]);
         assert!((cut[0].start_s - 0.96).abs() < 1e-9);
         assert!((cut[0].end_s - 1.46).abs() < 1e-9);
+        // "tight." ends at 2.00 and "Next" starts at 2.05: the two paddings would overlap.
+        assert!((cut[2].start_s - cut[1].end_s).abs() < 1e-9);
     }
 
     #[test]
