@@ -133,12 +133,28 @@ test("L265: every system function this repository's document crate declares exis
 test("L278: every CI job stores the folder the gate compiles into, never its live lock, and a Rust job without a store of its own takes another Rust job's", () => {
   const ci = parseYaml(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   const stores = Object.entries(ci.jobs).flatMap(([job, { steps }]) => (steps ?? []).map((s) => ({ ...s, job }))).filter((s) => /gate and its build store/.test(s.name ?? ""));
-  assert.ok(stores.length >= 8, `${stores.length} store steps`);
+  const jobs = ["shards-windows", "shards-macos", "closure-windows", "closure-macos"];
+  assert.equal(stores.length, jobs.length * 2, "one restore and one save per native job");
+  for (const job of jobs) {
+    const pair = stores.filter((step) => step.job === job);
+    assert.equal(pair.length, 2, job);
+    const restore = pair.find((step) => /^Restore/.test(step.name));
+    const save = pair.find((step) => /^Save/.test(step.name));
+    assert.ok(restore && save, job);
+    assert.equal(restore.with.path, save.with.path, `${job}: save and restore cover the same paths`);
+    assert.equal(restore.with.key, save.with.key, `${job}: save and restore use the same key`);
+  }
   for (const step of stores) {
     const paths = step.with.path.split("\n").map((l) => l.trim()).filter(Boolean);
-    for (const dir of ["~/.cache/RustRight", "D:/RustRightGate/cache"]) {
-      assert.ok(paths.includes(dir), `${step.name}: ${dir}`);
-      assert.ok(paths.some((p) => p.startsWith(`!${dir}/`)), `${step.name}: the lock in ${dir} stays out`);
+    for (const dir of ["${{ runner.temp }}/gate-cache", "~/.cache/RustRight", "D:/RustRightGate/cache"]) {
+      assert.ok(paths.includes(`${dir}/*`) && !paths.includes(dir), `${step.job}: cache entries, never the bare directory`);
+      for (const name of ["*.lock", "active-users"]) assert.ok(paths.includes(`!${dir}/${name}`), `${step.job}: ${name} stays out of ${dir}`);
+    }
+    const gateHome = "${{ runner.temp }}/gate-home";
+    assert.ok(!paths.includes(gateHome), `${step.job}: never archive the entire proof store`);
+    for (const name of ["cache", "jobs", "logs", "runs"]) {
+      assert.ok(paths.includes(`!${gateHome}/${name}`), `${step.job}: ${name} is not restored from a cache`);
+      assert.ok(!paths.some((p) => p === `${gateHome}/${name}` || p.startsWith(`${gateHome}/${name}/`)), `${step.job}: never explicitly add ${name}`);
     }
     if (!/^Restore/.test(step.name)) continue;
     // The gate compiles every crate into one folder, so any Rust store of the host helps. An npm job (empty cacheKey) must match none.
