@@ -27,6 +27,7 @@ mod android;
 mod archive;
 #[cfg(feature = "support-bundle")]
 mod bundle;
+pub mod diag_list;
 #[cfg(feature = "diagnostics")]
 mod diagnostics;
 pub mod dump_helper;
@@ -34,6 +35,7 @@ pub mod dump_helper;
 pub mod export;
 mod hang;
 mod hook;
+mod log_sink;
 mod native;
 pub mod os_reports;
 mod pending;
@@ -60,17 +62,21 @@ pub use bundle::{
 };
 #[cfg(feature = "diagnostics")]
 pub use diagnostics::{init_diagnostics, Diagnostics, DiagnosticsConfig, CRASH_SUBDIR, LOG_SUBDIR};
-pub use hang::{HangEvent, HangOptions, HangWatchdog, Heartbeat};
+pub use hang::{run_off_thread, HangEvent, HangOptions, HangWatchdog, Heartbeat};
 pub use hook::{
-    capture_native_for_pid, fallback_crash_dir, install_panic_hook, install_process_hook,
-    record_helper_exit, record_report, recording_enabled, set_recording_enabled, CaughtPanicScope,
-    CrashConfig, ProcessKind,
+    attach_report_sink, capture_native_for_pid, crash_dir_in, fallback_crash_dir,
+    install_panic_hook, install_process_hook, record_helper_exit, record_report, recording_enabled,
+    set_recording_enabled, CaughtPanicScope, CrashConfig, ProcessKind,
 };
+pub use log_sink::log_line_config;
 pub use native::{capture_native, set_dump_helper, NativeCapture, DEFAULT_DUMP_HELPER};
 pub use pending::{enqueue_pending, list_pending, EnqueueSummary, CRASH_EVENT_TYPE};
 pub use report::{CrashReport, CRASH_SCHEMA_VERSION};
 pub use retention::{prune, Retention};
-pub use summary::{panic_log_line, window_error_log_line};
+pub use summary::{
+    contain_panics, panic_location, panic_log_line, report_place, window_error_log_line,
+    window_log_entry,
+};
 #[cfg(feature = "window-errors")]
 pub use window::{
     record_window_error, WindowErrorGate, WindowErrorReport, MAX_WINDOW_MESSAGE_CHARS,

@@ -866,7 +866,7 @@
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.1",
     "rightkit-control": "0.6.13",
-    "rightkit-crash": "0.4.6",
+    "rightkit-crash": "0.4.7",
     "rightkit-credentials": "0.5.18",
     "rightkit-crypto": "0.1.4",
     "rightkit-daemon": "0.9.11",
@@ -920,7 +920,7 @@
     "rightkit-gpu": "0.1.1",
     "rightkit-hooks": "0.4.1",
     "rightkit-hotkeys": "0.1.10",
-    "rightkit-http": "0.4.2",
+    "rightkit-http": "0.4.3",
     "rightkit-i18n": "0.1.1",
     "rightkit-identity": "0.1.4",
     "rightkit-ingest-engine": "0.1.0",
@@ -2206,7 +2206,8 @@
       "0.3.7",
       "0.3.8",
       "0.4.0",
-      "0.4.1"
+      "0.4.1",
+      "0.4.2"
     ],
     "rightkit-i18n": [
       "0.1.0"

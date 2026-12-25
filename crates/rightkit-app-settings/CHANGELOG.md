@@ -1,7 +1,24 @@
 # Changelog
-
 ## 0.4.7
 
+- Tests: each notch command reaches its own effect. Not compiled or run.
+- Additive, moved from a host, not compiled: `SettingsView::opted_in`, a switch that is off until set.
+- Additive, moved from a host, not compiled: `NotchEffects` and `NotchCommand::run` (the notch commands' gates and rejections), `is_hidden`, `shown_in_saved_order` and `quoted_value`.
+- Additive, moved from a host, not compiled: `expected_revision` (a request's `expected_revision` or `expectedRevision`) and `patch_removing_held_nulls` (a `null` removes a held key and is stored for one not held).
+- Additive, moved from a host, not compiled: `cli::{Screens, run, hub, ask, owner_down}` (the `settings` command and hub retry), `switched_off`, `on_unless_off` and `FrontendDocuments` (the named frontend documents).
+- Additive, written, not compiled: `read_published_as`, a published state read under other key names.
+- Additive, moved from rightkit-tauri-shell, behind feature `bridge`: `bridge::SettingsBridge` with its schema trait, `StaticSchema`, `SettingsError` (`details()`), snapshots, changes, subscriptions, `import_legacy_settings` and `DefaultOnSetting`; the key allowlist, size caps and revision check are unchanged and apply to every caller. Written, not compiled.
+- Additive, moved from a host, not compiled: `NotchState` with `Members`, `GaugeRow`, `PermissionRow` and `NOTCH_STATE_LIVE_MARKER` (the published notch state document); `NotchCommand`, `SettingsChange`, `VoiceNotice`, `NOTCH_OWNER_COMMANDS`, `SystemSwitches` with `SwitchEffects` and `apply_switches`, and `parse_drive_alert`; `CommandChannel::serve` with `StateFile`; `fields::set_chosen`, `visibility_word`, `set_visibility`, `set_for_all`, `set_valid_unless_default` and `set_unless_word`.
+- Additive, moved from rightkit-tauri-shell, behind feature `bridge`: `bridge::SettingsBridge` with its schema trait, `StaticSchema`, `SettingsError` (`details()`), snapshots, changes, subscriptions, `import_legacy_settings` and `DefaultOnSetting`; the key allowlist, size caps and revision check are unchanged and apply to every caller. Written, not compiled.
+- Additive, moved from a host. `fields::change_arg`, a setting change sent from elsewhere as a setter's argument. Not compiled.
+- Additive, moved from a host: `table`, a settings document and its command setters described as tables (`Table`, `Field`, `Shape`, `Entry`, `Rule`, `enum_shape!`). Not compiled or run.
+- Additive, moved from a host: `CheckedFile` (load and save of an owner-private settings file), `SettingsPaths`, `LoadOutcome`, `persist_change`; `CommandChannel` with `CommandPolicy`, `CommandHost` and `Outcome`; `PublishedCopy`; the setter, switch and threshold rules in `fields`; the JSON writers `push_json_*`; `insert_after`, `in_saved_order`, `known_order`, `set_shown` and `save_order`. Not compiled or run.
+- Additive, from a host, written, not compiled: `CommandQueue` (`QueueHost`, `QueueRefusal`, `Safer`) and `is_hidden_char`.
+- Additive, from a host: `view`. Written, not compiled.
+- Additive, from a host, written, not compiled: `CommandQueue` (`QueueHost`, `QueueRefusal`, `Safer`) and `is_hidden_char`.
+- Additive: `cli`, the command-line client of a settings owner in another process; written, not compiled.
+- `StoreHandle::{edit_at, restore_keys}`: an edit that answers with the saved settings and revision, and putting the earlier values of some keys back. Moved from a host app. Additive. Written, not compiled.
+- Additive, moved from a host: `FileChanges`, a loop's poll of a flat settings file another process writes. Written, not compiled.
 - Additive, moved from a host. `StatePublisher`, the writing side of a published state file, and `needs_confirmation`, which says whether a change loosens a setting. Not compiled or run.
 - Additive, moved from a host: `settle_value` and `settle_shown` (what became of a change handed to the owner), `handed_from_reply`, `published_gauges`, `check_order` and `leading`. Not compiled.
 - Additive: `fields`, strict reading of a host's settings document into its own types (`Bounds`, `Fields`, `ParseError`), `FileStoreError` for a settings file checked before use, `is_reparse_attributes` and the list and keyed-value rules setters share. Moved from Pulse's `windows/src/settings.rs`. Not compiled here.

@@ -2029,6 +2029,8 @@ name = "rightkit-fs"
 version = "0.5.6"
 dependencies = [
  "libc",
+ "serde",
+ "serde_json",
  "sha2",
  "thiserror",
  "zeroize",

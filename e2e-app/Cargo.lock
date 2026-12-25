@@ -6184,9 +6184,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-app-cli"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-fs",
+ "rightkit-wait",
+ "serde_json",
+]
+
+[[package]]
 name = "rightkit-app-settings"
 version = "0.4.7"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-fs",
  "rightkit-wait",
  "serde",
@@ -6359,7 +6370,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -6537,7 +6548,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -6593,6 +6604,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "rightkit-credentials",
+ "rightkit-fs",
  "rightkit-http",
  "serde",
  "serde_json",

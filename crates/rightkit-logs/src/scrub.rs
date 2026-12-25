@@ -162,10 +162,29 @@ fn redact_key_values(text: &str, min_len: usize) -> (String, usize) {
 
 /// Redacts the string value of each quoted JSON pair inside free text whose key is one of `keys`:
 /// `"access_token": "abc"` becomes `"access_token": "<redacted>"`. Keys and values are scanned
-/// escape-aware (`\"` does not end a string). Pairs with other keys, and values that are numbers,
-/// booleans or null (for example `"code": 200`), are left as written. The quotes stay, so the
-/// surrounding JSON-like text stays readable.
+/// escape-aware (`\"` does not end a string). A value without a closing quote is redacted through
+/// the end of the text. Pairs with other keys, and values that are numbers, booleans or null (for
+/// example `"code": 200`), are left as written. The quotes stay, so the surrounding JSON-like text
+/// stays readable.
 pub fn redact_json_pairs(text: &str, keys: &[&str]) -> String {
+    redact_pairs(text, |key| keys.contains(&key), "<redacted>")
+}
+
+/// [`redact_json_pairs`] for exact ASCII-case-insensitive keys, with the caller's replacement
+/// marker.
+pub fn redact_json_pairs_with_marker(text: &str, keys: &[&str], marker: &str) -> String {
+    let encoded = serde_json::to_string(marker).expect("serializing a string cannot fail");
+    let is_key = |key: &str| {
+        keys.iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(key))
+    };
+    redact_pairs(text, is_key, &encoded[1..encoded.len() - 1])
+}
+
+/// The one scan of both. Free text may hold a quote that opens nothing (`5" disk`), so the quote
+/// that ends a string is also tried as the start of the next one. That holds after a redacted value
+/// too: one that was cut off ends at the first quote of whatever follows it.
+fn redact_pairs(text: &str, is_key: impl Fn(&str) -> bool, marker: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut flushed = 0usize;
@@ -178,73 +197,25 @@ pub fn redact_json_pairs(text: &str, keys: &[&str]) -> String {
         let Some(key_end) = closing_quote(bytes, i) else {
             break;
         };
-        let key = &text[i + 1..key_end];
-        i = key_end + 1;
-        let mut j = skip_ws(bytes, i);
-        if bytes.get(j) != Some(&b':') {
+        // An escaped quote may have been the one that opened the key.
+        let key = text[i + 1..key_end].rsplit('"').next().unwrap_or_default();
+        i = key_end;
+        if !is_key(key) {
             continue;
         }
-        j = skip_ws(bytes, j + 1);
-        if bytes.get(j) != Some(&b'"') {
-            i = j;
+        let colon = skip_ws(bytes, key_end + 1);
+        if bytes.get(colon) != Some(&b':') {
             continue;
         }
-        let Some(value_end) = closing_quote(bytes, j) else {
-            break;
-        };
-        i = value_end + 1;
-        if keys.contains(&key) {
-            out.push_str(&text[flushed..=j]);
-            out.push_str("<redacted>");
-            flushed = value_end;
-        }
-    }
-    out.push_str(&text[flushed..]);
-    out
-}
-
-/// Redacts quoted string values for exact ASCII-case-insensitive keys. A matched value
-/// without a closing quote is redacted through the end of the input. Non-string values
-/// and unmatched pairs are preserved. The caller supplies the replacement marker.
-pub fn redact_json_pairs_with_marker(text: &str, keys: &[&str], marker: &str) -> String {
-    let bytes = text.as_bytes();
-    let encoded = serde_json::to_string(marker).expect("serializing a string cannot fail");
-    let escaped_marker = &encoded[1..encoded.len() - 1];
-    let mut out = String::with_capacity(text.len());
-    let mut flushed = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'"' {
-            i += 1;
-            continue;
-        }
-        let Some(key_end) = closing_quote(bytes, i) else {
-            break;
-        };
-        let key = &text[i + 1..key_end];
-        i = key_end + 1;
-        if !keys
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(key))
-        {
-            continue;
-        }
-        let mut value = skip_ws(bytes, i);
-        if bytes.get(value) != Some(&b':') {
-            continue;
-        }
-        value = skip_ws(bytes, value + 1);
+        let value = skip_ws(bytes, colon + 1);
         if bytes.get(value) != Some(&b'"') {
             continue;
         }
-        let end = closing_quote(bytes, value);
+        let end = closing_quote(bytes, value).unwrap_or(bytes.len());
         out.push_str(&text[flushed..=value]);
-        out.push_str(escaped_marker);
-        flushed = end.unwrap_or(bytes.len());
-        match end {
-            Some(end) => i = end + 1,
-            None => break,
-        }
+        out.push_str(marker);
+        flushed = end;
+        i = end;
     }
     out.push_str(&text[flushed..]);
     out
@@ -982,9 +953,9 @@ fn redact_url_text_counted(text: &str) -> (String, u64, u64) {
     let mut out = String::with_capacity(text.len());
     let mut urls = 0u64;
     let mut rest = text;
-    while let Some(idx) = rest.find("://") {
-        out.push_str(&rest[..idx + 3]);
-        let after = &rest[idx + 3..];
+    while let Some((idx, len)) = find_scheme_marker(rest) {
+        out.push_str(&rest[..idx + len]);
+        let after = &rest[idx + len..];
         let end = url_token_end(after);
         let token = &after[..end];
         let redacted = redact_url_token(token);
@@ -999,12 +970,26 @@ fn redact_url_text_counted(text: &str) -> (String, u64, u64) {
     (out, urls, params)
 }
 
+/// Offset and length of the next `://`, or `:\/\/` as JSON may escape it.
+fn find_scheme_marker(text: &str) -> Option<(usize, usize)> {
+    ["://", r":\/\/"]
+        .iter()
+        .filter_map(|marker| text.find(marker).map(|at| (at, marker.len())))
+        .min()
+}
+
 /// Byte length of the URL token at the start of `after` (the text following `://`). A bracketed
 /// IPv6 authority is skipped whole before the terminator search, so its `]` does not end the URL.
+///
+/// A comma, bracket or apostrophe does not end a URL inside its userinfo, nor one that goes on to
+/// a query or fragment: such a URL runs to whitespace, a double quote, a backtick or an angle
+/// bracket, and only closing punctuation at its very end is left outside. Where prose and URL
+/// cannot be told apart, more is redacted, not less.
 fn url_token_end(after: &str) -> usize {
-    let authority_end = after.find(['/', '?', '#']).unwrap_or(after.len());
-    let host_start = after[..authority_end].rfind('@').map_or(0, |at| at + 1);
-    let mut from = 0;
+    let run = &after[..after.find(is_url_hard_terminator).unwrap_or(after.len())];
+    let authority_end = run.find(['/', '?', '#']).unwrap_or(run.len());
+    let host_start = run[..authority_end].rfind('@').map_or(0, |at| at + 1);
+    let mut from = host_start;
     if after[host_start..].starts_with('[') {
         if let Some(close) = after[host_start..].find(']') {
             let inside = &after[host_start + 1..host_start + close];
@@ -1013,13 +998,30 @@ fn url_token_end(after: &str) -> usize {
             }
         }
     }
-    after[from..]
+    let end = after[from..]
         .find(is_url_terminator)
-        .map_or(after.len(), |i| from + i)
+        .map_or(after.len(), |i| from + i);
+    let Some(mark) = run[from..].find(['?', '#']).map(|i| from + i) else {
+        return end;
+    };
+    // A second URL before the `?` is redacted on its own, so that it loses its userinfo too.
+    if mark > end && find_scheme_marker(&run[end..mark]).is_some() {
+        return end;
+    }
+    let core = run
+        .trim_end_matches([')', ']', '}', ',', '\'', '.', ';', ':'])
+        .len();
+    run[core..]
+        .find([')', ']', '}', ',', '\''])
+        .map_or(run.len(), |i| core + i)
+}
+
+fn is_url_hard_terminator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`')
 }
 
 fn is_url_terminator(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ')' | ']' | '}' | ',')
+    is_url_hard_terminator(c) || matches!(c, ')' | ']' | '}' | ',' | '\'')
 }
 
 /// Redact one URL token (the text after `://`): userinfo dropped, query to `?[redacted]`,
@@ -1040,8 +1042,17 @@ fn redact_url_token(token: &str) -> String {
     out
 }
 
-/// Replace the value of each `name=value` pair whose name is in [`SECRET_PARAM_NAMES`]. Returns
-/// the text and the number of values replaced.
+/// Whether a lowercased query parameter name carries a signature, token or credential.
+fn is_signed_query_name(name: &str) -> bool {
+    name == "sig"
+        || ["signature", "token", "credential"]
+            .iter()
+            .any(|part| name.contains(part))
+}
+
+/// Replace the value of each `name=value` pair whose name is in [`SECRET_PARAM_NAMES`], or is a
+/// query parameter that [`is_signed_query_name`] accepts. Returns the text and the number of values
+/// replaced.
 fn redact_secret_params(text: &str) -> (String, u64) {
     let mut replaced = 0u64;
     let lower = text.to_ascii_lowercase();
@@ -1068,17 +1079,33 @@ fn redact_secret_params(text: &str) -> (String, u64) {
                 bytes[name_start - 1],
                 b'?' | b'&' | b';' | b',' | b' ' | b'\t' | b'\n' | b'"' | b'\'' | b'(' | b'{'
             );
-        if !boundary_ok || !SECRET_PARAM_NAMES.contains(&name) {
+        // In a query, also on a bare path that no `scheme://` marks as a URL.
+        let signed = name_start > 0
+            && matches!(bytes[name_start - 1], b'?' | b'&')
+            && is_signed_query_name(name);
+        if !boundary_ok || !(signed || SECRET_PARAM_NAMES.contains(&name)) {
             continue;
         }
         let value_start = eq + 1;
-        let value_end = bytes[value_start..]
-            .iter()
-            .position(|&b| {
-                b.is_ascii_whitespace()
-                    || matches!(b, b'&' | b'"' | b'\'' | b';' | b',' | b')' | b'}')
-            })
-            .map_or(bytes.len(), |p| value_start + p);
+        let value_end = if signed {
+            // A comma or bracket inside the value does not end it; closing punctuation stays.
+            let run = &lower[value_start..];
+            let stop = run.find(|c: char| c == '&' || is_url_hard_terminator(c));
+            let value = run[..stop.unwrap_or(run.len())]
+                .trim_end_matches([')', ']', '}', ',', '\'', '.', ';', ':']);
+            if value == "[redacted" {
+                continue;
+            }
+            value_start + value.len()
+        } else {
+            bytes[value_start..]
+                .iter()
+                .position(|&b| {
+                    b.is_ascii_whitespace()
+                        || matches!(b, b'&' | b'"' | b'\'' | b';' | b',' | b')' | b'}')
+                })
+                .map_or(bytes.len(), |p| value_start + p)
+        };
         if value_end == value_start {
             continue;
         }
@@ -1165,6 +1192,63 @@ mod url_text_tests {
     }
 
     #[test]
+    fn commas_and_brackets_do_not_cut_a_query_short() {
+        for (input, expected) in [
+            (
+                "url 'https://h.example/p?q=it's&sig=S1' failed",
+                "url 'https://h.example/p?[redacted]' failed",
+            ),
+            ("https://h.example/p#it's,S1", "https://h.example/p"),
+            (
+                "https://u:pa,s(s)'S1@h.example/a failed",
+                "https://h.example/a failed",
+            ),
+            (
+                "GET https://h.example/o?fields=a,b&f=(x)[0]{y}&X-Amz-Signature=S1 failed",
+                "GET https://h.example/o?[redacted] failed",
+            ),
+            (
+                "https://h.example/w_1,h_2/a_(b).png?sig=S1",
+                "https://h.example/w_1,h_2/a_(b).png?[redacted]",
+            ),
+            (
+                "(see https://h.example/p?sig=a,S1), then",
+                "(see https://h.example/p?[redacted]), then",
+            ),
+            (
+                "[https://h.example/p?sig=a)S1].",
+                "[https://h.example/p?[redacted]].",
+            ),
+            (
+                "https://a.example,https://u:pw@b.example/?sig=S1",
+                "https://a.example,https://b.example/?[redacted]",
+            ),
+        ] {
+            assert_eq!(redact_url_text(input), expected);
+        }
+    }
+
+    #[test]
+    fn signed_query_values_are_redacted_on_a_bare_path() {
+        let out = redact_url_text(
+            "url: /o?X-Amz-Credential=AKID%2F1&X-Amz-Signature=ab,S1&x=1 (GET /p?sig=S2).",
+        );
+        assert_eq!(
+            out,
+            "url: /o?X-Amz-Credential=[redacted]&X-Amz-Signature=[redacted]&x=1 (GET /p?sig=[redacted])."
+        );
+        assert_eq!(redact_url_text(&out), out);
+    }
+
+    #[test]
+    fn a_url_with_escaped_slashes_is_redacted() {
+        assert_eq!(
+            redact_url_text(r"GET https:\/\/u:pw@h.example\/o?d=S1 failed"),
+            r"GET https:\/\/h.example\/o?[redacted] failed"
+        );
+    }
+
+    #[test]
     fn oauth_values_are_redacted_by_name() {
         assert_eq!(
             redact_url_text("callback code=4/abc&state=xyz failed"),
@@ -1174,6 +1258,39 @@ mod url_text_tests {
             redact_url_text("refresh_token=rt-123, scope=mail"),
             "refresh_token=[redacted], scope=mail"
         );
+    }
+
+    #[test]
+    fn a_quote_that_opens_nothing_does_not_hide_a_later_secret() {
+        let both = |text: &str| {
+            let keys = ["access_token"];
+            [
+                redact_json_pairs(text, &keys),
+                redact_json_pairs_with_marker(text, &keys, "<redacted>"),
+            ]
+        };
+        for out in both(r#"the 5" disk: {"access_token": "S1", "code": 200}"#) {
+            assert_eq!(
+                out,
+                r#"the 5" disk: {"access_token": "<redacted>", "code": 200}"#
+            );
+        }
+        // A body that was cut off inside the value.
+        for out in both(r#"{"keep":"yes","access_token":"S1\"S2"#) {
+            assert_eq!(out, r#"{"keep":"yes","access_token":"<redacted>"#);
+        }
+        // The same, with another body behind it.
+        for out in both("{\"access_token\":\"S1\n{\"access_token\":\"S2\"}") {
+            assert!(!out.contains("S1") && !out.contains("S2"), "{out}");
+        }
+        for out in both(r#"saved "x" to C:\"access_token":"S1""#) {
+            assert!(!out.contains("S1"), "{out}");
+        }
+        for text in [r#"{"keep":"access_token","x":"y"}"#, r#"ends with ""#] {
+            for out in both(text) {
+                assert_eq!(out, text);
+            }
+        }
     }
 
     #[test]

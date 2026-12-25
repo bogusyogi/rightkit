@@ -28,6 +28,7 @@ pub mod encoders;
 pub mod h264_rule;
 pub mod handle;
 pub mod loudnorm;
+pub mod mono16k;
 #[cfg(feature = "native")]
 pub mod native;
 pub mod probe;
@@ -1114,6 +1115,7 @@ pub(crate) fn run_version_probe(
     timeout: Duration,
 ) -> Result<(bool, String), MediaError> {
     let mut command = OwnedCommand::new(program);
+    command.kill_on_parent_exit(true);
     command
         .command_mut()
         .args(args)
@@ -1283,6 +1285,7 @@ fn run_owned_process(
         return Err(MediaError::CancelledBeforeSpawn);
     }
     let mut command = OwnedCommand::new(program.as_os_str());
+    command.kill_on_parent_exit(true);
     command
         .command_mut()
         .args(args)
@@ -2340,9 +2343,8 @@ mod tests {
             .find(|path| path.is_file())
         else {
             eprintln!(
-                "skipped: {} not found; looked in {}",
-                "approved vendor/ffmpeg-lgpl/ffmpeg-win-x64.exe",
-                "vendor/ffmpeg-lgpl under ../../../ or ../../../../ from crates/rightkit-ffmpeg"
+                "skipped: approved vendor/ffmpeg-lgpl/ffmpeg-win-x64.exe not found; looked in \
+                 vendor/ffmpeg-lgpl under ../../../ or ../../../../ from crates/rightkit-ffmpeg"
             );
             return;
         };

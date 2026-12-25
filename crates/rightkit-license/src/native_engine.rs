@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::lifecycle::lease_capped;
 use crate::{
     evaluate_lifecycle, system_now_unix, AntiRollbackClock, ClockError, ClockState, ClockStore,
     LicenseRequirement, Lifecycle, LifecycleContext, LifecyclePolicy, LifecycleReport,
@@ -21,6 +22,10 @@ pub struct NativeSignedCredential {
     pub clock_initialized: bool,
     /// Opaque native revision used for conditional initialized-marker persistence.
     pub revision: String,
+    /// The first second the record's device lease no longer covers (lease expiry plus grace), in
+    /// Unix seconds; `None` for a record without a lease. From then on nothing is granted,
+    /// however long the token itself runs.
+    pub lease_end: Option<i64>,
 }
 
 pub enum NativeCredential {
@@ -94,6 +99,7 @@ struct Continuity {
     report: LifecycleReport,
     // Private native identity, never formatted or serialized.
     identity: (String, String, String),
+    lease_end: Option<i64>,
 }
 
 // Retain every time observed by the shared evaluator, including a ledger read
@@ -231,9 +237,11 @@ where
             .lock()
             .map_err(|_| NativeEntitlementError::Poisoned)?;
         let mut identity = None;
+        let mut lease_end = None;
         let result = match self.source.read() {
             Ok(native) => {
                 if let NativeCredential::Signed(record) = &native {
+                    lease_end = record.lease_end;
                     identity = Some((
                         record.revision.clone(),
                         record.token.clone(),
@@ -260,6 +268,7 @@ where
                     .map(|identity| Continuity {
                         report: report.clone(),
                         identity,
+                        lease_end,
                     });
                 Ok(report)
             }
@@ -277,14 +286,17 @@ where
                             .max(previous.report.effective_now.unwrap_or(wall));
                         if let Some(entitlement) = previous.report.entitlement.as_ref() {
                             if entitlement.is_final_lifetime()
+                                && previous.lease_end.is_none_or(|end| now < end)
                                 && entitlement.lifecycle(now, &self.policy) == Lifecycle::Lifetime
                             {
                                 let mut report = previous.report.clone();
                                 report.effective_now = Some(now);
                                 let identity = previous.identity.clone();
+                                let lease_end = previous.lease_end;
                                 *cached = Some(Continuity {
                                     report: report.clone(),
                                     identity,
+                                    lease_end,
                                 });
                                 return Ok(report);
                             }
@@ -349,7 +361,7 @@ where
             .with_policy(self.policy)
             .with_requirement(&self.requirement)
             .with_revoked_ids(&self.revoked);
-        let report = evaluate_lifecycle(&context, &self.clock, credential, wall)
+        let mut report = evaluate_lifecycle(&context, &self.clock, credential, wall)
             .map_err(|error| {
                 let transient = matches!(&error, ClockError::Storage(inner) if (self.transient_clock_error)(inner));
                 (NativeEntitlementError::Clock(error.to_string()), transient)
@@ -359,6 +371,13 @@ where
                 self.source
                     .mark_clock_initialized(record)
                     .map_err(source_error)?;
+            }
+            if let Some(now) = report.effective_now {
+                let lifecycle = lease_capped(report.lifecycle, record.lease_end, now);
+                if lifecycle != report.lifecycle {
+                    report.lifecycle = lifecycle;
+                    report.message = Some("The signed license has expired.".to_string());
+                }
             }
         }
         Ok(report)

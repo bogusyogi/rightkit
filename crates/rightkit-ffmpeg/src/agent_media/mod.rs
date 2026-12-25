@@ -48,11 +48,12 @@ static HARDENED_ARGUMENTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new(
 /// (the first value stays).
 ///
 /// Off (the default) a model may pass `binary` (the program to run) and `extra_args` (more argv)
-/// to `ocr`, `web_extract`, `media_fetch` and `ffmpeg_extract`, values that start with `-` are
-/// passed on, and `ocr_onnx` reads any readable path with no time limit. On, the schemas do not
-/// offer `binary` or `extra_args` and both are ignored if sent, a path, URL, format or language
-/// that starts with `-` is refused (`<key> must not start with '-'.`), and `ocr_onnx` reads only
-/// files inside the workspace (symlinks and `..` that leave it are refused) within `timeout_ms`.
+/// to `ocr`, `web_extract`, `media_fetch` and `ffmpeg_extract`, and `ocr_onnx` reads any readable
+/// path with no time limit. On, the schemas do not offer `binary` or `extra_args` and both are
+/// ignored if sent, and `ocr_onnx` reads only files inside the workspace (symlinks and `..` that
+/// leave it are refused) within `timeout_ms`. Either way a path, URL, format or language that starts
+/// with `-` is refused (`<key> must not start with '-'.`): options belong in `extra_args`, where a
+/// permission rule sees them.
 pub fn set_hardened_arguments(enabled: bool) -> bool {
     HARDENED_ARGUMENTS.set(enabled).is_ok()
 }
@@ -285,9 +286,9 @@ impl MediaToolKind {
 
         let spec = match self {
             Self::Ocr => {
-                let image_path = required_value(args, "image_path", hardened)?;
+                let image_path = required_value(args, "image_path")?;
                 let mut argv = vec![image_path, "stdout".to_string()];
-                if let Some(language) = optional_value(args, "language", hardened)? {
+                if let Some(language) = optional_value(args, "language")? {
                     argv.extend(["-l".to_string(), language]);
                 }
                 if let Some(psm) = args["psm"].as_u64() {
@@ -306,9 +307,9 @@ impl MediaToolKind {
                 ));
             }
             Self::WebExtract => {
-                let url = required_value(args, "url", hardened)?;
+                let url = required_value(args, "url")?;
                 let mut argv = Vec::new();
-                if let Some(format) = optional_value(args, "format", hardened)? {
+                if let Some(format) = optional_value(args, "format")? {
                     argv.extend(["--format".to_string(), format]);
                 }
                 argv.extend(extra_args);
@@ -320,12 +321,14 @@ impl MediaToolKind {
                 }
             }
             Self::MediaFetch => {
-                let url = required_value(args, "url", hardened)?;
-                let mut argv = Vec::new();
-                if let Some(format) = optional_value(args, "format", hardened)? {
+                let url = required_value(args, "url")?;
+                // yt-dlp reads `yt-dlp.conf` from the folder it runs in, so a workspace could add
+                // options such as `--exec`.
+                let mut argv = vec!["--ignore-config".to_string()];
+                if let Some(format) = optional_value(args, "format")? {
                     argv.extend(["-f".to_string(), format]);
                 }
-                if let Some(output_path) = optional_value(args, "output_path", hardened)? {
+                if let Some(output_path) = optional_value(args, "output_path")? {
                     argv.extend(["-o".to_string(), output_path]);
                 } else {
                     argv.push("--dump-json".to_string());
@@ -339,8 +342,8 @@ impl MediaToolKind {
                 }
             }
             Self::FfmpegExtract => {
-                let input_path = required_value(args, "input_path", hardened)?;
-                let output_path = required_value(args, "output_path", hardened)?;
+                let input_path = required_value(args, "input_path")?;
+                let output_path = required_value(args, "output_path")?;
                 let mode = match optional_string(args, "mode").as_deref() {
                     Some("audio") => Some(crate::ExtractMode::AudioOnly),
                     Some("copy") => Some(crate::ExtractMode::Copy),
@@ -434,6 +437,16 @@ impl MediaToolResult {
     }
 }
 
+/// The arguments `ocr` gets when it stands in for `ocr_onnx`. That tool starts no program for its
+/// caller, and a permission rule reads its call so: `binary` and `extra_args` do not go along.
+fn ocr_fallback_args(mut args: Value) -> Value {
+    if let Some(args) = args.as_object_mut() {
+        args.remove("binary");
+        args.remove("extra_args");
+    }
+    args
+}
+
 async fn execute_native_media_tool(
     kind: MediaToolKind,
     args: Value,
@@ -457,7 +470,7 @@ async fn execute_native_media_tool(
             OnnxOutcome::BackendUnavailable => {
                 let mut result = Box::pin(execute_native_media_tool(
                     MediaToolKind::Ocr,
-                    args,
+                    ocr_fallback_args(args),
                     ctx,
                     adapter,
                 ))
@@ -763,10 +776,9 @@ fn optional_string(args: &Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// Refuse a value an argv-consuming CLI would parse as an option, when the hardened argument
-/// rules are on.
-fn checked_value(key: &str, value: String, hardened: bool) -> Result<String, MediaToolResult> {
-    if hardened && value.starts_with('-') {
+/// Refuse a value an argv-consuming CLI would parse as an option.
+fn checked_value(key: &str, value: String) -> Result<String, MediaToolResult> {
+    if value.starts_with('-') {
         return Err(MediaToolResult::error(format!(
             "{key} must not start with '-'."
         )));
@@ -774,17 +786,13 @@ fn checked_value(key: &str, value: String, hardened: bool) -> Result<String, Med
     Ok(value)
 }
 
-fn required_value(args: &Value, key: &str, hardened: bool) -> Result<String, MediaToolResult> {
-    checked_value(key, required_string(args, key)?, hardened)
+fn required_value(args: &Value, key: &str) -> Result<String, MediaToolResult> {
+    checked_value(key, required_string(args, key)?)
 }
 
-fn optional_value(
-    args: &Value,
-    key: &str,
-    hardened: bool,
-) -> Result<Option<String>, MediaToolResult> {
+fn optional_value(args: &Value, key: &str) -> Result<Option<String>, MediaToolResult> {
     optional_string(args, key)
-        .map(|value| checked_value(key, value, hardened))
+        .map(|value| checked_value(key, value))
         .transpose()
 }
 
@@ -909,13 +917,12 @@ mod tests {
             vec![
                 "ocr",
                 "ocr_onnx",
-                "transcribe",
                 "web_extract",
                 "media_fetch",
                 "ffmpeg_extract",
             ]
         );
-        assert!(!names.iter().any(|n| *n == "tts"));
+        assert!(!names.contains(&"tts"));
     }
 
     #[test]
@@ -945,7 +952,41 @@ mod tests {
             .unwrap();
 
         assert_eq!(spec.program, "yt-dlp");
-        assert_eq!(spec.args, vec!["--dump-json", "https://example.com/video"]);
+        assert_eq!(
+            spec.args,
+            vec![
+                "--ignore-config",
+                "--dump-json",
+                "https://example.com/video"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_stand_in_for_ocr_onnx_starts_only_tesseract() {
+        let args =
+            json!({ "image_path": "page.png", "binary": "out/x", "extra_args": ["-c", "x"] });
+        let spec = NativeMediaTool::new(MediaToolKind::Ocr)
+            .command_spec(&ocr_fallback_args(args))
+            .unwrap();
+        assert_eq!(spec.program, "tesseract");
+        assert_eq!(spec.args, ["page.png", "stdout"]);
+    }
+
+    #[test]
+    fn a_value_that_would_be_an_option_is_refused() {
+        let fetch = NativeMediaTool::new(MediaToolKind::MediaFetch);
+        for args in [
+            json!({ "url": "--config-locations=out/y.conf", "output_path": "out/x" }),
+            json!({ "url": "https://example.com/video", "output_path": "--exec=x" }),
+            json!({ "url": "https://example.com/video", "format": "--exec=x" }),
+        ] {
+            let refused = fetch.command_spec(&args).unwrap_err();
+            assert!(
+                refused.content.contains("must not start with '-'"),
+                "{args}"
+            );
+        }
     }
 
     #[test]

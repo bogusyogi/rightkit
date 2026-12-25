@@ -10076,6 +10076,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",
@@ -10987,6 +10988,7 @@ dependencies = [
 name = "rightkit-app-settings"
 version = "0.4.7"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-credentials",
  "rightkit-db",
  "rightkit-fs",
@@ -11645,7 +11647,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-crash"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
@@ -12520,7 +12522,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -12740,6 +12742,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "rightkit-credentials",
+ "rightkit-fs",
  "rightkit-http",
  "serde",
  "serde_json",
@@ -12809,6 +12812,7 @@ dependencies = [
  "rightkit-child-process",
  "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-time",
  "serde",
  "serde_json",
  "tempfile",

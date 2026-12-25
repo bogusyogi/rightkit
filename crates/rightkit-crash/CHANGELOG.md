@@ -1,7 +1,22 @@
 # Changelog
 
+## 0.4.7
+- Additive, moved from a host, not compiled: `diag_list::source_folder`.
+- Additive, moved from a host, not compiled: `report_place`, the thread and location of a panic report.
+- Additive, moved from a host, not compiled: `window_log_entry`, the event name and fields a host logs for a renderer report.
+- Additive, moved from a host, not compiled: `log_line_config`, a crash configuration whose record is one scrubbed line handed to the host's log, with no report file or backtrace.
+## Unreleased
+
+- Additive, moved from a host, not compiled: `crash_dir_in`. (bogusyogi/coderight#567)
+- Additive, written, not compiled: `diag_list::{pass, watch, SCAN_EVERY}`, the hourly OS crash report watch with its seen state.
+
 ## 0.4.6
 
+- Additive, moved from a host, not compiled: `diag_list::{METHOD, params, DEFAULT_ROWS, MAX_ROWS, Row, rows, Source, sources}`, the reader side of the list.
+- Additive, moved from a host, not compiled: `contain_panics`.
+- Additive, moved from a host, not compiled: `panic_location`, `run_off_thread` and `dump_helper::run_if_requested`. (bogusyogi/prana#774)
+- Additive, written, not compiled: `attach_report_sink` and `CrashConfig::with_attached_sink`, a report receiver attached after the hook is installed. Moved from a host.
+- Additive, written, not compiled: `diag_list` (the new-OS-report pass and the merged diagnostics list). Moved from a host.
 - Additive, moved from a host, not compiled: `WindowErrorReport::kind_name`. (bogusyogi/coderight#567)
 
 ## 0.4.5
