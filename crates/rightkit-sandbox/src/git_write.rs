@@ -83,9 +83,9 @@ pub(crate) fn is_held(folder: &Path) -> bool {
 /// Hooks and the file monitor are off. `input` goes to its standard input.
 ///
 /// Windows: git runs a filter through a shell that cannot start in an app container. `Unsupported`,
-/// naming the filter, when a tracked file is under one, or a file of a branch that `switch`,
-/// `checkout` or `merge` names. Every configured filter is also required, so one met any other way
-/// stops git, which can leave the files part written.
+/// naming the filter, when the user's own attributes file assigns one, a tracked file is under one,
+/// or a file of a branch that `switch`, `checkout` or `merge` names is. Every configured filter is
+/// also required, so one met any other way stops git, which can leave the files part written.
 ///
 /// `PermissionDenied`, with the reason in words, when the repository is not the one whose `.git` is
 /// nearest above `folder`, or its data lies elsewhere and does not name this folder as its worktree (a
@@ -103,7 +103,7 @@ pub fn run_git_write(
     // Listed on Windows only, so empty elsewhere.
     let filters = filter_names(&listed);
     let top = &places[0];
-    let required = filters_required(top, &filters, timeout)?;
+    let required = required(&filters);
     let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let command = |folder: &Path| {
         SandboxCommand::new(&git)
@@ -121,18 +121,24 @@ pub fn run_git_write(
         .fold(policy, |policy, file| policy.allow_read(file));
     let _held = Held::new(&places);
     let left = || timeout.saturating_sub(started.elapsed());
-    refuse_filtered_trees(top, args, &filters, timeout, |tree, paths| {
-        let source = format!("--source={tree}");
-        let asked = command(top).args(["check-attr", "-z", "--stdin", source.as_str(), "filter"]);
-        finished(&policy, asked, Some(paths), left())
+    refuse_filtered(top, args, &filters, timeout, |tree, paths| {
+        let asked = command(top)
+            .args(["check-attr", "-z", "--stdin"])
+            .args(tree.map(|tree| format!("--source={tree}")))
+            .args(["filter"]);
+        finished(&policy, asked, Some(paths), left(), PATHS_CAP)
     })?;
     finished(
         &policy,
         command(folder).args(required).args(args),
         input,
         left(),
+        crate::spawn::DEFAULT_OUTPUT_CAP,
     )
 }
+
+/// Room for the file names of a large repository and what is said of each.
+const PATHS_CAP: usize = 128 * 1024 * 1024;
 
 /// Runs `command` under `policy` with `input` on its standard input, to the end.
 fn finished(
@@ -140,6 +146,7 @@ fn finished(
     command: SandboxCommand,
     input: Option<&[u8]>,
     timeout: Duration,
+    cap: usize,
 ) -> io::Result<SandboxOutput> {
     let started = Instant::now();
     let sandbox = Sandbox::new(ResourceAuthority::unlimited());
@@ -158,7 +165,7 @@ fn finished(
             }
         })
     });
-    let output = child.wait_with_output(timeout.saturating_sub(started.elapsed()));
+    let output = child.wait_with_output_capped(timeout.saturating_sub(started.elapsed()), cap);
     if let Some(writer) = writer {
         let _ = writer.join();
     }
@@ -193,108 +200,157 @@ fn settings_out_of_reach(folder: &Path, timeout: Duration) -> io::Result<Vec<u8>
 }
 
 /// Windows: git runs a filter through its MSYS shell, which cannot start in an app container, and goes
-/// on without a filter that is not required: the files would be written unfiltered, with success. So a
-/// repository with a tracked file under a filter is refused before git starts, and every configured
-/// filter is made required, so that one met any other way stops git instead.
-fn filters_required(
-    top: &Path,
-    filters: &BTreeSet<String>,
-    timeout: Duration,
-) -> io::Result<Vec<String>> {
-    let options = CaptureOptions::new()
-        .stdout_cap(4096)
-        .stderr_cap(4096)
-        .timeout(timeout);
-    let mut required = Vec::new();
-    for name in filters {
-        let under = format!(":(attr:filter={name})");
-        let output = run_git_read(top, ["ls-files", "-z", "--", under.as_str()], &options)?;
-        if output.timed_out || !output.status.success() {
-            return Err(unlisted(&output.stderr.bytes));
-        }
-        if !output.stdout.bytes.is_empty() {
-            return Err(filtered(name));
-        }
-        required.extend(["-c".to_owned(), format!("filter.{name}.required=true")]);
-    }
-    Ok(required)
+/// on without a filter that is not required: the files would be written unfiltered, with success. Every
+/// configured filter is made required, so that one [`refuse_filtered`] did not see stops git instead.
+fn required(filters: &BTreeSet<String>) -> Vec<String> {
+    filters
+        .iter()
+        .flat_map(|name| ["-c".to_owned(), format!("filter.{name}.required=true")])
+        .collect()
 }
 
-/// The same refusal for the files of a tree that `switch`, `checkout` or `merge` names, before git
-/// writes any of them. `attributes` asks `git check-attr --source` (git 2.40); where git cannot answer,
-/// the required filters are left to stop it.
-fn refuse_filtered_trees(
+/// `Unsupported`, before git writes anything, when a filter would be needed: the user's own attributes
+/// file assigns it, a tracked file is under it, or a file of a tree that `switch`, `checkout` or `merge`
+/// names is. `attributes` asks `git check-attr` in the sandbox about paths, of the work tree or of a
+/// tree (`--source`, git 2.40; an older git leaves that case to the required filters).
+fn refuse_filtered(
     top: &Path,
     args: &[&str],
     filters: &BTreeSet<String>,
     timeout: Duration,
-    attributes: impl Fn(&str, &[u8]) -> io::Result<SandboxOutput>,
+    attributes: impl Fn(Option<&str>, &[u8]) -> io::Result<SandboxOutput>,
 ) -> io::Result<()> {
-    if filters.is_empty() || !matches!(args.first(), Some(&("switch" | "checkout" | "merge"))) {
+    if filters.is_empty() {
         return Ok(());
     }
+    // The container cannot read the user's own attributes file, so git in it would not see the filter.
+    let own = users_attributes(top, timeout)?;
+    if let Some(name) = own.and_then(|text| assigned(&text, filters)) {
+        return Err(filtered(name));
+    }
     let options = CaptureOptions::new()
-        .stdout_cap(16 * 1024 * 1024)
+        .stdout_cap(PATHS_CAP / 4)
         .stderr_cap(4096)
         .timeout(timeout);
-    // A word that names no tree (a new branch, a path) asks nothing.
-    for word in args[1..].iter().filter(|word| !word.starts_with("--")) {
-        let word = if *word == "-" { "@{-1}" } else { *word };
-        let tree = format!("{word}^{{tree}}");
-        let asked = [
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            tree.as_str(),
-        ];
-        let named = run_git_read(top, asked, &options)?;
-        if named.timed_out || !named.status.success() {
-            continue;
+    let listed = |asked: &[&str]| -> io::Result<Vec<u8>> {
+        let output = run_git_read(top, asked, &options)?;
+        if output.timed_out || output.stdout.truncated || !output.status.success() {
+            return Err(unlisted(&output.stderr.bytes));
         }
-        let tree = String::from_utf8_lossy(&named.stdout.bytes)
-            .trim()
-            .to_owned();
-        let asked = [
-            "grep",
-            "-q",
-            "-F",
-            "-e",
-            "filter=",
-            tree.as_str(),
-            "--",
-            ":(glob)**/.gitattributes",
-        ];
-        let marked = run_git_read(top, asked, &options)?;
-        // Status 1: no `.gitattributes` of the tree names a filter.
-        if marked.status.code() == Some(1) {
-            continue;
+        Ok(output.stdout.bytes)
+    };
+    // False where git could not answer.
+    let checked = |tree: Option<&str>, paths: &[u8]| -> io::Result<bool> {
+        let answered = attributes(tree, paths)?;
+        if answered.timed_out || answered.truncated {
+            return Err(unlisted(&answered.stderr));
         }
-        let asked = [
-            "ls-tree",
-            "-r",
-            "-z",
-            "--name-only",
-            "--full-tree",
-            tree.as_str(),
-        ];
-        let paths = run_git_read(top, asked, &options)?;
-        if paths.timed_out || !paths.status.success() {
-            return Err(unlisted(&paths.stderr.bytes));
-        }
-        let answered = attributes(&tree, &paths.stdout.bytes)?;
         if !answered.status.is_some_and(|status| status.success()) {
-            continue;
+            return if tree.is_some() {
+                Ok(false)
+            } else {
+                Err(unlisted(&answered.stderr))
+            };
         }
         // Each answer is the path, the attribute and its value, each ended by a NUL.
         let fields: Vec<&[u8]> = answered.stdout.split(|byte| *byte == 0).collect();
-        for answer in fields.as_chunks::<3>().0 {
-            if let Some(name) = filters.iter().find(|name| name.as_bytes() == answer[2]) {
+        for [_, _, value] in fields.as_chunks::<3>().0 {
+            if let Some(name) = filters.iter().find(|name| name.as_bytes() == *value) {
                 return Err(filtered(name));
             }
         }
+        Ok(true)
+    };
+    checked(None, &listed(&["ls-files", "-z"])?)?;
+    if !matches!(args.first(), Some(&("switch" | "checkout" | "merge"))) {
+        return Ok(());
+    }
+    // A word that names no tree (a new branch, a path) asks nothing.
+    for word in args[1..].iter().filter(|word| !word.starts_with("--")) {
+        let word = if *word == "-" { "@{-1}" } else { *word };
+        for tree in trees_named(top, word, &options)? {
+            let asked = [
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                "--full-tree",
+                tree.as_str(),
+            ];
+            checked(Some(&tree), &listed(&asked)?)?;
+        }
     }
     Ok(())
+}
+
+/// What `word` may stand for: what it names, or, for a branch not made yet, the remote branches of
+/// that name.
+fn trees_named(top: &Path, word: &str, options: &CaptureOptions) -> io::Result<Vec<String>> {
+    let tree = format!("{word}^{{tree}}");
+    let asked = [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        tree.as_str(),
+    ];
+    let mut named = run_git_read(top, asked, options)?;
+    if !named.status.success() {
+        let remote = format!("refs/remotes/*/{word}");
+        let asked = ["for-each-ref", "--format=%(objectname)", remote.as_str()];
+        named = run_git_read(top, asked, options)?;
+    }
+    if named.timed_out {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    if !named.status.success() {
+        return Ok(Vec::new());
+    }
+    let said = String::from_utf8_lossy(&named.stdout.bytes);
+    Ok(said.lines().map(str::to_owned).collect())
+}
+
+/// The user's own attributes file, if there is one.
+fn users_attributes(top: &Path, timeout: Duration) -> io::Result<Option<String>> {
+    let options = CaptureOptions::new()
+        .stdout_cap(4096)
+        .stderr_cap(4096)
+        .timeout(timeout);
+    let asked = ["config", "--get", "--path", "core.attributesFile"];
+    let set = run_git_read(top, asked, &options)?;
+    let file = match set.status.code() {
+        Some(0) => {
+            let said = String::from_utf8_lossy(&set.stdout.bytes);
+            PathBuf::from(said.trim_end_matches(['\r', '\n']))
+        }
+        // Not set: git reads the one in the user's config folder.
+        Some(1) => {
+            let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+            let folder = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| home().map(|home| PathBuf::from(home).join(".config")));
+            match folder {
+                Some(folder) => folder.join("git").join("attributes"),
+                None => return Ok(None),
+            }
+        }
+        _ => return Err(unlisted(&set.stderr.bytes)),
+    };
+    match std::fs::read(top.join(file)) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The first of `filters` that a line of an attributes file assigns.
+fn assigned<'a>(attributes: &str, filters: &'a BTreeSet<String>) -> Option<&'a String> {
+    attributes
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .filter_map(|word| word.strip_prefix("filter="))
+        .find_map(|name| filters.get(name))
 }
 
 fn filtered(filter: &str) -> io::Error {
@@ -645,6 +701,35 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(repo.join(".git").join("HEAD")).unwrap(),
             "ref: refs/heads/main\n"
+        );
+    }
+
+    #[test]
+    fn an_attributes_file_assigns_a_filter_by_its_whole_name() {
+        let filters = BTreeSet::from(["a.b".to_owned(), "lfs".to_owned()]);
+        assert_eq!(
+            assigned("*.bin -text filter=lfs\n", &filters).unwrap(),
+            "lfs"
+        );
+        assert_eq!(assigned("*.x filter=a.b", &filters).unwrap(), "a.b");
+        assert_eq!(
+            assigned("# *.bin filter=lfs\n*.c filter=lfsx -filter", &filters),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_configured_filter_that_no_file_uses_blocks_nothing() {
+        let dir = scratch();
+        let repo = dir.path().join("repo");
+        repository(&repo);
+        git(&repo, &["config", "filter.a.b.smudge", "cat"]);
+        let output = run_git_write(&repo, &["switch", "side"], None, MINUTE).unwrap();
+        assert!(
+            output.status.is_some_and(|status| status.success()),
+            "{}",
+            said(&output)
         );
     }
 
