@@ -230,3 +230,40 @@ function rejectPending(root: string, error: unknown, pending: Map<string, Pendin
   pending.delete(root);
   for (const item of list) item.reject(error);
 }
+
+export type WorkspaceStartupTaskPhase =
+  | "checkingDevShell"
+  | "running"
+  | "ready"
+  | "failed"
+  | "failedOptional"
+  | "waiting";
+
+/** Where one startup task stands. The host names the task that checks its dev shell, if it has one. */
+export function workspaceStartupTaskPhase(
+  task: Pick<WorkspaceStartupTask, "id" | "state" | "required">,
+  devShellTaskId?: string,
+): WorkspaceStartupTaskPhase {
+  switch (task.state) {
+    case "running":
+      return task.id === devShellTaskId ? "checkingDevShell" : "running";
+    case "ready":
+      return "ready";
+    case "failed":
+      return task.required ? "failed" : "failedOptional";
+    default:
+      return "waiting";
+  }
+}
+
+export type WorkspaceStartupPhase = "approvalRequired" | "failed" | "running" | "other";
+
+export function workspaceStartupPhase(state: string): WorkspaceStartupPhase {
+  if (state === "approval_required") return "approvalRequired";
+  return state === "failed" || state === "running" ? state : "other";
+}
+
+/** Only an approval or a failure waits on the user. */
+export function workspaceStartupNeedsUser(phase: WorkspaceStartupPhase): boolean {
+  return phase === "approvalRequired" || phase === "failed";
+}

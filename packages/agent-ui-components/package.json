@@ -7,6 +7,14 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/useTranscriptRows": {
+      "types": "./dist/components/useTranscriptRows.d.ts",
+      "import": "./dist/components/useTranscriptRows.js"
+    },
+    "./components/codeLines": {
+      "types": "./dist/components/codeLines.d.ts",
+      "import": "./dist/components/codeLines.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -142,6 +150,14 @@
     "./hooks/app/useAppAdminActions": {
       "types": "./dist/hooks/app/useAppAdminActions.d.ts",
       "import": "./dist/hooks/app/useAppAdminActions.js"
+    },
+    "./hooks/app/useAppSessionEvents": {
+      "types": "./dist/hooks/app/useAppSessionEvents.d.ts",
+      "import": "./dist/hooks/app/useAppSessionEvents.js"
+    },
+    "./hooks/app/useSessionViewState": {
+      "types": "./dist/hooks/app/useSessionViewState.d.ts",
+      "import": "./dist/hooks/app/useSessionViewState.js"
     },
     "./hooks/app/useAppEffects": {
       "types": "./dist/hooks/app/useAppEffects.d.ts",
@@ -422,6 +438,7 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "jsdom": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",

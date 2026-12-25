@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.1
+
+- **Fixed:** the Tauri host sends the preview's open, close, status and control one at a time, so a close cannot overtake an earlier play. Not built or run. (RightKit audit r12 V7)
+
+- **Fixed:** deleting words also removed the footage playing under an unlinked audio copy of the same source. Not built or run. (RightKit audit r12 V1)
+
+- **Fixed:** deleting a transcript selection that was placed in two or more places removed the wrong footage: each ripple delete shifted the next one. The spans are now merged and deleted latest first, in one undo step. Not built or run. (RightKit audit r12 V1)
+
+## 0.3.0
+
+- Added, moved from a host, not built or run: the engine's preset ids, shipped defaults, `MUSIC_LEVEL_DB`, `LUT_INTENSITY_PCT`, `recipeStages` and `musicChoiceId`; `retentionChart`, `shortsPlatform`, `modelKey`, `durationField(control, freeMaxS)`, `MAX_DURATION_S` and `PROMPT_MAX_DURATION_S` (a prompt's free shot stops at 30 s). `videoFinishingSettings` and `videoEditingSettings` also answer each control's value; `useVideoAssets` answers `ifCurrent`, `useVideoAssetGeneration` `durationField`; `useVideoBatchDelivery` takes `captureSelection` and `create` an `onCreated`; `useDemoCatalog`.
+- Added, not built or run: `underAudioEdit`, `hasSourceDuration`, `canSplitAtPlayhead` from `useTimelineGestures` and `engineHealth().state`.
+- Added, moved from a host, not built or run: `useNumberField`, `useGainSlider`, `parseNumberField`, `parseDuckDb` and `gainKeyStep` (`useDuckDraft` also answers a text setter); `batchRunState` and `batchProblem` (`useVideoBatchDelivery` answers `runAction`, `runBlocked` and `problem`); `clipWaveformBars`; `engineHealth`; `importComplete` (an `imported` bundle result answers `complete`); `menuSelection` and `dropSlotTimeS` (`useTimelineGestures` answers `selectForMenu`); `isHdrPreset` and `hdrPresetUnavailable`; `progressViewModel` answers `renderOutTimeMs`; `unlistedChoices` and `hostDetail`. `useVideoTimelineEditor` no longer needs a `previewHost`.
+- Changed: a waveform whose source duration is unknown or zero has no bars (`clipWaveformBars`).
+- Breaking: `useVideoBatchDelivery().create` takes a callback, `onCreated(id)`, run only while the person is still on the selection they created from.
+- Breaking: `durationField(control, freeMaxS)` needs the limit of a model without limits.
+- Breaking: `clipEditOptions(model, clip, caps)` needs the engine's capability report, and also answers `canSplit` and `canSlip`.
+
+Breaking: the package ships no screens, styles or wording. A host draws its own editor and pages and passes its words in.
+
+- Removed: every component (`TimelineEditorView`, `Timeline`, the inspectors and panels, `NativePlayer`, `StagePlayer`, `useTimelinePreview`, `RangePreview`, `DesktopWorkspace`, the pages, `OnboardingGate`, `DemoSettings`, `PlayheadIndicator`), the UI pieces and icons, `./styles.css`, `./app.css`, `configureLegal` and the legal gate's copy and look, `setHostAppName`, `framingLabel`, `CAPTION_STYLES`, `HDR_UNAVAILABLE_NOTICE`, `phaseLabel` and the capability reasons (`unsupported`). Dependencies on `@rightkit/legal`, `legal-ui` and `onboarding` go with them.
+- Added: `useNativePlayback` and `useStagePlayback` (the playback session logic of the former players), and `timecode` on the root entry.
+- Added: `planTrimTo` (a typed source trim, clamped) and `MIN_TRIM_S` on the root entry.
+- The host passes words: `editorShortcuts({ group, labels })`, `createModelsBackend(words)`, `createHostSettingsBackend(staleMessage)`, `createUpdates(deferReason)` (was `updates`), `setPickerWords(words)`, `demoErrorMessage(e, fallback)`, `progressViewModel(progress, failedMessage, ...)` and `useVideoRecipe({ words, ... })`.
+- Added: the clip editor rules a host screen needs, as pure functions and headless hooks: colour grade editing (`useColourGrade` and the colour maths), timeline zoom, lanes, drag planning, split and remove (`useTimelineGestures`), clip thumbnails and waveform peaks (`useClipThumbnails`, `useWaveformPeaks`), transcript word editing (`useTranscriptEditor`, `cueIndexAt`), inspector units (`underAudio`, `planTitleTiming` and the rest), change review (`useChangeReview`, `changeGroups`), caption correction (`useCaptionCorrections`), `applyEdit`, range and seek playback (`useRangePlayback`, `useSeekRequest`), project card facts (`projectDisplayName`, `projectAge`, `projectStatus`) and demo session view rules (`demoView`, `useDemoAction`). The playback hooks return `toggleLoop`; the stage one also `errorSummary`, the native one `silent`.
+- Added: render card facts (`renderAspect`, `renderLoudness`, `qaVerdict`, `failedQaChecks`), `retentionAt`, `readinessCheck` and `dragPreview` on the root entry, and `demoActive` on `./app`. `renderAspect` reports a square render as `1:1`.
+- The host names the theme storage key: call `installThemeStore(storageKey)` before anything reads `themeStore`.
+- An assembly failure without a message now carries `message: null`; an audio lane's label is its track role.
+
 ## 0.2.2
 
 - Export project and assembly hooks from `@rightkit/video-ui/app`. The existing workspace uses them. Hosts can supply their own navigation, notices, copy and layout.

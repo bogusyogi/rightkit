@@ -22,5 +22,13 @@ final class TrashPolicyTests: XCTestCase {
         XCTAssertEqual(policy.refusal(for: "/Library/Caches"), .outsideAllowedLocations)
         XCTAssertEqual(policy.refusal(for: "/Library/Caches/com.apple.x"), .appleItem)
     }
+
+    func testMovingTheHelperOrAFolderAboveItTakesItAway() {
+        let helper = "/Library/PrivilegedHelperTools/com.example.helper"
+        XCTAssertTrue(RightKitTrashPolicy.takesAway(helper, moving: helper))
+        XCTAssertTrue(RightKitTrashPolicy.takesAway(helper, moving: "/Library/PrivilegedHelperTools"))
+        XCTAssertFalse(RightKitTrashPolicy.takesAway(helper, moving: helper + ".plist"))
+        XCTAssertFalse(RightKitTrashPolicy.takesAway(helper, moving: "/Library/PrivilegedHelperTools/com.example"))
+    }
 }
 #endif

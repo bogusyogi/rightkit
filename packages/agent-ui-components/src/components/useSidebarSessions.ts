@@ -99,8 +99,8 @@ export function useSidebarSessions({
   };
 }
 
-export function executionBackendSelection<W extends { backendId: string }>(
-  registry: { defaultBackend?: string | null } | null | undefined,
+export function executionBackendSelection<W extends { backendId: string }, B extends { enabled: boolean }>(
+  registry: { defaultBackend?: string | null; backends?: readonly B[] } | null | undefined,
   requested: string | null | undefined,
   workspaces: readonly W[],
 ) {
@@ -109,6 +109,15 @@ export function executionBackendSelection<W extends { backendId: string }>(
   return {
     defaultBackend,
     selectedBackend,
+    enabledBackends: (registry?.backends ?? []).filter((backend) => backend.enabled),
     matchingExecutionWorkspaces: workspaces.filter((workspace) => workspace.backendId === selectedBackend),
   };
+}
+
+/** Changing the backend drops the chosen workspace, because a workspace belongs to one backend. */
+export function withExecutionBackend<C extends { executionBackend: string; executionWorkspaceId: string }>(
+  controls: C,
+  executionBackend: string,
+): C {
+  return { ...controls, executionBackend, executionWorkspaceId: "" };
 }

@@ -78,5 +78,16 @@ export function useStorageSettingsModel({ active, confirm, onError }: {
       setPhase("idle");
     }
   };
-  return { status, busy: current.phase === "working", pending: current.phase !== "idle", result, compact };
+  const busy = current.phase === "working";
+  return {
+    status,
+    busy,
+    pending: current.phase !== "idle",
+    result,
+    /** The reason the database cannot be compacted now; null when it can, or none is known yet. */
+    ineligibleReason: status && !status.eligible && status.reason ? status.reason : null,
+    /** Compact is offered only when the database is eligible and no compaction is running. */
+    canCompact: !busy && !!status?.eligible,
+    compact,
+  };
 }

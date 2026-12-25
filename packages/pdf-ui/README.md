@@ -66,4 +66,4 @@ Hide the built-in bar with `findBar={false}`, render your controls in the `toolb
 
 ## Known issues
 
-- The host must serve the pdf.js worker and wasm files. `configurePdfJs({ workerSrc })` sets the worker URL; without it the worker resolves from `pdfjs-dist/build/pdf.worker.min.mjs` through `new URL(..., import.meta.url)`. `configurePdfJs({ wasmUrl })` only changes what `pdfWasmUrl()` returns (default `/pdfjs/`); `PdfViewer` does not read it, so pass `documentOptions={{ wasmUrl }}` to it. `PdfViewer` does not read files itself.
+- The host must serve the pdf.js worker and wasm files. `configurePdfJs({ workerSrc })` sets the worker URL; without it the worker resolves to the package's own `@rightkit/pdf-ui/worker` through `new URL(..., import.meta.url)`. That worker is pdf.js's with one macOS image-mask memory fix. `configurePdfJs({ wasmUrl })` only changes what `pdfWasmUrl()` returns (default `/pdfjs/`); `PdfViewer` does not read it, so pass `documentOptions={{ wasmUrl }}` to it. `PdfViewer` does not read files itself.

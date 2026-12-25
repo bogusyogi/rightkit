@@ -14,6 +14,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { Document, Theme, Style } from '@eigenpal/docx-editor-core/types/document';
 
 import { type FormattingAction, type SelectionFormatting } from './Toolbar';
+import { DocumentStep } from './DocxEditor/documentStep';
+import { COMMITS_EDIT } from './DocxEditor/HiddenProseMirror';
 import type { NewLists } from './DocxEditor/newLists';
 import type { AgentPanelOptions } from './DocxEditor/types';
 import { useOutlineSidebar } from './DocxEditor/hooks/useOutlineSidebar';
@@ -45,8 +47,8 @@ import { OUTLINE_BUTTON_RESERVED_SPACE, OUTLINE_RESERVED_SPACE } from './Documen
 import { SIDEBAR_DOCUMENT_SHIFT } from './sidebar/constants';
 import { useCommentSidebarItems, type CommentCallbacks } from '../hooks/useCommentSidebarItems';
 import { useTrackedChanges } from '../hooks/useTrackedChanges';
-import { type EditorState as PMEditorState } from 'prosemirror-state';
-import { redoDepth, undoDepth } from 'prosemirror-history';
+import type { EditorState as PMEditorState, Transaction } from 'prosemirror-state';
+import { closeHistory, redoDepth, undoDepth } from 'prosemirror-history';
 import type { ReactSidebarItem } from '../plugin-api/types';
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 import type { Translations } from '@eigenpal/docx-editor-i18n';
@@ -59,7 +61,6 @@ import { DocumentAgent } from '../coreAgent';
 import { DefaultLoadingIndicator, DefaultPlaceholder, ParseError } from './DocxEditorHelpers';
 import { type DocxInput, onFontsLoaded } from '../coreUtils';
 import { useTableSelection } from '../hooks/useTableSelection';
-import { useDocumentHistory } from '../hooks/useHistory';
 
 // Extension system
 import { createStarterKit } from '@eigenpal/docx-editor-core/prosemirror/extensions';
@@ -476,6 +477,9 @@ import {
   createComment,
 } from './DocxEditor/commentFactories';
 
+/** Read mode shows comments and changes without their controls. */
+const READ_MODE_CALLBACKS: CommentCallbacks = {};
+
 /**
  * DocxEditor - Complete DOCX editor component
  */
@@ -580,6 +584,10 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     setFloatingCommentBtn,
     cleanOrphanedCommentsTimerRef,
     cleanOrphanedComments,
+    noteMarkedComments,
+    keepCoveredComments,
+    commentPlacesRef,
+    hadCommentsRef,
   } = useCommentManagement({
     commentsProp,
     onCommentDelete,
@@ -628,12 +636,12 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const contentChangeSubscribersRef = useRef(new Set<(doc: Document) => void>());
   const selectionChangeSubscribersRef = useRef(new Set<(s: SelectionState | null) => void>());
 
-  // History hook for undo/redo - start with null document
-  const history = useDocumentHistory<Document | null>(initialDocument || null, {
-    maxEntries: 100,
-    groupingInterval: 500,
-    enableKeyboardShortcuts: true,
-  });
+  // The current document. Its undo history is the body editor's own, see `DocumentStep`.
+  const [currentDocument, setCurrentDocument] = useState<Document | null>(initialDocument || null);
+  const history = useMemo(
+    () => ({ state: currentDocument, push: setCurrentDocument, reset: setCurrentDocument }),
+    [currentDocument]
+  );
 
   // Extension manager — built once, provides schema + plugins + commands
   const extensionManager = useMemo(() => {
@@ -678,6 +686,9 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   // Keep history.state accessible in stable callbacks without stale closures
   const historyStateRef = useRef(history.state);
   historyStateRef.current = history.state;
+  // Rises with every edit outside the body text, which the engine's change list does not know.
+  const structureVersionRef = useRef(0);
+  const commitHeaderFooterRef = useRef(() => {});
   // Track current border color/width for border presets (like Google Docs)
   const borderSpecRef = useRef({ style: 'single', size: 4, color: { rgb: '000000' } });
   // Cache style resolver to avoid recreating on every selection change
@@ -748,6 +759,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     onError,
     resetForNewDocument,
     commentsLoadedRef,
+    noteMarkedComments,
   });
 
   const newListsRef = useRef<NewLists>(new Map());
@@ -763,10 +775,14 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     handleInsertImageClick,
     handleImageFileChange,
   } = useFileIO({
-    agentRef,
+    documentRef: historyStateRef,
+    commitHeaderFooterRef,
+    structureVersionRef,
     pagedEditorRef,
     containerRef,
     comments,
+    commentPlacesRef,
+    hadCommentsRef,
     newListsRef,
     documentName,
     onSave,
@@ -819,6 +835,8 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
 
   const pushDocument = useCallback(
     (document: Document) => {
+      // The ref is set at once: a second edit before the next render builds on this one.
+      historyStateRef.current = document;
       history.push(document);
       return document;
     },
@@ -830,14 +848,49 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   // They must report a change too, or the host never learns there is something to save.
   const pushEdit = useCallback(
     (next: Document) => {
-      pushDocument(next);
-      onChange?.(next);
+      const view = pagedEditorRef.current?.getView();
+      const current = historyStateRef.current;
+      if (!view || !current) {
+        pushDocument(next);
+        onChange?.(next);
+        return;
+      }
+      // A step of its own in the body's undo history. `handleDocumentChange` applies it.
+      // The header being written may be closed after read mode was switched on: it is not lost.
+      const tr = view.state.tr.step(DocumentStep.between(current, next));
+      view.dispatch(closeHistory(tr).setMeta(COMMITS_EDIT, true));
+      // The control used for the edit may be gone: undo must find the editor under the cursor.
+      if (!hfEditorRef.current) view.focus();
     },
     [onChange, pushDocument]
   );
 
+  /** Reply, resolve and the like change no text, but the file must be saved all the same. */
+  const editComments = useCallback(
+    (update: React.SetStateAction<Comment[]>) => {
+      setComments(update);
+      if (historyStateRef.current) onChange?.(historyStateRef.current);
+    },
+    [onChange, setComments]
+  );
+
   const handleDocumentChange = useCallback(
-    (newDocument: Document) => {
+    (changedDocument: Document, transaction?: Transaction) => {
+      let newDocument = changedDocument;
+      if (transaction && historyStateRef.current) {
+        // The body text comes from the editor, everything else from the latest document.
+        let latest = historyStateRef.current;
+        for (const step of transaction.steps) {
+          if (!(step instanceof DocumentStep)) continue;
+          latest = step.applyTo(latest);
+          structureVersionRef.current += 1;
+        }
+        const { content } = changedDocument.package.document;
+        newDocument = {
+          ...latest,
+          package: { ...latest.package, document: { ...latest.package.document, content } },
+        };
+      }
       pushDocument(newDocument);
       onChange?.(newDocument);
       // Fan out to bridge subscribers (errors in one don't break the others).
@@ -910,7 +963,10 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   });
 
   useKeyboardShortcuts({
+    containerRef,
     pagedEditorRef,
+    undoActiveEditor,
+    redoActiveEditor,
     disableFindReplaceShortcuts,
     findReplace,
     hyperlinkDialog,
@@ -1023,6 +1079,8 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     scrollContainerRef,
     editorContentRef,
     i18n,
+    readOnly,
+    keepCoveredComments,
     onAddComment: useCallback(
       ({ from, to, yPos }: { from: number; to: number; yPos: number | null }) => {
         setCommentSelectionRange({ from, to });
@@ -1039,6 +1097,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const {
     showPageSetup,
     setShowPageSetup,
+    pageSetupProps,
     handleOpenPageSetup,
     handleLeftMarginChange,
     handleRightMarginChange,
@@ -1052,8 +1111,9 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   } = usePageSetupControls({
     document: history.state,
     readOnly,
-    handleDocumentChange,
+    pushDocument: pushEdit,
     getActiveEditorView,
+    getBodyView: useCallback(() => pagedEditorRef.current?.getView(), []),
   });
 
   const { scrollPageInfo, setScrollPageInfo } = useScrollPageInfo({
@@ -1100,6 +1160,8 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     loadBuffer,
     comments,
     setComments,
+    editComments,
+    keepCoveredComments,
     setShowCommentsSidebar,
     contentChangeSubscribersRef,
     selectionChangeSubscribersRef,
@@ -1118,13 +1180,15 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     firstPageHeaderContent,
     firstPageFooterContent,
     handleHeaderFooterDoubleClick,
-    handleHeaderFooterSave,
-    handleBodyClick,
+    commitHeaderFooter,
+    closeHeaderFooter,
     handleRemoveHeaderFooter,
     getHfTargetElement,
   } = useHeaderFooterEditing({
     document: history.state,
+    documentRef: historyStateRef,
     pushDocument: pushEdit,
+    focusBody: useCallback(() => pagedEditorRef.current?.focus(), []),
     hfEditorRef,
     containerRef,
     initialSectionProperties,
@@ -1134,6 +1198,11 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     hfEditIsFirstPage,
     setHfEditIsFirstPage,
   });
+  commitHeaderFooterRef.current = commitHeaderFooter;
+  // The header editor has a document of its own, which read mode does not guard.
+  useEffect(() => {
+    if (readOnly) closeHeaderFooter();
+  }, [readOnly, closeHeaderFooter]);
 
   // Container styles - using overflow: auto so sticky toolbar works
   const containerStyle: CSSProperties = {
@@ -1159,12 +1228,12 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
     onCommentReply: (id, text) => {
       const reply = createComment(text, author, id);
       const parent = comments.find((c) => c.id === id);
-      setComments((prev) => [...prev, reply]);
+      editComments((prev) => [...prev, reply]);
       if (parent) onCommentReply?.(reply, parent);
     },
     onCommentResolve: (id) => {
       const target = comments.find((c) => c.id === id);
-      setComments((prev) => prev.map((c) => (c.id === id ? { ...c, done: true } : c)));
+      editComments((prev) => prev.map((c) => (c.id === id ? { ...c, done: true } : c)));
       // Collapse the card to its checkmark marker immediately. Resolving
       // doesn't go through a PM transaction, so the cursor-based collapse
       // path wouldn't fire; do it explicitly. Cascades into the highlight
@@ -1175,11 +1244,11 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
       if (target) onCommentResolve?.({ ...target, done: true });
     },
     onCommentUnresolve: (id) => {
-      setComments((prev) => prev.map((c) => (c.id === id ? { ...c, done: undefined } : c)));
+      editComments((prev) => prev.map((c) => (c.id === id ? { ...c, done: undefined } : c)));
     },
     onCommentDelete: (id) => {
       const target = comments.find((c) => c.id === id);
-      setComments((prev) => prev.filter((c) => c.id !== id && c.parentId !== id));
+      editComments((prev) => prev.filter((c) => c.id !== id && c.parentId !== id));
       // Remove the comment mark from PM to clear the yellow highlight
       const view = pagedEditorRef.current?.getView();
       if (view) {
@@ -1236,7 +1305,10 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
       if (view) rejectChange(from, to)(view.state, view.dispatch);
     },
     onTrackedChangeReply: (revisionId, text) => {
-      setComments((prev) => [...prev, createComment(text, author, revisionId)]);
+      editComments((prev) => [
+        ...prev,
+        { ...createComment(text, author), revisionParentId: revisionId },
+      ]);
     },
   };
 
@@ -1260,9 +1332,9 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
   const commentSidebarItems = useCommentSidebarItems({
     comments,
     trackedChanges,
-    callbacks: stableCallbacks,
+    callbacks: readOnly ? READ_MODE_CALLBACKS : stableCallbacks,
     showResolved: showCommentsSidebar,
-    isAddingComment: showCommentsSidebar ? isAddingComment : false,
+    isAddingComment: showCommentsSidebar && !readOnly && isAddingComment,
     addCommentYPosition,
   });
 
@@ -1554,12 +1626,14 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
           firstPageHeaderContent={firstPageHeaderContent}
           firstPageFooterContent={firstPageFooterContent}
           hfEditPosition={hfEditPosition}
-          setHfEditPosition={setHfEditPosition}
           hfEditIsFirstPage={hfEditIsFirstPage}
           onHeaderFooterDoubleClick={handleHeaderFooterDoubleClick}
-          onHeaderFooterSave={handleHeaderFooterSave}
+          keepCoveredComments={keepCoveredComments}
+          onHeaderFooterEdit={() => {
+            if (historyStateRef.current) onChange?.(historyStateRef.current);
+          }}
           onRemoveHeaderFooter={handleRemoveHeaderFooter}
-          onBodyClick={handleBodyClick}
+          onBodyClick={closeHeaderFooter}
           getHfTargetElement={getHfTargetElement}
           zoom={state.zoom}
           readOnly={readOnly}
@@ -1650,6 +1724,7 @@ export const DocxEditor = forwardRef<DocxEditorRef, DocxEditorProps>(function Do
           showPageSetup={showPageSetup}
           onPageSetupClose={() => setShowPageSetup(false)}
           onPageSetupApply={handlePageSetupApply}
+          pageSetupProps={pageSetupProps}
           document={history.state}
           footnotePropsOpen={footnotePropsOpen}
           onFootnotePropsClose={() => setFootnotePropsOpen(false)}

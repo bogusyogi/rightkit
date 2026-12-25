@@ -172,6 +172,8 @@ export interface RecentRowActions {
   editingId: string;
   /** The text being fixed. */
   draft: string;
+  /** The draft holds more than space: `saveEdit` would act. */
+  canSaveEdit: boolean;
   setDraft(text: string): void;
   /** Whether a row shows its original (not polished) text. */
   isShowingRaw(id: string): boolean;
@@ -262,6 +264,7 @@ export function useRecentRowActions(options: UseRecentRowActionsOptions): Recent
     copiedId,
     editingId,
     draft,
+    canSaveEdit: draft.trim() !== "",
     setDraft,
     isShowingRaw: (id) => !!showRaw[id],
     actionError,

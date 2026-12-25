@@ -37,6 +37,11 @@ public final class CloudWorkspaceListModel {
         ["ready", "active"].contains(workspace.state)
     }
 
+    /// Why provisioning failed; nil for a workspace that has not failed.
+    public static func failure(of workspace: CloudWorkspace) -> String? {
+        workspace.state == "failed" ? workspace.error : nil
+    }
+
     private func cursorKey(_ workspaceID: String) -> String { cursorKeyPrefix + workspaceID }
 
     public func load() async {
@@ -122,6 +127,13 @@ public final class CloudWorkspaceListModel {
             errorMessage = error.localizedDescription
             return nil
         }
+    }
+
+    /// Starts a session, hands its id to `opened`, then reads the workspace again.
+    public func openSession(_ workspace: CloudWorkspace, opened: @MainActor (_ sessionID: String) -> Void) async {
+        guard let sessionID = await startSession(workspace) else { return }
+        opened(sessionID)
+        await refresh(workspace.id)
     }
 
     public func refresh(_ workspaceID: String) async {

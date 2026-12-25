@@ -1,4 +1,5 @@
 // Sidebar label visibility, forwarding addresses, the vacation responder and Gmail filters.
+import { useEffect } from "react";
 import { useAppStore } from "../store/index.js";
 import { createFilterFull, deleteFilter, listFilters, replaceFilter, updateVacation } from "../lib/ipc.js";
 import { userLabelsOf } from "../lib/mail.js";
@@ -34,11 +35,13 @@ function isoDay(ms: string | null | undefined): string {
   return `${year}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function localDayMs(day: string): string {
+// The end day is the last day of the reply. Gmail answers only mail received before `endTime`, so
+// that is the start of the following day.
+function localDayMs(day: string, daysAfter = 0): string {
   const [y, m, d] = day.split("-").map(Number);
   // The Date(y, m, d) constructor maps years 0-99 to 1900-1999, so set the year explicitly.
   const date = new Date(0);
-  date.setFullYear(y, m - 1, d);
+  date.setFullYear(y, m - 1, d + daysAfter);
   date.setHours(0, 0, 0, 0);
   return String(date.getTime());
 }
@@ -67,7 +70,7 @@ export function useVacationSettings() {
       }
       const start = current.startTime ? Number(current.startTime) : null;
       const end = current.endTime ? Number(current.endTime) : null;
-      if (start != null && end != null && start > end) {
+      if (start != null && end != null && start >= end) {
         setErr(mailLabels().vacationDatesReversed);
         return;
       }
@@ -80,16 +83,23 @@ export function useVacationSettings() {
       .finally(() => setVacationSaving(false));
   }
 
+  const startDay = isoDay(current.startTime);
+  const endDay = isoDay(current.endTime && String(Number(current.endTime) - 1));
+
   return {
     account,
     value: current,
     /** Edit fields; nothing is sent until save. */
     set: (patch: Partial<typeof current>) => setVacation({ ...current, ...patch }),
     /** Values for date inputs, "" when unset. */
-    startDay: isoDay(current.startTime),
-    endDay: isoDay(current.endTime),
+    startDay,
+    endDay,
+    /** The latest start the end date allows; undefined when no end is set. */
+    startMax: endDay || undefined,
+    /** The earliest end the start date allows; undefined when no start is set. */
+    endMin: startDay || undefined,
     setStartDay: (day: string) => setVacation({ ...current, startTime: day ? localDayMs(day) : null }),
-    setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day) : null }),
+    setEndDay: (day: string) => setVacation({ ...current, endTime: day ? localDayMs(day, 1) : null }),
     saving: vacationSaving,
     save,
   };
@@ -98,7 +108,10 @@ export function useVacationSettings() {
 export type FilterAction = { kind: "trash" } | { kind: "skip-inbox" } | { kind: "label"; name: string };
 
 /** The filter builder and the account's filters, or null with no account. */
-export function useFilterSettings() {
+export function useFilterSettings({ onEditStart }: {
+  /** Runs when the form is filled to edit a filter, so the host can bring it into view. */
+  onEditStart?: () => void;
+} = {}) {
   const activeAccount = useAppStore((s) => s.activeAccount);
   const fb = useAppStore((s) => s.fb);
   const setFb = useAppStore((s) => s.setFb);
@@ -107,6 +120,10 @@ export function useFilterSettings() {
   const labels = useAppStore((s) => s.labels);
   const setErr = useAppStore((s) => s.setErr);
   const showUndo = useAppStore((s) => s.showUndo);
+  const startedId = activeAccount && fb.editing?.account === activeAccount ? fb.editing.id : null;
+  useEffect(() => {
+    if (startedId) onEditStart?.();
+  }, [startedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!activeAccount) return null;
   const account = activeAccount;

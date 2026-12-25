@@ -107,6 +107,16 @@ export type ComposeState = {
   keep?: boolean;
   /** Mark of the content the Gmail draft last received; kept with the local copy. */
   gmailSynced?: string;
+  /** Only in the stored copy: the message was sent, so after a quit or a crash it is held again, then goes. */
+  hold?: SendHold;
+};
+export type SendHold = {
+  /** When it may go (epoch ms). */
+  until: number;
+  accountId: string;
+  /** The sender as the request had it, with the alias's name. */
+  from: string;
+  archiveRef: { account_id: string; thread_id: string } | null;
 };
 export type PendingSend = {
   req: SendReq;
@@ -116,6 +126,8 @@ export type PendingSend = {
   /** Send & Archive: the thread, and whether archiving it worked. */
   archiveRef: { account_id: string; thread_id: string } | null;
   archived: Promise<boolean>;
+  /** Stored with the local copy. */
+  hold: SendHold;
   /** Whether the local copy was written. */
   saved: Promise<boolean>;
 };
@@ -218,7 +230,8 @@ export interface AppFields {
   savedSearches: SavedSearch[];
   counts: UnreadCounts;
   draftCount: number;
-  showImages: boolean;
+  /** The reader's choice for the open conversation; null while the rule for each sender decides. */
+  showImages: boolean | null;
   reloadKey: number;
   selected: globalThis.Set<string>;
   destructiveOn: boolean;
@@ -258,7 +271,8 @@ export interface AppFields {
   minimized: ComposeState[];
   aliases: SendAsInfo[];
   sending: boolean;
-  pendingSend: PendingSend | null;
+  /** Sent messages still inside their Undo time, oldest first. */
+  pendingSends: PendingSend[];
   presend: Presend | null;
   scheduleOpen: boolean;
   scheduleAt: string;
@@ -340,6 +354,8 @@ export interface AppFields {
   listMgrOpen: boolean;
   recipientSug: RecipientSug | null;
   contactGroups: ContactGroup[];
+  /** The contact groups of the open draft's account; `contactGroups` is the Contacts screen's. */
+  composeGroups: ContactGroup[];
   contactsQuery: string;
   contactsBusy: boolean;
   contactDupes: ContactDupes | null;
@@ -361,7 +377,8 @@ export interface AppActions {
   minimizeCompose: () => void;
   restoreCompose: (nonce: number) => void;
   openCompose: () => void;
-  openComposeTo: (to: string, subject: string, body: string) => void;
+  /** `body` is plain text; `bodyHtml`, when given, is what the message holds instead. */
+  openComposeTo: (to: string, subject: string, body: string, bodyHtml?: string) => void;
   openReply: (m: ThreadMessage, all: boolean) => void;
   openForward: (m: ThreadMessage) => void;
   refresh: () => Promise<void>;

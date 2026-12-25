@@ -12,6 +12,8 @@ import {
   type BotProfileView,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types";
+import { atLeastOne } from "@rightkit/agent-ui-core/lib/utils";
+import { removeTrigger, toggleTriggerPaused } from "./botsTriggers.js";
 
 export type TriggerKind = "cron" | "once" | "interval" | "monitor";
 
@@ -37,17 +39,6 @@ export function blankBot(): BotProfileView {
 function triggerExpression(kind: TriggerKind, expression: string) {
   void kind;
   return expression.trim();
-}
-
-export function splitTrigger(expression: string | null | undefined): {
-  kind: TriggerKind;
-  expression: string;
-} {
-  const value = expression?.trim() ?? "";
-  for (const kind of ["once", "interval", "monitor"] as const) {
-    if (value.startsWith(`${kind}:`)) return { kind, expression: value.slice(kind.length + 1) };
-  }
-  return { kind: "cron", expression: value };
 }
 
 export interface BotsPaneLabels {
@@ -145,6 +136,16 @@ export function useBotsPane({
     }
   };
 
+  const startCreate = () => {
+    setDraft(blankBot());
+    setEditingExisting(false);
+    setTriggerValue("");
+  };
+  const startEdit = (target: BotProfileView) => {
+    setDraft(target);
+    setEditingExisting(true);
+    setTriggerValue("");
+  };
   const saveDraft = () =>
     void perform(editingExisting ? labels.save : labels.create, async () => {
       if (!draft) return;
@@ -175,6 +176,13 @@ export function useBotsPane({
     setDraft({ ...draft, triggers: [...(draft.triggers ?? []), trigger] });
     setTriggerValue("");
   };
+
+  const editDraft = (patch: Partial<BotProfileView>) => setDraft((current) => current && { ...current, ...patch });
+  const setDraftConcurrencyCap = (text: string) => editDraft({ concurrencyCap: atLeastOne(text) });
+  const toggleDraftTrigger = (triggerId: string) =>
+    setDraft((current) => current && { ...current, triggers: toggleTriggerPaused(current.triggers, triggerId) });
+  const removeDraftTrigger = (triggerId: string) =>
+    setDraft((current) => current && { ...current, triggers: removeTrigger(current.triggers, triggerId) });
 
   const runNow = (target: BotProfileView) =>
     void perform(labels.run, async () => {
@@ -222,8 +230,18 @@ export function useBotsPane({
     setImportText,
     draft,
     setDraft,
+    editDraft,
+    setDraftConcurrencyCap,
+    toggleDraftTrigger,
+    removeDraftTrigger,
     editingExisting,
-    setEditingExisting,
+    startCreate,
+    startEdit,
+    canRun: Boolean(profile?.enabled) && !busy,
+    canAddTrigger: Boolean(triggerValue.trim()),
+    canImport: Boolean(importText.trim()) && !busy,
+    /** A saved bot keeps its id. */
+    isFieldLocked: (field: string) => editingExisting && field === "id",
     triggerKind,
     setTriggerKind,
     triggerValue,

@@ -18,6 +18,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createShell } from "@rightkit/tauri-shell";
 import { pickFile, pickFiles, pickFolder } from "@rightkit/tauri/dialog";
 import type { EngineFrame } from "../lib/progress.js";
+import { orderedQueue } from "../lib/ordered.js";
 import type { PlaybackMeta, VideoEngineHello, VideoEngineState, VideoEngineStatus, VideoHost } from "../host.js";
 
 /** Created on first use (outside a Tauri webview createShell throws, so building the host must not call it). */
@@ -38,6 +39,12 @@ export const shell = lazy(() => createShell());
 
 /** The Tauri `VideoHost`, `app` part included. Building it touches no Tauri API; the first call does. */
 export function tauriVideoHost(): Required<VideoHost> {
+  // The session commands run off the main thread in no fixed order; queued here so that a close
+  // cannot overtake an open or a play made before it.
+  const session = orderedQueue();
+  // The last open or close asked for.
+  let newest = 0;
+  const close = () => session(() => invoke<void>("playback_close"));
   return {
     engine: {
       // Tagged call from @rightkit/tauri-shell: events echo the tag, failures reject typed.
@@ -67,11 +74,23 @@ export function tauriVideoHost(): Required<VideoHost> {
       },
     },
     playback: {
-      open: (params) => invoke<PlaybackMeta>("playback_open", { params, toolsDir: null }),
+      open: (params) => {
+        const mine = ++newest;
+        return session(
+          () => invoke<PlaybackMeta>("playback_open", { params, toolsDir: null }),
+          // It answered after the page was told it failed: close it, unless something newer was asked.
+          () => {
+            if (mine === newest) close().catch(() => undefined);
+          },
+        );
+      },
       refreshFinishing: (dir) => invoke<PlaybackMeta | null>("playback_refresh_finishing", { dir, toolsDir: null }),
-      close: () => invoke<void>("playback_close"),
-      status: () => invoke<PlaybackMeta>("playback_status"),
-      control: (cmd, value, value2) => invoke<PlaybackMeta>("playback_control", { cmd, value, value2 }),
+      close: () => {
+        newest += 1;
+        return close();
+      },
+      status: () => session(() => invoke<PlaybackMeta>("playback_status")),
+      control: (cmd, value, value2) => session(() => invoke<PlaybackMeta>("playback_control", { cmd, value, value2 })),
       frame: () => invoke<ArrayBuffer | Uint8Array>("playback_frame"),
       setGain: (value) => invoke<number>("playback_set_gain", { value }),
     },

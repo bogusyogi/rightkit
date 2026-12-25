@@ -660,6 +660,11 @@ export interface UpdateFlowOptions {
   legacyStorageKeys?: readonly string[];
   /** Receives a fixed event name when an install fails, for example `update:install-failed`. */
   logEvent?: (event: 'update:install-failed') => void;
+  /**
+   * The app sells nothing: the release status never raises `license-required`, and its newer version is offered as
+   * the manual download whichever tier it names. Pair it with the native free update host.
+   */
+  everyReleaseIsFree?: boolean;
 }
 /** The flow's own state. The host maps it to its UI; the native `UpdateState` above is the host's status. */
 export type UpdateFlowState =
@@ -733,7 +738,9 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
   };
 
   const latestProVersion = (): Promise<string | null> =>
-    proUpdateVersion({ currentVersion: appVersion, readStatus: () => native.releaseStatus() });
+    options.everyReleaseIsFree
+      ? Promise.resolve(null)
+      : proUpdateVersion({ currentVersion: appVersion, readStatus: () => native.releaseStatus() });
 
   const checkCacheStore: CheckCacheStore = {
     async read() {
@@ -792,9 +799,13 @@ export function createUpdateFlow(options: UpdateFlowOptions): UpdateFlow {
   ): Promise<UpdateFlowState> => {
     try {
       const status = await native.releaseStatus();
-      const version = status.patchVersion?.trim() ?? '';
+      let version = status.patchVersion?.trim() ?? '';
+      const feature = status.updateVersion?.trim() ?? '';
+      if (options.everyReleaseIsFree && feature && isNewerThanRunning(feature)) {
+        if (!isNewerThanRunning(version) || isNewerVersion(feature, version)) version = feature;
+      }
       if (!version || !isNewerThanRunning(version)) {
-        if (status.updateVersion && isNewerThanRunning(status.updateVersion)) {
+        if (!options.everyReleaseIsFree && status.updateVersion && isNewerThanRunning(status.updateVersion)) {
           setLatestVersion(status.updateVersion);
           setLatestTier?.('update');
           setUpdateState('license-required');

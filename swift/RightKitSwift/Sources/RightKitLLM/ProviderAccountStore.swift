@@ -110,6 +110,9 @@ public final class ProviderAccountStore {
         }
     }
 
+    /// Accounts that sign in with a saved key.
+    public var apiKeyAccountCount: Int { accounts.filter { $0.authMode == .apiKey }.count }
+
     /// The models this account's key reaches, which also proves the connection.
     public func availableModels(for account: ProviderAccount, gate: AppLockGate) async throws -> [String] {
         let authentication = try await sessionAuthentication(for: account, gate: gate)

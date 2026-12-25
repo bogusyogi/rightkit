@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef } from "react";
 import { createShortcutRegistry } from "@rightkit/react-shell";
 import type { ShortcutDef } from "@rightkit/react-shell";
+import { boundChords } from "./shortcuts.js";
 import { capabilitiesFor } from "../documents/capabilities.js";
 import type { LoadedDocument, SearchProvider } from "@rightkit/document-core/documents/types";
 import type { DocxMenuApi } from "@rightkit/docx-editor/documents/docx/menuApi";
@@ -145,7 +146,7 @@ export function useGlobalShortcuts({
     bind({
       id: "reload",
       label: "Reload",
-      chord: ["f5", "ctrlormeta+r", "ctrlormeta+shift+r"],
+      chord: boundChords("reload"),
       allowInInput: true,
       run: () => {
         reloadActiveDoc();
@@ -160,7 +161,7 @@ export function useGlobalShortcuts({
       id: "inspector-consume",
       label: "Inspector (consumed)",
       hidden: true,
-      chord: ["f12", "ctrlormeta+alt+i", "ctrlormeta+shift+i"],
+      chord: boundChords("inspectorConsume"),
       allowInInput: true,
       run: () => undefined,
     });
@@ -175,7 +176,7 @@ export function useGlobalShortcuts({
     bind({
       id: "find-next",
       label: "Find next",
-      chord: "f3",
+      chord: boundChords("findNext"),
       allowInInput: true,
       run: () => {
         findStep(1);
@@ -184,7 +185,7 @@ export function useGlobalShortcuts({
     bind({
       id: "find-previous",
       label: "Find previous",
-      chord: "shift+f3",
+      chord: boundChords("findPrevious"),
       allowInInput: true,
       run: () => {
         findStep(-1);
@@ -195,7 +196,7 @@ export function useGlobalShortcuts({
     bind({
       id: "word-wrap",
       label: "Toggle word wrap",
-      chord: ["alt+z", "alt+shift+z"],
+      chord: boundChords("wordWrap"),
       allowInInput: false,
       run: () => {
         latestRef.current.toggleWordWrap();
@@ -204,7 +205,7 @@ export function useGlobalShortcuts({
     bind({
       id: "help",
       label: "Keyboard shortcuts",
-      chord: "?",
+      chord: boundChords("help"),
       allowInInput: false,
       run: () => {
         latestRef.current.showHelp();
@@ -216,7 +217,7 @@ export function useGlobalShortcuts({
     bind({
       id: "paste",
       label: "Open clipboard",
-      chord: ["ctrlormeta+v", "ctrlormeta+shift+v"],
+      chord: boundChords("openClipboard"),
       allowInInput: false,
       run: () => {
         latestRef.current.openFromClipboard();
@@ -227,7 +228,7 @@ export function useGlobalShortcuts({
     bind({
       id: "tab-next",
       label: "Next tab",
-      chord: "ctrlormeta+tab",
+      chord: boundChords("nextTab"),
       run: () => {
         latestRef.current.cycleTab(1);
       },
@@ -235,7 +236,7 @@ export function useGlobalShortcuts({
     bind({
       id: "tab-previous",
       label: "Previous tab",
-      chord: "ctrlormeta+shift+tab",
+      chord: boundChords("previousTab"),
       run: () => {
         latestRef.current.cycleTab(-1);
       },
@@ -243,7 +244,7 @@ export function useGlobalShortcuts({
     bind({
       id: "tab-jump",
       label: "Jump to tab",
-      chord: Array.from({ length: 9 }, (_, i) => `ctrlormeta+${i + 1}`),
+      chord: boundChords("jumpToTab"),
       run: (event) => {
         latestRef.current.jumpToTab(Number(event.key) - 1); // 9 is mapped to "last tab" by the handler
       },
@@ -251,7 +252,7 @@ export function useGlobalShortcuts({
     bind({
       id: "new-document-tab",
       label: "New document",
-      chord: "ctrlormeta+t", // Ctrl/Cmd+T — new untitled tab, same as the strip's "+"
+      chord: boundChords("newTab"), // a new untitled tab, same as the strip's "+"
       run: () => {
         latestRef.current.newDocument();
       },
@@ -259,7 +260,7 @@ export function useGlobalShortcuts({
     bind({
       id: "reopen-closed",
       label: "Reopen closed tab",
-      chord: "ctrlormeta+shift+t",
+      chord: boundChords("reopenClosed"),
       run: () => {
         latestRef.current.reopenClosed();
       },
@@ -267,7 +268,7 @@ export function useGlobalShortcuts({
     bind({
       id: "toggle-sidebar",
       label: "Toggle sidebar",
-      chord: "ctrlormeta+\\",
+      chord: boundChords("toggleSidebar"),
       run: () => {
         latestRef.current.toggleSidebar();
       },
@@ -275,7 +276,7 @@ export function useGlobalShortcuts({
     bind({
       id: "toggle-edit",
       label: "Edit or finish editing",
-      chord: "ctrlormeta+e",
+      chord: boundChords("toggleEdit"),
       when: hasActive,
       run: () => {
         latestRef.current.toggleEdit();
@@ -284,7 +285,7 @@ export function useGlobalShortcuts({
     bind({
       id: "tab-overview",
       label: "Tab overview",
-      chord: "ctrlormeta+shift+a",
+      chord: boundChords("tabOverview"),
       run: () => {
         latestRef.current.toggleTabOverview();
       },
@@ -294,7 +295,7 @@ export function useGlobalShortcuts({
     bind({
       id: "new-document",
       label: "New document",
-      chord: "ctrlormeta+n",
+      chord: boundChords("new"),
       ignoreExtraModifiers: true,
       run: () => {
         latestRef.current.newDocument();
@@ -303,7 +304,7 @@ export function useGlobalShortcuts({
     bind({
       id: "open",
       label: "Open",
-      chord: "ctrlormeta+o",
+      chord: boundChords("open"),
       ignoreExtraModifiers: true,
       run: () => {
         void latestRef.current.onOpenDialog();
@@ -312,7 +313,7 @@ export function useGlobalShortcuts({
     bind({
       id: "palette",
       label: "Command palette",
-      chord: "ctrlormeta+shift+p",
+      chord: boundChords("commandPalette"),
       run: () => {
         latestRef.current.togglePalette();
       },
@@ -321,7 +322,7 @@ export function useGlobalShortcuts({
     bind({
       id: "distraction-free",
       label: "Distraction-free reading",
-      chord: "ctrlormeta+shift+f",
+      chord: boundChords("distractionFree"),
       run: () => {
         latestRef.current.toggleDistractionFree();
       },
@@ -337,7 +338,7 @@ export function useGlobalShortcuts({
     bind({
       id: "reset-zoom",
       label: "Reset zoom",
-      chord: "ctrlormeta+0",
+      chord: boundChords("resetZoom"),
       ignoreExtraModifiers: true,
       when: hasActive,
       run: () => {
@@ -347,14 +348,14 @@ export function useGlobalShortcuts({
     bind({
       id: "find",
       label: "Find",
-      chord: "ctrlormeta+f",
+      chord: boundChords("find"),
       when: hasActive,
       run: openFindFromShortcut,
     });
     bind({
       id: "find-g",
       label: "Find",
-      chord: "ctrlormeta+g",
+      chord: boundChords("findAgain"),
       ignoreExtraModifiers: true,
       when: hasActive,
       run: openFindFromShortcut,
@@ -362,7 +363,7 @@ export function useGlobalShortcuts({
     bind({
       id: "replace",
       label: "Replace",
-      chord: "ctrlormeta+h",
+      chord: boundChords("replace"),
       ignoreExtraModifiers: true,
       when: hasActive,
       run: () => {
@@ -376,7 +377,7 @@ export function useGlobalShortcuts({
     bind({
       id: "close-document",
       label: "Close document",
-      chord: "ctrlormeta+w",
+      chord: boundChords("close"),
       ignoreExtraModifiers: true,
       when: hasActive,
       run: () => {
@@ -388,7 +389,7 @@ export function useGlobalShortcuts({
     bind({
       id: "print",
       label: "Print",
-      chord: "ctrlormeta+p",
+      chord: boundChords("print"),
       when: hasActive,
       run: () => {
         const doc = latestRef.current.active;
@@ -401,7 +402,7 @@ export function useGlobalShortcuts({
     bind({
       id: "print-image-actual",
       label: "Print image at actual size",
-      chord: "ctrlormeta+alt+p",
+      chord: boundChords("printActualSize"),
       when: hasActive,
       run: () => {
         const doc = latestRef.current.active;
@@ -411,7 +412,7 @@ export function useGlobalShortcuts({
     bind({
       id: "save-as",
       label: "Save as",
-      chord: "ctrlormeta+shift+s",
+      chord: boundChords("saveAs"),
       when: hasActive,
       run: () => {
         const doc = latestRef.current.active;
@@ -421,7 +422,7 @@ export function useGlobalShortcuts({
     bind({
       id: "save",
       label: "Save",
-      chord: "ctrlormeta+s",
+      chord: boundChords("save"),
       when: hasActive,
       run: () => {
         const doc = latestRef.current.active;

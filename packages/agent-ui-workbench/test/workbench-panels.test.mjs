@@ -2,11 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildStageDiffHunkPayload, looksLikeDiff, parseDiffHunks, parseDiffRows } from "@rightkit/agent-ui-hooks/components/workbench/diffModel";
 import { deletePlanStep, movePlanStep, parseEditablePlan, updatePlanStep } from "../dist/components/workbench/planEditing.js";
-import { buildStructuredQuestionAnswers } from "../dist/components/workbench/structuredAnswers.js";
+import { buildStructuredQuestionAnswers, submitStructuredAnswers } from "../dist/components/workbench/structuredAnswers.js";
+import { turnResultSections, turnTestsReading } from "../dist/components/workbench/useResultSummary.js";
+import { driverStripButtons } from "../dist/components/workbench/useDriverLifecycleStrip.js";
+import { scheduleIdFixed } from "../dist/components/runtime/scheduleDraft.js";
+import { canRefreshTriggers, triggerIdLocked } from "../dist/components/runtime/useWebhookTriggers.js";
 import { preferenceManifest, validateApplyResponse } from "../dist/components/runtime/contextAdmission.js";
 import { inboxKindLabel, summarizeWorkflowVersion } from "../dist/components/runtime/WorkflowControlPanels.js";
 import { parseMarkdown } from "../dist/components/runtime/markdownArtifact.js";
 import { FINDING_GROUPS, isCouncilJoinLink, isTerminalFinding, receiptAnchor } from "../dist/components/runtime/reviewRoom.js";
+import { mopRateTier, scoreTier } from "../dist/components/runtime/scoreTier.js";
+import { benchmarkRepeatsAllowed } from "../dist/components/runtime/useBenchmarkForm.js";
+import { workspaceFileActions } from "../dist/components/runtime/useWorkspaceFileViewer.js";
+import { runtimeLabel } from "../dist/components/runtime/runtimeTabs.js";
+import { messageTargetText } from "../dist/components/runtime/runtimeUtils.js";
+import { canOpenRunArtifact } from "../dist/components/runtime/recipeRules.js";
+import { canBindSessionSpec } from "../dist/components/runtime/specs/derivations.js";
 const pick = (actual, expected) => assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, actual[key]])), expected);
 test("a unified diff tracks old and new line numbers", () => {
   const rows = parseDiffRows(["@@ -10,2 +10,3 @@", " context", "-old line", "+new line", "+extra line"].join("\n"));
@@ -128,4 +139,77 @@ test("only the private loopback join link shape is accepted", () => {
   assert.equal(isCouncilJoinLink("http://127.0.0.1:43119/pair"), false);
   assert.equal(isCouncilJoinLink("http://example.com:43119/join/private-capability"), false);
   assert.equal(isCouncilJoinLink("http://127.0.0.1:43119/join/private-capability?copy=true"), false);
+});
+test("scores are graded at 0.85 and 0.6, and a MOP rate above 0.1 is a danger", () => {
+  assert.deepEqual([0.85, 0.84, 0.6, 0.59].map(scoreTier), ["high", "medium", "medium", "low"]);
+  assert.deepEqual([0.1, 0.11].map(mopRateTier), ["good", "danger"]);
+});
+test("a benchmark repeats between 1 and 20 times", () => {
+  assert.deepEqual([0, 1, 2.5, 20, 21, 500, Number.NaN].map(benchmarkRepeatsAllowed), [false, true, false, true, false, false, false]);
+});
+test("only a ready, changed and settled buffer can be saved", () => {
+  const buffer = { status: "ready", dirty: true, loading: false };
+  assert.deepEqual(workspaceFileActions(buffer), { canRevert: true, canSave: true });
+  assert.deepEqual(workspaceFileActions({ ...buffer, status: "stale" }), { canRevert: true, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, status: "error" }), { canRevert: true, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, status: "error", saveFailed: true }), { canRevert: true, canSave: true });
+  assert.deepEqual(workspaceFileActions({ ...buffer, dirty: false }), { canRevert: false, canSave: false });
+  assert.deepEqual(workspaceFileActions({ ...buffer, loading: true }), { canRevert: false, canSave: false });
+});
+
+test("a host's own view name wins over the shared one", () => {
+  assert.equal(runtimeLabel("room"), "Review Room");
+  assert.equal(runtimeLabel("room", { room: "Room" }), "Room");
+  assert.equal(runtimeLabel("specs", { room: "Room" }), "Specs");
+});
+
+test("a message with no target went to everyone", () => {
+  assert.equal(messageTargetText({ targetSessionId: null }, "all"), "all");
+  assert.equal(messageTargetText({ targetSessionId: "s2" }, "all"), "s2");
+});
+
+test("only a run with an artifact opens one, and a bound spec is not bound again", () => {
+  assert.equal(canOpenRunArtifact({ resultArtifactId: null }), false);
+  assert.equal(canOpenRunArtifact({ resultArtifactId: "a1" }), true);
+  assert.equal(canBindSessionSpec({ selectedIsBound: true }), false);
+  assert.equal(canBindSessionSpec({ selectedIsBound: false }), true);
+});
+
+test("a goal check replaces the reviewer, and an unknown reviewer is not shown", () => {
+  const reviewer = { role: "reviewer", model: null };
+  const entries = [{ additions: 2, deletions: 1 }];
+  assert.deepEqual(turnResultSections({ goalVerification: "failed", reviewer, entries }), {
+    goalCheck: "failed", reviewedBy: undefined, changes: { files: 1, additions: 2, deletions: 1 }, hasChanges: true,
+  });
+  assert.deepEqual(turnResultSections({ goalVerification: null, reviewer, entries: undefined }).reviewedBy, { role: "reviewer", name: "reviewer" });
+  assert.equal(turnResultSections({ goalVerification: null, reviewer: null, entries: [] }).reviewedBy, null);
+  assert.equal(turnResultSections({ goalVerification: undefined, reviewer: undefined, entries: [] }).hasChanges, false);
+});
+
+test("a failed run reads the runner's words over the count", () => {
+  assert.deepEqual(turnTestsReading({ failed: 2, passed: 1, outcome: "failed", words: "2 broke" }), { failed: true, words: "2 broke", count: 2 });
+  assert.deepEqual(turnTestsReading({ failed: 0, passed: 3, outcome: "passed", words: "ok" }), { failed: false, words: null, count: 3 });
+});
+
+test("incomplete answers are never submitted", () => {
+  const questions = [{ question: "?", multiSelect: false, options: [] }];
+  const sent = [];
+  for (const state of [{ selected: [], otherText: "" }, { selected: ["Other"], otherText: "  " }, { selected: ["Other"], otherText: "mine" }]) {
+    submitStructuredAnswers(questions, [state], "Other", (answers) => sent.push(answers));
+  }
+  assert.deepEqual(sent, [{ 0: "mine" }]);
+});
+
+test("a recovery action replaces Retry and Manage", () => {
+  assert.deepEqual(driverStripButtons("lease_expired", true), { recovery: true, retry: false, manage: false });
+  assert.deepEqual(driverStripButtons(null, true), { recovery: false, retry: true, manage: true });
+  assert.deepEqual(driverStripButtons(null, false), { recovery: false, retry: false, manage: true });
+});
+
+test("an id is fixed while editing, and triggers refresh only when connected and idle", () => {
+  assert.equal(scheduleIdFixed({ editingId: "a" }), true);
+  assert.equal(scheduleIdFixed({ editingId: null }), false);
+  assert.equal(triggerIdLocked({ editingId: null }, true), true);
+  assert.equal(triggerIdLocked({ editingId: null }, false), false);
+  assert.deepEqual([[true, false], [true, true], [false, false]].map(([connected, loading]) => canRefreshTriggers(connected, loading)), [true, false, false]);
 });

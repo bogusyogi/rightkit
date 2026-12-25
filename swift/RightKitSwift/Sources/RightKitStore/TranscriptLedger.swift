@@ -58,6 +58,8 @@ public struct TranscriptLedgerConfiguration: Sendable {
     /// `(raw, modeName, defaults)` to display text.
     public var polish: @Sendable (String, String, UserDefaults?) -> String
     public var trace: @Sendable (String, [String: Any]) -> Void
+    /// Names the host in the system log when the App Group cannot be opened. Nil: nothing is logged.
+    public var logName: String?
 
     public init(
         appGroup: String,
@@ -65,7 +67,8 @@ public struct TranscriptLedgerConfiguration: Sendable {
         keys: TranscriptLedgerKeys,
         maxRecentTranscripts: Int,
         polish: @escaping @Sendable (String, String, UserDefaults?) -> String,
-        trace: @escaping @Sendable (String, [String: Any]) -> Void = { _, _ in }
+        trace: @escaping @Sendable (String, [String: Any]) -> Void = { _, _ in },
+        logName: String? = nil
     ) {
         self.appGroup = appGroup
         self.lockName = lockName
@@ -73,6 +76,7 @@ public struct TranscriptLedgerConfiguration: Sendable {
         self.maxRecentTranscripts = maxRecentTranscripts
         self.polish = polish
         self.trace = trace
+        self.logName = logName
     }
 }
 
@@ -87,6 +91,14 @@ public struct TranscriptLedger: @unchecked Sendable {
         self.defaults = defaults
         self.configuration = configuration
         isAvailable = defaults != nil
+        if defaults == nil, let logName = configuration.logName {
+            NSLog(
+                "[%@] shared_store_app_group_unavailable app_group=%@ process=%@",
+                logName,
+                configuration.appGroup,
+                ProcessInfo.processInfo.processName
+            )
+        }
     }
 
     public var cloudSyncScope: String? {
@@ -431,7 +443,8 @@ public struct TranscriptLedger: @unchecked Sendable {
 
     public var displayTranscriptRecords: [DisplayTranscript] {
         let mode = selectedPolishModeName
-        var transcripts = recentTranscriptRecords.map {
+        let records = recentTranscriptRecords
+        var transcripts = records.map {
             DisplayTranscript(
                 id: $0.id,
                 text: polish($0.rawText, mode: mode),
@@ -441,16 +454,26 @@ public struct TranscriptLedger: @unchecked Sendable {
             )
         }
         let latest = latestTranscript
-        guard !latest.isEmpty else { return transcripts }
-        guard !transcripts.isEmpty else { return [] }
-        transcripts[0] = DisplayTranscript(
-            id: transcripts[0].id,
+        guard !latest.isEmpty, let index = latestRecordIndex(in: records) else { return transcripts }
+        transcripts[index] = DisplayTranscript(
+            id: transcripts[index].id,
             text: latest,
-            createdAt: transcripts[0].createdAt,
-            dogfoodSessionID: transcripts[0].dogfoodSessionID ?? latestTranscriptDogfoodSessionID,
-            engine: transcripts[0].engine
+            createdAt: transcripts[index].createdAt,
+            dogfoodSessionID: transcripts[index].dogfoodSessionID ?? latestTranscriptDogfoodSessionID,
+            engine: transcripts[index].engine
         )
         return transcripts
+    }
+
+    /// The record the latest-text cache was saved with. It is not the newest one when a late
+    /// recording (a watch transfer) carries its older start time. A ledger with no stored
+    /// record id falls back to the newest record.
+    private func latestRecordIndex(in records: [TranscriptLedgerRecord]) -> Int? {
+        if let value = defaults?.string(forKey: configuration.keys.latestRecordID),
+           let id = UUID(uuidString: value) {
+            return records.firstIndex { $0.id == id }
+        }
+        return records.isEmpty ? nil : 0
     }
 
     public func displayTranscriptRecord(id: UUID) -> DisplayTranscript? {
@@ -458,7 +481,7 @@ public struct TranscriptLedger: @unchecked Sendable {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return nil }
         let record = records[index]
         let latest = latestTranscript
-        if index == 0, !latest.isEmpty {
+        if index == latestRecordIndex(in: records), !latest.isEmpty {
             return DisplayTranscript(
                 id: record.id,
                 text: latest,
@@ -501,6 +524,7 @@ public struct TranscriptLedger: @unchecked Sendable {
         guard let defaults = synchronizeForTranscriptMutation(), !isTranscriptDeleted(id) else { return false }
         var records = recentTranscriptRecords
         guard let index = records.firstIndex(where: { $0.id == id }) else { return false }
+        let isLatest = index == latestRecordIndex(in: records)
         records[index] = TranscriptLedgerRecord(
             id: id,
             rawText: newRawText,
@@ -509,7 +533,7 @@ public struct TranscriptLedger: @unchecked Sendable {
             engine: records[index].engine
         )
         persist(records: records)
-        if index == 0 {
+        if isLatest {
             let polished = polish(newRawText, mode: selectedPolishModeName)
             defaults.set(newRawText, forKey: configuration.keys.latestRawTranscript)
             defaults.set(polished, forKey: configuration.keys.latestTranscript)
@@ -524,7 +548,7 @@ public struct TranscriptLedger: @unchecked Sendable {
         guard recentTranscriptRecords.contains(where: { $0.id == id && $0.rawText == newRawText }) else {
             return false
         }
-        guard index != 0 || latestTranscriptRecordID == id else { return false }
+        guard !isLatest || latestTranscriptRecordID == id else { return false }
         return true
     }
 

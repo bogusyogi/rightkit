@@ -145,30 +145,66 @@ export function withHotkey(list: ShortcutHotkey[], name: string, next: string): 
   ];
 }
 
-/** The draft of the lists: the saved configuration until something is edited, the rule for saving, and the save. */
+/** The configuration as a save hands it on. */
+const asSaved = (draft: LauncherConfig): LauncherConfig => ({
+  ...draft,
+  shortcutAliases: draft.shortcutAliases.map((a) => ({ shortcut: a.shortcut.trim(), alias: a.alias.trim() })),
+});
+
+/** One text for one value: keys sorted at every depth, so a host's key order does not matter. */
+const canonical = (config: LauncherConfig) =>
+  JSON.stringify(config, (_, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value,
+  );
+
+/** A draft that holds nothing of its own: the saved configuration. */
+const savedDraft = (raw: string) => ({
+  draft: parseLauncherConfig(raw),
+  dirty: false,
+  sent: [] as string[],
+  outsideChanged: false,
+  warned: false,
+});
+
+/**
+ * The draft of the lists: the saved configuration until something is edited, the rule for saving, and the save.
+ * Unsaved edits are never replaced. When the saved configuration changes under them, `outsideChanged` is true, the
+ * next `save` only says so (returns false) and the one after it overwrites; `reload` takes the saved copy instead.
+ */
 export function useLauncherDraft(raw: unknown, onSave: (next: LauncherConfig) => void, labels: LauncherAliasLabels) {
   const key = typeof raw === "string" ? raw : "";
-  const [draft, setDraft] = useState<LauncherConfig>(() => parseLauncherConfig(key));
-  const [dirty, setDirty] = useState(false);
-
+  // `sent` is what the Saves still in flight handed on; a copy equal to one of them is that Save arriving.
+  const [{ draft, dirty, outsideChanged, warned }, setState] = useState(() => savedDraft(key));
   useEffect(() => {
-    setDraft(parseLauncherConfig(key));
-    setDirty(false);
+    setState((state) => {
+      if (!state.dirty) return savedDraft(key);
+      const saved = canonical(parseLauncherConfig(key));
+      const at = state.sent.lastIndexOf(saved);
+      if (at < 0) return { ...state, outsideChanged: true, warned: false };
+      const sent = state.sent.slice(at + 1);
+      if (sent.length === 0 && canonical(asSaved(state.draft)) === saved) return savedDraft(key);
+      return { ...state, sent, outsideChanged: false, warned: false };
+    });
   }, [key]);
-
-  const edit = (next: LauncherConfig) => {
-    setDraft(next);
-    setDirty(true);
-  };
+  const edit = (next: LauncherConfig) => setState((state) => ({ ...state, draft: next, dirty: true }));
   /** Saving waits until the edited aliases and hotkeys are free of clashes. */
   const saveBlocked = !dirty
     || draft.shortcutAliases.some((_, i) => aliasProblem(labels, draft.shortcutAliases, i) !== null)
     || draft.shortcutHotkeys.some((h) => hotkeyTakenBy(draft.shortcutHotkeys, h.shortcut, h.hotkey) !== null);
-  const save = () => onSave({
-    ...draft,
-    shortcutAliases: draft.shortcutAliases.map((a) => ({ shortcut: a.shortcut.trim(), alias: a.alias.trim() })),
-  });
-  return { draft, edit, dirty, saveBlocked, save };
+  const save = (): boolean => {
+    if (outsideChanged && !warned) {
+      setState((state) => ({ ...state, warned: true }));
+      return false;
+    }
+    const next = asSaved(draft);
+    setState((state) => ({ ...state, sent: [...state.sent, canonical(next)], outsideChanged: false, warned: false }));
+    onSave(next);
+    return true;
+  };
+  const reload = () => setState(savedDraft(key));
+  return { draft, edit, dirty, saveBlocked, save, outsideChanged, reload };
 }
 
 /** The text of an add line: what is typed, and the add that hands it on and clears the line. */

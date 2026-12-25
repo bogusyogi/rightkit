@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `createUpdateFlow({ everyReleaseIsFree: true })` for an app that sells nothing: no `license-required` state, and a newer feature release is offered as the manual download like a patch. Additive. Written, not compiled.
+
 ## 0.4.13 (unpublished)
 - `relaunchForUpdate` takes `linux: { platform, relaunch }`: the restart on Linux, where the shell has no helper. Additive. Moved from RightPass.
 

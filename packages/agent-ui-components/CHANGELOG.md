@@ -1,7 +1,43 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Security, not compiled: `buildConnectionLabel` called `http://localhost:80@evil.example` the local engine; it now reads the host with `new URL()` and says `unreadable address` when it cannot.
+- Fixed, not compiled: the files tree did not follow focus when its element appeared after the first render, so Enter opened the previously active row instead of the focused one. Not compiled.
+- Recovery view offers, conductor row state, menu picks, composer prompt choice, external conductor notice, compaction offer and disabled paste move from the desktop app. `modelMenuActions` returns `openModelSettings`. Not compiled.
+- Rules moved from the desktop app: browser control gating, template row and export rules, review and attention action gating, delivery trust fallback, agent reply state, recovery form exits, sub-agent visibility and the conductor menu. **Breaking:** `useHarnessStatus` takes `providerId` and `providerIds` instead of `target`. Not compiled.
+- Added `runMenuAction` to `useSessionDialogs`, `useOpenDiagnostics`, `useWorkspaceFileReveal`, `startSessionInWorkspace`, `isConductorModelSelected`, `dismissModelMenu` and `reportUndoRunFiles`. Moved from the desktop app. Not compiled.
+- Moved from the desktop app, not compiled: `components/useTranscriptRows`, `components/codeLines`, `useFixedRows` and `windowsFixedRows`; `useEnvironmentsPanel` returns `canAct`, `canUse` and `toggleRunLogs`; `useBotsPane` returns its draft edits; the files tree hooks decide the context action, picker closing and which view to show, and export `filesRowElementId`.
+- New `hooks/app/useAppSessionEvents` (which stores each session event reaches), `hooks/app/useSessionViewState` (edits are asked for by default), `useSettingsModal` in `hooks/useShellUiState` and `useConnectionRecovery` in `hooks/useRecoveryScreen`. Moved from the desktop app. Not compiled.
+- `useDockSurfaces` returns `activeToolPanel`, `agentsPanelOpen`, `railShown` and `toggleMaximized`; `lib/shellLayout` adds `dockPresentation`, `headerToolsShown` and `maximizeToggled`; `EMPTY_PLUGIN_INSTALL_DRAFT` is exported; `useReviewPane` clears a pending undo on undo and on picking a file; `useBrowserPane` returns `cancelProfileShare` in place of the two confirm setters. Not compiled.
+- Added `groupMatchCount`, `searchHitRow`, `sessionRowTags` and `modelOptionState`; `useAttentionPanel` returns `snoozeControl`. Moved from the desktop app. Not compiled.
+- `SettingsNavItem` takes the host's icon type, `SettingsNavGroup` its group ids and `navItemForTab` its item list; `SkillsView` comes from `@rightkit/agent-ui-settings`. Not compiled.
+- `formatAgentElapsed` takes `{ hours: false }` to keep counting in minutes; it and `formatAgentTokens` read a fraction as its whole part and a value that is not a positive number as zero. Not compiled.
+- Added rules moved from the desktop app, among them `agentLiveness`, the connection profile and editor rules, `cappedRateLimit`, `environmentRuntimeState`, `fileTypeBadge`, `stepIssues` and `deliveryCommandSucceeded`; the activity, attention, bots, browser, harness, environments, search, review, run strip and recovery hooks now also return what may be done and what to show. Not compiled.
+- Added `undoRunNotice`: the message and tone after an undo, moved from the desktop app. The host passes the wording. Not compiled.
+- **Breaking:** `permissionRulePresets` is `PERMISSION_RULE_PRESETS`, with an `id` in place of each `label`; the host supplies the wording. Not compiled.
+- Verdict actions, run-step toggle, template filing and picker state, diff line number and `canSubmit`, title-bar tool state and the Pro step rule are exported here. Not compiled.
+- The shown permission mode stayed old after a plan approval, a slash command or a turn; it is now read again each time. Not compiled.
+- After reading the away digest, everything watched since still counted as missed; the place follows the transcript again. Not compiled.
+- A browser refusal from one chat stayed on screen in the next; switching chats now clears it. Not compiled.
+- The file tree jumped to the active row on a folder click or file change, and Enter opened a row other than the focused one; it now scrolls only when the active row moves, and a clicked or focused row is active. Not compiled.
+- The browser address, zoom, viewport and profile fields were overwritten while typing; they now change only when the value does. Not compiled.
+- Review showed "no diff body available" after the agent used a tool; the open diff is now read again. Not compiled.
+- A file edited again after Keep or Undo still showed kept or reverted; it now shows as unreviewed. Not compiled.
+- A refused browser action showed nothing; the pane now shows why. Not compiled.
+- Quiet hours such as "9:00-17:00" were silently dropped; one-digit hours are accepted and an unreadable window stops the save and is named. Not compiled.
+- **Breaking:** `splitTrigger` is gone (it listed every bot trigger as cron); show the trigger's `schedule` and `expression`. Not compiled.
+- Quick open listed only root names, folders included; it now lists files by path and, given `search`, finds nested ones through the daemon. Not compiled.
+- Editing a saved connection unticked "Trust private network" and wiped headers and manual models; they are now kept. Not compiled.
+- A dropped file that is not an image showed as attached and vanished on send; it is now refused with a message. Not compiled.
+- The "while you were away" card was never offered; returning to a session that moved on now offers it. Not compiled.
+- **Breaking:** changing session showed, and the next message applied, "Ask"; the mode is now read from the session, is `null` until read, and `setPermissionModeState` takes a state updater. Not compiled.
+- A failed CLI sign-in said nothing; `onLoginCliProvider` now rejects with the reason. Not compiled.
+- **Breaking:** `useSkillsRuntime` never saves over a skill that changed since it was read: the draft stays, `skillConflict` has the newer skill, and `keepSkillDraft` or `inspectSkill` settles it. `SettingsPaneProps` requires `skillConflict`, `onReReadSkill` and `onKeepSkillDraft`. Text typed while a save runs stays, and a late answer for one skill no longer lands in another.
 
+- `useTelegramState` also returns `failures` and `reset`; `useSessionLifecycle` uses the shared `parseToolList`.
+- New `useFixedRowWindow`, `fixedRowWindow` and `FIXED_ROW_THRESHOLD`; `useVirtualRows` takes a gap, a threshold and an outer scroll container.
+- New `goalRunAction`, `conductorHasModels`, `ATTENTION_STATE_ORDER`, `SETTABLE_ATTENTION_STATES`, `withExecutionBackend`, `issueLine`, `issueKey`, `formatRevisionRequest`, `activeEnvironmentId` and `isScriptRunUnfinished`. `useComposerMenus` returns `toggleModelMenu` and `pressConductor`; `executionBackendSelection` returns `enabledBackends`; `attestationAge` defaults to one day.
+- Changed: `useBotsPane` returns `startCreate`, `startEdit` and `canRun` in place of `setEditingExisting`. The `useAttentionPanel` policy setters take the typed text and hold it to its minimum.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New `applyEntryStage` in `components/review/useReviewPane` and `groupByScope` in `components/review/reviewDiffModel`. `./styles.css` is gone with the last component that needed it.
 - New subpaths `lib/hostSkillMetadata` and `components/themes/ImportedThemeProvider`; `useSearchPanel` exports `searchStatusKind`, `contentHitCount` and `matchStart`.

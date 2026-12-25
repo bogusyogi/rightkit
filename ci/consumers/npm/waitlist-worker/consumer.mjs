@@ -8,7 +8,7 @@ const recipeId = 'waitlist-worker-root-export-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const surface = [".", "./cors", "./rate-limit"];
+const surface = [".", "./cors", "./rate-limit", "./update-feed"];
 const expected = ["createWaitlistWorker", "isValidEmail", "isOriginAllowed", "hashIp"];
 const store = () => { const map = new Map(); return { map, get: async key => map.get(key) ?? null, put: async (key, value) => { map.set(key, value); } }; };
 const broken = { get: async () => { throw new Error('store down'); }, put: async () => { throw new Error('store down'); } };
@@ -64,7 +64,7 @@ try {
     assert.deepEqual(await send(signup), [429, { error: 'rate_limited' }]);
     assert.deepEqual(await send(undefined, env, 'GET'), [405, { error: 'method_not_allowed' }]);
     const hash = await hashIp(ip);
-    assert.deepEqual([...env.RATELIMIT.map.keys()], [`rl:${hash}`]);
+    assert.deepEqual([...env.RATELIMIT.map.keys()], [`rate:waitlist:${createHash('sha256').update(hash).digest('hex')}`]);
     const record = JSON.parse(env.WAITLIST.map.get('user@example.com'));
     assert.equal(record.ip_hash, hash);
     assert.equal(record.tool, 'brows');

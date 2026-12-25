@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { engineCall, errorCode, errorMessage } from "../../lib/engine.js";
 import { projectShow, type ProjectShow } from "../../lib/project.js";
 import { assetUrl } from "../../lib/asset.js";
+import { FINISHING_DEFAULTS } from "../../lib/presets.js";
 import { captionsPreview, DEFAULT_CAPTION_STYLE, framingApproval, modelsStatus, recipeCancel, recipeRun, recipeStatus, recipesApply, recipesSave, settingsGet, settingsSet, sourceList, thumbnails, type CaptionPreview, type RecipeStageEvent, type RecipeStatus, type SourceRow } from "../../lib/media.js";
 import type { EngineEvent } from "../../lib/progress.js";
 import { interpretAssetLibrary, type GeneratedAsset } from "../lib/genright.js";
@@ -38,8 +39,9 @@ export function useVideoRecipeTranscription(dir: string) {
 }
 
 /** Recipe state and engine interactions; presentation and notification copy stay with the host. */
-export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
+export function useVideoRecipe({ dir, words, onFinished, refreshChangedProject }: {
   dir: string;
+  words: { reloadChanged: string; cancelRefused: string; unavailable: string };
   onFinished: (workspaceRefreshed: boolean) => void;
   refreshChangedProject: (dir: string) => Promise<void>;
 }) {
@@ -113,7 +115,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
     const [list, project, settings, models, status] = await Promise.all([sourceList(dir), projectShow(dir).catch(() => null), settingsGet(dir), modelsStatus().catch(() => null), recipeStatus(dir).catch(() => null)]);
     if (owner.current !== token) return;
     if (token.reads !== generation) {
-      if (reload) throw new Error("Project or recipe state changed during reload");
+      if (reload) throw new Error(words.reloadChanged);
       return;
     }
     token.framingGeneration += 1;
@@ -129,22 +131,22 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
         (projectSettings[key] as T | undefined | null) ?? stored ?? (appSettings[key] as T | undefined | null) ?? fallback;
       const next: VideoRecipe = {
         ...saved,
-        style: saved.style ?? (projectSettings.cut_preset as VideoRecipe["style"]) ?? "natural",
+        style: saved.style ?? (projectSettings.cut_preset as VideoRecipe["style"]) ?? FINISHING_DEFAULTS.cutStyle,
         formats: saved.formats?.length ? saved.formats : ["16:9"],
         captions: {
           ...captionFields,
-          on: finishing("burn_captions", captionEnabled, true),
+          on: finishing("burn_captions", captionEnabled, FINISHING_DEFAULTS.burnCaptions),
           style: finishing("caption_style", captionFields.style || undefined, DEFAULT_CAPTION_STYLE) || DEFAULT_CAPTION_STYLE,
         },
         finish: {
           ...saved.finish,
-          color: finishing("color_preset", saved.finish?.color, "neutral"),
-          audio: finishing("audio_preset", saved.finish?.audio, "talking-head"),
+          color: finishing("color_preset", saved.finish?.color, FINISHING_DEFAULTS.color),
+          audio: finishing("audio_preset", saved.finish?.audio, FINISHING_DEFAULTS.audio),
           music: saved.finish?.music ?? saved.music ?? null,
-          music_level: saved.finish?.music_level ?? saved.music_level ?? -24,
+          music_level: saved.finish?.music_level ?? saved.music_level ?? FINISHING_DEFAULTS.musicLevelDb,
           lut_path: finishing("lut_path", saved.finish?.lut_path, null),
-          lut_intensity: finishing("lut_intensity", saved.finish?.lut_intensity, 100),
-          match_shots: finishing("match_shots", saved.finish?.match_shots, true),
+          lut_intensity: finishing("lut_intensity", saved.finish?.lut_intensity, FINISHING_DEFAULTS.lutIntensity),
+          match_shots: finishing("match_shots", saved.finish?.match_shots, FINISHING_DEFAULTS.matchShots),
         },
         sources: saved.sources ?? list.sources.map((s) => s.id),
       };
@@ -241,7 +243,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
       try {
         const response = await recipeCancel(job);
         if (response.cancelled || record.phase !== "running" || operations.get(dir) !== record) return;
-        record.warning = "Cancellation was not accepted";
+        record.warning = words.cancelRefused;
       } catch (e) {
         if (record.phase !== "running" || operations.get(dir) !== record) return;
         record.warning = errorMessage(e);
@@ -335,7 +337,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
   };
   const applyLibraryRecipe = async (id: string) => {
     const token = owner.current;
-    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error("Recipe operation unavailable or busy");
+    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error(words.unavailable);
     let settle!: () => void;
     const done = new Promise<void>((resolve) => { settle = resolve; });
     operations.set(dir, { kind: "apply", done });
@@ -362,7 +364,7 @@ export function useVideoRecipe({ dir, onFinished, refreshChangedProject }: {
   };
   const saveLibraryRecipe = async (id: string, name: string) => {
     const token = owner.current;
-    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error("Recipe operation unavailable or busy");
+    if (!token || token.dir !== dir || !token.recipe || operations.has(dir)) throw new Error(words.unavailable);
     const { sources: _projectSources, ...recipe } = token.recipe;
     operations.set(dir, { kind: "save" }); publishOperations();
     try {

@@ -42,6 +42,9 @@ public final class ClipSeal: @unchecked Sendable {
     private let lock = NSLock()
     private var key: SymmetricKey?
     private var switchOn = true
+    /// `prepare` found nothing sealed and sealing off, so it loaded no key.
+    private var keyPending = false
+    private let pendingLoad = NSLock()
 
     public var enabled: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -61,6 +64,24 @@ public final class ClipSeal: @unchecked Sendable {
     private func setKey(_ value: SymmetricKey) {
         lock.lock(); defer { lock.unlock() }
         key = value
+    }
+
+    /// The key to seal with. When sealing was off at `prepare` it is loaded, or created, by the first write
+    /// after it is turned on: without it every write of the session would fail.
+    private func sealingKey() -> SymmetricKey? {
+        if let key = currentKey() { return key }
+        pendingLoad.lock(); defer { pendingLoad.unlock() }
+        if let key = currentKey() { return key }
+        lock.lock()
+        let pending = keyPending
+        lock.unlock()
+        guard pending else { return nil }
+        guard case .ready(let loaded) = loadKey(create: true) else {
+            log.error("clipboard history key not readable; the copy is not kept")
+            return nil
+        }
+        setKey(loaded)
+        return loaded
     }
 
     public func isSealed(_ data: Data) -> Bool {
@@ -143,7 +164,12 @@ public final class ClipSeal: @unchecked Sendable {
 
     public func prepare(dir: URL, owner: Bool) -> Prepared {
         let sealedPresent = anySealed(dir)
-        if !sealedPresent && !enabled { return .ready }
+        if !sealedPresent && !enabled {
+            lock.lock()
+            keyPending = owner
+            lock.unlock()
+            return .ready
+        }
         if !owner {
             if case .ready(let loaded) = loadKey(create: false) {
                 setKey(loaded)
@@ -163,7 +189,7 @@ public final class ClipSeal: @unchecked Sendable {
     }
 
     public func seal(_ plain: Data) -> Data? {
-        guard let key = currentKey(),
+        guard let key = sealingKey(),
               let box = try? AES.GCM.seal(plain, using: key, authenticating: magic),
               let combined = box.combined else { return nil }
         return magic + combined

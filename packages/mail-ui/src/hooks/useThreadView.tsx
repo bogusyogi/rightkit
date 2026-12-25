@@ -34,7 +34,6 @@ import { loadedInviteStart } from "../models/useMessageInvite.js";
 
 export function useThreadView() {
   const activeAccount = useAppStore((s) => s.activeAccount);
-  const loadAliases = useAppStore((s) => s.loadAliases);
   const loadThreads = useAppStore((s) => s.loadThreads);
   const openLabels = useAppStore((s) => s.openLabels);
   const openThread = useAppStore((s) => s.openThread);
@@ -342,7 +341,6 @@ export function useThreadView() {
     if (!openThread) return;
     const thread = openThread;
     const account = thread.account_id;
-    loadAliases(account);
     void (async () => {
       const id = await findDraftId(account, m.message_id);
       // Already on screen or set aside: that copy is newer than the synced one.

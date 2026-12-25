@@ -15,7 +15,6 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
     public var mayRunShortcutAtLaunch: @MainActor () -> Bool
     public var warm: @MainActor (DictationWarmReason) -> Void
     public var migrateDefaults: @MainActor () -> Void
-    public var adoptAccountConsent: @MainActor () -> Void
     public var finishModelSetup: @MainActor () async -> Void
     public var consumePendingShare: @MainActor () -> Void
     public var recordSyncGate: @MainActor (_ enabled: Bool) -> Void
@@ -32,6 +31,9 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
     /// Returns true when a review should be requested.
     public var recordReviewSuccess: @MainActor () -> Bool
     public var requestReview: @MainActor () -> Void
+    /// Whether the home screen is up without finished setup, as in a test launch. A queued shortcut
+    /// runs there too.
+    public var isHomeForced: @MainActor () -> Bool
 
     public init(
         recordHydrationDeferred: @escaping @MainActor () -> Void,
@@ -39,7 +41,6 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         mayRunShortcutAtLaunch: @escaping @MainActor () -> Bool,
         warm: @escaping @MainActor (DictationWarmReason) -> Void,
         migrateDefaults: @escaping @MainActor () -> Void,
-        adoptAccountConsent: @escaping @MainActor () -> Void,
         finishModelSetup: @escaping @MainActor () async -> Void,
         consumePendingShare: @escaping @MainActor () -> Void,
         recordSyncGate: @escaping @MainActor (_ enabled: Bool) -> Void,
@@ -54,14 +55,14 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         runPendingShortcut: @escaping @MainActor () async -> Void,
         refreshMicrophonePermission: @escaping @MainActor () -> Void,
         recordReviewSuccess: @escaping @MainActor () -> Bool,
-        requestReview: @escaping @MainActor () -> Void
+        requestReview: @escaping @MainActor () -> Void,
+        isHomeForced: @escaping @MainActor () -> Bool = { false }
     ) {
         self.recordHydrationDeferred = recordHydrationDeferred
         self.isOnboardingComplete = isOnboardingComplete
         self.mayRunShortcutAtLaunch = mayRunShortcutAtLaunch
         self.warm = warm
         self.migrateDefaults = migrateDefaults
-        self.adoptAccountConsent = adoptAccountConsent
         self.finishModelSetup = finishModelSetup
         self.consumePendingShare = consumePendingShare
         self.recordSyncGate = recordSyncGate
@@ -77,6 +78,7 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
         self.refreshMicrophonePermission = refreshMicrophonePermission
         self.recordReviewSuccess = recordReviewSuccess
         self.requestReview = requestReview
+        self.isHomeForced = isHomeForced
     }
 }
 
@@ -85,6 +87,8 @@ public struct DictationLifecycleSteps<TranscriptID: Hashable> {
 public final class DictationLifecycleFlow<TranscriptID: Hashable> {
     public private(set) var isHydrated = false
     private var observedTranscriptIDs = Set<TranscriptID>()
+    /// False until the history already on the device has been noted.
+    private var hasBaseline = false
 
     public nonisolated init() {}
 
@@ -99,7 +103,6 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         guard !isHydrated else { return }
         if !reducedResources { steps.warm(.launch) }
         steps.migrateDefaults()
-        steps.adoptAccountConsent()
         await steps.finishModelSetup()
         steps.consumePendingShare()
         steps.recordSyncGate(steps.isSyncEnabled())
@@ -107,10 +110,11 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         await steps.rehydrate()
         if !reducedResources { steps.refreshInsights() }
         observedTranscriptIDs = Set(steps.transcriptIDs())
+        hasBaseline = true
         steps.refreshDevices()
         steps.prepareHaptics()
         steps.presentRequestedScreen()
-        if steps.mayRunShortcutAtLaunch() { await steps.runPendingShortcut() }
+        if steps.mayRunShortcutAtLaunch() || steps.isHomeForced() { await steps.runPendingShortcut() }
         isHydrated = true
     }
 
@@ -128,7 +132,7 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
             Task { await steps.syncTranscripts() }
         }
         if !reducedResources { steps.refreshInsights() }
-        if steps.isOnboardingComplete() {
+        if steps.isOnboardingComplete() || steps.isHomeForced() {
             Task { await steps.runPendingShortcut() }
         }
         steps.refreshMicrophonePermission()
@@ -139,6 +143,7 @@ public final class DictationLifecycleFlow<TranscriptID: Hashable> {
         _ ids: [TranscriptID], reducedResources: Bool, steps: DictationLifecycleSteps<TranscriptID>
     ) {
         if !reducedResources { steps.refreshInsights() }
+        guard hasBaseline else { return }
         let currentIDs = Set(ids)
         let completed = currentIDs.subtracting(observedTranscriptIDs)
         observedTranscriptIDs = currentIDs

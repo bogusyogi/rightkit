@@ -170,6 +170,15 @@ public final class ProEntitlementResolver: ObservableObject {
         self.storeKitPublishesBridge = false
     }
 
+    /// The pass of an app that comes to the front: queued licence removals are delivered, then
+    /// `reloadStore` reads the store again, then the resolve. The store comes before the resolve so that
+    /// a refund made while the app was in the background is seen.
+    public func resolveOnForeground(license: LicenseController, reloadStore: @MainActor () async -> Void) async {
+        await license.retryPendingRemovals()
+        await reloadStore()
+        await resolve()
+    }
+
     public func resolve() async {
         guard !isResolving else { return }
         isResolving = true

@@ -4,7 +4,7 @@
 import * as pdfjs from "pdfjs-dist";
 
 export interface PdfJsConfig {
-  /** URL of `pdfjs-dist/build/pdf.worker.min.mjs`. */
+  /** URL of `@rightkit/pdf-ui/worker`, the pdf.js worker with this package's fix. */
   workerSrc?: string;
   /** Directory URL (trailing slash) serving pdf.js's JBIG2/OpenJPEG/QCMS wasm files. Default "/pdfjs/". */
   wasmUrl?: string;
@@ -23,8 +23,5 @@ export function pdfWasmUrl(): string {
 
 export function ensurePdfWorker(): void {
   if (pdfjs.GlobalWorkerOptions.workerSrc) return;
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
-    import.meta.url,
-  ).href;
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.min.mjs", import.meta.url).href;
 }

@@ -52,7 +52,7 @@ public enum ToolInteractions {
             guard !input.isEmpty else { return nil }
             if let data = input.data(using: .utf8),
                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                for key in ["command", "file_path", "path", "query", "url"] {
+                for key in ToolInputSummary.keys(for: name) {
                     if let value = object[key] as? String, !value.isEmpty {
                         return value
                     }

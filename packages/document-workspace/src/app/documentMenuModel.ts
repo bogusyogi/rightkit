@@ -3,6 +3,7 @@ import { capabilitiesFor } from "../documents/capabilities.js";
 import type { DocxMenuApi } from "@rightkit/docx-editor/documents/docx/menuApi";
 import { markdownFormatEvent, type NativeMenuCommand } from "@rightkit/document-core/app/shell/nativeMenu";
 import { documentEvent } from "@rightkit/document-core/host";
+import { isMac } from "@rightkit/document-core/platform";
 
 /** The document facts the in-window and macOS menus are built from. */
 export interface DocumentMenuInput {
@@ -12,6 +13,16 @@ export interface DocumentMenuInput {
   onEditImageExternal?: () => void;
   docxMenu?: DocxMenuApi | null;
   readOnly?: boolean;
+}
+
+/** Which menu set a document shows: the Word editor's (only once its editor is mounted), none (a web
+ *  page), or the text menus. */
+export function documentMenuKind(
+  doc: LoadedDocument,
+  docxMenu: DocxMenuApi | null | undefined,
+): { kind: "docx"; api: DocxMenuApi } | { kind: "none" } | { kind: "text" } {
+  if (doc.format === "docx" && docxMenu) return { kind: "docx", api: docxMenu };
+  return doc.format === "web" ? { kind: "none" } : { kind: "text" };
 }
 
 /** Commands the in-window menus offer for this document, for the macOS menu bar. Mirrors the
@@ -39,9 +50,10 @@ export function documentMenuCommands({
   toggleSpellcheck: () => void;
   toggleWordWrap: () => void;
 }): NativeMenuCommand[] {
-  if (doc.format === "web") return [];
-  if (doc.format === "docx" && docxMenu) {
-    const api = docxMenu;
+  const menu = documentMenuKind(doc, docxMenu);
+  if (menu.kind === "none") return [];
+  if (menu.kind === "docx") {
+    const { api } = menu;
     const commands: NativeMenuCommand[] = [{ id: "page-setup", run: () => api.pageSetup() }];
     if (readOnly) return commands;
     const fmt = (id: string, action: Parameters<DocxMenuApi["format"]>[0]) => ({
@@ -152,9 +164,29 @@ export function textMenuRules(doc: LoadedDocument, readOnly: boolean): TextMenuR
   };
 }
 
+/** A menu title with its Windows Alt-letter hint; macOS has none. */
+export function altMenuTitle(label: string, letter: string): string {
+  return isMac() ? label : `${label} (Alt+${letter})`;
+}
+
+/** Format and Insert are editing menus, so a Word document being read shows neither. */
+export function docxMenuRules(readOnly: boolean): { editingMenus: boolean } {
+  return { editingMenus: !readOnly };
+}
+
 /** Markdown and MDX keep the page/source segmented switch; other formats show none. */
 export function usesPageSourceSwitch(format: LoadedDocument["format"]): boolean {
   return format === "md" || format === "mdx";
+}
+
+/** Only Markdown can show the page and its source side by side. */
+export function hasSideBySideView(format: LoadedDocument["format"]): boolean {
+  return format === "md";
+}
+
+/** Only an HTML document has the scripts switch. */
+export function hasScriptsSwitch(format: LoadedDocument["format"]): boolean {
+  return format === "html";
 }
 
 /** Which segment of the Markdown page/source switch is pressed. */

@@ -80,7 +80,15 @@ export interface ApprovalRequestModel {
   approve: () => void;
 }
 
+/**
+ * How the dialog must be opened: it moves focus nowhere itself (`denyRef` takes it) and a click
+ * outside it does nothing.
+ */
+export const APPROVAL_DIALOG = { autoFocus: false, dismissOnBackdrop: false } as const;
+
 export interface ApprovalCardModel {
+  /** Pass both to the dialog. */
+  dialog: typeof APPROVAL_DIALOG;
   /** Key the dialog with this, so every request and every result notice is drawn afresh. */
   dialogKey: string | undefined;
   /** Shown instead of the request until dismissed. */
@@ -108,7 +116,7 @@ function errorText(e: unknown): string {
 }
 
 /**
- * The model of request `id`, normally `approvals.queue[0]?.id` (oldest first). Keep the caller mounted
+ * The model of request `id`; `useQueuedApprovalCardModel` picks the next one itself. Keep the caller mounted
  * while the queue is empty, or a result notice is lost with it, but only while the app is unlocked:
  * unmounting it is what clears a notice when the app locks.
  */
@@ -270,6 +278,7 @@ export function useApprovalCardModel(id: string | undefined, o: ApprovalCardMode
   }
 
   return {
+    dialog: APPROVAL_DIALOG,
     dialogKey: result ? "result" : current?.id,
     result: result ? { message: result, dismiss: () => setResult(null) } : null,
     request,
@@ -278,4 +287,11 @@ export function useApprovalCardModel(id: string | undefined, o: ApprovalCardMode
     onKeyDown,
     onEscape,
   };
+}
+
+/**
+ * The model of the request to show now: the oldest one waiting. Mount it as `useApprovalCardModel` says.
+ */
+export function useQueuedApprovalCardModel(o: ApprovalCardModelOptions): ApprovalCardModel {
+  return useApprovalCardModel(o.approvals.queue[0]?.id, o);
 }

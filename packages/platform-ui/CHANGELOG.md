@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.9
+- Additive. `Wordmark` (`./react`): a product name drawn from the host's own outlines (`name`, `viewBox`, `width`, `height`, `paths`, `accentPaths?`, `accent?`, `className?`), so no font file ships. Not compiled.
+
 ## 0.4.8
 - `pushToTalkKeyName(os, alias?, labels?)` (root, `./headless`): the name of the push-to-talk key. Moved from an app; additive. Not compiled.
 - `fileManagerName()`.

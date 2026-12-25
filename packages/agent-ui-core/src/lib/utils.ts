@@ -78,7 +78,8 @@ const PERMISSION_LABELS: Record<string, string> = {
   bypass: "Full access",
 };
 
-export function permissionLabel(mode: PermissionMode): string {
+export function permissionLabel(mode: PermissionMode | null): string {
+  if (mode === null) return "";
   return PERMISSION_LABELS[mode] ?? "Ask first";
 }
 
@@ -96,6 +97,11 @@ export function parseCommaList(value: string, options: { dedupe?: boolean } = {}
   });
 }
 
+/** Splits a typed tool list on spaces and commas. */
+export function parseToolList(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean);
+}
+
 /** A score held to 0..1. */
 export function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -111,6 +117,11 @@ export function atLeastOne(raw: string): number {
   return Math.max(1, Number(raw) || 1);
 }
 
+/** Typed input held to an amount of zero or more. */
+export function atLeastZero(raw: string): number {
+  return Math.max(0, Number(raw) || 0);
+}
+
 /** Radius, circumference and filled fraction of a progress ring with a 3px allowance for its stroke. */
 export function ringGeometry(fraction: number, size: number) {
   const r = (size - 3) / 2;
@@ -120,6 +131,16 @@ export function ringGeometry(fraction: number, size: number) {
 /** How long a process has been quiet, once that reaches a minute; null before. */
 export function quietProcessMs(quietSeconds: number | undefined): number | null {
   return typeof quietSeconds === "number" && quietSeconds >= 60 ? quietSeconds * 1000 : null;
+}
+
+/** A score, confidence or rate as it is shown: a fixed number of decimals. */
+export function formatScore(value: number, digits = 2): string {
+  return value.toFixed(digits);
+}
+
+/** The latest line a process wrote, under whichever name the engine gave it. */
+export function processOutputLine(process: { lastLine?: string; lastOutputLine?: string }): string | undefined {
+  return process.lastLine || process.lastOutputLine;
 }
 
 /** The first of `brands` named in the workspace path, else the folder name up to its first - or _. */
@@ -158,4 +179,18 @@ export function toolListStatus(
     allowList: allowed.includes(name) ? "listed" : allowed.length ? "unlisted" : "none",
     disallowed: (disallowedTools ?? []).includes(name),
   };
+}
+
+export function capitalizeFirst(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** The data URL of base64 `data` of the media type `mimeType`. */
+export function dataUrl(mimeType: string, data: string): string {
+  return `data:${mimeType};base64,${data}`;
+}
+
+/** The data URL of an image attachment; nothing for any other kind. */
+export function imageSource(attachment: { type: string; mimeType: string; data: string }): string | undefined {
+  return attachment.type === "image" ? dataUrl(attachment.mimeType, attachment.data) : undefined;
 }

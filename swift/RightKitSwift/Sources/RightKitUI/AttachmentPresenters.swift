@@ -4,6 +4,7 @@ import Observation
 import QuickLook
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Decodes an image attachment, or writes any other into a private temporary folder for Quick Look.
 @MainActor
@@ -63,19 +64,29 @@ public struct AttachmentQuickLook: UIViewControllerRepresentable {
     }
 }
 
-/// Picks any number of files as copies; cancelling answers with an empty list.
+/// Picks any number of files, as copies unless `asCopy` is false; cancelling answers with an empty list.
 public struct AttachmentDocumentPicker: UIViewControllerRepresentable {
+    private let contentTypes: [UTType]
+    private let asCopy: Bool
+    private let showsFileExtensions: Bool
     private let completion: ([URL]) -> Void
 
-    public init(completion: @escaping ([URL]) -> Void) {
+    public init(
+        contentTypes: [UTType] = [.item], asCopy: Bool = true, showsFileExtensions: Bool = false,
+        completion: @escaping ([URL]) -> Void
+    ) {
+        self.contentTypes = contentTypes
+        self.asCopy = asCopy
+        self.showsFileExtensions = showsFileExtensions
         self.completion = completion
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
 
     public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: asCopy)
         picker.allowsMultipleSelection = true
+        picker.shouldShowFileExtensions = showsFileExtensions
         picker.delegate = context.coordinator
         return picker
     }
@@ -89,6 +100,37 @@ public struct AttachmentDocumentPicker: UIViewControllerRepresentable {
             completion(urls)
         }
         public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { completion([]) }
+    }
+}
+
+/// Saves a copy of a file where the user chooses. `finished` hears whether it was saved, so a host can
+/// keep the file after a cancelled export.
+public struct FileExportPicker: UIViewControllerRepresentable {
+    private let file: URL
+    private let finished: (Bool) -> Void
+
+    public init(file: URL, finished: @escaping (Bool) -> Void) {
+        self.file = file
+        self.finished = finished
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
+
+    public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    public func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+    public final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let finished: (Bool) -> Void
+        init(finished: @escaping (Bool) -> Void) { self.finished = finished }
+        public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finished(true)
+        }
+        public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finished(false) }
     }
 }
 #endif

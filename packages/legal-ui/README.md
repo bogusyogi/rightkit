@@ -60,7 +60,7 @@ Every prop below is optional. With none of them set, the gate renders the 0.2.1 
 | `quitLabel` | `"Quit"` | Text of the Quit button. |
 | `tradingNameNotice` | the trading-name line (or `dbaLine`) | `string` replaces the line; `false` hides it. |
 | `eyebrow` | none | `ReactNode` shown above the heading. |
-| `heading` | the app wordmark | `ReactNode` replacing the wordmark. |
+| `heading` | the app wordmark | `ReactNode` replacing the wordmark. A drawn wordmark goes here: `Wordmark` from `@rightkit/platform-ui/react` with the app's outlines, `name={appName}` and, if wanted, `accent="var(--rk-accent)"`. |
 | `renderError` | `"Couldn’t save your acceptance. Try again."` | `(error: unknown) => ReactNode`. Its output replaces the default text inside the same `role="alert"` container. |
 | `onError` | none | `(error: unknown) => void`. Called with the rejection value when `onAgree` rejects or throws. |
 | `footer` | none | `ReactNode` rendered below the actions and any error. |

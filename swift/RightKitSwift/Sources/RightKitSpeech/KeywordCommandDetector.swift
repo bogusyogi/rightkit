@@ -52,6 +52,31 @@ where CommandKind: RawRepresentable & Equatable & Sendable, CommandKind.RawValue
         return FileManager.default.fileExists(atPath: marker.path) ? nested : root
     }
 
+    /// A detector whose model files ship in `bundle`: under `modelSubdirectory` when that holds
+    /// `markerFile`, otherwise at the resource root.
+    public convenience init(
+        queueLabel: String,
+        runtimeName: String,
+        bundle: Bundle = .main,
+        modelSubdirectory: String,
+        markerFile: String,
+        missingResources: any Error,
+        makeSpotter: @escaping @Sendable (_ modelDirectory: String) throws -> any KeywordSpotting,
+        record: @escaping @Sendable (String, [String: Any]) -> Void
+    ) {
+        let resourceRoot = bundle.resourceURL
+        self.init(
+            queueLabel: queueLabel,
+            runtimeName: runtimeName,
+            makeSpotter: {
+                guard let resourceRoot else { throw missingResources }
+                let directory = Self.modelDirectory(
+                    in: resourceRoot, subdirectory: modelSubdirectory, markerFile: markerFile)
+                return try makeSpotter(directory.path)
+            },
+            record: record)
+    }
+
     public func start(handler: @escaping @Sendable (Command) -> Void) {
         queue.async { [weak self] in
             guard let self else { return }

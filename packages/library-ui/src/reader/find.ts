@@ -13,6 +13,32 @@ export function normalizeFindQuery(query: string): string {
   return q.length >= FIND_MIN_CHARS ? q : "";
 }
 
+/** Keys of a find field: Enter steps (Shift + Enter back), Escape closes the field alone. */
+export function findKeyDown(
+  event: { key: string; shiftKey: boolean; preventDefault: () => void; stopPropagation: () => void },
+  actions: { onStep: (delta: number) => void; onClose: () => void },
+): void {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    actions.onStep(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    // A window-level Escape handler must not close the view under the field too.
+    event.stopPropagation();
+    actions.onClose();
+  }
+}
+
+/** The active match of all matches, counted from one; null while nothing is typed. */
+export function findPosition(
+  query: string,
+  matchCount: number,
+  matchIndex: number,
+): { current: number; total: number } | null {
+  if (!query.trim()) return null;
+  return { current: matchCount === 0 ? 0 : matchIndex + 1, total: matchCount };
+}
+
 export function countMatches(text: string, query: string): number {
   const q = normalizeFindQuery(query).toLowerCase();
   if (!q) return 0;
@@ -79,6 +105,43 @@ export function splitQueryMatches(text: string, query: string): QueryMatchPart[]
   }
   if (end < text.length) parts.push({ type: "text", value: text.slice(end) });
   return parts;
+}
+
+export type LineMatchPart =
+  | { type: "text"; value: string }
+  | { type: "match"; value: string; start: number; index: number };
+
+export interface FindLine<E> {
+  entry: E;
+  /** Unique among the lines, also when a line repeats. */
+  key: string;
+  /** The line cut at the query's matches; null for a blank query. */
+  parts: LineMatchPart[] | null;
+}
+
+/**
+ * The lines of a transcript view ready to draw. Matches are numbered from 0 across all lines, so a host can
+ * mark the active one; matches from `cap` on are plain text.
+ */
+export function findLines<E extends { time?: string; text: string }>(
+  entries: readonly E[],
+  query: string,
+  cap: number = FIND_HIGHLIGHT_CAP,
+): FindLine<E>[] {
+  let next = 0;
+  const seen = new Map<string, number>();
+  return entries.map((entry) => {
+    const parts =
+      splitQueryMatches(entry.text, query)?.map((part): LineMatchPart => {
+        if (part.type === "text") return part;
+        const index = next++;
+        return index >= cap ? { type: "text", value: part.value } : { ...part, index };
+      }) ?? null;
+    const base = `${entry.time ?? "p"}-${entry.text}`;
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return { entry, key: `${base}-${occurrence}`, parts };
+  });
 }
 
 /** The playing line: the last timestamped entry at or before the playhead, or -1. Untimed lines never match. */

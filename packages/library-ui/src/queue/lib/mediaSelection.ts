@@ -5,6 +5,11 @@ import type { AudioQuality, MediaSpec, VideoQuality } from "../contract.js";
  * post's image files (single image, carousel slides, profile batch) — #248. */
 export type MediaMode = "transcribe" | "audio" | "video" | "images";
 
+/** Every output and quality, for a host that checks stored preferences. */
+export const MEDIA_MODES: readonly MediaMode[] = ["transcribe", "audio", "video", "images"];
+export const VIDEO_QUALITIES: readonly VideoQuality[] = ["p720", "p1080", "p2160", "source"];
+export const AUDIO_QUALITIES: readonly AudioQuality[] = ["best", "compact"];
+
 /** The frontend's conservative view of what an input can carry. */
 type MediaInputKind = "none" | "audio" | "video" | "mixed" | "unknown" | "local";
 
@@ -278,6 +283,16 @@ export function mediaSpecForMode(
 /** The video quality a plan may request: the free tier stops at 1080p, so 4K and source fall back to it. */
 export function allowedVideoQuality(quality: VideoQuality, pro: boolean): VideoQuality {
   return !pro && (quality === "p2160" || quality === "source") ? "p1080" : quality;
+}
+
+/** True when a plan may request this video quality. */
+export function isVideoQualityAllowed(quality: VideoQuality, pro: boolean): boolean {
+  return allowedVideoQuality(quality, pro) === quality;
+}
+
+/** The video qualities in menu order, each marked when the plan may not request it. */
+export function videoQualityOptions(pro: boolean): { value: VideoQuality; locked: boolean }[] {
+  return VIDEO_QUALITIES.map((value) => ({ value, locked: !isVideoQualityAllowed(value, pro) }));
 }
 
 // Containers that always carry a video stream when the host app writes them. An

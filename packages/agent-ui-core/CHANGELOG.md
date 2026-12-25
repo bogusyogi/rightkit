@@ -1,7 +1,53 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `lib/utils` exports `dataUrl` and `imageSource`, the one data URL rule of the desktop composer and the browser client. Not compiled.
+- `useNewSessionForm` returns `canCreate`, the rule exported as `canCreateSession`. Moved from a host, not compiled.
+- Fixed by hand in the generated daemon client: a stray trailing comma in the operation list, and a failed request reports the body's `message` first, as the generator writes it. No test in this package compares the client with its generator; the host's does. Not run.
+- The daemon client checks a host ran moved here as package tests: the helper-to-operation table and scanner (`scripts/daemon-contract/helper-routes*.mjs`), the Rust mirror checks and the source rules. Not run.
+- **Breaking:** `./daemon-contract` no longer exports `readDaemonSource` (and `scripts/daemon-contract/daemon-source.mjs` is gone); `readDaemonBarrel` in `scripts/daemon-contract/helper-routes.mjs` reads the daemon barrel for the package tests and is not exported.
+- Added `mainAppLoader` and `shownTurnUsage`, moved from the desktop app. Not compiled.
+- Added `shortcutActionWords`, moved from the desktop app. Not compiled.
+- New `hooks/useCrashRecovery` (`usePaneRecovery`, `useRootRecovery`), `hooks/usePluginPanels` and `closeOnlyWindowControls`. Moved from the desktop app. Not compiled.
+- New `hooks/palette/usePaletteController`: what the command palette lists and runs. The host passes its own views and glyphs. Moved from the desktop app. Not compiled.
+- Added `formatScore`, moved from the desktop app. Not compiled.
+- The host command table has the `devices_*` commands and `orchestration_competing_results`, with their types in `lib/types/remote-core` and `lib/types/execution`. Not compiled.
+- New `hooks/usePendingConfirm`, `hooks/useNewSessionForm`, `hooks/usePendingSwitch` and `lib/conductorRoster`; `hooks/useCopyState` moved here from `agent-ui-workbench` and takes how long "copied" shows. Also `processOutputLine`, `isRemovableAccount`, `verifyCliProviderHarness` and the composer store's `appendToDraft`. Moved from the desktop and web apps. Not compiled.
+- Added `isUntrustedContent`, `isSessionTitleAccepted`, `engineApprovalWait`, `openWorktree`, `environmentChipLabel` and `hasStreamingText`, moved from the desktop app. Not compiled.
+- Added `shortcutActionLabel`, `groupShortcutActions` and `cloudPlatformLabel`, moved from the desktop app. New subpath `lib/executionPending` holds the execution store's pending keys and reads them back. Not compiled.
+- `lib/crashSubsystem` also exports `crashDetails` and `copyCrashDetails`: the text a crashed surface offers to copy. Not compiled.
+- New `shellWindowActionQuietly` and `quietWindowControls` for the caption buttons a host draws; `formatShortcutForDisplay` takes the text between keys as a fourth argument. Not compiled.
+- New `lib/daemon/routePrefixes`: `DAEMON_ROUTE_PREFIXES`, the first path segment of every declared engine route, for a dev server's proxy. Not compiled.
+- Added `harnessIsolationLabel`: the host passes its wording, and a mode the rule does not know is shown as reported. Not compiled.
+- Added rules moved from the desktop app: `harnessIsolationKind`, `visibleStatusBarItems`, `sessionActionBadgeValue`, `blockingReadinessRows`, `readinessRowFix`, `capitalizeFirst`, `accountSwitchTarget`, `worktreeEmptyState`, `worktreeName`, `hasCacheUsage`, `turnContextPercent`, `formatCostEstimate`, `transcriptGroupKey` and `usePaletteOpenState`. Not compiled.
+- **Breaking:** the host must register its icon component with `setHostIcon` (from `components/Icon`) once at startup. `Icon` keeps `IconName` and draws with that component; the glyphs and the `@phosphor-icons/react` dependency are gone. Without a registration icons draw nothing and the console says so once.
+- The composer's `clear()` also leaves prompt history, so the next arrow key no longer brings the old draft back. Not compiled.
+- Added `keptDraft` (text added after an unsent composer draft) and `cacheShareTier`, moved from the desktop app. Not compiled.
+- New `runSessionCommand`: `runCommand` with compaction and goals sent to the one session. Not compiled.
+- `providerDraftSaveState` says when the onboarding key step can save. Not compiled.
+- Fixed: with 12 or more matching commands no skill was listed. Matching skills keep up to a third of the list.
+- Fixed: the composer counted its padding as text and never shrank, so a one-line message grew as it was typed and stayed tall after deleting.
+- Fixed: a command or skill whose long description starts with or holds the typed words was not listed.
+- Fixed: a goal action finishing after a switch of session no longer shows the other session's goal there, or blanks the goal shown.
+- Fixed: `describeDriverRecovery` called every failed driver read through the agent runtime an unsupported version. It now goes by the daemon's `failureReason`, which `DriverBindingStatus` now declares.
+- The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.
+- Approving a plan right after picking a mode such as Ask could switch the chat to accept-edits; `resolvePlan` now waits for the pick before approving, and if the pick fails sends nothing and leaves the plan pending. Not compiled.
+- A steer, a slash command (`executeCommand`) or a sent browser annotation could run in the mode before the one just picked; `steerMessage`, `executeCommand` and `sendAnnotation` now wait for the pick and send nothing if it failed. Not compiled.
+- A goal was stored although a failed mode pick kept it from starting; `createGoal` now waits for the pick before storing it. Not compiled.
+- A message could go out before the mode just picked reached the daemon; `sendMessage`, `orchestrate` and `runCommand` now wait for it and send nothing if it failed. Not compiled.
+- Approving a plan or running a slash command changed the mode unseen; `resolvePlan` and `runCommand` now ask views to read it again (`subscribePermissionModeReads`). Not compiled.
+- One edit to a file with mixed line ends turned every CRLF into LF; lines the edit left alone now keep their own end. Not compiled.
+- One edit turned every CRLF of a file into LF; `keepLineEndings` keeps an all-CRLF file so. Not compiled.
+- Editing a saved connection lost its private-network trust, headers and models; profiles now carry them. Not compiled.
+- A session showed "Ask first" whatever its mode; `permissionLabel(null)` is empty and `SessionRow` has `permissionMode`. Not compiled.
+- **Breaking:** `saveSkill` and `updateMarketplaceSkill` take `expectedFingerprint`; `SkillReadResponse` and `SkillSaveResponse` have `fingerprint`.
 
+- `SkillVersionRecord` has `previousContent`, the text a quarantine replaced.
+- Added `runCommand` and `CommandActionHandlers` (run a slash command, carry out its action, and say what output to show), `parseToolList`, and an optional deadline on `executeCommand`.
+- `useTelegramStore` keeps the reads that succeed when another fails, exposes `failures` per read and `reset()`, and drops answers overtaken by a newer load. Telegram and remote channel reads now fail after 30 seconds without an answer.
+- New `usePaletteView`, `atLeastZero`, `SCHEDULE_DELIVERY_KINDS`, `toScheduleMode`, `scheduleIsDelivered` and `scheduleHasMaxRuntime`.
+- **Breaking:** `markSaved` of the editor buffer store takes the text the save sent. Text typed while the save ran stays a draft on top of it, instead of being marked as saved. `clearExternalChange` takes over the version the user chose to replace, so the next save is no longer refused again.
+- `useBootProbation` takes `onReinstallRequired`: an update that never started properly was only written to the log, so nobody was told to reinstall. The app shows the notice. Once a healthy start was reported, a reconnect does not report it again, which erased the record of an update installed since.
 - **Breaking:** the General Sans and Tanker font files (Fontshare, ITF Free Font License) are removed. JetBrains Mono stays, now with its SIL OFL 1.1 text in `dist/assets/fonts/OFL-JetBrainsMono.txt`.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - New subpath `components/commandPaletteItems`; new `isWaitingOnApproval`, `formatTurnCost`, `shownTokenCount`, `ringGeometry`, `quietProcessMs`, `projectBrandFor` and `toolListStatus`.

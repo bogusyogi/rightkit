@@ -72,6 +72,10 @@ public final class AgentConversationModel {
 
     public var queuedInstructions: [QueuedInstruction] { queue.items }
     public var queuePaused: Bool { queue.isPaused }
+    /// Queued messages can be started by hand only between turns.
+    public var canResumeQueue: Bool { !isTurnActive && !queuedInstructions.isEmpty }
+    public var showsTurnControls: Bool { isTurnActive || !queuedInstructions.isEmpty }
+    public var showsGoal: Bool { goalStatus != nil || goalError != nil }
     public var lastTurnStopped: Bool { feed.lastTurnStopped }
 
     public var isSessionOnScreen = true {
@@ -85,7 +89,18 @@ public final class AgentConversationModel {
     private var runtime: LocalRuntime? { engine.runtime }
     public var currentRuntime: LocalRuntime? { engine.runtime }
     private var generation = 0
-    private var isSending = false
+    /// A granted trust the open engine does not have yet: the next turn reopens the engine with it.
+    @ObservationIgnored var nextTurnTrust: String?
+    var engineTrust: String? { engine.workspaceTrust }
+    /// The generation of the turn being prepared; one left over from a closed chat no longer counts.
+    private var sendingGeneration: Int?
+    private var isSending: Bool { sendingGeneration == generation }
+    /// How often the app asked the turn to be suspended; a turn still being prepared then does not start.
+    private(set) var suspensions = 0
+    /// Set when a turn could not start: what was already queued is sent before anything newer.
+    private var queueGoesFirst = false
+    /// A direct message that is not yet in a transcript, with the chat it was sent in.
+    private var unsent: (text: String, origin: AgentInstructionOrigin<TranscriptMessage, UsageState>)?
     private var holdSteers = false
     private var stopCount = 0
     public private(set) var composerReturns: [LocalComposerReturn] = []
@@ -120,7 +135,10 @@ public final class AgentConversationModel {
 
 extension AgentConversationModel {
     private func resetForStart(_ request: AgentConversationStart) {
+        handBackUnsent()
+        queueGoesFirst = false
         activeModelName = request.model
+        nextTurnTrust = nil
         feed.clearTurnFlags()
         state = .starting
         feed.load(request.record.messages)
@@ -138,10 +156,15 @@ extension AgentConversationModel {
             return
         }
         resetForStart(request)
+        generation += 1
+        let startedGeneration = generation
 
         do {
             let runtime = try await request.launch(engine)
+            // Closed or replaced while it opened: this engine must not serve a turn.
+            guard generation == startedGeneration else { return await runtime.shutDown() }
             try await goal.load(from: runtime)
+            guard generation == startedGeneration else { return await runtime.shutDown() }
             state = .ready
             engine.markRunning()
             syncForegroundLease()
@@ -149,6 +172,7 @@ extension AgentConversationModel {
             host.signal(.sessionStarted)
             await checkpointNow()
         } catch {
+            guard generation == startedGeneration else { return }
             state = .failed(Self.describe(error))
         }
     }
@@ -161,6 +185,11 @@ extension AgentConversationModel {
         guard !trimmed.isEmpty else { return }
         if state == .running || isSending {
             enqueue(trimmed)
+            return
+        }
+        if queueGoesFirst, state == .ready, !queue.isEmpty {
+            enqueue(trimmed)
+            await resumeQueue()
             return
         }
         await runMessage(trimmed, messageID: nil, continuedProcessing: continuedProcessing)
@@ -186,28 +215,92 @@ extension AgentConversationModel {
         messageID: String?,
         continuedProcessing: (any AgentContinuedProcessing)?
     ) async -> (LocalRuntime, Int)? {
-        isSending = true
-        defer { isSending = false }
-        if state == .ready, runtime == nil {
-            guard await restartEngine() else { return nil }
+        let startedGeneration = generation
+        let suspended = suspensions
+        sendingGeneration = startedGeneration
+        defer { if sendingGeneration == startedGeneration { sendingGeneration = nil } }
+        // Held until it is in the transcript: a chat that closes first, or an engine that cannot open, gives
+        // it back.
+        if messageID == nil, let origin = persistence.origin { unsent = (text, origin) }
+        await takeNextTurnTrust()
+        if generation == startedGeneration, state == .ready, runtime == nil { _ = await restartEngine() }
+        // Closed meanwhile: whatever closed it has already taken the message back.
+        guard generation == startedGeneration else { return nil }
+        guard let runtime, state == .ready, suspensions == suspended else {
+            holdUnstarted(messageID)
+            return nil
         }
-        guard let runtime, state == .ready else { return nil }
         host.signal(.messageSent)
 
         attachContinuedProcessing(continuedProcessing)
 
         await cloudflare.refreshIfNeeded(runtime)
+        guard generation == startedGeneration else { return nil }
+        guard suspensions == suspended else {
+            holdUnstarted(messageID)
+            return nil
+        }
 
-        let startedGeneration = generation
         feed.clearTurnFlags()
         feed.append(role: .user, text: text, id: messages.contains(where: { $0.id == messageID }) ? nil : messageID)
+        if messageID == nil { unsent = nil }
+        let row = messages.last?.id
         await checkpointNow()
+        guard generation == startedGeneration else { return nil }
+        guard suspensions == suspended else {
+            // Suspended before the turn started: the message leaves the transcript and is held.
+            feed.load(messages.filter { $0.id != row })
+            if messageID == nil, let origin = persistence.origin { unsent = (text, origin) }
+            holdUnstarted(messageID)
+            await checkpointNow()
+            return nil
+        }
         holdSteers = false
         ledger = LocalSteerLedger()
         state = .running
         engine.beginTurn()
         engine.startPolling { [weak self] in await self?.drain(runtime) }
         return (runtime, startedGeneration)
+    }
+
+    /// The turn could not start in this chat. A direct message goes back to the composer; a queued one stays
+    /// queued. Either way the queue waits, visible, for the person to resume it.
+    private func holdUnstarted(_ messageID: String?) {
+        if messageID == nil {
+            handBackUnsent()
+        } else {
+            queue.settleInFlight(succeeded: false)
+        }
+        // An empty queue is left running: what is queued from now on is sent as usual.
+        guard !queue.isEmpty else { return }
+        queue.pauseForInterrupt()
+        queueGoesFirst = true
+    }
+
+    /// The message that had not started, which the caller now keeps.
+    func takeUnsent() -> String? {
+        defer { unsent = nil }
+        return unsent?.text
+    }
+
+    private func handBackUnsent() {
+        guard let held = unsent else { return }
+        unsent = nil
+        returnToComposer([QueuedInstruction(text: held.text)], to: held.origin)
+    }
+
+    private func takeNextTurnTrust() async {
+        guard nextTurnTrust != nil, state == .ready else { return }
+        let old = runtime
+        let checkpoint = await old?.checkpoint()
+        // Read again: the grant can be taken back, or the chat closed, while the checkpoint waits.
+        guard let trust = nextTurnTrust, runtime == nil || runtime === old else { return }
+        // Without a checkpoint of this engine a new one would open behind the chat and save over it: the
+        // grant waits for a later turn.
+        guard old == nil || checkpoint != nil else { return }
+        nextTurnTrust = nil
+        engine.reopenNextTurn(trust: trust, checkpoint: checkpoint)
+        await old?.shutDown()
     }
 
     private func attachContinuedProcessing(_ continuedProcessing: (any AgentContinuedProcessing)?) {
@@ -267,8 +360,10 @@ extension AgentConversationModel {
         if live { queue.markLive(ids) }
     }
 
-    private func returnToComposer(_ items: [QueuedInstruction]) {
-        let origin = persistence.origin
+    private func returnToComposer(
+        _ items: [QueuedInstruction], to chat: AgentInstructionOrigin<TranscriptMessage, UsageState>? = nil
+    ) {
+        let origin = chat ?? persistence.origin
         origin?.set(.returning, for: Set(items.map(\.id)))
         composerReturns += items.map { LocalComposerReturn(id: $0.id, origin: origin, text: $0.text) }
     }
@@ -308,16 +403,23 @@ extension AgentConversationModel {
 }
 
 extension AgentConversationModel {
+    /// Shows the last turn of the reopened chat as stopped.
+    func markTurnStopped() { feed.markStopped() }
+
     public func shutDown() async {
         generation += 1
+        nextTurnTrust = nil
+        handBackUnsent()
         engine.stopPolling()
+        // Stopped before the checkpoint, which waits for the turn: its tools must not run on.
+        if state == .running { await runtime?.halt() }
+        state = .idle
         await checkpointNow()
         await engine.shutDown()
         queue.clear()
         goal.clearInFlight()
         currentSessionId = nil
         interactions.clear()
-        state = .idle
         continuedProcessing?.complete(success: false)
     }
 
@@ -396,12 +498,14 @@ extension AgentConversationModel {
         queue.pauseForInterrupt()
         feed.requestInterruption()
         interactions.clear()
-        await runtime.interrupt()
+        await runtime.halt()
     }
 
+    /// Starts a goal from what the person typed; blank text is ignored.
     public func createGoal(_ text: String) async {
-        guard let runtime else { return }
-        await goal.create(text, on: runtime) { await checkpointNow() }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let runtime else { return }
+        await goal.create(trimmed, on: runtime) { await checkpointNow() }
     }
 
     public func auditGoal() async {
@@ -462,6 +566,7 @@ extension AgentConversationModel {
 
     public func resumeQueue() async {
         guard state == .ready, !queue.isEmpty else { return }
+        queueGoesFirst = false
         queue.resume()
         await dispatchNextQueuedInstruction()
     }
@@ -489,10 +594,11 @@ extension AgentConversationModel {
         }
     }
 
-    private func stopIdleEngine() async {
+    func stopIdleEngine() async {
         guard state == .ready, let idleRuntime = runtime else { return }
         let checkpoint = await idleRuntime.checkpoint()
-        guard state == .ready, engine.retire(idleRuntime, checkpoint: checkpoint) else {
+        // An engine that cannot be checkpointed is kept: a restart would open behind the chat.
+        guard let checkpoint, state == .ready, engine.retire(idleRuntime, checkpoint: checkpoint) else {
             armIdleWatcher()
             return
         }
@@ -501,25 +607,29 @@ extension AgentConversationModel {
     }
 
     private func restartEngine() async -> Bool {
+        let startedGeneration = generation
         do {
             guard try await engine.relaunch() else { return runtime != nil }
+            guard generation == startedGeneration else { return false }
             engine.markRunning()
             syncForegroundLease()
             armIdleWatcher()
             return true
         } catch {
+            guard generation == startedGeneration else { return false }
             append(role: .error, text: Self.describe(error))
             return false
         }
     }
 
     public func suspend() async {
+        suspensions += 1
         guard let runtime else { return }
         if state == .running {
             holdSteers = true
             stopCount += 1
         }
-        await runtime.interrupt()
+        await runtime.halt()
         await drain(runtime)
         await checkpointNow()
     }

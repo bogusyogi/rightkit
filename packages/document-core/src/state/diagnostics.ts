@@ -53,6 +53,7 @@ const DIAGNOSTIC_EVENTS = [
   "pdf:forms-list",
   "save-pdf:failed:docx",
   "save-pdf:failed:docx-no-pages",
+  "save:failed:docx-export",
   "docx:review-name:not-saved",
   "docx:header-footer:not-rendered",
   "print:failed:txt",

@@ -36,6 +36,12 @@ public final class CloudflareAccountStore {
         await loadResources(gate: gate)
     }
 
+    /// Makes `id` the active account and lists its resources.
+    public func switchAccount(id: String, gate: AppLockGate) {
+        selectAccount(id: id)
+        Task { await loadResources(gate: gate) }
+    }
+
     public func reloadIfConnected(gate: AppLockGate) async {
         guard isConnected else { return }
         await loadResources(gate: gate)
@@ -253,6 +259,26 @@ public final class CloudflareAccountStore {
     }
 }
 
+/// One screen's sign-in: whether it is running and why the last one failed.
+@MainActor
+@Observable
+public final class CloudflareSignInModel {
+    public private(set) var isSigningIn = false
+    public private(set) var error: String?
+
+    public init() {}
+
+    public func signIn(_ store: CloudflareAccountStore, gate: AppLockGate) async {
+        isSigningIn = true
+        defer { isSigningIn = false }
+        do {
+            try await store.signIn(gate: gate) { error = nil }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
 private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
     static let shared = NoRedirectSessionDelegate()
 
@@ -285,5 +311,10 @@ struct CloudflareFailure: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+extension CloudflareSignInModel {
+    /// A failed sign-in first, then the account's last failure.
+    public func notice(_ store: CloudflareAccountStore) -> String? { error ?? store.lastError }
 }
 #endif

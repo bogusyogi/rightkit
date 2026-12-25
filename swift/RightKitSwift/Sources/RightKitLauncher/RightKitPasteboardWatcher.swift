@@ -2,12 +2,13 @@
 import AppKit
 import CoreGraphics
 
-/// Polls the general pasteboard for changes, slower while no input has arrived for `idleAfter`.
+/// Polls a pasteboard for changes, slower while no input has arrived for `idleAfter`.
 @MainActor
 public final class RightKitPasteboardWatcher {
     private let interval: TimeInterval
     private let idleInterval: TimeInterval
     private let idleAfter: TimeInterval
+    private let pasteboard: NSPasteboard
     private var timer: Timer?
     private var isIdle = false
     private var lastChangeCount = -1
@@ -18,14 +19,16 @@ public final class RightKitPasteboardWatcher {
     public var isAccepting: () -> Bool = { true }
     public var onChange: ((NSPasteboard) -> Void)?
 
-    public init(interval: TimeInterval, idleInterval: TimeInterval, idleAfter: TimeInterval) {
+    public init(interval: TimeInterval, idleInterval: TimeInterval, idleAfter: TimeInterval,
+                pasteboard: NSPasteboard = .general) {
         self.interval = interval
         self.idleInterval = idleInterval
         self.idleAfter = idleAfter
+        self.pasteboard = pasteboard
     }
 
     public func start() {
-        lastChangeCount = NSPasteboard.general.changeCount
+        lastChangeCount = pasteboard.changeCount
         schedule(idle: false)
     }
 
@@ -36,7 +39,7 @@ public final class RightKitPasteboardWatcher {
 
     /// Takes the current pasteboard as already seen.
     public func noteOwnWrite() {
-        lastChangeCount = NSPasteboard.general.changeCount
+        lastChangeCount = pasteboard.changeCount
     }
 
     private func schedule(idle: Bool) {
@@ -60,7 +63,6 @@ public final class RightKitPasteboardWatcher {
             if idle != isIdle { schedule(idle: idle) }
         }
         guard isReady() else { return }
-        let pasteboard = NSPasteboard.general
         let changed = pasteboard.changeCount
         guard changed != lastChangeCount else { return }
         lastChangeCount = changed

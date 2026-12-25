@@ -1,6 +1,14 @@
 // Headless page render in a non-persistent WKWebView that refuses private and non-loopback-start hosts.
-#if os(iOS)
 import Foundation
+
+/// A cancelled load is one the page replaced, for instance by a script redirect. It does not end
+/// a render: the next load, or the timeout, does.
+func loadWasReplaced(_ error: Error) -> Bool {
+    let failure = error as NSError
+    return failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
+}
+
+#if os(iOS)
 import WebKit
 
 @MainActor
@@ -63,14 +71,22 @@ public final class WebKitRenderBridge: NSObject, WKNavigationDelegate {
         return !Self.isLoopback(host) && !Self.isPrivate(host)
     }
 
+    /// A host as the two checks below compare it: no IPv6 brackets, no trailing dot
+    /// (`localhost.` and `printer.local.` name the same hosts as without it).
+    private static func bare(_ host: String) -> String {
+        var h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        while h.hasSuffix(".") { h.removeLast() }
+        return h
+    }
+
     static func isLoopback(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let h = bare(host)
         if h == "localhost" || h.hasSuffix(".localhost") || h == "::1" { return true }
         return ipv4Octets(h)?.first == 127
     }
 
     static func isPrivate(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let h = bare(host)
         if h.hasSuffix(".local") || h.hasSuffix(".internal") || h.hasSuffix(".lan") { return true }
         if let octets = ipv4Octets(h) {
             switch (octets[0], octets[1]) {
@@ -128,12 +144,17 @@ public final class WebKitRenderBridge: NSObject, WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        finish(["error": error.localizedDescription])
+        fail(error)
     }
 
     public func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
     ) {
+        fail(error)
+    }
+
+    private func fail(_ error: Error) {
+        if loadWasReplaced(error) { return }
         finish(["error": error.localizedDescription])
     }
 

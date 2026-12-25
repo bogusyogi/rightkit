@@ -1,9 +1,33 @@
 # Changelog
 
+## 0.3.1
+- `./duplicateReview` exports `Item`, the row type `useDuplicatesScreen` returns; without it the package did not type-check. Not compiled.
+- `./guestsPage` `canStopAll`, also from `useGuests`. Moved from an app; additive. Not compiled.
+- `./devicesPage` `activeDevices`, and `active` from `useDevicesPage`. Moved from an app; additive. Not compiled.
+- `./storageScreen` `selectableVolume` and `rowShare`. Moved from an app; additive. Not compiled.
+- `./needsYou` `needsShape`, `NeedsShape`, `unansweredFields`; `shape` and `fields` from `useNeedsCard`, `wide` from `useApprovalCard`. Moved from an app; additive. Not compiled.
+- **Breaking**: `ApprovalAnswersHost.signer()` is replaced by `sign`, which `approvalAnswers` offers on macOS only (`platform` overrides the detected one). Not compiled.
+- `./labels` `mergeSystemLabels`; `./devicesPage` `createPairingRequests`. Moved from an app; additive. Not compiled.
+- `./needsYou` `answerChoices`, `fieldControl`, `FieldControl`, `checkedValue`, `isChecked`; `./phonePairingPage` `phoneModes`, and `chooseAdmin`, `keepAdmin` from `usePhonePairing`; `./alwaysOnState` `canStop`. Moved from an app; additive. Not compiled.
+- `./overview` `connectedAccounts`, `shownNetwork`; `./browserLogins` `needsOwner`, `deviceLoginsSummary`; `./chatState` `linkReading`, `chatStatusReading`; `./healthReadings` `driveLine`, `drivePanelNotes`, `DriveLine`; `./duplicateReview` `movedSummary`, `reviewProblem`, and `moved`, `problem` from `useDuplicateReview`; `./guestsPage` `guestStanding`; `./standing` `canAdd`; `./memoryEngine` `countList`, `uptimeShown`. Moved from an app; additive. Not compiled.
+- `./devicesPage` `linkUsable`, `deviceActions`, `canApprovePairing`, `canJoin` from `useDevicesPage`, `revoke` from `usePeerRunGrants`; `./monitorModel` `fanReadings`, `temperaturesByName`, `swapReading`, `processActions`, `currentCpu`, `currentNetwork`. Moved from an app; additive. Not compiled.
+- `./cleanupScreen` `movedNote`, `restoredNote`, `MovedNoteWords`, `restoreControl`, `interruptedItems`, and `heading`, `partial`, `pageMore` from `useCleanupScreen`. Moved from an app; additive. Not compiled.
+- `./storageScreen` `usedFraction`, `shareText`, `folderNotes`, `listedModified`, `openRowMenu`, `rowButtonHandlers`, and `selectRow`, `activateRow`, `rescanBlocked`, `networkNotice`, `scanNotes` from `useStorageScreen`; `./appsScreen` `updateControl`; `./levels` `clampFraction`; `upTo` takes any labels with `storage.upToLabel`. Moved from an app; additive. Not compiled.
+- `./inbox` `inboxLive`, `openActions`, `doneActions` and `needsSignedApproval`, moved from an app. Not compiled.
+
 ## 0.3.0
+- `./inbox` `useActiveInbox`; `./cleanupScreen` `runProblems` and `freeSpaceChange`; `./memoryEngine` `openConditions`; `./monitorModel` `batteryParts`; `./storageScreen` `tileLabel`; `JoinedHost` and optional wire fields on the device, pairing and guest types. Moved from an app; additive. Written, not compiled.
+- `./needsYou` `approvalAnswers`, `useNeedsCount` and `NeedsWake`; `./askState` `useSingleAsk`; `./chartGeometry` `seriesSummary`, `sparkRuns` and `useTimeChart`; `./browserLogins` `listAnswer`; `DeviceRecord.role`. Moved from an app; additive. Written, not compiled.
+- `./memoryEngine` (new): what a memory engine reports and how it reads. View state moved from an app into `activityTimeline`, `appsScreen`, `askState`, `chartGeometry`, `cleanupScreen`, `devicesPage`, `duplicateReview`, `healthReadings`, `inbox`, `levels`, `monitorModel`, `overview`, `processHistory`, `storageScreen`, `taskRecords`, `visible` and `visiblePoll`. Additive. Written, not compiled.
+- Long-path forms (`\\?\C:\`, `\\?\UNC\server\share`) keep their drive or share breadcrumb and their kind colour. Not compiled.
+- The error of a failed resume goes once the agent runs again. Not compiled.
+- Undo on the Storage screen names what could not be put back, instead of closing as if everything had. Not compiled.
+- Windows paths are split on both separators: Storage breadcrumbs are one per folder and end at the drive, and rows get the right kind colour. Not compiled.
+- A failed action stays on screen: the read that follows no longer erases its error on the devices page, the inbox, the needs-you list, the browser sign-ins and the live page, and a failed Done no longer closes the view. Not compiled.
 - `./askState`, `./sendState`, `./alwaysOnState`: `useAskConversation({ client, words })`, `useSendShare({ share, pickFiles, send, sendFailed })` and `useAlwaysOn({ client })`: the agent conversation, sending to a nearby device, and choosing the always-on computer, as state, polling and calls. The markup, classes and wording stay with the host. Additive.
 - `./chatState`: `useChatState({ client, keptChatKey, keptDraftKey })`: the chats state (send, unread replies, link and unlink computers); the host passes the client and the storage keys for the kept chat and draft, and keeps the page, its words, classes and icons. Additive.
 - `./taskRecords`: `useTaskRecords({ client, tasksLoadFailed })` and `useAgentRecords({ agentId, allAsksAgent, client, tasksLoadFailed })`: the task records and the agent page's records, as state and calls. The host passes the client and the failure words, and keeps the task records and agent page markup, classes and wording. Additive.
+- `./chatState`: each chat has its own draft, kept under `<keptDraftKey>:<chat id>`; a late receipt clears only the text that was sent. A draft kept under the bare key moves to the selected chat. Written, not compiled.
 - Breaking: `./views/*`, `./components/Chart` and `./styles.css` are removed. Screens, charts, styles and wording belong to the app; the package keeps their logic.
 - Breaking: `SystemLabelsProvider` takes the full label set and `useSystemLabels` throws outside it; there is no default wording.
 - `./needsYou`, `./inbox`, `./standing`, `./browserLogins`, `./devicesPage`, `./guestsPage`, `./phonePairingPage`, `./monitorModel`, `./storageScreen`, `./duplicatesScreen` and, from the root, the Apps and Cleanup hooks: the state, polling and calls of those pages. The host passes the client and keeps markup, classes and words. Additive.

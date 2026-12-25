@@ -7,16 +7,9 @@ export const MAX_DATA_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_DATA_IMAGE_B64_CHARS = Math.ceil((MAX_DATA_IMAGE_BYTES * 4) / 3) + 128;
 export const MAX_REMOTE_IMAGES_PER_MESSAGE = 30;
 
-// The cached-image custom protocol. Windows WebView2 serves custom URI schemes
-// at http://<scheme>.localhost/; macOS/Linux use the <scheme>://localhost/ form.
-// Emit the right one for the running platform so cached remote images load
-// (the iframe CSP whitelists both forms).
-export const RIGHTKIT_IMG_BASE = IS_WINDOWS
-  ? "http://mailright-img.localhost/"
-  : "mailright-img://localhost/";
-
-/** The cached-image URL prefix for the host's scheme on this platform. RIGHTKIT_IMG_BASE is the
- *  unconfigured value of it. */
+/** The cached-image URL prefix for the host's scheme. Windows WebView2 serves a custom URI scheme at
+ *  http://<scheme>.localhost/; macOS and Linux use <scheme>://localhost/. The email frame's policy
+ *  allows both forms. */
 export function imageBase(): string {
   const scheme = mailHost().imageScheme;
   return IS_WINDOWS ? `http://${scheme}.localhost/` : `${scheme}://localhost/`;
@@ -82,4 +75,20 @@ export function resolveImageRule(
   const key = addr.trim().toLowerCase();
   const domain = emailDomain(addr);
   return senderRules[addr] ?? senderRules[key] ?? (domain ? domainRules[domain] : undefined) ?? null;
+}
+
+/** Whether one message's remote images load: what the reader chose for the open conversation, else
+ *  the rule for that message's sender, else the policy. */
+export function imagesShownFor(
+  state: {
+    showImages: boolean | null;
+    imagePolicy: boolean;
+    senderImageTrust: Record<string, ImageRule>;
+    domainImageTrust: Record<string, ImageRule>;
+  },
+  from: string,
+): boolean {
+  if (state.showImages !== null) return state.showImages;
+  const rule = resolveImageRule(from, state.senderImageTrust, state.domainImageTrust);
+  return rule ? rule === "show" : state.imagePolicy;
 }

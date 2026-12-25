@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import type { ChangeEvent } from "react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
-import { useEditorBuffer } from "@rightkit/agent-ui-hooks/hooks/useEditorBuffer";
+import { useEditorBuffer, type EditorBufferStatus } from "@rightkit/agent-ui-hooks/hooks/useEditorBuffer";
 import type { WorkspaceFileSaveOutcome } from "@rightkit/agent-ui-core/lib/types/workspace-files";
 
 export interface UseWorkspaceFileViewerOptions {
@@ -14,6 +14,20 @@ export interface UseWorkspaceFileViewerOptions {
   reloadToken?: number;
   onSaved?: (outcome: WorkspaceFileSaveOutcome) => void;
   onResolvedConflict?: (choice: "re-read" | "kept-local") => void;
+}
+
+/**
+ * A ready buffer may be saved, and one whose save failed may be saved again. A stale one, or one whose
+ * read failed, would overwrite the file with old text.
+ */
+export function workspaceFileActions(buffer: {
+  status: EditorBufferStatus;
+  dirty: boolean;
+  loading: boolean;
+  saveFailed?: boolean;
+}) {
+  const canRevert = buffer.dirty && !buffer.loading;
+  return { canRevert, canSave: canRevert && (buffer.status === "ready" || buffer.saveFailed === true) };
 }
 
 /** The editor buffer and the explicit conflict choices behind a workspace file viewer. */
@@ -34,6 +48,7 @@ export function useWorkspaceFileViewer({
     content,
     dirty,
     loading,
+    saveFailed,
     setContent,
     save,
     revert,
@@ -52,10 +67,13 @@ export function useWorkspaceFileViewer({
     [setContent],
   );
 
+  const { canRevert, canSave } = workspaceFileActions({ status, dirty, loading, saveFailed });
+
   const handleSave = useCallback(async () => {
+    if (!canSave) return;
     const outcome = await save();
     onSaved?.(outcome);
-  }, [onSaved, save]);
+  }, [canSave, onSaved, save]);
 
   const handleReread = useCallback(async () => {
     const hadConflict = Boolean(remoteConflict);
@@ -95,7 +113,17 @@ export function useWorkspaceFileViewer({
     }
   }, [dirty, reason, response?.kind, status]);
 
+  // What stands in place of the plain editor.
+  const notice: "binary" | "tooLarge" | "conflict" | null =
+    status === "unsupported" && response?.kind === "binary"
+      ? "binary"
+      : status === "unsupported" && response?.kind === "tooLarge"
+        ? "tooLarge"
+        : showConflict
+          ? "conflict"
+          : null;
   return {
+    notice,
     statusLabel,
     status,
     response,
@@ -104,6 +132,8 @@ export function useWorkspaceFileViewer({
     content,
     dirty,
     loading,
+    canRevert,
+    canSave,
     revert,
     showConflict,
     handleChange,

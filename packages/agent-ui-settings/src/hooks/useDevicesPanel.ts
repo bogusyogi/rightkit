@@ -1,29 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
+import { commands } from "@rightkit/agent-ui-core/host/commands";
+import { hostCall } from "@rightkit/agent-ui-core/lib/hostCall";
+import type {
+  DeviceRecord,
+  DeviceScopeGrant,
+  PairingDecision,
+  PairingInvitation,
+} from "@rightkit/agent-ui-core/lib/types/remote-core";
 
-export interface DeviceScopeGrant {
-  workspaceId: string;
-  scopes: string[];
-}
-
-export interface DeviceRecord {
-  id: string;
-  name: string;
-  pairedAtMs: number;
-  lastSeenAtMs: number | null;
-  scopes: DeviceScopeGrant[];
-}
-
-export interface PairingInvitation {
-  pairingId: string;
-  invitation: string;
-  shortCode: string;
-  expiresAtMs: number;
-}
-
-export interface PairingDecision {
-  pairingId: string;
-  state: "pending" | "approved" | "declined" | "expired";
-}
+export type { DeviceRecord, DeviceScopeGrant, PairingDecision, PairingInvitation };
 
 export interface DevicesPanelClient {
   list(): Promise<DeviceRecord[]>;
@@ -32,6 +17,18 @@ export interface DevicesPanelClient {
   beginPairing(): Promise<PairingInvitation>;
   decidePairing(pairingId: string, approve: boolean): Promise<PairingDecision>;
 }
+
+/** The device commands of the host app, as the panel calls them. */
+export const hostDevicesPanelClient: DevicesPanelClient = {
+  list: () => hostCall(() => commands.devices_list()),
+  rename: (deviceId, name) => hostCall(() => commands.devices_rename({ deviceId, name })),
+  revoke: async (deviceId) => {
+    await hostCall(() => commands.devices_revoke({ deviceId }));
+  },
+  beginPairing: () => hostCall(() => commands.devices_pairing_begin()),
+  decidePairing: (pairingId, approve) =>
+    hostCall(() => commands.devices_pairing_decide({ pairingId, approve })),
+};
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -131,4 +128,15 @@ export function useDevicesPanel(client: DevicesPanelClient) {
     beginPairing,
     decide,
   };
+}
+
+export const DEVICE_NAME_MAX_LENGTH = 64;
+
+export function canSaveDeviceName(name: string, busy: boolean): boolean {
+  return !busy && Boolean(name.trim());
+}
+
+/** Local time of a device event, or null when it has not happened. */
+export function formatDeviceTime(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toLocaleString();
 }

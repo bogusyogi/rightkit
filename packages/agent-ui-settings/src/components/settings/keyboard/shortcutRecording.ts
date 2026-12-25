@@ -85,3 +85,18 @@ export function updateShortcutRecordingState(
   }
   return { ...state, livePreview: getModifierPreview(event) };
 }
+
+/** Protected and prefix conflicts block a shortcut; the milder ones are reported only when nothing blocks. */
+export function classifyShortcutConflicts(conflicts: ShortcutBindingConflict[]) {
+  const customizable = conflicts.filter(isCustomizableConflict);
+  const protectedConflict = conflicts.find((conflict) => !conflict.action.customizable && conflict.kind !== "contextual-prefix");
+  const prefixConflict = customizable.find((conflict) => conflict.kind === "prefix");
+  const blocked = Boolean(protectedConflict || prefixConflict);
+  return {
+    blocked,
+    protectedConflict,
+    prefixConflict,
+    exactConflict: blocked ? undefined : customizable.find((conflict) => conflict.kind === "exact"),
+    contextualPrefixConflict: blocked ? undefined : conflicts.find((conflict) => conflict.kind === "contextual-prefix"),
+  };
+}

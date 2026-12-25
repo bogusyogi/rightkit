@@ -186,12 +186,18 @@ export async function addMemory(
   >(config, "postMemory", { body: { content, keywords } });
 }
 
+const REMOTE_READ_TIMEOUT_MS = 30_000;
+
 export async function getTelegramStatus(config: DaemonConfig): Promise<TelegramRemoteStatus> {
-  return requestDaemonApi<TelegramRemoteStatus>(config, "getRemoteTelegramStatus");
+  return requestDaemonApi<TelegramRemoteStatus>(config, "getRemoteTelegramStatus", {
+    timeoutMs: REMOTE_READ_TIMEOUT_MS,
+  });
 }
 
 export async function getRemoteChannels(config: DaemonConfig): Promise<RemoteChannelsSnapshot> {
-  return requestDaemonApi<RemoteChannelsSnapshot>(config, "getRemoteChannels");
+  return requestDaemonApi<RemoteChannelsSnapshot>(config, "getRemoteChannels", {
+    timeoutMs: REMOTE_READ_TIMEOUT_MS,
+  });
 }
 
 export async function saveRemoteChannelProfile(
@@ -231,7 +237,9 @@ export async function sendRemoteChannelOutbound(
 }
 
 export async function getTelegramTest(config: DaemonConfig): Promise<TelegramRemoteTest> {
-  return requestDaemonApi<TelegramRemoteTest>(config, "getRemoteTelegramTest");
+  return requestDaemonApi<TelegramRemoteTest>(config, "getRemoteTelegramTest", {
+    timeoutMs: REMOTE_READ_TIMEOUT_MS,
+  });
 }
 
 export async function getTelegramUsers(
@@ -240,6 +248,7 @@ export async function getTelegramUsers(
 ): Promise<TelegramRemoteUsers> {
   return requestDaemonApi<TelegramRemoteUsers>(config, "getRemoteTelegramUsers", {
     query: { limit },
+    timeoutMs: REMOTE_READ_TIMEOUT_MS,
   });
 }
 

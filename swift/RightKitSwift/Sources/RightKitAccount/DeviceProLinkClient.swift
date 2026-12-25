@@ -24,6 +24,20 @@ public struct DeviceProLinkClient: Sendable {
         self.windowsCodeRefused = windowsCodeRefused
     }
 
+    /// The device routes of `app` on its licence site: `v1/pro/<app>/devices/...`.
+    public init(
+        site: URL, app: String, transport: any ContinuityBridgeTransport,
+        windowsCodeRefused: @escaping @Sendable (Int) -> String
+    ) {
+        let devices = site.appendingPathComponent("v1/pro/\(app)/devices")
+        self.init(
+            windowsLinkURL: devices.appendingPathComponent("windows-link/request"),
+            leaseRemoveURL: devices.appendingPathComponent("lease/remove"),
+            transport: transport,
+            windowsCodeRefused: windowsCodeRefused
+        )
+    }
+
     public func requestWindowsLinkCode(activationToken: String, leaseId: String, deviceId: String) async throws -> WindowsLinkCode {
         let payload = [
             "activationToken": activationToken,

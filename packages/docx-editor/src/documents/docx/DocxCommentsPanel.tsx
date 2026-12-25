@@ -130,9 +130,8 @@ export function DocxCommentsPanel({
   const remove = (rootId: number) => {
     if (!view) return fail("The document is still loading.");
     const ids = threadIds(comments, rootId);
-    if (!removeCommentMarks(view, ids)) {
-      return fail("Couldn't delete the comment. Its text is no longer in the document.");
-    }
+    // A comment on a link, or on words another comment holds, has no mark to remove.
+    removeCommentMarks(view, ids);
     const gone = new Set(ids);
     onCommentsChange(comments.filter((c) => !gone.has(c.id)));
     setError(null);

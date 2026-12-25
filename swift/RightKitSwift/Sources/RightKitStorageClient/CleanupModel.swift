@@ -45,6 +45,19 @@ public struct CleanupTotal: Sendable, Equatable {
 extension CleanupAPI.VolumeFree {
     /// How much the free space moved, as observed.
     public var availableChange: Int64 { afterAvailable - beforeAvailable }
+
+    /// The same change with its direction, so that the sign is never read twice.
+    public var freeSpaceChange: CleanupFreeSpaceChange {
+        let change = availableChange
+        return change == 0 ? .unchanged : change > 0 ? .gained(change) : .lost(abs(change))
+    }
+}
+
+/// Which way the free space of a volume moved, and by how many bytes.
+public enum CleanupFreeSpaceChange: Equatable, Sendable {
+    case unchanged
+    case gained(Int64)
+    case lost(Int64)
 }
 
 /// The words a host supplies. The model holds no user-facing copy of its own.
@@ -280,6 +293,11 @@ public final class CleanupModel {
             expanded.insert(id)
         }
     }
+
+    public var canFreeUp: Bool { CleanupModel.canAct(busy: busy, items: freeable.count) }
+    public var canMoveChosen: Bool { CleanupModel.canAct(busy: busy, items: chosen.count) }
+    /// Freeing up and moving both need an idle model and something to act on.
+    nonisolated static func canAct(busy: Bool, items: Int) -> Bool { !busy && items > 0 }
 
     public func askToMove() {
         pending = chosen

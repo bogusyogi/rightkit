@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isSafeLinkDestination } from "../dist/components/workbench/references/referencePresentation.js";
+import { isSafeLinkDestination, referencePresentation } from "../dist/components/workbench/references/referencePresentation.js";
 import { sanitizeHref } from "../dist/components/runtime/markdownArtifact.js";
 const values = new Map();
 globalThis.localStorage = {
@@ -23,6 +23,21 @@ test("javascript:, vbscript: and file: links are inert and flagged", () => {
 });
 test("an unsafe repository destination is inert", () => {
   assert.equal(isSafeLinkDestination({ ...external, kind: "repository", destination: "javascript:alert(1)", filename: "not/a-repo" }), false);
+});
+test("an error or an unsafe scheme comes before any clickable form", () => {
+  const unsafe = { ...external, destination: "javascript:alert(1)" };
+  assert.deepEqual(referencePresentation({ ...unsafe, error: "missing" }, true), { kind: "error" });
+  assert.deepEqual(referencePresentation(unsafe, true), { kind: "unsafe" });
+  assert.deepEqual(referencePresentation(unsafe, false), { kind: "unsafe" });
+});
+test("a safe reference opens directly, through its handler, or not at all", () => {
+  const file = { ...external, kind: "workspace_file", destination: "/tmp/foo.txt", actions: ["open", "preview"] };
+  assert.deepEqual(referencePresentation(external, false), { kind: "external" });
+  assert.deepEqual(referencePresentation(external, true), { kind: "action", action: "open" });
+  assert.deepEqual(referencePresentation(file, true), { kind: "action", action: "preview" });
+  assert.deepEqual(referencePresentation(file, false), { kind: "plain" });
+  assert.deepEqual(referencePresentation({ ...file, actions: undefined }, true), { kind: "plain" });
+  assert.deepEqual(referencePresentation({ ...file, kind: "skill" }, true), { kind: "skill" });
 });
 test("http and https hrefs pass unchanged", () => {
   assert.equal(sanitizeHref("https://example.com/path"), "https://example.com/path");
@@ -54,6 +69,11 @@ test("relative references of safe characters are accepted", () => {
 test("an unsafe scheme behind leading whitespace is refused", () => {
   for (const href of ["\tjavascript:alert(1)", "\njavascript:alert(1)", "\rjavascript:alert(1)", " ", ""]) {
     assert.equal(sanitizeHref(href), null);
+  }
+});
+test("a reference to another host without a scheme is refused", () => {
+  for (const href of ["//host/path", "/\\host/path", "\\\\host\\share"]) {
+    assert.equal(sanitizeHref(href), null, href);
   }
 });
 test("unknown protocols are refused", () => {

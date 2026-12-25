@@ -16,6 +16,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import { useTranslation } from '../../i18n';
+import { enterConfirms } from './enterConfirms';
+import { isValidUrl, normalizeUrl } from './linkAddress';
+
+export { isValidUrl, normalizeUrl };
 
 // ============================================================================
 // TYPES
@@ -239,61 +243,8 @@ const DISABLED_BUTTON_STYLE: CSSProperties = {
 };
 
 // ============================================================================
-// URL VALIDATION
+// URL TYPE
 // ============================================================================
-
-/**
- * Validate a URL string
- * Supports http, https, mailto, tel, ftp protocols
- */
-export function isValidUrl(url: string): boolean {
-  if (!url || url.trim() === '') {
-    return false;
-  }
-
-  const trimmed = url.trim();
-
-  // Allow mailto: and tel: links
-  if (trimmed.startsWith('mailto:') || trimmed.startsWith('tel:')) {
-    return trimmed.length > 7; // Has content after protocol
-  }
-
-  // Allow ftp: links
-  if (trimmed.startsWith('ftp://')) {
-    return trimmed.length > 6;
-  }
-
-  // HTTP/HTTPS URLs
-  try {
-    // Add protocol if missing for validation
-    const urlToValidate = trimmed.match(/^https?:\/\//) ? trimmed : `https://${trimmed}`;
-    const parsed = new URL(urlToValidate);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Normalize a URL by adding protocol if needed
- */
-export function normalizeUrl(url: string): string {
-  if (!url) return '';
-
-  const trimmed = url.trim();
-
-  // Keep special protocols as-is
-  if (trimmed.startsWith('mailto:') || trimmed.startsWith('tel:') || trimmed.startsWith('ftp://')) {
-    return trimmed;
-  }
-
-  // Add https:// if no protocol specified
-  if (!trimmed.match(/^https?:\/\//)) {
-    return `https://${trimmed}`;
-  }
-
-  return trimmed;
-}
 
 /**
  * Detect URL type from string
@@ -388,12 +339,15 @@ export function HyperlinkDialog({
     }
   }, [isOpen, linkType]);
 
+  // An address the file already had is kept, whatever its kind.
+  const isUnchanged = !!url && url === initialData?.url;
+
   /**
    * Validate URL on blur
    */
   const validateUrl = useCallback(() => {
     if (linkType === 'url' && url.trim()) {
-      if (!isValidUrl(url)) {
+      if (!isUnchanged && !isValidUrl(url)) {
         setUrlError(t('dialogs.hyperlink.invalidUrl'));
       } else {
         setUrlError('');
@@ -401,7 +355,7 @@ export function HyperlinkDialog({
     } else {
       setUrlError('');
     }
-  }, [linkType, url, t]);
+  }, [linkType, url, isUnchanged, t]);
 
   /**
    * Handle form submission
@@ -417,7 +371,7 @@ export function HyperlinkDialog({
           setTouched(true);
           return;
         }
-        if (!isValidUrl(url)) {
+        if (!isUnchanged && !isValidUrl(url)) {
           setUrlError(t('dialogs.hyperlink.invalidUrl'));
           setTouched(true);
           return;
@@ -435,14 +389,14 @@ export function HyperlinkDialog({
       };
 
       if (linkType === 'url') {
-        data.url = normalizeUrl(url);
+        data.url = isUnchanged ? url : normalizeUrl(url);
       } else {
         data.bookmark = bookmark;
       }
 
       onSubmit(data);
     },
-    [linkType, url, bookmark, displayText, tooltip, onSubmit]
+    [linkType, url, isUnchanged, bookmark, displayText, tooltip, onSubmit, t]
   );
 
   /**
@@ -452,13 +406,9 @@ export function HyperlinkDialog({
     (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'Enter' && !e.shiftKey) {
-        // Submit on Enter (except in textarea)
-        const target = e.target as HTMLElement;
-        if (target.tagName !== 'TEXTAREA') {
-          e.preventDefault();
-          handleSubmit();
-        }
+      } else if (enterConfirms(e)) {
+        e.preventDefault();
+        handleSubmit();
       }
     },
     [onClose, handleSubmit]

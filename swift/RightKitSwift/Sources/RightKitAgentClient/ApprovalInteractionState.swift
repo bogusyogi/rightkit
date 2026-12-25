@@ -1,4 +1,5 @@
 import Foundation
+import RightKitStore
 
 public enum ApprovalInteractionKind: String, Equatable, Codable, Sendable {
     case toolApproval
@@ -166,8 +167,15 @@ extension ProtocolEvent.ToolCall {
     public var shellAmendment: [String]? {
         guard name == "shell", let data = argumentsJson?.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let command = (object["command"] ?? object["cmd"]) as? String else { return nil }
+              let command = object["command"] as? String else { return nil }
         let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
         return words.isEmpty ? nil : words
     }
+}
+
+extension ApprovalInteractionState {
+    public func canAnswer(_ answer: String) -> Bool { canSubmit && ComposerSubmission.canSend(answer) }
+
+    /// A typed answer is dropped once the request is no longer waiting for one.
+    public var keepsAnswerDraft: Bool { status == .pending }
 }

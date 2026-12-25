@@ -137,7 +137,11 @@ export async function readDocument(path: string): Promise<LoadedDocument> {
     lossy: raw.lossy ?? false,
     encoding: raw.encoding ?? "UTF-8",
     sourceSha256: raw.source_sha256,
-    fingerprint: { mtimeMs: raw.mtime_ms ?? 0, size: raw.size ?? 0 },
+    fingerprint: {
+      mtimeMs: raw.mtime_ms ?? 0,
+      size: raw.size ?? 0,
+      sourceSha256: raw.source_sha256 ?? undefined,
+    },
   };
 }
 
@@ -150,6 +154,15 @@ export async function fileFingerprint(path: string): Promise<FileFingerprint | n
   } catch {
     return null;
   }
+}
+
+/** The fingerprint with the SHA-256 of the whole file; rejects when the file cannot be read. */
+export async function fileFingerprintWithDigest(path: string): Promise<FileFingerprint> {
+  const fp = await invoke<{ mtime_ms: number; size: number; source_sha256: string }>(
+    "file_fingerprint",
+    { path, digest: true },
+  );
+  return { mtimeMs: fp.mtime_ms, size: fp.size, sourceSha256: fp.source_sha256 };
 }
 
 /**
@@ -367,14 +380,28 @@ export function byteArrayToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-export async function writeDocumentBytes(path: string, data: ArrayBuffer): Promise<void> {
+/** Write a binary document. With `expectedSourceSha256` a file that changed since is left as it is and
+ *  the call rejects with `write_conflict`. Answers the digest of what was written. */
+export async function writeDocumentBytes(
+  path: string,
+  data: ArrayBuffer,
+  expectedSourceSha256?: string,
+): Promise<{ sourceSha256: string }> {
   if (!inTauri()) throw new Error("Saving requires the desktop app.");
   // Raw request body (like ocr_page): the DOCX bytes cross IPC as-is, with no JS base64 encode on
   // the main thread. The target path rides in a hex header so any filesystem path is header-safe.
   const { invoke: tauriInvoke } = await import("@tauri-apps/api/core");
-  await tauriInvoke("write_document_base64", new Uint8Array(data), {
-    headers: { [hostHeader("path-hex")]: pathToHex(path) },
-  });
+  const written = await tauriInvoke<{ source_sha256: string }>(
+    "write_document_base64",
+    new Uint8Array(data),
+    {
+      headers: {
+        [hostHeader("path-hex")]: pathToHex(path),
+        ...(expectedSourceSha256 ? { "x-rk-source-sha256": expectedSourceSha256 } : {}),
+      },
+    },
+  );
+  return { sourceSha256: written.source_sha256 };
 }
 
 function pathToHex(path: string): string {

@@ -1,5 +1,6 @@
 import Foundation
 import RightKitApprovals
+import RightKitPresentation
 
 public enum Harness: Sendable, Hashable, Codable {
     case claude, codex, muse
@@ -12,6 +13,18 @@ public enum Harness: Sendable, Hashable, Codable {
         case "codex": self = .codex
         case "muse": self = .muse
         default: self = .other(name)
+        }
+    }
+}
+
+extension Harness {
+    /// The harness's own name. A kind this build does not know is shown with its first letter raised.
+    public var displayName: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .muse: "Muse"
+        case .other(let kind): String(kind.prefix(1)).uppercased() + String(kind.dropFirst())
         }
     }
 }
@@ -48,6 +61,23 @@ public struct Peer: Identifiable, Sendable, Hashable, Codable {
         self.platform = platform
         self.online = online
         self.alias = alias
+    }
+}
+
+extension Peer {
+    /// The name to show where space is short: the alias, else the name of the first of `knownHosts` whose key the
+    /// computer's name contains (keys in lower case), else its own name without `.local`, a Windows domain or hyphens.
+    public func shortName(knownHosts: KeyValuePairs<String, String>) -> String {
+        if let alias = alias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { return alias }
+        let raw = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = raw.lowercased()
+        if let known = knownHosts.first(where: { lower.contains($0.key) }) { return known.value }
+        var base = raw
+        if lower.hasSuffix(".local") { base = String(raw.dropLast(6)) }
+        if platform == .windows {
+            return base.split(separator: ".").first.map(String.init) ?? base
+        }
+        return base.replacingOccurrences(of: "-", with: " ")
     }
 }
 
@@ -108,6 +138,9 @@ public enum SendReceipt: String, Sendable {
     case delivered, sent, queued, held, refused, unsupported, unknown
 
     public var didNotArrive: Bool { self == .refused || self == .unsupported }
+
+    /// The wire word with its first letter raised.
+    public var displayName: String { rawValue.capitalized }
 }
 
 public struct PairingStep: Sendable, Hashable, Identifiable {
@@ -272,6 +305,18 @@ public struct ClaudeAccountUsage: Decodable, Sendable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, label, limits
         case ageSeconds = "age_seconds"
+    }
+}
+
+extension ClaudeAccountUsage {
+    /// The account's readable limits on one line, with the reading's age in whole minutes.
+    public func line(noReading: String, age: (_ minutes: Int) -> String) -> String {
+        let read = limits.compactMap { limit -> (name: String, usedPercent: Double)? in
+            guard let name = limit.label, let used = limit.usedPercent else { return nil }
+            return (name, used)
+        }
+        return ValueFormat.limitsLine(
+            label, limits: read, noReading: noReading, ageSuffix: ageSeconds.map { age($0 / 60) })
     }
 }
 

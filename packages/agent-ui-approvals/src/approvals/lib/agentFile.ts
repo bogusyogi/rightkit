@@ -4,6 +4,11 @@
 /** Largest file one draft can carry (the app enforces this too). */
 export const AGENT_FILE_MAX = 18 * 1024 * 1024;
 
+/** Largest single attachment an agent can export. `rightkit-mail-gateway` (`export.rs`) enforces it. */
+export const AGENT_EXPORT_FILE_MAX = 25 * 1024 * 1024;
+/** Most exported attachments can take per agent, enforced there too. */
+export const AGENT_EXPORT_DIR_MAX = 200 * 1024 * 1024;
+
 /** Base64 of the file, built in chunks so a large file does not overflow the call stack. */
 export async function fileToBase64(file: Blob): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());

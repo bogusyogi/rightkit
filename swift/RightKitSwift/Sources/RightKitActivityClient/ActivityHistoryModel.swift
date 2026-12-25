@@ -13,6 +13,26 @@ public struct ActivityHistoryRow: Codable, Identifiable, Sendable, Hashable {
 
 private typealias ActivityWindow = RightKitHistoryWindow<ActivityHistoryRow, ActivityHistoryTotal>
 
+/// The span a total covers.
+public enum ActivityTotalPeriod: Sendable, Equatable {
+    case week, month
+}
+
+/// What the history list has to show.
+public enum ActivityListState: Sendable, Equatable {
+    case loading
+    /// The first read failed, so only the error shows.
+    case unread
+    case empty
+    /// Rows are loaded, but none of the chosen kind.
+    case filteredOut
+    case listed
+}
+
+extension ActivityHistoryTotal {
+    public var span: ActivityTotalPeriod { period == "week" ? .week : .month }
+}
+
 public struct ActivityHistoryTotal: Decodable, Sendable, Hashable {
     public let period: String
     public let from: Int64
@@ -84,6 +104,15 @@ public final class ActivityHistoryModel {
     }
 
     public var currentFilter: String { kinds.contains(filter) ? filter : wording.all }
+
+    public var listState: ActivityListState {
+        guard let rows else { return error == nil ? .loading : .unread }
+        if rows.isEmpty { return .empty }
+        return visibleRows.isEmpty ? .filteredOut : .listed
+    }
+
+    /// Totals count every kind, so they show only when no kind is filtered out.
+    public var visibleTotals: [ActivityHistoryTotal] { currentFilter == wording.all ? totals : [] }
 
     public var visibleRows: [ActivityHistoryRow] {
         let current = currentFilter

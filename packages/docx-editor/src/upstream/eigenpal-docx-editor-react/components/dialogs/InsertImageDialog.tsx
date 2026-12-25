@@ -17,6 +17,7 @@ import type { CSSProperties, DragEvent, ChangeEvent } from 'react';
 import { useTranslation } from '../../i18n';
 import { MaterialSymbol } from '../ui/Icons';
 import { useAspectLockedSize } from '../../hooks/useAspectLockedSize';
+import { enterConfirms } from './enterConfirms';
 
 // ============================================================================
 // TYPES
@@ -461,7 +462,7 @@ export function InsertImageDialog({
     (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'Enter' && imageData && !e.shiftKey) {
+      } else if (imageData && enterConfirms(e)) {
         e.preventDefault();
         handleInsert();
       }

@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/legal",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "packageManager": "pnpm@12.29.0",
   "description": "Legal manifest, assent receipt, and release-contract primitives for proprietary Right Suite desktop apps.",
   "license": "MIT OR Apache-2.0",
@@ -38,7 +38,7 @@
   "scripts": {
     "build": "tsc",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "test": "node --test test/contract.test.mjs && vitest run",
+    "test": "node --test test/contract.test.mjs test/notice-and-gate.test.mjs && vitest run",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -63,6 +63,11 @@ public enum MonProcessRules {
         "secure system", "system", "system idle process", "system interrupts", "registry", "memory compression",
     ]
 
+    /// Quit and Force Quit are for a process that is not a system one and that may be acted on.
+    public static func canQuit(_ p: MonProcess, extraProtectedNames: Set<String> = []) -> Bool {
+        !isSystem(p, extraProtectedNames: extraProtectedNames) && p.canAct
+    }
+
     /// True for a process the host must not act on. Hosts add their own names through `extraProtectedNames`.
     public static func isSystem(_ p: MonProcess, extraProtectedNames: Set<String> = []) -> Bool {
         let name = p.name.lowercased()
@@ -90,5 +95,51 @@ public enum MonVolumeRules {
     public static func significantReclaimable(total: Double?, reclaimable: Double?) -> Double? {
         guard let reclaimable, let total, total > 0 else { return nil }
         return reclaimable >= 1e9 && reclaimable >= total * 0.02 ? reclaimable : nil
+    }
+}
+
+/// One part of a battery's description, in the order shown. The host words it.
+public enum MonBatteryPart: Equatable, Sendable {
+    case charge(percent: Int)
+    case charging
+    case cycles(Int)
+    case health(percent: Int)
+    /// Negative while the battery drains.
+    case power(watts: Double)
+    case temperature(celsius: Double)
+    /// `hours` is 0 under an hour, and `minutes` is then the whole time.
+    case remaining(hours: Int, minutes: Int, toFull: Bool)
+}
+
+extension MonSystemReadings.Battery {
+    public var parts: [MonBatteryPart] {
+        var parts: [MonBatteryPart] = [.charge(percent: Int(percent.rounded()))]
+        if charging == true { parts.append(.charging) }
+        if let cycles { parts.append(.cycles(Int(cycles))) }
+        if let health { parts.append(.health(percent: Int((health * 100).rounded()))) }
+        if let watts { parts.append(.power(watts: watts)) }
+        if let celsius { parts.append(.temperature(celsius: celsius)) }
+        if let minutes {
+            let total = Int(minutes)
+            let hours = total >= 60 ? total / 60 : 0
+            parts.append(.remaining(hours: hours, minutes: total >= 60 ? total % 60 : total, toFull: toFull == true))
+        }
+        return parts
+    }
+}
+
+/// What a machine's swap space reads.
+public enum MonSwap: Equatable, Sendable {
+    case unknown
+    /// The machine has no swap space.
+    case none
+    case space(used: Double?, total: Double)
+
+    public init(used: Double?, total: Double?) {
+        guard let total else {
+            self = .unknown
+            return
+        }
+        self = total == 0 ? .none : .space(used: used, total: total)
     }
 }

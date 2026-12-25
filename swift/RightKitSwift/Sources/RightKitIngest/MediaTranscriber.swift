@@ -34,12 +34,6 @@ final class LoadedParakeet: @unchecked Sendable {
         path = key
         return try cache.engine(for: key, build: load)
     }
-
-    func invalidate() {
-        lock.lock()
-        defer { lock.unlock() }
-        cache.removeAll()
-    }
 }
 
 enum MediaTranscriber {
@@ -51,41 +45,9 @@ enum MediaTranscriber {
         return options
     }
 
-    /// Resolves the requested engine, falling back only when the requested one
-    /// cannot run, and reports which one actually did the work, so a transcript
-    /// is never silently attributed to the wrong engine.
-    static func resolve(
-        _ engine: ASREngine,
-        parakeetModel: URL?,
-        appleTranscriber: (@Sendable (URL) async throws -> String)?,
-        configuration: IngestConfiguration
-    ) throws -> (engine: ASREngine, transcribe: @Sendable (URL) async throws -> String) {
-        switch engine {
-        case .parakeet:
-            return try loadParakeet(parakeetModel, configuration: configuration)
-        case .apple:
-            if let appleTranscriber { return (.apple, appleTranscriber) }
-            guard parakeetModel != nil else { throw configuration.error(.noTranscriptionEngine) }
-            return try loadParakeet(parakeetModel, configuration: configuration)
-        }
-    }
-
-    private static func loadParakeet(
-        _ model: URL?,
-        configuration: IngestConfiguration
-    ) throws -> (engine: ASREngine, transcribe: @Sendable (URL) async throws -> String) {
-        guard let model else { throw configuration.error(.speechModelMissing) }
-        do {
-            let loaded = try LoadedParakeet.shared.engine(at: model) {
-                try ParakeetEngine(
-                    modelDirectory: model,
-                    options: parakeetOptions,
-                    requireReadyMarker: true
-                )
-            }
-            return (.parakeet, { try await loaded.transcribe(fileURL: $0) })
-        } catch {
-            throw TranscribeFailure.map(error, configuration: configuration)
+    private static func engine(at model: URL) throws -> any SpeechTranscribing {
+        try LoadedParakeet.shared.engine(at: model) {
+            try ParakeetEngine(modelDirectory: model, options: parakeetOptions, requireReadyMarker: true)
         }
     }
 
@@ -94,15 +56,9 @@ enum MediaTranscriber {
         context: JobContext,
         configuration: IngestConfiguration
     ) async throws -> (text: String, engine: ASREngine) {
-        let resolved = try resolve(
-            context.asrEngine,
-            parakeetModel: context.parakeetModel,
-            appleTranscriber: context.appleTranscriber,
-            configuration: configuration
-        )
+        guard let model = context.parakeetModel else { throw configuration.error(.speechModelMissing) }
         do {
-            let text = try await resolved.transcribe(fileURL)
-            return (text, resolved.engine)
+            return (try await engine(at: model).transcribe(fileURL: fileURL), .parakeet)
         } catch {
             throw TranscribeFailure.map(error, configuration: configuration)
         }

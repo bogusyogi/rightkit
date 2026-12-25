@@ -45,6 +45,15 @@ export interface DeliveryRowConfig {
   };
 }
 
+/** The wire values of the suite's delivery store. It records this computer's own rows as `mac` on every system. */
+export const STANDARD_DELIVERY_WIRE = {
+  localDevice: "mac",
+  knownDevices: ["mac"],
+  fileSourceKind: "file_transcription",
+  syncedSourceKind: "cloud_sync",
+  cancelledKind: "cancelled",
+} as const satisfies Pick<DeliveryRowConfig, "localDevice" | "knownDevices" | "fileSourceKind" | "syncedSourceKind" | "cancelledKind">;
+
 function wireDevice(item: DeliveryRecordLike): string | undefined {
   return item.source?.device?.trim().toLowerCase() || undefined;
 }
@@ -206,4 +215,20 @@ export function plainAppName(item: DeliveryRecordLike, config: DeliveryRowConfig
   const process = item.target?.process_name?.trim().replace(/\.exe$/i, "");
   if (process) return process.charAt(0).toUpperCase() + process.slice(1);
   return item.target?.window_title?.trim() || config.labels.unknownApp;
+}
+
+/** The app filter's key and name for a record, or null for one synced in: it has no app of its own here. */
+export function appFilterOption(item: DeliveryRecordLike, config: DeliveryRowConfig): [string, string] | null {
+  return item.source?.kind === config.syncedSourceKind ? null : [targetLabel(item, config), plainAppName(item, config)];
+}
+
+/** A record as an export row. `original` is filled only when it differs from the delivered text. */
+export function deliveryExportRow(item: DeliveryRecordLike, config: DeliveryRowConfig) {
+  return {
+    time: new Date(item.delivered_at_ms).toISOString(),
+    app: plainAppName(item, config),
+    status: deliveryStatusLabel(item, config),
+    text: item.transcript,
+    original: recentDeliveryText(item, false).hasAiEdit ? (item.raw_transcript ?? "") : "",
+  };
 }

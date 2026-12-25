@@ -21,6 +21,37 @@ export const MARKDOWN_READING_DEFAULTS: MarkdownReadingSettings = {
   markdownLineHeight: null,
 };
 
+/** The global Typography values a null Markdown setting follows. */
+export interface GlobalReadingSettings {
+  readingWidthMode: string;
+  readingWidthPx: number;
+  fontSizePx: number;
+  lineHeight: number;
+}
+
+/** The global reading column in pixels; null means full width. */
+export function globalReadingWidthPx(
+  settings: Pick<GlobalReadingSettings, "readingWidthMode" | "readingWidthPx">,
+): number | null {
+  return settings.readingWidthMode === "column" ? settings.readingWidthPx : null;
+}
+
+/** What Markdown currently reads with: each override, or the global value it follows while null.
+ *  A null width means full width. */
+export function effectiveMarkdownReading(
+  settings: MarkdownReadingSettings & GlobalReadingSettings,
+): {
+  markdownReadingWidthPx: number | null;
+  markdownFontSizePx: number;
+  markdownLineHeight: number;
+} {
+  return {
+    markdownReadingWidthPx: settings.markdownReadingWidthPx ?? globalReadingWidthPx(settings),
+    markdownFontSizePx: settings.markdownFontSizePx ?? settings.fontSizePx,
+    markdownLineHeight: settings.markdownLineHeight ?? settings.lineHeight,
+  };
+}
+
 /** A persisted value as a number inside [min, max], or null (follow the global setting) when it is
  *  absent, null or not a finite number. Out-of-range values clamp rather than reset. */
 export function clampReadingValue(

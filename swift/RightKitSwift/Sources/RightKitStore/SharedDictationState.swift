@@ -90,6 +90,12 @@ public enum RecordingControlState: Equatable {
 
     public var isActive: Bool { isRecording || isBusy }
 
+    /// `value` while nothing is recording or finishing, else nil.
+    public func whenIdle<Value>(_ value: Value) -> Value? {
+        if case .idle = self { return value }
+        return nil
+    }
+
     public var sessionID: String? {
         switch self {
         case .idle: return nil

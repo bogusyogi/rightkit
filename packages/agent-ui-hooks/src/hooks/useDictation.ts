@@ -11,6 +11,9 @@ const DEFAULT_UNAVAILABLE_TEXT =
 
 export type DictationPhase = "idle" | "recording" | "transcribing" | "queued";
 
+/** The recorder stops by itself here (`MAX_RECORDING` in `rightkit-speech-client`). */
+const MAX_RECORDING_MS = 10 * 60 * 1000;
+
 export interface DictationQueue {
   position: number;
   reason: string;
@@ -25,6 +28,27 @@ export function dictationQueueWhy(reason: string): DictationQueueWhy {
   return "busy";
 }
 
+export type DictationStatus =
+  | { kind: "recording" }
+  | { kind: "queuedNext"; why: DictationQueueWhy }
+  | { kind: "queuedBehind"; ahead: number; why: DictationQueueWhy }
+  | { kind: "transcribing" };
+
+/** The one line to show: recording comes first, then the queue place, then transcribing; null when idle. */
+export function dictationStatus(
+  phase: DictationPhase,
+  queue: DictationQueue | null,
+): DictationStatus | null {
+  if (phase === "recording") return { kind: "recording" };
+  if (phase === "queued" && queue) {
+    const why = dictationQueueWhy(queue.reason);
+    return queue.position > 0
+      ? { kind: "queuedBehind", ahead: queue.position, why }
+      : { kind: "queuedNext", why };
+  }
+  return phase === "idle" ? null : { kind: "transcribing" };
+}
+
 export interface DictationOptions {
   onText: (text: string) => void;
   disabled?: boolean;
@@ -37,7 +61,12 @@ export interface DictationController {
   canOpenSettings: boolean;
   openSettings: () => void;
   phase: DictationPhase;
+  recording: boolean;
+  /** Captured speech is still waiting or being turned into text. */
+  working: boolean;
   queue: DictationQueue | null;
+  /** The status line to show; see `dictationStatus`. */
+  status: DictationStatus | null;
   notice: string | null;
   toggle: () => void;
   cancel: () => void;
@@ -172,6 +201,13 @@ export function useDictation({
     [fail, updatePhase],
   );
 
+  // Ask for what was heard at the limit: the screen would stay on "recording" while nothing more is recorded.
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const limit = setTimeout(() => void stop(), MAX_RECORDING_MS);
+    return () => clearTimeout(limit);
+  }, [phase, stop]);
+
   const toggle = useCallback(() => {
     if (availability === "hidden") return;
     if (phaseRef.current === "recording") {
@@ -223,7 +259,10 @@ export function useDictation({
     canOpenSettings: denied,
     openSettings,
     phase,
+    recording: phase === "recording",
+    working: phase === "transcribing" || phase === "queued",
     queue,
+    status: dictationStatus(phase, queue),
     notice,
     toggle,
     cancel,

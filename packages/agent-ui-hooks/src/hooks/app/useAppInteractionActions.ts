@@ -3,19 +3,19 @@ import { useEffect, useRef, useState } from "react";
 import {
   attachmentRefusal,
   createExecutionProcess,
-  executeCommand,
-  getTranscript,
   interruptRun,
   killExecutionProcess,
   orchestrate,
+  permissionModeSettled,
   rewindSession,
+  runCommand,
   sendMessage,
-  setPermissionMode,
   writeExecutionProcessStdin,
   type Attachment,
   type PermissionMode,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import { sanitizeError } from "../../components/sanitizeError.js";
+import { prependToDraft } from "./prependToDraft.js";
 import { useStreamingStore } from "@rightkit/agent-ui-core/state/streamingStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
@@ -61,7 +61,8 @@ interface UseAppInteractionActionsParams {
   workspaceRoot: string;
   providerKeyMissing: boolean;
   isWorking: boolean;
-  permissionMode: PermissionMode;
+  /** No longer read: only the mode picker writes a session's permission mode. */
+  permissionMode?: PermissionMode | null;
   messages: TranscriptMessage[];
   terminalInput: string;
   selectedTerminalProcessId: string | null;
@@ -93,7 +94,8 @@ interface UseAppInteractionActionsParams {
     activeSkillsOverride?: string[],
     driverKindOverride?: DriverKind,
   ) => Promise<string | null>;
-  newSessionDriverKind: DriverKind;
+  /** Unset until the person picks a driver; the engine's own loop is used then. */
+  newSessionDriverKind?: DriverKind | null;
   readySessionId: string | null;
 }
 
@@ -103,7 +105,6 @@ export function useAppInteractionActions({
   workspaceRoot,
   providerKeyMissing,
   isWorking,
-  permissionMode,
   messages,
   terminalInput,
   selectedTerminalProcessId,
@@ -129,11 +130,10 @@ export function useAppInteractionActions({
   isEditableUserMessage,
   driverSend,
   newSession,
-  newSessionDriverKind,
+  newSessionDriverKind: chosenDriverKind,
   readySessionId,
 }: UseAppInteractionActionsParams) {
-  const selectedIdRef = useRef<string | null>(selected?.id ?? null);
-  selectedIdRef.current = selected?.id ?? null;
+  const newSessionDriverKind = chosenDriverKind ?? "native";
   const creatingSessionRef = useRef(false);
   const [firstPrompt, setFirstPrompt] = useState<(Prompt & { sessionId: string }) | null>(null);
 
@@ -175,7 +175,6 @@ export function useAppInteractionActions({
     setIsWorking(true);
     setStatus("Sending...");
     try {
-      await setPermissionMode(config, selected.id, permissionMode);
       await sendMessage(
         config,
         selected.id,
@@ -185,7 +184,6 @@ export function useAppInteractionActions({
         workspaceRoot,
         references.length ? references : undefined,
       );
-      void reconcileTranscriptAfterSend(config, selected.id, messageText);
     } catch (err) {
       setMessages((rows) => rows.filter((row) => row.id !== localMessageId));
       restorePrompt({ text: messageText, attachments, references });
@@ -210,43 +208,6 @@ export function useAppInteractionActions({
         };
       }),
     );
-  }
-
-  async function reconcileTranscriptAfterSend(
-    activeConfig: DaemonConfig,
-    sessionId: string,
-    submittedText: string,
-  ) {
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
-      let rows: TranscriptMessage[];
-      try {
-        rows = (await getTranscript(activeConfig, sessionId)).filter(
-          (row) => row.$kind !== "system",
-        );
-      } catch {
-        continue;
-      }
-      if (selectedIdRef.current !== sessionId) return;
-      setMessages(rows);
-      let submittedIndex = -1;
-      for (let index = rows.length - 1; index >= 0; index -= 1) {
-        const row = rows[index];
-        if (row.$kind === "user" && (!submittedText || row.content === submittedText)) {
-          submittedIndex = index;
-          break;
-        }
-      }
-      const completed = rows
-        .slice(Math.max(0, submittedIndex + 1))
-        .some((row) => row.$kind === "assistant");
-      if (submittedIndex >= 0 && completed) {
-        setIsWorking(false);
-        setStatus("Ready");
-        return;
-      }
-    }
   }
 
   function appendLocalAssistant(content: string, prefix: string) {
@@ -277,74 +238,47 @@ export function useAppInteractionActions({
     ]);
   }
 
-  function commandActionKind(action: unknown) {
-    return typeof action === "string"
-      ? action
-      : action && typeof action === "object"
-        ? Object.keys(action)[0]
-        : "none";
-  }
-
-  async function applyCommandAction(action: unknown, requestLabel?: string) {
-    if (!config || !selected) return;
-    const kind = commandActionKind(action);
-    switch (kind) {
-      case "clear_chat":
-        setMessages([]);
-        setStreamingText("");
-        setStreamingReasoning("");
-        useStreamingStore.getState().clear();
-        break;
-      case "compact_context":
-        await compact();
-        break;
-      case "list_sessions":
-        await refresh(config);
-        break;
-      case "switch_session": {
-        const id = (action as { switch_session?: string }).switch_session;
-        if (id) {
-          setSelectedId(id);
-        }
-        break;
-      }
-      case "submit_message": {
-        const message = (action as { submit_message?: string }).submit_message;
-        if (message?.trim()) {
-          await sendSessionMessage(message.trim());
-        }
-        break;
-      }
-      case "conduct_goal": {
-        const goal = (action as { conduct_goal?: string }).conduct_goal;
-        if (goal?.trim()) {
-          setStatus("Orchestrating…");
-          setIsWorking(true);
-          try {
-            await orchestrate(config, selected.id, goal.trim(), false, requestLabel);
-          } catch (error) {
-            setIsWorking(false);
-            appendLocalAssistant(
-              `Orchestration failed to start: ${sanitizeError(error)}`,
-              "command-error",
-            );
-            setStatus("Orchestration failed");
-          }
-        }
-        break;
-      }
+  async function conductGoal(
+    activeConfig: DaemonConfig,
+    sessionId: string,
+    goal: string,
+    requestLabel: string,
+  ) {
+    setStatus("Orchestrating…");
+    setIsWorking(true);
+    try {
+      await orchestrate(activeConfig, sessionId, goal, false, requestLabel);
+    } catch (error) {
+      setIsWorking(false);
+      appendLocalAssistant(
+        `Orchestration failed to start: ${sanitizeError(error)}`,
+        "command-error",
+      );
+      setStatus("Orchestration failed");
     }
   }
 
   async function runSlashCommand(input: string) {
     if (!config || !selected) return;
+    const activeConfig = config;
+    const sessionId = selected.id;
     try {
       setStatus(`Running ${input.split(/\s+/, 1)[0]}...`);
       appendLocalUser(input);
-      const result = await executeCommand(config, input, selected.id);
-      const actionKind = commandActionKind(result.action);
-      await applyCommandAction(result.action, input);
-      if (result.output.trim() && actionKind !== "clear_chat" && actionKind !== "submit_message") {
+      const result = await runCommand(activeConfig, sessionId, input, {
+        clearChat: () => {
+          setMessages([]);
+          setStreamingText("");
+          setStreamingReasoning("");
+          useStreamingStore.getState().clear();
+        },
+        compact,
+        listSessions: () => refresh(activeConfig),
+        switchSession: setSelectedId,
+        submitMessage: (text) => sendSessionMessage(text),
+        conductGoal: (goal) => conductGoal(activeConfig, sessionId, goal, input),
+      });
+      if (result.output) {
         appendLocalAssistant(result.output, result.success ? "command" : "command-error");
       }
       setStatus(result.success ? "Command complete" : "Command failed");
@@ -401,6 +335,7 @@ export function useAppInteractionActions({
       composerState.rememberPrompt(text);
       composerState.clear();
       try {
+        if (selected) await permissionModeSettled(selected.id);
         await driverSend(text, undefined, attachments.length ? attachments : undefined);
       } catch (err) {
         restorePrompt({ text, attachments, references }, attachments.length > 0);
@@ -520,8 +455,7 @@ export function useAppInteractionActions({
         restoredText = await rewindSession(config, selected.id);
       }
       setMessages((rows) => rows.slice(0, targetRawIndex));
-      composerState.setComposer(restoredText ?? targetMessage.content ?? "");
-      useReferenceStore.getState().clear();
+      prependToDraft(restoredText ?? targetMessage.content ?? "");
       useReferenceStore
         .getState()
         .addReferences((targetMessage.attachments ?? []).map(fromReferenceMeta));

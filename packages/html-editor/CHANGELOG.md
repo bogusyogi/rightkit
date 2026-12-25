@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The HTML theme reads CSS variables through `cssVar` from `@rightkit/react-shell`; needs the react-shell version that exports it. Written, not compiled.
+
 ## 0.3.7
 
 - Uses `@rightkit/document-core` 0.4.0.

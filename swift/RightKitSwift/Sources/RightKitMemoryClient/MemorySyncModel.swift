@@ -47,8 +47,27 @@ public struct MemorySyncAsking: Decodable, Sendable {
     public let code: String
 }
 
+/// What became of the revoked computer's copy. The key is rotated in every case.
+public enum MemorySyncRevokeOutcome: Sendable, Equatable {
+    /// The computer answered that it erased its copy.
+    case notified
+    /// It did not answer. An older host, which does not say whether a notice was saved, reports this too.
+    case notAnswered
+    /// It did not answer and no complete erase notice was saved for it, so it was not told to erase.
+    /// `olderKeysMissing`: this computer cannot read every older key, so one that was approved earlier has to revoke it.
+    case notTold(olderKeysMissing: Bool)
+}
+
 public struct MemorySyncRevoked: Decodable, Sendable {
     public let notified: Bool
+    public let published: Bool?
+    public let olderKeysMissing: Bool?
+
+    public var outcome: MemorySyncRevokeOutcome {
+        if notified { return .notified }
+        if published == false { return .notTold(olderKeysMissing: olderKeysMissing == true) }
+        return .notAnswered
+    }
 }
 
 public struct MemorySyncComputer: Decodable, Sendable, Identifiable {
@@ -87,6 +106,11 @@ public struct MemorySyncConsentParams: Encodable, Sendable {
         self.family = family
         self.to = to
     }
+}
+
+/// The key-create command with `replace`: a new key for an account whose old one is lost.
+private struct MemorySyncReplaceParams: Encodable, Sendable {
+    let replace = true
 }
 
 /// The engine command names the sync flow uses. The host app supplies them.
@@ -148,10 +172,17 @@ public final class MemorySyncModel {
 
     public private(set) var status: MemorySyncStatus?
     public private(set) var error: String?
-    public private(set) var note: String?
+    public private(set) var note: String? {
+        didSet { revokeOutcome = nil }
+    }
+    /// The outcome of the last revoke, while `note` is still the one it left.
+    public private(set) var revokeOutcome: MemorySyncRevokeOutcome?
     public private(set) var computers: [MemorySyncComputer] = []
     public private(set) var busy = false
     public private(set) var myCode: String?
+    /// True once `makeKey` was refused because another computer made the key. Only then offer `replaceKey`, behind a
+    /// confirmation. The next status read drops it, since the account or the key may have changed.
+    public private(set) var keyElsewhere = false
     public private(set) var asking: MemorySyncAsking?
     public var device = ""
     public var typed = ""
@@ -165,6 +196,7 @@ public final class MemorySyncModel {
     public func load() async {
         do {
             status = try await engine.call(methods.status, EngineEmpty(), as: MemorySyncStatus.self, timeout: .seconds(10))
+            keyElsewhere = false
             let list = try? await engine.call(methods.devices, EngineEmpty(), as: MemorySyncComputers.self, timeout: .seconds(10))
             computers = (list?.devices ?? []).filter { $0.platform != "ios" && $0.platform != "android" }
             error = nil
@@ -185,8 +217,28 @@ public final class MemorySyncModel {
     }
 
     public func makeKey() async {
+        guard !busy else { return }
         await attempt {
-            _ = try await engine.call(methods.keyCreate, EngineEmpty(), as: MemoryJSON.self, timeout: .seconds(20))
+            do {
+                // The engine reads Drive before it makes a key.
+                _ = try await engine.call(methods.keyCreate, EngineEmpty(), as: MemoryJSON.self, timeout: .seconds(60))
+            } catch let failure as EngineError where failure.code == "sync_key_elsewhere" {
+                keyElsewhere = true
+                throw failure
+            }
+            note = notes.keyMade
+            await load()
+        }
+    }
+
+    /// Makes a new key although another computer made one. Call it only after the owner confirmed that the old key is lost.
+    /// Does nothing unless `keyElsewhere`.
+    public func replaceKey() async {
+        guard keyElsewhere, !busy else { return }
+        await attempt {
+            // The engine reads every record already in Drive before it makes the key.
+            _ = try await engine.call(methods.keyCreate, MemorySyncReplaceParams(), as: MemoryJSON.self, timeout: .seconds(300))
+            keyElsewhere = false
             note = notes.keyMade
             await load()
         }
@@ -254,6 +306,7 @@ public final class MemorySyncModel {
                 methods.revoke, MemorySyncDeviceParams(device: chosen), as: MemorySyncRevoked.self, timeout: .seconds(90)
             )
             note = done.notified ? notes.revokeNotified : notes.revokeNotAnswered
+            revokeOutcome = done.outcome
             await load()
         }
     }

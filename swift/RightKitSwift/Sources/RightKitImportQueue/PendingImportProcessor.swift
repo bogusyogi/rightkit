@@ -52,6 +52,30 @@ public struct PendingImportHandlers: Sendable {
             self.rawText = rawText
             self.engine = engine
         }
+
+        /// A decode as history keeps it: trimmed text beside the raw one. A blank decode throws `empty`.
+        public static func decoded(_ rawText: String, engine: String, empty: any Error) throws -> Transcription {
+            let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw empty }
+            return Transcription(text: text, rawText: rawText, engine: engine)
+        }
+    }
+
+    /// Handlers over the share queue `queue` builds.
+    public init(
+        queue: @escaping @Sendable () -> SharedImportQueue,
+        importAudio: @escaping @Sendable (URL) async throws -> URL,
+        transcribe: @escaping @Sendable (URL) async throws -> Transcription,
+        importDocument: @escaping @Sendable (URL, UUID, String, [String: String], TranscriptFileLibrary) async throws -> Void
+    ) {
+        self.init(
+            pending: { try queue().pending() },
+            acknowledge: { try queue().acknowledge($0) },
+            markFailed: { try queue().markFailed($0, error: $1) },
+            importAudio: importAudio,
+            transcribe: transcribe,
+            importDocument: importDocument
+        )
     }
 
     public var pending: @Sendable () throws -> [PendingSharePayload]

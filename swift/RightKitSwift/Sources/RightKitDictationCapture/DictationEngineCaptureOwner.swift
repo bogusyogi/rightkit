@@ -51,7 +51,16 @@ where CommandKind: RawRepresentable & Equatable & Sendable, CommandKind.RawValue
     }
 }
 
-extension DictationSpeechCaptureHost where Self: DictationEngineCaptureOwner<CommandKind> {
+/// A ``DictationCaptureOwnerState`` that records through ``RecordingSessionEngine``.
+@MainActor
+public protocol DictationEngineCaptureOwnerState: DictationCaptureOwnerState {
+    var sessionEngine: RecordingSessionEngine { get }
+    func deactivateAudioSession()
+}
+
+extension DictationEngineCaptureOwner: DictationEngineCaptureOwnerState {}
+
+extension DictationSpeechCaptureHost where Self: DictationEngineCaptureOwnerState {
     public func releaseRecordingAudio() {
         sessionEngine.warmCapture.stop()
         capture = nil

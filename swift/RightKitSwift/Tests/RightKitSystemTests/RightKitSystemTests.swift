@@ -6,6 +6,14 @@ import XCTest
 /// Pure logic and process-table reads only. Nothing here touches Notification Center, a login item
 /// or a privacy grant, so it runs unattended.
 final class RightKitSystemTests: XCTestCase {
+    // MARK: Tools
+
+    func testAToolNameIsNeverRunByTheShell() {
+        let ran = FileManager.default.temporaryDirectory.appendingPathComponent("tool-name-\(UUID().uuidString)")
+        XCTAssertFalse(RightKitToolLocator.isInstalled(command: "$(:>\(ran.path))", home: "/nonexistent"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
+    }
+
     // MARK: Processes
 
     func testDockAppsFilterAndSort() {
@@ -204,6 +212,23 @@ final class RightKitSystemTests: XCTestCase {
         XCTAssertEqual(tracker.observe(id: "a", percent: 85), [80])
     }
 
+    func testAPassReportsWhatIsHighAtLaunchAndHoldsALevelUntilItClears() {
+        var tracker = RightKitThresholdTracker(thresholds: [70, 90], holdsUntilClear: true)
+        func pass(_ readings: [(id: String, percent: Double)]) -> [String] {
+            tracker.observeAll(readings, launchLevel: 70).map { "\($0.id)\($0.threshold)" }
+        }
+        XCTAssertEqual(pass([("a", 75), ("b", 95)]), ["b90"])
+        XCTAssertEqual(pass([("a", 95), ("b", 80), ("c", 75)]), ["a90", "c70"])
+        XCTAssertEqual(pass([("b", 95)]), [])
+        XCTAssertEqual(pass([("a", 95), ("b", 10)]), ["a90"])
+        XCTAssertEqual(pass([("b", 75)]), ["b70"])
+    }
+
+    func testASavedOrderPutsItsIdsFirst() {
+        XCTAssertEqual(RightKitSavedOrder.arrange(["a", "b", "c"], by: ["c", "x", "a"], id: { $0 }), ["c", "a", "b"])
+        XCTAssertEqual(RightKitSavedOrder.remember(["b", "a"], keeping: ["a", "x"]), ["b", "a", "x"])
+    }
+
     func testStaleReadingForgetsAndMutedStillUpdates() {
         var tracker = RightKitThresholdTracker()
         _ = tracker.observe(id: "a", percent: 10)
@@ -244,6 +269,31 @@ final class RightKitSystemTests: XCTestCase {
         XCTAssertFalse(RightKitLoginItem.isInstalled(bundleURL: real, at: dir.appendingPathComponent("Other.app").path))
         XCTAssertTrue(RightKitLoginItem(requiredInstallPath: nil).isAtRequiredInstallPath)
         XCTAssertThrowsError(try RightKitLoginItem(requiredInstallPath: "/Applications/Nope.app").setEnabled(true))
+
+        let written = dir.resolvingSymlinksInPath().appendingPathComponent("Link.app").path
+        XCTAssertTrue(RightKitLoginItem.isInstalled(bundleURL: link, at: written))
+        XCTAssertFalse(RightKitLoginItem.isInstalled(bundleURL: link, at: written, followingLinks: false))
+        XCTAssertTrue(RightKitLoginItem.isInstalled(
+            bundleURL: link, at: real.resolvingSymlinksInPath().path, followingLinks: false))
+    }
+
+    func testAnExactInstallPathIsNotSatisfiedByALinkToTheRunningBundle() throws {
+        let dir = try scratch().resolvingSymlinksInPath()
+        let real = dir.appendingPathComponent("Real.app")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let installed = dir.appendingPathComponent("Installed.app")
+        try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: real)
+        let exactly = { RightKitLoginItem.isInstalled(bundleURL: $0, at: $1, followingLinks: false) }
+        XCTAssertTrue(exactly(real, real.resolvingSymlinksInPath().path))
+        XCTAssertFalse(exactly(real, installed.path))
+        XCTAssertFalse(exactly(installed, installed.path))
+
+        let running = dir.appendingPathComponent("Running.app")
+        try FileManager.default.createSymbolicLink(at: running, withDestinationURL: Bundle.main.bundleURL)
+        XCTAssertTrue(RightKitLoginItem(requiredInstallPath: running.path).isAtRequiredInstallPath)
+        let exact = RightKitLoginItem(requiredInstallPath: running.path, followsInstallPathLinks: false)
+        XCTAssertFalse(exact.isAtRequiredInstallPath)
+        XCTAssertThrowsError(try exact.setEnabled(true))
     }
 
     // MARK: Permissions

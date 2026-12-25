@@ -155,7 +155,8 @@ public final class SettingsClaudeMoveModel {
     public private(set) var computers: [SettingsClaudeElsewhere.Computer] = []
     public private(set) var computersFailure: String?
     public var message: String?
-    public var confirming = false
+    /// The plan waiting for a yes. The offers stay as they are while one waits.
+    public private(set) var pending: SettingsClaudeMovePlan?
 
     public init(engine: any EngineClient, describeMove: @escaping @Sendable (SettingsClaudeMovePlan, Int) -> String) {
         self.engine = engine
@@ -190,11 +191,26 @@ public final class SettingsClaudeMoveModel {
     }
 
     public func load() async {
-        if confirming { return }
+        if pending != nil { return }
         offers = (try? await engine.call("claude_move_offers", EngineEmpty(), as: [SettingsClaudeMovePlan].self, timeout: .seconds(30))) ?? []
     }
 
-    public func apply(_ plan: SettingsClaudeMovePlan) async {
+    /// A running target account keeps its chats: it has to be closed first.
+    public static func canMove(_ plan: SettingsClaudeMovePlan) -> Bool { !plan.targetRunning }
+
+    public func ask(_ plan: SettingsClaudeMovePlan) {
+        guard Self.canMove(plan) else { return }
+        pending = plan
+    }
+
+    public func cancel() { pending = nil }
+
+    public func confirm(_ plan: SettingsClaudeMovePlan) async {
+        pending = nil
+        await apply(plan)
+    }
+
+    private func apply(_ plan: SettingsClaudeMovePlan) async {
         do {
             let done = try await engine.call(
                 "claude_move_apply", SettingsClaudeMoveApply(planId: plan.planId),

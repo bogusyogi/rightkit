@@ -78,15 +78,15 @@ export interface PdfFormDrafts {
   discard: () => void;
 }
 
-export function usePdfFormDrafts(fields: readonly PdfFormField[]): PdfFormDrafts {
-  // Typed values belong to one reading of the file: a new list of fields starts clean.
+/** `source` is the loaded document: its values stay when its fields are listed again. */
+export function usePdfFormDrafts(fields: readonly PdfFormField[], source: unknown): PdfFormDrafts {
   const [typed, setTyped] = useState<{
-    fields: readonly PdfFormField[];
+    source: unknown;
     values: ReadonlyMap<string, PdfFormDraft>;
-  }>({ fields, values: new Map() });
+  }>({ source, values: new Map() });
   const values = useMemo<ReadonlyMap<string, PdfFormDraft>>(
-    () => (typed.fields === fields ? typed.values : new Map()),
-    [typed, fields],
+    () => (typed.source === source ? typed.values : new Map()),
+    [typed, source],
   );
 
   const valueOf = useCallback(
@@ -96,15 +96,15 @@ export function usePdfFormDrafts(fields: readonly PdfFormField[]): PdfFormDrafts
   const setValue = useCallback(
     (field: PdfFormField, draft: PdfFormDraft) => {
       setTyped((current) => {
-        const next = new Map(current.fields === fields ? current.values : []);
+        const next = new Map(current.source === source ? current.values : []);
         if (JSON.stringify(draft) === JSON.stringify(draftOf(field))) next.delete(field.name);
         else next.set(field.name, draft);
-        return { fields, values: next };
+        return { source, values: next };
       });
     },
-    [fields],
+    [source],
   );
-  const discard = useCallback(() => setTyped({ fields, values: new Map() }), [fields]);
+  const discard = useCallback(() => setTyped({ source, values: new Map() }), [source]);
   const changed = useMemo(
     () =>
       fields.flatMap((field) => {

@@ -226,6 +226,61 @@ final class PillModelTests: XCTestCase {
         return window
     }
 
+    /// The pointer is on an installed pill and then leaves, with the exit still queued.
+    private func hoverThenLeave(_ controller: PillPanelController) throws {
+        let panel = try XCTUnwrap(controller.panel)
+        let host = try XCTUnwrap(panel.contentView as? PillHostingView)
+        let on = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 1)
+        let off = NSPoint(x: panel.frame.maxX + 500, y: panel.frame.minY + 1)
+        host.pointerLocation = { on }
+        host.reconcileHover()
+        XCTAssertTrue(controller.model.isHovered)
+        host.pointerLocation = { off }
+        host.reconcileHover()
+        XCTAssertTrue(controller.model.isHovered, "the exit is delayed")
+    }
+
+    func testAnErrorPushedAsThePointerLeavesClearsHoverAndExpires() throws {
+        let runtime = PillTestFixture.runtime(timings: PillTestFixture.timings(errorDismissDelay: 0.05))
+        let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
+        controller.install()
+        defer { controller.shutdown() }
+        try hoverThenLeave(controller)
+
+        controller.model.push(.error(label: nil), cancellable: false)
+
+        XCTAssertFalse(controller.model.isHovered)
+        drainMainQueue(after: 0.3)
+        XCTAssertEqual(controller.model.mode, .idle)
+    }
+
+    func testAHintShownAsThePointerLeavesAnErrorClearsHoverAndExpires() throws {
+        let runtime = PillTestFixture.runtime(timings: PillTestFixture.timings(errorDismissDelay: 0.05))
+        let controller = PillPanelController(runtime: runtime)
+        // The controller holds the runtime unowned; declared first, so released after shutdown.
+        defer { withExtendedLifetime(runtime) {} }
+        controller.install()
+        defer { controller.shutdown() }
+        let model = controller.model
+        let panel = try XCTUnwrap(controller.panel)
+        let host = try XCTUnwrap(panel.contentView as? PillHostingView)
+        let on = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 1)
+        host.pointerLocation = { on }
+        host.reconcileHover()
+        model.push(.error(label: nil), cancellable: false)
+        drainMainQueue(after: 0.3)
+        XCTAssertEqual(model.mode, .error, "a hovered error waits")
+        try hoverThenLeave(controller)
+
+        model.setHint(3)
+
+        XCTAssertFalse(model.isHovered)
+        drainMainQueue(after: 0.3)
+        XCTAssertEqual(model.mode, .idle)
+    }
+
     func testResizeExitKeepsHoverWhenPointerRemainsInsideCenteredCapsule() {
         let host = PillHostingView(rootView: AnyView(EmptyView()))
         let window = unshownWindow(hosting: host)
@@ -366,6 +421,25 @@ final class PillModelTests: XCTestCase {
         model.setHint(3)
         XCTAssertTrue(model.isHovered)
         XCTAssertEqual(model.presentationCapsuleSize, NSSize(width: 189, height: 44))
+    }
+
+    func testAClosingHintAndCardStayMountedForTheirExit() {
+        let model = PillTestFixture.model()
+        XCTAssertEqual(model.mountedHint, RightKitPillModel.hiddenHint)
+        XCTAssertFalse(model.clipboardMounted)
+        model.retiringHint = 3
+        XCTAssertEqual(model.mountedHint, 3)
+        model.hint = 4
+        XCTAssertEqual(model.mountedHint, 4)
+        model.clipboardRetiring = true
+        XCTAssertTrue(model.clipboardMounted)
+    }
+
+    func testDismissHintHidesTheHint() {
+        let model = PillTestFixture.model()
+        model.setHint(3)
+        model.dismissHint()
+        XCTAssertEqual(model.hint, RightKitPillModel.hiddenHint)
     }
 }
 #endif

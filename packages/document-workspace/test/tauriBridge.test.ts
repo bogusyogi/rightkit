@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => core);
 // What the webview offers: the shell client sends every command through it.
 const internals = { invoke: core.invoke };
 
-import { readDocument, writeDocument } from "@rightkit/document-core/state/tauriBridge";
+import { readDocument, writeDocument, writeDocumentBytes } from "@rightkit/document-core/state/tauriBridge";
 import { commitPdfSave } from "../src/documents/pdf/pdfBridge.js";
 
 describe("readDocument binary stream URLs", () => {
@@ -43,6 +43,16 @@ describe("writeDocument source identity", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: internals });
+  });
+
+  it("sends the source digest of a binary save in a header and answers the new one", async () => {
+    core.invoke.mockResolvedValueOnce({ source_sha256: "next" });
+    await expect(writeDocumentBytes("/docs/a.docx", new ArrayBuffer(2), "before")).resolves.toEqual({
+      sourceSha256: "next",
+    });
+    const [command, , options] = core.invoke.mock.calls[0];
+    expect(command).toBe("write_document_base64");
+    expect(options.headers["x-rk-source-sha256"]).toBe("before");
   });
 
   it("forwards expected source SHA for guarded in-place saves", async () => {

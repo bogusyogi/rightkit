@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { squarify } from "./chart.js";
+import { shortPath } from "./cleanupScreen.js";
 import { systemHost } from "./host.js";
 import { api, bytes, isStale, isWindows, ago, type CleanupFinding, type CleanupReport, type FileIdentity, type Folder, type Growth, type HealthReport, type Inspect, type ChangedRange, type InterruptedScan, type Row, type Volume } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
 import { dateLocale, useSystemLabels } from "./labels.js";
+import { baseName, parentPath } from "./paths.js";
 import { upTo } from "./views/storageEstimate.js";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
 
-const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
 export const VISIBLE_GROUPS = 6;
 export const VISIBLE_NOTES = 3;
 
@@ -30,7 +32,84 @@ const isOld = (secs: number) => Date.now() / 1000 - secs > SNAPSHOT_SECS;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** What a note is about: a command to run, something in use, or plain information. */
+export function noteKind(f: Pick<CleanupFinding, "action" | "reason">): "command" | "active" | "info" {
+  const text = `${f.action} ${f.reason}`.toLowerCase();
+  if (text.includes("xcrun") || text.includes("terminal") || text.includes("command")) return "command";
+  return text.includes("in use") || text.includes("running") ? "active" : "info";
+}
+
+export const compressible = (path: string): boolean => /\.(jpe?g|png|mp4|m4v|mov)$/i.test(path);
+
+/** The largest rows that take space, each with its treemap tile. */
+export function treemapTiles(rows: readonly Row[], width: number, height: number, limit = 40) {
+  const items = rows.filter((r) => r.bytes > 0).slice(0, limit);
+  const tiles = squarify(items.map((r) => r.bytes), width, height);
+  return items.map((row, i) => ({ row, tile: tiles[i] }));
+}
+
+/**
+ * The name to draw on a tile: cut to the characters that fit, or null when the tile is not larger than
+ * `minWidth` by `minHeight` or holds three characters or fewer. `charWidth` and `padding` describe the host's font.
+ */
+export function tileLabel(name: string, tile: { w: number; h: number }, fit: { charWidth: number; padding: number; minWidth: number; minHeight: number }): string | null {
+  const chars = Math.floor((tile.w - fit.padding) / fit.charWidth);
+  if (!(tile.w > fit.minWidth && tile.h > fit.minHeight && chars > 3)) return null;
+  return name.length > chars ? `${name.slice(0, chars - 1)}…` : name;
+}
+
+/** Allocated minus logical size when it is at least a megabyte, and the row's percentage of its folder. */
+export function sizeFacts(row: Row, info: Inspect | null, parentBytes: number | null) {
+  const difference = info?.logical_bytes == null ? 0 : row.bytes - info.logical_bytes;
+  return {
+    difference: Math.abs(difference) >= 1_000_000 ? difference : null,
+    share: parentBytes ? (row.bytes / parentBytes) * 100 : null,
+  };
+}
+
 export const actionable = (r: Row) => !r.summary;
+
+/** Only a volume that answers can be picked. */
+export const selectableVolume = (v: Pick<Volume, "state">): boolean => v.state === "ok";
+
+/** A row's share of the listed total, in percent. */
+export const rowShare = (row: Pick<Row, "bytes">, total: number): number => (row.bytes / total) * 100;
+
+/** The share of a volume in use, 0 to 1; null when its size is not known. */
+export const usedFraction = (v: Pick<Volume, "total_bytes" | "available_bytes">): number | null =>
+  v.total_bytes != null && v.available_bytes != null && v.total_bytes > 0 ? 1 - v.available_bytes / v.total_bytes : null;
+
+/** A row's or a folder's percentage as it reads: whole, and "<1%" for anything smaller. */
+export const shareText = (percent: number): string => (percent >= 1 ? `${Math.round(percent)}%` : "<1%");
+
+/** What to say about how a folder was scanned. Nothing while search results are listed. */
+export function folderNotes(folder: Pick<Folder, "needs_access" | "incomplete" | "limited"> | null, access: string | null, searching: boolean) {
+  const shown = searching ? null : folder;
+  const askAccess = !!shown?.needs_access && access !== null && access !== "granted";
+  return {
+    askAccess,
+    partlyUnread: !!shown?.incomplete && !askAccess,
+    limited: !!shown && !shown.needs_access && shown.limited,
+  };
+}
+
+/** The modified time a row already carries, shown until the item has been read; null once the read answers. */
+export const listedModified = (row: Pick<Row, "modified" | "is_dir">, read: boolean): { at: number; newestInside: boolean } | null =>
+  read || !row.modified ? null : { at: row.modified, newestInside: row.is_dir };
+
+/** Opens a row's menu; a row that takes no action gets no menu at all, not the system's. */
+export function openRowMenu<E extends { preventDefault(): void }>(event: E, row: Row, open: (event: E, row: Row) => void): void {
+  if (actionable(row)) open(event, row);
+  else event.preventDefault();
+}
+
+/** For a button inside a row: its keys and double clicks stay with it, and the arrows still move through the list. */
+export const rowButtonHandlers = {
+  onKeyDown: (e: Pick<ReactKeyboardEvent, "key" | "stopPropagation">) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") e.stopPropagation();
+  },
+  onDoubleClick: (e: { stopPropagation(): void }) => e.stopPropagation(),
+};
 
 const mountFor = (root: string, list: Volume[]) =>
   list.find((v) => !v.internal && v.mount_point === root)?.mount_point ?? "/";
@@ -385,6 +464,15 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     setItemMove(null);
     run(() => finishMove(pending.row, pending.id, pending.destination, true));
   };
+  const selectRow = (row: Row) => {
+    if (actionable(row)) setSelected(row.path);
+  };
+  /** A double click: a listed folder opens, anything else shows in the file manager. */
+  const activateRow = (row: Row) => {
+    if (!actionable(row)) return;
+    if (row.is_dir && !results) open(row.path);
+    else showInFinder(row.path);
+  };
   const onRowKey = (e: ReactKeyboardEvent, row: Row) => {
     if (!actionable(row)) return;
     const command = isWindows ? e.ctrlKey && !e.altKey && !e.metaKey : e.metaKey && !e.altKey && !e.ctrlKey;
@@ -571,9 +659,12 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     const parts: { name: string; path: string }[] = [];
     let path = folder.path;
     while (path && path.length >= folder.root.length) {
-      parts.unshift({ name: path === folder.root ? folder.root_label : path.split("/").pop() || path, path });
-      if (path === folder.root) break;
-      path = path.slice(0, path.lastIndexOf("/")) || "/";
+      parts.unshift({ name: path === folder.root ? folder.root_label : baseName(path) || path, path });
+      let parent = parentPath(path);
+      // A share's root is written with its closing backslash.
+      if (`${parent}\\` === folder.root) parent = folder.root;
+      if (path === folder.root || parent === path) break;
+      path = parent;
     }
     return parts;
   }, [folder]);
@@ -620,8 +711,9 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
   const undoMove = () =>
     run(async () => {
       if (!undo) return;
-      await api.cleanupRestore(undo.id);
+      const result = await api.cleanupRestore(undo.id);
       setUndo(null);
+      if (result.skipped.length) setError(result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n"));
       loadFindings(true);
     });
 
@@ -717,6 +809,10 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     setPane("folders");
     open(path);
   };
+  const rescanBlocked = busy || scanning || !scanOn || activeVolume?.state === "not responding";
+  /** A network volume is not scanned by itself: the notice says so, or that it does not answer. */
+  const networkNotice = scanOn && activeVolume?.kind === "network" && !scanning && !folder ? { answering: activeVolume.state === "ok" } : null;
+  const scanNotes = folderNotes(folder, access, results !== null);
   const headline = !report ? t.storage.headlineLooking : freeable > 0 ? t.storage.eligibleToMove(upTo(t, freeable)) : t.storage.nothingToClear;
   return {
     volumes,
@@ -775,6 +871,11 @@ export function useStorageScreen({ autoScan = true, scanOn = true }: { autoScan?
     moveItem,
     confirmItemMove,
     onRowKey,
+    selectRow,
+    activateRow,
+    rescanBlocked,
+    networkNotice,
+    scanNotes,
     openFolder,
     crumbs,
     others,

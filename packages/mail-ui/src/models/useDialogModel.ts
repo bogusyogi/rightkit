@@ -39,5 +39,14 @@ export function useDialogModel() {
     };
   }, [resolve]);
 
-  return { request, resolve };
+  return {
+    request,
+    resolve,
+    /** A prompt's answer. */
+    submit: (value: string) => resolve(value),
+    /** A confirm's yes. */
+    confirm: () => resolve("ok"),
+    /** Dismissed, either kind. */
+    cancel: () => resolve(null),
+  };
 }

@@ -242,12 +242,30 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     setActiveIndex((current) => Math.min(current, Math.max(rows.length - 1, 0)));
   }, [rows.length]);
 
+  // The row that takes focus (Tab, or a click where buttons take it) is the active row, so Enter opens it.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  // After every render: the tree element is often not there on the first one.
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree) return;
+    const follow = (event: FocusEvent) => {
+      const id = (event.target as HTMLElement).id;
+      const index = rowsRef.current.findIndex((row) => filesRowElementId(row.path) === id);
+      if (index >= 0) setActiveIndex(index);
+    };
+    tree.addEventListener("focusin", follow);
+    return () => tree.removeEventListener("focusin", follow);
+  });
+
   const handleFilterChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setFilter(event.target.value);
   }, []);
 
   const activateDirectory = useCallback(
     (row: FlatRow) => {
+      const clicked = rows.findIndex((candidate) => candidate.path === row.path);
+      if (clicked >= 0) setActiveIndex(clicked);
       if (row.kind !== "directory") {
         setSelection({ path: row.path, fingerprint: null });
         props.onActivate?.({ path: row.path, name: row.name });
@@ -273,6 +291,7 @@ export function useLiveFilesTree(props: FilesPanelProps) {
       rememberPath,
       setSelection,
       props,
+      rows,
       workspaceRoot,
     ],
   );
@@ -360,9 +379,11 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     [props, workspaceRoot],
   );
 
-  const activeRowId = rows[activeIndex]
-    ? `files-row-${encodeURIComponent(rows[activeIndex].path)}`
-    : undefined;
+  const activeRowId = rows[activeIndex] ? filesRowElementId(rows[activeIndex].path) : undefined;
+
+  /** A row's secondary action copies its path; with shift held it reveals the file instead. */
+  const handleContextAction = (row: FlatRow, shiftKey: boolean) =>
+    shiftKey ? handleReveal(row) : handleCopyPath(row);
 
   const reload = () => {
     setReloadToken((token) => token + 1);
@@ -372,6 +393,14 @@ export function useLiveFilesTree(props: FilesPanelProps) {
   const pickPath = (path: string) => {
     setSelection({ path, fingerprint: null });
     props.onActivate?.({ path, name: basenameOf(path) });
+  };
+  const pickFromQuickOpen = (path: string) => {
+    pickPath(path);
+    setQuickOpenOpen(false);
+  };
+  const pickFromRecent = (path: string) => {
+    pickPath(path);
+    setRecentOpen(false);
   };
 
   return {
@@ -397,6 +426,11 @@ export function useLiveFilesTree(props: FilesPanelProps) {
     setRecentOpen,
     reload,
     pickPath,
+    pickFromQuickOpen,
+    pickFromRecent,
+    handleContextAction,
+    /** A tree that has loaded, or is loading, shows its rows; any other state shows its status. */
+    showsTree: status === "ready" || status === "loading",
   };
 }
 
@@ -422,11 +456,11 @@ export function useFilesTreeWindow(rows: FlatRow[], activeIndex: number) {
     };
   }, []);
 
+  // Only a move of the active row scrolls: new rows (a folder opened, a file changed) leave the view alone.
+  const hasActive = activeIndex < rows.length;
   useEffect(() => {
     const node = scrollRef.current;
-    if (!node) return;
-    const active = rows[activeIndex];
-    if (!active) return;
+    if (!node || !hasActive) return;
     const top = activeIndex * FILES_ROW_HEIGHT;
     const bottom = top + FILES_ROW_HEIGHT;
     if (top < node.scrollTop) {
@@ -434,7 +468,7 @@ export function useFilesTreeWindow(rows: FlatRow[], activeIndex: number) {
     } else if (bottom > node.scrollTop + node.clientHeight) {
       node.scrollTop = bottom - node.clientHeight;
     }
-  }, [activeIndex, rows]);
+  }, [activeIndex, hasActive]);
 
   const total = rows.length * FILES_ROW_HEIGHT;
   const startIndex = Math.max(0, Math.floor(scrollTop / FILES_ROW_HEIGHT) - OVERSCAN);
@@ -461,7 +495,21 @@ export function useStaticFilesFilter(props: FilesPanelProps) {
     return tree.filter((entry) => entry.name.toLowerCase().includes(normalized));
   }, [tree, filter]);
 
-  return { filter, setFilter, tree, filtered };
+  /** A loaded workspace with nothing in it is empty; an unloaded one shows its status. */
+  const view: "empty" | "status" | "tree" =
+    tree.length > 0 ? "tree" : props.status === "ready" ? "empty" : "status";
+  const panelStatus: FilesPanelStatus = props.status ?? "idle";
+
+  return {
+    filter,
+    setFilter,
+    tree,
+    filtered,
+    view,
+    status: panelStatus,
+    reason: props.statusMessage ?? null,
+    offersOpenWorkspace: props.status === "idle" && Boolean(props.onOpenWorkspace),
+  };
 }
 
 export function useStaticFileRow(entry: FileEntry, query: string) {
@@ -479,7 +527,22 @@ export function useStaticFileRow(entry: FileEntry, query: string) {
     return entry.name.toLowerCase().includes(normalized);
   }, [entry.name, query]);
 
-  return { open, setOpen, hasChildren, visibleChildren, matchSelf };
+  /** Only a row with children opens and closes. */
+  const toggle = () => {
+    if (hasChildren) setOpen((value) => !value);
+  };
+
+  return { open, setOpen, toggle, hasChildren, visibleChildren, matchSelf };
+}
+
+/** A row's own suffix, else the one its name ends in. */
+export function filesRowSuffix(row: FlatRow): string | undefined {
+  return row.suffix ?? deriveSuffixFromName(row.name);
+}
+
+/** The id the host gives a row's element. */
+export function filesRowElementId(path: string): string {
+  return `files-row-${encodeURIComponent(path)}`;
 }
 
 export function basenameOf(path: string): string {
@@ -554,4 +617,19 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+export type FileTypeFamily = "folder" | "python" | "typescript" | "data" | "other";
+
+/** The short type badge for a suffix and the family a host colours it by; no suffix is a folder. */
+export function fileTypeBadge(suffix: string | null | undefined): { family: FileTypeFamily; label: string } {
+  if (!suffix) return { family: "folder", label: "" };
+  if (suffix === ".py" || suffix === ".ipynb") return { family: "python", label: "py" };
+  if (suffix === ".ts" || suffix === ".tsx") return { family: "typescript", label: "ts" };
+  const data = [".json", ".md", ".toml", ".yaml", ".yml", ".csv"].includes(suffix);
+  return { family: data ? "data" : "other", label: suffix.slice(1) };
+}
+
+export function canRetryFilesStatus(status: FilesPanelStatus): boolean {
+  return status === "error" || status === "unavailable";
 }

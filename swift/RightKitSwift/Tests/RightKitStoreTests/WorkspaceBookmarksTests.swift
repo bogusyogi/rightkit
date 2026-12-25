@@ -22,4 +22,28 @@ final class WorkspaceBookmarksTests: XCTestCase {
         XCTAssertEqual(WorkspaceSessionDraft(title: " ", workspaceRoot: "/a", defaultTitle: "New")?.title, "New")
         XCTAssertNil(WorkspaceSessionDraft(title: "t", workspaceRoot: "  ", defaultTitle: "New"))
     }
+
+    @MainActor
+    func testOnlyACreatedSessionBecomesTheCurrentWorkspace() async throws {
+        let suite = "rightkit.tests.workspaces.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = WorkspaceBookmarkStore(root: nil, legacyDefaults: defaults, bookmarksKey: "b", currentKey: "c")
+        let model = NewWorkspaceSessionModel(
+            history: history, defaultTitle: "New", messages: .init(missingRoot: "missing", rejected: "rejected"))
+
+        let blank = await model.create { _, _ in "id" }
+        XCTAssertFalse(blank)
+        XCTAssertEqual(model.errorMessage, "missing")
+
+        model.root = "/a/"
+        let refused = await model.create { _, _ in nil }
+        XCTAssertFalse(refused)
+        XCTAssertEqual(model.errorMessage, "rejected")
+        XCTAssertNil(history.current())
+
+        let created = await model.create { title, root in title == "New" && root == "/a" ? "id" : nil }
+        XCTAssertTrue(created)
+        XCTAssertEqual(history.current()?.root, "/a")
+    }
 }

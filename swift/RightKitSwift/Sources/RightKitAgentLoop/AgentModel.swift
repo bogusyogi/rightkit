@@ -30,6 +30,9 @@ public enum AgentActivity: Equatable, Sendable {
         case .finished, .failed, .stopped: false
         }
     }
+
+    /// Active and not held for the owner's approval.
+    public var isRunning: Bool { isActive && self != .waitingForApproval }
 }
 
 public enum AgentReadiness: Equatable, Sendable {

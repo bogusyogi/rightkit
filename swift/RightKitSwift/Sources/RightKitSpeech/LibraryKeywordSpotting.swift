@@ -99,4 +99,116 @@ public final class LibraryKeywordSpotting: KeywordSpotting {
         cascade.consume(samples)
     }
 }
+
+/// The `rightkit_asr_kws_*` C functions (`rightkit_asr_kws.h`) a host links, each passed straight
+/// through. This module links no spotter.
+public struct KeywordSpotterSymbols: Sendable {
+    public typealias ErrorOut = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+
+    public var runtimeInit: @Sendable (UnsafePointer<CChar>?, ErrorOut?) -> Int32
+    public var spotterCreate: @Sendable (
+        UnsafePointer<CChar>?, UnsafePointer<CChar>?, Float, Int32, Int32, ErrorOut?) -> OpaquePointer?
+    public var spotterDestroy: @Sendable (OpaquePointer?) -> Void
+    public var streamCreate: @Sendable (OpaquePointer?) -> OpaquePointer?
+    public var streamDestroy: @Sendable (OpaquePointer?) -> Void
+    public var streamAccept: @Sendable (OpaquePointer?, UnsafePointer<Float>?, Int32) -> Int32
+    public var streamIsReady: @Sendable (OpaquePointer?, OpaquePointer?) -> Int32
+    public var streamDecode: @Sendable (OpaquePointer?, OpaquePointer?) -> Int32
+    public var streamResultJSON: @Sendable (OpaquePointer?, OpaquePointer?) -> UnsafeMutablePointer<CChar>?
+    public var stringFree: @Sendable (UnsafeMutablePointer<CChar>?) -> Void
+
+    public init(
+        runtimeInit: @escaping @Sendable (UnsafePointer<CChar>?, ErrorOut?) -> Int32,
+        spotterCreate: @escaping @Sendable (
+            UnsafePointer<CChar>?, UnsafePointer<CChar>?, Float, Int32, Int32, ErrorOut?) -> OpaquePointer?,
+        spotterDestroy: @escaping @Sendable (OpaquePointer?) -> Void,
+        streamCreate: @escaping @Sendable (OpaquePointer?) -> OpaquePointer?,
+        streamDestroy: @escaping @Sendable (OpaquePointer?) -> Void,
+        streamAccept: @escaping @Sendable (OpaquePointer?, UnsafePointer<Float>?, Int32) -> Int32,
+        streamIsReady: @escaping @Sendable (OpaquePointer?, OpaquePointer?) -> Int32,
+        streamDecode: @escaping @Sendable (OpaquePointer?, OpaquePointer?) -> Int32,
+        streamResultJSON: @escaping @Sendable (OpaquePointer?, OpaquePointer?) -> UnsafeMutablePointer<CChar>?,
+        stringFree: @escaping @Sendable (UnsafeMutablePointer<CChar>?) -> Void
+    ) {
+        self.runtimeInit = runtimeInit
+        self.spotterCreate = spotterCreate
+        self.spotterDestroy = spotterDestroy
+        self.streamCreate = streamCreate
+        self.streamDestroy = streamDestroy
+        self.streamAccept = streamAccept
+        self.streamIsReady = streamIsReady
+        self.streamDecode = streamDecode
+        self.streamResultJSON = streamResultJSON
+        self.stringFree = stringFree
+    }
+
+    /// Copies an error message out of the library and releases it.
+    fileprivate func takeMessage(_ error: UnsafeMutablePointer<CChar>?) -> String {
+        guard let error else { return "unknown error" }
+        defer { stringFree(error) }
+        return String(cString: error)
+    }
+}
+
+/// The decoder settings every spotter is created with.
+public struct KeywordSpotterTuning: Sendable, Equatable {
+    public var keywordThreshold: Float = 0.25
+    public var maxActivePaths: Int32 = 8
+    public var activePathTtlFrames: Int32 = 38
+
+    public init() {}
+}
+
+extension KeywordSpotterLibrary {
+    public init(symbols: KeywordSpotterSymbols, tuning: KeywordSpotterTuning = KeywordSpotterTuning()) {
+        self.init(
+            createSpotter: { modelDirectory, keywordsFile in
+                var error: UnsafeMutablePointer<CChar>?
+                guard let handle = symbols.spotterCreate(
+                    modelDirectory, keywordsFile, tuning.keywordThreshold,
+                    tuning.maxActivePaths, tuning.activePathTtlFrames, &error
+                ) else {
+                    throw KeywordCascadeError(
+                        message: "Could not load \(keywordsFile): \(symbols.takeMessage(error))")
+                }
+                return handle
+            },
+            destroySpotter: { symbols.spotterDestroy($0) },
+            createStream: { symbols.streamCreate($0) },
+            destroyStream: { symbols.streamDestroy($0) },
+            accept: { symbols.streamAccept($0, $1, $2) == 0 },
+            readiness: { symbols.streamIsReady($0, $1) },
+            decode: { symbols.streamDecode($0, $1) == 0 },
+            resultJSON: { spotter, stream in
+                guard let json = symbols.streamResultJSON(spotter, stream) else { return nil }
+                let data = Data(bytes: json, count: strlen(json))
+                symbols.stringFree(json)
+                return data
+            }
+        )
+    }
+}
+
+extension LibraryKeywordSpotting {
+    /// Binds ONNX Runtime, then loads the wake and confirm spotters from `modelDirectory`.
+    public convenience init(
+        symbols: KeywordSpotterSymbols,
+        modelDirectory: String,
+        wakeKeywordsFile: String,
+        confirmKeywordsFile: String,
+        configuration: KeywordCascadeConfiguration,
+        tuning: KeywordSpotterTuning = KeywordSpotterTuning()
+    ) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard symbols.runtimeInit(nil, &error) == 0 else {
+            throw KeywordCascadeError(message: "Could not bind ONNX Runtime: \(symbols.takeMessage(error))")
+        }
+        try self.init(
+            library: KeywordSpotterLibrary(symbols: symbols, tuning: tuning),
+            modelDirectory: modelDirectory,
+            wakeKeywordsFile: wakeKeywordsFile,
+            confirmKeywordsFile: confirmKeywordsFile,
+            configuration: configuration)
+    }
+}
 #endif

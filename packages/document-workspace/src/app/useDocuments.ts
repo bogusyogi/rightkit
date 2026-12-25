@@ -13,11 +13,13 @@ import {
   type LoadedDocument,
   type ViewMeta,
   type ViewMode,
+  type FileFingerprint,
 } from "@rightkit/document-core/documents/types";
 import { isWebTabKey } from "@rightkit/document-core/documents/web/webUrl";
 import {
   readDocument,
   revokePath,
+  fileFingerprintWithDigest,
 } from "@rightkit/document-core/state/tauriBridge";
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import {
@@ -140,7 +142,7 @@ export function useDocuments(deps: {
   const [htmlConflict, setHtmlConflict] = useState<HtmlConflictState>(null);
   // Last-seen on-disk fingerprint per open file, captured at read/save time and compared on
   // activation to catch background-tab edits the active-file-only watcher can't see.
-  const fingerprints = useRef<Map<string, { mtimeMs: number; size: number }>>(new Map());
+  const fingerprints = useRef<Map<string, FileFingerprint>>(new Map());
   const tabSeq = useRef(1);
   const openDocsRef = useRef(openDocs);
   const activePathRef = useRef(activePath);
@@ -225,7 +227,7 @@ export function useDocuments(deps: {
   // forwarding callbacks never change identity, so downstream memoization is unaffected.
   const saverHandlesRef = useRef<{
     markSelfSaved: (path: string) => void;
-    refreshFingerprint: (path: string) => Promise<void>;
+    refreshFingerprint: (path: string, sourceSha256?: string) => Promise<void>;
     changedOnDisk: (path: string) => Promise<boolean>;
   }>({
     markSelfSaved: () => {},
@@ -237,7 +239,8 @@ export function useDocuments(deps: {
     [],
   );
   const refreshFingerprintForward = useCallback(
-    (path: string) => saverHandlesRef.current.refreshFingerprint(path),
+    (path: string, sourceSha256?: string) =>
+      saverHandlesRef.current.refreshFingerprint(path, sourceSha256),
     [],
   );
   const changedOnDiskForward = useCallback(
@@ -265,6 +268,7 @@ export function useDocuments(deps: {
     setPdfDirty,
     setImageDirty,
     markSelfSaved: markSelfSavedForward,
+    fingerprints,
     refreshFingerprint: refreshFingerprintForward,
     changedOnDisk: changedOnDiskForward,
     setConflict,
@@ -323,6 +327,10 @@ export function useDocuments(deps: {
   });
   const { activate, open, openLiveUrl, openRecent, onOpenDialog, openImageSibling } = loader;
 
+  const hasOpenEdits = useCallback(
+    (path: string) => openDocsRef.current.some((doc) => doc.path === path && isDirty(doc)),
+    [isDirty],
+  );
   const saver = useDocumentSaver({
     editsRef,
     writeEdits,
@@ -345,6 +353,7 @@ export function useDocuments(deps: {
     clearImageDirty,
     writeImagePayload,
     releaseReplacedBackingPath,
+    hasOpenEdits,
     withTabKey,
     blockDrafts,
   });
@@ -544,8 +553,8 @@ export function useDocuments(deps: {
     async (path: string) => {
       const doc = openDocs.find((candidate) => candidate.path === path);
       if (doc && !["txt", "md", "mdx", "html"].includes(doc.format)) {
-        clearConflict(path);
         if (doc.format === "pdf") {
+          clearConflict(path);
           // PDF edits are positions in the bytes that were opened, so they cannot go onto another
           // version of the file. They stay in the tab, and a save asks again.
           setError(
@@ -554,7 +563,15 @@ export function useDocuments(deps: {
           return;
         }
         // Accept the file as it is on disk now, so the next save replaces exactly that version.
-        await refreshFingerprint(path);
+        try {
+          fingerprints.current.set(path, await fileFingerprintWithDigest(path));
+        } catch (error) {
+          // Deleted or out of reach, which look the same: the question stays open, and Save As
+          // writes a deleted file anew.
+          setError(errorMessage(error));
+          return;
+        }
+        clearConflict(path);
         return;
       }
       try {
@@ -581,7 +598,7 @@ export function useDocuments(deps: {
         setError(errorMessage(error));
       }
     },
-    [openDocs, refreshFingerprint, setOpenDocs, clearConflict],
+    [openDocs, setOpenDocs, clearConflict],
   );
 
   // Bulk Close All + the Save-All/Discard-All quit flow — extracted to useCloseAll. The hook also

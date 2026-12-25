@@ -16,7 +16,7 @@ import {
   projectConnectionError,
   type ConnectionErrorProjection,
 } from "@rightkit/agent-ui-core/lib/connection/connectionErrorProjection";
-import { checkKeyFormat, SETTINGS_PROVIDER_PRESETS } from "@rightkit/agent-ui-core/lib/providerPresets";
+import { checkKeyFormat, hasProviderDraft, SETTINGS_PROVIDER_PRESETS } from "@rightkit/agent-ui-core/lib/providerPresets";
 import type { KeyFormatCheck } from "@rightkit/agent-ui-core/lib/providerPresets";
 import { classifyStatusForToast } from "@rightkit/agent-ui-core/lib/statusToast";
 import { toast } from "@rightkit/react-shell";
@@ -57,6 +57,19 @@ export function conductorModelKey(): string {
 const LOCAL_HEALTH_POLL_MS = 10_000;
 const LOCAL_HEALTH_TIMEOUT_MS = 5_000;
 const LOCAL_RELAUNCH_WINDOW_MS = 5 * 60_000;
+
+export type EngineState = "connected" | "starting" | "stale" | "down";
+
+function pendingEngineState(status: string): "starting" | "stale" | null {
+  const lower = status.trim().toLowerCase();
+  if (lower.includes("starting") || lower.includes("connecting")) return "starting";
+  return lower.includes("stale") ? "stale" : null;
+}
+
+/** What the engine is doing: health decides first, then the words of the connection status. */
+export function engineState(health: { ok: boolean } | null | undefined, status: string): EngineState {
+  return health?.ok === true ? "connected" : pendingEngineState(status) ?? "down";
+}
 
 const STEADY_LABELS = new Set(["ready"]);
 function isSteadyLabel(label: string) {
@@ -121,11 +134,9 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
       window.clearTimeout(transientTimer.current);
       transientTimer.current = null;
     }
-    if (isSteadyLabel(next)) return;
+    if (isSteadyLabel(next) || pendingEngineState(next)) return;
     const lower = next.trim().toLowerCase();
     if (
-      lower.includes("connecting") ||
-      lower.includes("starting") ||
       lower.includes("reloading") ||
       lower.includes("failed") ||
       lower.includes("unavailable") ||
@@ -301,6 +312,12 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     connectTo({ url: urlDraft.trim(), token: tokenDraft.trim() });
   }
 
+  /** Retry after a failure: reconnect to the known engine, else start the local one. */
+  function retryConnection() {
+    if (config) connectTo(config);
+    else void launchDaemon();
+  }
+
   async function launchDaemon() {
     const attempt = beginConnectionAttempt();
     try {
@@ -395,6 +412,11 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     }
   }
 
+  /** Lets a setup step move on, saving first any key that was typed and not saved. */
+  async function saveUnsavedProviderKeys(): Promise<boolean> {
+    return !hasProviderDraft(providerKeyDrafts) || (await saveProviderKeysAndContinue());
+  }
+
   async function saveProviderKeyDraft(provider: string) {
     if (!config) {
       setStatus("Local engine unavailable");
@@ -484,6 +506,8 @@ export function useDaemonConnection({ formatError, refresh }: UseDaemonConnectio
     launchDaemon,
     maybeLaunchAfterRefreshFailure,
     saveProviderKeysAndContinue,
+    saveUnsavedProviderKeys,
+    retryConnection,
     saveProviderKeyDraft,
     removeProviderKeyDraft,
   };

@@ -57,6 +57,37 @@ public struct RightKitRadialPointer: Sendable {
         if let index = geometry.segment(at: point) { return .wedge(index) }
         return .nothing
     }
+
+    /// `tap`, with a wedge that cannot be chosen answering nothing.
+    public func tap(at point: CGPoint, ringOpen: Bool, isEnabled: (Int) -> Bool) -> Tap {
+        let tap = tap(at: point, ringOpen: ringOpen)
+        if case .wedge(let index) = tap, !isEnabled(index) { return .nothing }
+        return tap
+    }
+
+    /// The hovered wedge to light: none while closing, out of range or unavailable.
+    public static func lit(hovered: Int?, count: Int, closing: Bool, isEnabled: (Int) -> Bool) -> Int? {
+        guard !closing, let hovered, (0..<count).contains(hovered), isEnabled(hovered) else { return nil }
+        return hovered
+    }
+
+    /// What the centre describes: the hovered slot of an open ring before the lit wedge.
+    public static func described(ringOpen: Bool, slot: Int?, slotCount: Int, lit: Int?) -> Tap {
+        if ringOpen, let slot, (0..<slotCount).contains(slot) { return .slot(slot) }
+        return lit.map(Tap.wedge) ?? .nothing
+    }
+}
+
+public enum RightKitRadialItems {
+    /// The items for `ids` in order: each id once, those with no item left out, `limit` at most.
+    public static func pick<Item>(_ ids: [String], limit: Int = 8, item: (String) -> Item?) -> [Item] {
+        var seen = Set<String>()
+        var items: [Item] = []
+        for id in ids where items.count < limit && seen.insert(id).inserted {
+            if let found = item(id) { items.append(found) }
+        }
+        return items
+    }
 }
 
 public enum RightKitRadialText {

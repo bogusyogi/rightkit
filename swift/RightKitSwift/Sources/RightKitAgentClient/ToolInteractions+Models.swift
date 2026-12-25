@@ -25,6 +25,15 @@ public extension ToolInteractions {
         case medium = 1
         case high = 2
 
+        /// The engine's `riskLabel`; `nil` for one that is not a rating.
+        public init?(label: String?) {
+            switch label?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "low": self = .low
+            case "medium": self = .medium
+            case "high": self = .high
+            default: return nil
+            }
+        }
     }
 
     struct Approval: Identifiable, Codable, Equatable, Sendable {
@@ -42,8 +51,23 @@ public extension ToolInteractions {
         public var reason: String?
         public var grantRoot: Bool?
         public var proposedExecpolicyAmendment: [String]?
+        public var risk: RiskLevel?
 
         public var id: String { approvalId }
+
+        /// Approving with a changed exec policy is offered only when the request proposes one.
+        public var offersAmendedApproval: Bool { proposedExecpolicyAmendment?.isEmpty == false }
+
+        /// The working folder and reason as shown: trimmed, and absent when blank.
+        public var shownCwd: String? { Self.shown(cwd) }
+        public var shownReason: String? { Self.shown(reason) }
+
+        private static func shown(_ text: String?) -> String? {
+            guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
 
         public init(
             approvalId: String,
@@ -59,7 +83,8 @@ public extension ToolInteractions {
             commandActions: [String]? = nil,
             reason: String? = nil,
             grantRoot: Bool? = nil,
-            proposedExecpolicyAmendment: [String]? = nil
+            proposedExecpolicyAmendment: [String]? = nil,
+            risk: RiskLevel? = nil
         ) {
             self.approvalId = approvalId
             self.jobId = jobId
@@ -75,6 +100,7 @@ public extension ToolInteractions {
             self.reason = reason
             self.grantRoot = grantRoot
             self.proposedExecpolicyAmendment = proposedExecpolicyAmendment
+            self.risk = risk
         }
 
         public init?(payload: [String: Any], fallbackJobId: String) {
@@ -113,38 +139,15 @@ public extension ToolInteractions {
                 proposedExecpolicyAmendment: Self.stringArray(
                     in: payload,
                     keys: ["proposedExecpolicyAmendment", "proposed_execpolicy_amendment"]
+                ),
+                risk: RiskLevel(
+                    label: Self.nonEmptyString(in: payload, keys: ["riskLabel", "risk_label"])
                 )
             )
         }
 
-        public var riskLevel: RiskLevel {
-            guard let command else { return .low }
-            let lowerCommand = command.lowercased()
-
-            let highRiskPatterns = [
-                "rm -rf", "rm -r", "sudo ", "chmod 777", "dd if=", "> /dev/", "mkfs",
-                "fdisk", "shutdown", "reboot", "init 0", "kill -9"
-            ]
-            if highRiskPatterns.contains(where: { lowerCommand.contains($0) }) {
-                return .high
-            }
-
-            let mediumRiskPatterns = [
-                "git push", "git push --force", "npm publish", "cargo publish", "pip upload",
-                "docker push", "git reset --hard", "git clean -fd", ":(){ :|:& };:"
-            ]
-            if mediumRiskPatterns.contains(where: { lowerCommand.contains($0) }) {
-                return .medium
-            }
-
-            if let cwd {
-                let criticalPaths = ["/etc", "/usr", "/bin", "/sbin", "/System"]
-                if criticalPaths.contains(where: { cwd.hasPrefix($0) }) {
-                    return .high
-                }
-            }
-            return .low
-        }
+        /// The rating the engine sent with the request; without a known one, the highest.
+        public var riskLevel: RiskLevel { risk ?? .high }
 
         public var isHighRisk: Bool {
             riskLevel == .high

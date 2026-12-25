@@ -20,7 +20,8 @@ import {
   type TableRow,
 } from "../../editors/tableModel.js";
 import type { MarkdownDocumentCore } from "../../core/MarkdownDocumentCore.js";
-import { useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
+import { MarkdownRawBlockEditor } from "../raw/MarkdownRawBlockEditor.js";
+import { useBlockTextAtOpen, useMarkdownBlockDraft } from "../useMarkdownBlockDraft.js";
 import { MarkdownBlockDraftStatus } from "../MarkdownBlockDraftStatus.js";
 
 export interface MarkdownTableEditorProps {
@@ -39,17 +40,23 @@ const MAX_CODE_UNITS = 100_000;
  * `draft.update`. Done commits the draft; Discard drops it.
  */
 export function MarkdownTableEditor({ core, range, onClose }: MarkdownTableEditorProps): ReactNode {
-  const initial = useMemo(() => {
-    const snap = core.snapshot();
-    return parseMarkdownTable(snap.logicalSource, range.from, range.to);
-  }, [core, range.from, range.to]);
+  const text = useBlockTextAtOpen(core, range);
+  const initial = useMemo(() => parseMarkdownTable(text, 0, text.length), [text]);
+  return initial ? (
+    <MarkdownTableGrid core={core} range={range} onClose={onClose} initial={initial} />
+  ) : (
+    <MarkdownRawBlockEditor core={core} range={range} onClose={onClose} />
+  );
+}
 
-  const [model, setModel] = useState<MarkdownTableModel | null>(initial);
+function MarkdownTableGrid({
+  core,
+  range,
+  onClose,
+  initial,
+}: MarkdownTableEditorProps & { readonly initial: MarkdownTableModel }): ReactNode {
+  const [model, setModel] = useState(initial);
   const draft = useMarkdownBlockDraft(core, "table", range);
-
-  if (!model) {
-    return <div data-testid="markdown-table-editor-invalid">Not a valid table.</div>;
-  }
 
   const commit = (next: MarkdownTableModel): void => {
     if (!withinCaps(next)) return;

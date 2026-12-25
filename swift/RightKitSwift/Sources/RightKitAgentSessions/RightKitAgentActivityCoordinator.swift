@@ -7,6 +7,9 @@ import Foundation
 public final class RightKitAgentActivityCoordinator {
     private let monitors: [String: any RightKitAgentActivityMonitor]
     private let onSessions: (String, [RightKitAgentSession]) -> Void
+    /// Called after a provider's last busy session stopped being busy.
+    private let onIdle: (String) -> Void
+    private var busyIDs: Set<String> = []
     private var subscriptions: [String: AnyCancellable] = [:]
     private var enabledIDs: Set<String> = []
     private var nativeSessions: [String: [RightKitAgentSession]] = [:]
@@ -14,9 +17,11 @@ public final class RightKitAgentActivityCoordinator {
     public private(set) var activeIDs: Set<String> = []
 
     public init(monitors: [String: any RightKitAgentActivityMonitor],
-                onSessions: @escaping (String, [RightKitAgentSession]) -> Void) {
+                onSessions: @escaping (String, [RightKitAgentSession]) -> Void,
+                onIdle: @escaping (String) -> Void = { _ in }) {
         self.monitors = monitors
         self.onSessions = onSessions
+        self.onIdle = onIdle
     }
 
     public var isBusy: Bool {
@@ -40,7 +45,7 @@ public final class RightKitAgentActivityCoordinator {
         }
         for id in disabled {
             supplementalSessions.removeValue(forKey: id)
-            onSessions(id, [])
+            hand(id, [])
         }
         for id in wanted.subtracting(activeIDs) {
             guard let monitor = monitors[id] else { continue }
@@ -56,6 +61,11 @@ public final class RightKitAgentActivityCoordinator {
         }
     }
 
+    /// The enabled set, or nothing while the person has watching off.
+    public func setEnabled(_ enabled: Set<String>, watching: Bool) {
+        setEnabled(watching ? enabled : [])
+    }
+
     public func setSupplementalSessions(providerID: String, source: String,
                                         sessions: [RightKitAgentSession]) {
         guard enabledIDs.contains(providerID) else { return }
@@ -67,7 +77,16 @@ public final class RightKitAgentActivityCoordinator {
 
     private func publish(_ id: String) {
         guard enabledIDs.contains(id) else { return }
-        onSessions(id, mergedSessions(for: id))
+        hand(id, mergedSessions(for: id))
+    }
+
+    private func hand(_ id: String, _ sessions: [RightKitAgentSession]) {
+        onSessions(id, sessions)
+        if sessions.contains(where: { $0.state == .busy }) {
+            busyIDs.insert(id)
+        } else if busyIDs.remove(id) != nil {
+            onIdle(id)
+        }
     }
 
     private func mergedSessions(for id: String) -> [RightKitAgentSession] {

@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, KeyboardEvent } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   createHistoryProvider,
@@ -10,7 +10,11 @@ import {
   renderGhostText,
   type GhostTextEntry,
 } from "@rightkit/agent-ui-core/lib/terminal/suggest/ghostText";
+import type { ExecutionProcessRow } from "@rightkit/agent-ui-core/lib/types";
 import { useTerminalSlot } from "../components/terminalSlot.js";
+import { selectTerminalProcess, terminalControls } from "./useTerminalPaneLayout.js";
+
+const MAX_SUGGESTIONS = 5;
 
 interface Rect {
   hidden: boolean;
@@ -147,9 +151,19 @@ function useSlotRect(slot: HTMLElement | null): Rect | null {
 
 export interface UseTerminalOverlayOptions {
   /** The persistent terminal state the host already holds. */
-  terminal: { input: string; history: string[] };
+  terminal: {
+    processes: ExecutionProcessRow[];
+    selectedProcessId: string | null;
+    input: string;
+    history: string[];
+    actionPending: string | null;
+    setInput: (value: string) => void;
+    sendInput: () => unknown;
+    stopProcess: (id: string) => unknown;
+  };
   /** True once there is a daemon connection and a session to show. */
   ready: boolean;
+  hasSession: boolean;
   projectContext?: ProjectContext | null;
   history: string[];
   onAddSelectionToChat?: (text: string, label?: string) => void;
@@ -157,10 +171,11 @@ export interface UseTerminalOverlayOptions {
   selectionLabel?: string;
 }
 
-/** Keep-alive overlay: follows the terminal slot and supplies suggestions and ghost text. */
+/** Keep-alive overlay: follows the terminal slot and supplies suggestions, ghost text and allowed actions. */
 export function useTerminalOverlay({
   terminal,
   ready,
+  hasSession,
   projectContext = null,
   history,
   onAddSelectionToChat,
@@ -169,6 +184,8 @@ export function useTerminalOverlay({
   const slot = useTerminalSlot();
   const rect = useSlotRect(slot);
   const [mounted, setMounted] = useState(false);
+  const [stopCandidate, setStopCandidate] = useState<ExecutionProcessRow | null>(null);
+  const selectedProcess = selectTerminalProcess(terminal.processes, terminal.selectedProcessId);
   const ghostHostRef = useRef<HTMLDivElement | null>(null);
   const ghostEntryRef = useRef<GhostTextEntry | null>(null);
 
@@ -230,5 +247,43 @@ export function useTerminalOverlay({
     if (selected && onAddSelectionToChat) onAddSelectionToChat(selected, selectionLabel);
   };
 
-  return { mounted, visible, style, suggestions, ghostSuggestion, ghostHostRef, addSelection };
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Tab" && ghostSuggestion) {
+      event.preventDefault();
+      terminal.setInput(terminal.input + ghostSuggestion);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      void terminal.sendInput();
+    }
+  };
+
+  const confirmStop = () => {
+    if (!stopCandidate) return;
+    void terminal.stopProcess(stopCandidate.id);
+    setStopCandidate(null);
+  };
+
+  return {
+    ...terminalControls({
+      processId: selectedProcess?.id ?? null,
+      stopCandidateId: stopCandidate?.id ?? null,
+      input: terminal.input,
+      actionPending: terminal.actionPending,
+      hasSession,
+    }),
+    mounted,
+    visible,
+    style,
+    selectedProcess,
+    stopCandidate,
+    setStopCandidate,
+    suggestions: suggestions.slice(0, MAX_SUGGESTIONS),
+    ghostSuggestion,
+    ghostHostRef,
+    handleInputKeyDown,
+    addSelection,
+    confirmStop,
+    /** Some action is pending; no further stop can be asked for. */
+    busy: Boolean(terminal.actionPending),
+  };
 }

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 
 export interface UseHarnessStatusOptions<Config, Provider extends HarnessProvider, Attestation extends { id: string }, ProviderId extends string> {
-  target: ProviderId;
+  /** The provider asked for. Without one the first of `providerIds` is shown. */
+  providerId?: ProviderId | null;
+  providerIds: readonly ProviderId[];
   config: Config | null;
   onRefresh?: () => void;
   listProviders: (config: Config) => Promise<{ providers: Provider[] }>;
@@ -13,7 +15,15 @@ export interface UseHarnessStatusOptions<Config, Provider extends HarnessProvide
 
 export interface HarnessProvider {
   providerId: string;
+  installed?: boolean;
   harness: { attestationId?: string | null };
+}
+
+export function harnessTarget<ProviderId extends string>(
+  providerId: ProviderId | null | undefined,
+  providerIds: readonly ProviderId[],
+): ProviderId {
+  return providerId ?? providerIds[0];
 }
 
 /** Loads one provider's harness attestation and re-verifies it on request. */
@@ -23,7 +33,8 @@ export function useHarnessStatus<
   Attestation extends { id: string },
   ProviderId extends string,
 >({
-  target,
+  providerId,
+  providerIds,
   config,
   onRefresh,
   listProviders,
@@ -32,6 +43,7 @@ export function useHarnessStatus<
   loadFailedMessage,
   verifyFailedMessage,
 }: UseHarnessStatusOptions<Config, Provider, Attestation, ProviderId>) {
+  const target = harnessTarget(providerId, providerIds);
   const [rows, setRows] = useState<(Attestation & { attestationId: string })[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -79,11 +91,16 @@ export function useHarnessStatus<
     void refresh();
   }, [refresh]);
 
-  return { rows, error, loading, provider, refresh, verify };
+  /** Only an installed harness can be verified, and not while another load is running. */
+  const canVerify = !loading && Boolean(provider?.installed);
+
+  return { target, rows, error, loading, provider, refresh, verify, canVerify };
 }
 
-/** Age of an attestation and whether it is older than the allowed window. */
-export function attestationAge(verifiedAt: string | null, staleAfterSeconds: number) {
+const ATTESTATION_STALE_AFTER_SECONDS = 24 * 60 * 60;
+
+/** Age of an attestation and whether it is older than the allowed window, a day unless the host sets another. */
+export function attestationAge(verifiedAt: string | null, staleAfterSeconds = ATTESTATION_STALE_AFTER_SECONDS) {
   const ageMs = verifiedAt !== null ? Date.now() - Date.parse(verifiedAt) : null;
   return { ageMs, isStale: ageMs !== null && ageMs > staleAfterSeconds * 1000 };
 }

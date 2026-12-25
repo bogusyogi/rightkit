@@ -227,7 +227,25 @@ public extension StorageHealthReading {
     var isWarning: Bool {
         passed == false || (critical_warning ?? 0) != 0 || (media_errors ?? 0) > 0
     }
+
+    /// The used share of the drive's rated life in whole percent, its fraction dropped.
+    var wholeWearPercent: Int? { wear_percent.map { Int($0) } }
+
+    /// The nearest whole degree a temperature is shown as.
+    static func wholeDegrees(_ celsius: Double) -> Int { Int(celsius.rounded()) }
 }
+
+/// How full a volume is, from its used share.
+public enum StorageUsageLevel: Equatable, Sendable {
+    case ok, warn, bad
+
+    public init(usedFraction: Double) {
+        self = usedFraction >= 0.85 ? .bad : usedFraction >= 0.6 ? .warn : .ok
+    }
+}
+
+/// The smallest sizes a listing can be filtered to, in bytes; 0 is any size.
+public let storageMinSizeChoices: [Int64] = [0, 100_000_000, 1_000_000_000, 10_000_000_000]
 
 /// The readings that carry a value, as points in time order of the history, for one metric.
 public func storageHealthSeries(

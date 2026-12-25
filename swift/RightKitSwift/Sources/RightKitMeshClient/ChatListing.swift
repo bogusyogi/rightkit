@@ -57,6 +57,9 @@ public struct ChatListing {
         return ranked.filter { $0.busy || $0.lastActivity >= cutoff }
     }
 
+    /// A search already shows every match. Otherwise the switch is offered while on, or while chats are left out.
+    public var offersShowAll: Bool { query.isEmpty && (showAll || scoped.count > visible.count) }
+
     public var groups: [(name: String, chats: [ChatSummary])] {
         var order: [String] = []
         var groups: [String: [ChatSummary]] = [:]
@@ -66,5 +69,25 @@ public struct ChatListing {
             groups[key, default: []].append(chat)
         }
         return order.map { (name: $0, chats: groups[$0] ?? []) }
+    }
+}
+
+/// A host's chat settings in the standard defaults. A switch is on unless the owner turned it off; the chosen
+/// filter is kept for each computer under `filterKeyPrefix` followed by its id.
+public protocol ChatPreferences {
+    static var filterKeyPrefix: String { get }
+}
+
+extension ChatPreferences {
+    public static func isOn(_ key: String) -> Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+
+    public static func filter(for peerID: String) -> String? {
+        UserDefaults.standard.string(forKey: filterKeyPrefix + peerID)
+    }
+
+    public static func setFilter(_ value: String?, for peerID: String) {
+        UserDefaults.standard.set(value, forKey: filterKeyPrefix + peerID)
     }
 }

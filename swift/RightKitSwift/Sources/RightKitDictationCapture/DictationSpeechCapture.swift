@@ -19,7 +19,33 @@ where Capture == WarmAudioCapture, Predecoded == DictationTranscription, EngineT
     func startLongFormJournal(sessionID: String, capture: WarmAudioCapture)
 }
 
-extension DictationSpeechCaptureHost where Self: DictationCaptureOwner<CommandKind> {
+extension DictationSpeechCaptureHost where CommandKind: DictationSpokenCommandClassifying {
+    public func spokenKind(of command: DetectedKeywordCommand<CommandKind>) -> DictationSpokenCommandKind {
+        command.kind.spokenKind
+    }
+}
+
+/// What the shared capture reads from a ``DictationCaptureOwner``. Constraining the host to the
+/// class itself would be recursive: the class is generic over the host's own `CommandKind`.
+@MainActor
+public protocol DictationCaptureOwnerState: AnyObject {
+    associatedtype CommandKind: RawRepresentable & Equatable & Sendable where CommandKind.RawValue == String
+
+    var capture: WarmAudioCapture? { get set }
+    var sessionID: String? { get }
+    var recordingGeneration: UInt64 { get }
+    var pendingKeywordCommand: DetectedKeywordCommand<CommandKind>? { get set }
+    var recordingMonitor: RecordingMonitor { get }
+    var longFormLifecycle: LongFormRecordingLifecycle { get }
+    var keywordCommandDetector: KeywordCommandDetector<CommandKind> { get }
+    var incrementalStatic15Decoder: IncrementalStatic15Decoder { get }
+    var incrementalStatic15Trigger: IncrementalStatic15Trigger { get }
+    var realtimeTranscriptCoordinator: RealtimeTranscriptCoordinator { get }
+}
+
+extension DictationCaptureOwner: DictationCaptureOwnerState {}
+
+extension DictationSpeechCaptureHost where Self: DictationCaptureOwnerState {
     public var pendingSpokenCommand: DictationSpokenCommandKind? {
         pendingKeywordCommand.map { spokenKind(of: $0) }
     }
@@ -119,7 +145,9 @@ extension DictationSpeechCaptureHost where Self: DictationCaptureOwner<CommandKi
         await incrementalStatic15Decoder.cancel(generation: generation)
     }
 
-    public func finishLongForm(samples: [Float]) async { await longFormLifecycle.finish(samples: samples) }
+    public func finishLongForm(samples: [Float], seal: Bool) async {
+        await longFormLifecycle.finish(samples: samples, seal: seal)
+    }
     public func cancelLongForm() { longFormLifecycle.cancel() }
 
     public func finishRealtimeTranscript(sessionID: String, finalText: String) {

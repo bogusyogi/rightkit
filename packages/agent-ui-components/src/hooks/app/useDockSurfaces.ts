@@ -3,8 +3,10 @@ import {
   projectLayoutOrDefault,
   useLayoutStore,
   type DockSurface,
+  type LayoutPane,
   type RightPanelTab,
 } from "@rightkit/agent-ui-core/state/layoutStore";
+import { dockPresentation, maximizeToggled } from "../../lib/shellLayout.js";
 import { useSidePanelStore } from "@rightkit/agent-ui-core/state/sidePanelStore";
 
 function rightPanelSurface(tab: RightPanelTab): Exclude<DockSurface, "terminal" | "diagnostics"> {
@@ -124,11 +126,18 @@ export function useDockSurfaces(currentProjectId: string) {
       return rest;
     });
   }, [currentProjectId, showRightPanel]);
+  const { activeToolPanel, agentsPanelOpen, railShown } = dockPresentation({
+    showRightPanel,
+    rightTab: effectiveRightPanelTab,
+    railOpen,
+  });
+  const toggleMaximized = (pane: LayoutPane) =>
+    layoutSetMaximized(currentProjectId, maximizeToggled(maximizedPane, pane));
   const foldRail = () =>
     setRailChoice((choice) => ({ ...choice, [currentProjectId]: "folded" }));
   /** The header's rail button: an open rail folds; otherwise the right panel makes way for it. */
   const toggleRail = () => {
-    const open = railOpen && !showRightPanel;
+    const open = railShown;
     if (showRightPanel) closeRightPanel();
     setRailChoice((choice) => ({ ...choice, [currentProjectId]: open ? "folded" : "open" }));
   };
@@ -149,6 +158,10 @@ export function useDockSurfaces(currentProjectId: string) {
     closeRightPanel,
     toggleUtilityPanel,
     railOpen,
+    railShown,
+    activeToolPanel,
+    agentsPanelOpen,
+    toggleMaximized,
     setRailChoice,
     foldRail,
     toggleRail,

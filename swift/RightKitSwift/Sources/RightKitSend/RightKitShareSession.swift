@@ -64,6 +64,53 @@ extension RightKitShareTransfer {
     public var fraction: Double {
         totalBytes > 0 ? min(max(Double(doneBytes) / Double(totalBytes), 0), 1) : 0
     }
+
+    /// Which file of how many is under way; nil for a transfer of one.
+    public var fileStep: (current: Int, total: Int)? {
+        filesTotal > 1 ? (min(filesDone + 1, filesTotal), filesTotal) : nil
+    }
+}
+
+/// Where a send stands, as its card shows it.
+public enum RightKitShareSendStage: Equatable, Sendable {
+    /// Not accepted yet; it can be cancelled once the transfer exists.
+    case waiting(canCancel: Bool)
+    case active
+    case done(count: Int)
+    /// Kept for a device that is away.
+    case queued
+    case declined
+    case failed(canRetry: Bool)
+
+    public init(_ transfer: RightKitShareTransfer?) {
+        guard let transfer else { self = .waiting(canCancel: false); return }
+        switch transfer.state {
+        case "active": self = .active
+        case "done": self = .done(count: max(transfer.filesTotal, 1))
+        case "queued": self = .queued
+        case "declined": self = .declined
+        case "failed": self = .failed(canRetry: transfer.retryable == true)
+        default: self = .waiting(canCancel: true)
+        }
+    }
+}
+
+/// A device the pasteboard can be sent to with one press.
+public struct RightKitShareBox: Identifiable, Equatable, Sendable {
+    public let device: RightKitShareDevice
+    public let isDefault: Bool
+    /// Offline, but what is on the pasteboard now can wait in its mailbox.
+    public let queues: Bool
+
+    public var id: String { device.fingerprint }
+    public var isOnline: Bool { device.route != .offline }
+    public var isReachable: Bool { isOnline || queues }
+}
+
+/// What a send from the pasteboard that waits for a device holds.
+public enum RightKitSharePending: Equatable, Sendable {
+    case text, image, file
+    case files(Int)
 }
 
 public struct RightKitShareTimings: Sendable {
@@ -77,10 +124,15 @@ public struct RightKitShareTimings: Sendable {
     public var heldSend: TimeInterval
     /// How long a sent text waits for its transfer to finish.
     public var receipt: TimeInterval
+    /// How long the card of files copied from a device's clipboard stays.
+    public var savedClipboard: TimeInterval
+    /// How long the card of received files stays.
+    public var savedFiles: TimeInterval
 
     public init(choose: TimeInterval, sendStart: TimeInterval, sendProblem: TimeInterval,
                 noteProblem: TimeInterval, note: TimeInterval, afterHover: TimeInterval,
-                heldSend: TimeInterval, receipt: TimeInterval) {
+                heldSend: TimeInterval, receipt: TimeInterval,
+                savedClipboard: TimeInterval = 4, savedFiles: TimeInterval = 6) {
         self.choose = choose
         self.sendStart = sendStart
         self.sendProblem = sendProblem
@@ -89,7 +141,19 @@ public struct RightKitShareTimings: Sendable {
         self.afterHover = afterHover
         self.heldSend = heldSend
         self.receipt = receipt
+        self.savedClipboard = savedClipboard
+        self.savedFiles = savedFiles
     }
+}
+
+/// What a host does with a finished transfer.
+public struct RightKitShareAnnouncement: Equatable, Sendable {
+    /// Whether the gauge flashes.
+    public let rings: Bool
+    /// Whether the note or card is put up.
+    public let shows: Bool
+    /// How long a saved-files card stays; nil for one that is timed by its kind.
+    public let seconds: TimeInterval?
 }
 
 /// The cards, words and effects behind a ``RightKitShareSession``.
@@ -134,6 +198,7 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     public let bridge: RightKitShareBridge
     public let history: RightKitShareHistory
     private let timings: RightKitShareTimings
+    private let pasteboard: NSPasteboard
 
     public private(set) var card = RightKitShareCard.none
     /// Said in a note once the next send succeeds.
@@ -157,10 +222,13 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     private var sendTransferID: String?
     private var sendFinished = false
 
-    public init(bridge: RightKitShareBridge, history: RightKitShareHistory, timings: RightKitShareTimings) {
+    /// `pasteboard` decides whether an offline computer can take what is on it.
+    public init(bridge: RightKitShareBridge, history: RightKitShareHistory, timings: RightKitShareTimings,
+                pasteboard: NSPasteboard = .general) {
         self.bridge = bridge
         self.history = history
         self.timings = timings
+        self.pasteboard = pasteboard
     }
 
     // MARK: Devices
@@ -189,10 +257,9 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
     /// An offline computer that can still take clipboard text through the mailbox.
     public func queuesPaste(_ device: RightKitShareDevice) -> Bool {
         guard device.isOffline, device.isComputer, !(host?.shareMailboxID ?? "").isEmpty else { return false }
-        let board = NSPasteboard.general
-        return board.availableType(from: [.string]) != nil
-            && !board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            && !board.canReadObject(forClasses: [NSImage.self], options: nil)
+        return pasteboard.availableType(from: [.string]) != nil
+            && !pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            && !pasteboard.canReadObject(forClasses: [NSImage.self], options: nil)
     }
 
     public func isPasteDefault(_ device: RightKitShareDevice) -> Bool {
@@ -200,6 +267,12 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
         if !id.isEmpty { return device.fingerprint == id }
         let desks = devices.filter(\.isDesktopPeer)
         return desks.count == 1 && desks[0].fingerprint == device.fingerprint
+    }
+
+    /// Every device that takes sends, the paste default first.
+    public var boxes: [RightKitShareBox] {
+        devices.map { RightKitShareBox(device: $0, isDefault: isPasteDefault($0), queues: queuesPaste($0)) }
+            .sorted { $0.isDefault && !$1.isDefault }
     }
 
     // MARK: State
@@ -255,13 +328,35 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
         where !transfer.isOpen && !transfer.isQueued && !seenFinished.contains(transfer.id) {
             seenFinished.insert(transfer.id)
             if let outcome = RightKitShareOutcome(transfer) {
-                host.announce(outcome, of: transfer, saveFolder: new.saveDir)
+                host.announce(keep(outcome, from: transfer.peer), of: transfer, saveFolder: new.saveDir)
             }
         }
         if let notice = new.notice, notice.id > lastNoticeID {
             lastNoticeID = notice.id
             host.noteSendNotice(notice.text)
         }
+    }
+
+    /// Remembers what was received, and puts what came from a pasteboard on this one. Pictures from a
+    /// pasteboard become PNG files, so the outcome can come back with other paths.
+    private func keep(_ outcome: RightKitShareOutcome, from peer: String) -> RightKitShareOutcome {
+        switch outcome {
+        case .clipboardText(let text):
+            history.remember(text: text, from: peer)
+            RightKitSharePasteboard.write(text: text)
+        case .clipboardFiles(let saved):
+            let files = saved.map(RightKitSharePasteboard.asPNG)
+            history.remember(files: files, from: peer)
+            if !files.isEmpty { RightKitSharePasteboard.write(received: files.map { URL(fileURLWithPath: $0) }) }
+            return .clipboardFiles(files)
+        case .message(let text):
+            history.remember(text: text, from: peer)
+        case .files(let files):
+            history.remember(files: files, from: peer)
+        case .sent, .declined, .failed:
+            break
+        }
+        return outcome
     }
 
     // MARK: Sending
@@ -289,6 +384,16 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
 
     /// What is waiting for a device to be chosen.
     public var waitingToSend: (urls: [URL], text: String?, clipboard: Bool)? { pending }
+
+    /// What waits, when it came from the pasteboard.
+    public var pastedToSend: RightKitSharePending? {
+        guard let pending, pending.clipboard else { return nil }
+        switch pending.urls.count {
+        case 0: return .text
+        case 1: return RightKitSharePasteboard.isImage(pending.urls[0]) ? .image : .file
+        default: return .files(pending.urls.count)
+        }
+    }
 
     public func sendWaiting(to fingerprint: String) {
         guard let waiting = pending, let device = devices.first(where: { $0.fingerprint == fingerprint }) else { return }
@@ -422,9 +527,28 @@ public final class RightKitShareSession<Host: RightKitShareSessionHost> {
 
     // MARK: Cards
 
-    public func show(_ prompt: Host.Prompt, as next: RightKitShareCard) {
+    /// What arrived from another device is shown only while the person wants this computer to announce
+    /// things; a message is a question, so it is always shown.
+    public func announcement(of outcome: RightKitShareOutcome, notificationsOn: Bool) -> RightKitShareAnnouncement {
+        switch outcome {
+        case .clipboardText:
+            RightKitShareAnnouncement(rings: true, shows: notificationsOn, seconds: nil)
+        case .clipboardFiles:
+            RightKitShareAnnouncement(rings: notificationsOn, shows: notificationsOn, seconds: timings.savedClipboard)
+        case .files:
+            RightKitShareAnnouncement(rings: notificationsOn, shows: notificationsOn, seconds: timings.savedFiles)
+        case .sent:
+            RightKitShareAnnouncement(rings: true, shows: true, seconds: nil)
+        case .message, .declined, .failed:
+            RightKitShareAnnouncement(rings: false, shows: true, seconds: nil)
+        }
+    }
+
+    /// Puts up a card, for `seconds` when given.
+    public func show(_ prompt: Host.Prompt, as next: RightKitShareCard, for seconds: TimeInterval? = nil) {
         card = next
         host?.showShareCard(prompt)
+        if let seconds { scheduleExpiry(after: seconds) }
     }
 
     public func showNote(title: String, detail: String, problem: Bool,

@@ -195,8 +195,12 @@ public enum DictationFinalizer {
             let decodeMS = max(0, Int((CFAbsoluteTimeGetCurrent() - decodeStartedAt) * 1_000) - modelWaitMS)
             var commandResult = parser.parse(text)
             if let forcedAction {
+                // The spoken command already chose the action, so words left empty by the parser
+                // are dictation, unless they are that same command or one with a wake word.
+                let tookDictation = commandResult.transcriptText.isEmpty && commandResult.action != forcedAction
+                    && text.contains { $0.isLetter || $0.isNumber } && !parser.isWakeCommand(text)
                 commandResult = IOSVoiceCommandResult(
-                    transcriptText: commandResult.transcriptText,
+                    transcriptText: tookDictation ? text : commandResult.transcriptText,
                     action: forcedAction
                 )
             }
@@ -217,6 +221,14 @@ public enum DictationFinalizer {
                commandResult.transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                isExternalLaunch(action) {
                 try requireOwnership()
+                // A shortcut name is free text, so it may have been dictation: keep the words.
+                if case .runShortcut = action {
+                    guard services.save(text, text, result.engine) else {
+                        throw TranscriptPersistenceFailed(message: services.saveFailedMessage)
+                    }
+                    services.didSave()
+                    try requireOwnership()
+                }
                 removeCapture()
                 await services.endSurface(.commandReady)
                 try requireOwnership()
@@ -259,6 +271,8 @@ public enum DictationFinalizer {
             guard services.save(transcriptForSave, polished.text, result.engine) else {
                 throw TranscriptPersistenceFailed(message: services.saveFailedMessage)
             }
+            // At once: a missing capture tells the pipeline the transcript was saved.
+            removeCapture()
             services.mark("saved", [:])
             services.didSave()
             try requireOwnership()
@@ -280,7 +294,6 @@ public enum DictationFinalizer {
             ])
             await services.endSurface(clipboardCopied ? .copied(preview: polished.text) : .ready(preview: polished.text))
             try requireOwnership()
-            removeCapture()
             return .copied(
                 text: transcriptForSave,
                 sessionID: sessionID,

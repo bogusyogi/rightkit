@@ -4,6 +4,7 @@ import {
   countEntryMatches,
   countMatches,
   FIND_HIGHLIGHT_CAP,
+  findLines,
   findSegments,
   findTextForMarkdown,
   normalizeFindQuery,
@@ -102,4 +103,34 @@ test("SRT parsing yields timed cues and skips malformed blocks", () => {
   assert.equal(cues[0]?.endS, 3);
   assert.equal(cues[0]?.text, "Hello there");
   assert.equal(cues[1]?.text, "Bye");
+});
+
+test("findLines numbers matches across lines and keeps a capped match as plain text", () => {
+  const lines = findLines([{ text: "Ab ab" }, { text: "x" }, { text: "ab!" }], "ab", 2);
+  assert.deepEqual(lines.map((line) => line.parts), [
+    [
+      { type: "match", value: "Ab", start: 0, index: 0 },
+      { type: "text", value: " " },
+      { type: "match", value: "ab", start: 3, index: 1 },
+    ],
+    [{ type: "text", value: "x" }],
+    [
+      { type: "text", value: "ab" },
+      { type: "text", value: "!" },
+    ],
+  ]);
+});
+
+test("findLines marks up to FIND_HIGHLIGHT_CAP matches by default", () => {
+  const [line] = findLines([{ text: "ab".repeat(FIND_HIGHLIGHT_CAP + 1) }], "ab");
+  assert.equal(line.parts.filter((part) => part.type === "match").length, FIND_HIGHLIGHT_CAP);
+  assert.equal(line.parts.at(-1).type, "text");
+});
+
+test("findLines keys stay unique for repeated lines, and a blank query has no parts", () => {
+  const entries = [{ time: "0:01", text: "hi" }, { time: "0:01", text: "hi" }, { text: "hi" }];
+  const lines = findLines(entries, "  ");
+  assert.deepEqual(lines.map((line) => line.key), ["0:01-hi-0", "0:01-hi-1", "p-hi-0"]);
+  assert.deepEqual(lines.map((line) => line.parts), [null, null, null]);
+  assert.equal(lines[1].entry, entries[1]);
 });

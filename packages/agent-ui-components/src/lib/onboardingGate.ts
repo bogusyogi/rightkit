@@ -20,3 +20,8 @@ export function shouldShowOnboardingPanel(args: {
   if (args.workspaceRoot.trim() === "") return true;
   return ENGINE_FAILURE.test(args.status);
 }
+
+/** A free trial counts as the Pro step done; only skipping it does not. */
+export function isProStepDone(pro: string): boolean {
+  return pro !== "skipped";
+}

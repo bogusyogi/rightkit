@@ -1,4 +1,4 @@
-// Video editing components over a host-supplied video engine and preview session.
+// Video editing logic over a host-supplied video engine and preview session: no screens, styles or wording.
 // Install the host once (`installVideoHost`) before rendering.
 
 // Host contract.
@@ -14,26 +14,28 @@ export {
   type PlaybackMeta,
 } from "./host.js";
 
-// Editor.
-export { TimelineEditorView, type PreviewHost } from "./editor/TimelineEditorView.js";
-export { Timeline, type PreviewSeek } from "./editor/Timeline.js";
-export { Inspector } from "./editor/Inspector.js";
-export { ColourInspector } from "./editor/ColourInspector.js";
-export { CaptionInspector } from "./editor/CaptionInspector.js";
-export { TranscriptPanel } from "./editor/TranscriptPanel.js";
-export { ChangesPanel } from "./editor/ChangesPanel.js";
+// Editor logic. The host draws the editor.
 export { EditSession, StaleEditError, EngineEditError, type EngineCall, type EditResponse, type RevisionInfo } from "./editor/adapter.js";
-export type { EditAction } from "./editor/actions.js";
+export type { EditAction, UnderMode } from "./editor/actions.js";
 export * as actions from "./editor/actions.js";
 export * from "./editor/model.js";
 export * from "./editor/capabilities.js";
 export * from "./editor/keys.js";
 export * from "./editor/gesture.js";
 export * from "./editor/transcript.js";
+export * from "./editor/colour.js";
+export * from "./editor/inspector.js";
+export * from "./editor/changes.js";
+export * from "./editor/caption.js";
+export * from "./editor/commit.js";
+export * from "./lib/projectCard.js";
+export * from "./lib/renderCard.js";
+export * from "./lib/retention.js";
+export * from "./lib/readiness.js";
 
 // Preview.
-export { NativePlayer, StagePlayer, useTimelinePreview, type PreviewHost as PlayerPreviewHost } from "./components/Player.js";
-export { RangePreview } from "./components/RangePreview.js";
+export { useNativePlayback, useStagePlayback, useSeekRequest, tidyPlaybackError } from "./hooks/usePlayback.js";
+export { useRangePlayback } from "./hooks/useRangePlayback.js";
 
 // Typed client of the video engine, over the host.
 export {
@@ -63,6 +65,7 @@ export {
   projectInit,
   fpsValue,
   formatSeconds,
+  timecode,
   baseName,
   newClipId,
   type SourceInfo,
@@ -78,8 +81,6 @@ export { assetUrl } from "./lib/asset.js";
 export { mediaSourceId, useMediaPlaybackId, isPlayable, mediaKind } from "./lib/mediaAdapters.js";
 
 // Hooks.
-export { useEngine, subscribeDoctor, getDoctor } from "./hooks/useEngine.js";
-export { useHdrToSdr, HDR_COLOR_PRESETS, HDR_UNAVAILABLE_NOTICE } from "./hooks/useHdrToSdr.js";
-
-// Small UI pieces the components share.
-export * from "./ui/index.js";
+export { useEngine, subscribeDoctor, getDoctor, engineHealth } from "./hooks/useEngine.js";
+export { useHdrToSdr, HDR_COLOR_PRESETS, isHdrPreset, hdrPresetUnavailable } from "./hooks/useHdrToSdr.js";
+export * from "./lib/presets.js";

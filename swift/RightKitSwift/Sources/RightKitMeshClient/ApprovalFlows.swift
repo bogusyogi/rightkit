@@ -16,6 +16,7 @@ public protocol ApprovalMeshClient: Sendable {
     func adminApprove(peer: Peer, request: AdminRequest, password: Data?, signature: AdminSignature?) async throws
     func adminDecline(peer: Peer, request: AdminRequest) async throws
     func adminProgress(peer: Peer, id: String) async throws -> AdminProgress
+    func adminOfferKey(peer: Peer, publicKey: Data) async throws
 }
 
 extension MeshChatClient: ApprovalMeshClient {}
@@ -40,6 +41,9 @@ public enum ApprovalStage: Equatable, Sendable {
     case review
     case sending
     case done(String, ok: Bool)
+
+    /// The sheet cannot be swiped away while the answer is on its way.
+    public var blocksDismissal: Bool { self == .sending }
 }
 
 public struct ChatConfirmWording: Sendable {
@@ -265,11 +269,7 @@ public final class StructuredApprovalFlow<Picture> {
 
     public func approve(_ grant: ApprovalGrant, refreshed: @MainActor () async -> Void) async {
         notice = nil
-        let scopeWide = switch grant {
-        case .once: false
-        case .conversation, .alwaysHere: true
-        }
-        guard !(scopeWide && approvalClass.refusesScopeWide) else {
+        guard approvalClass.grants.contains(grant) else {
             notice = wording.classRefusal(approvalClass)
             return
         }

@@ -46,6 +46,17 @@ export function isInstalled(
     : false;
 }
 
+export function mcpRowState(
+  server: McpRegistryServer,
+  installedServers: ConfiguredMcpServerProjection[],
+  agent: McpInstallAgent,
+  operationLoading: string | null,
+) {
+  const installed = isInstalled(server, installedServers, agent);
+  const pending = operationLoading === server.name;
+  return { installed, pending, canInstall: !installed && !pending };
+}
+
 export interface McpDiscoverPanelProps {
   projectCwd?: string;
   query: string;
@@ -68,4 +79,24 @@ export interface McpDiscoverPanelProps {
   onInstall: (server: McpRegistryServer, selection: McpInstallSelection) => void | Promise<void>;
   onImportClaudeDesktop?: () => void | Promise<void>;
   onImportJson?: (file: File) => void | Promise<void>;
+}
+
+/** Where installing a server writes: an HTTP server has no local entry; else the key it gets and its scope. */
+export function mcpInstallTarget<Server extends Parameters<typeof transport>[0] & { name: string }, Scope extends string>(
+  server: Server,
+  agent: string,
+  scope: Scope,
+): { http: true } | { http: false; name: string; scope: Scope } {
+  if (transport(server) === "http") return { http: true };
+  return { http: false, name: agent === "codex" ? codexKey(server.name) : server.name, scope };
+}
+
+/** Hands on a chosen file and clears the input, so the same file can be chosen again. */
+export function takeChosenFile(
+  input: { files: ArrayLike<File> | null; value: string },
+  onFile: (file: File) => unknown,
+): void {
+  const file = input.files?.[0];
+  if (file) void onFile(file);
+  input.value = "";
 }

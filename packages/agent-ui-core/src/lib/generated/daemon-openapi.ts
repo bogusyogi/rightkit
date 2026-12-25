@@ -5316,7 +5316,7 @@ export const DAEMON_OPENAPI_OPERATIONS = [
     "operationId": "getMcpServerStatus",
     "requestSchema": null,
     "responseSchema": null
-  },
+  }
 ] as const satisfies readonly DaemonOpenApiOperation[];
 
 export const DAEMON_OPENAPI_OPERATIONS_BY_ID = Object.fromEntries(
@@ -5409,7 +5409,7 @@ export async function requestDaemonApi<TResponse = unknown, TBody = unknown>(
         const body = await response.text();
         if (body) {
           const parsed = JSON.parse(body);
-          detail = String(parsed?.reason ?? parsed?.error ?? parsed?.detail ?? parsed?.code ?? "").trim();
+          detail = String(parsed?.message ?? parsed?.reason ?? parsed?.error ?? parsed?.detail ?? parsed?.code ?? "").trim();
         }
       } catch {
         /* a non-JSON or unreadable body just means no detail to add */

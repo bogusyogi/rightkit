@@ -25,7 +25,7 @@ Peer dependencies: none.
 
 ## Shared company facts and default policies
 
-Apps never carry their own company facts. Pass `appName`. `refundPolicy` defaults to the suite 14-day window (`SUITE_REFUND_POLICY`); an app overrides it with `{ kind: "window", days }` or `{ kind: "none", trialDays? }`. `supportEmail` defaults to hello@orthiclabs.com and may be overridden. Override a suite fact only where the app truly differs. Adoption steps: `docs/LEGAL-DEFAULTS.md`.
+Apps never carry their own company facts. Pass `appName`. `refundPolicy` defaults to the suite 14-day window (`SUITE_REFUND_POLICY`); an app overrides it with `{ kind: "window", days }` or `{ kind: "none", trialDays? }`. `supportEmail` defaults to hello@orthiclabs.com and may be overridden. A free or open-source app passes `paid: false`: no refund policy or commerce text is rendered. A paid app's commerce texts name `paymentsTakenBy`. Override a suite fact only where the app truly differs. Adoption steps: `docs/LEGAL-DEFAULTS.md`.
 
 ```ts
 const input = { appName: "GenRight", refundPolicy: { kind: "none", trialDays: 30 } } as const;

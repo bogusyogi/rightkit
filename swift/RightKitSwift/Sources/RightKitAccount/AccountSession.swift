@@ -22,7 +22,10 @@ public enum AccountSessionError: Error, Equatable, Sendable {
     case purchaseRevoked
     /// This device holds no verified App Store purchase to link.
     case noPurchaseToLink
-    /// No answer from the server (offline, timeout, TLS).
+    /// The server did not answer in time.
+    case timeout
+    case cancelled
+    /// No answer from the server (offline, TLS).
     case network(String)
     /// The device-local session could not be saved (raw error text, no secrets).
     case storage(String)
@@ -217,9 +220,9 @@ public struct AccountSessionClient: Sendable {
         case let .status(code, message):
             if code == 401, bearer { return .sessionExpired }
             return statusMap[code] ?? .serverRejected(message)
-        case .cancelled: return .network("cancelled")
+        case .cancelled: return .cancelled
         case let .transport(text): return .network(text)
-        case .timeout: return .network("timeout")
+        case .timeout: return .timeout
         case .insecureURL: return .network("insecure URL")
         default: return .badResponse
         }

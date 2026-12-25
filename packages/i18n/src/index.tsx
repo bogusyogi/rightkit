@@ -97,6 +97,9 @@ function render(message: Message | undefined, args: readonly unknown[]): string 
 
 const normalizeTag = (value: string): string => value.trim().replace(/_/g, "-").toLowerCase();
 
+/** The language choice to follow: the host's stored one, "system" once its read has settled without one, else none yet. */
+export const followedChoice = (choice: unknown, settled: boolean): unknown => choice ?? (settled ? "system" : undefined);
+
 export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C> = {}) {
   const defaultLocale = options.defaultLocale ?? "en";
   const loaders = options.loaders ?? {};
@@ -218,6 +221,25 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
 
   function useI18n(): I18nValue<C> { return useContext(Context); }
 
+  /** Shows the host's stored language choice, a tag or "system"; the default language when it names none. Nothing until it is known: a choice, or `settled` for a read that ended without one. */
+  function useLocaleChoice(stored: unknown, onError: (cause: unknown) => void, settled = false): void {
+    const choice = followedChoice(stored, settled);
+    const { setLocale } = useI18n();
+    const failed = useRef(onError);
+    failed.current = onError;
+    useEffect(() => {
+      if (typeof choice !== "string") return;
+      const locale = normalizeLocale(choice === "system" ? navigator.language : choice) ?? defaultLocale;
+      setLocale(locale).catch((cause) => failed.current(cause));
+    }, [choice, setLocale]);
+  }
+
+  /** The tag for dates and numbers: the system's full regional tag while it is of the shown language, else the shown language. */
+  const dateLocale = (): Locale => {
+    const lang = document.documentElement.lang;
+    return normalizeLocale(navigator.language) === lang ? navigator.language : lang;
+  };
+
   /**
    * Synchronous lookup for code outside React (command handlers, plain modules). Reads only the
    * catalogs already loaded (the default locale, plus every locale passed to `loadLocale` or set
@@ -233,5 +255,5 @@ export function createI18n<C extends Catalog>(english: C, options: I18nOptions<C
   };
   const isLoaded = (locale: Locale): boolean => catalogs.has(locale);
 
-  return { Provider, I18nProvider: Provider, useI18n, loadLocale: load, mergeCatalog: (override: unknown) => mergeCatalog(english, override), defaultLocale, t, isLoaded, locales, normalizeLocale };
+  return { Provider, I18nProvider: Provider, useI18n, useLocaleChoice, dateLocale, loadLocale: load, mergeCatalog: (override: unknown) => mergeCatalog(english, override), defaultLocale, t, isLoaded, locales, normalizeLocale };
 }

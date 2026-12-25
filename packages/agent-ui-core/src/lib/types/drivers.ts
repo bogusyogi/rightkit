@@ -54,6 +54,8 @@ export interface DriverBindingStatus {
   lifecycle: Exclude<DriverLifecycle, "unavailable" | "authentication_required">;
   authRequired: boolean;
   diagnostic: string | null;
+  /** Why the daemon says the binding cannot be used; absent on the agent-runtime route. */
+  failureReason?: "unsupported_schema" | "lease_expired" | null;
   capabilities: DriverCapabilities;
   version: DriverVersion;
   vendorSessionId: string | null;

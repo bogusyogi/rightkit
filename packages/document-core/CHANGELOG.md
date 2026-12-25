@@ -1,8 +1,18 @@
 # Changelog
 
+## 0.4.1
+
+- Added: `./settings/readingLimits` (`READING_LINE_HEIGHT`, `SOURCE_FONT_SIZES`), and a stored line height or source size outside them is now held to them. Moved from a host app. Not compiled or run.
+- `bootScript` no longer shows the window on the first frame, before `useReadyShow` has run `beforeShow`: it shows it only if the bundle has not after `BOOT_SHOW_FALLBACK_MS` (4 s). Not compiled, not run.
+- Added: `@rightkit/document-core/settings/bootScript`: `bootScript({ backgroundVar, windowLabel? })`, the pre-bundle script that paints the last theme's ink and shows the hidden window early, beside the provider that stores the ink. Moved from a host app.
+- Added: `effectiveMarkdownReading` and `globalReadingWidthPx` (`./settings/markdownReading`): what an unset Markdown width, size or spacing currently is. Moved from a host app.
+
 ## 0.4.0
 
+- Fixed: a toolbar button or menu item acts on the main mouse button only, not on a right or middle click.
+- Added: `localOnlyPrintMarkup` strips script and every network load from a file's content before it is printed.
 - **Breaking**: themes, accents, fonts and text sizes come from the host: `configureDocumentAppearance()` once at startup, then `documentThemes()`, `accentPresets()`, `bundledFonts()`, `fontSizes()` and `defaultThemeId()`. `THEMES`, `BASE_THEME_IDS`, `ACCENT_PRESETS`, `BUNDLED_FONTS`, `FONT_SIZES`, `DEFAULT_DARK` and `DEFAULT_LIGHT` are gone. Without configuration there is one neutral light and one dark theme with system fonts.
+- `writeDocumentBytes` takes the digest of the file the edit started from and answers the digest of what it wrote; `FileFingerprint` has `sourceSha256`; new `fileFingerprintWithDigest`. Needs the `rightkit-document-workspace` 0.4.0 crate: an older host answers nothing and the call fails.
 
 ## 0.3.7
 

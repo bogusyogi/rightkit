@@ -1,8 +1,11 @@
 // What the agent is waiting for: requests to answer, effect and permission approvals, mandates and the stopped state.
 // The wire types, the answer rules and the state of each card and of the list. The host draws every card and owns every word.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { getPlatform, type Platform } from "@rightkit/platform-ui";
 import { errText } from "@rightkit/settings-ui/core";
+import { signOwnerChallenge, type OwnerSign } from "@rightkit/settings-ui/owner-pin-logic";
 import { clearVisibleInterval, visibleInterval } from "./visible.js";
+import { useVisiblePoll } from "./visiblePoll.js";
 
 export type RequestKind =
   | "question"
@@ -97,6 +100,16 @@ export interface ApprovalItem {
   answers: Answer[];
 }
 
+/** An answered request that let its task go on. */
+export interface NeedsWake {
+  requestId: string;
+  revision: number;
+  taskId: string;
+  stepId: string;
+  wakesTask: boolean;
+  result: unknown;
+}
+
 export interface NeedsClient {
   list(): Promise<{ requests: NeedsPending[] }>;
   get(requestId: string): Promise<NeedsView>;
@@ -120,6 +133,7 @@ export interface NeedsOwner {
 export type NeedsFailure = { kind: "text"; text: string } | { kind: "key"; key: "cancelFailed" | "loadFailed" | "pinRequired" };
 
 const REFRESH_MS = 5_000;
+const COUNT_MS = 15_000;
 const SCOPE_REFUSED_CLASSES = ["send", "publish", "delete"];
 
 function failure(e: unknown, key?: "cancelFailed" | "loadFailed"): NeedsFailure {
@@ -138,6 +152,27 @@ export function scopeWideAllowed(effectClass: string | undefined): boolean {
   return effectClass !== undefined && !SCOPE_REFUSED_CLASSES.includes(effectClass.toLowerCase());
 }
 
+/** The answers offered: a scope wider than this once only where it is allowed. A denial is always offered. */
+export const answerChoices = (wide: boolean): Answer[] => (wide ? ["once", "conversation", "always", "deny"] : ["once", "deny"]);
+
+export type FieldControl =
+  | { control: "checkbox" }
+  | { control: "select" }
+  | { control: "textarea" }
+  | { control: "input"; type: "number" | "date" | "datetime-local" | "text"; file: boolean };
+
+/** How a requested field is filled in. A file is typed as a reference, in a text box. */
+export function fieldControl(type: FieldType): FieldControl {
+  if (type === "boolean") return { control: "checkbox" };
+  if (type === "choice") return { control: "select" };
+  if (type === "text") return { control: "textarea" };
+  return { control: "input", type: type === "number" || type === "date" ? type : type === "date-time" ? "datetime-local" : "text", file: type === "file" };
+}
+
+/** A checkbox field's value, as `toResponse` reads it. */
+export const checkedValue = (checked: boolean): string => (checked ? "true" : "false");
+export const isChecked = (value: string): boolean => value === checkedValue(true);
+
 /** Requests answered with the four choices. */
 export const isApprovalKind = (kind: RequestKind): boolean => kind === "effect-approval" || kind === "permission-grant";
 
@@ -149,11 +184,63 @@ export const isStatusOnlyKind = (kind: RequestKind): boolean =>
   kind === "payment-method-setup" ||
   kind === "credential-setup";
 
+/** What an opened request shows: its mandate to confirm, the four answers, one "done" button, its fields, or nothing to do. */
+export type NeedsShape = "mandate" | "answers" | "done" | "form" | "none";
+
+export function needsShape(kind: RequestKind, view: Pick<NeedsView, "mandate" | "fields">): NeedsShape {
+  if (view.mandate) return "mandate";
+  if (isApprovalKind(kind)) return "answers";
+  if (view.fields.length > 0) return "form";
+  return isStatusOnlyKind(kind) ? "done" : "none";
+}
+
+/** The fields still to be filled; an answered one is not asked again. */
+export const unansweredFields = (view: Pick<NeedsView, "fields" | "answered">): NeedsField[] => view.fields.filter((f) => !view.answered.includes(f.name));
+
 export function toResponse(field: NeedsField, raw: string): ResponseField {
   if (field.field_type === "file") return { name: field.name, value: { form: "reference", reference: raw } };
   if (field.field_type === "number") return { name: field.name, value: { form: "inline", value: Number(raw) } };
   if (field.field_type === "boolean") return { name: field.name, value: { form: "inline", value: raw === "true" } };
   return { name: field.name, value: { form: "inline", value: raw } };
+}
+
+/** How the owner agreed to an approval; a denial needs no proof. */
+export type ApprovalProof = { method: "pin"; pin?: string } | { method: "os" } | { method: "sig"; sig: unknown } | Record<string, never>;
+
+export interface ApprovalAnswersHost<T> {
+  answer(id: string, digest: string, answer: Answer, proof: ApprovalProof): Promise<T>;
+  /** The companion's check that signs a challenge. Only macOS has it; elsewhere the host asks the owner itself. */
+  sign: OwnerSign;
+  /** The platform this runs on, when not the detected one. */
+  platform?: Platform;
+  /** The remote requests waiting, with the client each belongs to. */
+  waiting(): Promise<{ items?: { id?: string; client?: string }[] }>;
+}
+
+/** `NeedsClient`'s two ways to answer an approval: with the PIN, or with the platform's owner check. */
+export const approvalAnswers = <T>(host: ApprovalAnswersHost<T>, words: { gone: string; cancelled: string; failed: string }) => ({
+  approve: (id: string, digest: string, answer: Answer, pin?: string): Promise<T> =>
+    host.answer(id, digest, answer, answer === "deny" ? {} : { method: "pin", pin }),
+  approveOwner: async (id: string, digest: string, answer: Answer): Promise<T> => {
+    const sign = (host.platform ?? getPlatform()) === "macos" ? host.sign : null;
+    if (!sign) return host.answer(id, digest, answer, { method: "os" });
+    const client = (await host.waiting()).items?.find((row) => row.id === id)?.client;
+    if (client === undefined) throw new Error(words.gone);
+    const signed = await signOwnerChallenge(sign, { op: "approve", challenge: id, digest, client });
+    if (!signed.proof) throw new Error(signed.answer.reason === "cancelled" ? words.cancelled : words.failed);
+    return host.answer(id, digest, answer, { method: "sig", sig: signed.proof.sig });
+  },
+});
+
+/** How many requests and approvals wait, for a badge. A list that cannot be read counts as empty. */
+export function useNeedsCount(client: Pick<NeedsClient, "list" | "approvals">): number {
+  const [count, setCount] = useState(0);
+  const read = async () => {
+    const [needs, asks] = await Promise.all([client.list().catch(() => ({ requests: [] })), client.approvals().catch(() => ({ approvals: [] }))]);
+    return needs.requests.length + asks.approvals.length;
+  };
+  useVisiblePoll(read, COUNT_MS, (outcome) => { if (outcome.ok) setCount(outcome.value); });
+  return count;
 }
 
 /** The list: requests, approvals and the stopped state, read every few seconds. `finished` runs after a card answers. */
@@ -164,6 +251,8 @@ export function useNeedsYou(client: NeedsClient) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<NeedsFailure | null>(null);
   const [notice, setNotice] = useState<NeedsOutcome["outcome"] | null>(null);
+  // Kept apart from `error`: the timed read must not erase why a resume failed.
+  const [resumeError, setResumeError] = useState<NeedsFailure | null>(null);
   const latest = useRef(0);
 
   const load = useCallback(() => {
@@ -171,7 +260,9 @@ export function useNeedsYou(client: NeedsClient) {
     client
       .agentState()
       .then((answer) => {
-        if (ticket === latest.current) setStopped(answer.stopped === true);
+        if (ticket !== latest.current) return;
+        setStopped(answer.stopped === true);
+        if (answer.stopped !== true) setResumeError(null);
       })
       .catch(() => {
         if (ticket === latest.current) setStopped(null);
@@ -207,10 +298,11 @@ export function useNeedsYou(client: NeedsClient) {
   }, [load]);
 
   const resume = () => {
+    setResumeError(null);
     client
       .agentResume()
       .then(load)
-      .catch((e: unknown) => setError(failure(e)));
+      .catch((e: unknown) => setResumeError(failure(e)));
   };
 
   /** A card answered: show its outcome, if any, and read the list again. */
@@ -219,7 +311,7 @@ export function useNeedsYou(client: NeedsClient) {
     load();
   };
 
-  return { requests, approvals, stopped, loaded, error, notice, resume, finished };
+  return { requests, approvals, stopped, loaded, error: resumeError ?? error, notice, resume, finished };
 }
 
 /** One request card: its view once opened, the answer it sends, and the withdraw. */
@@ -278,6 +370,8 @@ export function useNeedsCard(pending: NeedsPending, client: NeedsClient, onDone:
     error,
     approvalLike: isApprovalKind(pending.kind),
     statusOnly: isStatusOnlyKind(pending.kind),
+    shape: view ? needsShape(pending.kind, view) : "none",
+    fields: view ? unansweredFields(view) : [],
     valueOf: (name: string): string => values[name] ?? "",
     setValue: (name: string, value: string) => setValues((prev) => ({ ...prev, [name]: value })),
     expand,
@@ -323,5 +417,8 @@ export function useApprovalCard(item: ApprovalItem, client: NeedsClient, owner: 
       .finally(() => setBusy(false));
   };
 
-  return { pin, setPin, busy, error, pinShown, osAllowed, answer };
+  /** A scope wider than this once is offered only when the request allows one for the conversation. */
+  const wide = item.answers.includes("conversation");
+
+  return { pin, setPin, busy, error, pinShown, osAllowed, wide, answer };
 }

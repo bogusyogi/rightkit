@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import RightKitFS
 
 public struct WorkspaceBookmark: Codable, Equatable, Identifiable, Sendable {
@@ -192,5 +193,66 @@ public final class WorkspaceBookmarkStore {
         } else {
             legacyDefaults.set(data, forKey: legacyKey)
         }
+    }
+}
+
+/// The form that creates a session in a workspace. The host words the errors and shows the fields.
+@MainActor
+@Observable
+public final class NewWorkspaceSessionModel {
+    public struct Messages: Sendable {
+        public let missingRoot: String
+        public let rejected: String
+
+        public init(missingRoot: String, rejected: String) {
+            self.missingRoot = missingRoot
+            self.rejected = rejected
+        }
+    }
+
+    public var title = ""
+    public var root = ""
+    public private(set) var isCreating = false
+    public private(set) var errorMessage: String?
+
+    @ObservationIgnored private let history: WorkspaceBookmarkStore
+    @ObservationIgnored private let defaultTitle: String
+    @ObservationIgnored private let messages: Messages
+
+    public init(history: WorkspaceBookmarkStore, defaultTitle: String, messages: Messages) {
+        self.history = history
+        self.defaultTitle = defaultTitle
+        self.messages = messages
+    }
+
+    private var draft: WorkspaceSessionDraft? {
+        WorkspaceSessionDraft(title: title, workspaceRoot: root, defaultTitle: defaultTitle)
+    }
+
+    public var canCreate: Bool { draft != nil }
+
+    /// Fills a blank root from the history.
+    public func prefillRoot() {
+        if !canCreate { root = history.startingRoot() }
+    }
+
+    /// Creates the session and returns whether it exists. `create` returns the new session's id, or nil when it
+    /// was refused; only a created session's root becomes the current workspace.
+    public func create(
+        using create: @MainActor (_ title: String, _ workspaceRoot: String) async -> String?
+    ) async -> Bool {
+        guard !isCreating else { return false }
+        guard let draft else {
+            errorMessage = messages.missingRoot
+            return false
+        }
+        isCreating = true
+        defer { isCreating = false }
+        guard await create(draft.title, draft.workspaceRoot) != nil else {
+            errorMessage = messages.rejected
+            return false
+        }
+        history.setCurrent(root: draft.workspaceRoot, name: draft.title)
+        return true
     }
 }

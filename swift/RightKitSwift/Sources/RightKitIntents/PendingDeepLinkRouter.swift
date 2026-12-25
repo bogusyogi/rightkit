@@ -119,3 +119,16 @@ public final class PendingDeepLinkRouter<Route: Equatable & Sendable> {
         }
     }
 }
+
+extension PendingDeepLinkRouter where Route == WorkspaceDeepLinkRoute {
+    public convenience init(parser: WorkspaceDeepLinkRouteParser, messages: PendingDeepLinkMessages) {
+        self.init(messages: messages, parse: { parser.parse($0) })
+    }
+
+    /// Returns the pending session's id once the list confirms it.
+    public func resolvePendingSession(
+        listSessionIDs: @MainActor () async throws -> [String]
+    ) async -> String? {
+        await resolvePending(sessionID: { $0.sessionID }, listSessionIDs: listSessionIDs)
+    }
+}

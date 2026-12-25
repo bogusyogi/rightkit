@@ -89,6 +89,7 @@ test("search matches carry the ordinal of their markdown block", () => {
 });
 
 test("search says when the match cap cuts the results", () => {
+  assert.equal(MAX_TRANSCRIPT_SEARCH_MATCHES, 20_000);
   const result = searchTranscript([user("u1", "x".repeat(MAX_TRANSCRIPT_SEARCH_MATCHES + 1))], "x");
   assert.equal(result.matches.length, MAX_TRANSCRIPT_SEARCH_MATCHES);
   assert.equal(result.limited, true);

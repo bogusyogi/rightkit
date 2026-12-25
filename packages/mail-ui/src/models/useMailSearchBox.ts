@@ -3,6 +3,7 @@
 import {
   type ChangeEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type MutableRefObject,
   type Ref,
   useCallback,
@@ -75,6 +76,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
         commitTimerRef.current = null;
       }
       draftRef.current = nextQuery;
+      if (nextQuery === useAppStore.getState().query) return;
       setQuery(nextQuery);
       setOpenThread(null);
     },
@@ -153,6 +155,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
     if (inputRef.current) inputRef.current.value = s.text;
     setDraft(s.text);
     commitQuery(s.text);
+    setOpenThread(null); // a chosen search shows its results, even one already applied
     pushRecent(s.text);
     setSearchFocused(false);
     setActiveSuggest(-1);
@@ -206,6 +209,7 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
           const nextQuery = inputRef.current?.value ?? draftRef.current;
           pushRecent(nextQuery);
           commitQuery(nextQuery);
+          setOpenThread(null); // Enter goes back to the results
         }
       },
     },
@@ -213,6 +217,12 @@ export function useMailSearchBox({ searchRef }: { searchRef?: Ref<HTMLInputEleme
     /** Whether the suggestion list shows. Keep a pointer press on it from blurring the field. */
     open,
     activeIndex: activeSuggest,
+    /** The highlighted suggestion while the list shows; null otherwise. */
+    activeOptionIndex: open && activeSuggest >= 0 ? activeSuggest : null,
+    /** Spread on each suggestion: a press on it must not blur the field. */
+    onSuggestionMouseDown(e: MouseEvent) {
+      e.preventDefault();
+    },
     choose,
     /** Offered while there is a query. */
     canSave: !!query.trim(),

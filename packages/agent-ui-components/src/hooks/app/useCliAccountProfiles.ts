@@ -24,13 +24,16 @@ export function useCliAccountProfiles(providerIds: readonly string[], active: bo
     if (active) void refreshCliAccountProfiles();
   }, [active, refreshCliAccountProfiles]);
 
+  /** Rejects when the sign-in does not start, so the caller can say so. */
   const onLoginCliProvider = async (provider: string) => {
+    let status: string;
     try {
-      await loginCliProvider(provider);
-      await refreshCliAccountProfiles();
+      ({ status } = await loginCliProvider(provider));
     } catch (error) {
-      console.warn(`Unable to sign in with ${provider}`, error);
+      throw new Error(`Unable to sign in with ${provider}: ${error instanceof Error ? error.message : String(error)}`);
     }
+    if (status === "failed") throw new Error(`Unable to sign in with ${provider}.`);
+    await refreshCliAccountProfiles();
   };
 
   return { cliAccountProfiles, onLoginCliProvider };

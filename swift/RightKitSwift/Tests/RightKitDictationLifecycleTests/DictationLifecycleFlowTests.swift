@@ -19,7 +19,6 @@ private final class Host {
             mayRunShortcutAtLaunch: { self.launchShortcut },
             warm: { self.log.append("warm:\($0.rawValue)") },
             migrateDefaults: { self.log.append("migrate") },
-            adoptAccountConsent: { self.log.append("consent") },
             finishModelSetup: {
                 self.log.append("model")
                 if self.holdModelSetup {
@@ -50,7 +49,7 @@ private final class Host {
 @MainActor
 final class DictationLifecycleFlowTests: XCTestCase {
     private let launchOrder = [
-        "warm:launch", "migrate", "consent", "model", "share", "gate:true", "sync", "rehydrate",
+        "warm:launch", "migrate", "model", "share", "gate:true", "sync", "rehydrate",
         "insights", "devices", "haptics", "screen", "shortcut",
     ]
 
@@ -80,7 +79,7 @@ final class DictationLifecycleFlowTests: XCTestCase {
         let flow = DictationLifecycleFlow<String>()
         await flow.foregroundTask(isActive: true, reducedResources: true, steps: host.steps)
         XCTAssertEqual(host.log, [
-            "migrate", "consent", "model", "share", "gate:false", "rehydrate", "devices", "haptics", "screen",
+            "migrate", "model", "share", "gate:false", "rehydrate", "devices", "haptics", "screen",
         ])
         host.log = []
         flow.resourcePressureChanged(reducedResources: true, steps: host.steps)
@@ -114,6 +113,21 @@ final class DictationLifecycleFlowTests: XCTestCase {
         XCTAssertEqual(Array(host.log.dropFirst(5)), ["model", "rehydrate", "sync", "shortcut"])
     }
 
+    func testAForcedHomeRunsAQueuedShortcutBeforeSetupIsDone() async {
+        let host = Host()
+        host.onboarded = false
+        host.launchShortcut = false
+        var steps = host.steps
+        steps.isHomeForced = { true }
+        let flow = DictationLifecycleFlow<String>()
+        await flow.foregroundTask(isActive: true, reducedResources: true, steps: steps)
+        XCTAssertEqual(host.log.filter { $0 == "shortcut" }.count, 1)
+        host.log = []
+        flow.sceneChanged(isActive: true, reducedResources: true, steps: steps)
+        for _ in 0..<1_000 where !host.log.contains("shortcut") { await Task.yield() }
+        XCTAssertEqual(host.log.filter { $0 == "shortcut" }.count, 1)
+    }
+
     func testOnlyNewTranscriptsCountTowardAReview() async {
         let host = Host()
         let flow = DictationLifecycleFlow<String>()
@@ -127,6 +141,25 @@ final class DictationLifecycleFlowTests: XCTestCase {
         host.reviewDue = true
         flow.transcriptsChanged(["a", "b", "c"], reducedResources: false, steps: host.steps)
         XCTAssertEqual(host.log, ["insights", "success", "review"])
+    }
+
+    func testHistoryLoadedBeforeTheBaselineDoesNotCountTowardAReview() async {
+        let host = Host()
+        host.holdModelSetup = true
+        let flow = DictationLifecycleFlow<String>()
+        let task = Task { @MainActor in
+            await flow.foregroundTask(isActive: true, reducedResources: true, steps: host.steps)
+        }
+        while host.heldModelSetup == nil { await Task.yield() }
+        host.ids = ["a", "b"]
+        flow.transcriptsChanged(host.ids, reducedResources: true, steps: host.steps)
+        XCTAssertFalse(host.log.contains("success"))
+
+        host.heldModelSetup?.resume()
+        await task.value
+        flow.transcriptsChanged(["a", "b", "c"], reducedResources: true, steps: host.steps)
+
+        XCTAssertEqual(host.log.filter { $0 == "success" }.count, 1)
     }
 
     func testOnboardingAndModelRequirement() async {

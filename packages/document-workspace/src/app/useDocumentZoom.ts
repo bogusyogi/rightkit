@@ -1,3 +1,4 @@
+import { SOURCE_FONT_ZOOM } from "@rightkit/document-core/settings/readingLimits";
 import {
   useCallback,
   useEffect,
@@ -120,9 +121,7 @@ export function useDocumentZoom({ active, view, settings, update }: DocumentZoom
       const key: "fontSizePx" | "sourceFontSizePx" = sourceZoomable
         ? "sourceFontSizePx"
         : "fontSizePx";
-      const base = sourceZoomable ? 12 : 16;
-      const min = sourceZoomable ? 10 : 12;
-      const max = sourceZoomable ? 24 : 28;
+      const { base, min, max } = sourceZoomable ? SOURCE_FONT_ZOOM : { base: 16, min: 12, max: 28 };
       zoomCtxRef.current = { key, base, min, max };
       zoomStepsRef.current += e.deltaY < 0 ? 1 : -1;
       if (zoomRafRef.current == null) {

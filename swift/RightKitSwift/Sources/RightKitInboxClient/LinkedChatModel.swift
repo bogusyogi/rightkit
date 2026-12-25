@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RightKitEngineClient
+import RightKitPresentation
 
 public struct LinkedChatLink: Decodable, Sendable, Hashable {
     public let device: String
@@ -37,6 +38,24 @@ public struct LinkedChatReceipt: Decodable, Sendable {
     public let chat: String
     public let state: String
     public let detail: String
+}
+
+/// How a delivery ended, as the engine names it.
+public enum LinkedChatReceiptState: String, Sendable, CaseIterable {
+    case delivered, sent, queued, held, refused, unsupported, unknown
+
+    /// The other side has the text, so the typed draft is done with.
+    public var tookIt: Bool {
+        switch self {
+        case .delivered, .sent, .queued, .held: true
+        case .refused, .unsupported, .unknown: false
+        }
+    }
+}
+
+extension LinkedChatReceipt {
+    /// Nil for a state this client does not know.
+    public var outcome: LinkedChatReceiptState? { LinkedChatReceiptState(rawValue: state) }
 }
 
 public struct LinkedChatMessage: Decodable, Sendable, Hashable {
@@ -151,11 +170,8 @@ public struct LinkedChatFormat: Sendable {
     }
 
     public func age(_ ms: Double) -> String {
-        let secs = max(0, Int((Date().timeIntervalSince1970 * 1000 - ms) / 1000))
-        if secs < 60 { return "\(secs)\(words.secondsUnit)" }
-        if secs < 3600 { return "\(secs / 60)\(words.minutesUnit)" }
-        if secs < 86400 { return "\(secs / 3600)\(words.hoursUnit)" }
-        return "\(secs / 86400)\(words.daysUnit)"
+        RightKitCompactAge.text(ms: ms, seconds: words.secondsUnit, minutes: words.minutesUnit,
+                                hours: words.hoursUnit, days: words.daysUnit)
     }
 
     public func lastSeen(_ ms: Double?) -> String {
@@ -193,7 +209,6 @@ public struct LinkedChatFormat: Sendable {
 public final class LinkedChatModel {
     public static let liveSeconds = 3
     public static let peersSeconds = 30
-    public static let tookIt: Set<String> = ["delivered", "sent", "queued", "held"]
 
     private let engine: any EngineClient
     private let wording: LinkedChatWording
@@ -342,7 +357,7 @@ public final class LinkedChatModel {
                 timeout: .seconds(120)
             )
             receipt = value
-            if Self.tookIt.contains(value.state), draft == text { draft = "" }
+            if value.outcome?.tookIt == true, draft == text { draft = "" }
         } catch {
             sendError = EngineWire.describe(error)
         }

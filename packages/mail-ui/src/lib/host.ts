@@ -2,7 +2,7 @@
 // Call configureMailHost once, before preferences are read and before the first use of the mail store.
 // It imports no store, so every module of the package can read it.
 import { setHostAppName } from "../appName.js";
-import { legacyHost, legacyReaderDocument } from "./hostDefaults.js";
+import { defaultHost, defaultReaderDocument } from "./hostDefaults.js";
 import { defaultMailLabels, type MailLabels } from "./labels.js";
 
 export type AppViewId = "mail" | "calendar" | "drive" | "contacts" | "tasks" | "meet";
@@ -41,7 +41,8 @@ export interface MailHostConfig {
   storageKeys: { keymap: string };
   appViews: readonly AppViewId[];
   readerDocument: ReaderDocumentLook;
-  avatarPalette: readonly string[];
+  /** Absent: the palette of `@rightkit/workspace-ui`. */
+  avatarPalette?: readonly string[];
   labels?: Partial<MailLabels>;
 }
 
@@ -55,7 +56,7 @@ export type MailHost = Pick<
   labels: Readonly<MailLabels>;
 };
 
-let current: MailHost = { ...legacyHost, labels: defaultMailLabels };
+let current: MailHost = { ...defaultHost, labels: defaultMailLabels };
 let configured = false;
 let storeInUse = false;
 
@@ -68,7 +69,7 @@ export function mailLabels(): Readonly<MailLabels> {
 }
 
 export function mailReaderDocument(): ReaderDocumentLook {
-  return current.readerDocument ?? legacyReaderDocument();
+  return current.readerDocument ?? defaultReaderDocument;
 }
 
 /** The store calls this when it is created; a later configureMailHost is refused. */
@@ -85,7 +86,7 @@ function check(config: MailHostConfig): void {
     throw new Error("Invalid reader document value");
   }
   if (!config.storageKeys.keymap) throw new Error("Missing keymap storage key");
-  if (config.avatarPalette.length === 0) throw new Error("The avatar palette is empty");
+  if (config.avatarPalette?.length === 0) throw new Error("The avatar palette is empty");
 }
 
 /** Applies at once; a refusal rejects the returned promise and changes nothing. */

@@ -328,3 +328,40 @@ public struct LocalAuditEvent: Decodable, Identifiable, Sendable {
         case recordedAtMs, kind, toolName, outcome, rule, approved, ok, preview, droppedCount, bytesTruncated
     }
 }
+
+extension LocalAuditEvent {
+    public enum ApprovalOutcome: Equatable, Sendable {
+        case approved, denied
+        /// The outcome in the engine's own word.
+        case reported(String)
+    }
+
+    /// What the entry records, whichever name the engine version used for it.
+    public enum Event: Equatable, Sendable {
+        case sessionStarted
+        case turnSubmitted(preview: String?)
+        case toolApproval(tool: String?, outcome: ApprovalOutcome)
+        case toolCall(tool: String?, succeeded: Bool)
+        case budgetExceeded
+        case contextCompacted(dropped: Int)
+        case turnInterrupted
+        case journalRepaired
+        case unknown(kind: String)
+    }
+
+    public var event: Event {
+        switch kind {
+        case "sessionStarted": return .sessionStarted
+        case "turnSubmitted": return .turnSubmitted(preview: preview)
+        case "toolApproval", "approvalResolved":
+            return .toolApproval(
+                tool: toolName, outcome: outcome.map(ApprovalOutcome.reported) ?? (approved == true ? .approved : .denied))
+        case "toolInvoked", "toolCall": return .toolCall(tool: toolName, succeeded: ok != false)
+        case "budgetExceeded": return .budgetExceeded
+        case "compactionOccurred", "contextCompacted": return .contextCompacted(dropped: droppedCount ?? 0)
+        case "turnInterrupted": return .turnInterrupted
+        case "journalRepaired": return .journalRepaired
+        default: return .unknown(kind: kind)
+        }
+    }
+}

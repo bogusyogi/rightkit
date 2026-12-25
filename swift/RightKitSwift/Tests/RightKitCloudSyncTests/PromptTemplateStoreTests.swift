@@ -18,6 +18,27 @@ final class PromptTemplateStoreTests: XCTestCase {
         XCTAssertEqual(store.resolveSlashCommand("/EXPLAIN")?.title, "T")
     }
 
+    func testSaveNeedsEveryFieldAndAFreeCommand() throws {
+        let store = try store()
+        XCTAssertEqual(store.save(command: "a", title: "T", body: " \n", editing: nil), .incomplete)
+        XCTAssertEqual(store.save(command: "a", title: "T", body: "B", editing: nil), .saved)
+        XCTAssertEqual(store.save(command: "A", title: "T", body: "B", editing: nil), .commandTaken)
+        let saved = try XCTUnwrap(store.templates.first)
+        XCTAssertEqual(store.save(command: "a", title: " ", body: "B", editing: saved), .incomplete)
+        XCTAssertEqual(store.templates, [saved])
+        store.remove(saved.id)
+        XCTAssertEqual(store.save(command: "a", title: "T", body: "B", editing: saved), .refused)
+    }
+
+    func testRemoveAtOffsetsCountsWithinTheFilteredList() throws {
+        let store = try store()
+        for command in ["fix", "test", "tests"] { store.add(command: command, title: command, body: "B") }
+        let shown = store.matching("test")
+        store.remove(at: IndexSet(integer: 1), matching: "test")
+        XCTAssertEqual(store.matching("test"), [shown[0]])
+        XCTAssertEqual(store.templates.count, 2)
+    }
+
     func testRemoveLeavesATombstoneThatBlocksARemoteUpsert() throws {
         let store = try store()
         let added = try XCTUnwrap(store.add(command: "a", title: "T", body: "B"))

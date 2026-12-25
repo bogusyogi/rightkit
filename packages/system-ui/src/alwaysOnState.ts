@@ -33,6 +33,8 @@ export interface AlwaysOnState {
   /** The Linux computers that are not yet the always-on part. */
   candidates: AlwaysOnDevice[];
   paired: boolean;
+  /** A server's part can be taken away only with the PIN typed. */
+  canStop: boolean;
   setRole: (deviceId: string, role: "server" | "computer") => void;
 }
 
@@ -88,6 +90,7 @@ export function useAlwaysOn({ client }: { client: AlwaysOnClient }): AlwaysOnSta
     servers,
     candidates,
     paired: servers.length + candidates.length > 0,
+    canStop: !busy && pin !== "",
     setRole,
   };
 }

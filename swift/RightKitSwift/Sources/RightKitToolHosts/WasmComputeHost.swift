@@ -21,9 +21,11 @@ public struct WasmTrap: Sendable {
     let description: String
     let isOutOfFuel: Bool
 
-    public init(description: String, isOutOfFuel: Bool) {
+    /// `description` is the engine's own trap text. Fuel exhaustion is known by the words WasmKit
+    /// opens it with.
+    public init(description: String) {
         self.description = description
-        self.isOutOfFuel = isOutOfFuel
+        isOutOfFuel = description.hasPrefix("Trap: out of fuel")
     }
 }
 
@@ -195,36 +197,47 @@ public enum WasmComputeHost {
         return moduleData
     }
 
-    private static func requireBoundedDeclarations(_ bytes: [UInt8]) throws {
+    /// Refuses more memories or tables than the ceilings, and any size or count it cannot read.
+    static func requireBoundedDeclarations(_ bytes: [UInt8]) throws {
         var offset = 8
         var memories = 0
         var tables = 0
         while offset < bytes.count {
             let section = bytes[offset]
             offset += 1
-            guard let size = unsignedLEB128(bytes, at: &offset), size <= bytes.count - offset else { return }
+            guard let size = unsignedLEB128(bytes, at: &offset), size <= bytes.count - offset else {
+                throw Failure.invalidModule("unreadable section size")
+            }
             var cursor = offset
             offset += size
             guard section == 4 || section == 5 else { continue }
-            guard let count = unsignedLEB128(bytes, at: &cursor) else { return }
-            if section == 4 { tables += count } else { memories += count }
-            guard memories <= maxMemories else {
-                throw Failure.sandboxRejected("module declares more than \(maxMemories) memory")
+            guard let count = unsignedLEB128(bytes, at: &cursor) else {
+                throw Failure.invalidModule("unreadable section count")
             }
-            guard tables <= maxTables else {
-                throw Failure.sandboxRejected("module declares more than \(maxTables) tables")
+            // Compared with what is left under the ceiling, so the running total cannot overflow.
+            if section == 4 {
+                guard count <= maxTables - tables else {
+                    throw Failure.sandboxRejected("module declares more than \(maxTables) tables")
+                }
+                tables += count
+            } else {
+                guard count <= maxMemories - memories else {
+                    throw Failure.sandboxRejected("module declares more than \(maxMemories) memory")
+                }
+                memories += count
             }
         }
     }
 
+    /// A WebAssembly u32. Nil when the bytes end early or the number does not fit.
     private static func unsignedLEB128(_ bytes: [UInt8], at offset: inout Int) -> Int? {
-        var value = 0
-        var shift = 0
+        var value: UInt64 = 0
+        var shift: UInt64 = 0
         while offset < bytes.count, shift < 35 {
             let byte = bytes[offset]
             offset += 1
-            value |= Int(byte & 0x7F) << shift
-            if byte & 0x80 == 0 { return value }
+            value |= UInt64(byte & 0x7F) << shift
+            if byte & 0x80 == 0 { return value <= UInt64(UInt32.max) ? Int(exactly: value) : nil }
             shift += 7
         }
         return nil

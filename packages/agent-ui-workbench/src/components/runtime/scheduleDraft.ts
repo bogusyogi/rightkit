@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ScheduleRow } from "@rightkit/agent-ui-core/lib/types";
 import type { ScheduleDraft } from "@rightkit/agent-ui-hooks/hooks/useRuntimeAggregates";
+import { SCHEDULE_DELIVERY_KINDS } from "@rightkit/agent-ui-core/hooks/runtime/useSchedulesRuntime";
 
 export const scheduleTimeZoneOptions = [
   "UTC",
@@ -25,6 +26,11 @@ export const scheduleTimeZoneOptions = [
 
 export function canSaveScheduleDraft(draft: ScheduleDraft, pending: boolean): boolean {
   return draft.cronExpr.trim().length > 0 && draft.prompt.trim().length > 0 && !pending;
+}
+
+/** The id of a saved entry is fixed while it is edited. */
+export function scheduleIdFixed(draft: { editingId?: string | null }): boolean {
+  return Boolean(draft.editingId);
 }
 
 export function isScheduleDraftPending(pendingId: string | null, draft: ScheduleDraft): boolean {
@@ -53,4 +59,21 @@ export function useScheduleDelete(onDelete: (id: string) => void) {
     setPendingDelete(null);
   };
   return { pendingDelete, setPendingDelete, confirmDelete };
+}
+
+/** The delivery choices of a schedule editor, none first. */
+export const SCHEDULE_EDITOR_DELIVERY_KINDS = ["none", ...SCHEDULE_DELIVERY_KINDS] as const;
+
+/** The delivery choices of a recipe schedule, none last. */
+export const RECIPE_SCHEDULE_DELIVERY_KINDS = [...SCHEDULE_DELIVERY_KINDS, "none" as const] as const;
+
+const AUDIT_EVENTS_SHOWN = 6;
+const RUNS_SHOWN = 3;
+
+export function recentScheduleAudit<Event>(events: readonly Event[]): Event[] {
+  return events.slice(0, AUDIT_EVENTS_SHOWN);
+}
+
+export function recentScheduleRuns<Run>(runs: readonly Run[]): Run[] {
+  return runs.slice(0, RUNS_SHOWN);
 }

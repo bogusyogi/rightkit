@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSegmentedControl } from "@rightkit/react-shell/headless";
 import type {
   AudioQuality,
@@ -10,6 +10,7 @@ import { formatInvokeError } from "../lib/errorMessage.js";
 import { isPlaylistUrl, type PlaylistResponse } from "../lib/playlistUrl.js";
 import {
   allowedVideoQuality,
+  MEDIA_MODES,
   imageSpecForInputs,
   isProfileUrl,
   mediaKindForInputs,
@@ -24,8 +25,6 @@ export interface PasteBarClient {
   submitPlaylist: (url: string, media?: MediaSpec) => Promise<PlaylistResponse>;
   signIn: (platform: string, url: string) => Promise<unknown>;
 }
-
-const OUTPUT_MODE_VALUES: readonly MediaMode[] = ["transcribe", "audio", "video", "images"];
 
 export interface PasteBarLabels {
   /** Name of the output mode group. */
@@ -50,7 +49,7 @@ export function usePasteBarController({
   submitBlocked?: boolean;
   /** Pro entitlement (the host's licence state). */
   pro?: boolean;
-  /** Starting output and qualities (the host's stored preferences). */
+  /** Output and qualities to start with (the host's stored preferences). A changed value is taken over at once. */
   defaults?: { output?: MediaMode; videoQuality?: VideoQuality; audioQuality?: AudioQuality };
   labels: PasteBarLabels;
 }) {
@@ -72,6 +71,15 @@ export function usePasteBarController({
   const [mediaMode, setMediaMode] = useState<MediaMode>(defaults?.output ?? "transcribe");
   const [videoQuality, setVideoQuality] = useState<VideoQuality>(defaults?.videoQuality ?? "p1080");
   const [audioQuality, setAudioQuality] = useState<AudioQuality>(defaults?.audioQuality ?? "best");
+  useEffect(() => {
+    if (defaults?.output) setMediaMode(defaults.output);
+  }, [defaults?.output]);
+  useEffect(() => {
+    if (defaults?.videoQuality) setVideoQuality(defaults.videoQuality);
+  }, [defaults?.videoQuality]);
+  useEffect(() => {
+    if (defaults?.audioQuality) setAudioQuality(defaults.audioQuality);
+  }, [defaults?.audioQuality]);
   const source = useMemo(() => mediaKindForInputs(draft), [draft]);
   // Free tier caps video downloads at 1080p — 4K/source stay visible but
   // Pro-marked.
@@ -91,7 +99,7 @@ export function usePasteBarController({
   const modeUnavailable = unavailable(mediaMode);
   const outputSegments = useSegmentedControl({
     value: mediaMode,
-    options: OUTPUT_MODE_VALUES.map((value) => ({ value, disabled: unavailable(value) })),
+    options: MEDIA_MODES.map((value) => ({ value, disabled: unavailable(value) })),
     onChange: setMediaMode,
     label: labels.output,
     disabled: submitBlocked,
@@ -213,6 +221,18 @@ export function usePasteBarController({
   const imageFallback =
     mediaMode === "images" && splitImageLines(draft).other.length > 0;
 
+  /** The add button: queue the draft, or pick files while there is none. */
+  const submitOrPick = (pickFiles: () => void) => {
+    if (draft.trim()) void addDraft();
+    else pickFiles();
+  };
+  /** Enter queues the draft; Shift + Enter adds a line. */
+  const onDraftKeyDown = (event: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    void addDraft();
+  };
+
   /** Open sign-in for the profile the engine refused. */
   const openAuthSignIn = () => {
     if (!authPrompt) return;
@@ -256,6 +276,8 @@ export function usePasteBarController({
     outputSegments,
     imageFallback,
     addDraft,
+    submitOrPick,
+    onDraftKeyDown,
     openAuthSignIn,
     retryAuthProfile,
   };

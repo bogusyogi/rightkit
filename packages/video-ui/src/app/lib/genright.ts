@@ -62,6 +62,10 @@ export function interpretHost(result: unknown): HostInfo {
   return { state: "unavailable", detail, enginePath, malformedStatus: detail === undefined };
 }
 
+/** The detail to show for a host: `notReady` stands in for a status too malformed to carry one. */
+export const hostDetail = (host: HostInfo, notReady: string): string | undefined =>
+  host.malformedStatus ? notReady : host.detail;
+
 /** Status used when the call itself failed (engine down, timeout). */
 export function genRightCallFailed(message: string): HostInfo {
   return { state: "unavailable", detail: message };

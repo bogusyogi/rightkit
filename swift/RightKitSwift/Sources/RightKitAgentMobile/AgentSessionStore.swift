@@ -163,7 +163,7 @@ public final class AgentSessionStore<Message: AgentSessionMessage, Totals: Agent
         workspaceId: String,
         providerAccountId: String,
         model: String,
-        permissionMode: String = "acceptEdits",
+        permissionMode: String = AgentPermissionMode.standard.rawValue,
         reasoningEffort: String? = nil
     ) -> Record {
         let record = Record(

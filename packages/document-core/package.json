@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/document-core",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Shared base for the document editors and the document workspace: document types and format registry, host bridge, drafts, diagnostics, settings store, find, print and toolbar primitives, and the one host-identity store.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -140,6 +140,10 @@
       "types": "./dist/settings/appearance.d.ts",
       "import": "./dist/settings/appearance.js"
     },
+    "./settings/bootScript": {
+      "types": "./dist/settings/bootScript.d.ts",
+      "import": "./dist/settings/bootScript.js"
+    },
     "./settings/fonts": {
       "types": "./dist/settings/fonts.d.ts",
       "import": "./dist/settings/fonts.js"
@@ -147,6 +151,10 @@
     "./settings/markdownReading": {
       "types": "./dist/settings/markdownReading.d.ts",
       "import": "./dist/settings/markdownReading.js"
+    },
+    "./settings/readingLimits": {
+      "types": "./dist/settings/readingLimits.d.ts",
+      "import": "./dist/settings/readingLimits.js"
     },
     "./settings/settings": {
       "types": "./dist/settings/settings.d.ts",

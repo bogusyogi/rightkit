@@ -7,7 +7,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "src");
 const dist = join(root, "dist");
 const code = /\.(?:[cm]?[jt]sx?)$/;
-
 function walk(dir) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);

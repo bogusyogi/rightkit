@@ -3,6 +3,11 @@ import { useAppStore } from "../store/index.js";
 import { initialOf, unreadFor } from "../lib/mail.js";
 import { setPref } from "../lib/preferences.js";
 
+/** The unread badge of an account: none while it has an error, and none at zero. */
+function badgeCount(unread: number, error: string | null): number | undefined {
+  return error || unread <= 0 ? undefined : unread;
+}
+
 export function useAccountSwitcher() {
   const accounts = useAppStore((s) => s.accounts);
   const activeAccount = useAppStore((s) => s.activeAccount);
@@ -13,6 +18,8 @@ export function useAccountSwitcher() {
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const notifyAccounts = useAppStore((s) => s.notifyAccounts);
   const setNotifyAccounts = useAppStore((s) => s.setNotifyAccounts);
+  const setSettingsTab = useAppStore((s) => s.setSettingsTab);
+  const setView = useAppStore((s) => s.setView);
 
   const active = accounts.find((a) => a.id === activeAccount) ?? null;
 
@@ -35,6 +42,12 @@ export function useAccountSwitcher() {
     open: open && accounts.length > 0,
     toggle: () => setSwitcherOpen((o) => !o),
     close: () => setSwitcherOpen(false),
+    /** Connecting, signing in again and removing live on the Accounts settings tab: close and go there. */
+    addAccount() {
+      setSwitcherOpen(false);
+      setSettingsTab("accounts");
+      setView("settings");
+    },
     accounts: accounts.map((a) => ({
       id: a.id,
       name: a.display_name,
@@ -43,6 +56,8 @@ export function useAccountSwitcher() {
       active: a.id === activeAccount,
       error: a.last_error,
       unread: unreadFor(counts, a.id),
+      /** The unread count to show, or undefined: an account error takes the place of the count, and zero is not shown. */
+      badge: badgeCount(unreadFor(counts, a.id), a.last_error),
       muted: notifyAccounts[a.id] === false,
       pick: () => pick(a.id),
       toggleMute: () => toggleMute(a.id),

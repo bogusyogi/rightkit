@@ -26,6 +26,20 @@ public enum RightKitScreenEdge: Sendable {
                           width: depth, height: alongLength)
         }
     }
+
+    /// The part of `panel` that `display` shows, measured along this edge from the panel's start. The two
+    /// must intersect.
+    public func visibleAlongRange(of panel: NSRect, on display: NSRect) -> ClosedRange<CGFloat> {
+        let visible = panel.intersection(display)
+        return isVertical
+            ? (panel.maxY - visible.maxY)...(panel.maxY - visible.minY)
+            : (visible.minX - panel.minX)...(visible.maxX - panel.minX)
+    }
+
+    /// A position `along` this edge from `panel`'s start, measured from `display`'s start instead.
+    public func alongDisplay(_ along: CGFloat, of panel: NSRect, on display: NSRect) -> CGFloat {
+        isVertical ? (display.maxY - panel.maxY) + along : (panel.minX - display.minX) + along
+    }
 }
 
 public struct RightKitEdgeStripMetrics: Sendable {
@@ -59,6 +73,19 @@ public struct RightKitEdgeStripNeck: Sendable {
         self.middle = middle
         self.inset = inset
         self.neck = neck
+    }
+}
+
+/// Where a strip goes: grown from an anchor on a screen edge, or else floating at the bottom.
+public struct RightKitStripDock: Equatable, Sendable {
+    /// Whether it grows from the anchor, so it has a neck.
+    public let attached: Bool
+    public let edge: RightKitScreenEdge
+
+    /// `anchorEdge` is nil when there is nothing to grow from.
+    public init(anchorEdge: RightKitScreenEdge?) {
+        attached = anchorEdge != nil
+        edge = anchorEdge ?? .bottom
     }
 }
 

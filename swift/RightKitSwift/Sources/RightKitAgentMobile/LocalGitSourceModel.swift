@@ -10,8 +10,13 @@ public final class LocalGitSourceModel {
     }
 
     public struct DiscardPreview: Equatable, Sendable {
+        public static let excerptLimit = 600
+
         public let path: String
         public let text: String
+
+        /// The start of the changes a discard would lose; nil when there is no text to show.
+        public var excerpt: String? { text.isEmpty ? nil : String(text.prefix(Self.excerptLimit)) }
     }
 
     public private(set) var status: LocalGitStatus?
@@ -29,6 +34,21 @@ public final class LocalGitSourceModel {
     public init(root: URL, git: LocalGitService) {
         self.root = root
         self.git = git
+    }
+
+    public func canCreateBranch(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    public func canPush(isConnected: Bool) -> Bool { isConnected }
+
+    public func canHydrateLFS(isConnected: Bool) -> Bool { isConnected }
+
+    /// A pull request needs a branch to come from and a signed-in GitHub account.
+    public func canOpenPullRequest(isConnected: Bool) -> Bool { isConnected && status?.branch != nil }
+
+    public func canClone(remoteURL: String, isConnected: Bool) -> Bool {
+        isConnected && !remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public func refresh() async {

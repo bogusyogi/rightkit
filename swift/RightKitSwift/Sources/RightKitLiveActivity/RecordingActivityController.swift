@@ -1,3 +1,8 @@
+/// Why a required Live Activity could not be shown, for the host to word.
+public enum LiveActivityUnavailableReason: String, Sendable {
+    case disabled, denied, visibility, limit, unsupported, unavailable
+}
+
 #if canImport(ActivityKit) && os(iOS)
 @preconcurrency import ActivityKit
 import Foundation
@@ -20,6 +25,19 @@ public extension RecordingActivityContentState {
     var isLimitWarning: Bool {
         get { false }
         set {}
+    }
+}
+
+/// A state that stores the limit warning as an optional: absent unless set, so a state saved before the
+/// flag existed decodes, and encodes back unchanged.
+public protocol RecordingActivityLimitWarningStoring: RecordingActivityContentState {
+    var limitWarning: Bool? { get set }
+}
+
+public extension RecordingActivityLimitWarningStoring {
+    var isLimitWarning: Bool {
+        get { limitWarning == true }
+        set { limitWarning = newValue ? true : nil }
     }
 }
 
@@ -443,11 +461,6 @@ where Attributes.ContentState: Sendable {
             .addingTimeInterval(configuration.maximumDuration)
             .addingTimeInterval(configuration.staleGrace)
     }
-}
-
-/// Why a required Live Activity could not be shown, for the host to word.
-public enum LiveActivityUnavailableReason: String, Sendable {
-    case disabled, denied, visibility, limit, unsupported, unavailable
 }
 
 public extension LiveActivityStartError {

@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-web",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -103,5 +103,10 @@
     "url": "git+https://github.com/bogusyogi/rightkit.git",
     "directory": "packages/agent-ui-web"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.29.0",
+  "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    }
+  }
 }

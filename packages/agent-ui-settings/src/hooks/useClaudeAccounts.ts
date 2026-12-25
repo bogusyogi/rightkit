@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  cloudPlatformLabel,
   discoverClaudeFolders,
   fetchAccounts,
   linkClaudeFolder,
@@ -16,6 +17,15 @@ export const toClaudeAccountName = (text: string): string =>
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
+
+/** A name that reduces to nothing, or no folder, cannot be added. */
+export const canAddClaudeAccount = (name: string, folder: string): boolean =>
+  Boolean(toClaudeAccountName(name)) && Boolean(folder.trim());
+
+/** What identifies a found folder: its cloud platform first, else its signed-in email, else nothing. */
+export function claudeFolderIdentity(folder: ClaudeFolder): string | null {
+  return cloudPlatformLabel(folder.platform) ?? folder.email ?? null;
+}
 
 export function useClaudeAccounts(
   config: DaemonConfig | null | undefined,
@@ -47,9 +57,12 @@ export function useClaudeAccounts(
     void refresh();
   }, [refresh]);
 
+  const ready = Boolean(config) && !pending;
+  const canAdd = (name: string, folder: string) => ready && canAddClaudeAccount(name, folder);
+
   const add = async (name: string, folder: string) => {
+    if (!config || !canAdd(name, folder)) return;
     const accountName = toClaudeAccountName(name);
-    if (!config || pending || !accountName || !folder.trim()) return;
     setPending(true);
     setError(null);
     try {
@@ -75,5 +88,5 @@ export function useClaudeAccounts(
     }
   };
 
-  return { accounts, found, label, setLabel, path, setPath, pending, error, add, remove };
+  return { accounts, found, label, setLabel, path, setPath, ready, canAdd, error, add, remove };
 }

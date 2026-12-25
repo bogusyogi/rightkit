@@ -71,3 +71,21 @@ export function hasTurnUsage(usage: TurnUsageProjection): boolean {
     usage.costUsd > 0
   );
 }
+
+/** The last turn's usage to show: the host's own reading over the projected one, and nothing when it counted nothing. */
+export function shownTurnUsage(
+  events: readonly ProtocolEvent[],
+  supplied?: TurnUsageProjection | null,
+): TurnUsageProjection | null {
+  const usage = supplied ?? projectLastTurnUsage(events);
+  return usage && hasTurnUsage(usage) ? usage : null;
+}
+
+export function hasCacheUsage(usage: TurnUsageProjection): boolean {
+  return usage.cacheReadTokens > 0 || usage.cacheCreationTokens > 0;
+}
+
+/** The context reading as a whole percentage. */
+export function turnContextPercent(usage: TurnUsageProjection): number {
+  return Math.round(usage.contextPercent * 100);
+}

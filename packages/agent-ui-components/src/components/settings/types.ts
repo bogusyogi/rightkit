@@ -62,10 +62,10 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "workspace",
 ];
 
-export interface SettingsNavItem {
+export interface SettingsNavItem<Glyph = IconName> {
   tab: SettingsTab;
   label: string;
-  icon: IconName;
+  icon: Glyph;
 }
 
 export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
@@ -101,8 +101,8 @@ export type SettingsGroupId =
   | "access"
   | "advanced";
 
-export interface SettingsNavGroup {
-  id: SettingsGroupId;
+export interface SettingsNavGroup<GroupId extends string = SettingsGroupId> {
+  id: GroupId;
   label: string;
   tabs: SettingsTab[];
 }
@@ -144,11 +144,14 @@ export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
   },
 ];
 
-export function navItemForTab(tab: SettingsTab): SettingsNavItem {
-  const found = SETTINGS_NAV_ITEMS.find((item) => item.tab === tab);
-  // SETTINGS_NAV_ITEMS is the single source of truth — fall back to the first
-  // item so we never throw in the modal mount path.
-  return found ?? SETTINGS_NAV_ITEMS[0];
+/** The nav item of a tab in the host's list, else the list's first, so the modal always mounts. */
+export function navItemForTab(tab: SettingsTab): SettingsNavItem;
+export function navItemForTab<Glyph>(tab: SettingsTab, items: readonly SettingsNavItem<Glyph>[]): SettingsNavItem<Glyph>;
+export function navItemForTab(
+  tab: SettingsTab,
+  items: readonly SettingsNavItem<unknown>[] = SETTINGS_NAV_ITEMS,
+): SettingsNavItem<unknown> {
+  return items.find((item) => item.tab === tab) ?? items[0];
 }
 
 /** The tab a `#settings=<tab>` hash names, or null when it names no known tab. */
@@ -276,17 +279,16 @@ export interface SettingsDraft {
 
 export type { SettingsPaneProps } from "./SettingsPaneProps.js";
 
-export const permissionRulePresets: {
-  label: string;
+export type PermissionRulePresetId = "askPush" | "denySecrets" | "allowSourceEdits" | "askPackageChanges";
+
+/** The rules a preset button fills in; the host names them. */
+export const PERMISSION_RULE_PRESETS: readonly {
+  id: PermissionRulePresetId;
   pattern: string;
   effect: PermissionRuleEffect;
 }[] = [
-  { label: "Ask before push", pattern: "shell(git push*)", effect: "ask" },
-  { label: "Deny secrets", pattern: "read_file(**/.env*)", effect: "deny" },
-  { label: "Allow source edits", pattern: "FileEdit(src/**)", effect: "allow" },
-  {
-    label: "Ask package changes",
-    pattern: "FileEdit(package*.json)",
-    effect: "ask",
-  },
+  { id: "askPush", pattern: "shell(git push*)", effect: "ask" },
+  { id: "denySecrets", pattern: "read_file(**/.env*)", effect: "deny" },
+  { id: "allowSourceEdits", pattern: "FileEdit(src/**)", effect: "allow" },
+  { id: "askPackageChanges", pattern: "FileEdit(package*.json)", effect: "ask" },
 ];

@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./components/settings/tabs/draftEdits": {
+      "types": "./dist/components/settings/tabs/draftEdits.d.ts",
+      "import": "./dist/components/settings/tabs/draftEdits.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -31,6 +35,10 @@
       "types": "./dist/components/settings/tabs/remote/channelRules.d.ts",
       "import": "./dist/components/settings/tabs/remote/channelRules.js"
     },
+    "./components/settings/marketplace/registryHealth": {
+      "types": "./dist/components/settings/marketplace/registryHealth.d.ts",
+      "import": "./dist/components/settings/marketplace/registryHealth.js"
+    },
     "./components/settings/marketplace/useMcpDiscover": {
       "types": "./dist/components/settings/marketplace/useMcpDiscover.d.ts",
       "import": "./dist/components/settings/marketplace/useMcpDiscover.js"
@@ -42,6 +50,10 @@
     "./components/settings/tools/toolsetDraft": {
       "types": "./dist/components/settings/tools/toolsetDraft.d.ts",
       "import": "./dist/components/settings/tools/toolsetDraft.js"
+    },
+    "./components/settings/tabs/execution/executionBackendSummary": {
+      "types": "./dist/components/settings/tabs/execution/executionBackendSummary.d.ts",
+      "import": "./dist/components/settings/tabs/execution/executionBackendSummary.js"
     },
     "./components/settings/tabs/execution/useExecutionDrafts": {
       "types": "./dist/components/settings/tabs/execution/useExecutionDrafts.d.ts",
@@ -67,6 +79,10 @@
       "types": "./dist/components/settings/tabs/shared.d.ts",
       "import": "./dist/components/settings/tabs/shared.js"
     },
+    "./components/settings/tabs/skills/useSkillsView": {
+      "types": "./dist/components/settings/tabs/skills/useSkillsView.d.ts",
+      "import": "./dist/components/settings/tabs/skills/useSkillsView.js"
+    },
     "./components/settings/tabs/skills/skillViews": {
       "types": "./dist/components/settings/tabs/skills/skillViews.d.ts",
       "import": "./dist/components/settings/tabs/skills/skillViews.js"
@@ -91,6 +107,10 @@
       "types": "./dist/hooks/useDirectConnections.d.ts",
       "import": "./dist/hooks/useDirectConnections.js"
     },
+    "./hooks/useTelegramRemote": {
+      "types": "./dist/hooks/useTelegramRemote.d.ts",
+      "import": "./dist/hooks/useTelegramRemote.js"
+    },
     "./hooks/useProvidersTab": {
       "types": "./dist/hooks/useProvidersTab.d.ts",
       "import": "./dist/hooks/useProvidersTab.js"
@@ -110,6 +130,10 @@
     "./hooks/useMemoryEditor": {
       "types": "./dist/hooks/useMemoryEditor.d.ts",
       "import": "./dist/hooks/useMemoryEditor.js"
+    },
+    "./components/settings/tabs/useBudgetFields": {
+      "types": "./dist/components/settings/tabs/useBudgetFields.d.ts",
+      "import": "./dist/components/settings/tabs/useBudgetFields.js"
     },
     "./components/settings/tabs/childProviderPolicy": {
       "types": "./dist/components/settings/tabs/childProviderPolicy.d.ts",
@@ -174,6 +198,10 @@
     "./hooks/useDriverControls": {
       "types": "./dist/hooks/useDriverControls.d.ts",
       "import": "./dist/hooks/useDriverControls.js"
+    },
+    "./components/settings/tabs/permissions/permissionRulePending": {
+      "types": "./dist/components/settings/tabs/permissions/permissionRulePending.d.ts",
+      "import": "./dist/components/settings/tabs/permissions/permissionRulePending.js"
     },
     "./package.json": "./package.json",
     "./components/settings/settingsConfigUnavailable": {

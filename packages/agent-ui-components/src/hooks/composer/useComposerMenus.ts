@@ -3,6 +3,25 @@ import { useDismiss } from "@rightkit/platform-ui/headless";
 import type { ConductorOption } from "@rightkit/agent-ui-core/lib/conductorOptions";
 import { useMenuNavigation } from "./useMenuNavigation.js";
 
+/** Whether a conductor row opens a submenu of models instead of being chosen itself. */
+export function conductorHasModels(option: ConductorOption): boolean {
+  return option.available && (option.models?.length ?? 0) > 0;
+}
+
+/**
+ * How a conductor's row reads: whether it is the active one, whether it has a submenu and whether that is open, and why
+ * it cannot be used when it cannot.
+ */
+export function conductorRowState(option: ConductorOption, activeConductor: string, expandedKind: string | null) {
+  const hasModels = conductorHasModels(option);
+  return {
+    selected: option.kind === activeConductor,
+    hasModels,
+    expanded: hasModels && expandedKind === option.kind,
+    unavailableReason: option.available ? null : (option.unavailableReason ?? null),
+  };
+}
+
 /**
  * Open state, focus and dismissal of the composer's model, effort and permission menus. Elements
  * inside `[data-composer-menu]` or a popover count as inside. `extra` is one more host disclosure
@@ -26,11 +45,12 @@ export function useComposerMenus({
   const [showPermissionMenu, setShowPermissionMenu] = useState(false);
   // The conductor row whose model submenu is open.
   const [expandedConductorKind, setExpandedConductorKind] = useState<string | null>(null);
+  // A concrete catalog model replaces the conductor list, the native models, the account picker and the submenu.
+  const showConductorMenu = !hasConcreteCatalogModels;
   // Derived, so a conductor that loses its models cannot leave an orphaned submenu.
-  const expandedFlyout = conductorOptions.find(
-    (option) =>
-      option.kind === expandedConductorKind && option.available && (option.models?.length ?? 0) > 0,
-  );
+  const expandedFlyout = showConductorMenu
+    ? conductorOptions.find((option) => option.kind === expandedConductorKind && conductorHasModels(option))
+    : undefined;
   const modelPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const flyoutMenuRef = useRef<HTMLDivElement | null>(null);
@@ -40,11 +60,11 @@ export function useComposerMenus({
 
   // The submenu is its own panel. Popover focuses the panel, so move focus to its first row.
   useEffect(() => {
-    if (!expandedFlyout || hasConcreteCatalogModels) return;
+    if (!expandedFlyout) return;
     flyoutMenuRef.current
       ?.querySelector<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')
       ?.focus();
-  }, [expandedFlyout, hasConcreteCatalogModels]);
+  }, [expandedFlyout]);
 
   const { onMenuKeyDown: onModelMenuKeyDown, focusEdge } = useMenuNavigation(
     showModelMenu,
@@ -60,6 +80,36 @@ export function useComposerMenus({
   const closeModelMenu = (restoreFocus = true) => {
     if (restoreFocus) modelPickerTriggerRef.current?.focus();
     setShowModelMenu(false);
+  };
+  /** A press outside the model menu closes it, unless its model flyout is open over it. */
+  const dismissModelMenu = () => {
+    if (!expandedFlyout) closeModelMenu(false);
+  };
+
+  /** Without a usable model the menu would have nothing to choose, so `onNoModel` runs instead. */
+  const toggleModelMenu = (modelUnavailable: boolean, onNoModel: () => void) => {
+    if (showModelMenu) closeModelMenu(false);
+    else if (modelUnavailable && !hasConcreteCatalogModels) onNoModel();
+    else openModelMenu();
+  };
+  const pressConductor = (option: ConductorOption, choose: (kind: ConductorOption["kind"]) => void) => {
+    if (!option.available) return;
+    if (conductorHasModels(option)) setExpandedConductorKind((current) => (current === option.kind ? null : option.kind));
+    else choose(option.kind);
+  };
+  /** Pointing at or focusing a row opens its submenu, when it has one. */
+  const openConductorModels = (option: ConductorOption) => {
+    if (conductorHasModels(option)) setExpandedConductorKind(option.kind);
+  };
+  const togglePermissionMenu = () => setShowPermissionMenu((open) => !open);
+  /** A pick is applied and closes its menu. */
+  const choosePermissionMode = <Mode,>(mode: Mode, choose: (mode: Mode) => void) => {
+    choose(mode);
+    setShowPermissionMenu(false);
+  };
+  const chooseEffort = <Effort,>(effort: Effort, choose: (effort: Effort) => void) => {
+    choose(effort);
+    setShowEffortMenu(false);
   };
   const toggleEffortMenu = () => {
     setShowModelMenu(false);
@@ -155,6 +205,7 @@ export function useComposerMenus({
     expandedConductorKind,
     setExpandedConductorKind,
     expandedFlyout,
+    showConductorMenu,
     modelPickerTriggerRef,
     modelMenuRef,
     flyoutMenuRef,
@@ -163,6 +214,13 @@ export function useComposerMenus({
     usageDetailsRef,
     openModelMenu,
     closeModelMenu,
+    dismissModelMenu,
+    toggleModelMenu,
+    pressConductor,
+    openConductorModels,
+    togglePermissionMenu,
+    choosePermissionMode,
+    chooseEffort,
     toggleEffortMenu,
     onModelMenuKeyDown,
     onModelTriggerKeyDown,

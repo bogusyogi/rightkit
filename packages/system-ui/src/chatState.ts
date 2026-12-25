@@ -86,6 +86,22 @@ export function chatAge(ms: number, now: number): { unit: ChatAgeUnit; count: nu
   return { unit: "days", count: Math.floor(secs / 86400) };
 }
 
+/** How a link reads: whether it answers now, how long ago it last did, and why it does not. */
+export function linkReading(link: ChatLink, now: number): { online: boolean; reached: { unit: ChatAgeUnit; count: number } | null; problem: string | null } {
+  return {
+    online: link.online,
+    reached: link.lastOkMs ? chatAge(link.lastOkMs, now) : null,
+    problem: link.online ? null : link.lastError || null,
+  };
+}
+
+/** What the status line says: not read yet, chat switched off, or the chats here and whether the host's hub is down. */
+export function chatStatusReading(status: ChatStatus | null): { kind: "reading" } | { kind: "off" } | { kind: "on"; chatsHere: number; device: string; hubDown: boolean; links: ChatLink[] } {
+  if (!status) return { kind: "reading" };
+  if (!status.enabled) return { kind: "off" };
+  return { kind: "on", chatsHere: status.chatsHere, device: status.device, hubDown: !status.hubRunning, links: status.links };
+}
+
 /** The chats grouped by computer; the computer this one is on comes first. */
 export function groupByDevice(chats: ChatPeer[]): [string, ChatPeer[]][] {
   const groups = new Map<string, ChatPeer[]>();
@@ -157,6 +173,12 @@ interface ChatSend {
   error?: string;
 }
 
+/** What is typed for one chat. Every change is a new revision, also one that brings the same words back. */
+interface ChatDraft {
+  text: string;
+  revision: number;
+}
+
 /** The chat screen's state: the status, the chats and the inbox it reads, the selected chat and its draft, and linking. */
 export function useChatState({ client, keptChatKey, keptDraftKey }: {
   client: ChatClient;
@@ -171,7 +193,14 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
   const [peersError, setPeersError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(() => readKept(keptChatKey));
-  const [draft, setDraft] = useState(() => readKept(keptDraftKey) ?? "");
+  const draftKey = (id: string) => `${keptDraftKey}:${id}`;
+  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>(() => {
+    // A draft kept before each chat had its own belongs to the chat that was selected.
+    const text = readKept(keptDraftKey);
+    return selectedId && text && !readKept(draftKey(selectedId)) ? { [selectedId]: { text, revision: 0 } } : {};
+  });
+  const draftOf = (all: Record<string, ChatDraft>, id: string): ChatDraft =>
+    all[id] ?? { text: readKept(draftKey(id)) ?? "", revision: 0 };
   const [sends, setSends] = useState<Record<string, ChatSend>>({});
   const [linkDevice, setLinkDevice] = useState("");
   const [linkSsh, setLinkSsh] = useState("");
@@ -183,10 +212,6 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
 
   const alive = useRef(false);
   const peersBusy = useRef(false);
-  const selectedNow = useRef(selectedId);
-  useEffect(() => {
-    selectedNow.current = selectedId;
-  }, [selectedId]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -245,7 +270,19 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
   const list = peers ?? [];
   const visible = filterChats(list, query);
   useEffect(() => writeKept(keptChatKey, selectedId), [keptChatKey, selectedId]);
-  useEffect(() => writeKept(keptDraftKey, draft), [keptDraftKey, draft]);
+  useEffect(() => {
+    for (const [id, kept] of Object.entries(drafts)) writeKept(`${keptDraftKey}:${id}`, kept.text);
+    const shared = readKept(keptDraftKey);
+    if (shared && Object.values(drafts).some((kept) => kept.text === shared)) writeKept(keptDraftKey, null);
+  }, [keptDraftKey, drafts]);
+  const draft = selectedId ? draftOf(drafts, selectedId).text : "";
+  const setDraft: ChatState["setDraft"] = (next) => {
+    if (!selectedId) return;
+    setDrafts((all) => {
+      const last = draftOf(all, selectedId);
+      return { ...all, [selectedId]: { text: typeof next === "function" ? next(last.text) : next, revision: last.revision + 1 } };
+    });
+  };
   const chosen = list.find((p) => p.id === selectedId) ?? null;
   const lastSend = selectedId ? sends[selectedId] : undefined;
   const sending = lastSend?.sending ?? false;
@@ -254,7 +291,7 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
   const send = () => {
     if (!chosen || !canSend) return;
     const to = chosen.id;
-    const text = draft;
+    const { text, revision } = draftOf(drafts, to);
     const settle = (result: ChatSend) => {
       if (alive.current) setSends((current) => ({ ...current, [to]: result }));
     };
@@ -262,9 +299,9 @@ export function useChatState({ client, keptChatKey, keptDraftKey }: {
     client.send(to, text)
       .then((value) => {
         settle({ sending: false, receipt: value });
-        // With another chat chosen, the same words may be meant for that one.
-        if (alive.current && selectedNow.current === to && TOOK_IT.has(value.state)) {
-          setDraft((current) => (current === text ? "" : current));
+        // Only what was sent goes: words typed since then stay, the same words too.
+        if (alive.current && TOOK_IT.has(value.state)) {
+          setDrafts((all) => (draftOf(all, to).revision === revision ? { ...all, [to]: { text: "", revision: revision + 1 } } : all));
         }
       })
       .catch((e) => settle({ sending: false, error: String(e) }));

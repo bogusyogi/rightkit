@@ -234,50 +234,56 @@ export function useQueueActions(args: {
     if (!groups.length && !targets.size) return;
     // Each group is applied immediately after ITS acceptance: a later
     // group's rejection must not hide already-accepted replacements (or
-    // re-submit them on the next retry), and a failed group keeps its old
-    // rows untouched.
+    // re-submit them on the next retry), and a refused job keeps its old
+    // row untouched.
     const failures: string[] = [];
     for (const group of groups) {
+      let added: DisplayJob[];
+      let replaced = group.jobs;
       try {
-        const added = await clientRef.current.addJobs(
+        added = await clientRef.current.addJobs(
           group.jobs.map((j) => j.input),
           group.media,
         );
-        const oldIds = new Set(group.jobs.map((j) => j.id));
-        // Old rows leave only after their replacements were accepted.
-        setJobs((js) =>
-          insertAccepted(
-            js.filter((j) => !oldIds.has(j.id)),
-            added,
-            earlyEventsRef.current,
-          ),
-        );
-        for (const j of added) touchedRef.current.add(j.id);
-        for (const id of oldIds) removedRef.current.add(id);
-        await Promise.all(
-          group.jobs.map((j) =>
-            clientRef.current.removeJob(j.id).catch((e) => {
-              // Surfaced, not swallowed (#95): the row stays visible in the
-              // error toast so the user knows the backend kept it.
-              failures.push(formatInvokeError(e));
-            }),
-          ),
-        );
       } catch (e) {
-        // Partial accepts from a failed replacement stay out of the group
-        // swap; the message names the cause.
         const failed = addJobsFailure(e);
         notify(alreadyQueuedNotice(duplicatesOf(e), labelsRef.current.alreadyQueued));
         // A duplicates-only batch failed nothing; only a real message is an error.
         if (failed.message) failures.push(failed.message);
+        // The accepted part runs already: it takes the place of its own old rows
+        // only. The backend trims the links it accepts.
+        added = failed.accepted;
+        const inputs = new Set(added.map((j) => j.input));
+        replaced = group.jobs.filter((j) => inputs.has(j.input.trim()));
       }
+      if (!added.length) continue;
+      const oldIds = new Set(replaced.map((j) => j.id));
+      // Old rows leave only after their replacements were accepted.
+      setJobs((js) =>
+        insertAccepted(
+          js.filter((j) => !oldIds.has(j.id)),
+          added,
+          earlyEventsRef.current,
+        ),
+      );
+      for (const j of added) touchedRef.current.add(j.id);
+      for (const id of oldIds) removedRef.current.add(id);
+      await Promise.all(
+        replaced.map((j) =>
+          clientRef.current.removeJob(j.id).catch((e) => {
+            // Surfaced, not swallowed (#95): the row stays visible in the
+            // error toast so the user knows the backend kept it.
+            failures.push(formatInvokeError(e));
+          }),
+        ),
+      );
     }
     for (const target of targets) {
       const error = await submitTranscription(target);
       if (error) failures.push(error);
     }
     // Errors aggregate: a later group's success must not clear an earlier
-    // group's failure — every rejected group still has its old rows.
+    // group's failure — every refused job still has its old row.
     if (failures.length) reportError(failures.join(" · "));
   }, [jobs, notify, reportError, submitTranscription]);
 

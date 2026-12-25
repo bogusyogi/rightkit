@@ -17,6 +17,14 @@ public enum RecordingActivityState: Equatable, Sendable {
     }
 }
 
+/// When a new recording may be started.
+public enum RecordingStart {
+    /// Not while one is running or still being transcribed.
+    public static func isAllowed(isRecording: Bool, isTranscribing: Bool) -> Bool {
+        !isRecording && !isTranscribing
+    }
+}
+
 public enum CapturedAudioRetry {
     public static func canRetryCapturedAudio(
         hasCapturedAudio: Bool,

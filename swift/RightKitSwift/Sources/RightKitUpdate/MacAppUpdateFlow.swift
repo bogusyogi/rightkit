@@ -1,6 +1,7 @@
 #if os(macOS)
 import Combine
 import Foundation
+import RightKitHTTP
 
 /// A release as the flow caches it in user defaults.
 public struct MacUpdateRelease: Codable, Equatable, Sendable {
@@ -40,6 +41,34 @@ public enum MacUpdateFetch: Sendable {
     case unchanged
 }
 
+/// Why an asset was not fetched at all.
+public enum MacUpdateDownloadError: Error, Equatable, Sendable {
+    /// The release states no checksum for it.
+    case noChecksum
+}
+
+extension MacUpdateRelease {
+    /// The update feed a build names: only an HTTPS address counts.
+    public static func feedEndpoint(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), url.scheme == "https" else { return nil }
+        return url
+    }
+}
+
+extension MacUpdateRelease.Asset {
+    /// Fetches the asset into `directory`, held to its size and checksum. Throws
+    /// ``MacUpdateDownloadError/noChecksum`` or the client's `HTTPError`.
+    public func download(
+        into directory: URL, using client: HTTPClient, progress: @escaping @Sendable (Double?) -> Void
+    ) async throws -> URL {
+        guard let sha256 else { throw MacUpdateDownloadError.noChecksum }
+        return try await client.download(
+            HTTPRequest(url: url, headers: ["Accept": "application/octet-stream"], timeout: 60),
+            to: directory.appendingPathComponent(name),
+            expectedSize: size, expectedSHA256: sha256, progress: progress).fileURL
+    }
+}
+
 /// The card the flow asks the host to show.
 public struct MacUpdatePrompt: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
@@ -48,6 +77,31 @@ public struct MacUpdatePrompt: Equatable, Sendable {
         case extracting(Double)
         case installing
         case restart
+
+        /// One bar over the whole install: the download up to 85%, the unpacking the next 10%. Nil when nothing runs.
+        public var progress: Double? {
+            switch self {
+            case .available, .restart: nil
+            case .downloading(let share): (share ?? 0) * 0.85
+            case .extracting(let share): 0.85 + min(max(share, 0), 1) * 0.1
+            case .installing: 1
+            }
+        }
+
+        /// True while the install runs: no longer on offer and not yet waiting for a restart.
+        public var isInstalling: Bool { self != .available && self != .restart }
+
+        /// What the card offers, in order.
+        public var choices: [MacUpdateChoice] {
+            switch self {
+            case .available: [.install, .later]
+            case .restart: [.restart]
+            case .downloading, .extracting, .installing: []
+            }
+        }
+
+        /// The choice a close button makes; nil while the card cannot be closed.
+        public var closeChoice: MacUpdateChoice? { isInstalling ? nil : .close }
     }
 
     public var version: String
@@ -192,7 +246,46 @@ public final class MacAppUpdateFlow: ObservableObject {
         }
     }
 
+    /// Whether to mark that an update waits: one is pending and no prompt is up to say so.
+    public var unpromptedPending: AnyPublisher<Bool, Never> {
+        $pending.combineLatest($prompt)
+            .map { pending, prompt in pending != nil && prompt == nil }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
     public var currentVersion: String { host.currentVersion }
+
+    /// The state as a JSON object for a settings window in another process.
+    public func snapshot(build: String?, previousVersion: String?) -> [String: Any] {
+        var state: [String: Any] = [
+            "current": currentVersion,
+            "build": build ?? NSNull(),
+            "available": pending ?? NSNull(),
+            "previous": previousVersion ?? NSNull(),
+            "lastChecked": lastChecked.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull(),
+        ]
+        switch status {
+        case .idle:
+            state["status"] = "idle"
+        case .checking:
+            state["status"] = "checking"
+        case .upToDate:
+            state["status"] = "upToDate"
+        case .available(let version):
+            state["status"] = "available"
+            state["available"] = version
+        case .downloading(let share):
+            state["status"] = "downloading"
+            if let share { state["progress"] = share }
+        case .installing:
+            state["status"] = "installing"
+        case .failed(let reason):
+            state["status"] = "failed"
+            state["message"] = reason
+        }
+        return state
+    }
 
     public func start() {
         if host.isFixedInstall() {

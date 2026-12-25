@@ -113,13 +113,21 @@ public final class RightKitTakeoverOverlay: NSObject {
     }
 }
 
-/// Dims every screen except one rectangle, outlines it, and places a card beside it.
+/// Dims every screen except one rectangle, outlines it, and places a card beside it. Escape takes
+/// it down, and so does a change of screens. It takes clicks only while the whole card is on one
+/// screen.
 @MainActor
 public final class RightKitSpotlightOverlay {
     private let dim: NSColor
     private let edge: NSColor
     private let margin: CGFloat
     private var panels: [NSPanel] = []
+    private var keyMonitors: [Any] = []
+    private var screenWatch: (any NSObjectProtocol)?
+    /// Called after Escape took the overlay down.
+    package var onEscape: (@MainActor () -> Void)?
+    /// Called after a change of screens took it down; the owner of the overlay may show it again.
+    package var onScreensChange: (@MainActor () -> Void)?
 
     public init(dim: NSColor, edge: NSColor, margin: CGFloat = 8) {
         self.dim = dim
@@ -138,12 +146,17 @@ public final class RightKitSpotlightOverlay {
                              width: rect.width, height: rect.height)
         let hole = flipped.insetBy(dx: -margin, dy: -margin).intersection(all)
         guard !hole.isNull, hole.width >= 1, hole.height >= 1 else { return false }
+        // Nil when the rectangle lies in a gap between screens of different size or offset.
+        guard let place = Self.cardFrame(size: cardSize, hole: hole,
+                                         screens: screens.map { (frame: $0.frame, visible: $0.visibleFrame) })
+        else { return false }
+        let blocking = Self.blocks(card: place, visible: screens.map { $0.visibleFrame })
 
         for band in dimming ? Self.bands(around: hole, in: all) : [] where band.width >= 1 && band.height >= 1 {
             let view = NSView(frame: NSRect(origin: .zero, size: band.size))
             view.wantsLayer = true
             view.layer?.backgroundColor = dim.cgColor
-            panels.append(makePanel(band, content: view, clickThrough: false))
+            panels.append(makePanel(band, content: view, clickThrough: !blocking))
         }
 
         let outline = NSView(frame: NSRect(origin: .zero, size: hole.size))
@@ -153,14 +166,48 @@ public final class RightKitSpotlightOverlay {
         outline.layer?.cornerRadius = 6
         if dimming { panels.append(makePanel(hole, content: outline, clickThrough: true)) }
 
-        panels.append(makePanel(Self.cardFrame(size: cardSize, hole: hole, all: all), content: card, clickThrough: false))
+        panels.append(makePanel(place, content: card, clickThrough: false))
         for panel in panels { panel.orderFrontRegardless() }
+        watch()
         return true
     }
 
     public func hide() {
+        keyMonitors.forEach { NSEvent.removeMonitor($0) }
+        keyMonitors = []
+        if let screenWatch { NotificationCenter.default.removeObserver(screenWatch) }
+        screenWatch = nil
         for panel in panels { panel.orderOut(nil) }
         panels = []
+    }
+
+    /// Escape typed in another app reaches the global monitor (which needs Accessibility trust),
+    /// Escape typed in this one the local monitor.
+    private func watch() {
+        let elsewhere = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 { MainActor.assumeIsolated { self?.escaped() } }
+        }
+        let here = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            MainActor.assumeIsolated { self?.escaped() }
+            return nil
+        }
+        keyMonitors = [elsewhere, here].compactMap { $0 }
+        screenWatch = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
+    }
+
+    private func escaped() {
+        hide()
+        onEscape?()
+    }
+
+    private func screensChanged() {
+        hide()
+        onScreensChange?()
     }
 
     nonisolated static func bands(around hole: CGRect, in all: CGRect) -> [CGRect] {
@@ -172,12 +219,28 @@ public final class RightKitSpotlightOverlay {
         ]
     }
 
-    nonisolated static func cardFrame(size: NSSize, hole: CGRect, all: CGRect) -> CGRect {
+    /// Below the hole, else above it, inside the visible frame of the screen that holds most of the
+    /// hole: the union of the screens has places no screen shows. Nil when no screen holds any of it.
+    nonisolated static func cardFrame(size: NSSize, hole: CGRect,
+                                      screens: [(frame: CGRect, visible: CGRect)]) -> CGRect? {
+        func held(_ frame: CGRect) -> CGFloat {
+            let part = frame.intersection(hole)
+            return part.isNull ? 0 : part.width * part.height
+        }
+        guard let screen = screens.max(by: { held($0.frame) < held($1.frame) }), held(screen.frame) > 0
+        else { return nil }
+        let area = screen.visible
         var y = hole.minY - size.height - 10
-        if y < all.minY { y = min(hole.maxY + 10, all.maxY - size.height) }
-        var x = hole.maxX - size.width
-        x = max(all.minX, min(x, all.maxX - size.width))
+        if y < area.minY { y = hole.maxY + 10 }
+        y = max(area.minY, min(y, area.maxY - size.height))
+        let x = max(area.minX, min(hole.maxX - size.width, area.maxX - size.width))
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    }
+
+    /// Whether a dim around `card` may take clicks: only when all of the card is on one screen.
+    nonisolated static func blocks(card: CGRect, visible: [CGRect]) -> Bool {
+        card.width >= 1 && card.height >= 1
+            && visible.contains { $0.insetBy(dx: -0.5, dy: -0.5).contains(card) }
     }
 
     private func makePanel(_ frame: CGRect, content: NSView, clickThrough: Bool) -> NSPanel {

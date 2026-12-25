@@ -589,3 +589,31 @@ enum InlineParser {
         runs(text).map(\.text).joined()
     }
 }
+
+#if canImport(SwiftUI)
+import SwiftUI
+
+extension AttributedString {
+    /// The runs as one styled string; code gets `codeFont`, links get `linkColor` and an underline.
+    public init(_ runs: [InlineRun], codeFont: Font, linkColor: Color) {
+        self.init()
+        for run in runs {
+            var piece = AttributedString(run.text)
+            var intent: InlinePresentationIntent = []
+            if run.emphasis { intent.insert(.emphasized) }
+            if run.strong { intent.insert(.stronglyEmphasized) }
+            if run.code {
+                intent.insert(.code)
+                piece.font = codeFont
+            }
+            if !intent.isEmpty { piece.inlinePresentationIntent = intent }
+            if let url = run.link {
+                piece.link = url
+                piece.foregroundColor = linkColor
+                piece.underlineStyle = .single
+            }
+            append(piece)
+        }
+    }
+}
+#endif

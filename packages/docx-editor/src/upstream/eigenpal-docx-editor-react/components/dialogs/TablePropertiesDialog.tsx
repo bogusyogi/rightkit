@@ -9,6 +9,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import type { CSSProperties } from 'react';
 import { useTranslation } from '../../i18n';
+import { enterConfirms } from './enterConfirms';
 
 // ============================================================================
 // TYPES
@@ -152,7 +153,7 @@ export function TablePropertiesDialog({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      if (e.key === 'Enter') handleApply();
+      if (enterConfirms(e)) handleApply();
     },
     [onClose, handleApply]
   );
