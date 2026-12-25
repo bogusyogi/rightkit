@@ -44,6 +44,17 @@ The `lsp` tool starts a language server only after the user allowed it, because 
 - `undo_edit` on a discarded path writes the uncommitted bytes back exactly, under its usual checks (it refuses if the file changed since the discard). A session rewind restores every discarded file and removes again a file the discard brought back.
 - The discard has an effect receipt stored before the first file is touched, like a file write.
 
+## Typed input guard
+
+A shell reads what is typed into it as commands, so `process` `input` refuses catastrophic commands in every permission mode. It is a guard rail; the sandbox and the approval of process input are the walls.
+
+- A key is never refused by itself. Input is judged when it holds a line end (CR, LF) or an end of input (Ctrl-D, or `eof`), and input held while a person types is judged again when it is written.
+- Judged is what the agent typed into that process since its last line end (the last 4 KB), followed by the new bytes. What a person types is not read.
+- It is refused when any reading is catastrophic: with control keys removed; with Backspace, Ctrl-U and Ctrl-W applied; or starting at a word, at a call, or after the first one or two keys of a line. Text that only mentions such a command (a message naming `reboot`) can therefore be refused.
+- A refused call writes nothing. Send the command as one line.
+
+It never covers variables, aliases, script files (beyond the checks the host turns on for the shell tool), completion or history. Nor does it cover other line-editor keys (cursor movement, Delete, Ctrl-K, yank), keys other than those above that run a line, a command spread over several line ends by a continuation or an open quote, or text older than the last 4 KB.
+
 ## Sandbox read and execute grants
 
 `SandboxConfig` lists three kinds of path. Reading a path does not grant running programs from it.

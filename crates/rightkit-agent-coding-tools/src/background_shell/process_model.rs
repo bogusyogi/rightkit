@@ -538,6 +538,7 @@ impl BgShell {
     /// `write_stdin_bytes_with_lease`. Otherwise the input is held (bounded),
     /// its lease sequence is reserved, and it is delivered in order after the
     /// human has been idle; beyond the bound it is refused with an error.
+    /// Input the destructive guard refuses is neither written nor held.
     pub async fn write_agent_input_with_lease(
         self: &Arc<Self>,
         input: &[u8],
@@ -550,10 +551,17 @@ impl BgShell {
         };
         if !hold {
             self.flush_agent_queue().await?;
-            return self
+        }
+        // Judged after what is already written or held, which is what it will follow.
+        if let Some(refusal) = self.typed_refusal(self.held_agent_input(epoch), input, false) {
+            return Err(refusal);
+        }
+        if !hold {
+            let lease = self
                 .write_stdin_bytes_with_lease(input, epoch, sequence)
-                .await
-                .map(AgentInputOutcome::Written);
+                .await?;
+            self.record_agent_input(input);
+            return Ok(AgentInputOutcome::Written(lease));
         }
         if input.len() > 65536 {
             return Err("process input exceeds 65536 bytes".into());
@@ -613,6 +621,14 @@ impl BgShell {
                 ));
                 continue;
             }
+            // Judged again now that it is really written.
+            if let Some(refusal) = self.typed_refusal(Vec::new(), &queued.bytes, false) {
+                self.report_lost_input(format!(
+                    "{} bytes of held input were dropped: {refusal}",
+                    queued.bytes.len()
+                ));
+                continue;
+            }
             if let Err(error) = self.write_stdin_bytes(&queued.bytes).await {
                 let lost: usize =
                     queued.bytes.len() + remaining.map(|q| q.bytes.len()).sum::<usize>();
@@ -621,6 +637,7 @@ impl BgShell {
                 ));
                 return Err(error);
             }
+            self.record_agent_input(&queued.bytes);
             if acknowledged_after(queued.sequence) >= lease.last_acked_input_sequence {
                 lease.last_acked_input_sequence = acknowledged_after(queued.sequence);
             }
@@ -805,8 +822,6 @@ impl BgShell {
                         .write_all(input)
                         .await
                         .map_err(|e| format!("write execution process stdin: {e}"))?;
-                    // Under the stdin lock, so the record keeps the order of the writes.
-                    self.record_typed_input(input);
                     return stdin
                         .flush()
                         .await

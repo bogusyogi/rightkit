@@ -106,19 +106,18 @@ async fn keys_that_join_words_do_not_hide_a_catastrophic_command() {
 }
 
 #[tokio::test]
-async fn editing_keys_mixed_with_text_are_refused() {
+async fn erase_keys_do_not_hide_a_catastrophic_command() {
     for (name, input) in [
         ("backspace", "rm -rf /x\u{7f}\n"),
         ("kill-word", "rm -rf /x\u{17}\n"),
-        ("insert", "m -rf /\u{1}r\n"),
     ] {
-        assert_refused(name, input, "line-editing keys").await;
+        assert_refused(name, input, "Blocked by destructive guard").await;
     }
 }
 
 #[tokio::test]
 async fn ordinary_interactive_input_reaches_the_process() {
-    // Answers, Ctrl-C, Escape, arrows, a lone erase key, and end of input after a line.
+    // Answers, Ctrl-C, Escape, arrows, editor and pager keys, and end of input after a line.
     let inputs = [
         "y\n",
         "yes\r",
@@ -134,6 +133,8 @@ async fn ordinary_interactive_input_reaches_the_process() {
         "\u{7f}yes\n",
         "hello\n\u{4}",
         "\u{1b}:wq\r",
+        "\u{19}",
+        "jj\u{1b}[D\u{2}\u{b}",
     ];
     for (index, input) in inputs.into_iter().enumerate() {
         let result = type_into_background_shell(&format!("ordinary-{index}"), input).await;
@@ -201,41 +202,31 @@ async fn type_in_calls(name: &str, chunks: &[&str]) -> Vec<ToolResult> {
 }
 
 #[tokio::test]
-async fn a_command_split_over_calls_is_refused_before_its_last_part_is_sent() {
-    let cases: [(&str, &[&str], &str); 8] = [
-        ("split", &["rm -rf ", "/\n"], "Blocked by destructive guard"),
+async fn the_guard_reads_what_was_typed_since_the_last_line_end() {
+    let cases: [(&str, &[&str], &str); 6] = [
+        ("line", &["rm -rf ", "/\n"], "Blocked by destructive guard"),
         (
-            "split-backspace",
+            "line-backspace",
             &["rm -rf /x", "\u{7f}\n"],
             "Blocked by destructive guard",
         ),
         (
-            "split-kill-line",
+            "line-kill-line",
             &["echo ", "\u{15}rm -rf ", "/\n"],
             "Blocked by destructive guard",
         ),
         (
-            "split-kill-word",
+            "line-kill-word",
             &["rm -rf /x", "\u{17}\n"],
             "Blocked by destructive guard",
         ),
         (
-            "split-continued",
-            &["rm -rf \\\n", "/\n"],
-            "Blocked by destructive guard",
-        ),
-        (
-            "split-quote",
+            "line-quote",
             &["echo \"\n", "\"; rm -rf /\n"],
             "Blocked by destructive guard",
         ),
         (
-            "split-insert",
-            &["m -rf /", "\u{1}", "r\n"],
-            "line-editing keys",
-        ),
-        (
-            "split-kill-all",
+            "line-kill-all",
             &["kill -9 ", "-1\n"],
             "owning-process-protection",
         ),
@@ -256,7 +247,7 @@ async fn a_command_split_over_calls_is_refused_before_its_last_part_is_sent() {
 }
 
 #[tokio::test]
-async fn ordinary_split_input_reaches_the_process() {
+async fn an_unfinished_line_that_passes_the_guard_reaches_the_process() {
     let cases: [&[&str]; 7] = [
         &["ec", "ho hi\n"],
         &["rm -rf ", "build\n"],
@@ -267,8 +258,104 @@ async fn ordinary_split_input_reaches_the_process() {
         &["it's done\n", "\u{4}"],
     ];
     for (index, chunks) in cases.into_iter().enumerate() {
-        for result in type_in_calls(&format!("split-ordinary-{index}"), chunks).await {
+        for result in type_in_calls(&format!("line-passes-{index}"), chunks).await {
             assert!(!result.is_error, "{chunks:?}: {}", result.content);
         }
     }
+}
+
+/// One `process` call of `operation` in Bypass mode.
+async fn process_call(ctx: &ToolContext, mut args: serde_json::Value, sequence: u64) -> ToolResult {
+    args["lease_epoch"] = serde_json::json!(1);
+    args["input_sequence"] = serde_json::json!(sequence);
+    ProcessTool.execute(args, ctx).await
+}
+
+/// A live `cat` on a pipe in `root`, its store and the context that types into it.
+fn cat_in(root: &std::path::Path) -> (BgStore, String, ToolContext) {
+    let _ = install_process_resource_profile(ResourceProfile::Expanded);
+    std::fs::create_dir_all(root).unwrap();
+    let store = BgStore::default();
+    let process_id = spawn_background("cat".into(), root, &store, None).unwrap();
+    let ctx = ToolContext::new(
+        "process-input-guard",
+        root,
+        PermissionMode::Bypass,
+        WorkspaceTrust::Trusted,
+    )
+    .with_background_shells(store.clone())
+    .with_durable_write_approval(true);
+    (store, process_id, ctx)
+}
+
+#[tokio::test]
+async fn end_of_input_is_judged_with_what_was_typed() {
+    let root = test_root("eof");
+    let (_store, process_id, ctx) = cat_in(&root);
+    let typed =
+        serde_json::json!({"operation": "input", "process_id": process_id, "input": "rm -rf /"});
+    let result = process_call(&ctx, typed, 0).await;
+    assert!(!result.is_error, "{}", result.content);
+    let eof = serde_json::json!({"operation": "eof", "process_id": process_id});
+    let result = process_call(&ctx, eof, 1).await;
+    assert!(result.is_error, "{}", result.content);
+    assert!(
+        result.content.contains("send the command as one line"),
+        "{}",
+        result.content
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn held_input_is_judged_again_when_it_is_written() {
+    rightkit_agent_coding_tools::shell::set_shell_exec_boundary_guard(true);
+    let root = test_root("held");
+    let (store, process_id, ctx) = cat_in(&root);
+    std::fs::write(root.join("held.sh"), "echo ok\n").unwrap();
+    let shell = store.lock().unwrap().get(&process_id).cloned().unwrap();
+    shell.set_human_attached(true);
+    shell.note_human_input();
+
+    let typed = serde_json::json!({"operation": "input", "process_id": process_id, "input": "sh held.sh\n"});
+    let result = process_call(&ctx, typed, 0).await;
+    assert!(!result.is_error, "{}", result.content);
+    assert!(result.content.contains("queued"), "{}", result.content);
+    // The file the held line runs changes before the line is written.
+    std::fs::write(root.join("held.sh"), "rm -rf /\n").unwrap();
+
+    let mut failures = Vec::new();
+    for _ in 0..200 {
+        failures = shell.take_input_failures();
+        if !failures.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.contains("Blocked by destructive guard")),
+        "{failures:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn held_input_is_judged_after_the_input_held_before_it() {
+    let root = test_root("held-split");
+    let (store, process_id, ctx) = cat_in(&root);
+    let shell = store.lock().unwrap().get(&process_id).cloned().unwrap();
+    shell.set_human_attached(true);
+    shell.note_human_input();
+
+    let first =
+        serde_json::json!({"operation": "input", "process_id": process_id, "input": "rm -rf "});
+    let result = process_call(&ctx, first, 0).await;
+    assert!(!result.is_error, "{}", result.content);
+    let second =
+        serde_json::json!({"operation": "input", "process_id": process_id, "input": "~\n"});
+    let result = process_call(&ctx, second, 1).await;
+    assert!(result.is_error, "{}", result.content);
+    let _ = std::fs::remove_dir_all(&root);
 }

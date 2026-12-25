@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Security and memory fixed, not compiled: typed `process` input was judged one call at a time, so `rm -rf ` then `/` in a second call passed the destructive guard; the unfinished command of each process is now judged with the new input (editing keys and line continuations applied) and refused before it is sent. A background command that exited between turns kept its whole workspace reading until the next turn; only the changed file names are kept now. Not compiled.
+- Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.
 
 - Security fixed, not compiled: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked. Not compiled.
 - Security fixed, not compiled: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not. Not compiled.
