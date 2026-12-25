@@ -2,8 +2,7 @@
 //! without the id (and hash) the card showed. Nothing here reaches Gmail or a real data folder.
 
 use super::*;
-use crate::agent::access::LOCKED_MESSAGE;
-use crate::test_support::engine_ctx;
+use crate::test_support::{engine_ctx, locked_label};
 use rightkit_app_lock::AppLockRuntime;
 use serde_json::json;
 
@@ -48,7 +47,7 @@ fn a_locked_app_refuses_every_decision_with_the_gate_message() {
     let e = engine(AppLockRuntime::locked(None));
     for name in NAMES {
         let err = e.call(name, params(name)).unwrap_err();
-        assert_eq!(err, EngineError::Failed(LOCKED_MESSAGE.into()), "{name}");
+        assert_eq!(err, EngineError::Failed(locked_label().into()), "{name}");
     }
 }
 

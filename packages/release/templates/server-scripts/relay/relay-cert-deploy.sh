@@ -9,7 +9,8 @@ die() { echo "relay-cert-deploy: $*" >&2; exit 1; }
 
 [ "$SRC" = "/etc/letsencrypt/live/$NAME" ] || die "$SRC is not the relay's certificate"
 openssl x509 -in "$SRC/fullchain.pem" -noout -checkhost "$NAME" | grep -q 'does match' || die "the new certificate does not name $NAME"
-openssl x509 -in "$SRC/fullchain.pem" -noout -checkend 86400 >/dev/null || die "the new certificate ends within a day"
+# 86401: OpenSSL 4 passes -checkend N when exactly N seconds are left; a full day left or less is refused everywhere.
+openssl x509 -in "$SRC/fullchain.pem" -noout -checkend 86401 >/dev/null || die "the new certificate ends within a day"
 [ "$(openssl x509 -in "$SRC/fullchain.pem" -noout -pubkey)" = "$(openssl pkey -in "$SRC/privkey.pem" -pubout)" ] || die "the new key and certificate do not match"
 
 ending=0

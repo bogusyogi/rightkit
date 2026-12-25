@@ -48,19 +48,14 @@ func Path(t testing.TB, name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	// Cargo puts a program built for a named target one folder deeper.
-	var found []string
-	for _, pattern := range []string{filepath.Join(dir, "release", name), filepath.Join(dir, "*", "release", name)} {
-		paths, err := filepath.Glob(pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
-		found = append(found, paths...)
+	// Cargo puts a program built for a named target (CARGO_BUILD_TARGET, which the gate sets) one folder
+	// deeper. Only that one place is this run's build: the folder keeps what earlier layouts left.
+	// An empty CARGO_BUILD_TARGET adds no folder to the path.
+	path := filepath.Join(dir, os.Getenv("CARGO_BUILD_TARGET"), "release", name)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("no built %s: %v", name, err)
 	}
-	if len(found) != 1 {
-		t.Fatalf("want one built %s below %s, found %q", name, dir, found)
-	}
-	return found[0]
+	return path
 }
 
 // Out is how one process ended.

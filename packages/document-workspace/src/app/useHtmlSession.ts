@@ -333,7 +333,7 @@ export function useHtmlSession({
           }
         }
       }
-      let entryText = editsRef.current[entryPath];
+      let entryText: string | undefined = editsRef.current[entryPath];
       for (const p of pages) {
         if (!(await saveHtmlPage(entryPath, p.path, options))) return false;
         if (p.isEntry) entryText = savedEntryTextRef.current.get(entryPath);

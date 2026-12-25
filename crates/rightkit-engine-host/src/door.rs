@@ -544,12 +544,23 @@ mod tests {
         assert_eq!(door().identified(&declared("cli")).unwrap(), "cli");
     }
 
-    /// The test program runs from `deps`: naming that folder makes the engine count as installed,
-    /// so the caller is checked and fails.
+    /// A door whose helpers folder is the one the test program runs from, whatever Cargo's build
+    /// layout calls it: the engine counts as installed, so the caller is checked and fails.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn door_where_installed() -> Door {
+        let program = std::env::current_exe()
+            .and_then(std::fs::canonicalize)
+            .unwrap();
+        let folder = program.parent().and_then(|p| p.file_name()).unwrap();
+        door_in(folder.to_str().unwrap().to_owned().leak())
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_caller_that_fails_verification_is_refused_where_it_must_be_identified() {
-        let refused = door_in("deps").identified(&declared("window")).unwrap_err();
+        let refused = door_where_installed()
+            .identified(&declared("window"))
+            .unwrap_err();
         assert_eq!(refused.code, "request_not_allowed");
     }
 
@@ -558,13 +569,11 @@ mod tests {
         assert_eq!(door().caller_label(&declared("cli")), "cli");
     }
 
-    /// The test program runs from `deps`: naming that folder makes the engine count as installed,
-    /// so the caller is checked and fails.
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_caller_that_fails_verification_is_labelled_unverified() {
         assert_eq!(
-            door_in("deps").caller_label(&declared("window")),
+            door_where_installed().caller_label(&declared("window")),
             UNVERIFIED
         );
     }

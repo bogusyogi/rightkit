@@ -88,6 +88,8 @@ mod tests {
             std::env::temp_dir().join(format!("rightkit-disk-cleanup-bulk-{}", std::process::id()));
         let _ = fs::remove_dir_all(&scratch);
         fs::create_dir_all(&scratch).unwrap();
+        // macOS temp_dir() sits under the /var link, and listing refuses link components.
+        let scratch = fs::canonicalize(&scratch).unwrap();
         for name in ["alpha.txt", "beta.bin", "gamma.log"] {
             fs::write(scratch.join(name), vec![7u8; 1_500]).unwrap();
         }

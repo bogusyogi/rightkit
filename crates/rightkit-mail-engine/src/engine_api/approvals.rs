@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{finish, parse, EngineCtx, EngineError, Handler};
+use crate::agent::access::LOCKED_MESSAGE;
 use crate::agent::approval::{self, SystemClock};
 use crate::agent::attach_path::FsFiles;
 use crate::agent::export;
@@ -54,9 +55,19 @@ struct ApproveParams {
     content_hash: String,
 }
 
+/// The gateway names a locked app in generic words; the shell's user reads the app's own text,
+/// the one every other engine method refuses with.
+fn app_text(e: String) -> String {
+    if e == LOCKED_MESSAGE {
+        crate::host::host().labels.locked.to_string()
+    } else {
+        e
+    }
+}
+
 /// Pending approvals for the queue (no content). Sweeps expired ones first.
 fn pending(ctx: &EngineCtx, _params: Value) -> Result<Value, EngineError> {
-    finish(approval::pending(ctx.state(), &SystemClock))
+    finish(approval::pending(ctx.state(), &SystemClock).map_err(app_text))
 }
 
 /// The card for one approval: what Gmail holds for the draft right now (a delete: the thread,
@@ -65,13 +76,8 @@ fn card(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: IdParams = parse(CARD, params)?;
     let mailer = GmailMailer::new(ctx.state_provider());
     let files = FsFiles::new(export::root_in(ctx.data_dir()));
-    finish(approval::card(
-        ctx.state(),
-        &mailer,
-        &files,
-        &SystemClock,
-        &p.id,
-    ))
+    let card = approval::card(ctx.state(), &mailer, &files, &SystemClock, &p.id);
+    finish(card.map_err(app_text))
 }
 
 /// The user clicked Approve on the card that showed `content_hash`.
@@ -80,7 +86,7 @@ fn approve(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let mailer = GmailMailer::new(ctx.state_provider());
     let trasher = GmailTrasher::new(ctx.state_provider());
     let files = FsFiles::new(export::root_in(ctx.data_dir()));
-    finish(approval::approve(
+    let decided = approval::approve(
         ctx.state(),
         &mailer,
         &trasher,
@@ -88,11 +94,12 @@ fn approve(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
         &SystemClock,
         &p.id,
         &p.content_hash,
-    ))
+    );
+    finish(decided.map_err(app_text))
 }
 
 /// The user clicked Deny.
 fn deny(ctx: &EngineCtx, params: Value) -> Result<Value, EngineError> {
     let p: IdParams = parse(DENY, params)?;
-    finish(approval::deny(ctx.state(), &SystemClock, &p.id))
+    finish(approval::deny(ctx.state(), &SystemClock, &p.id).map_err(app_text))
 }

@@ -229,7 +229,13 @@ fn windows_current_readiness_requires_the_complete_fileset() {
 #[test]
 fn macos_keeps_the_retired_bundle_until_the_current_is_verified_then_reclaims_it() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+    // macOS reaches its temp folder through a link, which the confined delete refuses.
+    let root = if cfg!(unix) {
+        temp.path().canonicalize().unwrap()
+    } else {
+        temp.path().to_path_buf()
+    };
+    let root = root.as_path();
     let previous = root.join(model_paths::MACOS_TDT_PREVIOUS_SUBDIR);
     let current = root.join(model_paths::MACOS_TDT_CURRENT_SUBDIR);
 

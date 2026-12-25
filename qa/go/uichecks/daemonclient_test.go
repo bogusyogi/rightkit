@@ -232,9 +232,11 @@ var daemonRawCalls = map[string]int{
 	daemonComponents + "components/review/runChangesClient.ts":   1,
 	daemonHooks + "hooks/useWorkspaceStartupProjection.ts":       1,
 	"packages/agent-ui-web/src/contexts/DaemonContext.tsx":       1,
-	"packages/agent-ui-web/src/contexts/SessionContext.tsx":      6,
-	daemonWorkbench + "components/runtime/contextAdmission.ts":   4,
-	daemonWorkbench + "components/runtime/contextStatus.ts":      1,
+	// The web client has no generated client: it depends on React alone. The seventh request is the
+	// event stream's catch-up page, which shares the stream's abort signal.
+	"packages/agent-ui-web/src/contexts/SessionContext.tsx":    7,
+	daemonWorkbench + "components/runtime/contextAdmission.ts": 4,
+	daemonWorkbench + "components/runtime/contextStatus.ts":    1,
 }
 
 var (

@@ -578,6 +578,20 @@ pub fn export_encrypted_copy(
     export_encrypted_from(&conn, destination, key)
 }
 
+/// The file name `ATTACH` is given. It opens with the flags of the connection,
+/// `SQLITE_OPEN_NOFOLLOW` among them, which also counts a link in a directory on the path (macOS
+/// `/var` is one), so on Unix the directory is canonicalized, as rightkit-db does for the store it
+/// opens. A link at the file name itself stays refused.
+fn attach_target(path: &Path) -> String {
+    #[cfg(unix)]
+    if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(folder) = std::fs::canonicalize(folder) {
+            return folder.join(name).to_string_lossy().into_owned();
+        }
+    }
+    path.to_string_lossy().into_owned()
+}
+
 fn export_encrypted_from(
     conn: &Connection,
     destination: &Path,
@@ -585,7 +599,7 @@ fn export_encrypted_from(
 ) -> rusqlite::Result<()> {
     conn.execute(
         &format!("ATTACH DATABASE ?1 AS sealed KEY {}", key_literal(key)),
-        [destination.to_string_lossy().as_ref()],
+        [attach_target(destination)],
     )?;
     conn.query_row("SELECT sqlcipher_export('sealed')", [], |_| Ok(()))?;
     let version: i64 = conn.query_row("PRAGMA main.user_version", [], |row| row.get(0))?;
@@ -610,7 +624,7 @@ pub fn export_plaintext_copy(
         .map_err(sqlite_error)?;
     conn.execute(
         "ATTACH DATABASE ?1 AS plain KEY ''",
-        [destination.to_string_lossy().as_ref()],
+        [attach_target(destination)],
     )?;
     conn.query_row("SELECT sqlcipher_export('plain')", [], |_| Ok(()))?;
     let version: i64 = conn.query_row("PRAGMA main.user_version", [], |row| row.get(0))?;

@@ -206,6 +206,11 @@ impl SpringAnim {
         }
         f64::from(SPRING_MAX_SECS) * 1000.0
     }
+
+    /// Milliseconds of motion still to run at `now_ms`; `0` once the spring is settled.
+    pub(crate) fn settle_remaining_ms(&self, now_ms: f64) -> f64 {
+        (self.start_ms + self.settle_after_ms() - now_ms).max(0.0)
+    }
 }
 
 /// Pose of an aux card (hint or clip) at one instant.

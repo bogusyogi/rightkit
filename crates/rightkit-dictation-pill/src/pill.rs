@@ -196,13 +196,15 @@ impl PillModel {
         let params = self.capsule_params();
         self.size_w.retarget(to.0, ms, params);
         self.size_h.retarget(to.1, ms, params);
-        let settle = self
+        // What is left of the motion, not its whole length: a retarget to the same size does
+        // not restart the springs, so a settled capsule asks for no wake.
+        let remaining = self
             .size_w
-            .settle_after_ms()
-            .max(self.size_h.settle_after_ms());
-        if settle > 0.0 {
+            .settle_remaining_ms(ms)
+            .max(self.size_h.settle_remaining_ms(ms));
+        if remaining > 0.0 {
             // A technical margin (not a product value) so the timer fires after the last frame.
-            self.note_settle(after_secs(now, settle / 1000.0 + 0.03));
+            self.note_settle(after_secs(now, remaining / 1000.0 + 0.03));
         }
     }
 

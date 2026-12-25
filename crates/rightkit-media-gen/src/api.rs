@@ -2829,7 +2829,7 @@ mod tests {
             .unwrap()
             .read(|c| {
                 Ok(
-                    c.query_row("SELECT COUNT(*) FROM genright_spend_attempts", [], |r| {
+                    c.query_row("SELECT COUNT(*) FROM media_gen_spend_attempts", [], |r| {
                         r.get(0)
                     })?,
                 )

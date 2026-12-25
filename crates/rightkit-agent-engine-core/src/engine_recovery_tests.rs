@@ -1528,7 +1528,8 @@ fn said(engine: &SessionEngine) -> String {
 }
 
 fn observed(engine: &SessionEngine) -> String {
-    serde_json::to_string(&engine.conduit.events_after(-1)).expect("events")
+    // Cursor 0 is the start; a lower one asks for events that never existed and replays nothing.
+    serde_json::to_string(&engine.conduit.events_after(0)).expect("events")
 }
 
 /// A command that leaves the folder `ran` behind when it starts.

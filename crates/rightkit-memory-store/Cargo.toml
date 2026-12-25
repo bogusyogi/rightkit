@@ -25,3 +25,7 @@ thiserror = { version = "2" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
+
+[dev-dependencies]
+# The host picks the SQLCipher provider on rightkit-db. The crate's own tests seal stores, so they link one.
+rightkit-db = { version = "0.5.12", features = ["sqlcipher-libtomcrypt"], path = "../rightkit-db" }

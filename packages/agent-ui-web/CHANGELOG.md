@@ -4,7 +4,7 @@
 - New subpath `components/transcriptRules` (`messageBody`, `approvalToolCallId`) and `diffLineMarker` in `components/diffParse`, moved from a host. Not compiled.
 
 - `markdownParser` exports `listItems`: a list block split back into its items. Not compiled.
-- New subpath `components/useComposer`: the command list, draft and images, slash command or message on submit, and a failed draft given back. Not compiled.
+- New subpath `components/useComposer`: the command list, draft and images, slash command or message on submit, and a failed draft given back. The host passes `listCommands` and `runCommand`, from its daemon's generated client. Not compiled.
 - After the stream asked for a resync, the events and approvals missed were skipped, and the next one could be lost too. They are now read from the daemon's log before the stream resumes. Not compiled.
 - An answer could appear twice when a notice was added under it while it was being written. It now stays one row, and text before a tool call keeps its own. Not compiled.
 - The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.

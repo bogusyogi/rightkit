@@ -1692,12 +1692,13 @@ mod dispatcher_tests {
             std::thread::spawn(move || d.call("hold", &json!({}), false, &sink).is_ok())
         };
         set.entered.wait();
-        let refused = d.call("ping", &json!({}), false, &sink).unwrap_err();
+        let refused = d.call("engine.init", &json!({}), false, &sink).unwrap_err();
         assert_eq!((refused.code.as_str(), refused.retryable), ("busy", true));
+        assert!(d.call("ping", &json!({}), false, &sink).is_ok());
         assert!(d.call("shutdown", &json!({}), false, &sink).is_ok());
         set.release.wait();
         assert!(held.join().unwrap());
-        assert!(d.call("ping", &json!({}), false, &sink).is_ok());
+        assert!(d.call("engine.init", &json!({}), false, &sink).is_ok());
         assert_eq!(d.queue_depth(), 0);
     }
 

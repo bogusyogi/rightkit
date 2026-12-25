@@ -1,9 +1,11 @@
 import { useEffect, useState, type ClipboardEvent } from 'react'
-import { daemonFetch, daemonHeaders, useDaemon } from '../contexts/DaemonContext.js'
+import { useDaemon } from '../contexts/DaemonContext.js'
 import { UnconfirmedMessageError, useSession, type Attachment } from '../contexts/SessionContext.js'
 import { filesToAttachments, imageFilesFromClipboard, matchCommands, type CommandInfo } from './inputBarHelpers.js'
 
 export interface ComposerOptions {
+  /** The daemon's slash commands, read through its generated client. */
+  listCommands: () => Promise<CommandInfo[]>
   /** Runs a slash command; `output` is null when there is nothing to show. */
   runCommand: (text: string) => Promise<{ success: boolean; output: string | null }>
   /** The transcript line for a command that failed or a message not confirmed, in the host's words. */
@@ -14,7 +16,7 @@ export interface ComposerOptions {
  * The message box of a browser client: the daemon's commands (none when they cannot be read), the
  * draft and its images, slash command or message on submit, and a draft given back when it failed.
  */
-export function useComposer({ runCommand, failureText }: ComposerOptions) {
+export function useComposer({ listCommands, runCommand, failureText }: ComposerOptions) {
   const { base, token } = useDaemon()
   const { busy: sending, send, lateNonce, appendAssistant } = useSession()
   const [commandRunning, setCommandRunning] = useState(false)
@@ -28,15 +30,15 @@ export function useComposer({ runCommand, failureText }: ComposerOptions) {
 
   useEffect(() => {
     let cancelled = false
-    daemonFetch(`${base}/commands`, { headers: daemonHeaders(token) })
-      .then(res => (res.ok ? res.json() : []))
-      .then((rows: CommandInfo[]) => {
+    listCommands()
+      .then(rows => {
         if (!cancelled) setCommands(rows)
       })
       .catch(() => {
         if (!cancelled) setCommands([])
       })
     return () => { cancelled = true }
+    // Read again only for another daemon or token: a host's inline function is new on every render.
   }, [base, token])
 
   // A message given back as unconfirmed did arrive: take it out of the box again, unless it was edited.

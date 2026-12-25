@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: sealing a store, and `export_encrypted_copy` and `export_plaintext_copy`, failed with `unable to open database` when a directory on the path was a link (macOS `/var` is one). A link at the destination's own name is still refused. Not compiled.
 
 - Fixed: two requests replaying the same queued context events no longer fail the slower one (`membrane event outbox acknowledgement conflict`), which could also stop a store from opening. Not compiled.
 - Fixed: sealing the store encrypts the upgrade backups beside it (`<store>.pre-*.bak`) too; they stayed readable without the key. `seal_unfinished` reports such a backup beside an encrypted store, so a store sealed earlier is settled at the next start. Not compiled.

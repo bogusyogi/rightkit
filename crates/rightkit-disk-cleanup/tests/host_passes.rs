@@ -15,7 +15,8 @@ fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rk-host-passes-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    // macOS temp_dir() sits under the /var link, and the history store refuses link components.
+    std::fs::canonicalize(dir).unwrap()
 }
 
 /// An unfinished scan of `/data` with one folder too small to keep in history.

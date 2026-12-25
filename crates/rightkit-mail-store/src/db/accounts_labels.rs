@@ -207,7 +207,8 @@ pub fn set_thread_read(conn: &Connection, account_id: &str, thread_id: &str) -> 
         params![account_id, thread_id],
     )
     .map_err(|e| format!("mark thread read: {e}"))?;
-    Ok(())
+    // The UNREAD view lists by label, and a rollup rebuild reads the messages' labels.
+    local_drop_label(conn, account_id, thread_id, "UNREAD")
 }
 /// Mark every message in a thread unread (local state).
 pub fn set_thread_unread(
@@ -225,7 +226,7 @@ pub fn set_thread_unread(
         params![account_id, thread_id],
     )
     .map_err(|e| format!("mark thread unread: {e}"))?;
-    Ok(())
+    local_add_label(conn, account_id, thread_id, "UNREAD")
 }
 /// Marks a reply of a muted thread that Gmail has in the inbox and this store keeps out; the
 /// row's value is the thread id. `<prefix><account>:<message>`.
