@@ -254,6 +254,9 @@ pub struct HostCredentials {
     state_root: Option<PathBuf>,
     route_names: Vec<String>,
     env: BTreeMap<String, String>,
+    /// Names saved or removed in this run: the start-up copy of the environment no longer speaks
+    /// for them.
+    replaced: Mutex<BTreeSet<String>>,
     dotenv: Mutex<BTreeMap<String, String>>,
     dotenv_error: Mutex<Option<String>>,
 }
@@ -389,6 +392,7 @@ impl HostCredentials {
             state_root: state_root.map(Path::to_path_buf),
             route_names: route_names.into_iter().collect(),
             env,
+            replaced: Mutex::default(),
             dotenv: Mutex::new(dotenv),
             dotenv_error: Mutex::new(dotenv_error),
         }
@@ -435,7 +439,12 @@ impl HostCredentials {
         if self.has_store() {
             return Ok(None);
         }
-        if let Some(value) = self.env.get(name) {
+        let replaced = self
+            .replaced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(name);
+        if let Some(value) = self.env.get(name).filter(|_| !replaced) {
             return Ok(Some(HostKey {
                 value: value.clone(),
                 source: HostKeySource::Environment,
@@ -588,6 +597,10 @@ impl HostCredentials {
         }
         rightkit_fs::atomic_write_private(&path, text.as_bytes())
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        self.replaced
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_string());
         let mut map = self
             .dotenv
             .lock()
