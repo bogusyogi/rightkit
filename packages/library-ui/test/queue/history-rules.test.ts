@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openJobSignIn } from "../../src/queue/controllers/useJobSignIn.ts";
+import { openJobSignIn, takesImportedCookies } from "../../src/queue/controllers/useJobSignIn.ts";
 import { historyEmptyReason, loadedRowsNotice } from "../../src/queue/lib/historyPage.ts";
 import { videoQualityOptions } from "../../src/queue/lib/mediaSelection.ts";
 import { accountState, ingestDoctorChecks, speechRuntimeState } from "../../src/queue/lib/statusState.ts";
@@ -51,6 +51,13 @@ test("a job's sign-in is opened with its own link and a failure is reported", as
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, [["instagram", "b"]]);
   assert.deepEqual(errors, ["no browser"]);
+});
+
+test("cookie import is offered for Instagram as the engine names it", () => {
+  assert.equal(takesImportedCookies("Instagram"), true);
+  assert.equal(takesImportedCookies("instagram"), true);
+  assert.equal(takesImportedCookies("YouTube"), false);
+  assert.equal(takesImportedCookies(null), false);
 });
 
 test("4K and source quality are locked without Pro", () => {

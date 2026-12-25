@@ -23,6 +23,11 @@ export function openJobSignIn(
   client.signIn(job.needs_auth, job.input).catch((e) => onError(formatInvokeError(e)));
 }
 
+/** Whether the engine takes imported cookies for what a job needs. It names the platform ("Instagram"). */
+export function takesImportedCookies(needsAuth: string | null | undefined): boolean {
+  return needsAuth?.toLowerCase() === "instagram";
+}
+
 /** Sign-in and cookie import for a job that needs authentication. */
 export function useJobSignIn(args: {
   client: JobSignInClient;
@@ -79,7 +84,7 @@ export function useJobSignIn(args: {
 
   return {
     /** The engine takes imported cookies for this platform only; show the import controls on it. */
-    canImportCookies: job.needs_auth === "instagram",
+    canImportCookies: takesImportedCookies(job.needs_auth),
     cookieText,
     setCookieText,
     importing,
