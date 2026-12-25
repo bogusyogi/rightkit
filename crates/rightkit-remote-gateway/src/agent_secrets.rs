@@ -399,24 +399,20 @@ fn valid_host(host: &str) -> Option<String> {
 /// (a page the host app will not type into).
 pub fn host_of(url: &str) -> Option<String> {
     let url = url.trim();
-    let rest = url
-        .get(..8)
-        .filter(|p| p.eq_ignore_ascii_case("https://"))?;
-    let rest = &url[rest.len()..];
-    if !url.is_ascii() || url.chars().any(|c| c.is_control() || c == ' ' || c == '\\') {
+    if !url.is_ascii()
+        || !url
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         return None;
     }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') || authority.contains('[') {
+    // Spaces, control characters, backslashes and a host that could be read two ways are
+    // refused by the reader.
+    let target = rightkit_http::parse_url_target(url).ok()?;
+    if target.has_userinfo() || target.port() != 443 {
         return None;
     }
-    let host = match authority.split_once(':') {
-        None => authority,
-        Some((host, "443")) => host,
-        Some(_) => return None,
-    };
-    valid_host(host)
+    valid_host(target.host())
 }
 
 struct Page {

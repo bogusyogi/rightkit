@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.0
+- Security, not compiled or run: `LoopbackOrigin::parse` reads the origin with the `url` crate (new dependency of `browser`).
 - Additive, moved from an app's UI suite, not compiled or run: `Control::poll_js`, `eval_located`, `wait_located`, `invoke_command`, `engine_call`, `fill_field`, `select_field`, `field_value`, `click_field`; `page::needle`, `page::re`, `page::FINISH_ANIMATIONS_JS`. `LiveApp::invoke_within` and its waits use them; each invocation now has its own reply slot in the page. `engine_call` retries only a supervisor refusal (`not_ready`, `engine_not_running`).
 - Additive, moved from an app's UI suite, not compiled or run: `model_store` (`named_store`, `read_unchanged`, `IsolatedSuite`, `isolate`: the owner's model store read with a before and after check, private copies linked into an isolated suite); `Control::click_settled` (a click that waits for stillness and checks nothing covers the target); `installed::is_installed_product` (refusal that ignores installed-QA mode); `embedded::run_data_store_identifier` (one WebKit data store per QA run).
 - Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.

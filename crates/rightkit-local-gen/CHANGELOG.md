@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.5
+- Security (not compiled): whether a URL is loopback (and skips the proxy) is read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
 
 - Fixed, not compiled: `http::Http` calls `127.0.0.1`, `localhost` and `::1` without a proxy. With `HTTP_PROXY` set and no `NO_PROXY`, the local image server never became ready.
 - `machine::report` says `"state": "unknown"` with the `error` when the machine lock cannot be checked, instead of `"free"`.

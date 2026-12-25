@@ -254,39 +254,15 @@ fn normalize_loopback_host(host: &str) -> Option<String> {
     Some(inner.to_ascii_lowercase())
 }
 
-/// Host (lowercase, no brackets, no trailing dot) and port of an `http` or `https` URL's
-/// authority. `None` for any other scheme, for userinfo, and for an unparsable port.
+/// Host (lowercase, no brackets, no trailing dot) and port of an `http` or `https` URL, as the
+/// client reads it. `None` for any other scheme, for userinfo, and for a URL it cannot read.
 #[cfg_attr(not(feature = "dev-worker-override"), allow(dead_code))]
 pub(crate) fn url_host_port(url: &str) -> Option<(String, u16)> {
-    let (scheme, rest) = url.split_once("://")?;
-    let default_port = if scheme.eq_ignore_ascii_case("http") {
-        80
-    } else if scheme.eq_ignore_ascii_case("https") {
-        443
-    } else {
-        return None;
-    };
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.contains('@') {
+    let target = rightkit_http::parse_url_target(url).ok()?;
+    if !matches!(target.scheme(), "http" | "https") || target.has_userinfo() {
         return None;
     }
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(v6) => {
-            let (host, after) = v6.split_once(']')?;
-            let port = match after.strip_prefix(':') {
-                Some(p) => p.parse::<u16>().ok()?,
-                None if after.is_empty() => default_port,
-                None => return None,
-            };
-            (host, port)
-        }
-        None => match authority.rsplit_once(':') {
-            Some((host, p)) if !host.contains(':') => (host, p.parse::<u16>().ok()?),
-            Some(_) => return None,
-            None => (authority, default_port),
-        },
-    };
-    Some((normalize_loopback_host(host)?, port))
+    Some((normalize_loopback_host(target.host())?, target.port()))
 }
 
 /// A vetted client plus what a download adds to it: the per-read idle limit, the retry count
@@ -714,6 +690,11 @@ mod tests {
             ("127.0.0.1:8787", None),
             ("http:///x", None),
             ("http://::1/x", None),
+            ("http://localhost%2Eevil.example/", None),
+            ("http://ｌｏｃａｌｈｏｓｔ/", None),
+            ("http://localhost\\@evil.example/", None),
+            ("http://127.1/", None),
+            ("http:localhost", None),
         ];
         for (url, want) in cases {
             assert_eq!(

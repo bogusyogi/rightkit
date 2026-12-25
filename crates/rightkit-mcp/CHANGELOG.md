@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.0 (unpublished)
+- Security (not compiled): a saved `local_dev` trust is checked again on each load; an HTTP or SSE server that is not on a loopback host loads as `remote_unreviewed`.
 
 - **Security:** a server's channel, mutating and trust limits also apply when it is named as in a qualified tool name. The gates asked for `my_server`, the row was kept under `My-Server`, and a miss counts as allowed, so a server limited to `desktop` could be called from any channel. `is_channel_allowed`, `is_mutating_allowed`, `channel_permissions` and `trust_policy` accept both names; when servers share the cleaned name, the channel and mutating gates take the strictest row. A tool of a server such as `foo-`, whose qualified name reads as server `foo` and could never be called, is no longer listed. Not compiled. (audit 031-1b)
 - **Security:** a stored sign-in token is attached, probed and refreshed only at the host the HTTP client would call. `url_origin` read a URL such as `https://evil.example\@good.example/` as `good.example`, so a trusted workspace's `.mcp.json` could have the token for `good.example` sent elsewhere. A URL with a user name or password no longer has an origin and gets no token. New `McpOAuthTokens::{bearer_for_server, revocation_url}`; **breaking:** `revoke_oauth_tokens` sends the token only to an address on the host that issued it and returns whether it did. Not compiled. (audit 022-1)

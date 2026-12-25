@@ -30,37 +30,33 @@ pub struct LoopbackOrigin {
 impl LoopbackOrigin {
     /// Parse `http://127.0.0.1:5173` (a trailing path is ignored). The host must be loopback.
     pub fn parse(origin: &str) -> Result<Self> {
-        let (scheme, rest) = origin
-            .split_once("://")
-            .ok_or_else(|| Error(format!("origin '{origin}' has no scheme")))?;
-        let scheme = scheme.to_ascii_lowercase();
-        let default_port = match scheme.as_str() {
-            "http" => 80,
-            "https" => 443,
-            _ => return err(format!("origin '{origin}': scheme must be http or https")),
-        };
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.contains('@') {
+        // Read by the `url` crate, as the browser reads it.
+        if origin.chars().any(|c| c.is_control() || c == '\\') {
+            return err(format!("origin '{origin}' cannot be read"));
+        }
+        let url = url::Url::parse(origin)
+            .map_err(|e| Error(format!("origin '{origin}' cannot be read: {e}")))?;
+        let scheme = url.scheme().to_string();
+        if !matches!(scheme.as_str(), "http" | "https") {
+            return err(format!("origin '{origin}': scheme must be http or https"));
+        }
+        if !origin
+            .get(scheme.len()..)
+            .is_some_and(|rest| rest.starts_with("://"))
+        {
+            return err(format!("origin '{origin}' has no scheme"));
+        }
+        if !url.username().is_empty() || url.password().is_some() {
             return err(format!("origin '{origin}' must not carry credentials"));
         }
-        let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
-            let (h, tail) = v6
-                .split_once(']')
-                .ok_or_else(|| Error(format!("origin '{origin}': unterminated IPv6 host")))?;
-            (h.to_string(), tail.strip_prefix(':'))
-        } else {
-            match authority.rsplit_once(':') {
-                Some((h, p)) => (h.to_string(), Some(p)),
-                None => (authority.to_string(), None),
-            }
+        let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+            return err(format!("origin '{origin}' has no host"));
         };
-        let port = match port {
-            Some(p) => p
-                .parse::<u16>()
-                .map_err(|_| Error(format!("origin '{origin}': bad port '{p}'")))?,
-            None => default_port,
-        };
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         let loopback = host == "localhost"
             || host.ends_with(".localhost")
             || host

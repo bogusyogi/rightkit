@@ -95,30 +95,19 @@ pub enum FieldOrigin {
 /// does in a browser.
 pub fn origin_of_url(url: &str) -> Option<String> {
     let url = url.trim();
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
+    // The parser drops tabs and line breaks; a URL holding one is not taken.
+    if url.contains(['\t', '\n', '\r']) {
         return None;
     }
-    let authority = rest.split(['/', '\\', '?', '#']).next()?;
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host_port.is_empty() || host_port.contains(|c: char| c.is_whitespace() || c.is_control()) {
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !url
+            .get(parsed.scheme().len()..)
+            .is_some_and(|rest| rest.starts_with("://"))
+    {
         return None;
     }
-    let host_port = host_port.to_ascii_lowercase();
-    let (host, port) = match host_port.rsplit_once(':') {
-        // An IPv6 literal ends with `]`; its colons are not a port separator.
-        Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => (h, Some(p)),
-        _ => (host_port.as_str(), None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let default = if scheme == "https" { "443" } else { "80" };
-    Some(match port {
-        Some(p) if p != default => format!("{scheme}://{host}:{p}"),
-        _ => format!("{scheme}://{host}"),
-    })
+    Some(parsed.origin().ascii_serialization())
 }
 
 /// Whether a field at `observed` may take a secret meant for `expected`. `expected` is a URL or
@@ -153,6 +142,15 @@ mod origin_tests {
             ),
             ("https://good.\texample/", None),
             ("about:blank", None),
+            ("https://good%2Eexample/", Some("https://good.example")),
+            (
+                "https://bücher.example/",
+                Some("https://xn--bcher-kva.example"),
+            ),
+            ("https://good.example./", Some("https://good.example.")),
+            ("https://good.example:99999/", None),
+            ("https:good.example", None),
+            ("https:\\\\good.example", None),
         ] {
             assert_eq!(origin_of_url(url).as_deref(), origin, "{url}");
         }

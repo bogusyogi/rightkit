@@ -43,6 +43,8 @@ desktop-context = [
 
 [dependencies]
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots", optional = true }
+# The origin a secret may be typed into (`secret::origin_of_url`).
+url = "2.5"
 
 [target.'cfg(windows)'.dependencies]
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }

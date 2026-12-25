@@ -20,3 +20,4 @@ rightkit-platform-rules = { version = "0.2.0", path = "../rightkit-platform-rule
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
+rightkit-http = { version = "0.4.4", path = "../rightkit-http", default-features = false }

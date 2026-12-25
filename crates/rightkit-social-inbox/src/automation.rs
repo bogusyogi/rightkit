@@ -600,14 +600,17 @@ struct Ctx<'a> {
 /// The public base a tracked link is served from: https, or loopback http for a development daemon.
 fn link_base_ok(raw: &str) -> Result<String, Fail> {
     let base = raw.trim().trim_end_matches('/').to_string();
-    let loopback = base.strip_prefix("http://").is_some_and(|rest| {
-        let authority = rest.split('/').next().unwrap_or("");
-        !authority.contains(['@', '\\'])
-            && matches!(authority.split(':').next(), Some("127.0.0.1" | "localhost"))
+    // The host and scheme as the transport reads them; an unreadable base is refused.
+    let allowed = rightkit_http::parse_url_target(&base).is_ok_and(|target| {
+        (target.scheme() == "https" && base.starts_with("https://"))
+            || (target.scheme() == "http"
+                && base.starts_with("http://")
+                && !target.has_userinfo()
+                && matches!(target.host(), "127.0.0.1" | "localhost"))
     });
     let ok = base.chars().count() <= 200
         && !base.chars().any(|c| c.is_control() || c.is_whitespace())
-        && (base.starts_with("https://") || loopback)
+        && allowed
         && !base.contains('?')
         && !base.contains('#');
     if ok {
@@ -1046,7 +1049,20 @@ mod tests {
             "https://a.example"
         );
         assert!(link_base_ok("http://127.0.0.1:9").is_ok());
-        for bad_base in ["http://a.example", "https://a.example/?q", "https://a b"] {
+        for bad_base in [
+            "http://a.example",
+            "https://a.example/?q",
+            "https://a b",
+            "http://localhost@a.example",
+            "http://localhost%2Ea.example",
+            "http://localhost\\@a.example",
+            "http://localhost:99999",
+            "http://127.1",
+            "https:a.example",
+            "https:///a.example",
+            "https://a%2Eexample",
+            "https://bücher.example",
+        ] {
             assert!(link_base_ok(bad_base).is_err(), "{bad_base}");
         }
     }

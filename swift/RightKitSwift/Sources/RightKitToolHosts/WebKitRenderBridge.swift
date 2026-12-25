@@ -71,14 +71,22 @@ public final class WebKitRenderBridge: NSObject, WKNavigationDelegate {
         return !Self.isLoopback(host) && !Self.isPrivate(host)
     }
 
+    /// A host as the two checks below compare it: no IPv6 brackets, no trailing dot
+    /// (`localhost.` and `printer.local.` name the same hosts as without it).
+    private static func bare(_ host: String) -> String {
+        var h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        while h.hasSuffix(".") { h.removeLast() }
+        return h
+    }
+
     static func isLoopback(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let h = bare(host)
         if h == "localhost" || h.hasSuffix(".localhost") || h == "::1" { return true }
         return ipv4Octets(h)?.first == 127
     }
 
     static func isPrivate(_ host: String) -> Bool {
-        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let h = bare(host)
         if h.hasSuffix(".local") || h.hasSuffix(".internal") || h.hasSuffix(".lan") { return true }
         if let octets = ipv4Octets(h) {
             switch (octets[0], octets[1]) {

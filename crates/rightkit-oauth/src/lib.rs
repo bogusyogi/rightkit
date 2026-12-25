@@ -902,11 +902,20 @@ fn validate_token_param_name(name: &str) -> Result<(), OAuthError> {
     Ok(())
 }
 
-/// Validate an endpoint URL by parsing its authority, not by prefix. The scheme must be
-/// `https`, or `http` with the exact host `127.0.0.1`, `[::1]` or `localhost`; userinfo
-/// (`user@`), backslashes, whitespace and control characters are refused, so
-/// `http://localhost:80@attacker.example/` cannot pass as loopback.
+/// Validate an endpoint URL with `rightkit_http::parse_url_target`, so the host judged here is
+/// the host the transport connects to. The scheme must be `https`, or `http` with the exact host
+/// `127.0.0.1`, `[::1]` or `localhost`; userinfo (`user@`), backslashes, whitespace, control and
+/// non-ASCII characters are refused.
 pub(crate) fn check_endpoint(url: &str, what: &str) -> Result<(), OAuthError> {
+    check_endpoint_allowing(url, what, None)
+}
+
+/// [`check_endpoint`], and also plain `http` for `insecure_host` (any spelling of one host).
+pub(crate) fn check_endpoint_allowing(
+    url: &str,
+    what: &str,
+    insecure_host: Option<&str>,
+) -> Result<(), OAuthError> {
     let invalid = |why: &str| OAuthError::InvalidConfig(format!("{what} {why}"));
     if url
         .bytes()
@@ -916,66 +925,36 @@ pub(crate) fn check_endpoint(url: &str, what: &str) -> Result<(), OAuthError> {
             "holds whitespace, control, backslash or non-ASCII characters",
         ));
     }
-    let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return Err(invalid("must use HTTPS (or loopback in tests)"));
+    let target = rightkit_http::parse_url_target(url)
+        .map_err(|why| invalid(&format!("cannot be used: {why}")))?;
+    let https = match target.scheme() {
+        "https" => true,
+        "http" => false,
+        _ => return Err(invalid("must use HTTPS (or loopback in tests)")),
     };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') {
+    if target.has_userinfo() {
         return Err(invalid("must not carry userinfo"));
     }
-    let (host, port) = if let Some(after) = authority.strip_prefix('[') {
-        let close = after
-            .find(']')
-            .ok_or_else(|| invalid("has an unterminated IPv6 host"))?;
-        let host = &authority[..close + 2];
-        let tail = &after[close + 1..];
-        match tail {
-            "" => (host, None),
-            t => (
-                host,
-                Some(
-                    t.strip_prefix(':')
-                        .ok_or_else(|| invalid("has a malformed authority"))?,
-                ),
-            ),
-        }
-    } else {
-        match authority.split_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (authority, None),
-        }
-    };
-    if let Some(p) = port {
-        let digits = !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit());
-        if !digits || !matches!(p.parse::<u32>(), Ok(1..=65535)) {
-            return Err(invalid("has an invalid port"));
-        }
+    if target.port() == 0 {
+        return Err(invalid("has an invalid port"));
     }
-    if https {
-        let bracketed = host.starts_with('[');
-        let ok = if bracketed {
-            host.len() > 2
-                && host[1..host.len() - 1]
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
-        } else {
-            !host.is_empty()
-                && host.len() <= 253
+    let host = target.host();
+    let allowed = insecure_host
+        .and_then(rightkit_http::canonical_url_host)
+        .is_some_and(|allowed| allowed == host);
+    if https || allowed {
+        // An IPv6 literal is the only host with a colon; the parser has checked it.
+        let ok = host.contains(':')
+            || (host.len() <= 253
                 && host
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-        };
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'));
         if !ok {
             return Err(invalid("has an invalid host"));
         }
         return Ok(());
     }
-    if matches!(host, "127.0.0.1" | "[::1]" | "localhost") {
+    if matches!(host, "127.0.0.1" | "::1" | "localhost") {
         Ok(())
     } else {
         Err(invalid("must use HTTPS (or loopback in tests)"))

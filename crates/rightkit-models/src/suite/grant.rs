@@ -159,22 +159,19 @@ impl ModelGrant {
 /// non-https scheme and an empty host are refused.
 fn grant_host(worker_base: &str) -> Result<String, String> {
     let base = worker_base.trim();
-    let rest = match base.get(..8) {
-        Some(scheme) if scheme.eq_ignore_ascii_case("https://") => &base[8..],
-        _ => return Err("model grant endpoint must use https".to_string()),
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
+    if !base
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+    {
+        return Err("model grant endpoint must use https".to_string());
+    }
+    // The host as the client reads it, so the pin names the host that is called.
+    let target = rightkit_http::parse_url_target(base)
+        .map_err(|why| format!("model grant endpoint cannot be used: {why}"))?;
+    if target.has_userinfo() {
         return Err("model grant endpoint must not carry credentials".to_string());
     }
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => authority.split(':').next().unwrap_or(""),
-    };
-    if host.is_empty() {
-        return Err("model grant endpoint has no host".to_string());
-    }
-    Ok(host.to_string())
+    Ok(target.host().to_string())
 }
 
 /// First-party policy for the grant host of `worker_base`: that one host, over

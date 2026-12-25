@@ -15,7 +15,7 @@ default = []
 # port forward and teardown for an emulator or USB device. No dependencies beyond the crate's own.
 android = []
 # Chrome (CDP) targets through rightkit-browser. Off by default: it pulls tokio + chromiumoxide.
-browser = ["dep:rightkit-browser", "dep:tokio"]
+browser = ["dep:rightkit-browser", "dep:tokio", "dep:url"]
 # LEGACY, QA ONLY, NEVER SHIPPED. Withdrawn by ADR-0005 revision 6 (one build; the installed app is driven
 # through the owner door of rightkit-control, which ships). Kept for an app that has not moved yet.
 # The embedded Tauri control server (`embedded` module): input injection, DOM and
@@ -54,6 +54,7 @@ rightkit-child-process = { version = "0.5.9", path = "../rightkit-child-process"
 # The `ebur128` summary parser, shared with shipped binaries.
 rightkit-ffmpeg = { version = "0.3.5", path = "../rightkit-ffmpeg", default-features = false }
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }
+url = { version = "2", optional = true }
 # Generic input, admission, lease and key code (and `macos::background::frontmost_*` for the guard).
 rightkit-automation = { version = "0.7.0", path = "../rightkit-automation" }
 tauri = { version = "2", optional = true }

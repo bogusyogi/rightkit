@@ -575,19 +575,6 @@ pub fn media_urn(kind: &str, body: &Value) -> Option<String> {
     }
 }
 
-/// `scheme://authority`, lowercased, of an http(s) URL.
-fn origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    (!authority.is_empty()).then(|| {
-        format!(
-            "{}://{}",
-            scheme.to_ascii_lowercase(),
-            authority.to_ascii_lowercase()
-        )
-    })
-}
-
 /// Whether the bearer token may go to `upload_url`: `Some(true)` on the platform's own origin (`base`) or on
 /// https linkedin.com or a subdomain, `Some(false)` for another https host (the bytes are sent without the
 /// token), `None` (refused) for any other scheme on another origin. The upload URL is named by the answer of
@@ -598,12 +585,15 @@ pub fn upload_token_policy(base: &str, upload_url: &str) -> Option<bool> {
     if !crate::media::plain_url(upload_url) {
         return None;
     }
-    let target = origin(upload_url)?;
-    if origin(base).is_some_and(|own| own == target) {
+    // Origin and host as the client reads them; an unreadable upload URL gets no bytes.
+    let target = rightkit_http::parse_url_target(upload_url).ok()?;
+    if rightkit_http::parse_url_target(base).is_ok_and(|own| own.origin() == target.origin()) {
         return Some(true);
     }
-    let rest = target.strip_prefix("https://")?;
-    let host = rest.split(':').next().unwrap_or(rest);
+    if target.scheme() != "https" {
+        return None;
+    }
+    let host = target.host();
     Some(host == "linkedin.com" || host.ends_with(".linkedin.com"))
 }
 
@@ -1466,6 +1456,11 @@ mod tests {
             "https://x.linkedin.com:@evil.example/",
             "https://user@www.linkedin.com/x",
             "https://evil.example\\.linkedin.com/x",
+            "https://evil%2Elinkedin.com/x",
+            "https://www.ｌｉｎｋｅｄｉｎ.com/x",
+            "https://www.linkedin.com:99999/x",
+            "https:www.linkedin.com/x",
+            "https:///www.linkedin.com/x",
         ] {
             assert_eq!(upload_token_policy(base, url), None, "{url}");
         }

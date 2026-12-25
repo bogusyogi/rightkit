@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Security (not compiled): update-feed URLs, `split_feed` included, are read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); an unreadable one is refused.
 
 - Additive, moved from a host, not compiled: `set_privileged_helper_published_state`.
 

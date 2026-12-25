@@ -401,33 +401,33 @@ pub(crate) fn hosts_of(args: &Value) -> Vec<String> {
     different(named.into_iter().chain(from_url))
 }
 
-/// The host part of a URL as an HTTP client reads it: tabs and line breaks are dropped and `\`
-/// ends the host like `/`, so `https://a.example\@b.example/` is `a.example`.
+/// The host part of a URL as the `url` crate reads it, which is how the client does: tabs and
+/// line breaks are dropped, `\` ends the host like `/`, and IDNA, percent escapes and legacy
+/// IPv4 spellings are applied. A URL that cannot be read is named as such, never left out.
 fn url_host(url: &str) -> String {
-    let url: String = url
-        .trim()
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
-        .map(|c| if c == '\\' { '/' } else { c })
-        .collect();
-    let rest = url.split_once(':').map_or(url.as_str(), |(scheme, rest)| {
-        // `host:443/path` has no scheme; `https:host` and `https:///host` do.
-        if matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "ws" | "wss" | "ftp"
-        ) {
-            rest.trim_start_matches('/')
-        } else {
-            url.split_once("://").map_or(url.as_str(), |(_, rest)| rest)
+    let url = url.trim();
+    let parsed = match url::Url::parse(url) {
+        Ok(parsed)
+            if parsed.has_host() || parsed.as_str()[parsed.scheme().len()..].starts_with("://") =>
+        {
+            Ok(parsed)
         }
-    });
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
-    match authority.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next().unwrap_or(""),
-        None => authority.split(':').next().unwrap_or(""),
+        // No scheme, or `host:443/path` read as the scheme `host`: read it as https. Any other
+        // error stays one, so `https://exa mple/` is not re-read as the host `https`.
+        Ok(_) | Err(url::ParseError::RelativeUrlWithoutBase) => {
+            url::Url::parse(&format!("https://{url}"))
+        }
+        Err(error) => Err(error),
+    };
+    match parsed {
+        Ok(parsed) => parsed
+            .host_str()
+            .unwrap_or("")
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_string(),
+        Err(_) => "an unreadable address".to_string(),
     }
-    .to_string()
 }
 
 /// The tool server behind an `mcp__<server>__<tool>` name.
@@ -552,6 +552,12 @@ mod host_tests {
             ("HTTPS://evil.example:8443?x", "evil.example"),
             ("http://[::1]:80/", "::1"),
             ("evil.example:443/x", "evil.example"),
+            ("https://evil%2Eexample/", "evil.example"),
+            ("https://ｅｖｉｌ.example/", "evil.example"),
+            ("https://bücher.example/", "xn--bcher-kva.example"),
+            ("http://2130706433/", "127.0.0.1"),
+            ("https://exa mple/", "an unreadable address"),
+            ("https://evil.example:99999/", "an unreadable address"),
         ] {
             assert_eq!(url_host(url), host, "{url:?}");
         }

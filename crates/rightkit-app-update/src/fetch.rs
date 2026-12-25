@@ -289,14 +289,11 @@ impl FetchBridge {
             None => Method::Get,
             Some(name) => method_of(name).ok_or_else(invalid)?,
         };
-        let authority = request
-            .url
-            .strip_prefix("https://")
-            .ok_or_else(|| FetchError::new(FetchErrorCode::Refused))?
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or("");
-        if authority.contains('@') {
+        // The host as the client reads it; userinfo and a URL it cannot read are refused.
+        if !request.url.starts_with("https://")
+            || !rightkit_http::parse_url_target(&request.url)
+                .is_ok_and(|target| !target.has_userinfo())
+        {
             return Err(FetchError::new(FetchErrorCode::Refused));
         }
         if request.headers.len() > MAX_HEADERS {

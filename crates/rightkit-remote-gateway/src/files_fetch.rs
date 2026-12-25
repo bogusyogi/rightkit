@@ -125,30 +125,24 @@ fn file_ref(value: &Value) -> Result<FileRef> {
     })
 }
 
-/// The authority of `url` when it is a download URL this tool may use: `https`, an exact host in
-/// `OPENAI_FILE_HOSTS`, port 443 or none, no user info, no fragment, no space, control or
-/// non-ASCII character and no backslash. `None` for anything else.
-fn trusted_authority(url: &str) -> Option<&str> {
-    if url.len() > URL_MAX || url.bytes().any(|b| b <= 0x20 || b >= 0x7f || b == b'\\') {
+/// The host of `url` when it is a download URL this tool may use: `https`, an exact host in
+/// `OPENAI_FILE_HOSTS` as the client reads it, port 443 or none, no user info, no fragment, no
+/// space, control or non-ASCII character and no backslash. `None` for anything else.
+fn trusted_authority(url: &str) -> Option<String> {
+    if url.len() > URL_MAX
+        || !url.starts_with("https://")
+        || url.contains('#')
+        || url.bytes().any(|b| b <= 0x20 || b >= 0x7f || b == b'\\')
+    {
         return None;
     }
-    let rest = url.strip_prefix("https://")?;
-    if rest.contains('#') {
+    let target = rightkit_http::parse_url_target(url).ok()?;
+    if target.has_userinfo() || target.port() != 443 {
         return None;
     }
-    let end = rest.find(['/', '?']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') {
-        return None;
-    }
-    let host = match authority.rsplit_once(':') {
-        Some((host, "443")) => host,
-        Some(_) => return None,
-        None => authority,
-    };
     OPENAI_FILE_HOSTS
-        .contains(&host.to_ascii_lowercase().as_str())
-        .then_some(authority)
+        .contains(&target.host())
+        .then(|| target.host().to_string())
 }
 
 fn host_refused() -> Refusal {

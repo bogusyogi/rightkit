@@ -165,28 +165,10 @@ pub(crate) fn dev_worker_host() -> Option<String> {
 /// that is not a plain host name or IP literal.
 #[cfg(feature = "dev-worker-override")]
 fn worker_host_port(base: &str) -> Option<(String, u16)> {
-    let (scheme, rest) = base.trim().split_once("://")?;
-    let default_port = match scheme.to_ascii_lowercase().as_str() {
-        "http" => 80,
-        "https" => 443,
-        _ => return None,
-    };
-    let authority = rest.split(['/', '?', '#']).next()?;
-    match authority.strip_prefix('[') {
-        Some(v6) => {
-            let (host, after) = v6.split_once(']')?;
-            let port = match after.strip_prefix(':') {
-                Some(p) => p.parse().ok()?,
-                None if after.is_empty() => default_port,
-                None => return None,
-            };
-            Some((format!("[{host}]"), port))
-        }
-        None => match authority.rsplit_once(':') {
-            Some((host, p)) => Some((host.to_string(), p.parse().ok()?)),
-            None => Some((authority.to_string(), default_port)),
-        },
-    }
+    // The host and port as the client reads them.
+    let target = rightkit_http::parse_url_target(base.trim()).ok()?;
+    (matches!(target.scheme(), "http" | "https") && !target.has_userinfo())
+        .then(|| (target.host().to_string(), target.port()))
 }
 
 pub fn download_resumable(

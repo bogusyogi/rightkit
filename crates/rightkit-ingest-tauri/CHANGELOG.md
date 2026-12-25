@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+- Security (not compiled): `/v1/%2e%2e/...` left the `/v1/` scope of the brand API command; the path is now read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
 
 - Fix: require `rightkit-license` 0.3.7; this crate calls what 0.3.6 does not have, so a kept lock could not compile.
 - `contract::work_paths`: the saved-transcript folder and the job queue files of a data root, moved from a host tester entry point. Not compiled or run.

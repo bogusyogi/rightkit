@@ -204,7 +204,8 @@ pub fn assess(
         }
 
         // Insecure http
-        if href.starts_with("http://") {
+        // `HTTP://` and `http:\\\\host` are cleartext too.
+        if url::Url::parse(&href).is_ok_and(|url| url.scheme() == "http") {
             findings.push(TrustFinding {
                 level: "warn".into(),
                 message: "Insecure http link".into(),
@@ -257,35 +258,19 @@ fn domain_of_email(addr: &str) -> String {
     }
 }
 
-/// Extract the host portion from a URL string (scheme://host/path?…).
-/// Returns empty string when the URL is unparseable.
+/// The host a browser opens for `url`, read by the `url` crate (WHATWG): `\\` counts as `/`,
+/// user data is not the host, `https:host` needs no `//`, IDNA and percent escapes are applied
+/// and every IPv4 spelling becomes dotted quads. One trailing dot is dropped. Empty when a
+/// browser cannot open it. A strict reader is not used here: a link it refused would get no
+/// warning.
 fn host_of_url(url: &str) -> String {
-    // Strip scheme
-    let after_scheme = if let Some(pos) = url.find("://") {
-        &url[pos + 3..]
-    } else {
-        return String::new();
-    };
-    // Strip path, query, fragment (a browser ends the host at a backslash too), then user data.
-    let authority = after_scheme
-        .split(['/', '?', '#', '\\'])
-        .next()
-        .unwrap_or("");
-    let host_part = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    // Strip port
-    let host = if host_part.starts_with('[') {
-        // IPv6 literal — leave as-is
-        host_part.to_lowercase()
-    } else {
-        host_part
-            .split(':')
-            .next()
-            .unwrap_or(host_part)
-            .to_lowercase()
-    };
-    host
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+        })
+        .unwrap_or_default()
 }
 
 /// Return true when `host` looks like a dotted-decimal IPv4 address.
@@ -559,6 +544,25 @@ mod tests {
             "https://good.example@203.0.113.5/",
         ] {
             assert_eq!(host_of_url(url), "203.0.113.5", "{url}");
+        }
+    }
+
+    #[test]
+    fn host_of_url_reads_what_a_browser_opens() {
+        for (url, host) in [
+            ("https://bit%2Ely/x", "bit.ly"),
+            ("https://ｂｉｔ.ｌｙ/x", "bit.ly"),
+            ("https://bücher.example/", "xn--bcher-kva.example"),
+            ("https:\\\\203.0.113.5\\login", "203.0.113.5"),
+            ("https:203.0.113.5/login", "203.0.113.5"),
+            ("https://good.example:443@203.0.113.5/", "203.0.113.5"),
+            ("https://bit.ly:65535/x", "bit.ly"),
+            ("https://bit.ly./x", "bit.ly"),
+            ("http://3405803781/", "203.0.113.5"),
+            ("mailto:a@bit.ly", ""),
+            ("https://exa mple.com/", ""),
+        ] {
+            assert_eq!(host_of_url(url), host, "{url}");
         }
     }
 }

@@ -2,6 +2,8 @@
 
 ## 0.2.2
 
+- Security (not compiled): the fetch bridge judges a URL with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); one it cannot read is refused.
+
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
 ## 0.2.1

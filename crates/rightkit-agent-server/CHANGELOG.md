@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security (not compiled): an already saved `local_dev` entry for a non-loopback MCP server is listed as unreviewed.
 
 - Fixed (not compiled): a new session id such as `CONIN$` or `COM¹` was accepted. The device-name check is now `rightkit_fs::names::is_windows_reserved_name`.
 - Security (not compiled): an MCP server at `https://localhost.evil.example` was saved as `local_dev` and trusted. Local now means the parsed host is loopback.

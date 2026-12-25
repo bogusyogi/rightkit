@@ -30,7 +30,7 @@ rightkit-media-fetch = { version = "0.3.0", path = "../rightkit-media-fetch" }
 rightkit-models = { version = "0.7.9", path = "../rightkit-models" }
 rightkit-logs = { version = "0.4.8", default-features = false, features = ["tracing"], path = "../rightkit-logs" }
 rightkit-license = { version = "0.3.7", features = ["update-auth"], path = "../rightkit-license" }
-rightkit-http = { version = "0.4.2", default-features = false, features = ["gzip"], path = "../rightkit-http" }
+rightkit-http = { version = "0.4.4", default-features = false, features = ["gzip"], path = "../rightkit-http" }
 rightkit-device = { version = "0.5.3", features = ["credentials"], path = "../rightkit-device" }
 rightkit-app-settings = { version = "0.4.6", path = "../rightkit-app-settings" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }

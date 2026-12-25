@@ -169,25 +169,41 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), EndpointError> {
     if endpoint.is_empty() {
         return Err(EndpointError::Empty);
     }
-    if endpoint.starts_with("https://") {
+    if endpoint_allowed(endpoint) {
         return Ok(());
     }
-    if let Some(rest) = endpoint.strip_prefix("http://") {
-        let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
-        // With user data the host is what follows `@`, not what the text starts with.
-        if authority.contains('@') {
-            return Err(EndpointError::NotHttps(endpoint.to_string()));
-        }
-        let host = if let Some(stripped) = authority.strip_prefix('[') {
-            stripped.split(']').next().unwrap_or("")
-        } else {
-            authority.split(':').next().unwrap_or("")
-        };
-        if matches!(host, "localhost" | "127.0.0.1" | "::1") {
-            return Ok(());
-        }
-    }
     Err(EndpointError::NotHttps(endpoint.to_string()))
+}
+
+/// The host is the one the `url` crate reads; what it cannot read is refused.
+fn endpoint_allowed(endpoint: &str) -> bool {
+    if endpoint
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(endpoint) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => endpoint.starts_with("https://") && !endpoint.starts_with("https:///"),
+        // Cleartext only to a loopback host that is also written that way, so the transport,
+        // which reads the text itself, cannot take it for another host.
+        "http" => {
+            url.username().is_empty()
+                && url.password().is_none()
+                && matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+                && endpoint
+                    .strip_prefix("http://")
+                    .and_then(|rest| rest.strip_prefix(host))
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with([':', '/', '?', '#']))
+        }
+        _ => false,
+    }
 }
 
 pub struct Uploader {
@@ -496,5 +512,34 @@ mod endpoint_tests {
         assert!(validate_endpoint("http://localhost:80/logs").is_ok());
         assert!(validate_endpoint("http://localhost:80@evil.example/").is_err());
         assert!(validate_endpoint("http://localhost.evil.example/").is_err());
+    }
+
+    #[test]
+    fn the_host_is_the_one_the_url_crate_reads() {
+        for good in [
+            "http://127.0.0.1",
+            "http://[::1]:9/x",
+            "https://bücher.example/x",
+            "https://logs.example./x",
+        ] {
+            assert!(validate_endpoint(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://localhost@evil.example/",
+            "http://localhost%2Eevil.example/",
+            "http://%6Cocalhost/",
+            "http://ｌｏｃａｌｈｏｓｔ/",
+            "http://localhost\\@evil.example/",
+            "http://localhost:99999/",
+            "http://localhost./",
+            "http://127.1/",
+            "http:localhost",
+            "http:///localhost",
+            "https:logs.example",
+            "https:///logs.example",
+            "https://logs example/",
+        ] {
+            assert!(validate_endpoint(bad).is_err(), "{bad}");
+        }
     }
 }

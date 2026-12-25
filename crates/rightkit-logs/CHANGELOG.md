@@ -1,7 +1,9 @@
 # Changelog
 
 ## 0.4.9
+- Security (not compiled): `validate_endpoint` reads the URL with the `url` crate (new dependency) and refuses what it cannot read; cleartext needs a loopback host written literally.
 
+- Not compiled: `secrets` no longer masks harmless coding text (type and schema words; digits under token, key and secret names; names ending in `tokens`, `_count`, `_limit`, `_expiry`, `_type`, `_id`; `secretary`, which is not the word `secret`). Named values keep their name for every caller, `whole` included. Added: URL passwords of any length, `Basic` under a quoted `Authorization`, `pin` as a name.
 - Security, not compiled: new `secrets`, the one table of secret shapes for the workspace; every other scanner calls it. `scrub_text` and the functions over it now also redact what it finds (more shapes, `name=value` and quoted values under secret names, key blocks to their end).
 - Security (not compiled): `http://localhost:80@evil.example` passed as loopback and logs went to evil.example in cleartext.
 

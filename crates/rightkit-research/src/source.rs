@@ -362,25 +362,18 @@ impl IndependenceSummary {
 /// approximation errs toward merging hosts, so it can under-count but not inflate independence.
 pub fn registrable_domain(uri: &str) -> Option<String> {
     let trimmed = uri.trim();
-    let (scheme, rest) = trimmed.split_once("://")?;
-    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+    // The `url` crate, as the fetch client reads it: a backslash ends the host, user data is not
+    // the host, and unicode, punycode and percent-encoded spellings are one host.
+    let url = reqwest::Url::parse(trimmed).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !trimmed.contains("://") {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    let host = if let Some(stripped) = authority.strip_prefix('[') {
-        let inner = stripped.split(']').next()?;
-        return (!inner.is_empty()).then(|| format!("[{}]", inner.to_ascii_lowercase()));
-    } else {
-        authority.split(':').next()?
-    };
-    // Alternate spellings of one host (unicode vs punycode, percent-encoding) would
-    // otherwise yield distinct keys; such hosts fall back to self-declared independence.
-    if !host.is_ascii() || host.contains('%') {
-        return None;
+    let host = url.host_str()?;
+    if host.starts_with('[') {
+        return Some(host.to_owned());
     }
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
+    let host = host.trim_end_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host).to_owned();
     if host.is_empty() {
         return None;
     }
@@ -499,6 +492,32 @@ mod tests {
         let summary = summarize_independence([&a, &b, &c]);
         assert_eq!(summary.count(false), 1);
         assert_eq!(summary.count(true), 1);
+    }
+
+    #[test]
+    fn one_host_has_one_key_however_it_is_written() {
+        for uri in [
+            "https://example.com/a",
+            "https://EXAMPLE.com./a",
+            "https://example%2Ecom/a",
+            "https://ｅｘａｍｐｌｅ.com/a",
+            "https://other.example@example.com/a",
+            "https://example.com\\@other.example/a",
+            "https://example.com:8443/a",
+        ] {
+            assert_eq!(
+                registrable_domain(uri).as_deref(),
+                Some("example.com"),
+                "{uri}"
+            );
+        }
+        for uri in [
+            "https:example.com",
+            "example.com/a",
+            "https://exa mple.com/",
+        ] {
+            assert_eq!(registrable_domain(uri), None, "{uri}");
+        }
     }
 
     #[test]

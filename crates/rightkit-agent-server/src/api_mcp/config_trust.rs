@@ -124,6 +124,8 @@ pub(crate) fn mcp_server_json(
     trust: Option<&rightkit_mcp::agent_mcp::McpTrustPolicy>,
     channel_permissions: Option<&rightkit_mcp::agent_mcp::McpChannelPermissions>,
 ) -> serde_json::Value {
+    // A saved `local_dev` is checked again: it trusts only a server on this machine.
+    let trust = trust.filter(|saved| !is_stale_local_dev(saved, config));
     let inferred = trust.is_none();
     let trust = trust.cloned().unwrap_or_else(|| inferred_mcp_trust(config));
     let config_view = redact_http_authorization(config);
@@ -219,6 +221,19 @@ fn inferred_mcp_trust(
         approved_by: None,
         approved_at: None,
     }
+}
+
+/// A saved `local_dev` entry for an HTTP or SSE server whose URL is not loopback.
+fn is_stale_local_dev(
+    saved: &rightkit_mcp::agent_mcp::McpTrustPolicy,
+    config: &rightkit_mcp::agent_mcp::McpServerConfig,
+) -> bool {
+    let url = match config {
+        rightkit_mcp::agent_mcp::McpServerConfig::Http(c) => &c.url,
+        rightkit_mcp::agent_mcp::McpServerConfig::Sse(c) => &c.url,
+        rightkit_mcp::agent_mcp::McpServerConfig::Stdio(_) => return false,
+    };
+    saved.preset.trim().eq_ignore_ascii_case("local_dev") && !is_local_mcp_url(url)
 }
 
 fn is_local_mcp_url(url: &str) -> bool {

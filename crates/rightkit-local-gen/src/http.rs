@@ -148,16 +148,8 @@ pub fn take_delivery() -> Option<Delivery> {
 
 /// Whether `url` names one of [`LOOPBACK_HOSTS`].
 fn is_loopback_url(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or("");
-    let host = match host_port.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host_port.split(':').next().unwrap_or(""),
-    };
-    LOOPBACK_HOSTS.iter().any(|h| h.eq_ignore_ascii_case(host))
+    // The host as the client reads it; an unreadable URL is not loopback.
+    rightkit_http::parse_url_target(url).is_ok_and(|target| LOOPBACK_HOSTS.contains(&target.host()))
 }
 
 fn policy() -> AddressPolicy {
@@ -251,6 +243,11 @@ mod tests {
             "https://127.0.0.1@example.com/",
             "https://localhost.example.com",
             "https://example.com?u=http://localhost",
+            "http://localhost%2Eevil.example/",
+            "http://ｌｏｃａｌｈｏｓｔ/",
+            "http://evil.example\\@localhost/",
+            "http://localhost:99999/",
+            "http:localhost",
             "127.0.0.1",
         ] {
             assert!(!is_loopback_url(url), "{url}");

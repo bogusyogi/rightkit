@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- Security (not compiled): a posted link's host comes from `rightkit_http::parse_url_target` (new `rightkit-http` 0.4.4 dependency), not a text split.
 - Breaking for dependents: requires `rightkit-platform-rules` 0.2.0, whose `Catalog` is in `variants::VariantStore` and other public signatures.
 
 - Caption-rule check (`caption::check_caption`): one finished caption against the sourced catalog, caption length and hashtag maximum, `rule_missing` for a platform with no record. Built on `variants::check_catalog`, now public, with `variants::slug` and `variants::platform_ok` public.

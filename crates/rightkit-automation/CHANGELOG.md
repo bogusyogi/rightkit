@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.15
+- Security (not compiled): `origin_of_url`, which decides where a secret may be typed, reads the URL with the `url` crate (new dependency); unicode hosts are now punycode.
 - Additive, moved from a host, not compiled: `win::shown_chat::TypingPlan::CLAUDE_DESKTOP`.
 - Additive, moved from a host, not compiled: `screen_methods`, the takeover and foreground-lease method names.
 - Additive, moved from a host, not compiled: `desktop::accessibility_granted`, `true` on an OS without the grant.

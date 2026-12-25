@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Security (not compiled): the page-read grant, the secret-typing page host and the `files.fetch` download host are read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
 - Additive, moved from a host app, not compiled: `approvals::ShownRequest::unlock_answer` and `unlock::hub_signed_recovery_params`.
 - Moved from a host, not compiled: `approvals::{serve_session_request, outcome_state}`, `cli::REMOTE_TOOL_METHODS`, `owner_settings::{CLI_COMMANDS, TIGHTEN_ONLY}`, `agent_run::NeedAnswer::find` and feature `profile` with `Settings::profile_access`.
 - **Breaking**: `cli::act` takes no tool list; it runs the methods of `REMOTE_TOOL_METHODS` that have no command words of their own.

@@ -31,6 +31,7 @@ rightkit-agent-engine-runtime-middleware = {version = "0.1.0", path = "../rightk
 rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-telemetry" }
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1"}
+url = {version = "2.5"}
 toml = {version = "1.1"}
 serde_yaml = {version = "0.9"}
 thiserror = {version = "2"}

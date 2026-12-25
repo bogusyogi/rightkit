@@ -13,7 +13,7 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 
 [dependencies]
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
-rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false }
+rightkit-http = { version = "0.4.4", path = "../rightkit-http", default-features = false }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

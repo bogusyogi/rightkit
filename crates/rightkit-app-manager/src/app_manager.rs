@@ -2477,14 +2477,9 @@ fn macos_version() -> Option<String> {
 
 /// Only https URLs with a host and no credentials.
 fn https_url(raw: &str) -> bool {
-    let Some(rest) = raw.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    raw.len() <= 2048
-        && !authority.is_empty()
-        && !authority.contains('@')
-        && !raw.chars().any(|c| c.is_whitespace() || c == '\0')
+    raw.starts_with("https://")
+        && raw.len() <= 2048
+        && rightkit_http::parse_url_target(raw).is_ok_and(|target| !target.has_userinfo())
 }
 
 /// Reads a feed over HTTPS: https only on the request and on every redirect hop (the client
