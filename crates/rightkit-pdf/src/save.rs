@@ -858,6 +858,48 @@ mod tests {
     }
 
     #[test]
+    fn deleted_text_is_not_looked_for() {
+        use crate::model::{PdfColor, PdfSourceLocator, PdfTextAppearance, PdfTextEditState};
+
+        let appearance = PdfTextAppearance {
+            font_id: "f".to_string(),
+            family: "F".to_string(),
+            size_pt: 12.0,
+            color: PdfColor {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                alpha: 1.0,
+            },
+        };
+        let delete = PdfEditCommand::ReplaceSourceText {
+            id: "e1".to_string(),
+            locator: PdfSourceLocator {
+                document_sha256: "sha".to_string(),
+                page: 1,
+                spans: vec![],
+                island_digest: "digest".to_string(),
+            },
+            before: PdfTextEditState {
+                text: "old".to_string(),
+                appearance: appearance.clone(),
+            },
+            after: PdfTextEditState {
+                text: String::new(),
+                appearance,
+            },
+            available_bounds: crate::model::PdfRect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+        };
+        // A page whose only text was deleted has no text island that could hold "".
+        assert!(expected_text_checks(&[delete]).is_empty());
+    }
+
+    #[test]
     fn expected_text_checks_derives_one_entry_per_command() {
         use crate::model::{
             PdfColor, PdfPoint, PdfRect, PdfSourceLocator, PdfTextAppearance, PdfTextEditState,
