@@ -28,7 +28,8 @@
 
 use axum::Router;
 use rightkit_agent_coding_tools::browser::{
-    BrowserNavigationTrustV1, BrowserNetworkDecisionV1, BrowserObservationV1, BrowserStore,
+    set_store_paused, BrowserNavigationTrustV1, BrowserNetworkDecisionV1, BrowserObservationV1,
+    BrowserStore,
 };
 use rightkit_agent_policy::PermissionMode;
 use std::collections::HashMap;
@@ -411,6 +412,7 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
         // page over `browser_act`. The session gate (and the human lease, when
         // take-control is involved) is what the agent path actually checks.
         if let Some(store) = self.browser_store(session_id) {
+            set_store_paused(&store, paused);
             let browsers: Vec<_> = store.lock().await.values().cloned().collect();
             for browser in browsers {
                 browser.set_operator_paused(paused);

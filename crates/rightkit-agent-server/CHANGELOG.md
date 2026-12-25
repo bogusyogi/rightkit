@@ -2,7 +2,7 @@
 
 ## 0.5.0
 
-- Known limit: a pause covers browsers that are open and those opened from the browser workspace. A browser the agent's own tool opens during a pause does not take it yet: the pause is held by the workspace routes, which that tool cannot reach.
+- Fixed (not compiled): a pause also stops the agent's own tool from opening a browser.
 - Fixed (not compiled): the rule that keeps a chat on the home of its account no longer takes the client's `threadStarted: false` over a turn the daemon holds, stored or being accepted.
 - Security (not compiled): an already saved `local_dev` entry for a non-loopback MCP server is listed as unreviewed.
 - Fixed (not compiled): a new session id such as `CONIN$` or `COM¹` was accepted. The device-name check is now `rightkit_fs::names::is_windows_reserved_name`.

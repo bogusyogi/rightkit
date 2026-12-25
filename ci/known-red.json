@@ -1,8 +1,4 @@
 {
-  "macos": {
-    "rust:rightkit-agent-server": "Two findings are open (rightkit#2960): a browser the agent's own tool opens during a pause does not pause, and a chat's account rule trusts the client's threadStarted."
-  },
-  "windows": {
-    "rust:rightkit-agent-server": "Two findings are open (rightkit#2960): a browser the agent's own tool opens during a pause does not pause, and a chat's account rule trusts the client's threadStarted."
-  }
+  "macos": {},
+  "windows": {}
 }
