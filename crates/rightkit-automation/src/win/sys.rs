@@ -446,25 +446,41 @@ fn held_modifier_keyups() -> Vec<INPUT> {
         .collect()
 }
 
-pub fn foreground_send(ev: &InputEvent) -> Result<()> {
-    match ev {
-        InputEvent::Text(t) => {
-            for u in t.replace('\n', "\r").encode_utf16() {
-                if u == 13 {
-                    send(&chord_inputs(Chord {
-                        mods: Default::default(),
-                        key: Key::Named(Named::Return),
-                    })?)?;
-                } else {
-                    send(&[
-                        kb(0, u, KEYEVENTF_UNICODE),
-                        kb(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
-                    ])?;
-                }
-                sleep(2);
-            }
-            Ok(())
+/// Puts `text` one UTF-16 unit at a time, looking before each: typing takes long enough for
+/// the focus to move in the middle of it.
+fn type_units(
+    text: &str,
+    mut look: impl FnMut() -> Result<()>,
+    mut put: impl FnMut(u16) -> Result<()>,
+) -> Result<()> {
+    for unit in text.replace('\n', "\r").encode_utf16() {
+        // The second half of a character follows its first at once.
+        if !(0xDC00..=0xDFFF).contains(&unit) {
+            look()?;
         }
+        put(unit)?;
+    }
+    Ok(())
+}
+
+/// Sends `ev` to the foreground. `still_front` is asked again while text is typed.
+pub fn foreground_send(ev: &InputEvent, still_front: &dyn Fn() -> Result<()>) -> Result<()> {
+    match ev {
+        InputEvent::Text(t) => type_units(t, still_front, |u| {
+            if u == 13 {
+                send(&chord_inputs(Chord {
+                    mods: Default::default(),
+                    key: Key::Named(Named::Return),
+                })?)?;
+            } else {
+                send(&[
+                    kb(0, u, KEYEVENTF_UNICODE),
+                    kb(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+                ])?;
+            }
+            sleep(2);
+            Ok(())
+        }),
         InputEvent::Key(c) => {
             // Foreground hygiene (HeardRight command-host `release_held_modifiers`): a modifier the
             // user is physically holding (e.g. a push-to-talk chord) would contaminate the chord.
@@ -1055,6 +1071,28 @@ mod tests {
 #[cfg(test)]
 mod search_and_typing_tests {
     use super::*;
+
+    #[test]
+    fn typing_stops_when_the_focus_moves() {
+        let mut looks = 0;
+        let mut put = Vec::new();
+        let stopped = type_units(
+            "abcdefghijklmnop",
+            || {
+                looks += 1;
+                if looks > 10 {
+                    return Err(Error::Invalid("the focus moved".into()));
+                }
+                Ok(())
+            },
+            |unit| {
+                put.push(unit);
+                Ok(())
+            },
+        );
+        assert!(stopped.is_err());
+        assert_eq!(put.len(), 10);
+    }
 
     #[test]
     fn a_program_in_the_current_folder_is_not_found_by_name() {
