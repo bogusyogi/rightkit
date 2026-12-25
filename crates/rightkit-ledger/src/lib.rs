@@ -57,6 +57,9 @@ mod record;
 mod report;
 mod statement;
 mod text;
+// Health owns this file; ledger compiles it against its own connector and id types, so the two crates
+// still share no type. Both are private, so the path never leaves the workspace.
+#[path = "../../rightkit-health/src/webhook.rs"]
 mod webhook;
 
 pub use access::{authorise, AuthContext, Caller, Denial, Destination, Exposure, Verb, Visibility};

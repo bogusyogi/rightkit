@@ -10468,7 +10468,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-runtime-middleware"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -10644,7 +10644,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-recipes"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "jsonschema",
  "rightkit-fs",
@@ -11145,7 +11145,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-autostart"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -11471,6 +11471,18 @@ dependencies = [
 [[package]]
 name = "rightkit-content-proof"
 version = "0.1.2"
+
+[[package]]
+name = "rightkit-content-views"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "tauri",
+ "url",
+ "webview2-com 0.39.1",
+ "windows-core 0.62.2",
+]
 
 [[package]]
 name = "rightkit-context"
@@ -12133,7 +12145,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -12488,7 +12500,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-gpu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "log",
  "pollster",
@@ -12739,7 +12751,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-library"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "regex",
  "rightkit-db",
@@ -12840,10 +12852,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-search",
  "serde",
+ "url",
 ]
 
 [[package]]
@@ -13132,7 +13145,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-services"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -13464,7 +13477,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -13570,7 +13583,9 @@ dependencies = [
 name = "rightkit-profile"
 version = "0.1.3"
 dependencies = [
+ "rightkit-app-cli",
  "rightkit-fs",
+ "rightkit-sync",
  "rightkit-time",
  "serde",
  "serde_json",
@@ -13898,7 +13913,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-search"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "ignore",
  "regex",
@@ -13959,7 +13974,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-signal"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rightkit-social-analytics"
@@ -14193,7 +14208,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-text-polish"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "regex",
  "rightkit-fs",
@@ -14443,7 +14458,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-provider"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64ct",
  "psl",
@@ -14589,6 +14604,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -14613,12 +14629,13 @@ version = "0.1.4"
 dependencies = [
  "rightkit-fs",
  "rightkit-overlay",
+ "rightkit-wait",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "rightkit-workflow"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "blake3",
  "getrandom 0.4.3",

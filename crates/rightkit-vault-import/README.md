@@ -10,7 +10,7 @@ Import another password manager's export into the RightPass vault, with a report
 | --- | --- | --- |
 | NordPass CSV | Supported | Columns are read by header name. The column set is not published by NordPass; an unknown column that holds data is listed as unmapped. Passkeys are not exportable by NordPass. |
 | 1Password CSV | Supported | Logins and secure notes (what a 1Password CSV carries). |
-| 1Password 1PUX | Supported, partial | Logins, passwords, cards, notes, identities, API credentials, SSH keys; sections and fields. Other categories are rejected by name. Attachments are not read. Passkey fields are reported as `must_register_again`. |
+| 1Password 1PUX | Supported, partial | Logins, passwords, cards, notes, identities, API credentials, SSH keys; sections and fields. Other categories are rejected by name. Attachments are not read. Passkeys are reported as `must_register_again`. A Password item whose password is in no field that is read is flagged `password_not_found`. |
 | Bitwarden JSON (unencrypted) | Supported | Logins, notes, cards, identities, SSH keys, custom fields, FIDO2 credentials (imported as `passkey` items). Encrypted and password-protected exports are refused. |
 | Bitwarden CSV | Supported | Logins and notes. Custom fields are kept as secrets, since a CSV does not say which were hidden. |
 | KeePass 2.x XML | Supported | File > Export > KeePass XML (2.x). Attachments, history and auto-type are listed as unmapped. |
@@ -33,7 +33,7 @@ for draft in drafts { vault.save(draft, now)?; }       // or vault.save over the
 - `counts[type]`: `rows = imported + rejected + merged_duplicates + register_again`, and `totals_reconcile` says so.
 - `unmapped`: every non-empty source field that has no vault slot, by name, with the item. Values are not kept.
 - `must_register_again`: passkeys the source cannot export. No claim is made that they migrated.
-- `flagged`: `no_url`, `url_not_https`, `url_no_scheme`, `url_invalid`, `multiple_urls`, `deleted_in_source`, `archived_in_source`, `match_rule_dropped`, `passkey_unrecognised_algorithm`.
+- `flagged`: `no_url`, `url_not_https`, `url_no_scheme`, `url_invalid`, `multiple_urls`, `deleted_in_source`, `archived_in_source`, `match_rule_dropped`, `passkey_unrecognised_algorithm`, `password_not_found`.
 - `duplicates`: identical items are merged (the first kept); items with the same origin and user name but different content stay side by side.
 - `password_flags`: `weak` and `reused` booleans only (a length-and-variety heuristic, not a strength meter).
 - `folders`: source folder path to item count. Nothing is assigned; choose tag or collection.

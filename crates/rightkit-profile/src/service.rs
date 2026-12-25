@@ -90,6 +90,25 @@ pub trait Host {
     fn specialist_areas(&self, specialist: &str) -> Result<(Vec<String>, bool)>;
 }
 
+/// The client labels of the surfaces the owner acts from. The hub, the notch and the paired phone
+/// take an answer; only the hub and the notch take a rejection.
+#[derive(Clone, Copy)]
+pub struct OwnerSurfaces<'a> {
+    pub hub: &'a str,
+    pub notch: &'a str,
+    pub phone: &'a str,
+}
+
+impl OwnerSurfaces<'_> {
+    fn answers(&self, label: &str) -> bool {
+        label == self.phone || self.rejects(label)
+    }
+
+    fn rejects(&self, label: &str) -> bool {
+        label == self.hub || label == self.notch
+    }
+}
+
 /// The app's words and choices.
 pub struct ServiceConfig<'a> {
     /// The tool name an approval of a proposal is filed under.
@@ -98,11 +117,11 @@ pub struct ServiceConfig<'a> {
     pub view_intro: &'a str,
     /// Said when there is no state folder.
     pub no_state_folder: &'a str,
-    /// Client labels an owner's answer is taken from, and what another client is told.
-    pub answer_labels: &'a [&'a str],
+    /// The client labels of the owner's surfaces.
+    pub owner: OwnerSurfaces<'a>,
+    /// What a client that may not answer for the owner is told.
     pub answer_refused: &'a str,
-    /// Client labels an owner's rejection is taken from, and what another client is told.
-    pub reject_labels: &'a [&'a str],
+    /// What a client that may not reject for the owner is told.
     pub reject_refused: &'a str,
     pub templates: &'a dyn Fn() -> Vec<QuestionTemplate>,
 }
@@ -199,11 +218,10 @@ impl Service<'_> {
         }
     }
 
-    /// The rows to sync; none while the profile may not be used.
+    /// The rows to sync. Refused while the profile may not be used: an empty list would say that the
+    /// owner deleted every entry.
     pub fn sync_rows(&self) -> Result<Vec<SyncRow>> {
-        if self.host.access().denied.is_some() {
-            return Ok(Vec::new());
-        }
+        self.host.access().require()?;
         Ok(profile_rows(&self.load()?))
     }
 
@@ -392,7 +410,7 @@ impl Service<'_> {
     }
 
     fn answer(&self, label: &str, params: &Value, now: i64) -> Result<Value> {
-        if !self.config.answer_labels.contains(&label) {
+        if !self.config.owner.answers(label) {
             return Err(Refusal::new(
                 "owner_ui_required",
                 self.config.answer_refused,
@@ -416,7 +434,7 @@ impl Service<'_> {
     }
 
     fn reject(&self, label: &str, params: &Value, now: i64) -> Result<Value> {
-        if !self.config.reject_labels.contains(&label) {
+        if !self.config.owner.rejects(label) {
             return Err(Refusal::new(
                 "owner_ui_required",
                 self.config.reject_refused,
@@ -429,5 +447,74 @@ impl Service<'_> {
         state.reject(id, &owner).map_err(rejected)?;
         self.save(&state)?;
         Ok(json!({ "rejected": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app whose owner has switched the profile off.
+    struct Off;
+
+    impl Host for Off {
+        fn dir(&self) -> Option<PathBuf> {
+            None
+        }
+        fn access(&self) -> Access {
+            Access {
+                enabled: false,
+                switches: Switches::default(),
+                denied: Some(Refusal::new("profile_off", "the profile is off")),
+            }
+        }
+        fn request_approval(&self, _: &str, _: &str, _: &str) -> Result<String> {
+            Err(Refusal::new("unused", ""))
+        }
+        fn take_approval(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+            Err(Refusal::new("unused", ""))
+        }
+        fn specialist_areas(&self, _: &str) -> Result<(Vec<String>, bool)> {
+            Err(Refusal::new("unused", ""))
+        }
+    }
+
+    #[test]
+    fn a_profile_that_is_off_does_not_tell_sync_that_it_is_empty() {
+        let service = Service {
+            host: &Off,
+            config: ServiceConfig {
+                approval_tool: "",
+                view_intro: "",
+                no_state_folder: "",
+                owner: OwnerSurfaces {
+                    hub: "hub",
+                    notch: "notch",
+                    phone: "phone",
+                },
+                answer_refused: "",
+                reject_refused: "",
+                templates: &Vec::new,
+            },
+        };
+        let refused = service.sync_rows().expect_err("refused");
+        assert_eq!(refused.code, "profile_off");
+    }
+
+    #[test]
+    fn the_phone_answers_and_only_the_hub_and_notch_reject() {
+        let owner = OwnerSurfaces {
+            hub: "hub",
+            notch: "notch",
+            phone: "phone",
+        };
+        for label in ["hub", "notch", "phone"] {
+            assert!(owner.answers(label), "{label}");
+        }
+        assert!(owner.rejects("hub") && owner.rejects("notch"));
+        assert!(!owner.rejects("phone"));
+        for label in ["cli", "", "hub-other"] {
+            assert!(!owner.answers(label) && !owner.rejects(label), "{label}");
+        }
     }
 }

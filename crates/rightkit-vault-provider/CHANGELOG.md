@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- `Layout::standard()`: the names an installed vault is written with. Moved from RightPass. Not compiled.
+
 ## 0.1.0
 
 - First release: the logic a vault's Android and Apple providers share, in one safe-Rust library with no JNI and no C ABI.

@@ -69,7 +69,8 @@ pub enum SourceFormat {
     LastpassCsv,
     /// Dashlane's CSV exports: passwords, secure notes, payment cards and identities, told apart by header.
     DashlaneCsv,
-    /// Keeper's CSV export, which has no header row: title, login, password, URL, notes, then name and value pairs.
+    /// Keeper's CSV export, which has no header row: folder, title, login, password, URL, notes, shared folder,
+    /// then name and value pairs.
     KeeperCsv,
     /// RoboForm's CSV export (`Name,Url,Login,Pwd,MatchUrl,Note,Folder`).
     RoboformCsv,
@@ -232,7 +233,7 @@ pub struct RegisterAgain {
 pub struct Flagged {
     pub item: SourceRef,
     /// `no_url`, `url_not_https`, `url_no_scheme`, `url_invalid`, `multiple_urls`, `deleted_in_source`, `archived_in_source`,
-    /// `match_rule_dropped`, `passkey_unrecognised_algorithm`, `passkey_origin_unusable`.
+    /// `match_rule_dropped`, `passkey_unrecognised_algorithm`, `passkey_origin_unusable`, `password_not_found`.
     pub flags: Vec<String>,
 }
 

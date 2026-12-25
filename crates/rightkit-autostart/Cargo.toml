@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-autostart"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Launch at login without Tauri: LaunchAgent or SMAppService on macOS, HKCU Run on Windows, XDG autostart on Linux, with migration from tauri-plugin-autostart entries."
@@ -14,6 +14,10 @@ include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "
 [lib]
 name = "rightkit_autostart"
 path = "src/lib.rs"
+
+[features]
+# Read `RIGHTKIT_SHELL_HOME` (QA and sandbox entries only; never a shipped app).
+host-env = []
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }

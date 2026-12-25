@@ -283,13 +283,22 @@ pub fn windows_run_command(exe: &Path, args: &[String]) -> String {
     command
 }
 
-/// Home directory for login entries. `RIGHTKIT_SHELL_HOME` redirects them (isolated QA runs and
-/// sandboxes must never write the real user's LaunchAgents / autostart / config).
+/// `RIGHTKIT_SHELL_HOME`, honoured only by a test build or with the `host-env` feature (a QA or
+/// sandbox entry). A shipped app ignores it: whoever sets its environment must not move its login
+/// entry.
+fn shell_home() -> Option<std::ffi::OsString> {
+    if !cfg!(any(test, feature = "host-env")) {
+        return None;
+    }
+    std::env::var_os("RIGHTKIT_SHELL_HOME").filter(|v| !v.is_empty())
+}
+
+/// Home directory for login entries. `host-env` redirects them (isolated QA runs and sandboxes
+/// must never write the real user's LaunchAgents / autostart / config).
 // Used by the macOS (LaunchAgents) and other-Unix (XDG autostart) paths; Windows uses the registry.
 #[cfg_attr(windows, allow(dead_code))]
 fn home() -> Option<PathBuf> {
-    std::env::var_os("RIGHTKIT_SHELL_HOME")
-        .filter(|v| !v.is_empty())
+    shell_home()
         .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -489,8 +498,7 @@ pub fn uses_service_management(spec: &AutostartSpec) -> bool {
             spec.options.macos_backend == MacosBackend::ServiceManagement,
             login_item::available(),
             login_item::executable_in_app_bundle(&spec.executable),
-            spec.options.config_home.is_some()
-                || std::env::var_os("RIGHTKIT_SHELL_HOME").is_some_and(|v| !v.is_empty()),
+            spec.options.config_home.is_some() || shell_home().is_some(),
         )
 }
 

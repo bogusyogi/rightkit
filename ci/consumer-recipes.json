@@ -2676,7 +2676,7 @@
       "gateEvidence": "no assets needed; temp directory only, removed on exit; no ffmpeg or PDFKit run off macOS (open answers Unsupported). The host feature compiles on every platform (objc2 deps are macOS-only target deps). Consider a PK17-4 gate row for feature host on macOS before it is claimed",
       "consumes": "PK08-6 names ViewRight pdf_adapter.rs:106 and mac_pdf_view.rs:103 as the PdfHost consumers (per the plan, not re-read here); rightkit-pdf public items used: write::Document (src/write.rs:238,283,357,363), inspect::page_graph_from_bytes (src/inspect.rs:335), compose::compose_candidate (src/compose.rs:146), save::stage_prepared_save (src/save.rs:290), save::PdfSaveTokenStore (src/save.rs:143), commit::commit_pdf_save (src/commit.rs:468), model::document_sha256 (src/model.rs:938), host::PdfHost::new (src/host/mod.rs:720), host::OpenRequest, NativeParent::detached (src/host/mod.rs:452)",
       "files": {
-        "Cargo.toml": "cbb1769a680c771a1ed15c4e087d81ea24f0d14d9ea3342b822973a884edcb92",
+        "Cargo.toml": "8cb87dea17edafcebc7bbf5359a547fc2fe6151e1850977d5c7839c5072539a8",
         "README.md": "d62d1c7d2b029ffff2c676606b83395943f3c5f3af1bacc761a00a5450b186fb",
         "src/main.rs": "7f22b58ebe0a16f84a218d3b76f80d7c8a9cbffb3aa20f80d5ec37571b7d5fc1"
       },
@@ -3077,7 +3077,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "364eef421d608956065b84e5e78379f9ba4b541c0ae3c15d68fd4bd7c8b23ace",
+        "Cargo.toml": "d1f59a5d5555c20624431c4f4cd1ad4d80112c451c360349710efb3233df8084",
         "README.md": "7a52692ebbd8dface04b6f3c0318f9a055221bc9eabb2d923bbc308dc1c70688",
         "src/main.rs": "4c675c6f52fc8a84fe516e3803bf1a916b0a0670126a46102defaa8087b2ade8"
       },
@@ -3370,7 +3370,7 @@
       "pkId": "PK40",
       "id": "ci/consumers/rightkit-search/src/main.rs",
       "files": {
-        "Cargo.toml": "6c49ddde8d94237b0532092b4049d9d0044bc88348cf397e1fbc6607d526937e",
+        "Cargo.toml": "d4da4a48e15c4c0f880e146aa9b9096229b6a17db8da933ff8f96b1e2e2f7bf0",
         "README.md": "0ebdf7d0077620309017a5e663f35d5cdf67a44b1080e62ebccb2428e77a342e",
         "src/main.rs": "4aadf55d19cb48b083d6efa2ee6a6aa5d1c964ae40ead25c4652060218cca4ee"
       },
@@ -3462,7 +3462,7 @@
       "pkId": "PK44",
       "id": "ci/consumers/rightkit-workflow/src/main.rs",
       "files": {
-        "Cargo.toml": "950f8b22e63b99efcaf43fdce4bee8298ba9658908197f0225cf473887c3ea99",
+        "Cargo.toml": "aac1380c4cabd7c895a4bc3778804a20a54d7693bf703f4d33333e60d6d45b2c",
         "README.md": "02b787bd0efe3bfd5db4f45fa2fa34e2ddb1b2bc2e92f479a123eb5f421cab73",
         "src/main.rs": "91d8a63d6af927194ef2fffc9135aaa4330683c471ac2ebb985496ac1a425c32"
       }
@@ -3642,7 +3642,7 @@
       "pkId": "PK70",
       "id": "ci/consumers/rightkit-agent-engine-runtime-middleware/src/main.rs",
       "files": {
-        "Cargo.toml": "1501f70d3db9db6f6cf25d7e69aec6cdbdd19271c276cbad2b2990638c3ebe16",
+        "Cargo.toml": "e3180ca097dff1e407017e46d5b13d91aa5d299d4abc601bf49eb36ce8205567",
         "README.md": "5347c55dd098253a2bac59ffc13cabaa887b142bafb061060d2dc6a4ea80e8b1",
         "src/main.rs": "5d5b6741db83d4a77ac24f5834d93c54988acddd83f761c398332118548c1669"
       }
@@ -3897,7 +3897,7 @@
       "pkId": "PK102",
       "id": "ci/consumers/rightkit-library/src/main.rs",
       "files": {
-        "Cargo.toml": "8dd09fe2fdb390f35b78c49c25520dad023afd67a3fb0219d5c6b9794c9772af",
+        "Cargo.toml": "8d5fbccdebb374c41f13d9634a8b328affae512a88039168424b14e25e9d8dc7",
         "README.md": "d724bb233a105fe04044aa2db2c53ae1d5ebd1c62f774045dbe5708af0b6c44a",
         "src/main.rs": "d4d5452a540f2a0e7bb0058e476a6bb9db165796be659ac12f35503a0b4dcdf4"
       }
@@ -3915,7 +3915,7 @@
       "pkId": "PK104",
       "id": "ci/consumers/rightkit-mail/src/main.rs",
       "files": {
-        "Cargo.toml": "3f507d1a689c6840925987b3cc11a9bc2ee18be4e2316697ddd6a28382d9204a",
+        "Cargo.toml": "497246b40a3d93932b3a360aaf76d06f1c0c57b47232fd65877e3ad97b95249b",
         "README.md": "1e62d8d377f6cab0b814049bcb8ea95b9adca6f4bd5faec1aa8478f244bc1fd4",
         "src/main.rs": "cd820285e8c2994b194f01599a01de896de0ca1f2fb491e4d9f7e0d3c9d93974"
       }
@@ -4059,7 +4059,7 @@
       "pkId": "PK120",
       "id": "ci/consumers/rightkit-text-polish/src/main.rs",
       "files": {
-        "Cargo.toml": "e87ffa4707d29b3d3d9eaed50095c1cef3ea9e4c7332a9554826ef48c92d2418",
+        "Cargo.toml": "abdc96ed59d539d6c70a0270e51ccaa254c93aec940eecce3d68ef76a8053642",
         "README.md": "d515951235d11b8f43da37d3a6a7f985ab3543d8a9d36605c18077f703569411",
         "src/main.rs": "b8a75a1cd619f5c93075e4ae20da2184e52cc09c3f4a5b8ec84a243dd60dc4c9"
       }
@@ -4113,7 +4113,7 @@
       "pkId": "PK128",
       "id": "ci/consumers/rightkit-agent-recipes/src/main.rs",
       "files": {
-        "Cargo.toml": "aa12628e40c32dc006c1ba872b859c8d7f340a8d8ab65a55a0bb7ab43422fede",
+        "Cargo.toml": "0bc7889e5eb67fcddf731538085d1bf8dbc06648464d75d398bbbf5d048fc0ce",
         "README.md": "bc49ee8ffc96de6fcbf291160474319b2b3a710ef5a0950e54b32cfe3bce7b49",
         "src/main.rs": "deaa105e400b0db63aa6f22fcaaa69fe1fc7b859987eb0b9b31b2ef4c382d688"
       }
@@ -4667,7 +4667,7 @@
       "pkId": "PK190",
       "id": "ci/consumers/rightkit-autostart/src/main.rs",
       "files": {
-        "Cargo.toml": "96f39bc707721d5274a863c08f34c93cc0a6ed408dc6057ffd25d6fd2755db95",
+        "Cargo.toml": "79aaee6e74f59ec79acb99f1185eaf99406cb1a77dce11dfe51e24b8ac30d7f2",
         "README.md": "f179a715fefbf25684a4e174c39d80c7f850bfa91d9da7a8203cf09fe0e2e2f8",
         "src/main.rs": "34e67296baedde0707984ee0c299d9a9c4900493254b5359edf86c177975946e"
       }
@@ -4766,7 +4766,7 @@
       "pkId": "PK199",
       "id": "ci/consumers/rightkit-gpu/src/main.rs",
       "files": {
-        "Cargo.toml": "29099cf2ca8942f1c02390bb35a99a5ba4223e3da62ec50fc5afcb6527a6d8f4",
+        "Cargo.toml": "253cd91a3d302c676306048d6b377c8168f2832b0c2f92a98adced19503af7e3",
         "README.md": "4d6aec605fb99d73ce8bb9560d336c7e44fa042507c56f2333191729323987a7",
         "src/main.rs": "4995cce6d95426a797d6f86f40a0768dd919ec4707ec2459d187ad02d31cf558"
       }
@@ -4847,7 +4847,7 @@
       "pkId": "PK208",
       "id": "ci/consumers/rightkit-signal/src/main.rs",
       "files": {
-        "Cargo.toml": "b87c1a5187482209dbe750aa02870dc4e914b6c3fd0e487890a6d89b843b7339",
+        "Cargo.toml": "c7fdaf9631ccbacfe743e00e92ac08b0c566eee1a92207e188e94e3ecc2422fa",
         "README.md": "42074348403f271a95d6dace30e6b6516be8fd2cf3f82ac67949d543e53384c3",
         "src/main.rs": "a994f84559cc4b7babe84f2acf0a71d1c587304e61e2d9c10bf78d194c0095bf"
       }
@@ -5099,7 +5099,7 @@
       "pkId": "PK279",
       "id": "ci/consumers/rightkit-vault-provider/src/main.rs",
       "files": {
-        "Cargo.toml": "3fadc8dc2b67643e9b880fcfd7cf2f20af0d40fcda756359d06040710488db5f",
+        "Cargo.toml": "7a2f2600638d188038dc64d5207ceea7920f93c1b8f00fe8e15d0ecc5dcaee32",
         "README.md": "ac7ee24632a46c1e4bab1e90c8972554f5c77a121063bfc060bcc5e15c0e3787",
         "src/main.rs": "2d83af4445870202a4ccb8e81e1572f4b35708c0db4214dffcb0dadefb7ffc62"
       }
@@ -5207,9 +5207,19 @@
       "pkId": "PK297",
       "id": "ci/consumers/rightkit-media-services/src/main.rs",
       "files": {
-        "Cargo.toml": "bb8df38eafc87ffdf284f78b0ad76ad91436a678d45294b742291c91a0b512ae",
-        "README.md": "e4ddb885f6904b988c8ab85cbeadd920a631a55b8bfc6fea8e71355d9a3f7cfa",
+        "Cargo.toml": "fbc866d8a207c8c8f7f0cdb13b16b9b69da56d565d8dfd8a5b3c2d58640a5a29",
+        "README.md": "b60b67ce33a4cbe441189140beac0fc602d728e1de27b1695b5c2258b3aaa72d",
         "src/main.rs": "92bb7c9ea7ce04d345d4d02790dfe24c656218b7266a19ff15b68f20ba0d0ac4"
+      }
+    },
+    "rightkit-content-views": {
+      "pkId": "PK299",
+      "id": "ci/consumers/rightkit-content-views/src/main.rs",
+      "files": {
+        "Cargo.toml": "ac4e8a21c330cb28b0bf44535df019c2e2d9fe5a6d4136daffdd65c9dbac4388",
+        "README.md": "a2c25cb8f609dc050da8c95443ff8005b7188db6aa326db411ec3e3f9e3e9820",
+        "build.rs": "a15dcd4d69ec26853c55178a58c86519d147c9a5cf9e809d3e190d9ef59e390d",
+        "src/main.rs": "fd487dd9a0629f852f9b5248afe3a672d84e4098f4511c4c2d67f1720201bd05"
       }
     }
   }

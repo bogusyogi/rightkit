@@ -59,6 +59,8 @@ fn zip_json(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
         let name = name.map_err(|_| Error::format("archive", "an entry name could not be read"))?;
         names.push(name.into_owned());
     }
+    // Attached files go to `Proton Pass/files/` under their own names, which may end in any of the endings below.
+    names.retain(|n| !n.split('/').rev().skip(1).any(|part| part == "files"));
     let encrypted = names.iter().any(|n| {
         let lower = n.to_ascii_lowercase();
         lower.ends_with(".pgp") || lower.ends_with(".asc") || lower.ends_with(".gpg")
@@ -249,7 +251,12 @@ fn item_proton(c: &mut Collector, item: &Value, record: &str, vault: &str) -> Re
             let kind_name = f.text("type").unwrap_or("").to_string();
             let mut value = String::new();
             if let Some(mut d) = f.obj("data").and_then(Walk::new) {
-                if let Some(text) = d.text("content") {
+                let key = if kind_name == "totp" {
+                    "totpUri"
+                } else {
+                    "content"
+                };
+                if let Some(text) = d.text(key) {
                     value = text.to_string();
                 }
                 for left in d.leftover(&format!("{prefix}data.")) {
@@ -556,6 +563,54 @@ mod tests {
         assert!(
             matches!(&refused, Err(Error::Format { reason, .. }) if reason.contains("same name"))
         );
+    }
+
+    fn zip_of(entries: &[(&str, &str)]) -> Result<Vec<u8>> {
+        use std::io::Write;
+        let failed = |_| Error::Crypto("writing the test zip");
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in entries {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .map_err(failed)?;
+            writer
+                .write_all(data.as_bytes())
+                .map_err(|_| Error::Crypto("writing the test zip"))?;
+        }
+        Ok(writer.finish().map_err(failed)?.into_inner())
+    }
+
+    #[test]
+    fn attached_files_are_not_taken_for_the_export() -> Result<()> {
+        let data = sample();
+        let zipped = zip_of(&[
+            ("Proton Pass/data.json", data.as_str()),
+            ("Proton Pass/files/made-up.json", "{}"),
+            ("Proton Pass/files/made-up.asc", "made up"),
+            ("Proton Pass/files/made-up.pgp", "made up"),
+        ])?;
+        assert_eq!(import(&zipped, &limits())?.items.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn an_extra_one_time_code_field_keeps_its_seed() -> Result<()> {
+        let text = serde_json::json!({ "vaults": { "s": { "name": "V", "items": [ { "data": {
+            "type": "login",
+            "metadata": { "name": "Made up" },
+            "content": {},
+            "extraFields": [
+                { "fieldName": "Code", "type": "totp", "data": { "totpUri": "otpauth://totp/a?secret=AAAA" } },
+                { "fieldName": "Other", "type": "totp", "data": { "totpUri": "otpauth://totp/b?secret=BBBB" } }
+            ]
+        } } ] } } })
+        .to_string();
+        let batch = import(text.as_bytes(), &limits())?;
+        let kept = |name: &str| batch.items[0].secrets.get(name).map(|s| s.expose());
+        assert_eq!(kept("totp_seed"), Some("otpauth://totp/a?secret=AAAA"));
+        assert_eq!(kept("custom.Other"), Some("otpauth://totp/b?secret=BBBB"));
+        assert!(batch.report.unmapped.is_empty());
+        Ok(())
     }
 
     #[test]

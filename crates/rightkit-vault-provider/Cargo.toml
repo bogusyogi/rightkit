@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-provider"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The shared core of a vault's platform providers: open the vault file with a root key, list and reveal logins for a verified target, save a login, and create and sign passkeys through rightkit-passkeys. Safe Rust only; the app's boundary (JNI, C ABI, JSON envelope) is the app's own."
@@ -12,7 +12,7 @@ categories = ["authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
-rightkit-password-vault = { version = "0.3.1", path = "../rightkit-password-vault", features = ["root-key"] }
+rightkit-password-vault = { version = "0.3.5", path = "../rightkit-password-vault", features = ["root-key"] }
 rightkit-passkeys = { version = "0.2.1", path = "../rightkit-passkeys" }
 base64ct = { version = "1.8", features = ["alloc"] }
 psl = "2"

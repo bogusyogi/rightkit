@@ -2,6 +2,7 @@
 
 ## 0.1.2 — 2026-12-17
 
+- Fixed (not compiled): a logo path naming `COM¹` or `LPT¹` was accepted. The device-name check is now `rightkit_fs::names::is_windows_reserved_name`.
 - Satisfy Rust 1.100.1 `clippy::needless_bool` in `is_link_or_reparse` (#2382).
 
 ## 0.1.1

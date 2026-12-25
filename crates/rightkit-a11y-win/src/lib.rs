@@ -111,6 +111,10 @@ impl Tree {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+
+    pub fn items(&self) -> &[Element] {
+        &self.items
+    }
 }
 
 pub struct Snapshot {
@@ -149,10 +153,24 @@ pub fn clear(area: &'static str) {
 }
 
 pub fn shown(hwnd: HWND) -> Option<Bounds> {
-    // SAFETY: a plain query about a window handle; no pointer is involved.
-    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+    if !visible(hwnd) {
         return None;
     }
+    frame(hwnd)
+}
+
+/// [`shown`] for a window held as its handle's value.
+pub fn shown_key(window: isize) -> Option<Bounds> {
+    shown(HWND(window as *mut core::ffi::c_void))
+}
+
+pub fn visible(hwnd: HWND) -> bool {
+    // SAFETY: a plain query about a window handle; no pointer is involved.
+    unsafe { IsWindowVisible(hwnd) }.as_bool()
+}
+
+/// Where the window is, whether or not it is visible.
+pub fn frame(hwnd: HWND) -> Option<Bounds> {
     let mut rect = RECT::default();
     // SAFETY: `rect` is a live, writable RECT.
     unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
@@ -205,6 +223,54 @@ pub(crate) fn snapshot(window: isize) -> Option<Arc<Snapshot>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_win_ui::raii::OwnedWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, WINDOW_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::w;
+
+    /// A blank 40 by 20 window off every screen's usual area, destroyed on drop.
+    fn window(style: WINDOW_STYLE) -> OwnedWindow {
+        // SAFETY: a system class and static strings; no parent, menu or creation data.
+        let made = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | style,
+                -4000,
+                -4000,
+                40,
+                20,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        OwnedWindow::adopt(made.expect("a window"))
+    }
+
+    #[test]
+    fn only_a_visible_window_is_shown_though_any_window_has_a_frame() {
+        let hidden = window(WINDOW_STYLE(0));
+        let open = window(WS_VISIBLE);
+        let bounds = Some([-4000, -4000, -3960, -3980]);
+        assert!(!visible(hidden.hwnd()));
+        assert!(visible(open.hwnd()));
+        assert_eq!(frame(hidden.hwnd()), bounds);
+        assert_eq!(frame(open.hwnd()), bounds);
+        assert_eq!(shown(hidden.hwnd()), None);
+        assert_eq!(shown_key(hidden.key()), None);
+        assert_eq!(shown_key(open.key()), bounds);
+    }
+
+    #[test]
+    fn no_window_has_no_frame() {
+        assert!(!visible(HWND::default()));
+        assert_eq!(frame(HWND::default()), None);
+        assert_eq!(shown_key(0), None);
+    }
 
     #[test]
     fn help_lists_attributes_on_one_line_each() {

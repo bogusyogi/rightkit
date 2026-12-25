@@ -251,8 +251,8 @@ fn entry_kdbx(
             _ => w.custom_secret(key, value),
         }
     }
-    let has_login = w.username.is_some()
-        || !w.urls.is_empty()
+    let has_login = w.username.as_deref().is_some_and(|u| !u.trim().is_empty())
+        || !w.urls.iter().all(|u| u.trim().is_empty())
         || w.secrets.contains_key("password")
         || w.secrets.contains_key("totp_seed");
     if !has_login && w.secrets.contains_key("note") {
@@ -361,6 +361,27 @@ mod tests {
             import(&altered, Some(&right), None, &limits()),
             Err(Error::Open)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn an_entry_with_only_notes_and_blank_login_fields_is_a_note() -> Result<()> {
+        let mut db = Database::new();
+        db.config.kdf_config = keepass::config::KdfConfig::Aes { rounds: 10 };
+        {
+            let mut root = db.root_mut();
+            let mut entry = root.add_entry();
+            entry.set_unprotected("Title", "Made up");
+            entry.set_unprotected("UserName", "");
+            entry.set_unprotected("URL", "");
+            entry.set_unprotected("Notes", "made-up words");
+        }
+        let mut file = Vec::new();
+        db.save(&mut file, DatabaseKey::new().with_password("correct horse"))
+            .map_err(|_| Error::Crypto("writing the test database"))?;
+        let password = SecretString::new("correct horse".to_string());
+        let batch = import(&file, Some(&password), None, &limits())?;
+        assert_eq!(batch.items[0].kind, ItemKind::Note);
         Ok(())
     }
 

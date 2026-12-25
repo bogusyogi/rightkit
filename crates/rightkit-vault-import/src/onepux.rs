@@ -24,6 +24,11 @@ const FIELD_PRESENTATION: [&str; 6] = [
 ];
 /// Metadata 1Password derives from the item (display subtitle, strength, icons). Not stored; named once in a note.
 const DERIVED: [&str; 5] = ["ainfo", "pbi", "pgrp", "ps", "icons"];
+/// The flag and field that mark a login that came without a password.
+const PASSWORD_MARK: &str = "password_not_found";
+/// Kept on such an item. The published format (<https://support.1password.com/1pux-format/>) puts a password in
+/// `details.loginFields` or a section field; `details.password` is read too, though the page does not name it.
+const PASSWORD_NOT_FOUND: &str = "No password was found for this item in the 1PUX export. If 1Password shows one, copy it before deleting the item there.";
 
 fn read_export_data(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
     if bytes.len() > limits.max_bytes {
@@ -140,7 +145,19 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         ));
     }
     c.note("1Password passkeys are not carried by 1PUX as importable keys: any site that used one must be registered again.");
-    Ok(c.finish())
+    let mut batch = c.finish();
+    // Counted after exact duplicates are folded, so the number is of the items the user gets.
+    let without = batch
+        .items
+        .iter()
+        .filter(|item| item.fields.contains_key(PASSWORD_MARK))
+        .count();
+    if without > 0 {
+        let noun = if without == 1 { "item" } else { "items" };
+        let text = format!("{without} {noun} came without a password.");
+        batch.report.notes.insert(0, text);
+    }
+    Ok(batch)
 }
 
 fn category_kind(category: &str) -> Option<ItemKind> {
@@ -315,6 +332,12 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
             }
         }
         d.skip(&["passwordHistory"]);
+        // The current password, in order: `details.password`, the login field designated `password`, else a
+        // concealed section field that says password. `passwordHistory` is never read for it.
+        let detail_password = d.scalar("password").filter(|p| !p.is_empty());
+        if let Some(password) = &detail_password {
+            work.secret("password", password);
+        }
         if let Some(fields) = d.arr("loginFields") {
             for (n, entry) in fields.iter().enumerate() {
                 let Some(mut f) = Walk::new(entry) else {
@@ -326,6 +349,7 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
                 let name = f.text("name").unwrap_or("").to_string();
                 let id = f.text("id").unwrap_or("").to_string();
                 let field_type = f.text("fieldType").unwrap_or("").to_string();
+                let short_type = f.text("type").unwrap_or("").to_string();
                 for left in f.leftover(&format!("details.loginFields[{}].", n + 1)) {
                     work.unmapped(left);
                 }
@@ -337,6 +361,8 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
                 }
                 match designation.as_str() {
                     "username" if work.username.is_none() => work.username = Some(value),
+                    // The same value as `details.password` is one password, not two.
+                    "password" if detail_password.as_deref() == Some(value.as_str()) => {}
                     "password" => work.secret("password", &value),
                     _ => {
                         let label = if !name.is_empty() {
@@ -349,7 +375,7 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
                         } else {
                             label
                         };
-                        if field_type == "P" {
+                        if field_type == "P" || short_type == "P" {
                             work.custom_secret(label, &value);
                         } else {
                             work.custom_field(label, &value);
@@ -359,6 +385,11 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
             }
         }
         if let Some(sections) = d.arr("sections") {
+            let fallback = if work.secrets.contains_key("password") {
+                None
+            } else {
+                password_field(sections)
+            };
             for (sn, entry) in sections.iter().enumerate() {
                 let Some(mut s) = Walk::new(entry) else {
                     work.unmapped(format!("details.sections[{}]", sn + 1));
@@ -371,7 +402,9 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
                         let prefix = format!("details.sections[{}].fields[{}]", sn + 1, fnum + 1);
                         match Walk::new(fentry) {
                             Some(mut f) => {
-                                if map_field(&mut work, kind, &stitle, &mut f, &prefix) {
+                                let is_password = fallback == Some((sn, fnum));
+                                if map_field(&mut work, kind, &stitle, &mut f, &prefix, is_password)
+                                {
                                     saw_passkey = true;
                                 }
                             }
@@ -400,6 +433,20 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
         }
     }
 
+    // Every category that signs something in is expected to have its secret: a login or Password item its
+    // password, an API credential its token, an SSH key its private key, or a password in either place. A
+    // note, card or identity has none by nature.
+    let expected: &[&str] = match kind {
+        ItemKind::Login => &["password"],
+        ItemKind::ApiCredential => &["token", "password"],
+        ItemKind::SshKey => &["private_key", "password"],
+        _ => &[],
+    };
+    if !expected.is_empty() && !expected.iter().any(|name| work.secrets.contains_key(*name)) {
+        work.flag(PASSWORD_MARK);
+        work.field(PASSWORD_MARK, PASSWORD_NOT_FOUND);
+    }
+
     if saw_passkey {
         let host = first_url.as_deref().and_then(host_of);
         c.register_again(
@@ -411,20 +458,68 @@ fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str)
     c.accept(work)
 }
 
-/// Map one section field. Returns true when the field is a passkey (never mapped: it cannot be exported).
-fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefix: &str) -> bool {
+fn names_a_former_one(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.starts_with("oldpass")
+        || name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| matches!(word, "old" | "previous" | "former"))
+}
+
+/// The (section, field) index of the concealed value that stands for the password: the field whose id is
+/// `password`, else the first whose title or id says password.
+fn password_field(sections: &[Value]) -> Option<(usize, usize)> {
+    let mut says_password = None;
+    for (sn, section) in sections.iter().enumerate() {
+        let fields = section.get("fields").and_then(Value::as_array);
+        for (fnum, field) in fields.into_iter().flatten().enumerate() {
+            let concealed = field.pointer("/value/concealed").is_some_and(|v| {
+                matches!(v, Value::String(_) | Value::Number(_)) && !is_empty_value(v)
+            });
+            if !concealed {
+                continue;
+            }
+            let id = field.get("id").and_then(Value::as_str).unwrap_or("").trim();
+            let title = field.get("title").and_then(Value::as_str).unwrap_or("");
+            // A former password is never the current one.
+            if names_a_former_one(id) || names_a_former_one(title) {
+                continue;
+            }
+            if id.eq_ignore_ascii_case("password") {
+                return Some((sn, fnum));
+            }
+            let says = |name: &str| name.to_lowercase().contains("password");
+            if says_password.is_none() && (says(id) || says(title)) {
+                says_password = Some((sn, fnum));
+            }
+        }
+    }
+    says_password
+}
+
+/// Map one section field. Returns true when the field stands for a passkey: its value is of a passkey type (never
+/// mapped: it cannot be exported), or it is named just `passkey`. A field that only mentions passkeys, such as a
+/// backup code, is data and is mapped like any other. `is_password` puts the value in the password slot.
+fn map_field(
+    work: &mut Work,
+    kind: ItemKind,
+    section: &str,
+    f: &mut Walk,
+    prefix: &str,
+    is_password: bool,
+) -> bool {
     let title = f.text("title").unwrap_or("").trim().to_string();
     let id = f.text("id").unwrap_or("").to_string();
-    if format!("{title} {id}").to_lowercase().contains("passkey") {
-        return true;
-    }
+    let mut passkey = [title.as_str(), id.trim()]
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("passkey"));
     f.skip(&FIELD_PRESENTATION);
     let value = f.obj("value");
     for left in f.leftover(&format!("{prefix}.")) {
         work.unmapped(left);
     }
     let Some(value) = value.and_then(Value::as_object) else {
-        return false;
+        return passkey;
     };
     let label = {
         let base = if !title.is_empty() {
@@ -441,6 +536,7 @@ fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefi
     };
     // Where this field lands when 1Password's own field id says what it is.
     let slot: Option<(&str, bool)> = match (kind, id.as_str()) {
+        _ if is_password => Some(("password", true)),
         (ItemKind::Card, "ccnum") => Some(("number", true)),
         (ItemKind::Card, "cvv") => Some(("cvc", true)),
         (ItemKind::Card, "pin") => Some(("pin", true)),
@@ -463,6 +559,10 @@ fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefi
     };
     for (key, v) in value {
         if is_empty_value(v) {
+            continue;
+        }
+        if key.to_lowercase().contains("passkey") {
+            passkey = true;
             continue;
         }
         let name = format!("{prefix}.value.{key}");
@@ -545,7 +645,7 @@ fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefi
             _ => work.unmapped(name),
         }
     }
-    false
+    passkey
 }
 
 /// Every scalar entry of an object, marking them consumed.
@@ -572,6 +672,221 @@ mod tests {
         assert!(
             matches!(&refused, Err(Error::Format { reason, .. }) if reason.contains("same name"))
         );
+    }
+
+    /// One made-up item of `category` with `details`, imported from a 1PUX built in memory.
+    fn one_item(category: &str, details: Value) -> crate::error::Result<ImportBatch> {
+        items_of(vec![(category, details)])
+    }
+
+    /// Made-up items, each of a category with its details and a title of its own.
+    fn items_of(given: Vec<(&str, Value)>) -> crate::error::Result<ImportBatch> {
+        use std::io::Write;
+        let items: Vec<Value> = given
+            .into_iter()
+            .enumerate()
+            .map(|(n, (category, details))| {
+                json!({
+                    "categoryUuid": category,
+                    "overview": { "title": format!("Made up {n}") },
+                    "details": details,
+                })
+            })
+            .collect();
+        let data = json!({ "accounts": [{ "vaults": [{ "items": items }] }] });
+        let failed = |_| Error::Crypto("writing the test zip");
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("export.data", zip::write::SimpleFileOptions::default())
+            .map_err(failed)?;
+        writer
+            .write_all(data.to_string().as_bytes())
+            .map_err(|_| Error::Crypto("writing the test zip"))?;
+        let bytes = writer.finish().map_err(failed)?.into_inner();
+        import(&bytes, &Limits::default())
+    }
+
+    fn flagged(batch: &ImportBatch, flag: &str) -> bool {
+        batch
+            .report
+            .flagged
+            .iter()
+            .any(|f| f.flags.iter().any(|x| x == flag))
+    }
+
+    #[test]
+    fn a_password_item_without_a_readable_password_says_so() -> crate::error::Result<()> {
+        let batch = one_item("005", json!({ "unknownKey": "made-up-value" }))?;
+        let item = &batch.items[0];
+        assert!(!item.secrets.contains_key("password"));
+        assert_eq!(
+            item.fields.get("password_not_found").map(String::as_str),
+            Some(PASSWORD_NOT_FOUND)
+        );
+        assert!(flagged(&batch, "password_not_found"));
+        assert!(batch.report.unmapped[0]
+            .fields
+            .iter()
+            .any(|f| f == "details.unknownKey"));
+        Ok(())
+    }
+
+    fn secret<'a>(batch: &'a ImportBatch, name: &str) -> Option<&'a str> {
+        batch.items[0].secrets.get(name).map(|s| s.expose())
+    }
+
+    fn marked(batch: &ImportBatch) -> bool {
+        batch.items[0].fields.contains_key(PASSWORD_MARK) || flagged(batch, PASSWORD_MARK)
+    }
+
+    fn says_without_password(batch: &ImportBatch) -> bool {
+        batch
+            .report
+            .notes
+            .iter()
+            .any(|n| n.contains("without a password"))
+    }
+
+    /// The categories this importer reads.
+    const CATEGORIES: [&str; 7] = ["001", "002", "003", "004", "005", "112", "114"];
+
+    #[test]
+    fn details_password_is_the_password_of_every_category() -> crate::error::Result<()> {
+        for category in CATEGORIES {
+            let batch = one_item(
+                category,
+                json!({
+                    "password": "made-up-current",
+                    "passwordHistory": [{ "value": "made-up-earlier", "time": 1 }],
+                    "loginFields": [{ "value": "made-up-other", "designation": "password" }],
+                }),
+            )?;
+            assert_eq!(secret(&batch, "password"), Some("made-up-current"));
+            assert_eq!(secret(&batch, "password#2"), Some("made-up-other"));
+            assert!(!marked(&batch) && !says_without_password(&batch));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_designated_login_field_is_the_password_of_every_category() -> crate::error::Result<()> {
+        for category in CATEGORIES {
+            for type_key in ["type", "fieldType"] {
+                let mut entry = json!({ "value": "made-up-pw", "designation": "password" });
+                entry[type_key] = json!("P");
+                let mut other = json!({ "value": "made-up-hidden", "name": "extra" });
+                other[type_key] = json!("P");
+                let batch = one_item(category, json!({ "loginFields": [entry, other] }))?;
+                assert_eq!(secret(&batch, "password"), Some("made-up-pw"));
+                assert_eq!(secret(&batch, "custom.extra"), Some("made-up-hidden"));
+                assert!(!marked(&batch) && batch.report.unmapped.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_concealed_section_field_that_says_password_is_the_last_resort() -> crate::error::Result<()>
+    {
+        for category in CATEGORIES {
+            for (title, id) in [("Admin Password", "a"), ("Secret", "password")] {
+                let batch = one_item(
+                    category,
+                    json!({ "sections": [{ "fields": [
+                        { "title": "Code", "id": "b", "value": { "concealed": "made-up-code" } },
+                        { "title": title, "id": id, "value": { "concealed": "made-up-pw" } },
+                    ] }] }),
+                )?;
+                assert_eq!(secret(&batch, "password"), Some("made-up-pw"));
+                assert_eq!(secret(&batch, "custom.Code"), Some("made-up-code"));
+                assert!(!marked(&batch) && !says_without_password(&batch));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn items_that_came_without_their_password_are_marked_and_counted() -> crate::error::Result<()> {
+        let history = json!({ "passwordHistory": [{ "value": "made-up-earlier", "time": 1 }] });
+        let shown = json!({ "sections": [{ "fields": [
+            { "title": "Password", "id": "a", "value": { "string": "made-up-not-concealed" } }
+        ] }] });
+        let batch = items_of(vec![("001", history), ("005", shown), ("001", json!({}))])?;
+        for item in &batch.items {
+            assert!(!item.secrets.contains_key("password"));
+            assert!(item.fields.contains_key(PASSWORD_MARK));
+        }
+        assert_eq!(batch.report.notes[0], "3 items came without a password.");
+        let one = one_item("001", json!({}))?;
+        assert_eq!(one.report.notes[0], "1 item came without a password.");
+        Ok(())
+    }
+
+    #[test]
+    fn an_item_that_has_no_password_by_nature_is_not_counted() -> crate::error::Result<()> {
+        for category in ["002", "003", "004"] {
+            let batch = one_item(category, json!({}))?;
+            assert!(!marked(&batch) && !says_without_password(&batch));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_api_credential_or_ssh_key_without_its_secret_is_counted() -> crate::error::Result<()> {
+        let batch = items_of(vec![("112", json!({})), ("114", json!({}))])?;
+        assert!(batch
+            .items
+            .iter()
+            .all(|item| item.fields.contains_key(PASSWORD_MARK)));
+        assert_eq!(batch.report.notes[0], "2 items came without a password.");
+
+        let token = json!({ "sections": [{ "fields": [
+            { "title": "credential", "id": "credential", "value": { "concealed": "made-up-token" } }
+        ] }] });
+        let key = json!({ "sections": [{ "fields": [
+            { "title": "private key", "id": "a", "value": { "sshKey": { "privateKey": "made-up-key" } } }
+        ] }] });
+        for (category, details) in [("112", token), ("114", key)] {
+            let batch = one_item(category, details)?;
+            assert!(!marked(&batch) && !says_without_password(&batch));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_field_that_mentions_passkeys_keeps_its_value() -> crate::error::Result<()> {
+        let batch = one_item(
+            "001",
+            json!({ "sections": [{ "title": "Security", "fields": [
+                { "title": "Passkey backup code", "id": "a", "value": { "concealed": "made-up-code" } }
+            ] }] }),
+        )?;
+        assert_eq!(
+            batch.items[0]
+                .secrets
+                .get("custom.Security.Passkey backup code")
+                .map(|s| s.expose()),
+            Some("made-up-code")
+        );
+        assert!(batch.report.must_register_again.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_passkey_value_is_not_imported_and_is_to_be_registered_again() -> crate::error::Result<()> {
+        let batch = one_item(
+            "001",
+            json!({ "sections": [{ "fields": [
+                { "title": "Sign in", "id": "a", "value": { "passkey": { "made": "up" } } }
+            ] }] }),
+        )?;
+        assert!(batch.items[0].secrets.is_empty());
+        assert!(!batch.items[0]
+            .fields
+            .keys()
+            .any(|k| k.starts_with("custom.")));
+        assert_eq!(batch.report.must_register_again.len(), 1);
+        Ok(())
     }
 
     #[test]
@@ -601,5 +916,20 @@ mod tests {
         let text = attachment_text(&json!({ "fileName": long, "size": 1 }));
         assert_eq!(text, format!("`{}`, 1 bytes", "n".repeat(120)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod former_password_tests {
+    use super::names_a_former_one;
+
+    #[test]
+    fn a_former_password_is_told_by_its_name() {
+        for name in ["Old password", "oldPassword", "previous password"] {
+            assert!(names_a_former_one(name), "{name}");
+        }
+        for name in ["password", "Golden gate password", "Household password"] {
+            assert!(!names_a_former_one(name), "{name}");
+        }
     }
 }

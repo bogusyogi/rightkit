@@ -1,6 +1,14 @@
 # Changelog
 
 ## 0.1.4
+- Continuous corners are painted with `rightkit_overlay::squircle` (needs 0.2.5). A NaN radius now draws a plain rectangle; it drew the largest corner. Not compiled.
+- Additive, moved from a host, not compiled: `accent::AppliedAccent`.
+- Additive, moved from a host: `canvas::Canvas::draw_mask_in_room`, a text mask centred on a line and cut off at a width. Not compiled.
+- Additive, moved from a host. `question::yes_no`, a topmost yes or no system question. Not compiled or run.
+- Additive, moved from a host. `accent::system_accent_or`, the accent colour with a fallback and a first-time report. Not compiled.
+- Additive, moved from a host, written, not compiled: `event::post_message_or_report` and `screen::display_number`.
+- Additive: `event::try_post_message`, which returns the post's error. Not compiled or run.
+- Additive, moved from a host. `timer` (one-shot arm and kill, `Interval` re-armed only on change, the paired 1 ms `FinePeriod`) and `session` (`SessionNotices`: resume, unlock and taskbar messages). Not compiled or run.
 - Additive, moved from a host. `menu`: popup menu entries, built and tracked for one choice. Not compiled or run.
 
 - Additive, moved from a host. `locale::user_locale_name`. Not compiled or run.
@@ -10,6 +18,7 @@
 - `process::process_alive`: whether a process id still runs, with a start-time check against id reuse. Moved from Pulse's `windows/src/alerts.rs`. Not compiled.
 
 - Added `surface::TextPainter::held_bytes`, for a host's memory diagnostics.
+- Additive, moved from a host. `event::wait_paced`, `event::Listener` and `event::post_hotkey`; `thumbnails::tile`. Depends on `rightkit-wait`. Not compiled or run.
 
 ## 0.1.3
 
