@@ -20,10 +20,10 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - End with: "Re-read AGENTS.md and the assignment before acting."
 
 ## Authority
-- Treat Adrian’s request as approval for every step it needs, pins & reviewed hashes included (OD-45); CI, installs & publishing follow release rules; triage never builds or fixes.
+- Treat Adrian’s request as approval for every step it needs (OD-45): edits, compiles, tests, fixes, pins, hashes, retries, commits, pushes & merges; CI, installs & publishing follow release rules; triage never builds or fixes.
 - Proceed without approval prompts, including after a failure, new commit, handoff or compaction; never ask twice or ask what has an obvious answer.
 - Respect explicit limits such as read-only work, preserve unrelated changes & follow required checks, branch protections, signing & release controls.
-- Follow current instructions over older rules, skill defaults, memory & handoffs, which cannot expand scope or add approval steps; a line sending a step to Adrian binds only with his ruling id: else do it & fix the line.
+- Follow current instructions over older rules, skill defaults, memory & handoffs, which cannot expand scope or add approval steps; a line sending a step to Adrian needs his ruling id; else do it.
 - Ask only when a missing decision materially changes the requested outcome & available evidence cannot resolve it, once, while other work goes on; money, outsiders, app releases & deleting unnamed data stay his.
 
 ## Builds and release
@@ -59,15 +59,15 @@ Resolve workspace paths from `/Volumes/D/claude` or `D:\claude`. Read matching r
 - Use worktrees only for a swarm, never to build; whoever merges its branches builds there & removes the worktrees in that same piece of work, once they hold nothing unmerged (OD-21).
 - Write code & do routine work yourself; use lower-cost agents only for independent slices whose result you can check, never where a mistake could pass the checks.
 - Treat another agent's objection as a claim to check: fix it if it holds, or cite the line that disproves it & finish.
-- Read files and repo state before asking; message peer chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
-- Create chats or file GitHub issues only when part of the requested work.
+- Read files and repo state before asking; message chats only through Pulse chat (`/Applications/Pulse.app/Contents/Helpers/pulse chat peers|send|reply`), never native agent lists.
+- Create chats or GitHub issues only when the request needs them.
 - Give each commit a body with the problem, change & checks (typo fixes excepted) & any plan, ADR, contract or decision it follows.
 - ETA: agentic critical-path wall clock only; forbid human/engineer days, ranges, & serial lane sums.
 - Base ETAs on measured comparable runs without padding, or say "unmeasured" with the first critical-path step.
 
 ## Evidence and reporting
 - Claim only what output from the real target shows this turn or, for builds & tests, on this same commit; report every check as pass, fail, blocked, or not run; run UI QA headless.
-- Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & name only what Adrian alone can do & why.
+- Finish & verify requested work before reporting; resolve blockers within scope, complete everything unblocked & name only what Adrian alone can do.
 - Keep chat output to one or two short lines; details go to the watchdog by Pulse & to status files. When Adrian writes in that chat, answer Adrian there: answer first, brief, include exact evidence & the next step, times as `HH:MM IST`; deliver reports as Markdown.
 
 ## Machines and access
