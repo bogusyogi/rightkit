@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::engine::{bad, find_source, io_err, media_tools};
+use crate::source::verify_record;
 use crate::{Access, Project, ProjectError};
 
 /// RMS level of each 10 ms frame of 16 kHz mono samples, starting at sample 0. A short last frame
@@ -80,8 +81,9 @@ pub fn m_media_waveform(
             "cached": true,
         }));
     }
+    // The peaks are cached under the source's content id: decode only a file that still has it.
+    let media = verify_record(&p, &record)?;
     let tools = media_tools(env)?;
-    let media = p.source_path(&record);
     let samples = decode_16k_mono(&tools.ffmpeg, ffmpeg_variants, &media)
         .map_err(|e| bad(format!("decoding {} for waveform: {e}", media.display())))?;
     if samples.is_empty() {
