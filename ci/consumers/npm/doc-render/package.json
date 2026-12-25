@@ -16,7 +16,10 @@
     "remark-parse": "11.0.0",
     "remark-smartypants": "3.0.3",
     "shiki": "4.5.0",
-    "unified": "11.0.5"
+    "unified": "11.0.5",
+    "@rightkit/agent-ui-web": "0.2.1"
   },
-  "scripts": { "consumer": "node consumer.mjs" }
+  "scripts": {
+    "consumer": "node consumer.mjs"
+  }
 }
