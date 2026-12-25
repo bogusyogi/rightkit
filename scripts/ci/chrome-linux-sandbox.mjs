@@ -21,8 +21,12 @@ const need = (ok, message) => { if (!ok) throw new Error(`Chrome Linux sandbox r
 export function validateContext({ env, event, platform = process.platform, arch = process.arch }) {
   need(platform === "linux" && arch === "x64" && env.RUNNER_OS === "Linux" && env.RUNNER_ARCH === "X64", "Linux x64 runner required");
   need(env.GITHUB_ACTIONS === "true" && env.RUNNER_ENVIRONMENT === "github-hosted", "GitHub-hosted Actions required");
-  need(env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REF === "refs/heads/main" && env.GITHUB_EVENT_NAME === "workflow_dispatch", "public repository main workflow_dispatch required");
-  const workflow = [...WORKFLOW_ROOTS.keys()].find((name) => env.GITHUB_WORKFLOW_REF === `${REPOSITORY}/.github/workflows/${name}@refs/heads/main`);
+  // The publishing workflow passes its inputs.check_only as RIGHTKIT_CHECK_ONLY. Only the exact value "true" is a check: it publishes
+  // nothing and holds no key, so it may run from a branch. Any other run is a publication and must come from main.
+  const checkOnly = env.RIGHTKIT_CHECK_ONLY === "true";
+  const ref = checkOnly && /^refs\/heads\/[A-Za-z0-9._/-]+$/.test(env.GITHUB_REF ?? "") ? env.GITHUB_REF : "refs/heads/main";
+  need(env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REF === ref && env.GITHUB_EVENT_NAME === "workflow_dispatch", checkOnly ? "public repository branch workflow_dispatch required" : "public repository main workflow_dispatch required");
+  const workflow = [...WORKFLOW_ROOTS.keys()].find((name) => env.GITHUB_WORKFLOW_REF === `${REPOSITORY}/.github/workflows/${name}@${ref}`);
   need(workflow, "unapproved workflow identity");
   need(/^[0-9a-f]{40}$/.test(env.GITHUB_SHA ?? ""), "source SHA required");
   need(event?.repository?.full_name === REPOSITORY && event.repository.private === false && event.repository.default_branch === "main", "public repository event identity required");

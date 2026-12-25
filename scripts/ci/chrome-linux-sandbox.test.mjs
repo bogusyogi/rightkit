@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { downloadUrl } from "./provision-chrome.mjs";
-import { PROFILE_PATH, profileCommands, profileText, validateContext, validateInstall } from "./chrome-linux-sandbox.mjs";
+import { fileURLToPath } from "node:url";
+import { downloadUrl, pinFor, shellPinFor } from "./provision-chrome.mjs";
+import { PROFILE_PATH, profileCommands, profileText, provisionLinuxSandbox, validateContext, validateInstall } from "./chrome-linux-sandbox.mjs";
 
 const sha256 = "a".repeat(64);
 const pins = () => ({ version: "1.2.3.4", platforms: { linux64: { sha256 } } });
@@ -89,4 +94,101 @@ test("privileged argv install root-owned profile & load it without shell or glob
     ["/usr/bin/sudo", ["-n", "/usr/bin/install", "-T", "-o", "root", "-g", "root", "-m", "0644", "--", "/tmp/staging/profile", PROFILE_PATH]],
     ["/usr/bin/sudo", ["-n", "/usr/sbin/apparmor_parser", "-r", PROFILE_PATH]],
   ]);
+});
+test("a check that publishes nothing runs from a branch; publishing from that branch, or any other ref, is refused", () => {
+  const check = fixture();
+  check.env.RIGHTKIT_CHECK_ONLY = "true";
+  check.env.GITHUB_REF = "refs/heads/topic";
+  check.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/publish.yml@refs/heads/topic";
+  assert.equal(validateContext(check).root, "/home/runner/work/_temp/chrome-for-testing");
+  const publish = structuredClone(check);
+  publish.env.RIGHTKIT_CHECK_ONLY = "false";
+  assert.throws(() => validateContext(publish), /refused/);
+  delete publish.env.RIGHTKIT_CHECK_ONLY;
+  assert.throws(() => validateContext(publish), /refused/);
+  const pull = structuredClone(check);
+  pull.env.GITHUB_REF = "refs/pull/1/merge";
+  pull.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/publish.yml@refs/pull/1/merge";
+  assert.throws(() => validateContext(pull), /refused/);
+  const unapproved = structuredClone(check);
+  unapproved.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/other.yml@refs/heads/topic";
+  assert.throws(() => validateContext(unapproved), /refused/);
+  const onMain = fixture();
+  onMain.env.RIGHTKIT_CHECK_ONLY = "true";
+  assert.equal(validateContext(onMain).root, "/home/runner/work/_temp/chrome-for-testing");
+});
+
+test("a runner temp with a control character is refused by name", () => {
+  const input = fixture();
+  input.env.RUNNER_TEMP = "/home/runner/\n_temp";
+  input.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT = "/home/runner/\n_temp/chrome-for-testing";
+  input.env.RIGHTKIT_CHROME_FOR_TESTING = `${input.env.RIGHTKIT_CHROME_FOR_TESTING_ROOT}/current/chrome-linux64/chrome`;
+  assert.throws(() => validateContext(input), /control characters in runner temp/);
+});
+
+const pinsFile = fileURLToPath(new URL("../../ci/chrome-for-testing.json", import.meta.url));
+/** A managed Chrome on disk under a canonical temp folder, with the install record the real pins require, and an approved event. */
+function managedChrome({ mode = 0o755, rootIsLink = false } = {}) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "chrome-sandbox-")));
+  const root = path.join(base, "chrome-for-testing");
+  const home = rootIsLink ? path.join(base, "elsewhere") : root;
+  fs.mkdirSync(path.join(home, "current", "chrome-linux64"), { recursive: true });
+  if (rootIsLink) fs.symlinkSync(home, root);
+  fs.writeFileSync(path.join(home, "current", "chrome-linux64", "chrome"), "#!/bin/sh\n", { mode });
+  const pins = JSON.parse(fs.readFileSync(pinsFile, "utf8"));
+  const shell = shellPinFor(pins, "linux64");
+  const record = { version: pins.version, platform: "linux64", files: [{ kind: "chrome", ...pinFor(pins, "linux64") }, ...(shell ? [{ kind: "headless_shell", ...shell }] : [])] };
+  fs.writeFileSync(path.join(home, "current", "install.json"), JSON.stringify(record));
+  const event = path.join(base, "event.json");
+  fs.writeFileSync(event, JSON.stringify(fixture().event));
+  const executable = path.join(root, "current", "chrome-linux64", "chrome");
+  return { base, env: { ...fixture().env, RUNNER_TEMP: base, GITHUB_EVENT_PATH: event, RIGHTKIT_CHROME_FOR_TESTING_ROOT: root, RIGHTKIT_CHROME_FOR_TESTING: executable } };
+}
+
+test("the provisioner refuses an identity it does not approve before it writes anything", () => {
+  const { base, env } = managedChrome();
+  try {
+    assert.throws(() => provisionLinuxSandbox({ env, platform: "darwin", arch: "x64", run: () => assert.fail("no command may run") }), /Linux x64 runner required/);
+    assert.deepEqual(fs.readdirSync(base).filter((name) => name.startsWith("rightkit-chrome-apparmor-")), []);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a managed Chrome reached through a symlink, or not executable, is refused before any command runs", () => {
+  for (const options of [{ rootIsLink: true }, { mode: 0o644 }]) {
+    const { base, env } = managedChrome(options);
+    try {
+      const refusal = options.rootIsLink ? /symlink or redirected managed path/ : /managed Chrome must be executable file/;
+      assert.throws(() => provisionLinuxSandbox({ env, platform: "linux", arch: "x64", run: () => assert.fail("no command may run") }), refusal);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+});
+
+test("an approved run whose privileged profile install fails is refused with that exit code, and leaves no temporary profile", () => {
+  const { base, env } = managedChrome();
+  const calls = [];
+  try {
+    assert.throws(() => provisionLinuxSandbox({ env, platform: "linux", arch: "x64", log: () => {}, run: (command, args) => { calls.push([command, args]); return { status: 1 }; } }), /profile installation failed \(exit 1\)/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], "/usr/bin/sudo");
+    assert.deepEqual(calls[0][1].slice(0, 3), ["-n", "/usr/bin/install", "-T"]);
+    assert.deepEqual(fs.readdirSync(base).filter((name) => name.startsWith("rightkit-chrome-apparmor-")), []);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("the command line takes no arguments: an argument or a missing event is refused with exit code 1 and no stdout", () => {
+  const script = fileURLToPath(new URL("./chrome-linux-sandbox.mjs", import.meta.url));
+  const extra = spawnSync(process.execPath, [script, "extra"], { encoding: "utf8", env: {} });
+  assert.equal(extra.status, 1);
+  assert.equal(extra.stdout, "");
+  assert.match(extra.stderr, /Chrome Linux sandbox refused: no arguments accepted/);
+  const bare = spawnSync(process.execPath, [script], { encoding: "utf8", env: {} });
+  assert.equal(bare.status, 1);
+  assert.equal(bare.stdout, "");
+  assert.match(bare.stderr, /"path" argument must be of type string/);
 });
