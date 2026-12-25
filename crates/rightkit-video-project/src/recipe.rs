@@ -1273,7 +1273,7 @@ mod tests {
                 false,
                 &mut |_| {},
             );
-            assert!(run.is_err(), "{style}");
+            assert!(outcome.is_err(), "{style}");
         }
         let after = clip_ids(&Project::open(dir.path(), Access::Read).unwrap());
         assert!(after.0.is_empty() && after.1.is_empty());
