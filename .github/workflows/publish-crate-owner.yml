@@ -1,11 +1,12 @@
 # Owner-run crate publication, the crate twin of publish-npm-owner.yml (Adrian, 23 December 2026, OD-35: RightKit is built, tested
 # and published through CI). It publishes exactly the crates named, from one commit on main, each after its own qualification on
-# Linux (GC-T23b: no green ci run is required). One job per crate, one at a time in the order given: a crate that needs one published
-# earlier in the run finds it in the index. `parallel` above 1 is for crates that need nothing of each other; then one refused crate
-# does not stop the rest. The registry token reaches only a job's upload step, never a build or a test.
-#   gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="rightkit-a rightkit-b" -f commit=<sha>
-# check_only=true publishes nothing: every named crate goes through the same lint and tests, then is packaged together with the
-# siblings crates.io lacks. No environment, no token, and outside the publish queue; parallel may be any width.
+# the system it is written for (GC-T23b: no green ci run is required). A publication runs on linux only and takes the proof of
+# passed checks of each crate first (publish-proof.mjs, read from GitHub); without the proof no later step runs. One job per crate;
+# `parallel` above 1 is for crates that need nothing of each other. The registry token reaches only a job's upload step.
+#   gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="rightkit-a rightkit-b" -f commit=<sha> -f proof_runs="<run-id>"
+# check_only=true publishes nothing and holds no key: it may run from any branch, on linux, macos or windows, as one run per system.
+# Each crate is linted, tested and packaged on that system, with the tools of the branch it was started from (the commit's own
+# scripts/ci is replaced by the branch's), and a crate the system does not list (check-systems.mjs) is refused by name in plan.
 name: publish-crate-owner
 run-name: publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}
 on:
@@ -16,28 +17,48 @@ on:
         type: string
         required: true
       commit:
-        description: Full commit SHA on main to publish from
+        description: Full commit SHA; a publication takes it from main, a check from any branch
         type: string
         required: true
+      system:
+        description: The system a check runs on; a publication is linux only
+        type: choice
+        options: [linux, macos, windows]
+        default: linux
       parallel:
-        description: Crates published side by side; above 1 only for crates that need nothing of each other
+        description: Crates run side by side; a check defaults to 20, a publication to 1; above 1 only for crates that need nothing of each other
         type: string
-        default: "1"
+        default: ""
       check_only:
-        description: Lint, test and package the named crates; upload nothing
+        description: Lint, test and package the named crates; upload nothing and hold no key
+        type: boolean
+        default: false
+      proof_runs:
+        description: Run ids of passed checks of these crates on every system each is written for; required for a publication
+        type: string
+        default: ""
+      new_names:
+        description: Names never published before go into a queue of their own
         type: boolean
         default: false
 permissions:
   contents: read
+# Queues belong to the run, not to a matrix job: GitHub keeps one running and one waiting job per group and cancels the rest, so a
+# group shared by the entries of a matrix would cancel most of them. A check queues by its run; a publication of new names has a
+# queue of its own, the others share one.
 concurrency:
-  group: ${{ inputs.check_only && format('publish-check-{0}', github.run_id) || 'publish' }}
+  group: ${{ inputs.check_only && format('publish-check-{0}', github.run_id) || inputs.new_names && 'publish-crates-new' || 'publish-crates' }}
   cancel-in-progress: false
 jobs:
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     outputs:
-      crates: ${{ steps.crates.outputs.crates }}
+      matrix: ${{ steps.crates.outputs.matrix }}
+      width: ${{ steps.crates.outputs.width }}
     steps:
       - name: Check the inputs
         env:
@@ -45,10 +66,20 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           REF: ${{ github.ref }}
           PARALLEL: ${{ inputs.parallel }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+          SYSTEM: ${{ inputs.system }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
         run: |
           set -euo pipefail
-          [[ "$PARALLEL" =~ ^[1-9][0-9]?$ ]] || { echo "::error::parallel must be a whole number from 1 to 99"; exit 1; }
-          test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
+          [[ "$SYSTEM" =~ ^(linux|macos|windows)$ ]] || { echo "::error::system must be linux, macos or windows"; exit 1; }
+          [[ "$PARALLEL" =~ ^([1-9][0-9]?)?$ ]] || { echo "::error::parallel must be a whole number from 1 to 99, or empty for the default"; exit 1; }
+          if [ "$CHECK_ONLY" = true ]; then
+            [[ "$REF" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]] || { echo "::error::a check runs from a branch, not $REF"; exit 1; }
+          else
+            test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
+            test "$SYSTEM" = linux || { echo "::error::a publication runs on linux, not $SYSTEM"; exit 1; }
+            [[ "$PROOF_RUNS" =~ ^[0-9]+(\ [0-9]+)*$ ]] || { echo "::error::a publication needs proof_runs: the run ids of its passed checks, separated by spaces"; exit 1; }
+          fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
           [[ "$CRATES" =~ ^rightkit-[a-z0-9-]+(\ rightkit-[a-z0-9-]+)*$ ]] || { echo "::error::crates must be rightkit-<name> names separated by single spaces"; exit 1; }
           test -z "$(tr ' ' '\n' <<< "$CRATES" | sort | uniq -d)" || { echo "::error::a crate is named twice"; exit 1; }
@@ -60,26 +91,42 @@ jobs:
       - name: The commit is on main
         env:
           COMMIT: ${{ inputs.commit }}
+          CHECK_ONLY: ${{ inputs.check_only }}
         run: |
           set -euo pipefail
+          if [ "$CHECK_ONLY" = true ]; then exit 0; fi
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$COMMIT" origin/main || { echo "::error::$COMMIT is not on main"; exit 1; }
-      - name: Every crate is publishable and its version is new
+      - name: The tools are the branch's for a check
+        env:
+          CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          set -euo pipefail
+          if [ "$CHECK_ONLY" = true ]; then git checkout "$GITHUB_SHA" -- scripts/ci; fi
+      - name: Every crate is publishable and checked on this system
         id: crates
         env:
           CRATES: ${{ inputs.crates }}
           PARALLEL: ${{ inputs.parallel }}
           CHECK_ONLY: ${{ inputs.check_only }}
+          SYSTEM: ${{ inputs.system }}
+          NEW_NAMES: ${{ inputs.new_names }}
         run: |
           set -euo pipefail
           read -r -a crates <<< "$CRATES"
+          width="$PARALLEL"
+          [ -n "$width" ] || { if [ "$CHECK_ONLY" = true ]; then width=20; else width=1; fi; }
+          label() { if [ "$SYSTEM" = linux ]; then echo "check ($1)"; else echo "check ($1, $SYSTEM)"; fi; }
+          entries=""
           for crate in "${crates[@]}"; do
             manifest="crates/$crate/Cargo.toml"
             test -f "$manifest" || { echo "::error::$manifest does not exist at this commit"; exit 1; }
             package=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | jq -c --arg n "$crate" '.packages[] | select(.name == $n)')
             test -n "$package" || { echo "::error::$manifest does not declare $crate"; exit 1; }
             jq -e '.publish == null or (.publish | index("crates-io"))' <<< "$package" >/dev/null || { echo "::error::$crate is not publishable"; exit 1; }
-            if [ "$PARALLEL" != 1 ] && [ "$CHECK_ONLY" != true ]; then
+            systems=$(node scripts/ci/check-systems.mjs "$crate" | jq -c --arg c "$crate" '.[$c]')
+            jq -e --arg s "$SYSTEM" 'index($s) != null' <<< "$systems" >/dev/null || { echo "::error::$crate is not written for $SYSTEM (its systems: $systems)"; exit 1; }
+            if [ "$width" != 1 ] && [ "$CHECK_ONLY" != true ]; then
               needs=$(jq -r --arg all "$CRATES" '($all | split(" ")) as $named | [.dependencies[] | select(.kind != "dev") | .name | select(IN($named[]))] | unique | join(" ")' <<< "$package")
               test -z "$needs" || { echo "::error::$crate needs $needs from this run; publish with parallel=1"; exit 1; }
             fi
@@ -87,37 +134,70 @@ jobs:
             status=$(curl --silent --show-error --retry 3 --output "$RUNNER_TEMP/index" --write-out '%{http_code}' "https://index.crates.io/ri/gh/$crate")
             case "$status" in
               200) if jq -e --arg v "$version" 'select(.vers == $v)' "$RUNNER_TEMP/index" >/dev/null; then
-                     if [ "$CHECK_ONLY" = true ]; then echo "$crate@$version is already on crates.io; checked anyway"
-                     else echo "::error::$crate@$version is already on crates.io"; exit 1; fi
+                     echo "$crate@$version is already on crates.io: the uploader compares it"
                    fi ;;
               404) echo "$crate is new on crates.io" ;;
               *) echo "::error::the crates.io index answered HTTP $status for $crate"; exit 1 ;;
             esac
+            # new_names is for the whole run: every crate of a publication is new, or none is.
+            if [ "$CHECK_ONLY" != true ]; then
+              if [ "$NEW_NAMES" = true ] && [ "$status" != 404 ]; then echo "::error::$crate is already on crates.io: new_names=true takes only names never published"; exit 1; fi
+              if [ "$NEW_NAMES" != true ] && [ "$status" = 404 ]; then echo "::error::$crate is new on crates.io: start it with new_names=true"; exit 1; fi
+            fi
+            entries+=$(jq -cn --arg crate "$crate" --arg name "$(label "$crate")" '{crate: $crate, name: $name}')$'\n'
             echo "$crate@$version"
           done
-          echo "crates=$(jq -cn '$ARGS.positional' --args "${crates[@]}")" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cs '{include: .}' <<< "$entries")" >> "$GITHUB_OUTPUT"
+          echo "width=$width" >> "$GITHUB_OUTPUT"
+      - name: One batch for a publication
+        env:
+          COMMIT: ${{ inputs.commit }}
+          CRATES: ${{ inputs.crates }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          set -euo pipefail
+          if [ "$CHECK_ONLY" = true ]; then exit 0; fi
+          read -r -a crates <<< "$CRATES"
+          batches=$(node scripts/ci/publish-batch.mjs "$COMMIT" "${crates[@]}")
+          jq -e '.batches | length == 1' <<< "$batches" >/dev/null || { echo "::error::a publication is one batch; publish-batch gives $(jq -c '.batches' <<< "$batches"): publish the crates that need each other in separate runs"; exit 1; }
   publish:
     needs: plan
     if: ${{ !inputs.check_only }}
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: bash
     strategy:
-      fail-fast: ${{ inputs.parallel == '1' }}
-      max-parallel: ${{ fromJSON(inputs.parallel) }}
-      matrix:
-        crate: ${{ fromJSON(needs.plan.outputs.crates) }}
+      fail-fast: ${{ needs.plan.outputs.width == '1' }}
+      max-parallel: ${{ fromJSON(needs.plan.outputs.width) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       CRATE: ${{ matrix.crate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
+      # Node is set up before the proof runs, so the proof's version is the one named here, not the runner's.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26.15.0"
           package-manager-cache: false
+      - name: The passed checks of this crate on every system it is written for
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
+        run: |
+          set -euo pipefail
+          read -r -a runs <<< "$PROOF_RUNS"
+          node scripts/ci/publish-proof.mjs "$COMMIT" "$CRATE" "${runs[@]}"
       - name: Install the Rust toolchain rust-toolchain.toml pins
         run: |
           set -euo pipefail
@@ -134,6 +214,8 @@ jobs:
       # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
       # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
       - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
+        env:
+          RIGHTKIT_CHECK_ONLY: ${{ inputs.check_only }}
         run: |
           set -euo pipefail
           # The crate's managed install: a default build finds Chrome there and reads no variable naming another place.
@@ -160,11 +242,11 @@ jobs:
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
             echo "::group::clippy $CRATE $set"
-            cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" -- -D warnings < /dev/null
+            cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} -- -D warnings < /dev/null
             echo "::endgroup::"
             [ "$kind" = test ] || continue
             echo "::group::test $CRATE $set"
-            "${display[@]}" cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
+            ${display[@]+"${display[@]}"} cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} < /dev/null
             echo "::endgroup::"
           done < "$RUNNER_TEMP/rows"
       - name: Package the crate once and check the archive against registry dependencies
@@ -186,7 +268,7 @@ jobs:
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
             echo "cargo check $CRATE $set"
-            cargo check --locked --manifest-path "$extracted/Cargo.toml" "${args[@]}" < /dev/null
+            cargo check --locked --manifest-path "$extracted/Cargo.toml" ${args[@]+"${args[@]}"} < /dev/null
           done < "$RUNNER_TEMP/rows"
       - name: Upload the exact checked archive and read the index checksum back
         env:
@@ -195,20 +277,27 @@ jobs:
   check:
     needs: plan
     if: ${{ inputs.check_only }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
+    name: ${{ matrix.name }}
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(inputs.parallel) }}
-      matrix:
-        crate: ${{ fromJSON(needs.plan.outputs.crates) }}
+      max-parallel: ${{ fromJSON(needs.plan.outputs.width) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       CRATE: ${{ matrix.crate }}
+      SYSTEM: ${{ inputs.system }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: The tools are the branch's for a check
+        run: git checkout "$GITHUB_SHA" -- scripts/ci
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26.15.0"
@@ -222,45 +311,67 @@ jobs:
           rustc --version | grep -F "rustc $channel "
       # The list publish-owner.yml installs for Tauri crates, plus the ALSA headers the audio crates build against.
       - name: Install the Linux system libraries RightKit crates build against
+        if: ${{ inputs.system == 'linux' }}
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
-      # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
-      # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
-      - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
+      # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows (ci/gate.config.json feature set "vulkan"): it needs
+      # vulkan-1.lib and glslc, which the hosted runner lacks. The same pinned LunarG SDK as ci.yml sets up (rk#2371).
+      - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
+        if: ${{ inputs.system == 'windows' && startsWith(matrix.crate, 'rightkit-tts') }}
+        env:
+          VULKAN_SDK_VERSION: "1.4.321.1"
+          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
         run: |
           set -euo pipefail
-          # The crate's managed install: a default build finds Chrome there and reads no variable naming another place.
+          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
+          "$installer" install --accept-licenses --default-answer --confirm-command
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
+          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
+      - name: Give app containers the Windows 11 device permissions
+        if: ${{ inputs.system == 'windows' }}
+        run: pwsh -NoProfile -File scripts/ci/appcontainer-devices.ps1
+      - name: Switch Windows Search on for rightkit-fsindex
+        if: ${{ inputs.system == 'windows' && matrix.crate == 'rightkit-fsindex' }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/windows-search.ps1
+      # rightkit-browser, -qa and -pdf drive Chrome in their tests (linux only here). The pinned, hash-checked build and its own
+      # sandbox, as publish.yml sets them up; the sandbox admits a check from a branch by RIGHTKIT_CHECK_ONLY.
+      - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
+        if: ${{ inputs.system == 'linux' }}
+        env:
+          RIGHTKIT_CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          set -euo pipefail
           export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"
           export RIGHTKIT_CHROME_FOR_TESTING="$RIGHTKIT_CHROME_FOR_TESTING_ROOT/current/chrome-linux64/chrome"
           needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: [process.env.CRATE] } })))')
           [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
           node scripts/ci/provision-chrome.mjs
           node scripts/ci/chrome-linux-sandbox.mjs
-          # The runner pipes core dumps to a collector: a crashed renderer then sits in the kernel for minutes, not yet dead, and
-          # nothing can report it. A file pattern with the limit at 0 (set where the tests run) writes none.
           echo "core_pattern was: $(cat /proc/sys/kernel/core_pattern)"
           sudo sysctl -q -w kernel.core_pattern=core
           printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
         run: |
           set -euo pipefail
-          node scripts/ci/linux-feature-rows.mjs "$CRATE" > "$RUNNER_TEMP/rows"
+          node scripts/ci/linux-feature-rows.mjs "$CRATE" "$SYSTEM" > "$RUNNER_TEMP/rows"
           # rightkit-tauri-shell's tests open real windows (close_approval, relaunch and their like): GTK needs a display.
           display=()
-          [ "$CRATE" != rightkit-tauri-shell ] || display=(xvfb-run -a)
+          if [ "$SYSTEM" = linux ] && [ "$CRATE" = rightkit-tauri-shell ]; then display=(xvfb-run -a); fi
           ulimit -c 0
           while read -r kind set; do
             args=()
             [ -z "$set" ] || read -r -a args <<< "$set"
             echo "::group::clippy $CRATE $set"
-            cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" -- -D warnings < /dev/null
+            cargo clippy --locked --all-targets --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} -- -D warnings < /dev/null
             echo "::endgroup::"
             [ "$kind" = test ] || continue
             echo "::group::test $CRATE $set"
-            "${display[@]}" cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" "${args[@]}" < /dev/null
+            ${display[@]+"${display[@]}"} cargo test --locked --manifest-path "crates/$CRATE/Cargo.toml" ${args[@]+"${args[@]}"} < /dev/null
             echo "::endgroup::"
           done < "$RUNNER_TEMP/rows"
       - name: Package the crate with the siblings crates.io lacks and check the archive
-        run: node scripts/ci/check-pack.mjs "$CRATE"
+        run: node scripts/ci/check-pack.mjs "$CRATE" "$SYSTEM"

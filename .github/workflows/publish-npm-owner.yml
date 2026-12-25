@@ -1,10 +1,12 @@
 # Owner-run npm publication with provenance (Adrian, 2026-10-31: "isn't there a way to go via path, to git and publish that i can run?").
 # The owner starts it by hand for one package directory and one commit on main; it publishes exactly that commit's package with
-# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. No green ci run is required (GC-T23a); starting it is still
-# the owner's decision (rightkit#1326).
+# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. No green ci run is
+# required (GC-T23a); starting it is still the owner's decision (rightkit#1326). A run started again finds its version live: the same
+# integrity counts as done, another integrity is refused.
+# check_only=true lints, type-checks, tests and packs the package from any branch, with no environment and no key, and publishes nothing.
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
 name: publish-npm-owner
-run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}
+run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}
 on:
   workflow_dispatch:
     inputs:
@@ -13,22 +15,31 @@ on:
         type: string
         required: true
       commit:
-        description: Full commit SHA on main to publish from
+        description: Full commit SHA; a publication takes it from main, a check from any branch
         type: string
         required: true
+      check_only:
+        description: Lint, type-check, test and pack the package; publish nothing and hold no key
+        type: boolean
+        default: false
 permissions:
   contents: read
+# Queues belong to the run: a group shared by matrix entries would cancel most of them. A check queues by its run id.
 concurrency:
-  group: publish
+  group: ${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}
   cancel-in-progress: false
 jobs:
   publish:
+    if: ${{ !inputs.check_only }}
     runs-on: ubuntu-24.04
     environment: release
-    timeout-minutes: 15
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check the inputs
         env:
@@ -82,7 +93,15 @@ jobs:
           set -euo pipefail
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          if npm view "$name@$version" version >/dev/null 2>&1; then echo "::error::$name@$version is already on npm"; exit 1; fi
+          tgz="$RUNNER_TEMP/packed/package.tgz"
+          # The integrity npm stores for the archive: a version already live is done when it is this archive, refused otherwise.
+          mine=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$tgz")
+          live=$(npm view "$name@$version" dist.integrity 2>/dev/null || true)
+          if [ -n "$live" ]; then
+            [ "$live" = "$mine" ] || { echo "::error::$name@$version is live with integrity $live, not the packed $mine"; exit 1; }
+            echo "$name@$version is already live with the same integrity: done"
+            exit 0
+          fi
           # A prerelease goes under its own label (0.6.120-rc.34 under rc), never under latest.
           tag=latest; [[ "$version" == *-* ]] && { tag="${version#*-}"; tag="${tag%%.*}"; }
           npm publish --provenance --access public --ignore-scripts --tag "$tag" "$RUNNER_TEMP/packed/package.tgz"
@@ -91,3 +110,65 @@ jobs:
             sleep 15
           done
           echo "::error::$name@$version not visible on npm after publish"; exit 1
+  check:
+    if: ${{ inputs.check_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          PACKAGE: ${{ inputs.package }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: The package folder is a public @rightkit package
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          [[ -f "$PACKAGE/package.json" ]] || { echo "::error::$PACKAGE has no package.json at this commit"; exit 1; }
+          name=$(node -p "require('./$PACKAGE/package.json').name")
+          [[ "$name" =~ ^@rightkit/[a-z0-9-]+$ ]] || { echo "::error::$PACKAGE is named $name, not an @rightkit/<name> package"; exit 1; }
+          [[ "$(node -p "require('./$PACKAGE/package.json').private === true")" == "false" ]] || { echo "::error::$name is private"; exit 1; }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 12.29.0
+          package_json_file: package.json
+          run_install: false
+      - name: The package has its lint, typecheck and test scripts
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync(process.argv[1] + "/package.json", "utf8"));
+            const missing = ["lint", "typecheck", "test"].filter((script) => !manifest.scripts || !manifest.scripts[script]);
+            for (const script of missing) console.log("::error::" + manifest.name + " has no " + script + " script");
+            process.exit(missing.length ? 1 : 0);
+          ' "$PACKAGE"
+      - name: Build and pack the package at this commit
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
+      - name: Lint, type-check and test the package
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          pnpm --dir "$PACKAGE" run lint
+          pnpm --dir "$PACKAGE" run typecheck
+          pnpm --dir "$PACKAGE" run test
