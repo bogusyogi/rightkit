@@ -492,6 +492,27 @@ rightkit_tauri_shell::content_webview::open(&app, &spec)?;
 
 Navigation stays on `allowed_origins`; a sized `window.open` to a `popup_origins` origin is an in-app popup; other web links open in the system browser. The profile slot keeps cookies and storage per slot (`data_directory` on Windows and Linux, a stable `data_store_identifier` on macOS 14+); with no profile the window is incognito. The webview takes no IPC: `validate` refuses a spec whose capabilities grant it permissions. DevTools follow the shell gate: non-inspectable under `Denied`; under `ContentOnly` pass `spec.registration()` to the builder's content webviews. Closing destroys the webview.
 
+## Camera, microphone and other devices
+
+A content window and a popup the shell allows are refused every device permission. An app window the shell builds is refused camera, microphone and display capture unless the host allowed that one, and then only the app's own pages get it:
+
+```rust
+Shell::builder("app").allow_capture(tauri::webview::PermissionKind::Microphone)
+```
+
+A window declared in `tauri.conf.json` is built by Tauri, so the shell cannot set its handler. Those show the app's own pages; if one loads a remote page, open it as a content window instead. A host that wants the same refusal there sets Tauri's app-wide handler, which the shell's own answers override:
+
+```rust
+use tauri::webview::{PermissionKind, PermissionResponse};
+
+tauri::Builder::default().on_permission_request(|_, kind| match kind {
+    PermissionKind::Camera | PermissionKind::Microphone | PermissionKind::DisplayCapture => {
+        PermissionResponse::Deny
+    }
+    _ => PermissionResponse::Default,
+})
+```
+
 ## Also (0.1.1)
 
 ### Windows notifications

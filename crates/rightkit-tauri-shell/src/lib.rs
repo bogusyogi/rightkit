@@ -1297,6 +1297,10 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             if !policy_covers(nav_scope.as_deref(), webview.label()) {
                 return true;
             }
+            // A popup the shell built is governed by the hooks it was built with.
+            if windows::is_popup(webview.label()) {
+                return true;
+            }
             // A remote-origin content window is governed by its own spec (origin allow-list).
             #[cfg(feature = "viewer")]
             if content_webview::is_content(webview.label()) {

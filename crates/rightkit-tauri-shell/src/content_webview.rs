@@ -271,6 +271,14 @@ impl ContentWebviewSpec {
         }
     }
 
+    /// Where a popup of this window may go: the window's origins, its popup origins and `about:blank`.
+    fn allows_popup_navigation(&self, url: &Url) -> bool {
+        self.allows_navigation(url)
+            || (url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && origin_of(url).is_some_and(|origin| self.popup_origins.contains(&origin)))
+    }
     /// What a page's `window.open` does. `popup_shaped` is true for a sized request, `opener` the
     /// opening page's URL when known. A sized request to a popup origin from an allowed page is a
     /// `Popup`; any other web link is `External`; every other scheme is `Deny`. Pure.
@@ -387,7 +395,12 @@ pub fn open(app: &AppHandle<Wry>, spec: &ContentWebviewSpec) -> Result<String, S
                     let _ = open_checked(opener.as_ref(), &url);
                     NewWindowResponse::Deny
                 }
-                WindowOpenDecision::Popup => NewWindowResponse::Allow,
+                WindowOpenDecision::Popup => {
+                    let rules = Arc::clone(&popup_spec);
+                    crate::windows::popup(&popup_app, &popup_label, features, move |url| {
+                        rules.allows_popup_navigation(url)
+                    })
+                }
                 WindowOpenDecision::ProtocolConsent { .. } | WindowOpenDecision::Deny => {
                     NewWindowResponse::Deny
                 }

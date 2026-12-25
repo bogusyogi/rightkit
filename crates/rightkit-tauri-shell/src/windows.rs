@@ -373,6 +373,49 @@ pub fn route_new_windows_with(
     let _ = (window, handler);
 }
 
+/// The labels of the popups the shell built.
+static POPUPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `label` is a popup the shell built. Its own hooks govern it, so the shell's navigation hook
+/// stands aside, as it did when wry built the popup.
+pub(crate) fn is_popup(label: &str) -> bool {
+    let popups = POPUPS.lock().unwrap_or_else(|e| e.into_inner());
+    popups.iter().any(|popup| popup == label)
+}
+
+/// A popup the shell allows. wry's own popup has no permission handler, so the shell builds it: with the
+/// opener's store and settings (`window_features`), no device permission, and no popup of its own.
+/// `stays` judges where it may go.
+pub(crate) fn popup(
+    app: &AppHandle<Wry>,
+    opener: &str,
+    features: tauri::webview::NewWindowFeatures,
+    stays: impl Fn(&tauri::Url) -> bool + Send + 'static,
+) -> NewWindowResponse<Wry> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Labels are ASCII and at most 80 long.
+    let label = format!("{}-popup-{number}", &opener[..opener.len().min(60)]);
+    let Ok(blank) = tauri::Url::parse("about:blank") else {
+        return NewWindowResponse::Deny;
+    };
+    POPUPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(label.clone());
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+        .window_features(features)
+        .visible(!crate::lifecycle::never_show(app))
+        .on_permission_request(|_, kind| crate::permissions::content_window(kind))
+        .on_navigation(move |url| stays(url))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build();
+    match built {
+        Ok(window) => NewWindowResponse::Create { window },
+        Err(_) => NewWindowResponse::Deny,
+    }
+}
+
 /// A `WebviewWindowBuilder` carrying the shell policy: popup handling through [`crate::nav`],
 /// frameless chrome when the shell was configured for it, hidden until restored/shown.
 /// Navigation, init scripts and native hardening come from the shell plugin for every webview.
@@ -420,7 +463,8 @@ pub fn builder<'a>(
                     let _ = open_checked(opener.as_ref(), &url);
                     NewWindowResponse::Deny
                 }
-                WindowOpenDecision::Popup => NewWindowResponse::Allow,
+                // Built here so it has a permission handler; it goes where it likes, as before.
+                WindowOpenDecision::Popup => popup(&opener_app, &opener_label, features, |_| true),
                 // Consent for a non-web scheme is an app surface (see `nav::WindowOpenDecision`):
                 // without one the shell refuses it. With one, only a page of the pinned origin
                 // may ask, and the dialog runs off this thread; the new window is refused either
