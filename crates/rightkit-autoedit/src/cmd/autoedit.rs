@@ -15,7 +15,7 @@ use std::path::Path;
 
 use crate::cuts::ActionGroup;
 use crate::editorial;
-use rightkit_ffmpeg::mono16k::decode_16k_mono;
+use rightkit_ffmpeg::mono16k::stream_16k_mono;
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::{Action, Fps, SourceId, Ticks};
 use rightkit_transcript::Transcript;
@@ -31,7 +31,7 @@ use rightkit_video_project::engine::{
     analysis_dir, bad, find_source, load_envelope, load_transcript, timemap_path,
     transcript_exists, write_json,
 };
-use rightkit_video_project::waveform::rms_envelope;
+use rightkit_video_project::waveform::RmsEnvelope;
 
 /// How one source was analysed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,9 +145,12 @@ fn audio_envelope(tools: &MediaTools, media: &Path) -> Result<Vec<f32>, ProjectE
         rightkit_ffmpeg::EXPORT_ASS_ZIMG_VARIANT,
         rightkit_ffmpeg::EXPORT_ASS_VARIANT,
     ];
-    decode_16k_mono(&tools.ffmpeg, &variants, media)
-        .map_err(|e| bad(format!("decoding {} for analysis: {e}", media.display())))
-        .map(|samples| rms_envelope(&samples))
+    let mut envelope = RmsEnvelope::default();
+    stream_16k_mono(&tools.ffmpeg, &variants, media, &mut |piece| {
+        envelope.push(piece)
+    })
+    .map_err(|e| bad(format!("decoding {} for analysis: {e}", media.display())))?;
+    Ok(envelope.finish())
 }
 
 fn visual_plan(

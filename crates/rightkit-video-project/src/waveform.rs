@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rightkit_cache::{Config as CacheConfig, DiskCache, Key as CacheKey};
 use rightkit_engine_host::env::Env;
-use rightkit_ffmpeg::mono16k::decode_16k_mono;
+use rightkit_ffmpeg::mono16k::stream_16k_mono;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -18,10 +18,42 @@ use crate::{Access, Project, ProjectError};
 /// RMS level of each 10 ms frame of 16 kHz mono samples, starting at sample 0. A short last frame
 /// is averaged over the samples it has.
 pub fn rms_envelope(samples: &[f32]) -> Vec<f32> {
-    samples
-        .chunks(160)
-        .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
-        .collect()
+    let mut envelope = RmsEnvelope::default();
+    envelope.push(samples);
+    envelope.finish()
+}
+
+/// [`rms_envelope`] for samples that arrive in pieces.
+#[derive(Debug, Default)]
+pub struct RmsEnvelope {
+    sum: f32,
+    count: usize,
+    frames: Vec<f32>,
+}
+
+impl RmsEnvelope {
+    pub fn push(&mut self, samples: &[f32]) {
+        for s in samples {
+            self.sum += s * s;
+            self.count += 1;
+            if self.count == 160 {
+                self.close();
+            }
+        }
+    }
+
+    pub fn finish(mut self) -> Vec<f32> {
+        if self.count > 0 {
+            self.close();
+        }
+        self.frames
+    }
+
+    fn close(&mut self) {
+        self.frames.push((self.sum / self.count as f32).sqrt());
+        self.sum = 0.0;
+        self.count = 0;
+    }
 }
 
 /// The largest absolute sample in each of `bars` equal buckets; a bucket past the end is 0.
@@ -84,12 +116,24 @@ pub fn m_media_waveform(
     // The peaks are cached under the source's content id: decode only a file that still has it.
     let media = verify_record(&p, &record)?;
     let tools = media_tools(env)?;
-    let samples = decode_16k_mono(&tools.ffmpeg, ffmpeg_variants, &media)
-        .map_err(|e| bad(format!("decoding {} for waveform: {e}", media.display())))?;
-    if samples.is_empty() {
-        return Err(bad(format!("{} has no decodable audio", media.display())));
+    // The loudest sample of each millisecond: enough for any bar count, without holding the audio.
+    let mut loudest = Vec::new();
+    let (mut peak, mut count) = (0f32, 0usize);
+    stream_16k_mono(&tools.ffmpeg, ffmpeg_variants, &media, &mut |piece| {
+        for s in piece {
+            peak = peak.max(s.abs());
+            count += 1;
+            if count == 16 {
+                loudest.push(peak);
+                (peak, count) = (0.0, 0);
+            }
+        }
+    })
+    .map_err(|e| bad(format!("decoding {} for waveform: {e}", media.display())))?;
+    if count > 0 {
+        loudest.push(peak);
     }
-    let peaks = peaks(&samples, bars);
+    let peaks = peaks(&loudest, bars);
     if dry_run {
         return Ok(json!({
             "dry_run": true,
@@ -164,6 +208,14 @@ mod tests {
         samples.extend([-1.0f32; 3]);
         assert_eq!(rms_envelope(&samples), vec![0.5, 1.0]);
         assert!(rms_envelope(&[]).is_empty());
+    }
+
+    #[test]
+    fn an_envelope_fed_in_pieces_is_the_envelope_of_the_whole() {
+        let samples: Vec<f32> = (0..500).map(|i| (i as f32 / 500.0) - 0.5).collect();
+        let mut pieces = super::RmsEnvelope::default();
+        samples.chunks(7).for_each(|p| pieces.push(p));
+        assert_eq!(pieces.finish(), rms_envelope(&samples));
     }
 
     #[test]

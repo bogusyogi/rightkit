@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- **Changed:** the analysis envelope is built as the audio is decoded instead of from the whole file in memory. Not compiled. (RightKit audit r12 V10)
+
 ## 0.2.2
 - `cuts::beat_cut` and `cmd::beats` (`autoedit.beats`), moved from CutRight's cutaway skill (`build_wx.py`): the word-exact cut of an editor's keep list (gap 0.22 s, lead 0.04 s, tail 0.06 s, its filler list, 24000/1001). Word times come from the project transcript (the shared speech service), not a model run by the script (`whisperx_align.py`). Needs `rightkit_video_project::keeplist` (0.1.6). Not compiled.
 - The 16 kHz decode is `rightkit_ffmpeg::mono16k::decode_16k_mono`; the private copy is gone. A spawn or read failure now reads `could not start ffmpeg: …` or `reading ffmpeg output: …`. Not compiled.
