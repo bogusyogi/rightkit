@@ -500,6 +500,8 @@ pub struct AddressPolicy {
     /// host and the decoded segments of one allowed prefix, `None` for a prefix the segment
     /// rules refused (it admits nothing).
     path_prefixes: Vec<(String, Option<Vec<String>>)>,
+    /// A path scope was asked for on a host that cannot be read; nothing is admitted.
+    unreadable_scope: bool,
     /// Follow an HTTPS to HTTP redirect (refused by default).
     allow_downgrade: bool,
     /// Accept non-canonical IPv4 host spellings (refused by default).
@@ -589,6 +591,7 @@ impl AddressPolicy {
             allow: Vec::new(),
             private_ok: Vec::new(),
             path_prefixes: Vec::new(),
+            unreadable_scope: false,
             allow_downgrade: false,
             allow_legacy_ipv4: false,
             refuse_mixed: false,
@@ -631,13 +634,24 @@ impl AddressPolicy {
     /// [`AddressPolicy::check_url_path`] is given a string another transport will send, so it
     /// also refuses `.` and `..` segments and spellings two parsers read differently.
     pub fn first_party_path_prefix(mut self, host: impl Into<String>, prefix: &str) -> Self {
-        let host = rule_host(&host.into());
+        let written: String = host.into();
+        // Given a URL, the scope is on its host.
+        let mut host = rule_host(&written);
+        if host.is_empty() {
+            host = hosts_of_url(&written)
+                .into_iter()
+                .next()
+                .map(|h| rule_host(&h))
+                .unwrap_or_default();
+        }
         // First-party even when the host cannot be read: asking for a scope never leaves the
         // policy public-web.
         if !matches!(self.mode, Mode::FirstParty(_)) {
             self.mode = Mode::FirstParty(Vec::new());
         }
+        // A restriction never disappears: one whose host cannot be read refuses every host.
         if host.is_empty() {
+            self.unreadable_scope = true;
             return self;
         }
         if let Mode::FirstParty(hosts) = &mut self.mode {
@@ -661,7 +675,7 @@ impl AddressPolicy {
     /// With any scope set, a URL that [`crate::parse_url_target`] refuses is refused here on
     /// every host.
     pub fn check_url_path(&self, url: &str) -> Result<(), HttpError> {
-        if self.path_prefixes.is_empty() {
+        if self.path_prefixes.is_empty() && !self.unreadable_scope {
             return Ok(());
         }
         self.check_scope(parse_url_target(url))
@@ -670,13 +684,16 @@ impl AddressPolicy {
 
     /// The same scope for a client, read from the parsed URL the transport is given.
     pub(crate) fn check_url_object(&self, url: &url::Url) -> Result<(), AddressDenial> {
-        if self.path_prefixes.is_empty() {
+        if self.path_prefixes.is_empty() && !self.unreadable_scope {
             return Ok(());
         }
         self.check_scope(target_of(url))
     }
 
     fn check_scope(&self, read: Result<UrlTarget, UrlRefusal>) -> Result<(), AddressDenial> {
+        if self.unreadable_scope {
+            return Err(denial("", None, None, UNREADABLE_SCOPE));
+        }
         // A URL the scope cannot read is refused: a transport may still send it.
         let Ok(target) = read else {
             return Err(denial(
@@ -996,6 +1013,9 @@ impl AddressPolicy {
                 Some(AddressClass::LinkLocal),
                 "host is a cloud metadata endpoint",
             ));
+        }
+        if self.unreadable_scope {
+            return Err(denial(host, None, None, UNREADABLE_SCOPE));
         }
         if let Mode::FirstParty(hosts) = &self.mode {
             if !scheme.eq_ignore_ascii_case("https") {
@@ -1839,6 +1859,8 @@ pub fn validate_public_https_url(url: &str) -> Result<(), UrlPolicyError> {
 
 /// The host of a URL, or of a bare `host[:port]`, in the one form both clients judge it in.
 /// Empty when the URL cannot be read.
+const UNREADABLE_SCOPE: &str = "a path scope's host cannot be read";
+
 fn hosts_of_url(url: &str) -> Vec<String> {
     let raw = url.trim();
     let text = if raw.contains("://") {
@@ -2332,16 +2354,23 @@ mod caller_host_tests {
     }
 
     #[test]
-    fn an_unreadable_scope_host_leaves_the_other_restrictions() {
+    fn a_scope_whose_host_cannot_be_read_refuses_every_host() {
         let policy = public(
             AddressPolicy::default()
                 .first_party_path_prefix("api.example", "/api")
                 .first_party_path_prefix("not a host", "/other"),
         );
-        assert!(policy.check_url_path("https://api.example/api").is_ok());
-        assert!(policy.check_url_path("https://api.example/admin").is_err());
-        assert!(policy.resolve_vetted("api.example", 443).is_ok());
+        assert!(policy.check_url_path("https://api.example/api").is_err());
+        assert!(policy.resolve_vetted("api.example", 443).is_err());
         assert!(policy.resolve_vetted("other.example", 443).is_err());
+    }
+
+    #[test]
+    fn a_scope_given_a_url_is_on_its_host() {
+        let policy =
+            AddressPolicy::default().first_party_path_prefix("https://api.example/anything", "/v1");
+        assert!(policy.check_url_path("https://api.example/v1/a").is_ok());
+        assert!(policy.check_url_path("https://api.example/other").is_err());
     }
 }
 

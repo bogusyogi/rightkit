@@ -226,7 +226,7 @@ Windows machines with `<local>` or per-scheme proxies next to a static proxy no 
 
 ## First-party path scope
 
-`AddressPolicy::first_party_path_prefix(host, "/api")` confines a first-party host to a path prefix (whole decoded segments, several prefixes per host allowed; `.`/`..`, encoded separators and backslashes refused; a refused prefix admits nothing). It is checked on the first request and on every redirect hop in `Client` and `AsyncClient`, and for other transports by `AddressPolicy::check_url_path(url)`. A refusal is `HttpError::AddressDenied` and nothing is sent (#744). Both clients parse a URL once and judge the `url::Url` they send, so `..` is resolved before it is judged; `check_url_path` judges a string another transport will send and refuses it.
+`AddressPolicy::first_party_path_prefix(host, "/api")` confines a first-party host to a path prefix (whole decoded segments, several prefixes per host allowed; `.`/`..`, encoded separators and backslashes refused; a refused prefix admits nothing). It is checked on the first request and on every redirect hop in `Client` and `AsyncClient`, and for other transports by `AddressPolicy::check_url_path(url)`. A refusal is `HttpError::AddressDenied` and nothing is sent (#744). Both clients parse a URL once and judge the `url::Url` they send, so `..` is resolved before it is judged; `check_url_path` judges a string another transport will send and refuses it. A URL given for `host` scopes that URL's host; a host that cannot be read makes the policy refuse every host.
 
 ## Adapter contract for foreign transports (TLS-fingerprint clients)
 
