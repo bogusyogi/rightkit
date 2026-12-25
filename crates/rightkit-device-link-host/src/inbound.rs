@@ -21,7 +21,7 @@ use crate::consts::{
     MESH_CALL_WAIT, MESH_LINE_MAX, RELAY_ADMIT, REVOKE_NOTICE,
 };
 use crate::error::HostError;
-use crate::live::cut_off_device;
+use crate::live::{cut_off_device, stop_unpaired_phone};
 use crate::log;
 use crate::phone_door::admitted_gate;
 use crate::settings::relay_setting;
@@ -86,6 +86,16 @@ impl CircleInboundHost for Inbound {
     fn cut_off(&self, record: &PairedDevice) {
         cut_off_device(&self.p, &record.device.device_id, &record.public_key);
         phone_outbox::drop_device(&record.device.device_id);
+        // Revoked from elsewhere: nobody here waits for an answer, so a failure is told as an event.
+        if let Err(error) = stop_unpaired_phone(&self.p, record) {
+            self.p.emit(
+                "device.phone.stop_unconfirmed",
+                serde_json::json!({
+                    "deviceId": record.device.device_id,
+                    "message": error.message,
+                }),
+            );
+        }
     }
 
     fn emit(&self, event: &str, payload: Value) {

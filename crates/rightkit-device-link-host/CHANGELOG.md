@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unpublished)
 
+- Security, written, not compiled: unpairing a phone ends the admin command it approved. `device.revoke` answers `stop_unconfirmed` where that cannot be confirmed (the phone is unpaired all the same); a phone revoked from elsewhere gives the event `device.phone.stop_unconfirmed` (`{deviceId, message}`).
+
 - Fixed (not compiled): a waiting message is kept when the registry cannot be read, instead of being deleted.
 
 - Security, written, not compiled: `ledger.history` takes the gate of `sync.*` (an owner-admitted computer of the owner's own), and removing `admit` closes that computer's open connections, its SSH tunnel with them.

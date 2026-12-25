@@ -26,7 +26,7 @@ use crate::consts::{
     MAIL_RETRY, MESH_CALL_WAIT, NOTICE_WAIT, RELAY_ADMIT, REVOKE_NOTICE,
 };
 use crate::error::{HostError, str_param};
-use crate::live::cut_off_device;
+use crate::live::{cut_off_device, stop_unpaired_phone};
 use crate::log;
 use crate::peer_calls::{chat_settled, serve_chat};
 use crate::ports::MailRun;
@@ -154,6 +154,8 @@ impl Shared {
                 HostError::new("not_revoked", "the device's record was not revoked")
             }
         })?;
+        // The device is unpaired whatever this answers; the answer is given once the rest is done.
+        let stopped = stop_unpaired_phone(&self.p, &record);
         phone_outbox::drop_device(device_id);
         self.p.owner.push_forget(device_id);
         lock(&self.mesh_up).remove(device_id);
@@ -167,6 +169,12 @@ impl Shared {
             json!({ "deviceId": device_id, "by": "local" }),
         );
         self.wake();
+        stopped.map_err(|error| {
+            HostError::new(
+                &error.code,
+                format!("the phone is unpaired, but: {}", error.message),
+            )
+        })?;
         Ok(json!({
             "revoked": true,
             "deviceId": device_id,

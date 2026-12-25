@@ -127,5 +127,6 @@ pub const TOPICS: &[&str] = &[
     "device.request.refused",
     "device.revoked",
     "device.phone.request",
+    "device.phone.stop_unconfirmed",
     "chat.confirm",
 ];

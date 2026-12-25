@@ -2,6 +2,8 @@
 
 ## 0.2.0 (unpublished)
 
+- Security (not compiled): unpairing a phone ends the admin command it approved, as switching its admin access off does (`Phone::unpaired`).
+
 - Fixed (not compiled): a waiting circle message, a removal notice among them, is kept when the registry cannot be read; it was deleted as if the device were gone. `PumpHost::record` and `build` now return `Result`.
 
 - Fixed (not compiled), Linux: a keyring that exists but fails to read gives its error; it no longer leads to a new identity in a file, which every paired device would see as a stranger.

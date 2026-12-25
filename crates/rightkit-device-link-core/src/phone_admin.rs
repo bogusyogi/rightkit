@@ -583,20 +583,20 @@ pub(crate) struct Admin {
 }
 
 impl Admin {
-    /// Cancels the running commands the phone approved under this pairing, and ends one that runs
-    /// outside this process. An error means a command may still be running.
+    /// Cancels the running commands the phone approved, under this pairing or under any, and ends
+    /// one that runs outside this process. An error means a command may still be running.
     pub(crate) fn switch_off(
         &self,
         elevator: &dyn Elevator,
         device_id: &str,
-        pairing_id: &str,
+        pairing_id: Option<&str>,
     ) -> Result<(), PhoneError> {
         for entry in lock(&self.entries).iter() {
             if matches!(entry.state, AdminState::Running)
                 && entry
                     .approver
                     .as_ref()
-                    .is_some_and(|(d, p)| d == device_id && p == pairing_id)
+                    .is_some_and(|(d, p)| d == device_id && pairing_id.is_none_or(|one| p == one))
             {
                 entry.cancel.store(true, Ordering::SeqCst);
             }
@@ -1575,15 +1575,57 @@ mod switched_off_tests {
     #[test]
     fn a_switch_off_the_service_cannot_confirm_is_not_reported_as_off() {
         let error = Admin::default()
-            .switch_off(&Unreachable, "phone", "pairing")
+            .switch_off(&Unreachable, "phone", None)
             .unwrap_err();
         assert_eq!(error.code, "stop_unconfirmed");
         assert!(error.message.contains("may still be running"));
         assert!(
             Admin::default()
-                .switch_off(&SudoElevator(&NAMES), "phone", "pairing")
+                .switch_off(&SudoElevator(&NAMES), "phone", Some("pairing"))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn unpairing_cancels_the_phone_s_commands_of_every_pairing() {
+        let admin = Admin::default();
+        let cancels: Vec<_> = [("phone", "old"), ("phone", "new"), ("other", "new")]
+            .into_iter()
+            .map(|(device, pairing)| {
+                let cancel = Arc::new(AtomicBool::new(false));
+                lock(&admin.entries).push(running(device, pairing, cancel.clone()));
+                cancel
+            })
+            .collect();
+        let error = admin.switch_off(&Unreachable, "phone", None).unwrap_err();
+        assert_eq!(error.code, "stop_unconfirmed");
+        let cancelled: Vec<_> = cancels.iter().map(|c| c.load(Ordering::SeqCst)).collect();
+        assert_eq!(cancelled, [true, true, false]);
+    }
+
+    fn running(device: &str, pairing: &str, cancel: Arc<AtomicBool>) -> AdminEntry {
+        AdminEntry {
+            id: format!("{device}-{pairing}"),
+            request: AdminRequest {
+                argv: vec!["true".into()],
+                cwd: None,
+                reason: String::new(),
+                agent: String::new(),
+            },
+            machine: "machine".into(),
+            display: "true".into(),
+            hash: "hash".into(),
+            program: "program".into(),
+            approver: Some((device.into(), pairing.into())),
+            key: None,
+            cancel,
+            created: Instant::now(),
+            created_ms: 0,
+            tries: 0,
+            last_error: None,
+            state: AdminState::Running,
+            settled: None,
+        }
     }
 
     #[test]

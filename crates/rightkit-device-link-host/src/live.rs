@@ -2,6 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use rightkit_mesh::devicelink::PairedDevice;
+use rightkit_mesh::devicelink::guest_duty::platform_word;
+use rightkit_mesh::devicelink::phone_service::PhoneError;
 use rightkit_mesh::devicelink::wire::unhex;
 use rightkit_mesh::{RegistryTrust, SyncMesh};
 
@@ -74,6 +77,15 @@ pub(crate) fn cut_off_device(p: &Ports, device_id: &str, public_key: &str) {
     };
     close_connections(p, &key);
     p.mail.forget(&key);
+}
+
+/// Ends the admin command of a phone that was just unpaired: who unpairs a lost phone relies on
+/// nothing of it running on. An error means a command may still be running.
+pub(crate) fn stop_unpaired_phone(p: &Ports, record: &PairedDevice) -> Result<(), PhoneError> {
+    if record.is_guest() || platform_word(&record.device.platform) != "ios" {
+        return Ok(());
+    }
+    p.phone.unpaired(&record.device.device_id)
 }
 
 /// End the open connections of a device whose rights were reduced. An SSH tunnel is checked only

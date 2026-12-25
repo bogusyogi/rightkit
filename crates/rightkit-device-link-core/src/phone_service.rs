@@ -253,9 +253,18 @@ impl Phone {
             revocation = admin_sig::revoke_device_local(&self.admin_root, device_id, now_ms());
             lock(&self.offers).remove(device_id);
             let elevator = lock(&self.elevator).clone();
-            stopped = self.admin.switch_off(&*elevator, device_id, pairing_id);
+            stopped = self
+                .admin
+                .switch_off(&*elevator, device_id, Some(pairing_id));
         }
         written.and(stopped).and(revocation)
+    }
+
+    /// The phone was unpaired: no command of it runs on. An error means one may still be running.
+    pub fn unpaired(&self, device_id: &str) -> Result<(), PhoneError> {
+        lock(&self.offers).remove(device_id);
+        let elevator = lock(&self.elevator).clone();
+        self.admin.switch_off(&*elevator, device_id, None)
     }
 
     pub fn admin_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
