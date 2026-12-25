@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rightkit_content_views::{
-    store_id, ContentViews, OriginPolicy, ProfileSlot, Rect, Url, ViewHooks, ViewSpec, ViewsConfig,
-    PAUSE_MEDIA,
+    store_id, Color, ContentViews, OriginPolicy, ProfileSlot, Rect, Url, ViewBackground, ViewHooks,
+    ViewSpec, ViewsConfig, PAUSE_MEDIA,
 };
 
 fn check(name: &str, ok: bool) {
@@ -85,6 +85,10 @@ fn main() {
         policy: OriginPolicy::Enforce,
         user_agent: None,
         popup_title: "Sign in".to_owned(),
+        background: Some(ViewBackground {
+            light: Color(255, 255, 255, 255),
+            dark: Color(0, 0, 0, 255),
+        }),
     };
     let rect = Rect {
         x: 0.0,

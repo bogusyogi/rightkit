@@ -19,6 +19,8 @@
 //! - **Downloads are denied**, and so are the camera, the microphone, notifications, location and
 //!   the other device permissions (see `permission`).
 //! - **DevTools are off.**
+//! - **A left view can be frozen** ([`ContentViews::suspend`]), and shows the app's own colour, not white, until
+//!   its page paints ([`ViewSpec::background`]).
 //!
 //! The caller serialises lifecycle calls. On Windows, creating a web view from a synchronous
 //! Tauri command deadlocks, so callers create views from async commands.
@@ -32,9 +34,10 @@ use tauri::webview::{
     DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionKind,
     PermissionResponse, WebviewBuilder,
 };
+pub use tauri::window::Color;
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, Webview, WebviewUrl,
-    WebviewWindowBuilder, Window,
+    AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, Theme, Webview, WebviewUrl,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 pub use url::Url;
 
@@ -47,6 +50,13 @@ document.addEventListener('play',function(e){if(window[k]){try{e.target.pause()}
 window[k]=true;document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}});})();";
 /// Lets a page that was paused play again. It stays paused until something starts it.
 pub const RELEASE_MEDIA: &str = "if(window.__rkMediaHeld){window.__rkMediaHeld=false}";
+
+/// Puts back the white a browser gives a page that declares no background and no dark scheme, whose dark text would
+/// otherwise sit on the view's own colour. Changes nothing on any other page, and reads nothing back.
+const PLAIN_PAGE_WHITE: &str = "(function(){var d=document.documentElement,b=document.body;\
+function bare(e){var s=getComputedStyle(e);return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage==='none'}\
+if(d&&bare(d)&&(!b||bare(b))&&!/dark/.test(getComputedStyle(d).colorScheme)&&\
+!document.querySelector('meta[name=color-scheme][content*=dark]')){d.style.backgroundColor='#fff'}})();";
 
 static POPUP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -95,6 +105,23 @@ impl Default for ViewHooks {
     }
 }
 
+/// The colour under a page until it paints its own, for each scheme a page can be told (`prefers-color-scheme`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewBackground {
+    pub light: Color,
+    pub dark: Color,
+}
+
+impl ViewBackground {
+    fn of(self, theme: Theme) -> Color {
+        if theme == Theme::Dark {
+            self.dark
+        } else {
+            self.light
+        }
+    }
+}
+
 /// One view to create.
 pub struct ViewSpec {
     /// Caller's key for the view (a service id). The web view label is `prefix + key`.
@@ -108,6 +135,12 @@ pub struct ViewSpec {
     pub user_agent: Option<String>,
     /// Title for popup windows.
     pub popup_title: String,
+    /// What the view shows before its page has painted. `None` keeps the engine's white. Popups stay white.
+    ///
+    /// The one of the two follows the parent window's theme, which is what the page is told, not the colours the
+    /// app draws its own shell in. On macOS the engine also stops drawing its own white, so the window behind
+    /// shows through until the page paints, and this colour is what shows past the page's edges.
+    pub background: Option<ViewBackground>,
 }
 
 /// Rectangle in the parent window's logical coordinates.
@@ -225,6 +258,12 @@ impl Drop for Build<'_> {
 
 type Popups = Arc<PopupTable>;
 
+fn backgrounds(
+    pairs: &Mutex<HashMap<String, ViewBackground>>,
+) -> MutexGuard<'_, HashMap<String, ViewBackground>> {
+    pairs.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// The embedded views of one parent window.
 pub struct ContentViews<R: Runtime> {
     app: AppHandle<R>,
@@ -233,6 +272,10 @@ pub struct ContentViews<R: Runtime> {
     popups: Popups,
     /// Labels asked to stay paused. A page that finishes loading while its label is here is paused too.
     held: Arc<Mutex<HashSet<String>>>,
+    /// The colour pair of each view that has one, by label.
+    backgrounds: Arc<Mutex<HashMap<String, ViewBackground>>>,
+    /// Whether the parent window's theme changes are being listened to.
+    following_theme: AtomicBool,
 }
 
 fn held(set: &Mutex<HashSet<String>>) -> MutexGuard<'_, HashSet<String>> {
@@ -247,6 +290,8 @@ impl<R: Runtime> ContentViews<R> {
             hooks,
             popups: Popups::default(),
             held: Arc::default(),
+            backgrounds: Arc::default(),
+            following_theme: AtomicBool::new(false),
         }
     }
 
@@ -277,7 +322,12 @@ impl<R: Runtime> ContentViews<R> {
     pub fn create(&self, spec: ViewSpec, rect: Rect) -> Result<(), String> {
         let window = self.parent()?;
         let label = self.label(&spec.key);
-        let builder = self.builder(spec, label);
+        let background = spec.background;
+        let mut builder = self.builder(spec, label.clone());
+        if let Some(pair) = background {
+            let theme = window.theme().map_err(|e| e.to_string())?;
+            builder = builder.background_color(pair.of(theme));
+        }
         window
             .add_child(
                 builder,
@@ -285,7 +335,41 @@ impl<R: Runtime> ContentViews<R> {
                 LogicalSize::new(rect.width, rect.height),
             )
             .map_err(|e| e.to_string())?;
+        match background {
+            Some(pair) => {
+                backgrounds(&self.backgrounds).insert(label, pair);
+                self.follow_theme(&window);
+            }
+            None => {
+                backgrounds(&self.backgrounds).remove(&label);
+            }
+        }
         Ok(())
+    }
+
+    /// Repaints every view's base colour when the parent window's theme changes, parked views included.
+    fn follow_theme(&self, window: &Window<R>) {
+        if self.following_theme.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (app, pairs) = (self.app.clone(), Arc::clone(&self.backgrounds));
+        window.on_window_event(move |event| {
+            let WindowEvent::ThemeChanged(theme) = event else {
+                return;
+            };
+            // Not held across a call into Tauri (see `PopupTable`).
+            let views: Vec<_> = backgrounds(&pairs)
+                .iter()
+                .map(|(label, pair)| (label.clone(), *pair))
+                .collect();
+            for (label, pair) in views {
+                if let Some(wv) = app.get_webview(&label)
+                    && let Err(e) = wv.set_background_color(Some(pair.of(*theme)))
+                {
+                    eprintln!("background of {label}: {e}");
+                }
+            }
+        });
     }
 
     fn builder(&self, spec: ViewSpec, label: String) -> WebviewBuilder<R> {
@@ -308,6 +392,7 @@ impl<R: Runtime> ContentViews<R> {
         let closing = AtomicBool::new(false);
         let held_labels = Arc::clone(&self.held);
         held(&held_labels).remove(&label);
+        let painted = spec.background.is_some();
 
         let mut builder = WebviewBuilder::new(label, WebviewUrl::External(spec.url))
             .devtools(false)
@@ -316,6 +401,9 @@ impl<R: Runtime> ContentViews<R> {
             .on_navigation(move |url| guard.before_load(url))
             .on_page_load(move |wv, page| {
                 if page.event() != PageLoadEvent::Started {
+                    if painted && let Err(e) = wv.eval(PLAIN_PAGE_WHITE) {
+                        eprintln!("background of {}: {e}", wv.label());
+                    }
                     if held(&held_labels).contains(wv.label()) && wv.eval(PAUSE_MEDIA).is_err() {
                         // A page that cannot be paused must not play unseen.
                         close_later(&guard_page.app, guard_page.view_label.clone());
@@ -355,6 +443,13 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(rect.width, rect.height))
             .map_err(|e| e.to_string())?;
+        engine::freeze(&wv, false)?;
+        let pair = backgrounds(&self.backgrounds).get(wv.label()).copied();
+        if let Some(pair) = pair {
+            let theme = self.parent()?.theme().map_err(|e| e.to_string())?;
+            wv.set_background_color(Some(pair.of(theme)))
+                .map_err(|e| e.to_string())?;
+        }
         held(&self.held).remove(wv.label());
         wv.eval(RELEASE_MEDIA).map_err(|e| e.to_string())?;
         if let Some(u) = url {
@@ -382,6 +477,42 @@ impl<R: Runtime> ContentViews<R> {
         let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
         held(&self.held).insert(wv.label().to_owned());
         wv.eval(PAUSE_MEDIA).map_err(|e| e.to_string())
+    }
+
+    /// Park a view that was left: hide it, pause its media, and where the engine can, freeze its scripts and
+    /// timers until [`ContentViews::resume`] or [`ContentViews::show`]. The document stays loaded.
+    ///
+    /// A view with a popup open (a sign-in half way) is only hidden and paused. An engine that refuses to freeze
+    /// is not an error. Windows: the view is muted and `TrySuspend` is asked. macOS and elsewhere: WebKit has no
+    /// call that stops a hidden view's scripts, so this hides and pauses, and the engine's own throttling of
+    /// hidden views is all that applies.
+    pub fn suspend(&self, key: &str) -> Result<(), String> {
+        self.request_pause(key)?;
+        self.hide(key)?;
+        if self.popup_open(key) {
+            return Ok(());
+        }
+        let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
+        engine::freeze(&wv, true)
+    }
+
+    /// Thaw a suspended view. It stays hidden and paused until it is shown.
+    pub fn resume(&self, key: &str) -> Result<(), String> {
+        let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
+        engine::freeze(&wv, false)
+    }
+
+    /// Whether a popup opened from the view under `key` is still open.
+    fn popup_open(&self, key: &str) -> bool {
+        let labels = self
+            .popups
+            .views()
+            .get(key)
+            .map(|view| view.labels.clone())
+            .unwrap_or_default();
+        labels
+            .iter()
+            .any(|label| self.app.get_webview_window(label).is_some())
     }
 
     pub fn back(&self, key: &str) -> Result<(), String> {
@@ -418,6 +549,7 @@ impl<R: Runtime> ContentViews<R> {
         let view_closed = self
             .view(key)
             .map_or(Ok(()), |wv| wv.close().map_err(|e| e.to_string()));
+        backgrounds(&self.backgrounds).remove(&self.label(key));
         let popups = self.popups.close(key);
         // Every popup is asked to close; the view's failure is reported before the first of theirs.
         let mut popup_error = None;
@@ -445,6 +577,7 @@ impl<R: Runtime> ContentViews<R> {
             policy: OriginPolicy::Enforce,
             user_agent: None,
             popup_title: String::new(),
+            background: None,
         };
         self.create(
             spec,
@@ -486,6 +619,50 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?
             .to_logical::<f64>(scale);
         Ok((size.width, size.height))
+    }
+}
+
+/// Freezing and thawing a hidden view. Nothing the engine answers is an error: a runtime too old for a call, or a
+/// refusal, leaves the view paused and hidden.
+#[cfg(windows)]
+mod engine {
+    use tauri::{Runtime, Webview};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, ICoreWebView2_8};
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows_core::Interface;
+
+    pub(super) fn freeze<R: Runtime>(view: &Webview<R>, on: bool) -> Result<(), String> {
+        view.with_webview(move |platform| {
+            // SAFETY: runs on the web view's UI thread, with the controller the view owns.
+            let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(core) = core.cast::<ICoreWebView2_8>() {
+                // SAFETY: as above.
+                unsafe { core.SetIsMuted(on) }.ok();
+            }
+            let Ok(core) = core.cast::<ICoreWebView2_3>() else {
+                return;
+            };
+            if on {
+                let done = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                // SAFETY: as above; the handler is owned by the engine until it answers.
+                unsafe { core.TrySuspend(&done) }.ok();
+            } else {
+                // SAFETY: as above.
+                unsafe { core.Resume() }.ok();
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+mod engine {
+    use tauri::{Runtime, Webview};
+
+    pub(super) fn freeze<R: Runtime>(_view: &Webview<R>, _on: bool) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -722,6 +899,17 @@ mod tests {
             ]
         );
         assert_ne!(store_id("netflix"), store_id("prime"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn the_base_colour_follows_the_scheme_the_page_is_told() {
+        let pair = ViewBackground {
+            light: Color(255, 255, 255, 255),
+            dark: Color(10, 9, 8, 255),
+        };
+        assert_eq!(pair.of(Theme::Light), pair.light);
+        assert_eq!(pair.of(Theme::Dark), pair.dark);
     }
 
     // rk-test: pure

@@ -16,6 +16,11 @@ include = ["src/**", "tests/**", "build.rs", "Cargo.toml", "README.md", "CHANGEL
 tauri = { version = "2", features = ["unstable"] }
 url = "2"
 
+# Windows: freezing a parked view. The generation Tauri 2.12 resolves, so its controller's type is this one.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+
 # A real-window test with its own `main`; it runs only with `--run`.
 [[test]]
 name = "guard"

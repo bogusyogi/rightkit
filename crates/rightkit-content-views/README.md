@@ -12,5 +12,9 @@ it, and `data:` has no exemption.
 `store_id` derives the macOS data store id of a profile key. Its derivation must not change: a different id is an empty
 profile. It is not `rightkit_tauri_shell::ContentProfile::store_identifier`, which yields other bytes.
 
+`suspend` parks a view that was left: hidden, paused and, on Windows, muted and frozen (`TrySuspend`), with its document
+kept for the next `show`. macOS has no such call; the view is hidden and paused. `ViewSpec::background` gives the colour
+under the page until it paints, one per scheme; a page that declares no background is given the browser's white once loaded.
+
 The caller serialises lifecycle calls, and creates views from async commands (a synchronous Tauri command deadlocks on
 Windows).

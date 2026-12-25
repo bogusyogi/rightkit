@@ -23,8 +23,8 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Background {
-    /// Best-effort pause, hide, then destroy after `warmSeconds`.
-    /// Destroying is the guarantee; the pause is a courtesy.
+    /// Best-effort pause, hide and freeze. Destroyed when more than `maxWarm` are parked, or after
+    /// `warmSeconds` where one is set. Destroying is the guarantee of silence; the pause is a courtesy.
     #[default]
     PauseThenClose,
     /// Hide and leave it running (music). Never destroyed automatically.
@@ -71,9 +71,9 @@ pub enum ExclusiveAudio {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
-    /// How long a paused, hidden view is kept before it is destroyed.
-    #[serde(default = "default_warm_seconds")]
-    pub warm_seconds: u64,
+    /// How long a paused, hidden view is kept before it is destroyed. Absent or `null`: no time limit.
+    #[serde(default)]
+    pub warm_seconds: Option<u64>,
     /// Hard cap on paused, hidden views. The oldest is destroyed first.
     #[serde(default = "default_max_warm")]
     pub max_warm: usize,
@@ -86,10 +86,6 @@ pub struct Defaults {
     /// installed Safari's version in place of `{safari}`.
     #[serde(default)]
     pub user_agent_mac: Option<String>,
-}
-
-fn default_warm_seconds() -> u64 {
-    120
 }
 
 fn default_max_warm() -> usize {
@@ -314,8 +310,11 @@ impl Service {
         }
     }
 
-    pub fn warm(&self, defaults: &Defaults) -> Duration {
-        Duration::from_secs(self.warm_seconds.unwrap_or(defaults.warm_seconds))
+    /// How long this service's parked view is kept. `None`: until the cap on parked views pushes it out.
+    pub fn warm(&self, defaults: &Defaults) -> Option<Duration> {
+        self.warm_seconds
+            .or(defaults.warm_seconds)
+            .map(Duration::from_secs)
     }
 }
 
@@ -435,7 +434,9 @@ mod tests {
     fn defaults_are_conservative() {
         let reg = Registry::parse(r#"{"defaults":{},"services":[]}"#).unwrap();
         assert_eq!(reg.defaults.max_warm, 1);
-        assert_eq!(reg.defaults.warm_seconds, 120);
+        assert_eq!(reg.defaults.warm_seconds, None);
+        let null = r#"{"defaults":{"warmSeconds":null},"services":[]}"#;
+        assert_eq!(Registry::parse(null).unwrap().defaults.warm_seconds, None);
         assert_eq!(reg.defaults.exclusive_audio, ExclusiveAudio::Pause);
         assert_eq!(reg.defaults.navigation_policy, NavigationPolicy::Log);
     }
