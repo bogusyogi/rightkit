@@ -43,7 +43,7 @@
         "ci/consumers/npm/app-update/consumer.mjs": "1aba515041c4f9850be52f7bd4e07a648aa08a5b76519091fa20d725c21ec170",
         "ci/consumers/npm/app-update/package.json": "9cc0571978fb584ffad5e83746a4b1857414cc57ad2b422264ec00c164218c61",
         "ci/consumers/npm/app-update/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/onboarding": {
@@ -77,7 +77,7 @@
         "ci/consumers/npm/onboarding/package.json": "0c7a3bd3e5871fabe901d0ade82cbdb2674fba8e6e1e184d4433836ac0e75bff",
         "ci/consumers/npm/onboarding/provenance-negative.mjs": "0d685129d02c216d539c6ff67305541596c6822a5c9354ea40ab375dcd924952",
         "ci/consumers/npm/onboarding/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/qa-chrome": {
@@ -97,7 +97,7 @@
         "ci/consumers/npm/qa-chrome/consumer.mjs": "7bad71cec2e6d1f95c93705e8317b9774a38c2e04a8b0fdc13a6d109056f7b09",
         "ci/consumers/npm/qa-chrome/package.json": "6eacf53c660287434f0a95ef8c7cb159196af8b6567f74278654655c0cbf5c30",
         "ci/consumers/npm/qa-chrome/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/settings-ui": {
@@ -152,7 +152,7 @@
         "ci/consumers/npm/settings-ui/consumer.mjs": "6bb455d420a91094e84ea4d417cb352781aff42412a2716a4a25be5e842476ca",
         "ci/consumers/npm/settings-ui/package.json": "31606d0db1c5eee6f38e4d590074c4bf366efc3d87fd521de3d387d9b47d7cc6",
         "ci/consumers/npm/settings-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       },
       "importClosures": {
         ".": {
@@ -305,7 +305,7 @@
         "ci/consumers/npm/tauri-shell/consumer.mjs": "953d36d984b11f3f64df0e2c6cc00c38189cc093d18d9b86b244d49fc0f1075f",
         "ci/consumers/npm/tauri-shell/package.json": "2e1a504797474e370622a8480d2aca16691230fef50db178dab21632ec0958de",
         "ci/consumers/npm/tauri-shell/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/legal": {
@@ -327,7 +327,7 @@
         "ci/consumers/npm/legal/consumer.mjs": "88b5ebc6b2c3787d47302046aaf28e67006727794bd162d0e9764d2906323fb5",
         "ci/consumers/npm/legal/package.json": "16c288fbda8b2571a104035c3561634b6d74b46b7f7e47d1e64298bf27b71159",
         "ci/consumers/npm/legal/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/doc-render": {
@@ -362,7 +362,7 @@
         "ci/consumers/npm/doc-render/consumer.mjs": "03ec48728c00e08bb8d0637bccf50703971955ab4616b71b9e092eba6bca9fcd",
         "ci/consumers/npm/doc-render/package.json": "f72328c45705ed93b985354fc23e9c9effb6c346334f4844f88d497dd44214a3",
         "ci/consumers/npm/doc-render/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/tauri": {
@@ -408,7 +408,7 @@
         "ci/consumers/npm/tauri/consumer.mjs": "77dcfb7ff77b07eeeeeb67e0c7c410189dd5ba4db65c0e8f9875d6ba53098255",
         "ci/consumers/npm/tauri/package.json": "c22ff2739358ee78a1ae2118d53b73c436d070603d307f435a3ac0b356d42ca2",
         "ci/consumers/npm/tauri/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/qa": {
@@ -426,16 +426,16 @@
       ],
       "closure": {
         "install": {
-          "@rightkit/qa-chrome": "0.1.12"
+          "@rightkit/qa-chrome": "0.2.0"
         },
         "declaredOnly": []
       },
       "files": {
         "ci/consumers/npm/qa/README.md": "23f9dea44548988c9dc1d0c2725c17ec1b3b0ca4ad2b095e6fecde6e8db57cc1",
         "ci/consumers/npm/qa/consumer.mjs": "7ccc01dd622675efec7f679a94a33d73914e8db30709a1343856da02e17767b1",
-        "ci/consumers/npm/qa/package.json": "3676cf928e8a7a8a7a4fbd5abc12bff76c15dea56de01b505f48f022932e4b71",
+        "ci/consumers/npm/qa/package.json": "97f180ee201c5615d6e656d7ffb1b410d163794c6a005ee13970c75f243d21b9",
         "ci/consumers/npm/qa/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/release": {
@@ -510,7 +510,7 @@
         "ci/consumers/npm/release/consumer.mjs": "f6a58a6587dbe0ed203c8852e8e9923e63af2903780bb29d44d3b5fac5cfb170",
         "ci/consumers/npm/release/package.json": "34ead110174b9eb1df7047c1d8ee6abd29692bbbff8d07785f7bb895befd9b97",
         "ci/consumers/npm/release/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/issues-tracker": {
@@ -531,7 +531,7 @@
         "ci/consumers/npm/issues-tracker/consumer.mjs": "fc74e501a6a5f73777625f2162e54c78c8b66d7d01d51f32f7ba757c19d3bdcb",
         "ci/consumers/npm/issues-tracker/package.json": "ad2c578f5ab4362e3a7a3f709a865d005c82d6aca8142d0df1deb6d686cc7b3c",
         "ci/consumers/npm/issues-tracker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/ci": {
@@ -552,7 +552,7 @@
         "ci/consumers/npm/ci/consumer.mjs": "d429da45e6e05211405b84884cc57fd78bbb45f3329ee91c790328a91280d285",
         "ci/consumers/npm/ci/package.json": "3b7a46eece68b1170e68dd94fc08c5723d189f38cd7ef9764ac587e90851f224",
         "ci/consumers/npm/ci/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/hooks": {
@@ -572,7 +572,7 @@
         "ci/consumers/npm/hooks/consumer.mjs": "a5356599cf8ec61b740cd60a6dafe5a712a1db8b590a0ecaa2038d21e4716a33",
         "ci/consumers/npm/hooks/package.json": "52c921ca8016887869b96e60119996de5642eeb0a24619097a31387787522441",
         "ci/consumers/npm/hooks/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/i18n": {
@@ -598,7 +598,7 @@
         "ci/consumers/npm/i18n/consumer.mjs": "df135ea2cf0863ba69f76a8a2a615d7ce1eec761b6267a7d9b2dafbbdbea27e1",
         "ci/consumers/npm/i18n/package.json": "f6b1dfe83875f391cce136ec9f9e0b050f7d417acaacbe9ac2853c6f7ebc8b7c",
         "ci/consumers/npm/i18n/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/legal-ui": {
@@ -622,7 +622,7 @@
         "ci/consumers/npm/legal-ui/consumer.mjs": "75935940fec39b6dddd88b0a6e7f623a16daea516ba6c740e91285d5c7ac6c78",
         "ci/consumers/npm/legal-ui/package.json": "8344a215b117a15623af88f380d262f872870872aaa100af68fc06d6aaaa7a15",
         "ci/consumers/npm/legal-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/license": {
@@ -645,7 +645,7 @@
         "ci/consumers/npm/license/consumer.mjs": "b798bb25c8d9c0f98eb359ae59ffc9a1c4f33d5dfec3cd7b639fa106603798fc",
         "ci/consumers/npm/license/package.json": "d02c3f3180a19f21c6de5b4fc2a74e967d2060e1d6bad8ea45ef292b7408f9ab",
         "ci/consumers/npm/license/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       },
       "importClosures": {
         ".": {},
@@ -679,7 +679,7 @@
         "ci/consumers/npm/media-ui/consumer.mjs": "a41472b39b74e5b16043a5d46a9cefc679e2edfdb1247383dcc077c957211c1b",
         "ci/consumers/npm/media-ui/package.json": "6a20ee80b88463efa3b8c9b5aa516e6380713260192d7462dd82fb6c0dc43613",
         "ci/consumers/npm/media-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/outdated": {
@@ -702,7 +702,7 @@
         "ci/consumers/npm/outdated/consumer.mjs": "2e2aa72aa7eb7a67cc7c927287af853b2a1d899bf387d8f681a7ea9c7ac00830",
         "ci/consumers/npm/outdated/package.json": "ae935133964f471537750d5a89d313a8faa10dec2666415475ed0a2e3de13001",
         "ci/consumers/npm/outdated/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/pdf-ui": {
@@ -728,7 +728,7 @@
         "ci/consumers/npm/pdf-ui/consumer.mjs": "ea69683dc15d6e45f85051d9181ef4e2ac435ca6305342a5e348f2bb37ca21cf",
         "ci/consumers/npm/pdf-ui/package.json": "2af43b9ea982a2041e30873979bcacdfb71798ebb9abfa1c3184c08c24a867f6",
         "ci/consumers/npm/pdf-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/platform-ui": {
@@ -757,7 +757,7 @@
         "ci/consumers/npm/platform-ui/consumer.mjs": "798d476750a62e884f441846b2ee29809fa11fee125e9602236725f495105409",
         "ci/consumers/npm/platform-ui/package.json": "3b1ef5d894220ecf0c959598f2cbd6dc86b4801db78467e529066a55844b61a1",
         "ci/consumers/npm/platform-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/react-shell": {
@@ -791,7 +791,7 @@
         "ci/consumers/npm/react-shell/consumer.mjs": "d5387c91a3cbec590987577ccfa1a062e3818ec96166eacfd7b270d72234f4bd",
         "ci/consumers/npm/react-shell/package.json": "4ef0edf1f7577030ebf7cb5f5b831f34c2e9f3dd16ae7700f51886e722eb6a02",
         "ci/consumers/npm/react-shell/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/theme": {
@@ -814,7 +814,7 @@
         "ci/consumers/npm/theme/consumer.mjs": "fe83c80ec23c0812101c16d280f6de3dce73e2b69af07fe487ca95f4f78a9be1",
         "ci/consumers/npm/theme/package.json": "2d3a7f8118ca941719df5fb60e7ad24d74db5ec566075955c6888b930932e418",
         "ci/consumers/npm/theme/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-approvals": {
@@ -859,7 +859,7 @@
         "ci/consumers/npm/agent-ui-approvals/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-approvals/package.json": "6d147216df403fbfb002686ac992453c028c40e54db554419545b1e4c19e0469",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-components": {
@@ -1004,7 +1004,7 @@
         "ci/consumers/npm/agent-ui-components/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-components/package.json": "4c915dcec6cde8bb77771441c29066e0a49f7eb97f72f32e8bc098c5213ad8e5",
         "ci/consumers/npm/agent-ui-components/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-core": {
@@ -1222,7 +1222,7 @@
         "ci/consumers/npm/agent-ui-core/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-core/package.json": "5f2fb0e4aa7f0208d2f3eefcacf6bcd076991698e73a8c17b63462f03599b129",
         "ci/consumers/npm/agent-ui-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-hooks": {
@@ -1319,7 +1319,7 @@
         "ci/consumers/npm/agent-ui-hooks/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-hooks/package.json": "c74727c4124471866e438867e1744dc36498c7bf6301e0742ea0243073bc68b1",
         "ci/consumers/npm/agent-ui-hooks/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-settings": {
@@ -1411,7 +1411,7 @@
         "ci/consumers/npm/agent-ui-settings/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-settings/package.json": "c0215484ecd312f0c7251c20b9cad7b0e4b2f918de0a26e1acc5dc771f83425d",
         "ci/consumers/npm/agent-ui-settings/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-web": {
@@ -1450,7 +1450,7 @@
         "ci/consumers/npm/agent-ui-web/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-web/package.json": "71b56ead0cf5a039306132c03e3af3337ba7d35b1516a7a7a34ccec8738660bd",
         "ci/consumers/npm/agent-ui-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-ui-workbench": {
@@ -1558,7 +1558,7 @@
         "ci/consumers/npm/agent-ui-workbench/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-workbench/package.json": "3d1e6105da87b2aa44dfa04c2917ce3b42f8980913f684ae173dacd0a6ffb91b",
         "ci/consumers/npm/agent-ui-workbench/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/config": {
@@ -1588,7 +1588,7 @@
         "ci/consumers/npm/config/consumer.mjs": "851278c301908bac32c4c9e7d157d4b4ac74a115050996ea8009032c583736a8",
         "ci/consumers/npm/config/package.json": "dd38f8170bed76bab245679192e12915f0fcb19bf44490da1153cd61dc1fd4eb",
         "ci/consumers/npm/config/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/document-core": {
@@ -1669,7 +1669,7 @@
         "ci/consumers/npm/document-core/consumer.mjs": "d9e8b26388686c5830e25c7008999268000b08514cdefa0c6dfb88cacb5e1df7",
         "ci/consumers/npm/document-core/package.json": "069e3d52872300ef25e65b3a78f2d74f36bb90f43738503b341aced9c6b00309",
         "ci/consumers/npm/document-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/document-workspace": {
@@ -1734,7 +1734,7 @@
         "ci/consumers/npm/document-workspace/consumer.mjs": "1d7c4cfd8f4f93ff2872291a3e32adaf246e92b36d309f44b43f32d41de909ac",
         "ci/consumers/npm/document-workspace/package.json": "b144842ab16411fa89a2d6333a68a4e893286091c45aad8198e7fce062a18901",
         "ci/consumers/npm/document-workspace/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/docx-editor": {
@@ -1791,7 +1791,7 @@
         "ci/consumers/npm/docx-editor/consumer.mjs": "209fa04a758735ff86072fd11f300681283e52363d3e2c47b22e9a077c8fc374",
         "ci/consumers/npm/docx-editor/package.json": "2d6ddf7102ff4ca5cf2512df96bd45697eb59e078afefa284ad10114f2e2cbbe",
         "ci/consumers/npm/docx-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/html-editor": {
@@ -1867,7 +1867,7 @@
         "ci/consumers/npm/html-editor/consumer.mjs": "ccb3194a9aecc8d14d6fff6b74dac9a9a3fb4c89e6ce8e4c84acdff1a91716ef",
         "ci/consumers/npm/html-editor/package.json": "fcfb9da4cdfe9c8839582e74e926ca498c23e71ee6c0a6fef9f0142973903630",
         "ci/consumers/npm/html-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/library-ui": {
@@ -1907,7 +1907,7 @@
         "ci/consumers/npm/library-ui/consumer.mjs": "1da8d594ef515244433b2ec24ffd70f534e2816544e048a4fe56bedf2021d65f",
         "ci/consumers/npm/library-ui/package.json": "1191ee62a6a6347db0ae333a3ee7907d847beee726ad1ed562d5f08348a10f00",
         "ci/consumers/npm/library-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/mail-ui": {
@@ -1970,7 +1970,7 @@
         "ci/consumers/npm/mail-ui/consumer.mjs": "7c1665f827aa7ad1e8e21cac7d7f85de46b32777be648d4b11bc2d6c32d92236",
         "ci/consumers/npm/mail-ui/package.json": "1a20f000181f775f5e15f1add2537c36ade0feb3de5f8f19e439395e7dfbaa08",
         "ci/consumers/npm/mail-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/markdown-editor": {
@@ -2056,7 +2056,7 @@
         "ci/consumers/npm/markdown-editor/consumer.mjs": "029b00e70bab59b317d261ae8eb740329da655eb3a9d2d5b7db5d4d19e91083f",
         "ci/consumers/npm/markdown-editor/package.json": "6a3afdab88d0b097c4c14f3feeb276623cd876465b82885a85c6e3e12c5fe0eb",
         "ci/consumers/npm/markdown-editor/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/media-gen-ui": {
@@ -2095,7 +2095,7 @@
         "ci/consumers/npm/media-gen-ui/consumer.mjs": "7964c962df0dc90460cdb31fd00a3d09c7d7d7280b4f9e25b5d6e339079ca5e7",
         "ci/consumers/npm/media-gen-ui/package.json": "7cffcaa44bc46118c105dff0ea789b1ae6f4814d16da9df54e4b96389ff5e0c7",
         "ci/consumers/npm/media-gen-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/social-ui": {
@@ -2127,7 +2127,7 @@
         "ci/consumers/npm/social-ui/consumer.mjs": "4e3bf2e3fc2f255a90678ea110ff45e54ef1491990d0dcb54000719b3c35d32a",
         "ci/consumers/npm/social-ui/package.json": "d16435014d022f520650bb79f2b2b52e3a89436800c175e41d2971ad69d64438",
         "ci/consumers/npm/social-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/system-ui": {
@@ -2191,7 +2191,7 @@
         "ci/consumers/npm/system-ui/consumer.mjs": "77e8c07e6a55d727641881103fcf0db4143b9882f9fbc60a542f1b088538db2f",
         "ci/consumers/npm/system-ui/package.json": "98e98b7e34ba02e48a5677fb3522c747db8da643ed5719d58d9fcc3c8ed4c624",
         "ci/consumers/npm/system-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/terminal-ui": {
@@ -2232,7 +2232,7 @@
         "ci/consumers/npm/terminal-ui/consumer.mjs": "5e382fa570457dcbce79398abb6eca2162b5a7b98b2832909e8a5e9d8f30af84",
         "ci/consumers/npm/terminal-ui/package.json": "8266a16126e563e751ac29eb30e9f787fa8b54bfaada0219d5f2a032ede15191",
         "ci/consumers/npm/terminal-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/video-ui": {
@@ -2282,7 +2282,7 @@
         "ci/consumers/npm/video-ui/consumer.mjs": "7329042092039db176a181f15825821273a6e9b04cec85beb4d76d1b5a237b8e",
         "ci/consumers/npm/video-ui/package.json": "24bfe5d428e7ee508dcbeb1e27b7f53697d287febd6d881946b7c2a9f3de44a8",
         "ci/consumers/npm/video-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/waitlist-worker": {
@@ -2304,7 +2304,7 @@
         "ci/consumers/npm/waitlist-worker/consumer.mjs": "10d7a66a3b2fd6568dcd549b0de85f7ee958d6af396cc266e45194f53497256a",
         "ci/consumers/npm/waitlist-worker/package.json": "5d382cbddfd5585e3ad9a0bcf1141c86e17e841590e68349f2e7ba69a68288fd",
         "ci/consumers/npm/waitlist-worker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/workspace-ui": {
@@ -2340,7 +2340,7 @@
         "ci/consumers/npm/workspace-ui/consumer.mjs": "d63c3d5f9911c302e1d747a4f5aae3ab12848cd1b2dbd183319297d2f46dcf7c",
         "ci/consumers/npm/workspace-ui/package.json": "06a9eef982b67ee68c30ddc930199ba872c3a74b1860087663846d782ff53cca",
         "ci/consumers/npm/workspace-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/blender-worker": {
@@ -2373,7 +2373,7 @@
         "ci/consumers/npm/blender-worker/consumer.mjs": "a0b2e8193b22dda5158f7bab34b9b835adb5fe224a9ad4e6a0844c0ca01fd1b0",
         "ci/consumers/npm/blender-worker/package.json": "9edf1ede9d5315e59de7d9cbbbe8e046cb7497d8d7afc3c698fe2717547a2460",
         "ci/consumers/npm/blender-worker/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/send-ui": {
@@ -2397,7 +2397,7 @@
         "ci/consumers/npm/send-ui/consumer.mjs": "019c58c5c97b628bd4b2f4db1a325b213327e9fb8b6f6e994161178a88a31b5f",
         "ci/consumers/npm/send-ui/package.json": "c7ad6c1ed18f7af56bc3b793c539aab7b13a0be63ef5a68d8ce7bf94ee61d4ee",
         "ci/consumers/npm/send-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/lint": {
@@ -2425,7 +2425,7 @@
         "ci/consumers/npm/lint/consumer.mjs": "3b30d42b22dd99d4d6c7c08c894b2a9189ade60ac25330c2f87affb725ff5a9c",
         "ci/consumers/npm/lint/package.json": "244fcb54ba21cc73dedac6fa37e13407c0e63ad96d95ff4601dbb78df13edc8e",
         "ci/consumers/npm/lint/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/vault-ui": {
@@ -2447,7 +2447,7 @@
         "ci/consumers/npm/vault-ui/consumer.mjs": "e2ca510429e296d5c758d0cd65792bf575643838191186fb9eb07214f5119fcd",
         "ci/consumers/npm/vault-ui/package.json": "6579aec027a72f60ed59e777bd219bd8c45db43fdf35a58c04ed8e5f4c28f34f",
         "ci/consumers/npm/vault-ui/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/vault-web": {
@@ -2467,7 +2467,7 @@
         "ci/consumers/npm/vault-web/consumer.mjs": "5cec759bec6a86449ed2c55be64cbfcba1bf974704a24cce93eaf8ad5111fe2d",
         "ci/consumers/npm/vault-web/package.json": "458a115898aced8c6f82b062429645afebec5f441c9dd3008c48de5c6c3a068e",
         "ci/consumers/npm/vault-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/vault-extension-core": {
@@ -2492,7 +2492,7 @@
         "ci/consumers/npm/vault-extension-core/consumer.mjs": "fa51bb2dadf6c3016bfdd2a30429c132ff87248cc099c3c2ab728dbdeb0d6c05",
         "ci/consumers/npm/vault-extension-core/package.json": "10cce67e249b45f02e1519d2f71c797233a47bf8795b87cbffe716e775dbc879",
         "ci/consumers/npm/vault-extension-core/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     },
     "@rightkit/agent-rpc-client": {
@@ -2513,7 +2513,7 @@
         "ci/consumers/npm/agent-rpc-client/consumer.mjs": "291e4140ff16f7d8f285db3e705750ece2a1e1e974039066c0c5201723a47706",
         "ci/consumers/npm/agent-rpc-client/package.json": "d2e218864d1a410e78102537aba9d1c3f5b3cd320cbc392b78899ddcbd06adb4",
         "ci/consumers/npm/agent-rpc-client/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
-        "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
+        "scripts/ci/npm-recipe-consumer.mjs": "704fe174abc1896639726a3782b535782df96eb36a61614e1491728abaf5dd20"
       }
     }
   },
