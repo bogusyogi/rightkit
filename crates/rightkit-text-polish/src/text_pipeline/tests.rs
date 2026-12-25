@@ -1132,3 +1132,25 @@ fn tail_polish_does_not_capitalize_fragment_start() {
         "after lunch. Send it"
     );
 }
+
+#[test]
+fn addresses_file_names_and_saved_signs_survive_polish() {
+    let time = deterministic_polish("we meet at 9.30");
+    assert!(!time.contains('@'), "{time}");
+
+    let file = deterministic_polish("open config.json");
+    assert!(file.contains("config.json"), "{file}");
+
+    let prose = deterministic_polish("prices rose at the rate of three percent");
+    assert!(prose.contains("at the rate of"), "{prose}");
+    let address = deterministic_polish("adrian at the rate example dot com").to_lowercase();
+    assert!(address.contains("adrian@example.com"), "{address}");
+
+    let saved = std::collections::HashMap::from([("C#".to_string(), "C sharp".to_string())]);
+    assert_eq!(
+        apply_replacements("use C# daily", &saved),
+        "use C sharp daily"
+    );
+    let hash = deterministic_polish("we use C# daily");
+    assert!(hash.contains("C# daily"), "{hash}");
+}
