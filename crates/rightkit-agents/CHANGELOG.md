@@ -2,7 +2,7 @@
 
 ## 0.4.1 (unpublished)
 
-- Security (not compiled): a Claude launch passes `--setting-sources ""` unless the host names sources, and the delegation policy refuses a launch without it. The CLI's default loads the project's own settings, hooks included.
+- Security (not compiled): a Claude launch passes `--setting-sources ""` unless the host names sources, and the delegation policy refuses a launch without it. The CLI's default loads the project's own settings, hooks included. A host that relied on the user's own Claude settings must now name the source (`setting_sources: ["user"]`).
 
 - Fixed (not compiled): the text of a file attached to an ACP prompt is passed to the agent; only its address was.
 
