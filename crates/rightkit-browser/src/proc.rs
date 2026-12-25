@@ -1135,7 +1135,16 @@ mod tests {
         let pipe = devtools_pipe().unwrap();
         let mut cmd = chrome_command(Path::new("unused-chrome"), &[arg], &pipe);
         let argv: Vec<_> = cmd.command_mut().get_args().map(|a| a.to_owned()).collect();
-        assert_eq!(argv, vec![expected]);
+        // Windows names the two inherited handles ahead of the caller's arguments.
+        #[cfg(windows)]
+        let expected_argv = {
+            let (read, write) = pipe.child_values;
+            let flag = format!("--remote-debugging-io-pipes={read},{write}");
+            vec![OsString::from(flag), expected]
+        };
+        #[cfg(not(windows))]
+        let expected_argv = vec![expected];
+        assert_eq!(argv, expected_argv);
     }
 
     // APFS (macOS) rejects non-UTF-8 file names with EILSEQ; Linux filesystems accept them.
