@@ -251,7 +251,6 @@ fn scan_file(
     }
     let global_focus_restore = text.to_ascii_lowercase().contains(":focus")
         && (text.to_ascii_lowercase().contains("box-shadow:")
-            || text.to_ascii_lowercase().contains("border:")
             || text.to_ascii_lowercase().contains("outline:")
                 && !text.to_ascii_lowercase().contains("outline: none"));
     for needle in [
@@ -262,7 +261,16 @@ fn scan_file(
         "outline:0",
     ] {
         for offset in occurrences_ascii_case_insensitive(text, needle) {
-            let window = &text[offset.saturating_sub(400)..text.len().min(offset + 400)];
+            // Both ends moved to the edge of a letter.
+            let mut from = offset.saturating_sub(400);
+            while !text.is_char_boundary(from) {
+                from -= 1;
+            }
+            let mut to = text.len().min(offset + 400);
+            while !text.is_char_boundary(to) {
+                to += 1;
+            }
+            let window = &text[from..to];
             let local_restore = has_ascii_case_insensitive(window, "focus:ring")
                 || has_ascii_case_insensitive(window, "focus:shadow")
                 || has_ascii_case_insensitive(window, "focus-visible:ring")
