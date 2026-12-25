@@ -128,3 +128,5 @@ pub fn readable_on(background: Rgb, light: Rgb, dark: Rgb) -> Rgb {
 pub fn is_light(background: Rgb) -> bool {
     readable_on(background, Rgb::WHITE, Rgb::BLACK) == Rgb::BLACK
 }
+
+// check branch only, never merged
