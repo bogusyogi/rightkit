@@ -155,7 +155,48 @@ fn cmd_compatible_script_path(path: &str) -> String {
     }
 }
 
-fn command_application_and_line(launch: &ProcessLaunch) -> (String, String) {
+/// One argument of a batch script, quoted by `cmd.exe`'s rules and not the C runtime's, as the standard
+/// library does since 1.77.2: anything not plainly safe is quoted, `"` is doubled, and `%` cannot
+/// start a variable.
+fn quote_script_arg(value: &str) -> Result<String, EffectError> {
+    if value.contains(['\r', '\n', '\0']) {
+        return Err(EffectError::InvalidRequest(
+            "a batch script argument cannot hold a line break or NUL".into(),
+        ));
+    }
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || r"#$*+-./:?@\_".contains(c)
+            || (!c.is_ascii() && !c.is_control() && !c.is_whitespace())
+    };
+    let quoted = value.is_empty() || value.ends_with('\\') || !value.chars().all(plain);
+    let mut out = String::new();
+    if quoted {
+        out.push('"');
+    }
+    let mut slashes = 0usize;
+    for c in value.chars() {
+        if c == '\\' {
+            slashes += 1;
+        } else {
+            if c == '"' {
+                out.extend(std::iter::repeat_n('\\', slashes));
+                out.push('"');
+            } else if c == '%' {
+                out.push_str("%%cd:~,");
+            }
+            slashes = 0;
+        }
+        out.push(c);
+    }
+    if quoted {
+        out.extend(std::iter::repeat_n('\\', slashes));
+        out.push('"');
+    }
+    Ok(out)
+}
+
+fn command_application_and_line(launch: &ProcessLaunch) -> Result<(String, String), EffectError> {
     let is_command_script = Path::new(&launch.executable)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -168,7 +209,7 @@ fn command_application_and_line(launch: &ProcessLaunch) -> (String, String) {
             command.push(' ');
             command.push_str(&quote_arg(arg));
         }
-        return (launch.executable.clone(), command);
+        return Ok((launch.executable.clone(), command));
     }
 
     let interpreter = launch
@@ -184,16 +225,23 @@ fn command_application_and_line(launch: &ProcessLaunch) -> (String, String) {
                 .map(|(_, value)| format!(r"{value}\System32\cmd.exe"))
         })
         .unwrap_or_else(|| String::from("cmd.exe"));
-    let mut command = quote_arg(&interpreter);
-    let script_path = cmd_compatible_script_path(&launch.executable);
-    for arg in ["/d", "/s", "/c", "call", script_path.as_str()]
-        .into_iter()
-        .chain(launch.args.iter().map(String::as_str))
-    {
-        command.push(' ');
-        command.push_str(&quote_arg(arg));
+    let script = cmd_compatible_script_path(&launch.executable);
+    if script.contains('"') || script.ends_with('\\') {
+        return Err(EffectError::InvalidRequest(
+            "not a batch script path".into(),
+        ));
     }
-    (interpreter, command)
+    // The whole line after `/c` is wrapped in one more pair of quotes, which cmd removes.
+    let mut command = format!(
+        "{} /e:ON /v:OFF /d /c \"\"{script}\"",
+        quote_arg(&interpreter)
+    );
+    for arg in &launch.args {
+        command.push(' ');
+        command.push_str(&quote_script_arg(arg)?);
+    }
+    command.push('"');
+    Ok((interpreter, command))
 }
 
 fn environment_block(environment: &BTreeMap<String, String>) -> Vec<u16> {
@@ -272,7 +320,7 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
         return Err(last_error("make stderr reader private"));
     }
     let job = configure_job()?;
-    let (executable, command) = command_application_and_line(launch);
+    let (executable, command) = command_application_and_line(launch)?;
     let mut command = wide(&command);
     let executable = wide(&executable);
     let cwd = wide(&launch.cwd);
