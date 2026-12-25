@@ -2466,6 +2466,8 @@ fn revise_inner(
     next.transition(RequestState::Pending)?;
     let key = next.dedup_key.clone();
     rec.request = next;
+    // The proof answered the earlier revision.
+    rec.receipt = None;
     rec.redeliveries = 0;
     rec.sessions.clear();
     let locator = issue_locator(rec, entropy, now_ms)?;
