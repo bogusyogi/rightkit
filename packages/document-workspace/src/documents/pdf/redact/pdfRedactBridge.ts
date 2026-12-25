@@ -1,5 +1,5 @@
 // Native calls for redaction. `prepareRedactionSave` applies the areas in the host, checks the result
-// with `verify_redacted` and stages it; the save goes through the shared `commitPdfSave`. After the
+// with `verify_redacted_against` and stages it; the save goes through the shared `commitPdfSave`. After the
 // write, `verifyRedactedFile` reads the saved file back and checks it again. Either check failing
 // means the save is not reported as a redaction.
 

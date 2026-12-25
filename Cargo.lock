@@ -13463,7 +13463,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "base64 0.23.1",
  "block2",
