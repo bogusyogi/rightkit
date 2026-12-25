@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.3
+
+- **Security** (not compiled), Windows: the decrypted images a multi-item paste writes to the temporary folder are removed when the burst ends or is dismissed, 30 s after a paste, and at start; they stayed until the next burst.
 - Additive, moved from a host, not compiled: `model::{Detail, FileSummary}`, `model::Item::{detail, file_summary, colour_value}` and (Windows) `control::NUMBERED_CARDS`.
 
 - Additive: `model::Item::spoken`, the words something may name an item by; a concealed item gives none. Not compiled or run.

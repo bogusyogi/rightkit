@@ -18,7 +18,7 @@ use crate::host;
 use crate::model::{self as clip, Kind};
 use crate::paste::{WRITE_WAITS, mark_own, write_back};
 use crate::win::{self, Open};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -93,8 +93,14 @@ fn wanted(state: &State) -> Option<Vec<String>> {
     state.items.first().map(|entry| vec![entry.id.clone()])
 }
 
-/// Ends the burst: no dots, nothing staged, and the next copy starts afresh.
+/// Ends the burst and removes the images it wrote for pasting.
 fn end(state: &mut State) {
+    reset(state);
+    remove_burst_files();
+}
+
+/// No dots, nothing staged, and the next copy starts afresh.
+fn reset(state: &mut State) {
     state.items.clear();
     state.staged = None;
     state.hover = None;
@@ -280,7 +286,7 @@ pub fn burst_copied(id: &str) {
     };
     if started {
         // Files made for the last burst's multi-paste are no longer wanted.
-        let _ = std::fs::remove_dir_all(burst_dir());
+        remove_burst_files();
     }
     host::burst_changed();
 }
@@ -345,8 +351,10 @@ pub fn burst_paste_key() -> bool {
     state.staged = None;
     state.hover = None;
     state.touched = Some(Instant::now());
+    // The app being pasted into reads the files after the key: they go a little later.
+    remove_burst_files_later();
     if state.items.is_empty() {
-        end(&mut state);
+        reset(&mut state);
     } else {
         spawn_worker(&mut state, RESTAGE_DELAY);
     }
@@ -441,7 +449,35 @@ fn spawn_watcher(state: &mut State) {
 
 // ---- writing the clipboard -----------------------------------------------------------------
 
-/// Where the PNGs of a multi-image paste are written (cleared at the next burst).
+/// Counts the pastes that wrote files, so a delayed removal leaves a newer paste's alone.
+static WRITTEN: AtomicU64 = AtomicU64::new(0);
+
+/// How long a paste has to read its files before they are removed.
+const PASTE_GRACE: Duration = Duration::from_secs(30);
+
+/// Removes the decrypted images written for pasting: at the burst's end or dismissal, and when the
+/// app starts, for those a run that ended early left.
+pub(crate) fn remove_burst_files() {
+    // Nothing there is the usual case.
+    let _ = std::fs::remove_dir_all(burst_dir());
+}
+
+fn remove_burst_files_later() {
+    let written = WRITTEN.load(Ordering::Acquire);
+    let spawned = std::thread::Builder::new()
+        .name(host::thread_name("burst-files"))
+        .spawn(move || {
+            std::thread::sleep(PASTE_GRACE);
+            if WRITTEN.load(Ordering::Acquire) == written {
+                remove_burst_files();
+            }
+        });
+    if spawned.is_err() {
+        host::log_info("clipboard", &[("result", "no_thread")]);
+    }
+}
+
+/// Where the PNGs of a multi-image paste are written.
 fn burst_dir() -> std::path::PathBuf {
     std::env::temp_dir()
         .join(crate::host::drag_copy_dir())
@@ -477,6 +513,7 @@ fn write_many(ids: &[String]) -> bool {
                 };
                 let dir = burst_dir();
                 let path = dir.join(format!("{id}.png"));
+                WRITTEN.fetch_add(1, Ordering::AcqRel);
                 if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, &png).is_ok() {
                     drop_list.push(path.to_string_lossy().into_owned());
                 }
