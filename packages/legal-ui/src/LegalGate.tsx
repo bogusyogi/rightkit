@@ -21,8 +21,8 @@ export interface LegalGateTheme {
   muted?: string;
   accent?: string;
   accentContrast?: string;
-  /** Wordmark face. LOCKED to Tanker suite-wide — hosts must ship Tanker
-   * (or pass `wordmarkFontUrl` and keep "Tanker" first in this stack). */
+  /** Face of the publisher line and of the text wordmark. A host whose wordmark is drawn as outlines
+   * passes that component as `heading` and needs no font file for it. */
   fontDisplay?: string;
   fontBody?: string;
 }
@@ -144,7 +144,9 @@ export interface LegalGateProps {
   /** Small line above the heading (a ReactNode). Absent by default. */
   eyebrow?: ReactNode;
   /** Replaces the wordmark heading (a ReactNode). Absent keeps the app wordmark, with the
-   *  "Right" suffix in the accent colour. A string renders as plain text in the display face. */
+   *  "Right" suffix in the accent colour. A string renders as plain text in the display face.
+   *  A drawn wordmark goes here, e.g. `Wordmark` from `@rightkit/platform-ui/react`, named
+   *  `appName`; its accent can be `var(--rk-accent)`. */
   heading?: ReactNode;
   /** Renders the message shown when `onAgree` rejects or throws. Receives the rejection value.
    *  The result sits inside the same `role="alert"` container as the default text. Default: the
@@ -171,7 +173,7 @@ function isEmptyNode(node: ReactNode): boolean {
   return node === undefined || node === null || node === false || node === "";
 }
 
-const DEFAULT_DBA_LINE = "Orthic Labs is a trading name of Damned Ventures LLC.";
+const DEFAULT_DBA_LINE = "Orthic Labs is a trading name of Rotten Hand LLC.";
 /** Orthic Labs' own accent (tokens.json). The parent mark keeps it on every
  * app's gate — it is the publisher's color, not the product's. */
 const ORTHIC_EMBER = "#FF5630";

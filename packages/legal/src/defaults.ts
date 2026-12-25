@@ -23,20 +23,22 @@ export interface CompanyFacts {
   readonly governingLaw: string;
   readonly venue: string;
   readonly minimumAge: number;
+  /** Whose payment account charges the card. Printed only in the commerce texts of paid apps. */
+  readonly paymentsTakenBy: string;
 }
 
 /** The suite default fact set. */
 export type SuiteCompanyFacts = CompanyFacts;
 
 export const RIGHT_SUITE_COMPANY_FACTS: Readonly<SuiteCompanyFacts> = Object.freeze({
-  // Source: D:\Claude\rightkit\legal\EULA.md line 5 ("Damned Ventures LLC, a Wyoming limited liability company").
+  // Source: the owner's decision that legal pages name Rotten Hand LLC, doing business as Orthic Labs.
   // Source: RK3 Mac lead decision D1, 2026-10-17 (suite default hello@orthiclabs.com; D:\Claude\rightkit\legal\products\cutright\PRIVACY_NOTICE.md line 17).
   supportEmail: "hello@orthiclabs.com",
-  legalName: "Damned Ventures LLC",
-  entityType: "Wyoming limited liability company",
-  // Source: D:\Claude\rightkit\legal\EULA.md line 5 and section 18 (169 Madison Ave, New York, NY 10016, United States).
+  legalName: "Rotten Hand LLC, doing business as Orthic Labs",
+  entityType: "limited liability company",
+  // Source: the address rottenhand.com publishes; D:\Claude\rightkit\legal\EULA.md line 5 and section 18.
   address: Object.freeze({
-    lines: Object.freeze(["169 Madison Ave", "New York, NY 10016", "United States"]),
+    lines: Object.freeze(["169 Madison Ave STE 15182", "New York, NY 10016", "United States"]),
   }),
   // Source: D:\Claude\rightkit\legal\EULA.md section 18 (legal@damnedventures.com).
   contactEmail: "legal@damnedventures.com",
@@ -49,6 +51,8 @@ export const RIGHT_SUITE_COMPANY_FACTS: Readonly<SuiteCompanyFacts> = Object.fre
   // NOTE: D:\Claude\rightkit\legal\products\heardright\PRIVACY_NOTICE.md line 112 says "under 13"; that is a
   // children's-privacy statement and is reported as a conflict, not reconciled here.
   minimumAge: 18,
+  // Source: the owner's decision: cards are charged by the Damned Ventures LLC Stripe account.
+  paymentsTakenBy: "Damned Ventures LLC",
 }) as Readonly<SuiteCompanyFacts>;
 
 /**
@@ -72,6 +76,8 @@ export const DEFAULT_DATA_STATEMENT = "data we receive: update checks only";
 
 export interface DefaultPolicyInput {
   readonly appName: string;
+  /** `false` for a free or open-source app: no refund policy and no commerce text is rendered. Default: paid. */
+  readonly paid?: boolean;
   /** Optional override of the suite support email. */
   readonly supportEmail?: string;
   /** Optional per-app override of the suite refund default (`SUITE_REFUND_POLICY`, 14 days). */
@@ -101,7 +107,7 @@ export function resolveCompanyFacts(input: Pick<DefaultPolicyInput, "supportEmai
     ...(input.supportEmail === undefined ? {} : { supportEmail: input.supportEmail.trim() }),
   };
   if (!Number.isInteger(facts.minimumAge) || facts.minimumAge < 1) throw new Error("minimumAge must be a positive integer");
-  for (const key of ["legalName", "entityType", "contactEmail", "supportEmail", "governingLaw", "venue"] as const) {
+  for (const key of ["legalName", "entityType", "contactEmail", "supportEmail", "governingLaw", "venue", "paymentsTakenBy"] as const) {
     if (!facts[key].trim()) throw new Error(`${key} must be non-empty`);
   }
   if (facts.address.lines.length === 0) throw new Error("address must have at least one line");
@@ -158,8 +164,12 @@ function build(kind: DefaultPolicyKind, input: DefaultPolicyInput, facts: Compan
           `This agreement is between **${facts.legalName}**, a ${facts.entityType} with a mailing address at ${facts.address.lines.join(", ")} (**we**, **us**), and the person or organization installing or using ${app} (**you**).`,
           "## Eligibility",
           `You must be at least ${facts.minimumAge} years old to accept this agreement and use ${app}. If you accept for an organization, you represent that you have authority to bind it.`,
-          "## Purchases and refunds",
-          `Refund rights are set out in the ${app} Refund Policy and any mandatory consumer law.`,
+          ...(input.paid === false
+            ? []
+            : [
+                "## Purchases and refunds",
+                `Refund rights are set out in the ${app} Refund Policy and any mandatory consumer law. Card payments are taken by ${facts.paymentsTakenBy}.`,
+              ]),
           "## Governing law",
           `This agreement is governed by ${facts.governingLaw} law, excluding its conflict-of-law rules, and ${facts.venue} have jurisdiction. For an individual consumer, that law and venue apply only to the extent the mandatory law of the consumer's place of residence allows.`,
           "## Contact",
@@ -186,6 +196,7 @@ function build(kind: DefaultPolicyKind, input: DefaultPolicyInput, facts: Compan
         content: [
           `# ${app} Refund Policy`,
           refundBody(app, facts, effectiveRefundPolicy(input)),
+          `Card payments are taken by ${facts.paymentsTakenBy}.`,
           "## Contact",
           facts.supportEmail,
         ].join("\n\n"),
@@ -210,6 +221,7 @@ export function sha256Hex(text: string): string {
 
 export function renderDefaultPolicy(kind: DefaultPolicyKind, input: DefaultPolicyInput): RenderedPolicyDocument {
   if (typeof input.appName !== "string" || !input.appName.trim()) throw new Error("appName must be a non-empty string");
+  if (kind === "refund" && input.paid === false) throw new Error("a free app has no refund policy");
   effectiveRefundPolicy(input);
   const facts = resolveCompanyFacts(input);
   const base = build(kind, input, facts);
@@ -223,7 +235,8 @@ export function renderDefaultPolicy(kind: DefaultPolicyKind, input: DefaultPolic
 export const DEFAULT_POLICY_KINDS: readonly DefaultPolicyKind[] = ["eula", "privacy", "refund", "terms"];
 
 export function renderDefaultPolicies(input: DefaultPolicyInput): RenderedPolicyDocument[] {
-  return DEFAULT_POLICY_KINDS.map((kind) => renderDefaultPolicy(kind, input));
+  const kinds = input.paid === false ? DEFAULT_POLICY_KINDS.filter((kind) => kind !== "refund") : DEFAULT_POLICY_KINDS;
+  return kinds.map((kind) => renderDefaultPolicy(kind, input));
 }
 
 /**

@@ -2,7 +2,7 @@
 
 **Version 1.0 · Effective July 16, 2026**
 
-Copyright © 2026 Damned Ventures LLC. All rights reserved.
+Copyright © 2026 Rotten Hand LLC, doing business as Orthic Labs. All rights reserved.
 
 This notice applies to the proprietary Right Suite desktop software, object code, source code (if made available), user interface, product documentation, artwork, icons, product-specific prompts, workflows, and other materials identified as proprietary in the applicable Product Schedule (collectively, the **Right Suite Materials**).
 
@@ -30,5 +30,5 @@ Third-party software, fonts, models, weights, datasets, and other components rem
 
 The Right Suite EULA, the applicable Product Schedule, the Acceptable Use Policy, and any accepted Commercial Order define the actual permission to use a product. Nothing in this notice restricts a right that applicable law does not permit the parties to waive.
 
-**Licensor:** Damned Ventures LLC, 169 Madison Ave, New York, NY 10016, United States  
+**Licensor:** Rotten Hand LLC, doing business as Orthic Labs, 169 Madison Ave STE 15182, New York, NY 10016, United States  
 **Legal contact:** legal@damnedventures.com

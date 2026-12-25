@@ -4,7 +4,7 @@ This is an internal template. A completed form becomes a Commercial Order only w
 
 | Field | Order detail |
 |---|---|
-| Licensor | Damned Ventures LLC, a Wyoming limited liability company |
+| Licensor | Rotten Hand LLC, doing business as Orthic Labs, a limited liability company |
 | Customer legal name | |
 | Customer address and country | |
 | Customer billing contact | |
@@ -31,6 +31,6 @@ By accepting, Customer certifies the Seat, Affiliate, and deployment information
 **Name and title:** ____________________  
 **Date:** ____________________
 
-**Damned Ventures LLC acceptance:** ____________________  
+**Rotten Hand LLC, doing business as Orthic Labs, acceptance:** ____________________  
 **Name and title:** ____________________  
 **Date:** ____________________

@@ -1,6 +1,6 @@
 # RightApp Privacy Notice
 
-**Damned Ventures LLC** publishes RightApp.
+**Rotten Hand LLC, doing business as Orthic Labs**, publishes RightApp.
 
 ## What we receive
 

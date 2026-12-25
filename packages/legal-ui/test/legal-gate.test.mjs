@@ -149,10 +149,10 @@ test("Quit shows by default, hides with showQuit false, and takes quitLabel", ()
 });
 
 test("tradingNameNotice: undefined keeps the default line, a string replaces it, false removes it", () => {
-  assert.ok(page().includes(">Orthic Labs is a trading name of Damned Ventures LLC.</p>"));
+  assert.ok(page().includes(">Orthic Labs is a trading name of Rotten Hand LLC.</p>"));
   const replaced = page({ tradingNameNotice: "Acme Ltd, trading as Acme." });
   assert.ok(replaced.includes(">Acme Ltd, trading as Acme.</p>"));
-  assert.ok(!replaced.includes("Damned Ventures"));
+  assert.ok(!replaced.includes("Rotten Hand"));
   assert.ok(!page({ tradingNameNotice: false }).includes("rk-legal-gate__dba"));
 });
 

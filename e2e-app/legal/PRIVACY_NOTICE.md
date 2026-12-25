@@ -1,6 +1,6 @@
 # RkE2E Privacy Notice
 
-**Damned Ventures LLC** publishes RkE2E.
+**Rotten Hand LLC, doing business as Orthic Labs**, publishes RkE2E.
 
 ## What we receive
 

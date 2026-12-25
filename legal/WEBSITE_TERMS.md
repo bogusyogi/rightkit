@@ -2,10 +2,10 @@
 
 **Version 1.0 · Effective July 16, 2026**
 
-These Website Terms govern websites operated by **Damned Ventures LLC**, a Wyoming limited liability company ("we," "us," or "Damned Ventures"), including Right Suite marketing, documentation, downloads, support, and checkout pages (the "Sites"). They do not replace the End User License Agreement for desktop software.
+These Website Terms govern websites operated by **Rotten Hand LLC, doing business as Orthic Labs**, a limited liability company ("we," "us," or "Orthic Labs"), including Right Suite marketing, documentation, downloads, support, and checkout pages (the "Sites"). They do not replace the End User License Agreement for desktop software.
 
-Damned Ventures LLC  
-169 Madison Ave  
+Rotten Hand LLC, doing business as Orthic Labs  
+169 Madison Ave STE 15182  
 New York, NY 10016, United States  
 +1 337-602-9228  
 legal@damnedventures.com
@@ -24,7 +24,7 @@ We grant you a limited, revocable, non-exclusive, non-transferable permission to
 
 ## 4. Ownership and content restrictions
 
-The Sites and their non-public or original content, including text, design, graphics, product names, logos, software, source code, prompts, workflows, compilations, and downloadable assets, are owned by Damned Ventures or its licensors and protected by copyright, trademark, trade-secret, and other law.
+The Sites and their non-public or original content, including text, design, graphics, product names, logos, software, source code, prompts, workflows, compilations, and downloadable assets, are owned by Orthic Labs or its licensors and protected by copyright, trademark, trade-secret, and other law.
 
 Except for ordinary browser caching, one personal print or archival copy of documentation, quotation permitted by law, or an express written license, you must not reproduce, scrape in bulk, republish, mirror, sell, sublicense, frame, modify, translate, create derivative works from, train on, or commercially exploit Site content. You must not remove notices or imply our endorsement. Automated access permitted by `robots.txt` does not grant intellectual-property rights.
 
@@ -47,7 +47,7 @@ Feedback may be used without restriction or compensation, but this does not tran
 
 ## 7. Prices, availability, and errors
 
-Offers are invitations to purchase and may be changed or withdrawn before an order is accepted. Prices may exclude taxes. We may correct typographical, pricing, inventory, or technical errors and cancel or refund an affected order. Consumer rights that cannot be waived remain unaffected.
+Offers are invitations to purchase and may be changed or withdrawn before an order is accepted. Prices may exclude taxes. We may correct typographical, pricing, inventory, or technical errors and cancel or refund an affected order. Consumer rights that cannot be waived remain unaffected. Card payments are taken by Damned Ventures LLC.
 
 ## 8. Privacy and cookies
 
@@ -63,7 +63,7 @@ To the maximum extent permitted by law, the Sites and general information are pr
 
 ## 11. Liability
 
-To the maximum extent permitted by law, Damned Ventures and its suppliers are not liable for indirect, incidental, special, consequential, exemplary, or punitive damages, lost profits, lost data, business interruption, or substitute services arising from a Site. Our aggregate liability arising from the Sites is limited to the greater of US$25 or the amount you paid us through the Site during the 12 months before the event giving rise to the claim. These limits do not apply where prohibited or to liability that cannot lawfully be limited.
+To the maximum extent permitted by law, Orthic Labs and its suppliers are not liable for indirect, incidental, special, consequential, exemplary, or punitive damages, lost profits, lost data, business interruption, or substitute services arising from a Site. Our aggregate liability arising from the Sites is limited to the greater of US$25 or the amount you paid us through the Site during the 12 months before the event giving rise to the claim. These limits do not apply where prohibited or to liability that cannot lawfully be limited.
 
 ## 12. Suspension and termination
 

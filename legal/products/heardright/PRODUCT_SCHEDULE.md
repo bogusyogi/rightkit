@@ -3,7 +3,7 @@
 **Schedule version 1.0 · Effective July 16, 2026**  
 **EULA acceptance version:** `heardright-2026-07-16-v2`  
 **Product:** HeardRight for Windows and macOS  
-**Licensor:** Damned Ventures LLC
+**Licensor:** Rotten Hand LLC, doing business as Orthic Labs
 
 This Product Schedule forms part of the Right Suite End User License Agreement. Capitalized terms have the meanings in the EULA.
 
@@ -42,13 +42,13 @@ No subscription or automatic renewal is included in the current HeardRight deskt
 
 Free permission continues while you remain eligible and comply with the EULA. A paid one-time Pro license is perpetual for the accepted Software version and remains subject to the EULA, refund/revocation rules, and entitlement validation.
 
-The current Founders and standard Pro offers include updates made generally available during the **Product Lifetime**. Product Lifetime means the period during which Damned Ventures LLC continues to develop and distribute HeardRight as a supported product. It does not mean the purchaser's lifetime, guarantee a minimum support period, require creation of future features, or require continued operation of a third-party service. The same definition must appear wherever “lifetime updates” is marketed.
+The current Founders and standard Pro offers include updates made generally available during the **Product Lifetime**. Product Lifetime means the period during which Rotten Hand LLC, doing business as Orthic Labs, continues to develop and distribute HeardRight as a supported product. It does not mean the purchaser's lifetime, guarantee a minimum support period, require creation of future features, or require continued operation of a third-party service. The same definition must appear wherever “lifetime updates” is marketed.
 
 Signed security and compatibility patches remain available to Free and Pro users when published. Feature updates may be entitlement-gated under the public Right Suite update manifest, but packaging, signing, and security do not vary by tier.
 
 ## 6. Local data and storage
 
-Default transcription and command parsing run on the device after required models are present. Microphone audio is not uploaded to Damned Ventures LLC for transcription. Transcripts, history, vocabulary, snippets, settings, command activity, license receipt state, and local logs are stored on the device unless the user takes an export/share action or enables a network-backed feature.
+Default transcription and command parsing run on the device after required models are present. Microphone audio is not uploaded to Rotten Hand LLC, doing business as Orthic Labs, for transcription. Transcripts, history, vocabulary, snippets, settings, command activity, license receipt state, and local logs are stored on the device unless the user takes an export/share action or enables a network-backed feature.
 
 The app may temporarily use the clipboard to paste dictated text and may write screenshots to the clipboard or disk according to the user's setting. Users are responsible for device access, backups, retention, and content entered into other applications.
 
@@ -80,7 +80,7 @@ HeardRight may paste text, send keystrokes, launch applications, invoke shortcut
 
 Support is provided on a reasonable-efforts basis at hello@heardright.app unless a Commercial Order states a different service level. No response or resolution time is guaranteed by the public one-time license.
 
-The public refund policy currently offers a 14-day request window for a paid HeardRight license. Mandatory consumer rights continue to apply. Refunds revoke the affected paid key; they do not create Enterprise permission for an Organization.
+The public refund policy currently offers a 14-day request window for a paid HeardRight license. Mandatory consumer rights continue to apply. Refunds revoke the affected paid key; they do not create Enterprise permission for an Organization. Card payments are taken by Damned Ventures LLC.
 
 ## 11. Public documents and contact
 
@@ -96,5 +96,5 @@ The public refund policy currently offers a 14-day request window for a paid Hea
 
 Support and privacy requests: hello@heardright.app  
 Legal requests: legal@damnedventures.com  
-Damned Ventures LLC, 169 Madison Ave, New York, NY 10016, United States  
+Rotten Hand LLC, doing business as Orthic Labs, 169 Madison Ave STE 15182, New York, NY 10016, United States  
 +1 337-602-9228

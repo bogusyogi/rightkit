@@ -2,7 +2,7 @@
 
 **Version 1.0 · Effective July 16, 2026**
 
-These Enterprise Order Terms apply when Damned Ventures LLC (**Licensor**) accepts a Commercial Order for a Right Suite desktop product from an Organization (**Customer**). The Right Suite EULA definitions apply.
+These Enterprise Order Terms apply when Rotten Hand LLC, doing business as Orthic Labs (**Licensor**), accepts a Commercial Order for a Right Suite desktop product from an Organization (**Customer**). The Right Suite EULA definitions apply.
 
 ## 1. Forming and proving an order
 

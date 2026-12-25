@@ -37,7 +37,7 @@ function manifest(input: DefaultPolicyInput): LegalManifest {
     suite: "right-suite-desktop",
     appKey: "heardright",
     productName: "HeardRight",
-    licensor: "Damned Ventures LLC",
+    licensor: "Rotten Hand LLC, doing business as Orthic Labs",
     effectiveDate: "2026-10-17",
     acceptanceVersion: "1",
     documents: [...documents, filler("acceptable_use"), filler("third_party_notices")],
@@ -49,7 +49,10 @@ describe("RIGHT_SUITE_COMPANY_FACTS", () => {
     expect(Object.isFrozen(RIGHT_SUITE_COMPANY_FACTS)).toBe(true);
     expect(Object.isFrozen(RIGHT_SUITE_COMPANY_FACTS.address)).toBe(true);
     expect(RIGHT_SUITE_COMPANY_FACTS.minimumAge).toBe(18);
-    expect(RIGHT_SUITE_COMPANY_FACTS.legalName).toBe("Damned Ventures LLC");
+    expect(RIGHT_SUITE_COMPANY_FACTS.legalName).toBe("Rotten Hand LLC, doing business as Orthic Labs");
+    expect(RIGHT_SUITE_COMPANY_FACTS.entityType).toBe("limited liability company");
+    expect(RIGHT_SUITE_COMPANY_FACTS.address.lines).toEqual(["169 Madison Ave STE 15182", "New York, NY 10016", "United States"]);
+    expect(RIGHT_SUITE_COMPANY_FACTS.paymentsTakenBy).toBe("Damned Ventures LLC");
   });
 
   it("defaults the support email and keeps refund terms out of company facts", () => {
@@ -76,11 +79,21 @@ describe("default policies", () => {
     const eula = docs[0]!.content;
     expect(eula).toContain("Damned Ventures LLC");
     expect(eula).toContain("at least 18 years old");
-    expect(eula).toContain("169 Madison Ave");
+    expect(eula).toContain("**Rotten Hand LLC, doing business as Orthic Labs**, a limited liability company with a mailing address at 169 Madison Ave STE 15182, New York, NY 10016, United States");
     expect(docs[1]!.content).toContain(DEFAULT_DATA_STATEMENT);
     expect(docs[1]!.content).toContain("not directed to anyone under 18");
   });
 
+  it("names the payment taker only in a paid app's commerce texts", () => {
+    for (const doc of renderDefaultPolicies(base)) {
+      expect(doc.content.includes("Damned Ventures LLC")).toBe(doc.kind === "eula" || doc.kind === "refund");
+    }
+    const free = renderDefaultPolicies({ ...base, paid: false });
+    expect(free.map((d) => d.kind)).toEqual(["eula", "privacy", "terms"]);
+    for (const doc of free) expect(doc.content).not.toMatch(/Damned Ventures|payment|refund|purchase/i);
+    expect(() => renderDefaultPolicy("refund", { ...base, paid: false })).toThrow(/free app/);
+    expect(() => assertLegalManifest({ ...manifest({ ...base, paid: false }), profile: "oss" })).not.toThrow();
+  });
   it("renders the days-window refund text", () => {
     expect(renderDefaultPolicy("refund", base).content).toContain("14-day window");
   });

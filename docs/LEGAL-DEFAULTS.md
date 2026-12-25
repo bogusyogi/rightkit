@@ -4,12 +4,14 @@
 
 ## What is a suite default
 
-Company facts: legal entity, address, legal contact, support email (hello@orthiclabs.com), governing law, venue, minimum age 18. Privacy: not directed to anyone under 18; data statement: "data we receive: update checks only".
+Company facts: legal entity, address, legal contact, support email (hello@orthiclabs.com), governing law, venue, minimum age 18, and `paymentsTakenBy` (whose account charges the card; printed only for paid apps). The legal entity is Rotten Hand LLC, doing business as Orthic Labs. Privacy: not directed to anyone under 18; data statement: "data we receive: update checks only".
 
 ## What each app supplies (required)
 
 - `appName`
 - `refundPolicy`: `{ kind: "window", days: 14 }` (HeardRight) or `{ kind: "none", trialDays: 30 }` (GenRight, "no refunds except where the law requires")
+
+A free or open-source app passes `paid: false`: no refund policy or commerce text is rendered.
 
 Optional overrides: `supportEmail` (HeardRight: hello@heardright.app), `facts`, `dataStatement`, `append`, `replace`.
 

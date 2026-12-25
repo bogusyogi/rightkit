@@ -724,6 +724,8 @@ export interface LegalPoliciesModuleConfig {
   moduleId: string;
   appKey: string;
   productName: string;
+  /** `false` for a free or open-source app: no refund policy and no commerce text. Default: paid. */
+  paid?: boolean;
   effectiveDate: string;
   acceptanceVersion: string;
   /** HTTPS base ending in a slash. */
@@ -755,7 +757,7 @@ export function legalPoliciesModule(config: LegalPoliciesModuleConfig): LegalPol
     resolveId: (id) => (id === config.moduleId ? resolved : null),
     load(id) {
       if (id !== resolved) return null;
-      const input = { appName: config.productName };
+      const input = { appName: config.productName, paid: config.paid };
       const documents = renderDefaultPolicies(input);
       const manifest: LegalManifest = {
         schema: RIGHT_SUITE_LEGAL_SCHEMA,

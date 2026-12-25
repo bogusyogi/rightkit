@@ -8,7 +8,7 @@ RightApp includes third-party software that stays under its own licences. This n
 
 ## npm packages
 
-The production npm packages bundled into the RightApp interface, with their licence texts, are in the appendix THIRD_PARTY_NPM_LICENSES.html (sha256 above). RightKit packages (`@rightkit/*`) are Damned Ventures LLC software under the Right Suite licence documents and are not listed there.
+The production npm packages bundled into the RightApp interface, with their licence texts, are in the appendix THIRD_PARTY_NPM_LICENSES.html (sha256 above). RightKit packages (`@rightkit/*`) are Rotten Hand LLC, doing business as Orthic Labs, software under the Right Suite licence documents and are not listed there.
 
 ## Rust crates
 

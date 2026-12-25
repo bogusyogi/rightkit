@@ -38,6 +38,16 @@ function baseProps(overrides: Partial<LegalGateProps> = {}): LegalGateProps {
 }
 
 describe("LegalGate", () => {
+  it("names the heading from a drawn wordmark passed as heading", () => {
+    render(<LegalGate {...baseProps({ heading: <svg role="img" aria-label="HeardRight" /> })} />);
+    expect(screen.getByRole("heading", { level: 1, name: "HeardRight" }).textContent).toBe("");
+  });
+
+  it("draws the app name as text when no heading is passed", () => {
+    render(<LegalGate {...baseProps()} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("HeardRight");
+  });
+
   it("opens bundled documents through onOpen instead of a new window", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();

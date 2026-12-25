@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.6
+
+- Company facts name Rotten Hand LLC, doing business as Orthic Labs, at 169 Madison Ave STE 15182; new `paymentsTakenBy` fact (Damned Ventures LLC) prints in paid apps' commerce texts, and `paid: false` (also a `legalPoliciesModule` option, default paid) renders no refund policy or commerce text. Policy digests change.
+
 ## 0.6.5
 
 - The gate contract refuses a manifest document whose role it neither lists nor is told to leave out (`unlistedRoles`, default `third_party_notices`).

@@ -2,7 +2,7 @@
 
 **Right Suite Desktop License v1.1 · Effective July 16, 2026**
 
-This End User License Agreement (**EULA**) is between **Damned Ventures LLC**, a Wyoming limited liability company with a mailing address at 169 Madison Ave, New York, NY 10016, United States (**Licensor**, **we**, or **us**), and the person or organization installing or using a Right Suite desktop application (**you**).
+This End User License Agreement (**EULA**) is between **Rotten Hand LLC, doing business as Orthic Labs**, a limited liability company with a mailing address at 169 Madison Ave STE 15182, New York, NY 10016, United States (**Licensor**, **we**, or **us**), and the person or organization installing or using a Right Suite desktop application (**you**).
 
 Read this EULA, the Ownership Notice, the Acceptable Use Policy, and the applicable Product Schedule before using the Software. By affirmatively accepting them, you agree to this EULA. If you accept for an organization, you represent that you have authority to bind it. If you do not agree or lack authority, do not install or use the Software.
 
@@ -87,7 +87,7 @@ Third-Party Components are licensed under their own terms, identified in the Thi
 
 ## 10. Purchases, taxes, refunds, and enterprise orders
 
-Prices and taxes are shown at checkout or in a Commercial Order. You authorize the stated payment and are responsible for taxes that the law requires you to pay, excluding taxes on Licensor's net income. Refund rights are governed by the Refund Policy presented at purchase and any mandatory consumer law.
+Prices and taxes are shown at checkout or in a Commercial Order. You authorize the stated payment and are responsible for taxes that the law requires you to pay, excluding taxes on Licensor's net income. Refund rights are governed by the Refund Policy presented at purchase and any mandatory consumer law. Card payments are taken by Damned Ventures LLC.
 
 A Commercial Order and the Enterprise Order Terms apply only when accepted by both parties or by Licensor fulfilling the identified order. If documents conflict, the Commercial Order controls its product, quantity, devices/users, fees, term, and negotiated amendments; the Product Schedule then controls product-specific matters; this EULA controls all other use.
 
@@ -141,7 +141,7 @@ This EULA, the Ownership Notice, the Acceptable Use Policy, the Product Schedule
 
 ## 18. Contact
 
-**Damned Ventures LLC**  
-169 Madison Ave  
+**Rotten Hand LLC, doing business as Orthic Labs**  
+169 Madison Ave STE 15182  
 New York, NY 10016, United States  
 legal@damnedventures.com
