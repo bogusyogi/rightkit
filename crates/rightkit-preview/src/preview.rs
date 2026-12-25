@@ -90,6 +90,8 @@ impl Preview {
         request: OpenRequest,
         given: impl Fn(&Path) -> bool,
     ) -> Result<Value, PreviewError> {
+        // Taken before the slow work, so what is asked for meanwhile wins.
+        let ticket = self.playback.ticket();
         let session = if let Some(dir) = request.dir {
             let dir = Path::new(&dir);
             self.require(dir, given(dir))?;
@@ -113,7 +115,7 @@ impl Preview {
         } else {
             return Err(bad("playback_open needs `dir` or `file`"));
         };
-        self.playback.open(session)
+        self.playback.open(ticket, session)
     }
 
     /// Rebuilds the open timeline session with freshly fetched colour chains; see

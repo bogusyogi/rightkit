@@ -23,3 +23,15 @@ test("a call that never answers fails at the limit and the next one runs", async
   await assert.rejects(hung, /no answer after 20 ms/);
   assert.equal(await next, "close");
 });
+
+test("a call that answers after its limit is handed to the late hook", async () => {
+  const session = orderedQueue(10);
+  let answer;
+  let late = 0;
+  const slow = session(() => new Promise((done) => (answer = done)), () => (late += 1));
+  await assert.rejects(slow, /no answer/);
+  assert.equal(late, 0);
+  answer("opened");
+  await new Promise((done) => setTimeout(done, 0));
+  assert.equal(late, 1);
+});
