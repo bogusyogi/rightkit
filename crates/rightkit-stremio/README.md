@@ -10,7 +10,7 @@ Catalog capability: `stremio-addons`.
 - Add-on URL rules: https, `/manifest.json`, no user info (`parse_transport_url`). `adoptable` holds an account's collection to the same rule.
 - Streams: `classify_stream` allows http(s) on the public web only and drops trackers that are not. `Candidates` lists them under opaque ids with a view that carries no URL; `resolve` checks the link's host again.
 - `AccountKeeper`: the session key and its email are one item in the app's `rightkit-credentials` store; the record on disk keeps the email. When the store cannot keep the key nothing of it is written: the sign-in lasts this run, and `Account::session_only` says so for the app to show.
-- `inspect_addon`: the one request that reads a manifest. It stores nothing and returns the name, id, version, host and the manifest itself; a redirect to another server is refused. The app's install takes that `AddonPreview`, so what the person confirmed is what is installed.
+- `inspect_addon`: the one request that reads a manifest. It stores nothing and returns the name, id, version, host and the manifest itself; a redirect to another server is refused. The app's install takes that `AddonPreview`, so what the person confirmed is what is installed. `manifest()` holds the add-on's own texts: pass a name from it through `shown` wherever it is listed.
 - `configure_page` and `take_offer`: an add-on's own settings page, and the one manifest on its host that the page's `stremio://` link may offer.
 - `preview`, `meta`, `merge_by_id`, `merge_episodes`, `run_bounded`: protocol JSON to stable camelCase JSON, and bounded fan-out.
 
