@@ -36,7 +36,7 @@ tauri-host = [
 [dependencies]
 tauri = { version = "2", optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
-rightkit-tauri-shell = { version = "0.8.23", default-features = false, features = ["wv2-0_39", "viewer"], path = "../rightkit-tauri-shell", optional = true }
+rightkit-tauri-shell = { version = "0.9.0", default-features = false, features = ["wv2-0_39", "viewer"], path = "../rightkit-tauri-shell", optional = true }
 rightkit-logs = { version = "0.4.7", default-features = false, path = "../rightkit-logs", optional = true }
 rightkit-ocr = { version = "0.3.1", default-features = false, features = ["page"], path = "../rightkit-ocr", optional = true }
 rightkit-pdf = { version = "0.3.10", features = ["host", "forms", "redact"], path = "../rightkit-pdf", optional = true }

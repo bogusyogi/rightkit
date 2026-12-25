@@ -173,14 +173,11 @@ pub mod window_motion;
 pub mod window_state;
 #[cfg(feature = "workspace-tools")]
 pub mod workspace_tools;
-/// The `windows` / `webview2-com` generation selected by `wv2-0_38` / `wv2-0_39`.
+/// The `windows` / `webview2-com` generation selected by `wv2-0_39`.
 #[cfg(windows)]
 pub(crate) mod winapi {
-    #[cfg(not(any(feature = "wv2-0_38", feature = "wv2-0_39")))]
-    compile_error!("rightkit-tauri-shell on Windows needs `wv2-0_38` (Tauri 2.11) or `wv2-0_39` (Tauri 2.12, in default features); with default-features = false add one, e.g. features = [\"wv2-0_38\"]");
-    #[cfg(all(feature = "wv2-0_38", not(feature = "wv2-0_39")))]
-    pub use ::{webview2_com_038 as webview2_com, windows_061 as windows};
-    #[cfg(feature = "wv2-0_39")]
+    #[cfg(not(feature = "wv2-0_39"))]
+    compile_error!("rightkit-tauri-shell on Windows needs `wv2-0_39` (Tauri 2.12, in default features); with default-features = false add it, e.g. features = [\"wv2-0_39\"]");
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 mod permissions;

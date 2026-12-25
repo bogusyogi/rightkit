@@ -7,23 +7,22 @@ publish = false
 description = "Gate consumer: builds rightkit-tauri-shell the way a Tauri 2.12 app (ViewRight, ScrapeRight) does, with the wv2-0_39 generation and no wv2-0_38."
 
 # Standalone consumer with its own lock. The RightKit workspace and this consumer use Tauri 2.12.
-# The native 0.38 workloads use the separate Tauri 2.11 graph in ../wv2-0_38.
 # Place at <repo>/ci/consumers/wv2-0_39/ (the paths below are relative to that directory).
 [workspace]
 
 [features]
 # Each feature set mirrors one `wv2-0_39` row of ci/gate.config.json.
 engine = ["rightkit-tauri-shell/engine"]
-# Mirrors the rightkit-qa `wv2-0_39` row (`control,wv2-0_39`, no wv2-0_38): the QA control server on the Tauri 2.12 graph.
+# Mirrors the rightkit-qa `wv2-0_39` row (`control,wv2-0_39`): the QA control server on the Tauri 2.12 graph.
 qa = ["dep:rightkit-qa"]
 
 [dependencies]
 # The Tauri 2.12 graph the apps lock (HeardRight moved to tauri 2.12.5, wry 0.57, webview2-com 0.39,
 # windows 0.62; rightkit#1283). The Cargo.lock beside this file follows the pin through the gate's lock patch.
 tauri = "=2.12.5"
-# default-features = false is what drops wv2-0_38; wv2-0_39 is the only generation selected.
+# default-features = false keeps the other default features off; wv2-0_39 is the only generation.
 rightkit-tauri-shell = { path = "../../../crates/rightkit-tauri-shell", default-features = false, features = ["wv2-0_39"] }
-# Optional (feature `qa`): default-features = false keeps the crate's wv2-0_38 generation off; `control` pulls tauri.
+# Optional (feature `qa`): default-features = false keeps the defaults off; `control` pulls tauri.
 rightkit-qa = { path = "../../../crates/rightkit-qa", default-features = false, features = ["control", "wv2-0_39"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

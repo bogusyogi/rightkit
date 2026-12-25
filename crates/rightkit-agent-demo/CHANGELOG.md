@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- `rightkit-tauri-shell` 0.9.0. Not compiled.
+
 ## 0.2.1
 
 - Publish the dependency requirements main already declares: `rightkit-roots` 0.3.0, where the published 0.2.0 requires 0.2.0; `rightkit-fs` 0.5.0, where the published 0.2.0 requires 0.4.9. The 0.2.0 manifest on crates.io stays as published; this version carries the new requirements.
