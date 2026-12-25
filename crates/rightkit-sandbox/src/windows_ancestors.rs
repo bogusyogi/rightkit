@@ -2085,7 +2085,7 @@ mod tests {
     /// Real-profile smoke: BestEffort lease for a workspace below the user's temp dir (ancestors
     /// include C:\Users\<name>, AppData, Local). Run explicitly: `--ignored real_profile`.
     #[test]
-    #[ignore]
+    #[ignore = "changes permissions under the real user profile; run by hand with --ignored real_profile"]
     fn real_profile_best_effort_lease_is_fast_and_cleans_up() {
         let workspace = std::env::temp_dir().join(format!("rk-real-lease-{}", std::process::id()));
         std::fs::create_dir_all(&workspace).unwrap();

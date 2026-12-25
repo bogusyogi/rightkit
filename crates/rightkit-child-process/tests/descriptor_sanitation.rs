@@ -24,7 +24,7 @@ const PROBE_ENV: &str = "RIGHTKIT_PROBE_FDS";
 /// The child: reports each descriptor named in the environment, then echoes stdin. Re-run by the
 /// tests below with `--ignored`; does nothing when the variable is absent.
 #[test]
-#[ignore]
+#[ignore = "the child half: the tests below re-run this executable with --ignored"]
 fn descriptor_probe_child() {
     let Some(list) = std::env::var_os(PROBE_ENV) else {
         return;
