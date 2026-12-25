@@ -184,6 +184,15 @@ pub async fn import_auth_from_browser(
     .await
 }
 
+/// Removes a temporary file however the function that made it ends.
+struct RemoveOnDrop<'a>(&'a std::path::Path);
+
+impl Drop for RemoveOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
 fn import_auth_from_browser_blocking(
     platform: String,
     browser: String,
@@ -213,6 +222,8 @@ fn import_auth_from_browser_blocking(
     }
     let tmp_path = exported_path.with_extension(format!("{browser}.tmp"));
     let _ = std::fs::remove_file(&tmp_path);
+    // The export holds the sign-ins of every site: it goes on every way out.
+    let _export = RemoveOnDrop(&tmp_path);
 
     let cmd = default_ytdlp_cmd();
     let Some((program, preset_args)) = cmd.split_first() else {
@@ -257,16 +268,14 @@ fn import_auth_from_browser_blocking(
     let tmp_text =
         std::fs::read_to_string(&tmp_path).map_err(|e| format!("read browser cookies: {e}"))?;
     if !has_instagram_session_cookie(&tmp_text) {
-        let _ = std::fs::remove_file(&tmp_path);
         return Err(crate::text()
             .accounts
             .browser_not_signed_in
             .replace("{browser}", &browser));
     }
 
-    rightkit_fs::atomic_write_private(&exported_path, tmp_text.as_bytes())
+    rightkit_fs::atomic_write_private(&exported_path, instagram_rows_only(&tmp_text).as_bytes())
         .map_err(|e| format!("save browser cookies: {e}"))?;
-    let _ = std::fs::remove_file(&tmp_path);
 
     let profile_cookie_header = cookie_header_from_netscape_file(&exported_path)?;
     let profile_cookie_path = auth::instagram_profile_cookie_header_path();

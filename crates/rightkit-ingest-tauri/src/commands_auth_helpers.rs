@@ -145,6 +145,27 @@ pub(super) fn sanitize_subprocess_detail(raw: &str) -> String {
     )
 }
 
+/// The rows of a Netscape cookie file that belong to instagram.com. A browser export carries the
+/// sign-ins of every site, and only these are kept.
+pub(super) fn instagram_rows_only(text: &str) -> String {
+    let mut out = String::from("# Netscape HTTP Cookie File\n");
+    for line in text.lines() {
+        let row = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if row.starts_with('#') {
+            continue;
+        }
+        let Some((domain, _)) = row.split_once('\t') else {
+            continue;
+        };
+        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+        if domain == "instagram.com" || domain.ends_with(".instagram.com") {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 pub(super) fn cookie_header_from_netscape_file(path: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("read cookies: {e}"))?;
     let pairs = cookie_pairs_from_netscape(&text);
@@ -300,5 +321,22 @@ mod netscape_tests {
     fn a_malformed_file_yields_no_cookies() {
         assert!(cookie_pairs_from_netscape("instagram.com\tTRUE\tnot-enough-fields\n").is_empty());
         assert!(!has_instagram_session_cookie("not a cookie file"));
+    }
+}
+
+#[cfg(test)]
+mod instagram_rows_tests {
+    use super::instagram_rows_only;
+
+    #[test]
+    fn only_instagram_rows_are_kept() {
+        let export = "# Netscape HTTP Cookie File\n\
+.github.com\tTRUE\t/\tTRUE\t0\tuser_session\tg\n\
+#HttpOnly_.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\ti\n\
+.notinstagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tn\n";
+        let kept = instagram_rows_only(export);
+        assert!(kept.contains("#HttpOnly_.instagram.com"), "{kept}");
+        assert!(!kept.contains("github.com"), "{kept}");
+        assert!(!kept.contains("notinstagram.com"), "{kept}");
     }
 }
