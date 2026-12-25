@@ -602,6 +602,28 @@ mod forged_ledger_tests {
     use super::*;
 
     #[test]
+    fn a_line_torn_off_does_not_take_the_next_one_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broker.jsonl");
+        let mut broker = AssuranceBroker::open(&path).unwrap();
+        broker
+            .begin_task("s", "first", "trace", "request", Vec::new(), Vec::new())
+            .unwrap();
+        rightkit_fs::append_record(
+            &path,
+            b"{\"kind\":\"rec",
+            rightkit_fs::AppendOptions::default(),
+        )
+        .unwrap();
+        let mut reread = AssuranceBroker::open(&path).unwrap();
+        reread
+            .begin_task("s", "second", "trace", "request", Vec::new(), Vec::new())
+            .unwrap();
+        let last = AssuranceBroker::open(&path).unwrap();
+        assert_eq!(last.contract().unwrap().task_id, "second");
+    }
+
+    #[test]
     fn a_line_added_by_hand_with_a_fitting_hash_does_not_open_the_gate() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("broker.jsonl");
