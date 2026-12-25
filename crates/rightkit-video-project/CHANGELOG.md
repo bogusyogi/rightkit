@@ -2,6 +2,8 @@
 
 ## 0.1.6 (unpublished)
 
+- **Fixed:** a replaced source file put its waveform into the cache under the old content id; the file is now hashed before it is decoded. Not compiled, no test. (RightKit audit r12 V9)
+
 - **Fixed:** `audio.reverb_throw` could overwrite its input through another spelling of its path, and a failed last step left a half-written output. Not compiled. (RightKit audit r12 V4)
 - **Changed, source-incompatible:** `reframe_track` is now the one copy, taken from `rightkit-reframe`: the crop holds still inside `SmoothingParams::dead_zone` (new field, default 0.02), `SmoothingParams` serializes, and `source` is a `String` instead of `&'static str` (the collapsed anchor is no longer `Copy`). Not compiled. (RightKit audit C3)
 - Source-incompatible with the 0.1.6 of RightKit 50b1210a6, which was never published (the published 0.1.4 has none of these APIs, so the number stays): `cmd::render::RenderHost::finish` is replaced by `finishing()` and `face_tracks()`, the latter returning the face tracks alone; only `cmd::render` places captions, so `FinishRequest::place_captions` is removed; and the framing closure of `Finishing::render_finish` now takes whether to approve the framing without a reviewer. Not compiled.
