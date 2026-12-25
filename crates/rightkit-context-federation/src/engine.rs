@@ -1129,7 +1129,7 @@ fn estimated_tokens(merged: &MergeResult) -> u64 {
     merged
         .candidates
         .iter()
-        .map(|candidate| u64::from(candidate.candidate.estimated_tokens))
+        .map(|candidate| candidate.candidate.estimated_tokens)
         .sum()
 }
 
@@ -1137,7 +1137,7 @@ fn output_tokens(output: &ProviderOutputV1) -> u64 {
     output
         .candidates
         .iter()
-        .map(|candidate| u64::from(candidate.estimated_tokens))
+        .map(|candidate| candidate.estimated_tokens)
         .sum()
 }
 
