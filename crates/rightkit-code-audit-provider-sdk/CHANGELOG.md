@@ -2,6 +2,8 @@
 
 ## 0.1.2
 
+- Fixed (not compiled): `stream` passed on only the first event of each received piece, so text and `Completed` could be lost.
+
 - `tokio` comes from the shared RightKit entry with the same `full` list and minimum version. No source change.
 
 ## 0.1.1 (unpublished)

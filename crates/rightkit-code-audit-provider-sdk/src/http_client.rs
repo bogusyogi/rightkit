@@ -293,18 +293,18 @@ impl HttpInferenceClient {
                 }
                 if cancellation.is_cancelled() {
                     return Some((
-                        Ok(decoder.cancel()),
+                        vec![Ok(decoder.cancel())],
                         (body, decoder, cancellation, deadline, true),
                     ));
                 }
                 if std::time::Instant::now() >= deadline {
                     return Some((
-                        Err(InferenceError::timeout()),
+                        vec![Err(InferenceError::timeout())],
                         (body, decoder, cancellation, deadline, true),
                     ));
                 }
                 match tokio::select! {
-                    _ = cancellation.cancelled() => return Some((Ok(decoder.cancel()), (body, decoder, cancellation, deadline, true))),
+                    _ = cancellation.cancelled() => return Some((vec![Ok(decoder.cancel())], (body, decoder, cancellation, deadline, true))),
                     result = tokio::time::timeout(deadline.checked_duration_since(Instant::now()).unwrap_or_default(), body.next()) => result,
                 } {
                     Ok(Some(Ok(bytes))) => {
@@ -318,17 +318,15 @@ impl HttpInferenceClient {
                                 StreamEvent::Completed { .. } | StreamEvent::Failed { .. }
                             )
                         });
-                        if let Some(event) = events.into_iter().next() {
-                            Some((Ok(event), (body, decoder, cancellation, deadline, terminal)))
+                        let events = if events.is_empty() {
+                            vec![Ok(StreamEvent::Started { model: None })]
                         } else {
-                            Some((
-                                Ok(StreamEvent::Started { model: None }),
-                                (body, decoder, cancellation, deadline, false),
-                            ))
-                        }
+                            events.into_iter().map(Ok).collect()
+                        };
+                        Some((events, (body, decoder, cancellation, deadline, terminal)))
                     }
                     Ok(Some(Err(error))) => Some((
-                        Ok(decoder.failed(format!("response body failed: {error}"))),
+                        vec![Ok(decoder.failed(format!("response body failed: {error}")))],
                         (body, decoder, cancellation, deadline, true),
                     )),
                     Ok(None) => {
@@ -336,15 +334,17 @@ impl HttpInferenceClient {
                             Ok(event) => event,
                             Err(error) => decoder.failed(error.message),
                         };
-                        Some((Ok(event), (body, decoder, cancellation, deadline, true)))
+                        Some((vec![Ok(event)], (body, decoder, cancellation, deadline, true)))
                     }
                     Err(_) => Some((
-                        Ok(decoder.failed("inference stream deadline exceeded")),
+                        vec![Ok(decoder.failed("inference stream deadline exceeded"))],
                         (body, decoder, cancellation, deadline, true),
                     )),
                 }
             },
-        );
+        )
+        // One piece of the body can hold several events: each is passed on.
+        .flat_map(futures_util::stream::iter);
         Ok(Box::pin(stream))
     }
 }
