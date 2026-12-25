@@ -341,36 +341,47 @@ pub fn safe_zone_cost(
     clip_cost * 10.0 + edge_cost * 4.0 + distance_cost
 }
 
-/// Search the small set of positions reachable from `current` within one
-/// step's acceleration/velocity bounds (the step already computed by the
-/// smoother) for the one that minimizes [`safe_zone_cost`] against `target`
-/// and `ocr_boxes`. Returns `stepped` unchanged if no reachable nudge is
-/// cheaper — the smoother's own bounded motion is left untouched whenever
-/// nothing needs to move for OCR safety.
+/// Search the positions reachable from `current` within one sample's acceleration and velocity
+/// bounds for the one that minimizes [`safe_zone_cost`] against `target` and `ocr_boxes`. Returns
+/// the smoother's own step when no reachable nudge is cheaper. The speed returned is that of the
+/// position returned, so the next sample starts from what really happened.
+#[allow(clippy::too_many_arguments)]
 fn nudge_for_safe_zone(
-    stepped: (f64, f64),
+    stepped: ((f64, f64), (f64, f64)),
     current: (f64, f64),
+    velocity: (f64, f64),
     target: (f64, f64),
     ocr_boxes: &[OcrBox],
     crop_half_w: f64,
     crop_half_h: f64,
-    max_step: f64,
-) -> (f64, f64) {
+    dt: f64,
+    params: &SmoothingParams,
+) -> ((f64, f64), (f64, f64)) {
     if ocr_boxes.is_empty() {
         return stepped;
     }
     let mut best = stepped;
-    let mut best_cost = safe_zone_cost(stepped, target, ocr_boxes, crop_half_w, crop_half_h);
+    let mut best_cost = safe_zone_cost(stepped.0, target, ocr_boxes, crop_half_w, crop_half_h);
     const CANDIDATE_ANGLES: usize = 12;
+    let reach = params.max_acceleration * dt;
     for step_index in 0..CANDIDATE_ANGLES {
         let angle = (step_index as f64 / CANDIDATE_ANGLES as f64) * std::f64::consts::TAU;
+        let mut speed = (
+            velocity.0 + reach * angle.cos(),
+            velocity.1 + reach * angle.sin(),
+        );
+        let magnitude = (speed.0 * speed.0 + speed.1 * speed.1).sqrt();
+        if magnitude > params.max_velocity && magnitude > 0.0 {
+            let scale = params.max_velocity / magnitude;
+            speed = (speed.0 * scale, speed.1 * scale);
+        }
         let candidate = (
-            (current.0 + max_step * angle.cos()).clamp(0.0, 1.0),
-            (current.1 + max_step * angle.sin()).clamp(0.0, 1.0),
+            (current.0 + speed.0 * dt).clamp(0.0, 1.0),
+            (current.1 + speed.1 * dt).clamp(0.0, 1.0),
         );
         let cost = safe_zone_cost(candidate, target, ocr_boxes, crop_half_w, crop_half_h);
         if cost < best_cost {
-            best = candidate;
+            best = (candidate, speed);
             best_cost = cost;
         }
     }
@@ -430,18 +441,19 @@ pub fn build_temporal_track(
             let dead = ((target.0 - current.0).powi(2) + (target.1 - current.1).powi(2)).sqrt()
                 < params.dead_zone;
             let drive = if dead { current } else { target };
-            let (stepped, new_velocity) = step_toward_target(current, velocity, drive, dt, params);
-            velocity = new_velocity;
-            let max_step = params.max_velocity * dt;
-            let nudged = nudge_for_safe_zone(
+            let stepped = step_toward_target(current, velocity, drive, dt, params);
+            let (nudged, new_velocity) = nudge_for_safe_zone(
                 stepped,
                 current,
+                velocity,
                 target,
                 &sample.ocr_boxes,
                 crop_half_w,
                 crop_half_h,
-                max_step,
+                dt,
+                params,
             );
+            velocity = new_velocity;
             position = Some(nudged);
             TrackPoint {
                 output_ms: sample.output_ms,
@@ -839,7 +851,17 @@ mod tests {
             y1: 0.55,
         }];
         let baseline_cost = safe_zone_cost(stepped, target, &ocr_boxes, 0.2, 0.2);
-        let nudged = nudge_for_safe_zone(stepped, current, target, &ocr_boxes, 0.2, 0.2, 0.05);
+        let (nudged, _) = nudge_for_safe_zone(
+            (stepped, (0.0, 0.0)),
+            current,
+            (0.0, 0.0),
+            target,
+            &ocr_boxes,
+            0.2,
+            0.2,
+            0.1,
+            &SmoothingParams::default(),
+        );
         let nudged_cost = safe_zone_cost(nudged, target, &ocr_boxes, 0.2, 0.2);
         assert!(
             nudged_cost <= baseline_cost,
