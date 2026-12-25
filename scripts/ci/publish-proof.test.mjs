@@ -466,6 +466,19 @@ test("the crates of a run come from its job names: a title of 512 characters cut
   assert.deepEqual(await attempt({ root: dir, commit: sha, runs: { 1: run(sha, { display_title: title }) }, jobs: { 1: jobs } }), { commit: sha, proofs: { linux: "1" } });
 });
 
+test("a rename out of a tested input is seen as its removal: the commit that renames clippy.toml is refused, and clippy.toml is named", async () => {
+  const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), "clippy.toml": "warn = true\n" });
+  fs.renameSync(path.join(dir, "clippy.toml"), path.join(dir, "clippy-renamed.toml"));
+  const second = commit(dir, {});
+  await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(first) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes("clippy.toml"));
+});
+
+test("a check run whose branch changed the check's workflow is refused, and the workflow is named", async () => {
+  const { dir, sha: wanted } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), [WORKFLOW]: "name: a\n" });
+  const branch = commit(dir, { [WORKFLOW]: "name: b\n" });
+  await assert.rejects(attempt({ root: dir, commit: wanted, runs: { 1: run(branch, { title: wanted }) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(WORKFLOW));
+});
+
 test("a title in any other form is refused: the old form, a publish, or a run for only some crates", async () => {
   const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
   for (const title of [`publish-crate-owner x @ ${sha} (check only)`, `publish-crate-owner check @ ${sha} only: x`, `publish @ ${sha}: x`]) {

@@ -169,10 +169,10 @@ test("platform code in tests, examples and benches counts, and so does code in a
     "in-tests": { ...manifest, "tests/t.rs": "#[cfg(windows)]\nfn a() {}\n" },
     "in-examples": { ...manifest, "examples/e/main.rs": "fn main() { let _ = std::os::unix::fs::symlink; }\n" },
     "in-benches": { ...manifest, "benches/b.rs": '#[cfg(target_os = "macos")]\nfn a() {}\n' },
-    "named-lib": { "Cargo.toml": `${manifest["Cargo.toml"]}\n[lib]\npath = "lib/root.rs"\n`, "lib/root.rs": "#[cfg(unix)]\nfn a() {}\n" },
-    "named-build": { "Cargo.toml": '[package]\nname = "named-build"\nversion = "0.1.0"\nbuild = "build/gen.rs"\n', "build/gen.rs": "fn main() { let _ = std::env::consts::OS; }\n" },
+    "named-lib": { "Cargo.toml": `${manifest["Cargo.toml"]}\n[lib]\npath = "../lib-shared/root.rs"\n` },
+    "lib-shared": { "root.rs": "#[cfg(unix)]\nfn a() {}\n" },
   }, { rust: {} }, (root) => {
-    for (const crate of ["in-tests", "in-examples", "in-benches", "named-lib", "named-build"]) assert.deepEqual(systemsFor(crate, root), ["linux", "macos", "windows"], crate);
+    for (const crate of ["in-tests", "in-examples", "in-benches", "named-lib"]) assert.deepEqual(systemsFor(crate, root), ["linux", "macos", "windows"], crate);
   });
 });
 
@@ -184,6 +184,32 @@ test("code under target/ and a dependency's path do not count: only what the cra
     assert.deepEqual(systemsFor("built-output", root), ["linux"]);
     assert.deepEqual(systemsFor("dependency-path", root), ["linux"]);
   });
+});
+
+test("platform code in a [[bin]] or [[test]] path named outside the crate's folder counts", () => {
+  withRepo({
+    "named-bin": { "Cargo.toml": `${manifest["Cargo.toml"]}\n[[bin]]\nname = "tool"\npath = "../tool-shared/tool.rs"\n` },
+    "tool-shared": { "tool.rs": "#[cfg(windows)]\nfn main() {}\n" },
+    "named-test": { "Cargo.toml": `${manifest["Cargo.toml"]}\n[[test]]\nname = "t"\npath = "../checks-shared/t.rs"\n` },
+    "checks-shared": { "t.rs": '#[cfg(target_os = "macos")]\nfn a() {}\n' },
+  }, { rust: {} }, (root) => {
+    assert.deepEqual(systemsFor("named-bin", root), ["linux", "macos", "windows"]);
+    assert.deepEqual(systemsFor("named-test", root), ["linux", "macos", "windows"]);
+  });
+});
+
+test("a target path written as a TOML literal string, in single quotes, is read as the path it names", () => {
+  withRepo({
+    literal: { "Cargo.toml": `${manifest["Cargo.toml"]}\n[lib]\npath = '../literal-shared/root.rs'\n` },
+    "literal-shared": { "root.rs": "#[cfg(windows)]\nfn a() {}\n" },
+  }, { rust: {} }, (root) => assert.deepEqual(systemsFor("literal", root), ["linux", "macos", "windows"]));
+});
+
+test("a build script named outside the crate's folder counts", () => {
+  withRepo({
+    "named-build": { "Cargo.toml": '[package]\nname = "named-build"\nversion = "0.1.0"\nbuild = "../build-shared/gen.rs"\n' },
+    "build-shared": { "gen.rs": "fn main() { let _ = std::env::consts::OS; }\n" },
+  }, { rust: {} }, (root) => assert.deepEqual(systemsFor("named-build", root), ["linux", "macos", "windows"]));
 });
 
 test("manifestPaths reads the target and build paths, and only those: not a dependency's path", () => {

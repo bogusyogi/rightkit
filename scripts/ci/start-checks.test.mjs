@@ -121,6 +121,47 @@ test("the open crates are the publishable crates whose version the registry does
   assert.deepEqual(await openCrates(workspace, "http://registry.invalid", registry({ live: ["1.0.0"], open: [] })), ["open"]);
 });
 
+test("the branch of each run is main unless --ref names another, and a branch that starts with a dash is refused", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a") });
+  let out = "";
+  const io = { root: dir, out: (text) => { out += text; }, err: () => {} };
+  await main(["--dry-run", "linux", sha, "2", "a"], io);
+  assert.match(out, / --ref main /);
+  out = "";
+  await main(["--dry-run", "--ref", "claude/x", "linux", sha, "2", "a"], io);
+  assert.match(out, / --ref claude\/x /);
+  assert.equal(await main(["--dry-run", "--ref", "--x", "linux", sha, "2", "a"], { ...io, err: () => {} }), 2);
+});
+
+test("a crate is started only on the systems it is checked on: a crate with Windows code is not started on macos", async () => {
+  const { dir, sha } = repo({
+    ...base,
+    ...crateFiles("lin"),
+    ...crateFiles("win"),
+  });
+  fs.writeFileSync(path.join(dir, "crates/win/src/lib.rs"), "#[cfg(windows)]\nfn a() {}\n");
+  git(dir, ["add", "-A"]);
+  git(dir, ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "win"]);
+  const commitWin = git(dir, ["rev-parse", "HEAD"]);
+  let out = "";
+  const io = { root: dir, out: (text) => { out += text; }, err: () => {} };
+  assert.equal(await main(["--dry-run", "macos", commitWin, "2", "lin", "win"], io), 0);
+  assert.match(out, /^macos: 1 crates in 1 run\(s\)/);
+  assert.match(out, /crates=win -f/);
+  out = "";
+  assert.equal(await main(["--dry-run", "linux", commitWin, "2", "lin", "win"], io), 0);
+  assert.match(out, /^linux: 2 crates in 1 run\(s\)/);
+});
+
+test("a system that is not one of the three, and a width of 0, are refused with exit 2 and nothing is started", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a") });
+  const calls = [];
+  const io = { root: dir, exec: (...args) => { calls.push(args); return ""; }, out: () => {}, err: () => {} };
+  assert.equal(await main(["beos", sha, "2", "a"], io), 2);
+  assert.equal(await main(["linux", sha, "0", "a"], io), 2);
+  assert.equal(calls.length, 0);
+});
+
 test("an unknown name is refused with exit 1, and a missing width with exit 2", async () => {
   const { dir, sha } = repo({ ...base, ...crateFiles("a") });
   const io = { root: dir, out: () => {}, err: () => {} };
