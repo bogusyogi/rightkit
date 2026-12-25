@@ -443,17 +443,42 @@ fn same_spelling(a: &Path, b: &Path) -> bool {
     trim(a) == trim(b)
 }
 
+/// Whether the letter of `drive` names a volume's own root. A letter a caller defined (subst, a mapped share) does
+/// not, and the service sees it only while it acts as that caller.
+fn own_volume(drive: &Path) -> bool {
+    let root: PathBuf = drive.components().take(2).collect();
+    root.canonicalize()
+        .ok()
+        .and_then(|real| plain(&real))
+        .is_some_and(|real| same_spelling(&real, &root))
+}
+
 /// `path`, as written, may be opened by the service without reaching another computer: a drive path, with no link on
-/// the way that leads anywhere else. Asked before the first filesystem call on a caller's text: the service runs as
-/// SYSTEM, and a share would see it sign in as the computer itself.
+/// the way that leads anywhere else. Asked before the first filesystem call on a caller's text. A share would see the
+/// sign-in of whoever opens it, and a name Windows reads differently would get past what is looked at here.
 fn stays_local(path: &Path) -> bool {
+    // A device or verbatim name, before `plain` would drop its prefix.
+    if path.to_string_lossy().replace('/', "\\").starts_with(r"\\") {
+        return false;
+    }
     let mut path = path.to_path_buf();
     // A chain of links longer than this is not followed.
     'link: for _ in 0..16 {
         let Some(drive) = plain(Path::new(&path.to_string_lossy().replace('/', "\\"))) else {
             return false;
         };
+        // Windows drops a trailing dot or space when it opens a name, so another name would be opened.
+        if drive
+            .to_string_lossy()
+            .split('\\')
+            .any(|part| !matches!(part, "." | "..") && part.ends_with(['.', ' ']))
+        {
+            return false;
+        }
         let drive = lexical(&drive);
+        if !own_volume(&drive) {
+            return false;
+        }
         let mut walked = PathBuf::new();
         let mut parts = drive.components();
         while let Some(part) = parts.next() {
@@ -464,6 +489,13 @@ fn stays_local(path: &Path) -> bool {
             let Ok(target) = std::fs::read_link(&walked) else {
                 return false;
             };
+            // A rooted name outside any drive, such as `\RPC Control`: joined to the link's folder it would read
+            // as a folder of that drive.
+            if target.has_root()
+                && !matches!(target.components().next(), Some(Component::Prefix(_)))
+            {
+                return false;
+            }
             path = walked
                 .parent()
                 .unwrap_or(&walked)
@@ -1111,9 +1143,18 @@ mod tests {
             r"\\?\UNC\server\share",
             r"C:relative",
             r"relative\x",
+            r"\\?\C:\Windows",
+            "//?/C:/Windows",
+            r"\\.\C:\Windows",
+            r"\\.\pipe\x",
+            r"C:\Windows \System32",
+            r"C:\Windows.\System32",
+            r"C:\Windows\System32 ",
+            r"C:\Windows\System32.",
         ] {
             assert!(!stays_local(Path::new(elsewhere)), "{elsewhere}");
         }
+        assert!(stays_local(Path::new(r"C:\Windows\..\Windows\.\System32")));
         // Making a symlink needs developer mode or an administrator; without it this part has nothing to check.
         let link = std::env::temp_dir().join(format!("rk-elevated-link-{}", std::process::id()));
         if std::os::windows::fs::symlink_dir(r"\\localhost\missing", &link).is_ok() {

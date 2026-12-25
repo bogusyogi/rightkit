@@ -227,7 +227,7 @@ impl EngineHost {
             Suite::per_user_default().map_err(|error| Failure::Unreachable(error.to_string()))?;
         let deadline = Instant::now() + start_wait;
         loop {
-            let request_wait = match bound {
+            let mut request_wait = match bound {
                 Some(end) => end
                     .saturating_duration_since(Instant::now())
                     .max(Duration::from_millis(500))
@@ -241,10 +241,20 @@ impl EngineHost {
             };
             let (error, connected) = match self.connect(&suite, connect_wait, request_wait) {
                 Err(error) => (error, false),
-                Ok(client) => match client.call(method, params.clone()) {
-                    Ok(value) => return Ok(value),
-                    Err(error) => (error, true),
-                },
+                Ok(client) => {
+                    // What the connection took is gone from a bounded call's total.
+                    if let Some(end) = bound {
+                        request_wait = end
+                            .saturating_duration_since(Instant::now())
+                            .max(Duration::from_millis(500))
+                            .min(request_wait);
+                        client.set_deadline(Some(request_wait));
+                    }
+                    match client.call(method, params.clone()) {
+                        Ok(value) => return Ok(value),
+                        Err(error) => (error, true),
+                    }
+                }
             };
             if error.code == ERROR_TIMEOUT {
                 return Err(if connected {

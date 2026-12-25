@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::File;
@@ -17,16 +18,16 @@ use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY,
-    TokenElevation,
+    GetTokenInformation, PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_ELEVATION,
+    TOKEN_QUERY, TokenElevation,
 };
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows::Win32::System::EventLog::{
     EVENTLOG_INFORMATION_TYPE, EVENTLOG_WARNING_TYPE, RegisterEventSourceW, ReportEventW,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
@@ -219,12 +220,56 @@ fn stopping_refusal() -> Value {
     refusal("busy", "the service is stopping; nothing ran")
 }
 
+thread_local! {
+    /// The server end of the connection this thread serves; 0 outside one, where nothing is resolved.
+    static CALLER_PIPE: Cell<isize> = const { Cell::new(0) };
+}
+
+/// This thread under the pipe caller's token until dropped. The service runs as SYSTEM: what it opens for a
+/// caller's text it opens with the caller's rights, so a share sees the caller, and a file the caller cannot read
+/// is neither read nor digested for them.
+struct AsCaller;
+
+impl AsCaller {
+    fn of(pipe: isize) -> Option<Self> {
+        // SAFETY: a handle that is not the connected server end of a pipe this thread has read from makes the
+        // call fail, which is answered by `None`.
+        unsafe { ImpersonateNamedPipeClient(HANDLE(pipe as *mut c_void)) }
+            .ok()
+            .map(|()| AsCaller)
+    }
+}
+
+impl Drop for AsCaller {
+    fn drop(&mut self) {
+        // SAFETY: ends this thread's impersonation.
+        if unsafe { RevertToSelf() }.is_err() {
+            // A thread left under a caller's token must not serve on.
+            std::process::abort();
+        }
+    }
+}
+
+fn resolve_as_caller(
+    argv: &[String],
+    cwd: Option<&str>,
+) -> Result<policy::Resolved, policy::Refusal> {
+    let Some(_caller) = AsCaller::of(CALLER_PIPE.get()) else {
+        return Err(policy::Refusal {
+            code: "caller_unknown",
+            message: "the service cannot act as the program that asked, so it opens nothing for it"
+                .to_string(),
+        });
+    };
+    policy::resolve(argv, cwd)
+}
+
 fn handle_check(request: &Value) -> Value {
     let Some(argv) = string_list(request.get("argv")) else {
         return refusal("invalid", "the command is missing");
     };
     let cwd = request.get("cwd").and_then(Value::as_str);
-    match policy::resolve(&argv, cwd) {
+    match resolve_as_caller(&argv, cwd) {
         Ok(r) => json!({ "ok": true, "argv": r.argv, "cwd": r.cwd, "program": r.program_id }),
         Err(r) => refusal(r.code, &r.message),
     }
@@ -308,7 +353,7 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
         return stopping_refusal();
     }
     let resolve_same = || {
-        policy::resolve(&argv, Some(cwd))
+        resolve_as_caller(&argv, Some(cwd))
             .ok()
             .filter(|r| r.argv == argv && r.cwd == cwd && r.program_id == program)
     };
@@ -631,6 +676,8 @@ fn serve(pipe: SendHandle) {
         Some(_) if run::stopping() => stopping_refusal(),
         Some(pid) => match read_line(&file) {
             Ok(mut line) => {
+                // Only after the read: Windows will not impersonate a client it has had no data from.
+                CALLER_PIPE.set(pipe.0 as isize);
                 let reply = handle_line(&line, pid);
                 wipe(&mut line);
                 reply
@@ -1011,7 +1058,8 @@ pub fn install(owner: &str) -> Result<(), String> {
             data.display()
         ));
     }
-    if owner_sid().is_some_and(|before| before != owner) {
+    // Keys with no owner on record are not this owner's either.
+    if owner_sid().is_none_or(|before| before != owner) {
         forget(&["phones.json", "owner-keys.json"]);
     }
     std::fs::write(data.join("owner.sid"), format!("{owner}\n")).map_err(|e| e.to_string())?;
