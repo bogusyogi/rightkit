@@ -22,9 +22,8 @@
 //! caller, and it owns sampling frames, invoking the Vision worker, loading
 //! transcripts/manual anchors, and writing the resulting artifacts.
 //!
-//! Ported unchanged from `video-project::reframe_track` (portable, no Swift). A later
-//! face detector feeds [`TrackSample`]s into [`build_temporal_track`]; use
-//! [`face_track_from_points`] to hand the smoothed path to
+//! A face detector feeds [`TrackSample`]s into [`build_temporal_track`];
+//! [`face_track_from_points`] hands the smoothed path to
 //! `rightkit_timeline::FitPolicy::FaceCenter`. No detection happens here.
 
 use serde::{Deserialize, Serialize};
@@ -153,7 +152,7 @@ pub struct TrackPoint {
     pub shot_boundary: bool,
     /// Which modality (or `"manual"` / `"gap_hold"`) produced this point,
     /// for provenance and human review.
-    pub source: &'static str,
+    pub source: String,
 }
 
 /// Bounded-acceleration smoothing parameters, in normalized-position units
@@ -161,7 +160,7 @@ pub struct TrackPoint {
 /// a full-frame traverse (`1.0` normalized units) takes at least ~1.1s at
 /// max velocity, and reaching max velocity from rest takes ~0.3s — fast
 /// enough to keep up with a walking subject, far short of a whip-pan.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SmoothingParams {
     pub max_velocity: f64,
     pub max_acceleration: f64,
@@ -172,6 +171,9 @@ pub struct SmoothingParams {
     /// Per-gap-sample velocity decay (`0..1`); holds position rather than
     /// coasting indefinitely on stale velocity.
     pub gap_velocity_damping: f64,
+    /// Dead zone (normalized distance): while the fused target stays this close to the
+    /// current crop centre the crop holds still, so small head wobble never moves the frame.
+    pub dead_zone: f64,
 }
 
 impl Default for SmoothingParams {
@@ -182,6 +184,7 @@ impl Default for SmoothingParams {
             spring_stiffness: 8.0,
             spring_damping: 5.0,
             gap_velocity_damping: 0.6,
+            dead_zone: 0.02,
         }
     }
 }
@@ -420,11 +423,14 @@ pub fn build_temporal_track(
                 confidence: fused.confidence,
                 gap,
                 shot_boundary: true,
-                source: fused.source,
+                source: fused.source.to_string(),
             }
         } else if let Some(target) = fused.center {
             let current = position.unwrap_or(target);
-            let (stepped, new_velocity) = step_toward_target(current, velocity, target, dt, params);
+            let dead = ((target.0 - current.0).powi(2) + (target.1 - current.1).powi(2)).sqrt()
+                < params.dead_zone;
+            let drive = if dead { current } else { target };
+            let (stepped, new_velocity) = step_toward_target(current, velocity, drive, dt, params);
             velocity = new_velocity;
             let max_step = params.max_velocity * dt;
             let nudged = nudge_for_safe_zone(
@@ -444,7 +450,7 @@ pub fn build_temporal_track(
                 confidence: fused.confidence,
                 gap: false,
                 shot_boundary: false,
-                source: fused.source,
+                source: fused.source.to_string(),
             }
         } else {
             // Explicit gap: hold the last known position (never recenter to
@@ -462,7 +468,7 @@ pub fn build_temporal_track(
                 confidence: 0.0,
                 gap: true,
                 shot_boundary: false,
-                source: "gap_hold",
+                source: "gap_hold".to_string(),
             }
         };
         points.push(point);
@@ -516,13 +522,13 @@ fn step_toward_target(
 /// per-segment `anchors[]` array that `final_render.rs` consumes; the full
 /// per-sample resolution lives only in the separate `reframe-track.json`
 /// artifact.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SegmentAnchor {
     pub center_x: f64,
     pub center_y: f64,
     pub confidence: f64,
     pub gap: bool,
-    pub source: &'static str,
+    pub source: String,
 }
 
 pub fn collapse_segment_anchor(
@@ -544,14 +550,14 @@ pub fn collapse_segment_anchor(
                 center_y: point.center_y,
                 confidence: point.confidence,
                 gap: point.gap,
-                source: point.source,
+                source: point.source.clone(),
             },
             None => SegmentAnchor {
                 center_x: 0.5,
                 center_y: 0.5,
                 confidence: 0.0,
                 gap: true,
-                source: "gap_hold",
+                source: "gap_hold".to_string(),
             },
         };
     }
@@ -575,8 +581,8 @@ pub fn collapse_segment_anchor(
     let source = in_range
         .iter()
         .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
-        .map(|point| point.source)
-        .unwrap_or("gap_hold");
+        .map(|point| point.source.clone())
+        .unwrap_or_else(|| "gap_hold".to_string());
     SegmentAnchor {
         center_x,
         center_y,
@@ -929,7 +935,7 @@ mod tests {
                 confidence: 0.9,
                 gap: false,
                 shot_boundary: false,
-                source: "face",
+                source: "face".to_string(),
             },
             TrackPoint {
                 output_ms: 500,
@@ -938,7 +944,7 @@ mod tests {
                 confidence: 0.1,
                 gap: false,
                 shot_boundary: false,
-                source: "face",
+                source: "face".to_string(),
             },
             TrackPoint {
                 output_ms: 1_500,
@@ -947,7 +953,7 @@ mod tests {
                 confidence: 0.9,
                 gap: false,
                 shot_boundary: false,
-                source: "face",
+                source: "face".to_string(),
             },
         ];
         let anchor = collapse_segment_anchor(&track, 0, 1_000);
@@ -957,6 +963,43 @@ mod tests {
             anchor.center_x
         );
         assert!(!anchor.gap);
+    }
+
+    /// Loads each of the seven acceptance fixtures from disk
+    /// (`fixtures/reframe/track/v1/valid/*.json`) and asserts they at least
+    /// parse into `Vec<TrackSample>` and produce a track with the same
+    /// length — the on-disk fixtures are the durable, reviewable artifact
+    /// the REV2 plan asks for; the behavior they exercise is proven in
+    /// detail by the fixture-specific tests above using the same shapes.
+    #[test]
+    fn on_disk_acceptance_fixtures_parse_and_build_a_full_length_track() {
+        let names = [
+            "one_moving_subject",
+            "alternating_speakers",
+            "gesture_crossing_frame",
+            "no_face_interval",
+            "ocr_heavy_screen_capture",
+            "rapid_cut",
+            "multi_subject_handoff",
+        ];
+        let params = SmoothingParams::default();
+        for name in names {
+            let path = format!(
+                "{}/tests/fixtures/reframe/track/v1/valid/{name}.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read fixture {path}: {error}"));
+            let samples: Vec<TrackSample> = serde_json::from_str(&raw)
+                .unwrap_or_else(|error| panic!("parse fixture {path}: {error}"));
+            assert!(!samples.is_empty(), "{name} fixture must not be empty");
+            let track = build_temporal_track(&samples, &params, 0.2, 0.2);
+            assert_eq!(
+                track.len(),
+                samples.len(),
+                "{name}: track must have one point per sample"
+            );
+        }
     }
 
     #[test]
