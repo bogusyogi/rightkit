@@ -15,6 +15,8 @@ pub struct Playback {
     session: Mutex<Option<Session>>,
     /// Counts every open as it starts and every close, so a slow open can tell it is out of date.
     asked: AtomicU64,
+    /// The number of the open that made the current session.
+    installed: AtomicU64,
     /// Serialises [`Playback::refresh`] rebuilds.
     refreshing: Mutex<()>,
 }
@@ -51,6 +53,7 @@ impl Playback {
             return Err(bad("a later open or close replaced this playback_open"));
         }
         *guard = Some(session);
+        self.installed.store(ticket, Ordering::SeqCst);
         Ok(meta)
     }
 
@@ -85,7 +88,13 @@ impl Playback {
         // Refreshes run one at a time in call order, so the last change always wins:
         // an earlier, slower rebuild can never replace a newer one.
         let _serial = self.refreshing.lock().map_err(internal)?;
-        let Some(resume) = self.lock()?.as_ref().and_then(Session::resume) else {
+        // Read under one lock: which session is being rebuilt, and where it stands.
+        let (seen, resume) = {
+            let guard = self.lock()?;
+            let resume = guard.as_ref().and_then(Session::resume);
+            (self.installed.load(Ordering::SeqCst), resume)
+        };
+        let Some(resume) = resume else {
             return Ok(Value::Null);
         };
         let mut session = rebuild(resume.output)?;
@@ -97,8 +106,8 @@ impl Playback {
             session.control("speed", resume.speed, 0.0)?;
         }
         let mut guard = self.lock()?;
-        if guard.is_none() {
-            // Closed while the replacement was building; do not resurrect it.
+        if guard.is_none() || self.installed.load(Ordering::SeqCst) != seen {
+            // Closed, or another session opened, while the replacement was building.
             return Ok(Value::Null);
         }
         // Replacing drops the old session (and its audio) before the new one starts playing.

@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unpublished)
 
+- A refresh no longer replaces a session opened while it was rebuilding the earlier one. Not compiled.
 - **Fixed:** closing, querying and controlling the preview could freeze the window: those three commands ran on the main thread. They are async now, so two sent without awaiting may run in either order. Not compiled. (RightKit audit r12 V7)
 
 - A `playback_open` overtaken by a later open or close drops its session instead of replacing the newer one. `Playback::open` takes the number `Playback::ticket` gave. Not compiled.
