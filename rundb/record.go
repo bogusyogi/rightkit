@@ -56,13 +56,14 @@ type Record struct {
 	EventID         string          `json:"event_id"`
 	Kind            string          `json:"kind"`
 	RunID           string          `json:"run_id,omitempty"`
+	ParentRunID     string          `json:"parent_run_id,omitempty"` // the run that started this one
 	SessionID       string          `json:"session_id,omitempty"`
 	SourceSeq       *int64          `json:"source_seq,omitempty"`
 	At              string          `json:"at,omitempty"`
 	DurationMS      *float64        `json:"duration_ms,omitempty"`
 	Outcome         string          `json:"outcome,omitempty"`
 	Evidence        string          `json:"evidence"`
-	Repo            string          `json:"repo,omitempty"`
+	Repo            string          `json:"repo,omitempty"` // as RepoOf names it; a path in older records
 	Commit          string          `json:"commit,omitempty"`
 	Tree            string          `json:"tree,omitempty"`
 	Harness         string          `json:"harness,omitempty"`

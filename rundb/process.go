@@ -25,7 +25,7 @@ func StateOf(pid int, start int64) ProcessState {
 	case start == 0 || now == 0:
 		return ProcessUnknown
 	case start != now:
-		return ProcessGone
+		return whenOther(pid, start)
 	}
 	return ProcessRunning
 }
