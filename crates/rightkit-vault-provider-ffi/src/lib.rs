@@ -666,3 +666,5 @@ macro_rules! export_layout_abi {
         }
     };
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.

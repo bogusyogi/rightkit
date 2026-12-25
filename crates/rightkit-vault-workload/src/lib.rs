@@ -43,3 +43,5 @@ pub const REQUEST_FORMAT: &str = "rightpass-workload-request/1";
 pub const OFFER_FORMAT: &str = "rightpass-workload-offer/1";
 /// The `format` of the machine's reveal, after which both sides show six digits.
 pub const REVEAL_FORMAT: &str = "rightpass-workload-reveal/1";
+
+// Check branch only: selects this crate for a hosted run; never merged.

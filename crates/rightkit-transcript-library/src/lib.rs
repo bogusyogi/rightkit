@@ -25,3 +25,5 @@ pub mod store;
 
 #[cfg(test)]
 mod app_restored_tests;
+
+// Check branch only: selects this crate for a hosted run; never merged.
