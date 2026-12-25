@@ -654,3 +654,7 @@ Enable `background-update`, register Tauri's updater plugin, then call `backgrou
 The detached loop lives until async runtime shutdown & has no cancellation/restart API. Use nonzero regular/retry delays & bounded header lookups. Manual checks can overlap; completed checks replace cached status in completion order. Host command wrappers must enforce their caller policy before exposing status or requesting checks. Existing `os_settings::open_pane(SettingsPane::Microphone)` covers native microphone settings without another launcher.
 
 `hub_window::controller` coordinates the hub, splash and legal handoff. `startup` selects which surface to show, manages renderer readiness and runs ordered setup. Hosts supply routes, copy, appearance, window labels and native callbacks.
+
+## Mini window
+
+`mini_window::MiniWindow` turns one window small, above the others and in a corner of its screen, and puts it back. The app names the file that remembers the small window, passes a `MiniSpec`, and wires its own button or shortcut.
