@@ -43,7 +43,7 @@ import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRight
 import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
 import { inspectNsisContents, nsisInstallersOf, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
-import { signedUninstallerCount } from "./sign-uninstaller.mjs";
+import { uninstallerRecordFor } from "./sign-uninstaller.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
@@ -817,7 +817,11 @@ if (opts.platform === "mac" && runMacPhase("package")) {
   }
 }
 // The package command runs makensis, which writes the uninstaller: the installer template has it signed by this release's signer.
-if (opts.platform === "win") Object.assign(process.env, uninstallerSigningEnv());
+if (opts.platform === "win") {
+  Object.assign(process.env, uninstallerSigningEnv());
+  const record = process.env.RIGHT_RELEASE_UNINSTALLER_PROOF;
+  process.once("exit", () => rmSync(record, { force: true }));
+}
 if (command && (opts.platform !== "mac" || runMacPhase("package"))) await runCommand(signStored ? installerCommand(command) : command, root);
 // The sign half compiles nothing: `build-app` read the web files where it built them, and the checkout it signs from may hold none.
 assertNoWebBundleMocksInFrontend("post-package", { required: !opts.dryRun && !signStored });
@@ -830,11 +834,11 @@ if (nativeFinalization) await completeNativeFinalization(nativeFinalization, { r
 
 // The files a config names are not all an installer carries: every member of a finished one is read before it is signed or goes further.
 const builtInstallers = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p));
-const uninstallerSignedAtBuild = builtInstallers.length > 0 && signedUninstallerCount() >= builtInstallers.length;
+const uninstallerRecord = uninstallerRecordFor(builtInstallers);
 const installerContents = builtInstallers.map((installer) => {
   if (opts.dryRun) return console.log(`dry-run: open every member of ${path.basename(installer)}`);
   const requireUninstaller = /-before-nsis-v1$/.test(target.signingContract ?? "");
-  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller, uninstallerSignedAtBuild }); } catch (error) { return fail(error.message); }
+  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller, uninstallerSignedAtBuild: uninstallerRecord.signed, uninstallerUnproven: uninstallerRecord.why }); } catch (error) { return fail(error.message); }
 });
 
 if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNING_CONTRACT) {

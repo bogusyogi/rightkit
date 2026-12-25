@@ -9,7 +9,7 @@ import test from "node:test";
 import { inspectNsisContents, resolveSevenZip } from "./nsis-payload.mjs";
 import { deriveInPlaceUpgradeTemplate } from "./nsis-upgrade-template.mjs";
 import { uninstallerSigningEnv } from "./sign-windows.mjs";
-import { signedUninstallerCount, signUninstaller } from "./sign-uninstaller.mjs";
+import { signedUninstallerCount, signUninstaller, uninstallerRecordFor } from "./sign-uninstaller.mjs";
 
 const template = readFileSync(new URL("./templates/nsis-in-place-upgrade.nsi", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const block = template.slice(template.indexOf("; >>> rk-sign-uninstaller"), template.indexOf("; <<< rk-sign-uninstaller"));
@@ -68,6 +68,18 @@ test("a signing that fails records nothing, and the release names a signer that 
   assert.equal(signedUninstallerCount(env), 0);
   assert.ok(env.RIGHT_RELEASE_SIGN_WINDOWS.endsWith("sign-uninstaller.mjs") && existsSync(env.RIGHT_RELEASE_SIGN_WINDOWS));
   assert.notEqual(uninstallerSigningEnv().RIGHT_RELEASE_UNINSTALLER_PROOF, env.RIGHT_RELEASE_UNINSTALLER_PROOF, "a record is for one release");
+}));
+// A record names no installer: one built twice (a retry) would vouch for another that was never signed.
+test("the signing record proves one installer only", () => inRoot(() => {
+  const env = uninstallerSigningEnv();
+  assert.equal(uninstallerRecordFor(["a.exe"], env).signed, false);
+  signUninstaller(["a.tmp"], { sign: () => 0, env });
+  signUninstaller(["a.tmp"], { sign: () => 0, env });
+  assert.equal(uninstallerRecordFor(["a.exe"], env).signed, true);
+  const two = uninstallerRecordFor(["a.exe", "b.exe"], env);
+  assert.equal(two.signed, false, "two records from one installer passed another");
+  assert.match(two.why, /2 installers/);
+  rmSync(env.RIGHT_RELEASE_UNINSTALLER_PROOF, { force: true });
 }));
 test("a signer that fails stops the installer build", { skip }, () => inRoot((root) => {
   const made = build(root, signed(root), "process.exit(1);\n");

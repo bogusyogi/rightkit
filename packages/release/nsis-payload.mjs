@@ -157,7 +157,7 @@ export function nsisInstallersOf(target) {
  * the release's signer signed one while makensis built it. `isSigned(file)` answers for one
  * extracted file and throws when it cannot check.
  */
-export function inspectNsisContents(installer, { isSigned, checkUninstaller = null, requireUninstaller = false, uninstallerSignedAtBuild = false, log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
+export function inspectNsisContents(installer, { isSigned, checkUninstaller = null, requireUninstaller = false, uninstallerSignedAtBuild = false, uninstallerUnproven = "none was signed while it was built", log = console.log, sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir() }) {
   const listed = listNsisPayload(installer, { sevenZip, run });
   if (!listed.length) throw new Error(`${installer} lists no member; an installer that cannot be inspected is refused`);
   const destination = mkdtempSync(path.join(tempRoot, "right-nsis-contents-"));
@@ -183,7 +183,7 @@ export function inspectNsisContents(installer, { isSigned, checkUninstaller = nu
       if (!isSigned(path.join(destination, name))) unsigned[kind].push(name);
     }
     if (requireUninstaller && !uninstallers) {
-      if (!uninstallerSignedAtBuild) throw new Error(`${installer} holds no uninstall.exe that can be read and none was signed while it was built, so the uninstaller it installs cannot be proven signed. Its installer template must hold the rk-sign-uninstaller block of @rightkit/release's templates/nsis-in-place-upgrade.nsi`);
+      if (!uninstallerSignedAtBuild) throw new Error(`${installer} holds no uninstall.exe that can be read and ${uninstallerUnproven}, so the uninstaller it installs cannot be proven signed. Its installer template must hold the rk-sign-uninstaller block of @rightkit/release's templates/nsis-in-place-upgrade.nsi`);
       log(`right-release: ${path.basename(installer)}: 7-Zip does not list its uninstaller; it was signed and verified while makensis built it`);
     }
     for (const [kind, what] of [["exe", "programs"], ["dll", "DLLs"]]) {

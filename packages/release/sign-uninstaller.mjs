@@ -16,4 +16,10 @@ export function signedUninstallerCount(env = process.env) {
   try { return readFileSync(env.RIGHT_RELEASE_UNINSTALLER_PROOF, "utf8").split("\n").filter(Boolean).length; } catch { return 0; }
 }
 
+/** Whether the record proves the release's installer holds a signed uninstaller. A record names no installer, so it proves one only. */
+export function uninstallerRecordFor(installers, env = process.env) {
+  if (installers.length > 1) return { signed: false, why: `the signing record does not say which of the ${installers.length} installers each uninstaller is from` };
+  return { signed: installers.length === 1 && signedUninstallerCount(env) >= 1, why: "none was signed while it was built" };
+}
+
 if (invokedDirectly(import.meta.url)) process.exit(signUninstaller(process.argv.slice(2)));
