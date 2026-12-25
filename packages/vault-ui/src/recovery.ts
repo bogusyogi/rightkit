@@ -4,6 +4,10 @@
  * shown for a moment (the kit, on Reveal) or until the person has written them down (the code), and then dropped.
  */
 import type { EngineCall } from "./engine.js";
+import type { SyncSeverity } from "./sync.js";
+
+/** The file extension of a sealed backup, without the dot (the engine's `EXTENSION` in the sync driver's `backup.rs`). */
+export const BACKUP_EXTENSION = "rkbackup";
 
 /** The commands of the recovery client. */
 export type RecoveryCommand = "vault.backup.export" | "vault.backup.restore" | "vault.recovery.kit" | "vault.recovery.rotate" | "vault.recovery.setup" | "vault.recovery.status";
@@ -134,6 +138,13 @@ export const recoveryReady = (status: RecoveryStatus | undefined): boolean => st
  * an account with none is set up.
  */
 export const recoveryAction = (status: RecoveryStatus): "setup" | "rotate" => status.offer ?? (status.state === "not_set" ? "setup" : "rotate");
+
+/** Severity of a recovery status: a stale code is `bad`, an active one `ok`, none set `idle`. */
+export const recoverySeverity = (status: RecoveryStatus): SyncSeverity =>
+  status.state === "stale" ? "bad" : status.state === "active" ? "ok" : "idle";
+
+/** The reasons to show: only a stale code has any that ask for something. */
+export const staleReasons = (status: RecoveryStatus): readonly string[] => (status.state === "stale" ? status.reasons : []);
 
 /** A whole number typed in a form field. Empty means the engine's usual value. Anything else is refused here. */
 export function wholeOrEmpty(text: string): number | null | "bad" {

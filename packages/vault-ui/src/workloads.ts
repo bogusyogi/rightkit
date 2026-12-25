@@ -6,6 +6,7 @@
  */
 import type { EngineCall } from "./engine.js";
 import { classifyPairingError, type PairingFailure } from "./pairing.js";
+import type { SyncSeverity } from "./sync.js";
 import type { ItemSummary } from "./vault.js";
 
 /** A message carried between the machine and the window, kept as the JSON it is: the engine reads it. */
@@ -40,6 +41,13 @@ export interface ConnectorInfo {
   id: string;
   actions: string[];
 }
+
+/** Severity of an enrolled workload: a revoked one is `bad`, an active one `ok`, an expired one `idle`. */
+export const workloadSeverity = (status: WorkloadStatus): SyncSeverity =>
+  status === "active" ? "ok" : status === "revoked" ? "bad" : "idle";
+
+/** Whether a workload can still be revoked. An expired one can. */
+export const canRevokeWorkload = (workload: Pick<Workload, "status">): boolean => workload.status !== "revoked";
 
 export interface AliasInput {
   alias: string;
@@ -124,16 +132,30 @@ export type AgentDraftAction =
   | { type: "add_service"; agent: number }
   | { type: "remove_service"; agent: number; service: number };
 
+/** What a service can be given: the actions of its connector and the secret fields of its item. */
+export const serviceOffers = (
+  service: Pick<ServiceDraft, "connector" | "itemId">,
+  connectors: readonly ConnectorInfo[],
+  items: readonly Pick<ItemSummary, "id" | "secret_fields">[],
+): { actions: readonly string[]; fields: readonly string[] } => ({
+  actions: connectors.find((c) => c.id === service.connector)?.actions ?? [],
+  fields: items.find((i) => i.id === service.itemId)?.secret_fields ?? [],
+});
+
+/** An enrollment keeps at least one agent, and each agent at least one service. */
+export const canRemoveAgent = (agents: readonly AgentDraft[]): boolean => agents.length > 1;
+export const canRemoveService = (agent: Pick<AgentDraft, "services">): boolean => agent.services.length > 1;
+
 /**
  * One change to the drafts. Choosing a connector clears the ticked actions, and choosing an item clears the field: each
- * belongs to the choice it was made under.
+ * belongs to the choice it was made under. The last agent and an agent's last service are not removed.
  */
 export function agentDraftReducer(agents: readonly AgentDraft[], action: AgentDraftAction, connectors: readonly ConnectorInfo[]): AgentDraft[] {
   if (action.type === "add_agent") return [...agents, newAgentDraft(connectors)];
-  if (action.type === "remove_agent") return agents.filter((_, i) => i !== action.agent);
+  if (action.type === "remove_agent") return canRemoveAgent(agents) ? agents.filter((_, i) => i !== action.agent) : [...agents];
   const services = (list: readonly ServiceDraft[]): ServiceDraft[] => {
     if (action.type === "add_service") return [...list, newServiceDraft(connectors)];
-    if (action.type === "remove_service") return list.filter((_, j) => j !== action.service);
+    if (action.type === "remove_service") return canRemoveService({ services: [...list] }) ? list.filter((_, j) => j !== action.service) : [...list];
     if (action.type === "patch_agent") return [...list];
     return list.map((s, j) => {
       if (j !== action.service) return s;

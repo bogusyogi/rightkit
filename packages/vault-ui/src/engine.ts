@@ -35,6 +35,18 @@ export const errorText = (e: unknown): string => {
 /** True when the engine refused because the vault is locked. */
 export const isLocked = (e: unknown): boolean => e instanceof EngineError && e.code === "locked";
 
+/** A host shell that carries engine calls, such as the one `@rightkit/tauri-shell` makes. */
+export interface EngineShell {
+  engine: { call: (method: string, params?: unknown) => Promise<unknown> };
+}
+
+/** The transport over a shell. Without one (a plain browser page) every call is refused with the app's words, `missing`. */
+export const shellTransport = <C extends string = string>(shell: EngineShell | undefined, missing: string): EngineTransport<C> =>
+  async (cmd, input) => {
+    if (!shell) throw new Error(missing);
+    return shell.engine.call(cmd, input);
+  };
+
 /** Builds the typed call from a host transport. Nothing is logged here: inputs and results may hold secrets. */
 export function createEngineCall<C extends string = string>(transport: EngineTransport<C>): EngineCall<C> {
   return async <T>(cmd: C, input: Record<string, unknown> = {}): Promise<T> => {

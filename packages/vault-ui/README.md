@@ -18,7 +18,8 @@ through injected functions:
   `createOwnerClient`, `createBrowserClient`, `createEventsClient`, `createSearchClient` and `createDefaultsClient`.
 - Words that belong to the app are parameters: `explainRefusal(e, words, fallback)` takes the app's refusal words,
   `runAction(guard, work, setNote, explain)` takes the app's guard and explain, `secretLabel(field, passwordLabel)` and
-  `kindLabel(kind, names)` take the app's names.
+  `kindLabel(kind, names)` take the app's names. So do `fieldLabel`, `templateName`, `recordTypeOptions` and
+  `itemSubtitle`; `spanText` and `timeLeftText` take the app's time words.
 
 Controllers hold one flow each and draw nothing; each has a hook of the same purpose: the vault session, the guard,
 unlock and create, one-time codes, the generator, search, pairing, join, workload enrollment, the item form, import and

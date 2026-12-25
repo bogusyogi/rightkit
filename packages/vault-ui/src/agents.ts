@@ -82,6 +82,9 @@ export interface AgentPrincipal {
   grants: AgentGrant[];
 }
 
+/** A paired agent can be revoked unless it already is. */
+export const canRevokeAgent = (principal: { status: string }): boolean => principal.status !== "revoked";
+
 export interface AgentReceipt {
   receipt_id: string;
   request_id: string;

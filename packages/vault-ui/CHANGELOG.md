@@ -1,7 +1,22 @@
 # Changelog
 
-## 0.2.0
+## 0.3.0
+- `contentView` (which view fills the window) and `revealKeys` (what drops a revealed value). Moved from RightPass.
+- Security, not compiled: `shownSecrets` never lists the secrets the vault uses itself.
+Additive. Moved from RightPass's views; the app still supplies every word.
+- Approvals: `APPROVAL_DURATION_SECONDS`, `APPROVAL_USES`, `spanText`, `timeLeftText`, `approvalLifetime`, `canRevokeAgent`.
+- Generator: `DEFAULT_GENERATOR_SETTINGS`, `PASSWORD_LENGTH_LIMITS`, `PASSPHRASE_WORD_LIMITS`.
+- Names and forms: `identifierWords`, `fieldLabel`, `templateName`, `recordTypeOptions`, `fieldInputType`, `fieldInputMode`, `collectionName`.
+- Display: `itemSubtitle`, `shortId`, `spacedCode`, `attachmentSizeKb`.
+- `BACKUP_EXTENSION`, `joinNeedsAccount`.
+- Screen rules: `useConfirm`/`createConfirm`, `syncSettingsReady`, `canRevokeDevice`, `canRevokeWorkload`, `canRemoveAgent`, `canRemoveService`, `serviceOffers`, `codesLeft`, `canTakeCode`, `recoverySeverity`, `staleReasons`, `workloadSeverity`, `syncRetryAt`, `syncShownState`, `ownerDisclosure`, `unlockOffers`, `vaultNameReady`, `pairingRefusal`, `sourceLabel`, mode lists, `SEALED_EXPORT_FORMAT`, `shellTransport`, `useQuickAccessSearch`.
+- `pollMs` and `settleMs` are optional.
+- Changed: `saveToken` ignores an empty token, `addVault` an empty name, the last agent or service is not removed, and an enrollment's `ready()` follows the step.
 
+## 0.2.0
+- Security: the owner queue reads the action `inject-file` with `target` and `overwrite`: a window must show both before it offers to allow it. (audit 021-1)
+
+- Fixed: after a captured login was saved, `useCaptureConfirm` stayed busy, so the next captured login could be neither saved nor dismissed.
 - `EngineCommand`: every command of the package's clients as one union, plus `doctor`; `createDoctorClient`, `useDoctor`.
 - View controllers and their hooks: `useVaultList`, `useItemForm`, `useTrash`, `useOwnerEvents`, `useBrowsers`, `useItemVersions`, `useItemAttachments`, `useItemAgents`, `useSecretField`, `useCopyAction`, `useHotp`, `useCaptureConfirm`, `quickAccessCommands`, `keepRanked`, `formatTotpCode`, `totpExpiring`.
 - `VaultSessionProvider` and `useVaultGuard`. `useVaultSession` also returns `phase` and `activeCapture`, and takes a `clipboard` that it clears on every drop.

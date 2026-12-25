@@ -237,6 +237,18 @@ export function syncNowAllowed(status: SyncStatus, busy: boolean): boolean {
   return !(status.state === "halted" && status.code !== "server_contradicts_roster");
 }
 
+/** When the next try is due, shown only while sync is backing off. Unix seconds. */
+export const syncRetryAt = (status: SyncStatus): number | undefined =>
+  status.state === "backoff" && status.retry_at ? status.retry_at : undefined;
+
+/** The state a status line names: undefined before the first answer and while sync is off. */
+export const syncShownState = (status: SyncStatus | undefined): Exclude<SyncStatus["state"], "off"> | undefined =>
+  !status || status.state === "off" ? undefined : status.state;
+
+/** Whether this device can be removed from here: an active one that is not this one. */
+export const canRevokeDevice = (device: Pick<SyncDevice, "status" | "this_device">): boolean =>
+  device.status === "active" && !device.this_device;
+
 export type SyncIssueId =
   | "not_member" | "conflicts" | "delete_conflicts" | "deferred_exports" | "diverged_exports" | "rotation_owed" | "rejected_ops" | "refused";
 
