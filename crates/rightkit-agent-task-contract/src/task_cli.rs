@@ -263,6 +263,10 @@ fn submit(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
     let Some(kind) = kind.or(from_envelope).or(default_kind) else {
         return refuse("task.submit", &texts.kind_required, detail);
     };
+    // Switching `task_act` off stops an acting run however it is submitted.
+    if kind == AGENT_ACT_KIND {
+        host.admit("task_act")?;
+    }
     let params = match params {
         None if kind == AGENT_REQUEST_KIND => agent_request_params(),
         None if kind == AGENT_ACT_KIND => agent_act_params(),
@@ -789,6 +793,14 @@ mod tests {
                 "task_ask"
             ]
         );
+    }
+
+    #[test]
+    fn a_submitted_act_passes_the_task_act_switch() {
+        let host = Recorded::default();
+        let arguments = ["submit", "--kind", "agent.act"];
+        let _ = run(&host, arguments.map(String::from).to_vec());
+        assert_eq!(*host.2.borrow(), ["task_submit", "task_act"]);
     }
 
     #[test]

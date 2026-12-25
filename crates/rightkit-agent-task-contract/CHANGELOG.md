@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- Security (not compiled): `task submit --kind agent.act` started an acting run with `task_act` switched off. A submitted act passes the same switch.
 - `engine_source::sealed_body` takes the device id as a `Result` and refuses a missing one `no_device_id`. Not compiled.
 
 - Additive, moved from an app, not compiled: `task_cli::tool_name` and `TaskHost::admit`, asked before a command runs.
