@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (unpublished)
+
+- `safeLinkHref` is `@rightkit/doc-render`\'s (new dependency); it behaves as before without options. Not compiled.
+
 ## 0.2.0
 - New subpath `components/transcriptRules` (`messageBody`, `approvalToolCallId`) and `diffLineMarker` in `components/diffParse`, moved from a host. Not compiled.
 

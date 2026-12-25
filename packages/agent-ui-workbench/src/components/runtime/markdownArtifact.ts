@@ -1,3 +1,4 @@
+import { safeLinkHref } from "@rightkit/doc-render/link";
 import { useCallback, useEffect, useState } from "react";
 import type { DaemonConfig } from "@rightkit/agent-ui-core/lib/types/settings-plugins";
 import { useWorkspaceFile } from "@rightkit/agent-ui-hooks/hooks/useWorkspaceFile";
@@ -124,22 +125,9 @@ export function parseMarkdown(input: string): MarkdownBlock[] {
   return blocks;
 }
 
-const SAFE_HREF_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-
+/** The shared link filter with relative references, and no whitespace inside the address. */
 export function sanitizeHref(href: string): string | null {
   const trimmed = href.trim();
-  if (!trimmed || [...trimmed].some((char) => char.charCodeAt(0) <= 31 || char.charCodeAt(0) === 127 || /\s/.test(char))) {
-    return null;
-  }
-  const lower = trimmed.toLowerCase();
-  if (["javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "chrome:", "ms-appx:", "ms-appx-web:"]
-    .some((blocked) => lower.startsWith(blocked))) {
-    return null;
-  }
-  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return trimmed;
-  const colon = trimmed.indexOf(":");
-  if (colon < 0) {
-    return /^[A-Za-z0-9._~%-]+(?:\/[A-Za-z0-9._~%-]*)*$/.test(trimmed) ? trimmed : null;
-  }
-  return SAFE_HREF_PROTOCOLS.has(lower.slice(0, colon + 1)) ? trimmed : null;
+  if (/\s/.test(trimmed)) return null;
+  return safeLinkHref(trimmed, { allowRelative: true }) ?? null;
 }

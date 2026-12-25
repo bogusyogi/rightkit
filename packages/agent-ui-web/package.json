@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/agent-ui-web",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Rules, state and daemon connection for a browser client of a coding-agent daemon. The host draws the screens.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -72,6 +72,9 @@
   "sideEffects": [
     "*.css"
   ],
+  "dependencies": {
+    "@rightkit/doc-render": "workspace:^"
+  },
   "peerDependencies": {
     "react": ">=18 <21",
     "react-dom": ">=18 <21"

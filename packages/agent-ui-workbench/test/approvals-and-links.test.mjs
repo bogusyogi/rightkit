@@ -71,6 +71,11 @@ test("an unsafe scheme behind leading whitespace is refused", () => {
     assert.equal(sanitizeHref(href), null);
   }
 });
+test("a reference to another host without a scheme is refused", () => {
+  for (const href of ["//host/path", "/\\host/path", "\\\\host\\share"]) {
+    assert.equal(sanitizeHref(href), null, href);
+  }
+});
 test("unknown protocols are refused", () => {
   assert.equal(sanitizeHref("ftp://example.com"), null);
   assert.equal(sanitizeHref("custom:foo"), null);
