@@ -142,17 +142,7 @@ impl Tool for FlyioTool {
             Err(error) => return error,
         };
 
-        let mut url =
-            url::Url::parse(FLY_MACHINES_API_BASE).expect("Fly Machines API base URL is valid");
-        {
-            let mut segments = url
-                .path_segments_mut()
-                .expect("Fly Machines API base URL supports segments");
-            segments.pop_if_empty();
-            for segment in path.split('/').filter(|s| !s.is_empty()) {
-                segments.push(segment);
-            }
-        }
+        let url = request_url(action, &path, &config.org_slug);
         let client = match crate::http_client::client_for(url.as_str(), Duration::from_secs(15)) {
             Ok(value) => value,
             Err(error) => {
@@ -212,6 +202,32 @@ enum HttpMethod {
     Delete,
 }
 
+/// The whole address of a request: `path` as segments, then the action's query. Values in a path
+/// stay path text, whatever characters they hold.
+fn request_url(action: &str, path: &str, org_slug: &str) -> url::Url {
+    let mut url =
+        url::Url::parse(FLY_MACHINES_API_BASE).expect("Fly Machines API base URL is valid");
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .expect("Fly Machines API base URL supports segments");
+        segments.pop_if_empty();
+        for segment in path.split('/').filter(|s| !s.is_empty()) {
+            segments.push(segment);
+        }
+    }
+    match action {
+        "list_apps" => {
+            url.query_pairs_mut().append_pair("org_slug", org_slug);
+        }
+        "destroy_machine" => {
+            url.query_pairs_mut().append_pair("force", "true");
+        }
+        _ => {}
+    }
+    url
+}
+
 /// Builds the (method, path, optional JSON body) for a given action. Kept as
 /// a free function so request construction can be unit-tested without a live
 /// HTTP client.
@@ -221,7 +237,7 @@ fn build_request(
     org_slug: &str,
 ) -> Result<(HttpMethod, String, Option<Value>), ToolResult> {
     match action {
-        "list_apps" => Ok((HttpMethod::Get, format!("apps?org_slug={org_slug}"), None)),
+        "list_apps" => Ok((HttpMethod::Get, "apps".to_string(), None)),
         "create_app" => {
             let app_name = required(args, "app_name")?;
             Ok((
@@ -294,7 +310,7 @@ fn build_request(
             let machine_id = required(args, "machine_id")?;
             Ok((
                 HttpMethod::Delete,
-                format!("apps/{app_name}/machines/{machine_id}?force=true"),
+                format!("apps/{app_name}/machines/{machine_id}"),
                 None,
             ))
         }
@@ -368,7 +384,7 @@ mod tests {
         let (method, path, body) =
             build_request("list_apps", &json!({}), "my-org").expect("builds request");
         assert!(matches!(method, HttpMethod::Get));
-        assert_eq!(path, "apps?org_slug=my-org");
+        assert_eq!(path, "apps");
         assert!(body.is_none());
     }
 
@@ -403,7 +419,7 @@ mod tests {
         )
         .expect("builds request");
         assert!(matches!(method, HttpMethod::Delete));
-        assert_eq!(path, "apps/my-app/machines/148ed9dc?force=true");
+        assert_eq!(path, "apps/my-app/machines/148ed9dc");
     }
 
     #[test]
