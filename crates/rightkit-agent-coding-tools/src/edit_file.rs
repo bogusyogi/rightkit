@@ -306,6 +306,8 @@ impl Tool for EditFileTool {
             return None;
         }
         let path = crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root).ok()?;
+        // The preview shows the file, so the read rules apply to it.
+        crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read).ok()?;
         let content = std::fs::read_to_string(&path).ok()?;
 
         let updated = match crate::read_file::resolve_hashline_block(old_string_raw, &content)
