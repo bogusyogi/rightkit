@@ -535,3 +535,84 @@ mod credential_scope_tests {
         assert!(!format!("{receipt:?}").contains("never-print-this-token"));
     }
 }
+
+#[cfg(test)]
+mod stream_piece_tests {
+    use super::*;
+    use crate::auth::{AuthError, CredentialEffectDecision};
+    use futures_util::StreamExt;
+    use secrecy::SecretString;
+    use std::io::{Read, Write};
+
+    struct Secrets;
+    impl SecretProvider for Secrets {
+        fn bearer_token(&self) -> Result<SecretString, AuthError> {
+            Ok(SecretString::from("test-token".to_string()))
+        }
+    }
+
+    struct Allow;
+    impl CredentialAuthorizer for Allow {
+        fn authorize_credential_access(
+            &self,
+            _provider_id: &str,
+        ) -> Result<CredentialEffectDecision, AuthError> {
+            Ok(CredentialEffectDecision::Allowed)
+        }
+    }
+
+    /// One response whose whole event stream is sent in one write.
+    fn serve(events: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{events}",
+                events.len()
+            );
+            socket.write_all(response.as_bytes()).unwrap();
+            // Read what is left of the request so closing does not reset the answer.
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+            let _ = socket.read_to_end(&mut Vec::new());
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn every_event_of_one_piece_arrives() {
+        let events = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\ndata: [DONE]\n\n";
+        let (client, _) = HttpInferenceClient::authorized(
+            HttpInferenceConfig::new(serve(events)),
+            "provider-1",
+            &Secrets,
+            &Allow,
+        )
+        .expect("client");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let request = InferenceRequest::new("m", "s", "u", deadline);
+        let stream = client.stream(request).await.expect("stream");
+        let seen: Vec<_> = stream.map(|event| event.expect("event")).collect().await;
+        let deltas: String = seen
+            .iter()
+            .filter_map(|event| match event {
+                StreamEvent::Delta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, "ab", "{seen:?}");
+        assert!(
+            matches!(seen.last(), Some(StreamEvent::Completed { text, .. }) if text == "ab"),
+            "{seen:?}"
+        );
+    }
+}
