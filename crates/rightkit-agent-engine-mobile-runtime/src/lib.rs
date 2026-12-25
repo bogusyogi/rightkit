@@ -2113,6 +2113,8 @@ mod long_turn_journal_tests {
             }
         };
         runtime.mirroring(turn).await;
+        // As a submitted turn does: what is left of the last batch is journalled after it.
+        runtime.journal_new_events();
         let journal = runtime.journal.lock().unwrap();
         let mirrored = journal
             .replay(0)
