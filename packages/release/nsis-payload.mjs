@@ -61,6 +61,10 @@ export function listNsisPayload(installer, { sevenZip = resolveSevenZip(), run =
   return parseSevenZipListing(result.stdout);
 }
 
+// Where templates/nsis-in-place-upgrade.nsi unpacks before it swaps the install folder; 7-Zip names its members so.
+const STAGED_ROOT = "$instdir.new/";
+
+/** `exactMember`: the entry itself at the installer's root or in the staged install root, never one found by its name elsewhere. */
 export function extractNsisEntry(installer, entryName, { sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir(), exactMember = false } = {}) {
   const resolvedInstaller = path.resolve(installer);
   const base = path.posix.basename(String(entryName).replace(/\\/g, "/"));
@@ -70,7 +74,11 @@ export function extractNsisEntry(installer, entryName, { sevenZip = resolveSeven
   try {
     const requested = String(entryName).replace(/\\/g, "/");
     const members = listNsisPayload(resolvedInstaller, { sevenZip, run });
-    const exact = members.filter((member) => member.name.toLowerCase() === requested.toLowerCase());
+    const wanted = requested.toLowerCase();
+    const exact = members.filter((member) => {
+      const name = member.name.toLowerCase();
+      return name === wanted || (exactMember && name === STAGED_ROOT + wanted);
+    });
     const matches = exactMember || exact.length > 0
       ? exact
       : members.filter((member) => path.posix.basename(member.name).toLowerCase() === base.toLowerCase());
