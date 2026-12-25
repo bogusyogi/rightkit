@@ -155,10 +155,12 @@ extra_build = [
 ]
 
 # The Quick Access fill plans and their tests are in the desktop module, off by default.
+
 [workspace.rightkit-automation]
 features = "desktop-context"
 
 # The orders against a real, hidden window (tests/live_window), off by default.
+
 [workspace.rightkit-control]
 features = "live-window-test"
 
@@ -167,6 +169,7 @@ features = "live-window-test"
 features = "os-auth,protected-key,db-adapter,rightkit-db/sqlcipher-libtomcrypt"
 
 # These three hold most of their code behind features that are off by default; the gate tests the sets their apps ship.
+
 [workspace.rightkit-password-vault]
 features = "engine,os-keystore,broker,client,protected-unlock,root-key"
 
@@ -229,6 +232,7 @@ features = "workflow"
 features = "legion"
 
 # Its program is tested from outside in Go, as are those of rightkit-agent-tools and rightkit-context.
+
 [workspace.rightkit-contracts]
 extra_reads = ["qa/go/programs", "qa/go/go.mod", "contracts/fixtures"]
 extra_tests = [
@@ -260,6 +264,7 @@ features = "models,vault-jni"
 # default stays 27.2.12479018 everywhere else. setup resolves the Gradle plugins and libraries from the repositories
 # settings.gradle.kts names (a first run downloads them). Models and credentials with the Rust-generated bindings are a
 # separate step (b), not written here.
+
 [workspace.rightkit-android-kotlin]
 dir = "."
 kind = "node"
@@ -307,11 +312,14 @@ features = "tauri"
 
 [workspace.rightkit-review]
 features = "code,minimize,render-qa"
+
 [workspace.rightkit-workflow]
 features = "sequence,control_plane"
+
 [workspace.rightkit-logs]
 features = "tracing,timeline"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
+
 [workspace.rightkit-send]
 features = "mesh"
 extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
@@ -400,11 +408,13 @@ extra_tests = ["cargo test -p rightkit-models --locked --release --features dev-
 features = "store"
 
 # These features change what the crate does, so their tests have a step of their own.
+
 [workspace.rightkit-dictation-models]
 extra_b = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib --no-run"]
 extra_tests = ["cargo test -p rightkit-dictation-models --locked --release --features dev-worker-override --lib model_download_grant"]
 
 # Tests of these sat behind a feature on a module below lib.rs, on a module written in the file or on the test itself; no step turned it on.
+
 [workspace.rightkit-db]
 features = "cipher,encrypted-lifecycle,hooks,sqlcipher-libtomcrypt"
 # A build without a cipher must refuse a key.
@@ -470,10 +480,12 @@ features = "engine-commands"
 features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-free,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
+
 [workspace.rightkit-overlay-win]
 features = "interactive-desktop,takeover-loop,uia"
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
+
 [workspace.ax-go]
 dir = "ax"
 kind = "go"
@@ -492,6 +504,13 @@ build = [
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -o \"$GATE_TARGET_DIR/bin/\" ./cmd/...", outputs = ["bin/right-plugin{exe}"] },
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -o \"%GATE_TARGET_DIR%\\bin\\\\\" ./cmd/...", outputs = ["bin/right-plugin{exe}"] },
 ]
+tests = ["go vet ./...", "go test ./..."]
+
+[workspace.rundb-go]
+dir = "rundb"
+kind = "go"
+toolchain = "go1.27.5"
+build = ["go build ./..."]
 tests = ["go vet ./...", "go test ./..."]
 
 [workspace.qa-owner-go]
@@ -1074,6 +1093,7 @@ package = [
 ]
 
 # Mac only: the Swift package's macOS build and tests, then its generic iOS and watchOS builds.
+
 [workspace.rightkit-swift]
 dir = "."
 kind = "node"
@@ -1084,6 +1104,7 @@ timeout_s = 3600
 tests = ["node scripts/ci/publish-swift.mjs qualify", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
 
 # Mac only: the screen-record helper rightkit-record launches (a Swift package of its own) and its wire tests.
+
 [workspace.rightkit-record-helper]
 dir = "."
 kind = "node"
@@ -1189,6 +1210,7 @@ features = "gateway-async,google,server"
 features = "agent_media"
 
 # Their tests sit in source files behind these features.
+
 [workspace.rightkit-autoedit]
 features = "engine-commands"
 
@@ -1206,3 +1228,4 @@ features = "engine-commands"
 
 [workspace.rightkit-shorts]
 features = "engine-commands"
+

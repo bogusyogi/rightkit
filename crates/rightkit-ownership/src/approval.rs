@@ -1009,9 +1009,9 @@ mod tests {
     const IDENTITY: &str = "https://github.com/test/repo";
 
     #[test]
-    fn shipped_list_registers_prana_and_playright_and_not_pulse() {
+    fn shipped_list_registers_prana_and_stream_and_not_pulse() {
         assert!(shipped_registration("https://github.com/bogusyogi/prana").is_some());
-        assert!(shipped_registration("https://github.com/orthic-labs/playright").is_some());
+        assert!(shipped_registration("https://github.com/orthic-labs/stream").is_some());
         assert!(shipped_registration("https://github.com/bogusyogi/pulse").is_none());
     }
 

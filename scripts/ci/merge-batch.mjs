@@ -22,6 +22,7 @@
 //       before it dispatches and "Hold: end rightkit" when its chain is done. The latest start without a later end
 //       holds main for 60 minutes from that start; a chain that runs longer posts a new start. A hold naming another
 //       repository does not hold RightKit. Publishing is never refused by a hold.
+//   (f) the newest ci-closure.yml dispatch on the head is completed and green: ci.yml compiles no dependent.
 // After the merge (part 2): main's new tree must equal the head's tree and both tree ids are printed for the board, and
 // the same local Class A runs on main's new tip. The qualifying run is then the gate-dispatched `ci.yml` run
 // (workflow_dispatch, --ref main) whose head_sha is main's new tip: its jobs must all have succeeded and every job
@@ -120,6 +121,22 @@ export function checkMain(runs, mainSha) {
   return latest;
 }
 
+// (f) The head holds main's tip (d), so its tree is the tree the merge leaves (compared again after the merge). The newest run
+// decides: an older green one never stands in for a later red or unfinished one.
+export function selectClosureRun(runs, head) {
+  return runs.filter((r) => String(r.path ?? "").replace(/@.*$/, "") === ".github/workflows/ci-closure.yml" && r.event === "workflow_dispatch" && r.head_sha === head)
+    .sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0] ?? null;
+}
+export function checkClosureRun({ run, jobs }, { head }) {
+  if (!run) refuse("f", `no ci-closure run on head ${short(head)}: dispatch ci-closure.yml on the final tree (docs/CI.md "Closure")`);
+  if (run.status !== "completed" || run.conclusion !== "success") refuse("f", `the newest ci-closure run ${run.id} on ${short(head)} is ${run.status} ${run.conclusion ?? ""}`.trim());
+  const bad = jobs.filter((j) => j.conclusion !== "success" && j.conclusion !== "skipped");
+  if (bad.length) refuse("f", `ci-closure run ${run.id} has jobs that did not succeed (${bad.map((j) => `${j.name}: ${j.conclusion}`).join(", ")})`);
+  const missing = ["plan", "hygiene", "summary"].filter((name) => !jobs.some((j) => j.name === name && j.conclusion === "success"));
+  if (missing.length) refuse("f", `ci-closure run ${run.id} has no successful ${missing.join(", ")} job`);
+  return run;
+}
+
 // The merge starts no CI. Wait for a dispatch of ci.yml on main at the exact merged commit.
 export function selectMainGateRun(runs, newMain) {
   const onTip = runs.filter((r) => isCi(r) && r.head_branch === "main" && r.head_sha === newMain);
@@ -202,6 +219,10 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
   const hold = checkHold(board, Date.now());
   log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);
   log(`(d) head ${short(head)} contains main's tip ${short(mainSha)}; no CI run on the head is asked for (a gate-started CI run can only prove main's tip, so the qualifying run is read after the merge)`);
+  const closureRun = selectClosureRun(api(`repos/${REPO}/actions/workflows/ci-closure.yml/runs?head_sha=${head}&event=workflow_dispatch&per_page=20`).workflow_runs, head);
+  const closureJobs = closureRun ? api(`repos/${REPO}/actions/runs/${closureRun.id}/jobs?per_page=100`).jobs : [];
+  checkClosureRun({ run: closureRun, jobs: closureJobs }, { head });
+  log(`(f) dependents compile: ci-closure run ${closureRun.id} on head ${short(head)} is green`);
   if (!apply) { log(`dry run: every check holds; --apply merges #${pr} at ${short(head)}`); return { head, mainSha }; }
   api(`repos/${REPO}/pulls/${pr}/merge`, { method: "PUT", fields: [["merge_method", method], ["sha", head]] });
   git("fetch", "-q", "origin", "main");

@@ -1,4 +1,5 @@
-// EN1-EN7: Class A no-fake-data / no-unapproved-unit-test scanner (Step 1C).
+// EN2-EN7: Class A no-fake-data scanner (Step 1C). EN1, the ban on unit tests, was retired when the owner lifted it
+// (orthic OD-44): each test sits at the lowest layer that can reproduce the bug.
 // Named EN* to avoid colliding with GATE-CONTRACT §6 E1-E21. Planted failing
 // cases live in enforcement.test.mjs. Step 1 ships the scanner and runs it two ways:
 // the planted self-check (the scanner itself must detect every rule) and
@@ -8,22 +9,25 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const EN_RULES = Object.freeze([
-  { id: "EN1", name: "no unapproved unit tests outside journey crates" },
-  { id: "EN2", name: "exceptions only via the named exception file" },
-  { id: "EN3", name: "no mock/fake/seed data" },
-  { id: "EN4", name: "zero-hit literals" },
-  { id: "EN5", name: "no unapproved switch inventory" },
-  { id: "EN6", name: "journey crates: eyes/hands only, no eval/command" },
-  { id: "EN7", name: "judge/acceptance files are not app-editable" },
+  { id: "EN2", name: "exceptions only via the named exception file", fix: "remove the EN-EXCEPTION marker or the app's own exception entries; an exception is approved in RightKit" },
+  { id: "EN3", name: "no mocks, fakes or stubs anywhere; no made-up data in app code or journeys", fix: "use the real module and real data; plain made-up data belongs only in unit and integration tests, and a mocked own module nowhere" },
+  { id: "EN4", name: "zero-hit literals", fix: "remove the debugging-port literal" },
+  { id: "EN5", name: "no unapproved switch inventory", fix: "remove the QA or test switch from shipped code" },
+  { id: "EN6", name: "journey crates: eyes/hands only, no eval/command", fix: "drive the app as a person does: no eval, invoke, command order, seed or fixture" },
+  { id: "EN7", name: "judge/acceptance files are not app-editable", fix: "restore the judge or acceptance file; it is changed in RightKit" },
 ]);
 export const ENFORCEMENT_EXCEPTION_FILE = "enforcement-exceptions.json";
 // EN2, EN4 and EN7 can never be excepted: the exception file itself, the zero-hit literals and the judge files are
 // the boundary the exceptions are measured against.
-export const EN_EXCEPTABLE = Object.freeze(["EN1", "EN3", "EN5", "EN6"]);
+export const EN_EXCEPTABLE = Object.freeze(["EN3", "EN5", "EN6"]);
 
 // `seed_` only counts when it names seeded data (seed_users, seed_data, seed_rows ...); seed_ids, seed_32 and
 // seed_attempts are traversal starts, key material and in-memory loads of real data, not fake data.
 const FAKE = /(?:\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|\b(?:mock_|fake_|Mock(?!ups?(?![a-z]))|Fake|Stub|dummy[_ ]?data|fixture))/;
+const TEST_PATH = /\.test\.|(^|\/)(?:tests?|__tests__)\//;
+const PLAIN_DATA = /\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|dummy[_ ]?data|fixtures?/gi;
+// A test that replaces one of the app's own modules (a relative or source-alias specifier) tests the replacement.
+const OWN_MODULE_MOCK = /\b(?:vi|jest)\.(?:doMock|mock)\s*\(\s*["'`](?:\.|@\/|~\/|\$lib\/)/;
 const ZERO_HIT = /remote-debugging-port|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/;
 const SWITCH = /PULSE_QA_|RIGHTKIT_QA_|__RIGHTKIT_QA__|qa-native|test-mode/;
 // ADR-0005 class S8 (owner-session options): RIGHTKIT_QA_HIDDEN and RIGHTKIT_QA_MUTE are the sanctioned launch
@@ -109,24 +113,29 @@ const SHIPPED_DOCUMENT = /^membrane\/skill-library\/.*\.(?:md|json|ya?ml|txt)$/;
 const documentary = (finding) => !["EN2", "EN4"].includes(finding.id) && SHIPPED_DOCUMENT.test(norm(finding.path));
 const excepted = (entries, finding) => entries.some((x) => x.rule === finding.id && (x.path.endsWith("/") ? norm(finding.path).startsWith(x.path) : norm(finding.path) === x.path));
 
-export function scanEnforcement(files = [], { journeyCrates = new Set(), approvedTests = new Set(), exceptionFile = ENFORCEMENT_EXCEPTION_FILE } = {}) {
+export function scanEnforcement(files = [], { journeyCrates = new Set(), exceptionFile = ENFORCEMENT_EXCEPTION_FILE } = {}) {
   const fails = [];
   const isExceptionFile = (p) => norm(p).split("/").pop() === exceptionFile;
   const inJourney = (p) => [...journeyCrates].some((j) => p.includes(j));
   for (const f of files) {
     const p = String(f.path ?? ""), t = String(f.text ?? "");
     const code = stripComments(p, t);
-    // EN1 reads the path (a `.test.` file or a tests/ directory) and, in Rust, the test attributes in code; prose or
-    // JSON that merely names a test path, and the JS method `x.test.test(...)`, are not tests.
-    const isTest = /(\.test\.|(^|\/)tests?\/(?!.*\.(?:toml|json|md|ya?ml|txt)$))/.test(norm(p)) || (/\.rs$/i.test(p) && /#\[test\]|#\[cfg\(test\)\]/.test(code));
-    if (isTest && !approvedTests.has(p) && !inJourney(p)) fails.push({ id: "EN1", path: p, detail: "unapproved unit test outside journey crates" });
     let fakeText = code.replace(NEGATED, " ");
     if (/(^|\/)secret-scan-records\.json$/.test(norm(p))) fakeText = fakeText.replace(SECRET_RECORD_KIND, " ");
     if (LINT_DEFINITION_FILE.test(norm(p))) fakeText = fakeText.split("\n").filter((l) => !LINT_BAN_LINE.test(l)).join("\n");
     // A TOML label/title/description is prose shown to a reader (a journey step's caption), not data the app loads.
     if (/\.toml$/i.test(p)) fakeText = fakeText.split("\n").map((l) => /^\s*(?:label|title|description|summary)\s*=/.test(l) ? l.replace(/\bfixtures?\b/gi, " ") : l).join("\n");
     if (DOCS_DATA.test(norm(p))) fakeText = ""; // documentation inventories name files and capabilities; they ship no data
-    if (FAKE.test(fakeText) && !isExceptionFile(p)) fails.push({ id: "EN3", path: p, detail: "mock/fake/seed data" });
+    // Unit and integration tests may hold made-up plain data; a journey crate and shipped code may not. In Rust the
+    // inline test module, from its `#[cfg(test)]` on, is test code.
+    if (!inJourney(p)) {
+      if (TEST_PATH.test(norm(p))) fakeText = fakeText.replace(PLAIN_DATA, " ");
+      else if (/\.rs$/i.test(p)) {
+        const at = fakeText.indexOf("#[cfg(test)]");
+        if (at >= 0) fakeText = fakeText.slice(0, at) + fakeText.slice(at).replace(PLAIN_DATA, " ");
+      }
+    }
+    if ((FAKE.test(fakeText) || OWN_MODULE_MOCK.test(fakeText)) && !isExceptionFile(p)) fails.push({ id: "EN3", path: p, detail: "mock, fake or stub, or made-up data outside a unit or integration test" });
     if (ZERO_HIT.test(t)) fails.push({ id: "EN4", path: p, detail: "zero-hit literal" });
     let switchText = code.replace(S8_EXEMPT, "");
     if (inJourney(p)) switchText = switchText.replace(/RIGHTKIT_QA_\w+/g, ""); // the journey runner reads rightkit-qa's own environment
@@ -196,13 +205,12 @@ export function detectJourneyCrates(files, readFile) {
 }
 
 /**
- * Scan the actual files of a snapshot with EN1-EN7 (the planted self-check proves the scanner; this proves the code).
+ * Scan the actual files of a snapshot with EN2-EN7 (the planted self-check proves the scanner; this proves the code).
  *   root            directory holding the snapshot files (the snapshot checkout / dataset path).
  *   files           optional repository-relative paths to scan (e.g. from `git ls-tree`); default: walk `root`.
  *   mode            "advisory" (Step 1: findings reported, never fail) or "blocking" (Step 3: any finding, or a
  *                   listed file that cannot be read, fails). Anything else throws.
  *   journeyCrates   Set of path prefixes (e.g. "crates/postright-e2e/"); default: detected from Cargo.toml names.
- *   approvedTests   Set of repository-relative test paths approved for EN1.
  *   appOwned        boolean or (path) => boolean: true when the snapshot's files are an app's own, so touching a
  *                   judge/acceptance file (EN7) is a finding. Default false.
  *   readFile        (relPath) => string|Buffer; default reads under `root`.
@@ -210,7 +218,7 @@ export function detectJourneyCrates(files, readFile) {
  * findings or unreadable files. `lines` are ready-to-print "EN3 path: detail" strings.
  */
 export function scanSnapshotEnforcement({
-  root, files = null, mode = "advisory", journeyCrates = null, approvedTests = new Set(),
+  root, files = null, mode = "advisory", journeyCrates = null,
   appOwned = false, exceptionFile = ENFORCEMENT_EXCEPTION_FILE, readFile = null, maxBytes = MAX_BYTES,
 } = {}) {
   if (mode !== "advisory" && mode !== "blocking") throw new Error(`scanSnapshotEnforcement: mode must be "advisory" or "blocking" (got ${JSON.stringify(mode)})`);
@@ -242,7 +250,7 @@ export function scanSnapshotEnforcement({
     }
     scanFiles.push({ path: rel, text: bytes.toString("utf8"), appOwned: isApp(rel) });
   }
-  const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, approvedTests, exceptionFile }), ...extra].filter((f) => !documentary(f));
+  const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, exceptionFile }), ...extra].filter((f) => !documentary(f));
   const lines = findings.map((f) => `${f.id} ${f.path}: ${f.detail}`);
   const ok = mode === "advisory" || (findings.length === 0 && unreadable.length === 0);
   return { mode, ok, scanned: scanFiles.length, skipped: skipped.length, unreadable, findings, lines };

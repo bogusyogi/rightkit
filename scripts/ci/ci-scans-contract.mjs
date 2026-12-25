@@ -10,7 +10,9 @@
 //   3. every job that runs class B (shards, closures) needs hygiene and receives its result as RK_SCANS_JOB_RESULT, so a job
 //      that did not run the scans can only proceed on the hygiene job's success.
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { planningWorkflow } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 export const SCAN_TOOLS_ACTION = "taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283";
@@ -147,7 +149,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   const file = process.argv[2];
   if (!file) { process.stderr.write("usage: ci-scans-contract.mjs <ci.yml>\n"); process.exit(2); }
   try {
-    const doc = parseYaml(fs.readFileSync(file, "utf8"));
+    const read = (at) => parseYaml(fs.readFileSync(at, "utf8"));
+    // The closure jobs are ci-closure.yml's, beside ci.yml; the rules hold for both.
+    const doc = planningWorkflow(read(file), read(path.join(path.dirname(file), "ci-closure.yml")));
     const survivors = proveCiScanMutations(doc);
     if (survivors.length) throw new Error(`the contract accepts these violations: ${survivors.join("; ")}`);
     process.stdout.write(`${file}: scan contract holds; ${MUTATIONS.length} mutations rejected\n`);

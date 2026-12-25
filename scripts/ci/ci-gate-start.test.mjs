@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
+import { assertGateStartFits, fitNpmJobsToWave, gateStartEstimate, gateStartProblem, gateStartWaveProblem, matrixMaxParallel, planHost, planningWorkflow, requiredShardCommands, resolveDispatchRequest, selectionArgs } from "./shards.mjs";
 import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { cacheArchives, PASS_RECORDS } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
@@ -17,7 +17,8 @@ import { GATE_COMMIT } from "../../packages/release/gate/gate-pin.mjs";
 const GATE_CHECKOUT_STEP_NAME = "Check out the RustRight gate at its pinned commit";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_TEXT = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-const CI = parseYaml(CI_TEXT);
+// ci.yml plus the two closure jobs of ci-closure.yml, as ci-plan reads them: every rule below holds for both.
+const CI = planningWorkflow(parseYaml(CI_TEXT), parseYaml(fs.readFileSync(path.join(ROOT, ".github/workflows/ci-closure.yml"), "utf8")));
 const sha = "a".repeat(40);
 const tree = "b".repeat(40);
 const parent = "c".repeat(40);
@@ -91,11 +92,11 @@ test("ci.yml: all four matrices carry an integer max-parallel, and ci-plan reads
 
 test("ci-plan's G16 estimate line is computed from ci.yml's gate-start limits, not written down", () => {
   const estimate = gateStartEstimate(CI);
-  assert.equal(estimate.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + hygiene 24 + native 26 + summary 5 = 60 minutes");
+  assert.equal(estimate.text, "G16 estimate (job limits; queue time not counted): guard 1 + plan 4 + hygiene 9 + native 41 + summary 5 = 60 minutes");
   // Changing a limit in the workflow changes the line.
   const longer = structuredClone(CI);
-  longer.jobs["closure-macos"]["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 27 || 60 }}";
-  assert.match(gateStartEstimate(longer).text, /native 27 \+ summary 5 = 61 minutes$/);
+  longer.jobs["closure-macos"]["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 42 || 60 }}";
+  assert.match(gateStartEstimate(longer).text, /native 42 \+ summary 5 = 61 minutes$/);
   const source = fs.readFileSync(path.join(ROOT, "scripts/ci/ci-plan.mjs"), "utf8");
   assert.match(source, /if \(gateStart\) summary\.push\("", gateStartEstimate\(workflow\)\.text\)/);
 });
@@ -115,7 +116,7 @@ test("G16 estimate: the longest chain beside hygiene + native counts, and the li
   assert.match(b.text, /plan 4 \+ publish-route 55 \+ summary 5 = 65 minutes$/);
   // Hygiene and native still add: lengthening hygiene alone moves the total by the same amount.
   const slowHygiene = structuredClone(CI);
-  slowHygiene.jobs.hygiene["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 29 || 45 }}";
+  slowHygiene.jobs.hygiene["timeout-minutes"] = "${{ needs.plan.outputs.gate_start == 'true' && 14 || 45 }}";
   assert.equal(gateStartEstimate(slowHygiene).total, base.total + 5);
 });
 
@@ -411,10 +412,11 @@ test("G16: each native job has room for the observed 312 s setup and cleanup wit
   const overheadMinutes = Math.ceil(312 / 60);
   for (const job of ["shards-windows", "shards-macos", "closure-windows", "closure-macos"]) {
     const step = job.startsWith("closure") ? "Dependent closure check" : "Gate shard";
-    assert.equal(Number(CI.jobs[job].steps.find((s) => s.name === step)["timeout-minutes"]), 20, job);
-    assert.equal(gateStartLimit(job), 20 + overheadMinutes, job);
+    assert.equal(Number(CI.jobs[job].steps.find((s) => s.name === step)["timeout-minutes"]), 35, job);
+    assert.equal(gateStartLimit(job), 35 + overheadMinutes, job);
   }
-  assert.equal(gateStartLimit("hygiene"), 30 - overheadMinutes);
+  // Hygiene takes what the path leaves: 2 to 3 minutes measured, against 9.
+  assert.equal(gateStartLimit("hygiene"), 15 - overheadMinutes);
 });
 
 test("G16: a gate start's critical path ends inside 60 minutes of job limits (item 138 (2))", () => {
@@ -427,7 +429,7 @@ test("G16: a gate start's critical path ends inside 60 minutes of job limits (it
   for (const job of ["hygiene", "ownership", "publish-route"]) assert.deepEqual(CI.jobs[job].needs, ["plan"]);
   const beside = Math.max(limit.hygiene + native, limit.ownership, limit["publish-route"]);
   const total = limit["private-repo-guard"] + limit.plan + beside + limit.summary;
-  assert.deepEqual({ guard: limit["private-repo-guard"], plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { guard: 1, plan: 4, hygiene: 24, native: 26, summary: 5, total: 60 });
+  assert.deepEqual({ guard: limit["private-repo-guard"], plan: limit.plan, hygiene: limit.hygiene, native, summary: limit.summary, total }, { guard: 1, plan: 4, hygiene: 9, native: 41, summary: 5, total: 60 });
   assert.ok(total <= 60, `the limits along a gate start's critical path add up to ${total} minutes`);
   // The marker jobs do not run on a gate start: it proves no baseline.
   for (const job of ["mark-green-windows", "mark-green-macos"]) assert.ok(CI.jobs[job].if.includes("needs.plan.outputs.proves_baseline == 'true'"));

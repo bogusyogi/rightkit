@@ -12,7 +12,7 @@
     "@rightkit/app-update": "0.4.13",
     "@rightkit/doc-render": "0.2.3",
     "@rightkit/react-shell": "0.9.5",
-    "@rightkit/settings-ui": "0.9.1",
+    "@rightkit/settings-ui": "0.9.2",
     "@rightkit/theme": "0.3.7",
     "@rightkit/agent-ui-core": "0.2.0",
     "@rightkit/ci": "0.3.2",

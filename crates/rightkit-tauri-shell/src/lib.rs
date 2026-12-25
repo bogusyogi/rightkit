@@ -174,16 +174,14 @@ pub mod window_motion;
 pub mod window_state;
 #[cfg(feature = "workspace-tools")]
 pub mod workspace_tools;
-/// The `windows` / `webview2-com` generation selected by `wv2-0_38` / `wv2-0_39`.
+/// The `windows` / `webview2-com` generation selected by `wv2-0_39`.
 #[cfg(windows)]
 pub(crate) mod winapi {
-    #[cfg(not(any(feature = "wv2-0_38", feature = "wv2-0_39")))]
-    compile_error!("rightkit-tauri-shell on Windows needs `wv2-0_38` (Tauri 2.11) or `wv2-0_39` (Tauri 2.12, in default features); with default-features = false add one, e.g. features = [\"wv2-0_38\"]");
-    #[cfg(all(feature = "wv2-0_38", not(feature = "wv2-0_39")))]
-    pub use ::{webview2_com_038 as webview2_com, windows_061 as windows};
-    #[cfg(feature = "wv2-0_39")]
+    #[cfg(not(feature = "wv2-0_39"))]
+    compile_error!("rightkit-tauri-shell on Windows needs `wv2-0_39` (Tauri 2.12, in default features); with default-features = false add it, e.g. features = [\"wv2-0_39\"]");
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
+mod permissions;
 pub mod windows;
 #[cfg(all(feature = "companion", windows))]
 pub mod windows_notices;
@@ -344,6 +342,8 @@ pub struct ShellState {
     pub main_label: String,
     pub nav: Arc<NavPolicy>,
     pub opener: Arc<dyn ExternalOpener>,
+    /// Capture kinds the host allowed its own pages ([`ShellBuilder::allow_capture`]).
+    pub(crate) capture_allowed: Vec<tauri::webview::PermissionKind>,
     pub frameless: bool,
     /// WebView2 user data folder for windows built through `windows::builder`/`open` (see
     /// [`ShellBuilder::webview_data_directory`]).
@@ -431,6 +431,7 @@ pub struct ShellBuilder {
     policy_main_only: bool,
     devtools_policy: DevToolsPolicy,
     content_webviews: Vec<ContentWebview>,
+    capture_allowed: Vec<tauri::webview::PermissionKind>,
     nav: NavPolicy,
     broker_only_navigation: bool,
     extra_internal_schemes: Vec<String>,
@@ -509,6 +510,7 @@ impl Shell {
             policy_main_only: false,
             devtools_policy: DevToolsPolicy::default(),
             content_webviews: Vec::new(),
+            capture_allowed: Vec::new(),
             nav: NavPolicy::default(),
             broker_only_navigation: false,
             extra_internal_schemes: Vec::new(),
@@ -612,6 +614,13 @@ impl ShellBuilder {
     /// with a typed [`DevToolsError`] when the content webview could reach the app's IPC.
     pub fn content_webview(mut self, c: ContentWebview) -> Self {
         self.content_webviews.push(c);
+        self
+    }
+    /// Lets the app's own pages use `kind` (camera, microphone or display capture) in the app windows
+    /// the shell builds. Each is refused otherwise, and a content window is always refused. A window
+    /// declared in `tauri.conf.json` is Tauri's and is not covered.
+    pub fn allow_capture(mut self, kind: tauri::webview::PermissionKind) -> Self {
+        self.capture_allowed.push(kind);
         self
     }
     pub fn nav_policy(mut self, p: NavPolicy) -> Self {
@@ -1286,6 +1295,10 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             if !policy_covers(nav_scope.as_deref(), webview.label()) {
                 return true;
             }
+            // A popup the shell built is governed by the hooks it was built with.
+            if windows::is_popup(webview.label()) {
+                return true;
+            }
             // A remote-origin content window is governed by its own spec (origin allow-list).
             #[cfg(feature = "viewer")]
             if content_webview::is_content(webview.label()) {
@@ -1753,6 +1766,7 @@ fn setup(
         main_label: cfg.main_label.clone(),
         nav,
         opener,
+        capture_allowed: cfg.capture_allowed.clone(),
         frameless: cfg.frameless && cfg.modules.contains(Module::Frameless),
         webview_data_directory: cfg.webview_data_directory.clone(),
         close_to_tray: cfg.close_to_tray,

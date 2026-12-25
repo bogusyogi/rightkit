@@ -29,7 +29,7 @@ test("PK identity binds executable source, every file, exact dependency & select
   fs.appendFileSync(path.join(dir, "src/main.rs"), "// changed API prescription\n"); assert.throws(() => cargoRecipe({ root, unit }), /differs from reviewed PK11 inventory/);
 });
 
-test("PK08 keeps bare 0.39 defaults while locked Tauri 2.11 consumer rows select legacy bindings", () => {
+test("PK08 keeps bare 0.39 defaults and no Tauri 2.11 consumer row is left", () => {
   const recipe = cargoRecipe({ root: committedRoot, unit: { name: "rightkit-tauri-shell", version: committedVersion("rightkit-tauri-shell") } });
   assert.deepEqual(recipe.evidence.dependency, { name: "rightkit-tauri-shell", version: `=${committedVersion("rightkit-tauri-shell")}`, defaultFeatures: true, features: ["background-update", "menubar-helper", "logs"] });
   const shell = fs.readFileSync(path.join(committedRoot, "crates/rightkit-tauri-shell/Cargo.toml"), "utf8");
@@ -38,21 +38,14 @@ test("PK08 keeps bare 0.39 defaults while locked Tauri 2.11 consumer rows select
   const rows = config.rust["rightkit-tauri-shell"];
   // The one workspace lock resolves Tauri 2.12, so root rows build 0.39 only (#1562); 0.38 builds from its own locked consumer (#1678).
   const features = args => args[args.indexOf("--features") + 1].split(",");
-  for (const args of [...rows.featureSets, ...rows.checkFeatureSets]) {
+  for (const row of [...rows.featureSets, ...rows.checkFeatureSets]) {
+    const args = Array.isArray(row) ? row : row.features; // a host-scoped row names its hosts beside its features
     assert.equal(args[0], "--no-default-features");
     assert.equal(args[1], "--features");
     assert.ok(features(args).includes("wv2-0_39"));
     assert.ok(!features(args).includes("wv2-0_38"));
   }
-  assert.ok(rows.unlintedFeatures["wv2-0_38"]);
-  const legacy = rows.consumerRows.filter(row => row.manifestPath === "ci/consumers/wv2-0_38/Cargo.toml");
-  assert.ok(legacy.length > 0);
-  for (const row of legacy) {
-    assert.equal(row.locked, true);
-    assert.ok(row.args.includes("--no-default-features"));
-    assert.ok(features(row.args).includes("wv2-0_38"));
-    assert.ok(!features(row.args).includes("wv2-0_39"));
-  }
+  assert.ok(!rows.consumerRows.some(row => row.manifestPath === "ci/consumers/wv2-0_38/Cargo.toml"), "the Tauri 2.11 cohort is retired: it has no permission hook");
 });
 
 test("reviewed inventory admits only existing locked PK examples", () => {

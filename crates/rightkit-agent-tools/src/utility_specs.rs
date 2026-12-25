@@ -457,6 +457,7 @@ mod tests {
             crate::spec::validate_args(&submit.input_schema, &json!({ "kind": kind })).is_ok()
         };
         assert!(allowed("agent.request"));
+        assert!(allowed("storage.snapshot"));
         for kind in ["agent.act", "agent.engine", "agent.relay", "anything.else"] {
             assert!(!allowed(kind), "{kind}");
         }

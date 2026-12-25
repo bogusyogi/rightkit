@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-dictation-tauri"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Dictation runtime for a desktop shell: recording state machine over the engine sidecar, history sequencing, transcribe watchdog and start-sequence liveness, behind a host trait."
@@ -40,7 +40,7 @@ rightkit-hotkeys = { version = "0.1.10", path = "../rightkit-hotkeys" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 rightkit-dictation-pill = { version = "0.4.0", path = "../rightkit-dictation-pill" }
 rightkit-media-control = { version = "0.1.3", path = "../rightkit-media-control" }
-rightkit-tauri-shell = { version = "0.8.21", path = "../rightkit-tauri-shell", default-features = false, optional = true }
+rightkit-tauri-shell = { version = "0.9.0", path = "../rightkit-tauri-shell", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 rightkit-automation = { version = "0.7.15", path = "../rightkit-automation", features = ["desktop-context"] }

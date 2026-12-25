@@ -1,15 +1,14 @@
 # Changelog
 
-## Unreleased
-- Security (not compiled): an already saved `local_dev` entry for a non-loopback MCP server is listed as unreviewed.
+## 0.5.0
 
+- Security (not compiled): an already saved `local_dev` entry for a non-loopback MCP server is listed as unreviewed.
 - Fixed (not compiled): a new session id such as `CONIN$` or `COM¹` was accepted. The device-name check is now `rightkit_fs::names::is_windows_reserved_name`.
 - Security (not compiled): an MCP server at `https://localhost.evil.example` was saved as `local_dev` and trusted. Local now means the parsed host is loopback.
 - The web client core adds `showSession`, `startSession` (create, list, open) and `sendsOnKey`, moved from a host. An error while opening a session at sign-in now goes back to sign-in; before, it was unhandled. Not compiled.
 - The web client core keeps the page state a host page kept and the rules over it: `pageState`, `handleEvent`, `applyChange`, `openSession`, `refreshSessions`, `enter`, `signInWith`, `start`, `answerCard`, the settle rules, `stopTurn`, `browseAt` and `fileText`. Moved from a host, not compiled.
 - The web client core keeps a transcript at the bottom only for a reader who is near it (`keepAtBottom`).
 - The web client core has the rules a host page kept: `keepRenewed`, `canWrite`, `canStop`, `settleFirst`, `listSessions`, `defaultWorkspace`, `sessionRow`, `keepSessionAddress`, `usageParts`, `runSlash`, `browseRoot`, `forkBefore`, `rewindTo`, `undoTurn`, `redoTurn` and `pickMode`. Not compiled.
-
 - In the web client a stored event could be skipped after a reconnect, because live text moved the resume position. Live events no longer move it. Not compiled.
 - `attach` (and `logs` when it lagged) stopped printing events without a word after the daemon asked for a resync. It now reads the missed events from the daemon's log and keeps tailing. Not compiled.
 - **Data loss:** undoing a file the agent created over 512 KiB could delete your own edit when the edit kept the file's length, because the undo compared sizes only. The undo now compares a hash of the whole file. An entry saved before this fix carries a size token, so its undo is now refused and it stays for review. Not compiled. (audit rightpass-017-33)
@@ -32,8 +31,6 @@
 - A session on a user-declared Direct model could not resume after the model listing failed, or after a server changed a listing field such as `created`. The fingerprint now covers the model's identity only. Sessions bound by an earlier version are refused once. Not compiled. (audit viewright-009-7)
 - `http://[::1]` was refused as needing TLS, and a private IPv6 address was saved without approval. IPv6 addresses are now judged as IPv4 ones are. Not compiled. (audit viewright-009-8)
 - A hook file that was invalid or changed since approval showed as no hooks in the status, list and test routes. They now return the error. Not compiled. (audit viewright-009-10)
-
-## 0.4.0
 - **Security, breaking:** a running session switched to bypass (`/yolo`, Shift+Tab, the `permission-mode` route) went on working in your folder, without the worktree a bypass session gets. In a repository with a commit the switch is now refused (403, `bypass_refused_not_isolated`) unless the session has its own worktree; start a new session in bypass mode. Sandboxed workspaces, and folders that are no repository or have no commit, switch as before. Not compiled.
 - **Security, breaking:** a bypass session in a repository with a commit whose worktree git could not make (a submodule, Linux without Landlock) ran in the workspace itself. It is now refused: every prompt, scheduled run or sub-agent task is answered with "Session refused" and the reason, and no engine starts. A folder that is no git repository or has no commit runs in place, as before. Not compiled.
 - **Security:** `run --worktree` and `apply` went to whatever repository the folder's git config named, and `run --worktree` made folders there and added to its `info/exclude` outside the sandbox. A repository other than the one whose `.git` is nearest above the folder is now refused, and `info/exclude` is written only after the sandboxed `git worktree add` has succeeded. Not compiled.
@@ -90,6 +87,8 @@
 - A failing OS random source during a request (provider check, agent runtime, capability lease, driver start, CLI delegation) fails that request instead of ending the daemon.
 - Security: an answer still open when its guest link or web credential ends, by revocation or at the deadline, ends with it. Before, a guest with an open event stream went on reading the live session after the owner revoked the link. A guest link also ends at its `expiresAt` when the computer slept in between; before, the time a Mac or Linux computer was asleep did not count. An answer cut this way fails instead of looking complete, except an event stream, which just ends. The page client stops following on a 401 and calls the optional `sink.ended(error)`.
 - A command that ends on a closed pipe writes its journal line and closes its browsers first.
+
+## 0.4.0
 
 - Additive, moved from a host, not compiled: `record_storage_op`. (bogusyogi/coderight#567)
 - Security: a `workspaceRoot` on another computer that is not a registered workspace is refused by its text, before the first look that would contact that computer (workspace files, delivery, environments, MCP servers, triggers, drivers, benchmarks, chat import, specs, permission rules, caller workspace). An image a prompt names on another computer is attached only from below the workspace (bogusyogi/coderight#567).

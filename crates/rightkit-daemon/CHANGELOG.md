@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.13
+
+- `daemon_http_client` reads the daemon's host with the `url` crate. Not compiled. (audit 022-1)
+
 ## 0.9.12
 - Additive, moved from an app, not compiled: `resident_run::always_on_switch`.
 - Changed, moved from a host, not compiled: `host_link::HostLink::new` no longer takes the unready codes (starting and shutting down are built in), and `HostLink::poll` polls with a 10 s deadline.
@@ -10,7 +14,6 @@
 - Additive, moved from a host: `host_link::Failure::message`, a refusal's words without its code. Not compiled.
 - Additive, moved from an app, not compiled: `CallWaits`, `CallDeadline` and `EngineHost::call_by`, the standard, longer, bounded and quick deadlines of an engine call.
 - Additive, moved from a host: `suite_peer_policy`, `SUITE_MAC_TEAM_ID` and `SUITE_WINDOWS_SIGNER_COMMON_NAME`, the one signer policy for a host that admits only suite-signed peers. Same two signers as before. Not compiled or run.
-- `daemon_http_client` reads the daemon's host with the `url` crate. Not compiled. (audit 022-1)
 
 ## 0.9.11
 - Additive, moved from a host, not compiled: `engine_trouble` and `EngineTrouble`, what a failed engine call means to a terminal.

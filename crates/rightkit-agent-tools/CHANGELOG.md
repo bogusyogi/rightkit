@@ -2,7 +2,7 @@
 
 ## 0.4.13
 
-- Security (not compiled): `task_submit` asks nobody and took any job kind, `agent.act` included, so it started the acting run `task_act` asks the owner about. It now takes `agent.request` and `storage.snapshot` only. A host that submitted another kind through this tool gives that kind its own asking tool.
+- Security (not compiled): `task_submit` asks nobody, so it takes the job kinds `agent.request` and `storage.snapshot` only. An acting run is `task_act`, which asks the owner. A host that submitted another kind through this tool gives that kind its own asking tool.
 
 ## 0.4.12
 

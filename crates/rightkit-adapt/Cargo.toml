@@ -20,4 +20,4 @@ thiserror = { version = "2" }
 rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 regex = { version = "1" }
 ring = { version = "0.17" }
-rightkit-agent-transcript = { version = "0.1.0", path = "../rightkit-agent-transcript" }
+rightkit-agent-transcript = { version = "0.2.0", path = "../rightkit-agent-transcript" }

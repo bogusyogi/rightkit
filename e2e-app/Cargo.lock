@@ -6120,7 +6120,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-protocol"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-approvals",
@@ -6265,7 +6265,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.15"
+version = "0.7.16"
 dependencies = [
  "rightkit-wait",
  "serde_json",
@@ -6284,7 +6284,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-browser"
-version = "0.3.18"
+version = "0.3.19"
 dependencies = [
  "async-tungstenite 0.35.0",
  "chromiumoxide",
@@ -6422,7 +6422,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.12"
+version = "0.9.13"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -6671,7 +6671,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "block2",
  "dirs",
@@ -6851,7 +6851,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -6915,7 +6915,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sandbox"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "libc",
  "rightkit-child-process",
@@ -6965,7 +6965,7 @@ version = "0.1.1"
 
 [[package]]
 name = "rightkit-speech-client"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "rightkit-daemon",
  "rightkit-sidecar",
@@ -7023,7 +7023,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.24"
+version = "0.9.1"
 dependencies = [
  "block2",
  "libc",

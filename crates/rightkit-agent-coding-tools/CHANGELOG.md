@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
-- Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.
+## 0.3.1
 
+- Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.
 - Security fixed, not compiled: when a line held two secrets, such as a JSON password and token, only the first was masked; every one is masked now, and a quoted object key such as `"key": "PROJ-1234"` is no longer masked. Not compiled.
 - Security fixed, not compiled: a fetched or mask-checked JSON pair such as `"api_key": "..."` and an env line such as `DB_PASSWORD=...` were not masked, so the value reached the agent. Both forms are masked now; ordinary prose is not. Not compiled.
 - Data loss fixed: with a command in the background, a late or unrelated turn end could end the running turn, and a turn start abandoned half-way lost the command's tracking. A turn now ends by its own id (`new_file_tracking_turn`, `begin_turn_file_tracking(session, turn)`, new `settle_turn_file_tracking`), and a start or end that is abandoned still finishes. Not compiled.

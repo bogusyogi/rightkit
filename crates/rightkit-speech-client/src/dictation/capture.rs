@@ -51,6 +51,14 @@ impl CpalRecorder {
     }
 }
 
+/// A recorder let go of without `stop` or `cancel` still closes the microphone. Its thread is not
+/// joined, so a drop never waits.
+impl Drop for CpalRecorder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
 impl Recorder for CpalRecorder {
     fn start(&mut self) -> Result<(), VoiceCode> {
         let (opened_tx, opened_rx) = mpsc::channel::<Result<(), VoiceCode>>();
@@ -162,6 +170,14 @@ fn recorded(mut samples: Vec<f32>, failure: Option<VoiceCode>, keep: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_a_recorder_closes_its_microphone() {
+        let recorder = CpalRecorder::new("test");
+        let stop = recorder.stop.clone();
+        drop(recorder);
+        assert!(stop.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn a_lost_microphone_keeps_what_it_heard() {

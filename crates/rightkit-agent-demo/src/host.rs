@@ -1014,13 +1014,7 @@ impl DemoHost {
             .map(|l| l.id.clone())
             .unwrap_or_else(|| "none".into());
         let id = receipt_id(&session, r.seq);
-        let result = match r.result {
-            ResultKind::Done => "done",
-            ResultKind::Changed => "changed",
-            ResultKind::Blocked => "blocked",
-            ResultKind::Failed => "failed",
-            ResultKind::Unconfirmed => "unconfirmed",
-        };
+        let result = r.result.label();
         let dto = ReceiptDto {
             receipt_id: id.clone(),
             session: session.clone(),

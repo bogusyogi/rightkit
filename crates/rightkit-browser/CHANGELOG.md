@@ -1,15 +1,22 @@
 # Changelog
 
+## 0.3.19
+
+- Addresses are classed and hard-blocked by `rightkit_http::netpolicy`, the HTTP clients' classifier, in place of this crate's own copy. New dependency: `rightkit-http`. Not compiled.
+- **Security:** `fill_secret` reads the claimed and the page's origin with the `url` crate, as the browser does. Not compiled. (audit 022-1)
+
+## 0.3.18
+
+- Security (not compiled): `100.100.100.200`, `168.63.129.16`, `192.0.0.192`, `fd00:ec2::/32` and IPv6 forms that embed them are hard-blocked like link-local: no allow list, class allowance or callback opens them while `hard_block_link_local` is on. An address in `64:ff9b:1::/48` is classed and hard-blocked by every IPv4 address it can embed.
+
 ## 0.3.17
 
-- Security (not compiled): a page could reach `168.63.129.16` and `64:ff9b:1::a9fe:a9fe`. Addresses are now classed and hard-blocked by `rightkit_http::netpolicy`, so `100.100.100.200`, `168.63.129.16`, `192.0.0.192`, `fd00:ec2::/32` and IPv6 forms embedding them can no longer be allowed, and `64:ff9b:1::/48` is blocked by default. New dependency: `rightkit-http`.
 - **Fixed: Chrome's helper processes no longer survive a stop on Unix.** Looking for the exit reaped the leader, after which its process group was never signalled. The look no longer reaps, and the group is killed while the unreaped leader still holds its id.
 - **Fixed: a consented real-profile session no longer types into a password field reached by focus or a ref.** The refusal matched only the target string, so `type_text`, `press` and a `fill` by `Target::Ref` passed. The focused element is now checked before every key that could write. DevTools follows the focus through closed shadow roots and frames, and the check runs in an isolated world. A frame, `<object>` or `<embed>` page DevTools cannot show from this page (one in its own process) is refused.
 - **Fixed: a plain-HTTP proxy request is always decided by the callback or destination filter.** A page check recorded `(host, port)` for any scheme, so after `fetch("https://site:80/")` a worker's `http://site/` request was not asked about and left in plaintext. Behaviour change: the proxy now asks again, as `Connect`, for plain-HTTP requests a page check already allowed.
 - **Open gap (audit 028-1), not fixed:** an allowed image from evil:443 records the host and port as allowed; a worker can then POST page data there. Closing it needs the worker's own requests intercepted; refusing the pair at the proxy would also refuse the CDN pictures of sign-in pages and `ws://` hot reload on loopback.
 - **Fixed: in a consented real-profile session a `keydown` handler cannot move the text being typed into a password field.** A key that writes text is sent without it, the focus is checked again, then the text is sent. Limit: DevTools cannot check and write in one step, so a `keypress` or `beforeinput` handler or a timer can still move the focus after the second check, and a `keydown` handler can still redirect `Backspace`, `Delete` or a paste. The next key is checked again, but a page that moves the focus back after each write can do this on every key.
 - `fill_secret` and `fill_secret_bound` into a password field are refused (`Denied`) in a consented real-profile session. This is intended: a password never passes through the agent there, and sign-ins come from the copied session. Card fields that are not password inputs are still filled, and other sessions are unchanged.
-- **Security:** `fill_secret` reads the claimed and the page's origin with the `url` crate, as the browser does. Not compiled. (audit 022-1)
 - **Fixed: a browser archive with two members of one name is refused, as documented.** Only the last of them was seen, so it was accepted.
 - **Fixed: a name that resolves to several addresses is judged by the worst of them.** `NetworkPolicy::check` looked at the first address that is not public, so an allowed private address listed first hid a link-local or loopback one. The connection itself tested every address already.
 - **Fixed: two browser profiles never share one attached session.** `Work 1` and `Work-1` got the same private copy, so one opened with the sign-ins of the other. The new `imported_profile_name(root, consent)` ends the folder name in a digest of the exact profile name; a copy made before is still found when its import record names that profile. It also keeps the name of a long profile within the limit of 64 characters, which used to be refused.

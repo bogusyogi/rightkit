@@ -1,8 +1,14 @@
 # Changelog
 
+## 0.2.3
+
+- Requires `rightkit-automation` 0.7.15, the first with `ResultKind::Unconfirmed`, and names the `rightkit-fs` features it uses. Not compiled.
+
 ## 0.2.2
 
-- Requires `rightkit-automation` 0.7.15 and reports its new `ResultKind::Unconfirmed` receipt as `unconfirmed`. 0.2.1 does not compile against automation 0.7.15.
+- `rightkit-tauri-shell` 0.9.0. Not compiled.
+- Fix: an unconfirmed automation result did not compile. A receipt shows it as `unconfirmed`, and the
+  action answers `act_unconfirmed`, which says not to send it again. Not compiled.
 
 ## 0.2.1
 

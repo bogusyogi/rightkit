@@ -153,7 +153,7 @@ Capabilities: 354 (57 with fingerprints, 297 declaration-only). Internal owners 
 | durable-memory | `rightkit-memory-store` | none | declaration-only | 0 | rightkit-memory-store: published 0.2.5 (crates.io) |
 | durable-memory-core | `rightkit-memory-core` | none | declaration-only | 0 | rightkit-memory-core: published 0.2.2 (crates.io) |
 | edit-plan | `rightkit-edit-plan` | none | declaration-only | 0 | rightkit-edit-plan: staged 0.1.1, not published |
-| elevated-runner-service | `rightkit-elevated-service` | none | declaration-only | 0 | rightkit-elevated-service: staged 0.1.0, not published |
+| elevated-runner-service | `rightkit-elevated-service` | none | declaration-only | 0 | rightkit-elevated-service: staged 0.1.1, not published |
 | email-alias | `rightkit-email-alias` | none | declaration-only | 0 | rightkit-email-alias: published 0.1.0 (crates.io) |
 | embedded-content-views | `rightkit-content-views` | none | declaration-only | 0 | rightkit-content-views: staged 0.1.0, not published |
 | embeddings | `rightkit-embed` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-embed: published 0.7.2 (crates.io) |

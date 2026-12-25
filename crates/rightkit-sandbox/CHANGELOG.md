@@ -1,12 +1,15 @@
 # Changelog
 
+## 0.7.3
+
+- On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
+
 ## 0.7.2
 
 - **Security (macOS): a write-confined command could run code outside its sandbox** with the user's full rights: `open` on a `.command` file or an app it had written, an Apple event to another app, or `launchctl submit`. The write-only profile (`write_only_profile`, `write_only_profile_with`, `ConfinementMode::WriteOnly`, `run_git_write`) now denies `lsopen`, `appleevent-send` and `job-creation`. A command that needs one of these, such as a tool that opens a browser, is now refused; the host must do it with the user's approval. Other system services stay reachable. Not compiled.
 
 ## 0.7.1
 
-- On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
 - **Fixed (Windows): `run_git_write` wrote files unfiltered and reported success** when the repository used a git filter: git runs filters through a shell that cannot start in an app container. It now refuses such a repository (`Unsupported`, naming the filter), and marks every other configured filter required. Not compiled.
 - **Security:** `run_git_write` could be given write access to the repository above the project, through a `.git` file, worktree data and `core.worktree` an agent wrote. The repository must now be the one whose `.git` is nearest above the folder. Not compiled.
 - **Security (Linux, macOS):** a repository folder swapped for a link after `run_git_write` had checked it took the write access with it. The access is now for the checked name only. Not compiled.

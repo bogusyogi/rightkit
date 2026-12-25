@@ -1,7 +1,18 @@
 # Changelog
-## Unreleased
+
+## 0.9.1
+
 - Additive, not compiled: feature `update-free` with `update::free::{FreeUpdates, PublicAuthority}`: the Right Suite update host of an app that sells nothing (every release for everyone, no key on any request) and the one-time removal of what its licensed builds stored.
 - Security (not compiled): the engine's `hello` reached the webview as sent. It is scrubbed like the rest of the lifecycle state, and left out when the build has no scrubber (`logs` off).
+- Additive, moved from a host, not compiled: `mini_window::{MiniWindow, MiniSpec, MiniError}`, a small always-on-top window in a corner of its screen that goes back where it was, full screen or maximised again, on a monitor that is there now. Call `set` off the main thread (it answers `MainThread` there): it waits, for up to five seconds, until the window is really out of full screen and maximised, and answers `Busy` while another call is at work. `WindowStateStore::{hold, release}`: its geometry is not saved as the normal one.
+
+## 0.9.0
+- **Breaking: a host whose own pages use the camera or microphone (dictation) must call `ShellBuilder::allow_capture` for each, or the page is refused.**
+- **Breaking: Tauri 2.11 is no longer supported and the `wv2-0_38` feature is gone.** That release has no permission hook.
+- **Security (macOS): a page got the camera and the microphone with no question from the app.** No webview set a permission handler, and wry then grants a capture request (the system's own privacy prompt still applies to the app). Affected: content windows in every version that has `content_webview` (0.7.3 to 0.8.24), and app windows built by the shell in every earlier version.
+- Now a content window, and a popup the shell allows, is refused every device permission (media keys, autoplay and pointer lock stay with the platform). An app window is refused camera, microphone and display capture unless the host allowed that kind, which grants it to the app's own pages only. Popups are built by the shell; a content window's popup stays within its origins and popup origins.
+- Not covered: a window declared in `tauri.conf.json` (see the README); a permission a user once allowed and WebView2 saved; a frame inside an app page, which is judged by the page's address; and display capture on macOS and Windows, where wry passes no request to a handler.
+- Requires Tauri 2.12.4.
 
 ## 0.8.24
 - Additive, moved from a host, not compiled: `ResidentAttach::route_ticketed`, `route` for local work that takes a ticket before it is queued (feature `resident-attach`).
@@ -264,7 +275,6 @@
 
 ## Unreleased
 
-- Additive, moved from a host, not compiled: `mini_window::{MiniWindow, MiniSpec, MiniError}`, a small always-on-top window in a corner of its screen that goes back where it was, full screen or maximised again, on a monitor that is there now. Call `set` off the main thread (it answers `MainThread` there): it waits, for up to five seconds, until the window is really out of full screen and maximised, and answers `Busy` while another call is at work. `WindowStateStore::{hold, release}`: its geometry is not saved as the normal one.
 - New feature `pro-bridge` (implies `license`; adds `rightkit-credentials`, `rightkit-fs`): `host::pro_bridge` with `ProBridge`, `ProBridgeConfig` (helper name, optional signing team, consent marker, state file) and `ProBridgeHost` (licence client, `has_pro`, log sink). It is the one Pro continuity across Apple devices: the iCloud-Keychain helper over `rightkit_credentials::apple_helper`, the device-only state file (`pro-bridge-state.json` format of the live host, read in place, legacy `sync_enabled` migrated once), the launch algorithm over `LicenseClient::{bridge_publish, bridge_exchange}`, and `status`, `set_keychain_sync_enabled`, `set_pro_resolution_enabled`, `set_sync_enabled`, `suppress_consumption`. Compiles on every OS; the helper is found only on macOS. The Tauri commands stay a one-line wrapper in the app.
 - `ShellBuilder::webview_data_directory(path)` (`ShellState::webview_data_directory`): `windows::builder` and `windows::open` set it as the WebView2 user data folder on each window builder (Windows only), so an app no longer has to export an environment variable. Unset, behaviour is unchanged.
 - Renderer log bridge: `prepare_batch_filtered` keeps a record that fails to parse as a Warn carrying its event name (`unknown` when it has none) instead of counting it invalid. Non-objects and bad names stay invalid.

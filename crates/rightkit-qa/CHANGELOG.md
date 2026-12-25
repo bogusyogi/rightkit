@@ -1,21 +1,26 @@
 # Changelog
 
-## 0.11.0
+## 0.11.1
+
 - Security, not compiled or run: `LoopbackOrigin::parse` reads the origin with the `url` crate (new dependency of `browser`).
 - Additive, moved from an app's UI suite, not compiled or run: `Control::poll_js`, `eval_located`, `wait_located`, `invoke_command`, `engine_call`, `fill_field`, `select_field`, `field_value`, `click_field`; `page::needle`, `page::re`, `page::FINISH_ANIMATIONS_JS`. `LiveApp::invoke_within` and its waits use them; each invocation now has its own reply slot in the page. `engine_call` retries only a supervisor refusal (`not_ready`, `engine_not_running`).
 - Additive, moved from an app's UI suite, not compiled or run: `model_store` (`named_store`, `read_unchanged`, `IsolatedSuite`, `isolate`: the owner's model store read with a before and after check, private copies linked into an isolated suite); `Control::click_settled` (a click that waits for stillness and checks nothing covers the target); `installed::is_installed_product` (refusal that ignores installed-QA mode); `embedded::run_data_store_identifier` (one WebKit data store per QA run).
+- Fix, not compiled or run: on macOS `model_store::isolate` copies what a symlink in the store points at, so the app under test cannot write into the real store through a cloned link.
+- Additive, moved from an app's UI suite, not compiled or run: `app_driver` `suite`, `connect_door`, `refused`, `run_token`; `owner_launch::PassHold`, `snapshot::image_is_running`, `desktop_mac::play_audio`.
+- Removed before any release: `press_chord`, `hold_key`, `focus_desktop`, `foreground_image`, `play_wav_on_speakers`, `DesktopHold` and `PasteTarget` of `desktop_win`, with their two PowerShell scripts. No app used them; the Go package `qa/go/desktopinput` has `PressChord`, `HoldKey`, `ShowDesktop`, `PlayWAV` and `OpenPasteTarget`.
+
+## 0.11.0
 - Breaking: removed `capture_journey`, `desktop_delivery`, `event_log`, `frametrace`, `journey`, `onboarding_qa`, `page_audit`, `proof`, `soak` and `tart`. No app used them; QA is written in Go (`qa/go`). The unused script `qa/go/measure/channel_priority.py` went with them.
 - `Scenario::load` refuses a step with `always` or `when` and names the file and the step. Both were ignored: a restore step marked `always` did not run after a failure, and a `when` step ran every time (bogusyogi/prana#774).
 - More journey pieces moved out of an app, additive. Names, selectors and words come from the caller:
-- Fix, not compiled or run: on macOS `model_store::isolate` copies what a symlink in the store points at, so the app under test cannot write into the real store through a cloned link.
   - `app_driver::dom`: reads, presses, waits, page-text checks, ticking a drawn control, screenshots, pointer, palette command, control-layout and tooltip asserts, native window frames. `AppDriver::press` and `count` use it.
   - `app_driver::public_command`: one command on an app's public control door.
+  - `desktop_win`: `press_chord`, `focus_desktop`, `PasteTarget` and `play_wav_on_speakers`.
   - `desktop_capture::Rect`: `from_bounds`, `overlaps`, `inside`, `within_width`.
-  - `app_driver`: `suite`, `connect_door`, `refused`, `run_token`. `owner_launch::PassHold`, `snapshot::image_is_running`, `desktop_mac::play_audio`.
+  - `app_driver`: `suite`, `connect_door`, `refused`, `run_token`. `owner_launch::PassHold`, `snapshot::image_is_running`, `desktop_win::hold_key`, `desktop_mac::play_audio`.
   - `app_driver::dom`: palette activation, chosen and usable controls, attribute and text waits, sideways overflow, window pair sampling, report and capture files. `desktop_capture` window lookups.
   - `live_app`: `occurrences`, `word_after`, `package_version`, `readable_copy`.
   - `journeys::adapter::run_single`, `signing::selected_app_binary`, `owner_launch::pass_path`, `live_app::owner_recording`.
-- Removed before any release: `press_chord`, `hold_key`, `focus_desktop`, `foreground_image`, `play_wav_on_speakers`, `DesktopHold` and `PasteTarget` of `desktop_win`, with their two PowerShell scripts. No app used them; the Go package `qa/go/desktopinput` has `PressChord`, `HoldKey`, `ShowDesktop`, `PlayWAV` and `OpenPasteTarget`.
 - Removed before any release: the `step_plugin` module and the `step_plugin_fixture` example, with the dependency `rightkit-env`. Write a step plugin with the Go package `qa/go/stepplugin` (`Serve`, `Product`, `Plugin`). The runner side (the `plugin` module) stays.
 - Journey pieces moved out of an app, additive (bogusyogi/rightkit#2521). The app passes every selector, word, path and environment key:
   - `app_driver`: `AppDriver` over an owner-door app (reads, press, type, waits, health, checked stop, first-run legal gate; page text stays out of errors unless asked for), `Step`, `must`, `check` and a `wait_until` that returns the error.

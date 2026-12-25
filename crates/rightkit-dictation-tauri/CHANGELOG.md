@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.5.0
+## 0.6.0
+
 - Additive, moved from a host, not compiled: `launch_notices::log_notice_reply` logs a notice its surface rejected or could not be asked to show.
 - Additive, moved from a host, not compiled: `settings_policy::{STANDARD_BACKEND_POLICY, AUTO_LANGUAGE}` and `settings_import::{STANDARD_IMPORT_KEYS, STANDARD_IMPORT_MAPS, STANDARD_SHORTCUT_PREFIX}`.
 - Tests: `UserHotkeys::register` and `apply_patch` of a gated set in a test or hidden session are refused before the settings are read; `tauri`'s `test` feature is a dev-dependency. Not compiled.
@@ -20,11 +21,12 @@
 - Fix: voice key commands showed the wrong word ("copy" showed Done, redo showed Saved). `command_outcome::classify` compares whole chords from the `chords=` field of `rightkit-dictation-command-host`; an older engine's detail classifies as `Other`. Not compiled.
 - Fix: starting a dictation from the menu froze the app until the microphone was live. The toggle now runs on its own thread. Not compiled.
 - Fix: releasing or cancelling push-to-talk with nothing recording left the pill on Processing. Processing now shows only when something is transcribing. Not compiled.
-
 - `settings_import` fixes: a refused settings open or an unreadable vocabulary fails the call, undo keeps later choices and never shortens history, shortcuts are saved together or else singly, `rollback` returns `UndoResult { kept }`, and `CommitPatch` takes the expected revision. Uses `PersistedVocabulary::check_loaded`. Written, not compiled.
-
 - `user_hotkeys`, `launch_notices`, `settings_import`, `app_host::standard::HostSurface`, `engine_events::spawn_voice_start`, `asr_compat::Thresholds::STANDARD`, `asr_compat_report::run_in_folders`, `mic_meter::channel_payload`, `dictation_control::repaste_after_focus_returns` and `DictationSurfaces::after_restore`: a shortcut set the user can change, a host without a pill, and taking over a sibling app's settings. Moved from a host app. Additive. Written, not compiled.
 - **Breaking**, fix: `dictation_control::set_history_retention` takes the number of rows the user agreed to lose and returns `RetentionChange`. A shorter period deleted older dictations and their cloud copies at once; it now answers `needsConfirm` with the number and changes nothing. Not compiled.
+
+## 0.5.0
+
 - Breaking fix: `splash::retry` returns the error when the relaunch helper cannot start, and the application stays open for the host to tell the user. It used to fall back to `DictationShell::restart_app`, which quits first and could end with no application open. `restart_app` is removed from the trait; a host deletes its implementation.
 - The crate's own Windows test programs carry the Common Controls v6 manifest, so they start; without it every unit test died before it ran.
 - `quit::quit_application` (feature `tauri`): the ordered quit: keys, resident engine, pill, paused media, exit. Moved from a host app. Additive. Written, not compiled.

@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.15"
+version = "0.7.16"
 dependencies = [
  "rightkit-wait",
  "serde_json",
@@ -3070,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.12"
+version = "0.9.13"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "getrandom 0.4.3",
  "libc",

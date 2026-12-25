@@ -1,7 +1,11 @@
 # Changelog
 
-## 0.7.15
+## 0.7.16
+
 - Security (not compiled): `origin_of_url`, which decides where a secret may be typed, reads the URL with the `url` crate (new dependency); unicode hosts are now punycode.
+- Security: `origin_of_url` ends the host at a backslash, as a browser does; `https://evil.example\@good.example/` was read as `good.example`. Not compiled. (audit 022-1)
+
+## 0.7.15
 - Additive, moved from a host, not compiled: `win::shown_chat::TypingPlan::CLAUDE_DESKTOP`.
 - Additive, moved from a host, not compiled: `screen_methods`, the takeover and foreground-lease method names.
 - Additive, moved from a host, not compiled: `desktop::accessibility_granted`, `true` on an OS without the grant.
@@ -20,7 +24,6 @@
 - macOS `background` releases the Accessibility references leaked by `ax_find` and `ax_make_key`. Not compiled.
 - macOS `desktop` and `background`: an Accessibility value that is not an array is no longer read as one (`AXChildren` in the focus harvest and focus context, `AXWindows` in `background`). Not compiled.
 - Windows `input_watch`: a hook thread that does not report within two seconds is no longer joined, which could block for good. It keeps the one-hook permit until it ends, so a second watch cannot start beside it. A stop message that is not accepted no longer leads to a join that could block; the thread keeps the permit. The thread creates its message queue before it reports. Not compiled.
-- Security: `origin_of_url` ends the host at a backslash, as a browser does; `https://evil.example\@good.example/` was read as `good.example`. Not compiled. (audit 022-1)
 - Security: a launch spec that is a network or device path (two leading slashes in any mix) is refused from its text, before the disk is asked. On Windows `is_file()` contacted that server before the allowlist, and the allowlist compares only the file name.
 
 - Compatible number kept on purpose: the trait `Platform` gains the required method `activate_window`. Only this crate implements the trait.

@@ -984,7 +984,7 @@
       ]
     },
     {
-      "repositoryIdentity": "https://github.com/orthic-labs/playright",
+      "repositoryIdentity": "https://github.com/orthic-labs/stream",
       "dependencies": [
         "cargo:anyhow",
         "cargo:chrono",

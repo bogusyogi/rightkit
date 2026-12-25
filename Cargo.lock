@@ -10218,7 +10218,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10299,7 +10299,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-demo"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-agent-tools",
@@ -10471,7 +10471,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-protocol"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-approvals",
@@ -10674,7 +10674,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10851,7 +10851,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-transcript"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "regex",
  "rightkit-fs",
@@ -11165,7 +11165,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.15"
+version = "0.7.16"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -11225,7 +11225,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-browser"
-version = "0.3.18"
+version = "0.3.19"
 dependencies = [
  "async-tungstenite 0.35.0",
  "chromiumoxide",
@@ -11773,7 +11773,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.12"
+version = "0.9.13"
 dependencies = [
  "core-foundation 0.10.1",
  "futures-util",
@@ -12148,7 +12148,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rightkit-app-settings",
  "rightkit-audio",
@@ -12327,7 +12327,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-elevated-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rightkit-crypto",
  "rightkit-daemon",
@@ -12462,7 +12462,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-evidence-effects"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hex",
  "libc 1.0.0-alpha.5",
@@ -13388,7 +13388,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -13823,7 +13823,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "getrandom 0.4.3",
  "libc 0.2.191",
@@ -14121,7 +14121,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sandbox"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "async-trait",
  "libc 0.2.191",
@@ -14293,7 +14293,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-speech-client"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-audio",
@@ -14428,7 +14428,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.24"
+version = "0.9.1"
 dependencies = [
  "block2",
  "futures-util",
@@ -14481,9 +14481,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
- "webview2-com 0.38.2",
  "webview2-com 0.39.1",
- "windows 0.61.3",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]

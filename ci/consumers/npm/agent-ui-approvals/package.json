@@ -22,7 +22,7 @@
     "@rightkit/platform-ui": "0.4.9",
     "@rightkit/react-shell": "0.9.5",
     "@rightkit/release": "0.6.52",
-    "@rightkit/settings-ui": "0.9.1",
+    "@rightkit/settings-ui": "0.9.2",
     "@rightkit/theme": "0.3.7",
     "@rightkit/workspace-ui": "0.5.0"
   }

@@ -14,7 +14,6 @@ macOS applications locked to Tauri 2.11 must enable `tauri/macos-private-api` in
 |---|---|---|---|
 | `engine` | off | `rightkit-job-queue` (optional; `rightkit-child-process` is an unconditional dependency) | Engine sidecar wiring over `rightkit-job-queue` `EngineClient`. Opt in; it pulls `rightkit-job-queue` (db, time, uuid). |
 | `viewer` | on | nothing | The document-viewer surface: `preview`, `stream`, `site`, `print` and `content_webview` with `preview_protocol`, `stream_protocol`, `site_protocol`, the `rk_shell_stream_grant`, `rk_shell_site_*`, `rk_shell_print` and `rightkit_preview_*` commands, `ContentProfile`/`ContentWebviewSpec`, and the preview-document caller refusal. An app with `default-features = false` must add `viewer` to keep them. |
-| `wv2-0_38` | off | `windows` 0.61, `webview2-com` 0.38 | Windows types for apps locked to Tauri 2.11. Use `default-features = false, features = ["wv2-0_38"]` & retain other selected features. |
 | `wv2-0_39` | on | `windows` 0.62, `webview2-com` 0.39 | Windows types for Tauri 2.12; default since 0.5.0. Enabling both selects 0.39. |
 | `content-devtools` | off | `tauri/devtools` | Required by `DevToolsPolicy::ContentOnly`. Only an app on the `right-release` allow-list (as defined by release policy) may ship it; see "DevTools policy". Never a default feature. |
 | `host-services` | off | `rightkit-app-settings` 0.3.0 | Shared host services (`src/host/`): settings bridge, write-only API-key slots, legal receipt, and the `HostCallerPolicy` that gates them. Adds the `rightkit_settings_*`, `rightkit_secrets_*`, `rightkit_legal_receipt_*` and `rightkit_preview_*` commands. |
@@ -85,8 +84,7 @@ Illustrative; not compiled as a doctest. The compiled references are `tests/poli
 
 ## Windows
 
-- Generation: `src/lib.rs` re-exports one `windows` and `webview2-com` pair as `crate::winapi`. `wv2-0_38` selects windows 0.61 and webview2-com 0.38. `wv2-0_39` selects 0.62 and 0.39 (default since 0.5.0). Enabling both picks 0.39. With neither, the crate fails with `compile_error!`. Apps locked to Tauri 2.11 use `default-features = false, features = ["wv2-0_38"]` & retain other selected features (such as `"engine"` for the sidecar).
-- The Cargo.toml comment ties 0.38 to Tauri 2.11 and 0.39 to Tauri 2.12. The Tauri lock versions are not checked here: the example app's `Cargo.lock` is stale and records rightkit-tauri-shell 0.2.0 (`example-app/Cargo.lock:2692`; the crate is 0.3.0).
+- Generation: `src/lib.rs` re-exports one `windows` and `webview2-com` pair as `crate::winapi`: windows 0.62 and webview2-com 0.39 (`wv2-0_39`, Tauri 2.12). Tauri 2.11 (`wv2-0_38`) is not supported since 0.9.0: it has no permission hook.
 - WebView2 hardening (`src/harden.rs`, `windows_impl`): sets status bar, zoom control, pinch zoom, swipe navigation and browser accelerator keys (F5, Ctrl+R, Alt+Left, F12). It registers `ContextMenuRequested` through `ICoreWebView2_11`. That handler suppresses the menu unless the target is editable and `allow_editable_menu` is set.
 - Idle (`src/idle.rs`): `ICoreWebView2_3::TrySuspend` and `SetIsVisible` on the controller.
 - Clipboard (`src/clipboard.rs`): `OpenClipboard` with 10 retries at 20 ms. Reads `CF_UNICODETEXT`, `HTML Format`, `PNG`, `CF_HDROP` (file lists through `DragQueryFileW`) and `CF_DIB`. A write owns the clipboard through a message-only window, because `SetClipboardData` fails after `EmptyClipboard` with a NULL owner. `ClipboardOptions::image_preference` chooses `PNG` first (default) or `CF_DIB` first for the typed image.
@@ -492,6 +490,27 @@ rightkit_tauri_shell::content_webview::open(&app, &spec)?;
 
 Navigation stays on `allowed_origins`; a sized `window.open` to a `popup_origins` origin is an in-app popup; other web links open in the system browser. The profile slot keeps cookies and storage per slot (`data_directory` on Windows and Linux, a stable `data_store_identifier` on macOS 14+); with no profile the window is incognito. The webview takes no IPC: `validate` refuses a spec whose capabilities grant it permissions. DevTools follow the shell gate: non-inspectable under `Denied`; under `ContentOnly` pass `spec.registration()` to the builder's content webviews. Closing destroys the webview.
 
+## Camera, microphone and other devices
+
+A content window and a popup the shell allows are refused every device permission. An app window the shell builds is refused camera, microphone and display capture unless the host allowed that one, and then only the app's own pages get it:
+
+```rust
+Shell::builder("app").allow_capture(tauri::webview::PermissionKind::Microphone)
+```
+
+A window declared in `tauri.conf.json` is built by Tauri, so the shell cannot set its handler. Those show the app's own pages; if one loads a remote page, open it as a content window instead. A host that wants the same refusal there sets Tauri's app-wide handler, which the shell's own answers override:
+
+```rust
+use tauri::webview::{PermissionKind, PermissionResponse};
+
+tauri::Builder::default().on_permission_request(|_, kind| match kind {
+    PermissionKind::Camera | PermissionKind::Microphone | PermissionKind::DisplayCapture => {
+        PermissionResponse::Deny
+    }
+    _ => PermissionResponse::Default,
+})
+```
+
 ## Also (0.1.1)
 
 ### Windows notifications
@@ -522,7 +541,7 @@ let cold = rightkit_tauri_shell::open_url::current_urls(); // arrived before any
 
 `Shell::builder(..).on_second_instance(|app, argv, cwd| ..)` replaces the default second-launch behaviour (event plus reveal of the main window); the callback owns focus. Arbitration is unchanged, and URLs on the forwarded argv still reach `open_url` handlers and `current_urls()` before the callback runs. Without a callback nothing changes.
 
-`windows`/`webview2-com` are feature-selected so they match the app's Tauri: `wv2-0_38` (0.61/0.38, Tauri 2.11) or `wv2-0_39` (0.62/0.39, Tauri 2.12, **default since 0.5.0**, `CHANGELOG.md`). A mismatch puts two copies beside Tauri's and `cast()` fails (E0599, found by host). Apps locked to Tauri 2.11 must set `default-features = false, features = ["wv2-0_38"]` & retain other selected features; enabling 0.38 while leaving defaults enabled still selects 0.39.
+`windows`/`webview2-com` follow the app's Tauri: `wv2-0_39` (0.62/0.39, Tauri 2.12, a default feature). Tauri 2.11 is not supported since 0.9.0.
 
 ## Runtime budget
 

@@ -3,8 +3,10 @@ import fs from "node:fs";
 import test from "node:test";
 import { assertCiScansDoc, MUTATIONS, proveCiScanMutations } from "./ci-scans-contract.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { planningWorkflow } from "./shards.mjs";
 
-const doc = () => parseYaml(fs.readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"));
+const workflow = (name) => parseYaml(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8"));
+const doc = () => planningWorkflow(workflow("ci.yml"), workflow("ci-closure.yml"));
 
 test("ci.yml satisfies the class A scan contract", () => {
   assertCiScansDoc(doc());

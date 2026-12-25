@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.7.10
+## 0.7.11
+
 - Security (not compiled): the grant host pin, the download-rewrite base and the dev loopback allowance read URLs with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
+
+## 0.7.10
 
 - Additive, from a host, not compiled: `suite::catalog::LLMLINGUA_2_SMALL`, the pinned LLMLingua-2 small ONNX model.
 - Additive, from a host: `ModelStore::status_reply` and `ModelStore::install_command`, the `models.status` and `models.install` answers over the models the app names. Written, not compiled.

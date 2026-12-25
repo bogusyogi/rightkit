@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- `tokio` and `windows-sys` are the workspace's requirements. No code change. Not compiled.
+
 ## 0.1.4
 
 - Security (macOS, not compiled): a confined command could write a `.command` file and `open` it, send an Apple event or submit a launchd job, and so run outside the profile. All profiles deny `lsopen`, `appleevent-send` and `job-creation`.
