@@ -681,6 +681,7 @@ mod tests {
         ));
     }
 
+    // rk-test: pure
     #[test]
     fn nothing_exists_until_opened() {
         let h = hub();
