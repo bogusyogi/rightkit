@@ -74,11 +74,86 @@ pub fn handle(ctx: &Context, name: &str, input: &Value) -> GenResult<Value> {
 /// Every worker-record read-modify-write runs under the rentals lock, so the CLI, the sidecar and
 /// the enforcement pass cannot overwrite each other's changes to the one records array.
 fn worker_action(ctx: &Context, input: &Value) -> GenResult<Value> {
-    let _lock = rental::RentalLock::acquire(ctx, std::time::Duration::from_secs(90))?;
-    worker_action_locked(ctx, input)
+    let _machine = match input["worker_id"].as_str() {
+        Some(id) if input["action"] != "status" => {
+            Some(rental::RentalLock::acquire_machine(ctx, id, LOCK_WAIT)?)
+        }
+        _ => None,
+    };
+    let mut records = Some(rental::RentalLock::acquire(ctx, LOCK_WAIT)?);
+    worker_action_locked(ctx, input, &mut records)
 }
 
-fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Runs work on the remote machine, which can take an hour, with the records unlocked, so that
+/// rentals that fall due are still ended meanwhile. The records are then read again, and `w` is
+/// the record as it now is with this action's own changes.
+fn with_records_unlocked<R>(
+    ctx: &Context,
+    records: &mut Option<rental::RentalLock>,
+    workers: &mut Vec<Value>,
+    idx: &mut usize,
+    w: &mut Value,
+    work: impl FnOnce(&Value) -> R,
+) -> GenResult<R> {
+    let before = workers[*idx].clone();
+    *records = None;
+    let result = work(w);
+    *records = Some(rental::RentalLock::acquire(ctx, LOCK_WAIT)?);
+    *workers = load_workers(ctx)?;
+    let changed = || {
+        GenError::new(
+            "worker_changed",
+            "the worker was changed while this ran, so the result was not recorded; read it again",
+        )
+    };
+    *idx = workers
+        .iter()
+        .position(|x| x["worker_id"] == before["worker_id"])
+        .ok_or_else(changed)?;
+    let now = &workers[*idx];
+    if now["state"] != before["state"] {
+        return Err(changed());
+    }
+    *w = own_changes_on(&before, w, now);
+    Ok(result)
+}
+
+/// `now` with what differs between `before` and `mine`; events are only ever added.
+fn own_changes_on(before: &Value, mine: &Value, now: &Value) -> Value {
+    let mut out = now.clone();
+    let (Some(fields), Some(mine)) = (out.as_object_mut(), mine.as_object()) else {
+        return out;
+    };
+    for (key, value) in mine {
+        if before.get(key) == Some(value) {
+            continue;
+        }
+        match (key.as_str(), value.as_array()) {
+            ("events", Some(all)) => {
+                let old = before[key].as_array().map_or(0, Vec::len);
+                if let Some(events) = fields
+                    .entry(key)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                {
+                    events.extend(all.iter().skip(old).cloned());
+                }
+            }
+            _ => {
+                fields.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    out
+}
+
+fn worker_action_locked(
+    ctx: &Context,
+    input: &Value,
+    records: &mut Option<rental::RentalLock>,
+) -> GenResult<Value> {
     let action = input["action"].as_str().unwrap_or_default();
     let mut workers = load_workers(ctx)?;
 
@@ -132,7 +207,7 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
     }
 
     let id = input["worker_id"].as_str().unwrap_or_default();
-    let idx = workers
+    let mut idx = workers
         .iter()
         .position(|w| w["worker_id"].as_str() == Some(id))
         .ok_or_else(|| GenError::new("worker_not_found", format!("no such worker: {id}")))?;
@@ -166,7 +241,9 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
                 return Err(GenError::new("budget_exceeded", "worker budget reached"));
             }
             worker_event(&mut w, "stage", &state, "staging", Value::Null);
-            match drv.stage(&w) {
+            match with_records_unlocked(ctx, records, &mut workers, &mut idx, &mut w, |w| {
+                drv.stage(w)
+            })? {
                 Ok(receipt) => {
                     accrue(&mut w, input);
                     worker_event(&mut w, "stage", "staging", "staged", receipt);
@@ -189,7 +266,9 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
             if matches!(state.as_str(), "terminated") {
                 return Err(GenError::new("bad_state", "worker is terminated"));
             }
-            match drv.reconnect(&w) {
+            match with_records_unlocked(ctx, records, &mut workers, &mut idx, &mut w, |w| {
+                drv.reconnect(w)
+            })? {
                 Ok(r) => worker_event(&mut w, "reconnect", &state, &state, r),
                 Err(e) => {
                     worker_event(
@@ -218,7 +297,9 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
             if over_budget(&w) {
                 return Err(GenError::new("budget_exceeded", "worker budget reached"));
             }
-            match drv.begin(&w) {
+            match with_records_unlocked(ctx, records, &mut workers, &mut idx, &mut w, |w| {
+                drv.begin(w)
+            })? {
                 Ok(r) => {
                     accrue(&mut w, input);
                     if let Some(o) = w.as_object_mut() {
@@ -250,7 +331,9 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
             }
             worker_event(&mut w, "retrieve", &state, "retrieving", Value::Null);
             let dest = ctx.library_dir().join("rented").join(id);
-            match drv.retrieve(&w, &dest) {
+            match with_records_unlocked(ctx, records, &mut workers, &mut idx, &mut w, |w| {
+                drv.retrieve(w, &dest)
+            })? {
                 Ok(files) => {
                     let count = files.len();
                     w["outputs"] = json!(files);
@@ -504,7 +587,9 @@ fn worker_action_locked(ctx: &Context, input: &Value) -> GenResult<Value> {
             } else if drv.name() == "vast" && !w["rental"].is_object() {
                 teardown_legacy_vast(ctx, &mut w)
             } else {
-                drv.teardown(&w)
+                with_records_unlocked(ctx, records, &mut workers, &mut idx, &mut w, |w| {
+                    drv.teardown(w)
+                })?
             };
             match result {
                 Ok(mut r) => {
@@ -560,6 +645,41 @@ mod register_workdir_tests {
                 .expect_err("refused");
             assert_eq!(e.code, "invalid_spec", "{}", e.message);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod records_unlocked_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn remote_work_leaves_the_records_unlocked_and_keeps_what_others_wrote() {
+        let dir = std::env::temp_dir().join(format!("rightkit-unlocked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = Context::new(dir.clone());
+        save_workers(
+            &ctx,
+            &[json!({"worker_id": "w1", "state": "configured", "events": []})],
+        )
+        .unwrap();
+        let mut records = Some(rental::RentalLock::acquire(&ctx, Duration::from_secs(1)).unwrap());
+        let mut workers = load_workers(&ctx).unwrap();
+        let mut idx = 0;
+        let mut w = workers[0].clone();
+        worker_event(&mut w, "stage", "configured", "staging", Value::Null);
+        with_records_unlocked(&ctx, &mut records, &mut workers, &mut idx, &mut w, |_| {
+            let _other = rental::RentalLock::acquire(&ctx, Duration::from_secs(1))
+                .expect("the records are free");
+            let mut all = load_workers(&ctx).unwrap();
+            all[0]["accrued_usd"] = json!(2.0);
+            save_workers(&ctx, &all).unwrap();
+        })
+        .unwrap();
+        assert_eq!(w["accrued_usd"], json!(2.0));
+        assert_eq!(w["state"], json!("staging"));
+        assert_eq!(w["events"].as_array().map(Vec::len), Some(1));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -619,10 +619,25 @@ pub struct RentalLock {
 
 impl RentalLock {
     pub fn acquire(ctx: &Context, wait: Duration) -> GenResult<Self> {
+        Self::acquire_file(ctx, "rentals.lock", wait)
+    }
+
+    /// Held for one whole action on one machine, whose remote part runs with the records
+    /// unlocked. Taken before [`Self::acquire`], never while holding it.
+    pub(crate) fn acquire_machine(ctx: &Context, id: &str, wait: Duration) -> GenResult<Self> {
+        let name: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .take(80)
+            .collect();
+        Self::acquire_file(ctx, &format!("worker-{name}.lock"), wait)
+    }
+
+    fn acquire_file(ctx: &Context, name: &str, wait: Duration) -> GenResult<Self> {
         let dir = ctx.locks_dir();
         rightkit_fs::ensure_private_dir(&dir)
             .map_err(|e| GenError::new("io", format!("create {}: {e}", dir.display())))?;
-        let path = dir.join("rentals.lock");
+        let path = dir.join(name);
         // `Flock` (not the default record lock) so threads of this process exclude each other too.
         match rightkit_fs::FileLock::try_lock_with(&path, rightkit_fs::LockKind::Flock, wait) {
             Ok(lock) => Ok(Self { _lock: lock }),
