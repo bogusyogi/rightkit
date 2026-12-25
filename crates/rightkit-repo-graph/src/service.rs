@@ -1536,6 +1536,8 @@ impl NativeService {
         if owner {
             self.dedup_executions.fetch_add(1, Ordering::Relaxed);
         }
+        // A refresh reads the files as they are now: its answer is never kept for a later caller.
+        let reusable = request.method != Operation::Refresh;
         let dispatch_started = Instant::now();
         let response = self.operation.dispatch(request, cancellation);
         if dispatch_started.elapsed() >= Duration::from_millis(500) {
@@ -1551,7 +1553,7 @@ impl NativeService {
         if let Some(key) = dedup_key {
             if let Ok(mut state) = self.dedup.lock() {
                 state.inflight.remove(&key);
-                if owner && response.ok {
+                if owner && response.ok && reusable {
                     if state.completed.len() >= 32 {
                         if let Some(oldest) = state.completed.keys().next().cloned() {
                             state.completed.remove(&oldest);

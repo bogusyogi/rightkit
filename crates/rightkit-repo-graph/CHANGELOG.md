@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed** (not compiled): the resident service no longer answers a refresh with the stored answer of an identical earlier one, after the files changed.
+
 - **Fixed** (not compiled): findings were always reported `current`; they are `stale` when the files changed after the build. `paths: ["."]` no longer filters everything away.
 
 - The candidate ceiling follows the contract's `u64`. Not compiled. (RightKit audit.)
