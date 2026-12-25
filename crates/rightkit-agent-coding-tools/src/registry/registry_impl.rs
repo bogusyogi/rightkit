@@ -1198,7 +1198,7 @@ pub(crate) const BUILTIN_CAPABILITY_META: &[(&str, &str, bool)] = &[
     ("wasm_compute", "Run a module under explicit memory, fuel/step, and wall-clock bounds; unavailable when no WASM runtime is configured.", false),
     ("web_extract", "Run an installed web extraction/scraping CLI against a URL and return its output.", false),
     ("web_search", "Search the web via keyless DuckDuckGo by default, or configured Brave/Tavily/Exa/TinyFish (default 10 results, max 20). Returns title+snippet+url.", true),
-    ("workspace_checkpoint", "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked+untracked file into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. Fail: not a git repo, unknown checkpoint_id, corrupt tree.", false),
+    ("workspace_checkpoint", "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. The oldest automatic ones are removed beyond 200 snapshots or 2 GiB. Fail: not a git repo, unknown checkpoint_id, corrupt tree.", false),
     ("worktree_enter", "Create a git worktree for a branch, enabling isolated work without switching branches. Runs `git worktree add {path} {branch}`. Uses a temp dir if no path given. Returns the worktree path.", false),
     ("worktree_exit", "Remove a git worktree at the given path. Runs `git worktree remove {path}`. Returns 'Worktree removed: {path}' on success.", false),
     ("write_file", "Write content to a file (creates or overwrites). Auto-creates parent directories. Fail if path escapes workspace or permission denied.", false),
@@ -1467,6 +1467,67 @@ mod mobile_capability_gate_tests {
         assert!(!has(&reg, "ask_user"));
         assert!(!has(&reg, "exit_plan_mode"));
         assert!(!has(&reg, "spawn_subagent"));
+    }
+
+    #[test]
+    fn every_built_in_tool_states_what_it_acts_on() {
+        let missing: Vec<String> = ToolRegistry::builtin_tool_factories()
+            .into_iter()
+            .flat_map(|(name, _, factory)| {
+                let schema = factory()
+                    .map(|tool| tool.input_schema())
+                    .unwrap_or_default();
+                crate::tool_statement::unstated(name, &schema)
+            })
+            .collect();
+        assert!(missing.is_empty(), "add to tool_statement.rs: {missing:?}");
+    }
+
+    /// Auto-safe mode allows a call whose class is not known, so a tool that runs what the model
+    /// wrote must have a class for such a call.
+    #[test]
+    fn every_built_in_tool_that_runs_a_command_has_a_class_that_is_judged() {
+        use rightkit_agent_policy::CapabilityClass::{Media, ProcessControl, Shell};
+        let calls = [
+            ("shell", serde_json::json!({"command": "x"})),
+            ("powershell", serde_json::json!({"command": "x"})),
+            ("task_create", serde_json::json!({"command": "x"})),
+            (
+                "schedule_cron",
+                serde_json::json!({"operation": "register", "mode": "scriptOnly", "prompt": "x"}),
+            ),
+            (
+                "repl",
+                serde_json::json!({"operation": "eval", "code": "x"}),
+            ),
+            (
+                "process",
+                serde_json::json!({"operation": "input", "input": "x"}),
+            ),
+            ("ocr", serde_json::json!({"binary": "x"})),
+            ("web_extract", serde_json::json!({"binary": "x"})),
+            ("media_fetch", serde_json::json!({"binary": "x"})),
+            ("ffmpeg_extract", serde_json::json!({"binary": "x"})),
+        ];
+        // The engine judges each call that a program makes, not the program.
+        let programs = ["exec", "run_program"];
+        for (name, _, factory) in ToolRegistry::builtin_tool_factories() {
+            let Some(tool) = factory() else { continue };
+            let Some((_, args)) = calls.iter().find(|(known, _)| *known == name) else {
+                assert!(
+                    programs.contains(&name) || !crate::tool_statement::runs_commands(name),
+                    "{name}: add a call that runs a command to this test"
+                );
+                continue;
+            };
+            let stated = crate::tool_statement::state(name, args).unwrap();
+            assert_eq!(stated.commands, ["x"], "{name}");
+            let class = tool.capability_class_for(args).or(tool.capability_class());
+            assert!(
+                matches!(class, Some(Shell | ProcessControl | Media)),
+                "{name}: {class:?}"
+            );
+        }
     }
 
     #[test]

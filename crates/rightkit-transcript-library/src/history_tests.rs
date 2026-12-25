@@ -26,6 +26,21 @@ fn memory_store_updates_transcript_by_id() {
 }
 
 #[test]
+fn words_since_counts_only_delivered_rows_in_the_window() {
+    let row = |id: &str, outcome, at| {
+        let mut record =
+            DeliveryRecord::new(id, "one  two\nthree", outcome, TargetSnapshot::empty());
+        record.delivered_at_ms = at;
+        record
+    };
+    let mut s = MemoryHistoryStore::default();
+    s.push(row("old", DeliveryOutcome::Pasted, 99)).unwrap();
+    s.push(row("cancelled", DeliveryOutcome::Cancelled, 100))
+        .unwrap();
+    s.push(row("new", DeliveryOutcome::Pasted, 100)).unwrap();
+    assert_eq!(s.words_since(100).unwrap(), 3);
+}
+#[test]
 fn trim_caps_at_max() {
     let mut v: Vec<DeliveryRecord> = (0..MAX_HISTORY_ITEMS + 50)
         .map(|i| rec(&format!("id-{i}")))

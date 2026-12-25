@@ -82,11 +82,45 @@ fn memory_lines(host: &MemoryHost) -> Result<Vec<Value>, String> {
     }
     result.map_err(|(_, message)| message)?;
     let text = text.map_err(|e| e.to_string())?;
-    Ok(text
-        .lines()
+    parsed(&text)
+}
+
+/// One line that cannot be read fails the export: its memory would count as deleted.
+fn parsed(text: &str) -> Result<Vec<Value>, String> {
+    text.lines()
         .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect())
+        .map(|line| {
+            serde_json::from_str(line)
+                .map_err(|_| "Membrane exported a line that is not JSON".to_string())
+        })
+        .collect()
+}
+
+fn live(lines: &[Value]) -> HashSet<&str> {
+    lines
+        .iter()
+        .filter(|line| line["content"].is_string())
+        .filter_map(|line| line["id"].as_str())
+        .collect()
+}
+
+/// Drops the book's copies of received rows when Membrane lost its memories. A copy that Membrane had
+/// refused would otherwise still be listed, and the lost ones beside it would count as deleted.
+fn forget_when_lost(book: &mut Book, lines: &[Value]) {
+    if lost(book, lines) {
+        book.received.clear();
+    }
+}
+
+/// Whether the book knows memories and Membrane has none of them any more.
+fn lost(book: &Book, lines: &[Value]) -> bool {
+    let live = live(lines);
+    let mut known = book
+        .published
+        .keys()
+        .chain(book.received.values().filter_map(|r| r.memory.as_ref()))
+        .peekable();
+    known.peek().is_some() && !known.any(|memory| live.contains(memory.as_str()))
 }
 
 fn travels(line: &Value) -> bool {
@@ -105,7 +139,7 @@ fn memory_item_id(line: &Value) -> Option<String> {
     ]))
 }
 
-fn texts<'a>(list: &'a Value) -> impl Iterator<Item = &'a Value> {
+fn texts(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
 }
 
@@ -150,28 +184,30 @@ fn repository_lines(scope: &str, bodies: &[&str]) -> Option<&'static str> {
     if !folder.ancestors().any(|dir| dir.join(".git").exists()) {
         return None;
     }
-    let mut args: Vec<String> = vec!["-C".into(), folder.to_string_lossy().into_owned()];
-    args.extend(
-        [
-            "grep",
-            "-h",
-            "-o",
-            "-I",
-            "-F",
-            "--no-line-number",
-            "--no-column",
-            "--no-color",
-            "-f",
-            "-",
-        ]
-        .map(str::to_owned),
-    );
+    let args = [
+        "grep",
+        "-h",
+        "-o",
+        "-I",
+        "-F",
+        "--no-line-number",
+        "--no-column",
+        "--no-color",
+        "-f",
+        "-",
+    ];
     let patterns = lines.into_iter().collect::<Vec<_>>().join("\n");
-    let options = rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(20))
+    let options = rightkit_child_process::CaptureOptions::new()
+        .timeout(std::time::Duration::from_secs(20))
         .stdout_cap(1024 * 1024)
         .stderr_cap(64 * 1024);
-    let found =
-        rightkit_child_process::run_with_stdin("git", args, patterns.as_bytes(), &options).ok();
+    let found = rightkit_child_process::run_git_read_with_stdin(
+        &folder,
+        args,
+        Some(patterns.as_bytes()),
+        &options,
+    )
+    .ok();
     match found {
         Some(done) if !done.timed_out && matches!(done.status.code(), Some(0 | 1)) => {
             let matched: BTreeSet<&[u8]> = done
@@ -430,6 +466,7 @@ impl Rows for MemoryRows {
         let _held = hold_book();
         let mut lines = memory_lines(&self.0)?;
         let mut book = load_book(&self.0)?;
+        forget_when_lost(&mut book, &lines);
         let retry: Vec<Row> = book
             .received
             .iter()
@@ -445,11 +482,7 @@ impl Rows for MemoryRows {
             take_in(&self.0, &mut book, &retry, &lines)?;
             lines = memory_lines(&self.0)?;
         }
-        let live: HashSet<&str> = lines
-            .iter()
-            .filter(|line| line["content"].is_string())
-            .filter_map(|line| line["id"].as_str())
-            .collect();
+        let live = live(&lines);
         book.received.retain(|_, received| {
             received
                 .memory
@@ -546,6 +579,7 @@ impl Rows for MemoryRows {
         let _held = hold_book();
         let mut book = load_book(&self.0)?;
         let lines = memory_lines(&self.0)?;
+        forget_when_lost(&mut book, &lines);
         take_in(&self.0, &mut book, rows, &lines)
     }
 
@@ -597,4 +631,50 @@ impl Rows for MemoryRows {
 fn owner_key_file(host: &MemoryHost) -> Result<String, String> {
     let out = membrane(host, &["memory", "provenance-key"], &[]).map_err(|(_, message)| message)?;
     answered(&out, "path").ok_or_else(|| "Membrane named no owner key file".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_cannot_be_read_fails_the_export() {
+        assert_eq!(parsed("{\"id\":\"a\"}\n\n").map(|lines| lines.len()), Ok(1));
+        assert!(parsed("{\"id\":\"a\"}\n{\"id\":").is_err());
+    }
+
+    #[test]
+    fn memories_are_lost_only_when_none_that_was_known_is_left() {
+        let mut book = Book::default();
+        assert!(!lost(&book, &[]));
+        for memory in ["a", "b"] {
+            let sent = Published {
+                row: memory.to_string(),
+                created_ms: 1,
+                updated_ms: 1,
+                body: String::new(),
+                confirmed: true,
+            };
+            book.published.insert(memory.to_string(), sent);
+        }
+        let held = |id: &str| json!({ "id": id, "content": "text" });
+        assert!(!lost(&book, &[held("a")]));
+        assert!(lost(&book, &[]));
+        assert!(lost(&book, &[held("new")]));
+
+        let refused = Received {
+            memory: None,
+            folded: None,
+            copy: false,
+            refusals: 1,
+            created_ms: 1,
+            updated_ms: 1,
+            body: String::new(),
+        };
+        book.received.insert("r".to_string(), refused);
+        forget_when_lost(&mut book, &[held("a")]);
+        assert_eq!(book.received.len(), 1);
+        forget_when_lost(&mut book, &[]);
+        assert!(book.received.is_empty());
+    }
 }

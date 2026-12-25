@@ -1,6 +1,8 @@
 //! `workspace_checkpoint` — whole-workspace snapshot/restore via a private
 //! (unattached) git index, producing `write-tree`/`commit-tree` objects that
-//! never touch the repository's real index, working `HEAD`, or refs.
+//! never touch the repository's real index, working `HEAD`, or branches. Each
+//! checkpoint has a ref of its own, `refs/<slug>/checkpoints/<id>`, so
+//! `git gc` keeps its commit.
 //!
 //! Donor lineage: cline `sdk/packages/core/src/hooks/checkpoint-hooks.ts` +
 //! `sdk/packages/core/src/session/checkpoint-restore.ts` (VG-005). The donor
@@ -42,6 +44,7 @@
 //! recovery is always "restore forward to another checkpoint," never "repair
 //! a half-restored tree by hand."
 
+mod limit;
 mod store;
 
 use crate::context::ToolContext;
@@ -50,7 +53,8 @@ use crate::tool_trait::{Tool, ToolResult};
 use git2::{Index, IndexAddOption, ObjectType, Repository};
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 pub use store::{CheckpointRecord, CheckpointStore};
 
@@ -78,7 +82,7 @@ impl Tool for WorkspaceCheckpointTool {
     }
 
     fn description(&self) -> &str {
-        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked+untracked file into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
+        "Whole-workspace snapshot/restore via a private git index: create(label?) snapshots every tracked file, ignored or not, and every untracked file that is not ignored into a write-tree/commit-tree object without moving HEAD; restore(checkpoint_id) transactionally re-applies a prior snapshot (validated fully in memory before any file is touched); list() enumerates snapshots. The oldest automatic ones are removed beyond 200 snapshots or 2 GiB. Fail: not a git repo, unknown checkpoint_id, corrupt tree."
     }
 
     fn input_schema(&self) -> Value {
@@ -138,7 +142,7 @@ impl Tool for WorkspaceCheckpointTool {
         let store = CheckpointStore::new(&ctx.workspace_root);
 
         match operation {
-            "create" => create_checkpoint(&repo, &store, args["label"].as_str()),
+            "create" => create_checkpoint(&repo, &store, args["label"].as_str(), None),
             "restore" => {
                 let checkpoint_id = match args["checkpoint_id"].as_str() {
                     Some(id) => id,
@@ -158,7 +162,7 @@ impl Tool for WorkspaceCheckpointTool {
                     }
                     Ok(None) => ToolResult::error(match turn {
                         Some(turn) => format!(
-                            "No per-turn checkpoint recorded for session {session_id} turn {turn}"
+                            "No per-turn checkpoint recorded for session {session_id} turn {turn} (the oldest are removed when there are too many)"
                         ),
                         None => format!("No per-turn checkpoint recorded for session {session_id}"),
                     }),
@@ -197,9 +201,6 @@ fn authorize(ctx: &ToolContext, read_only: bool) -> Result<(), String> {
     }
 }
 
-/// Snapshot the entire workspace (tracked + untracked, respecting
-/// `.gitignore`) into a `write-tree`/`commit-tree` object using a private,
-/// unattached `git2::Index` so the repository's real index and `HEAD` are
 /// Make checkpoint create/restore byte-exact: pin line-ending conversion off for
 /// this repository handle only (an in-memory, highest-priority config layer; the
 /// repository's own config on disk is never modified). Without this a global
@@ -236,11 +237,126 @@ fn restore_real_index(repo: &Repository) {
     }
 }
 
-/// never touched. Mirrors cline `checkpoint-hooks.ts`'s shadow-commit shape.
+/// Fill the empty private index with everything git tracks: HEAD's tree, and
+/// each path of the real index that is on disk. Scanning the workspace alone
+/// skips a tracked file that matches `.gitignore`, and a restore then deletes
+/// it, because HEAD or the real index has it and the checkpoint has not.
+/// `overwritten` is the tree a restore is about to write: its files on disk
+/// are kept too, also those git no longer tracks.
+fn seed_with_tracked(
+    repo: &Repository,
+    workdir: &Path,
+    overwritten: Option<&git2::Tree>,
+    index: &mut Index,
+) -> Result<(), git2::Error> {
+    match repo.head() {
+        Ok(head) => index.read_tree(&head.peel_to_tree()?)?,
+        Err(error)
+            if matches!(
+                error.code(),
+                git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
+            ) => {}
+        Err(error) => return Err(error),
+    }
+    let seeded: HashSet<PathBuf> = file_paths(index).into_iter().collect();
+    // libgit2 cannot read a split or a sparse index. A restore then does not
+    // see the staged files either, so it does not remove them.
+    match Index::open(&repo.path().join("index")) {
+        Ok(staged) => {
+            for path in file_paths(&staged) {
+                if !seeded.contains(&path) && is_file(&workdir.join(&path)) {
+                    index.add_path(&path)?;
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "checkpoint without the staged-only files"),
+    }
+    if let Some(tree) = overwritten {
+        let mut target = Index::new()?;
+        target.read_tree(tree)?;
+        let mut in_the_way = Vec::new();
+        for path in file_paths(&target) {
+            files_in_the_way(workdir, &path, &mut in_the_way)?;
+        }
+        for path in in_the_way {
+            if !seeded.contains(&path) {
+                index.add_path(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The paths of `index` without its submodules.
+fn file_paths(index: &Index) -> Vec<PathBuf> {
+    index
+        .iter()
+        .filter(|entry| entry.mode != u32::from(git2::FileMode::Commit))
+        .map(|entry| path_from_git(entry.path))
+        .collect()
+}
+
+#[cfg(unix)]
+fn path_from_git(path: Vec<u8>) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(path).into()
+}
+
+#[cfg(not(unix))]
+fn path_from_git(path: Vec<u8>) -> PathBuf {
+    String::from_utf8_lossy(&path).into_owned().into()
+}
+
+/// Whether `path` is there and is not a directory. A link counts as a file.
+fn is_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_dir())
+}
+
+/// Every file on disk that goes when `path` is written: the file itself, a
+/// file or link where a parent directory of `path` must be, or all files of a
+/// directory of that name.
+fn files_in_the_way(
+    workdir: &Path,
+    path: &Path,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), git2::Error> {
+    // The last one is the topmost: nothing below a link belongs to the workspace.
+    let file = path
+        .ancestors()
+        .filter(|part| !part.as_os_str().is_empty())
+        .filter(|part| is_file(&workdir.join(part)))
+        .last();
+    if let Some(file) = file {
+        if found.last().is_none_or(|known| known != file) {
+            found.push(file.to_path_buf());
+        }
+        return Ok(());
+    }
+    let on_disk = workdir.join(path);
+    if !on_disk.is_dir() {
+        return Ok(());
+    }
+    let unreadable = |error: std::io::Error| {
+        git2::Error::from_str(&format!("cannot read {}: {error}", on_disk.display()))
+    };
+    for entry in std::fs::read_dir(&on_disk).map_err(unreadable)? {
+        let name = entry.map_err(unreadable)?.file_name();
+        if name != ".git" {
+            files_in_the_way(workdir, &path.join(name), found)?;
+        }
+    }
+    Ok(())
+}
+
+/// Snapshot the workspace (every tracked file, and the untracked ones that
+/// `.gitignore` does not name) into a `write-tree`/`commit-tree` object using a
+/// private `git2::Index`, so the repository's real index and `HEAD` are never
+/// touched. Mirrors cline `checkpoint-hooks.ts`'s shadow-commit shape.
 fn create_checkpoint(
     repo: &Repository,
     store: &CheckpointStore,
     label: Option<&str>,
+    overwritten: Option<&git2::Tree>,
 ) -> ToolResult {
     // The "private index" the donor's shadow-repo trick relies on: writing to
     // it must not disturb whatever the user has staged in the real index.
@@ -251,6 +367,9 @@ fn create_checkpoint(
     // scan instead, then hand the repository its real index back. The real
     // `.git/index` is never written, so the user's staged state is untouched
     // either way.
+    let Some(workdir) = repo.workdir() else {
+        return ToolResult::error("Repository has no working directory (bare repo)");
+    };
     pin_exact_bytes(repo);
     let private_index_path = repo.path().join(format!(
         "{}-checkpoint.index",
@@ -270,8 +389,8 @@ fn create_checkpoint(
     // paths behind, which would make a checkpoint resurrect files removed
     // from the workspace. `update_all` removes those absent paths while
     // leaving the repository's real index untouched.
-    let tree_result = index
-        .update_all(["*"].iter(), None)
+    let tree_result = seed_with_tracked(repo, workdir, overwritten, &mut index)
+        .and_then(|()| index.update_all(["*"].iter(), None))
         .and_then(|()| index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None))
         .and_then(|()| index.write_tree_to(repo));
     restore_real_index(repo);
@@ -321,24 +440,40 @@ fn create_checkpoint(
     };
 
     // `update_ref: None` is the load-bearing detail: this commit object is
-    // written to the object database but no branch/ref is moved, so HEAD and
-    // the user's real branch state are untouched — a pure snapshot.
+    // written to the object database but no branch is moved, so HEAD and the
+    // user's real branch state are untouched — a pure snapshot.
     let commit_oid = match repo.commit(None, &signature, &signature, &message, &tree, &parent_refs)
     {
         Ok(oid) => oid,
         Err(error) => return ToolResult::error(format!("commit-tree failed: {error}")),
     };
 
+    // Without a ref the commit is unreachable, and `git gc` deletes it.
+    if let Err(error) = repo.reference(
+        &limit::ref_name(&slug, &commit_oid.to_string()),
+        commit_oid,
+        true,
+        "checkpoint",
+    ) {
+        return ToolResult::error(format!("Failed to keep the checkpoint commit: {error}"));
+    }
+
+    let previous = store.list().unwrap_or_default().pop();
     let record = CheckpointRecord {
         id: commit_oid.to_string(),
         commit_oid: commit_oid.to_string(),
         parent_oid,
         label: label.map(str::to_string),
         created_at_unix: current_unix_time(),
+        sequence: previous.map_or(0, |record| record.sequence) + 1,
     };
 
     if let Err(error) = store.append(&record) {
         return ToolResult::error(format!("Failed to persist checkpoint record: {error}"));
+    }
+    // Not in the middle of a restore: it still needs the checkpoint it restores.
+    if overwritten.is_none() {
+        limit::enforce(repo, store, &slug, &record.id);
     }
 
     ToolResult::ok(format!(
@@ -397,16 +532,23 @@ fn restore_checkpoint(
     }
     // The restore removes every file made since the checkpoint, so snapshot the workspace as it is now
     // first: a restore can then be undone by restoring that snapshot.
-    let safety = create_checkpoint(repo, store, Some(&format!("before-restore:{}", record.id)));
-    let safety_id = (!safety.is_error)
-        .then(|| {
-            safety
-                .content
-                .strip_prefix("Checkpoint created: ")
-                .and_then(|rest| rest.split_whitespace().next())
-                .map(str::to_string)
-        })
-        .flatten();
+    let safety = create_checkpoint(
+        repo,
+        store,
+        Some(&format!("{}{}", limit::BEFORE_RESTORE, record.id)),
+        Some(&tree),
+    );
+    if safety.is_error {
+        return ToolResult::error(format!(
+            "Restore not started: the workspace as it is now could not be saved first: {}",
+            safety.content
+        ));
+    }
+    let safety_id = safety
+        .content
+        .strip_prefix("Checkpoint created: ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(str::to_string);
     let mut index = match Index::new() {
         Ok(index) => index,
         Err(error) => return ToolResult::error(format!("Failed to create private index: {error}")),
@@ -428,7 +570,12 @@ fn restore_checkpoint(
         provenance,
         || {
             let mut checkout = git2::build::CheckoutBuilder::new();
-            checkout.force().remove_untracked(true).target_dir(workdir);
+            // The real index stays as the user staged it.
+            checkout
+                .force()
+                .remove_untracked(true)
+                .update_index(false)
+                .target_dir(workdir);
             repo.checkout_index(Some(&mut index), Some(&mut checkout))
                 .map_err(|error| format!(
                     "Restore failed during checkout (workspace may be partially restored ? restore forward to another checkpoint): {error}"
@@ -501,7 +648,7 @@ pub fn snapshot_turn(
     }
     let store = CheckpointStore::new(workspace_root);
     let label = turn_checkpoint_label(session_id, turn);
-    let result = create_checkpoint(&repo, &store, Some(&label));
+    let result = create_checkpoint(&repo, &store, Some(&label), None);
     if result.is_error {
         return Err(result.content);
     }
@@ -860,7 +1007,7 @@ mod turn_checkpoint_tests {
     use rightkit_agent_policy::{PermissionMode, WorkspaceTrust};
     use tempfile::TempDir;
 
-    fn init_repo_with_head(dir: &Path) -> Repository {
+    pub(super) fn init_repo_with_head(dir: &Path) -> Repository {
         let repo = Repository::init(dir).unwrap();
         {
             let mut config = repo.config().unwrap();
@@ -887,6 +1034,189 @@ mod turn_checkpoint_tests {
             PermissionMode::AcceptEdits,
             WorkspaceTrust::Trusted,
         )
+    }
+
+    /// An ignored file that git tracks: `committed` in HEAD, `staged` only in the index.
+    fn track_ignored_files(repo: &Repository, ws: &Path) {
+        std::fs::write(ws.join(".gitignore"), "*.settings\n").unwrap();
+        std::fs::write(ws.join("committed.settings"), "c0").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(".gitignore")).unwrap();
+        index.add_path(Path::new("committed.settings")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "settings", &tree, &[&parent])
+            .unwrap();
+        std::fs::write(ws.join("staged.settings"), "s0").unwrap();
+        index.add_path(Path::new("staged.settings")).unwrap();
+        index.write().unwrap();
+    }
+
+    #[tokio::test]
+    async fn restore_brings_back_tracked_files_that_gitignore_names_and_keeps_the_staged_state() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        track_ignored_files(&repo, ws);
+        let staged_before = std::fs::read(repo.path().join("index")).unwrap();
+        std::fs::write(ws.join("committed.settings"), "c1").unwrap();
+        std::fs::write(ws.join("staged.settings"), "s1").unwrap();
+        std::fs::write(ws.join("untracked.settings"), "never git's").unwrap();
+        snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+
+        std::fs::write(ws.join("committed.settings"), "c2").unwrap();
+        std::fs::write(ws.join("staged.settings"), "s2").unwrap();
+        let ctx = ctx_for(ws);
+        let restored = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore_turn", "session_id": "sess"}),
+                &ctx,
+            )
+            .await;
+        assert!(!restored.is_error, "{}", restored.content);
+        let read = |name: &str| std::fs::read_to_string(ws.join(name)).unwrap();
+        assert_eq!(read("committed.settings"), "c1");
+        assert_eq!(read("staged.settings"), "s1");
+        assert_eq!(read("untracked.settings"), "never git's");
+        assert_eq!(
+            std::fs::read(repo.path().join("index")).unwrap(),
+            staged_before,
+            "a restore must not rewrite what the user staged"
+        );
+
+        // The state before the restore can be brought back too.
+        let payload: Value = serde_json::from_str(&restored.content).unwrap();
+        let undone = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore", "checkpoint_id": payload["safetyCheckpoint"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(read("committed.settings"), "c2");
+        assert_eq!(read("staged.settings"), "s2");
+    }
+
+    #[tokio::test]
+    async fn a_restore_can_be_undone_for_a_file_git_stopped_tracking() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        track_ignored_files(&repo, ws);
+        snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("committed.settings")).unwrap();
+        index.remove_path(Path::new("staged.settings")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        let parent = repo.head().unwrap().peel_to_commit().unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "untrack", &tree, &[&parent])
+            .unwrap();
+        std::fs::write(ws.join("committed.settings"), "edited later").unwrap();
+
+        let ctx = ctx_for(ws);
+        let restored = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore_turn", "session_id": "sess"}),
+                &ctx,
+            )
+            .await;
+        assert!(!restored.is_error, "{}", restored.content);
+        let payload: Value = serde_json::from_str(&restored.content).unwrap();
+        let undone = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore", "checkpoint_id": payload["safetyCheckpoint"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("committed.settings")).unwrap(),
+            "edited later"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restore_can_be_undone_where_ignored_files_took_the_place_of_a_tracked_one() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        track_ignored_files(&repo, ws);
+        snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+        std::fs::remove_file(ws.join("a.txt")).unwrap();
+        std::fs::create_dir(ws.join("a.txt")).unwrap();
+        std::fs::write(ws.join("a.txt/local.settings"), "mine").unwrap();
+
+        let ctx = ctx_for(ws);
+        let restored = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore_turn", "session_id": "sess"}),
+                &ctx,
+            )
+            .await;
+        assert!(!restored.is_error, "{}", restored.content);
+        assert_eq!(std::fs::read_to_string(ws.join("a.txt")).unwrap(), "v0");
+        let payload: Value = serde_json::from_str(&restored.content).unwrap();
+        let undone = WorkspaceCheckpointTool
+            .execute(
+                json!({"operation": "restore", "checkpoint_id": payload["safetyCheckpoint"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("a.txt/local.settings")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn everything_a_restored_path_replaces_is_found() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        std::fs::create_dir_all(ws.join("out/deep")).unwrap();
+        std::fs::write(ws.join("out/deep/a.log"), "a").unwrap();
+        std::fs::write(ws.join("notes"), "n").unwrap();
+        let found = |path: &str| {
+            let mut found = Vec::new();
+            files_in_the_way(ws, Path::new(path), &mut found).unwrap();
+            found
+        };
+        assert_eq!(found("out"), [Path::new("out").join("deep").join("a.log")]);
+        assert_eq!(found("notes/today.md"), [PathBuf::from("notes")]);
+        assert_eq!(found("notes"), [PathBuf::from("notes")]);
+        assert!(found("absent/file").is_empty());
+    }
+
+    #[test]
+    fn a_checkpoint_leaves_out_a_tracked_file_that_was_deleted() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        std::fs::write(ws.join("b.txt"), "new").unwrap();
+        std::fs::remove_file(ws.join("a.txt")).unwrap();
+        let id = snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+        let commit = repo.find_commit(git2::Oid::from_str(&id).unwrap()).unwrap();
+        let tree = commit.tree().unwrap();
+        assert!(tree.get_name("a.txt").is_none());
+        assert!(tree.get_name("b.txt").is_some());
+    }
+
+    #[test]
+    fn a_checkpoint_has_a_ref_so_git_gc_keeps_it() {
+        let temp = TempDir::new().unwrap();
+        let ws = temp.path();
+        let repo = init_repo_with_head(ws);
+        let id = snapshot_turn(ws, "sess", 1).unwrap().expect("snapshot");
+        let slug = crate::host_names::agent_slug();
+        let kept = repo
+            .find_reference(&format!("refs/{slug}/checkpoints/{id}"))
+            .unwrap();
+        assert_eq!(kept.target().unwrap().to_string(), id);
     }
 
     #[test]
@@ -1009,6 +1339,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: Some(label.to_string()),
                     created_at_unix: 1,
+                    sequence: 0,
                 })
                 .unwrap();
         }
@@ -1035,6 +1366,7 @@ mod turn_checkpoint_tests {
                     parent_oid: None,
                     label: label.map(str::to_string),
                     created_at_unix: at,
+                    sequence: 0,
                 })
                 .unwrap();
         }

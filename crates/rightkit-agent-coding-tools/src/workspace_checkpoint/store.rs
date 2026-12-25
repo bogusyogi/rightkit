@@ -15,6 +15,9 @@ pub struct CheckpointRecord {
     pub parent_oid: Option<String>,
     pub label: Option<String>,
     pub created_at_unix: u64,
+    /// Its place in the order they were made, whatever the clock says; 0 in an older record.
+    #[serde(default)]
+    pub sequence: u64,
 }
 
 pub struct CheckpointStore {
@@ -50,6 +53,16 @@ impl CheckpointStore {
             .map_err(|error| format!("Failed to write checkpoint record: {error}"))
     }
 
+    /// Forget a checkpoint. One that is not there is already forgotten.
+    pub(super) fn remove(&self, id: &str) -> Result<(), String> {
+        match std::fs::remove_file(self.dir.join(format!("{}.json", sanitize(id)))) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("Failed to remove checkpoint record: {error}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn find(&self, id: &str) -> Result<Option<CheckpointRecord>, String> {
         let path = self.dir.join(format!("{}.json", sanitize(id)));
         if !path.exists() {
@@ -76,14 +89,18 @@ impl CheckpointStore {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let bytes = std::fs::read(&path)
-                .map_err(|error| format!("Failed to read checkpoint record: {error}"))?;
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                // Removed by the limit of another process in the meantime.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("Failed to read checkpoint record: {error}")),
+            };
             let record: CheckpointRecord = serde_json::from_slice(&bytes).map_err(|error| {
                 format!("Corrupt checkpoint record at {}: {error}", path.display())
             })?;
             records.push(record);
         }
-        records.sort_by_key(|record| record.created_at_unix);
+        records.sort_by_key(|record| (record.sequence, record.created_at_unix));
         Ok(records)
     }
 }
@@ -109,6 +126,7 @@ mod tests {
             parent_oid: None,
             label: Some("test".to_string()),
             created_at_unix: 42,
+            sequence: 0,
         };
         store.append(&record).unwrap();
         let found = store.find("abc123").unwrap().unwrap();
@@ -133,6 +151,7 @@ mod tests {
                 parent_oid: None,
                 label: None,
                 created_at_unix: 200,
+                sequence: 0,
             })
             .unwrap();
         store
@@ -142,6 +161,7 @@ mod tests {
                 parent_oid: None,
                 label: None,
                 created_at_unix: 100,
+                sequence: 0,
             })
             .unwrap();
         let listed = store.list().unwrap();

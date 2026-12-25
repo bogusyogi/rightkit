@@ -10216,7 +10216,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
- "flate2",
  "futures",
  "git2",
  "globset",
@@ -10245,6 +10244,7 @@ dependencies = [
  "rightkit-llm",
  "rightkit-mcp",
  "rightkit-ocr",
+ "rightkit-pdf",
  "rightkit-sandbox",
  "rightkit-scheduler",
  "rightkit-search",
@@ -13886,11 +13886,13 @@ dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-db",
  "rightkit-fs",
+ "rightkit-job-queue",
  "rightkit-sync",
  "rightkit-time",
  "rightkit-wait",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

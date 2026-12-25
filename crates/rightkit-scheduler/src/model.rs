@@ -98,8 +98,10 @@ impl ScheduleSpec {
                 .ok_or_else(|| "interval duration missing".to_string())?
                 .parse()
                 .map_err(|_| "invalid interval duration".to_string())?;
+            // The `schedule_cron` tool writes `interval:300:` for one without a start.
             let start_unix_ms = parts
                 .next()
+                .filter(|raw| !raw.is_empty())
                 .map(|raw| {
                     raw.parse()
                         .map_err(|_| "invalid interval start timestamp".to_string())

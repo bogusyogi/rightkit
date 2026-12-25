@@ -144,6 +144,7 @@ pub mod tinyfish;
 pub mod todo_write;
 pub mod tool_options;
 pub mod tool_search;
+pub mod tool_statement;
 pub mod tool_trait;
 pub mod tunnel;
 pub mod undo_edit;

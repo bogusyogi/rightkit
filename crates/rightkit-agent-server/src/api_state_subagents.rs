@@ -1305,7 +1305,7 @@ fn confined_worktree_refusal(parent_workspace: &str) -> Option<String> {
     let workspace = std::path::Path::new(parent_workspace);
     rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
         workspace,
-        workspace,
+        &[workspace],
         &workspace.join(rightkit_agent_config::state_dir_name()),
     )
 }
@@ -1316,13 +1316,14 @@ pub(crate) fn plain_worktree_refusal(
     parent_workspace: &str,
     path: &std::path::Path,
 ) -> Option<String> {
-    rightkit_agent_coding_tools::repository_root::worktree_add_refusal(
-        std::path::Path::new(parent_workspace),
-        std::path::Path::new(&crate::api_environments::managed_sandbox_root(
-            parent_workspace,
-        )),
-        path,
-    )
+    let workspace = std::path::Path::new(parent_workspace);
+    let sandbox_root = crate::api_environments::managed_sandbox_root(parent_workspace);
+    let mut granted = vec![std::path::Path::new(&sandbox_root)];
+    // `run_managed_process` opens the workspace beside the sandbox root; Windows has only the root.
+    if !cfg!(windows) {
+        granted.push(workspace);
+    }
+    rightkit_agent_coding_tools::repository_root::worktree_add_refusal(workspace, &granted, path)
 }
 
 /// Two `git worktree add` in one repository at the same moment can fail: one reads the record the

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `HistoryStore::words_since` counts the words dictated since a time over every stored row, not only the newest 200. Additive. Not compiled.
+- The history search reads the words of a dictation only: its text and its text before AI cleanup. It used to read the whole stored record with its field names, so a search for "name" or "target" listed every row, and "Delete all" then removed them. Text with a quote or a line break is found now.
+
 ## 0.1.11
 
 - Terminal delivery also counts as confirmed when one more `[Pasted text #n ...]` marker appears in place of the transcript.

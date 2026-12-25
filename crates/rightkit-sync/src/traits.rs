@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::SyncResult;
 use crate::record::RawRecord;
 
@@ -118,6 +120,27 @@ pub struct RecordOutcome {
     pub server_record: Option<RawRecord>,
 }
 
+/// A record of the zone that is sealed under a key this device does not hold. Only what stands
+/// in clear is known of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadableRecord {
+    pub record_name: String,
+    pub key_version: u32,
+    pub key_id: Option<String>,
+}
+
+/// Where the key of an [`UnreadableRecord`] stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnreadableKey {
+    /// Held by now: the record is fetched again.
+    Arrived,
+    /// Not older than this device's own key: this device may be behind a rotation, so the
+    /// engine sends nothing to the zone.
+    Newer,
+    /// Not held and older than this device's own key: only this record waits.
+    Missing,
+}
+
 /// The cloud zone. Method set mirrors the iOS `CloudSyncService`.
 pub trait Backend: Send + Sync {
     /// Create zone/subscription (idempotent).
@@ -125,6 +148,20 @@ pub trait Backend: Send + Sync {
     /// ONE delta page since `since` (None = first fetch). Report an expired
     /// token as `SyncError::TokenExpired` and a missing zone as `ZoneMissing`.
     fn fetch_changes(&self, since: Option<&[u8]>) -> SyncResult<ChangePage>;
+    /// [`Backend::fetch_changes`] for a caller that remembers what it cannot read, as the engine
+    /// does: a record under a key this device does not hold comes back in the second list instead
+    /// of failing the page. A wrapper around another backend forwards this and
+    /// [`Backend::unreadable_key`]; without them the page fails as `fetch_changes` does.
+    fn fetch_readable_changes(
+        &self,
+        since: Option<&[u8]>,
+    ) -> SyncResult<(ChangePage, Vec<UnreadableRecord>)> {
+        Ok((self.fetch_changes(since)?, Vec::new()))
+    }
+    /// Where the key of a record from that second list stands now. An error fails the pass.
+    fn unreadable_key(&self, _record: &UnreadableRecord) -> SyncResult<UnreadableKey> {
+        Ok(UnreadableKey::Newer)
+    }
     /// Point read, used to obtain a change tag for a known record.
     fn fetch_record(&self, record_name: &str) -> SyncResult<Option<RawRecord>>;
     /// Non-atomic batch save: one outcome per input. `Err` = whole call failed.
@@ -201,7 +238,8 @@ pub type Extras = BTreeMap<String, serde_json::Value>;
 /// (device announcements, request queues, ...).
 pub trait PassHooks: Send + Sync {
     /// Records to write at the start of a pass (e.g. device announce).
-    /// A failure to write them fails the pass.
+    /// A failure to write them fails the pass and drops the changed extras. When the zone only
+    /// takes no writes for now, the pass still brings in what others wrote.
     fn outbound(&self, _extras: &mut Extras) -> Vec<RawRecord> {
         Vec::new()
     }
