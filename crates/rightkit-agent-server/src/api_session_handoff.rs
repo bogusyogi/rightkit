@@ -955,3 +955,26 @@ fn command_err(output: impl Into<String>) -> CommandResult {
         action: CommandAction::None,
     }
 }
+
+#[cfg(test)]
+mod gap_read_tests {
+    use super::*;
+    use crate::daemon::handoff_saga::HandoffCallbacks;
+
+    #[test]
+    fn a_failed_read_of_held_messages_does_not_count_as_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let store = rightkit_agent_engine_storage::Storage::open(&path).unwrap();
+        rightkit_db::rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE handoff_gap_messages")
+            .unwrap();
+        let callbacks = DaemonHandoffCallbacks {
+            live: None,
+            store: &store,
+            epoch: 1,
+        };
+        assert!(callbacks.stop_source("s").is_err());
+    }
+}
