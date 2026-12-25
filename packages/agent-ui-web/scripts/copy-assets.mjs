@@ -1,4 +1,4 @@
-// Copies non-TypeScript assets (CSS, JSON, images, raw text) from src/ to dist/ after tsc.
+// Copies non-TypeScript assets (CSS, JSON, images, raw text, plain scripts) from src/ to dist/ after tsc.
 import { cpSync, readdirSync, statSync, mkdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "src");
 const dist = join(root, "dist");
-const code = /\.(?:[cm]?[jt]sx?)$/;
+const code = /\.[cm]?tsx?$/;
 
 function walk(dir) {
   for (const name of readdirSync(dir)) {

@@ -24,6 +24,10 @@
       "types": "./dist/components/inputBarHelpers.d.ts",
       "import": "./dist/components/inputBarHelpers.js"
     },
+    "./components/useComposer": {
+      "types": "./dist/components/useComposer.d.ts",
+      "import": "./dist/components/useComposer.js"
+    },
     "./components/useTranscriptWindow": {
       "types": "./dist/components/useTranscriptWindow.d.ts",
       "import": "./dist/components/useTranscriptWindow.js"
@@ -32,13 +36,17 @@
       "types": "./dist/markdownParser.d.ts",
       "import": "./dist/markdownParser.js"
     },
-    "./components/UsagePanel": {
-      "types": "./dist/components/UsagePanel.d.ts",
-      "import": "./dist/components/UsagePanel.js"
+    "./contexts/usage": {
+      "types": "./dist/contexts/usage.d.ts",
+      "import": "./dist/contexts/usage.js"
     },
     "./components/diffUtils": {
       "types": "./dist/components/diffUtils.d.ts",
       "import": "./dist/components/diffUtils.js"
+    },
+    "./components/transcriptRules": {
+      "types": "./dist/components/transcriptRules.d.ts",
+      "import": "./dist/components/transcriptRules.js"
     },
     "./contexts/DaemonContext": {
       "types": "./dist/contexts/DaemonContext.d.ts",
@@ -51,7 +59,8 @@
     "./markdownSecurity": {
       "types": "./dist/markdownSecurity.d.ts",
       "import": "./dist/markdownSecurity.js"
-    }
+    },
+    "./offlineShell.js": "./dist/offlineShell.js"
   },
   "files": [
     "dist",
@@ -82,7 +91,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "prepack": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && pnpm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org",

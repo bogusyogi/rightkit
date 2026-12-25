@@ -563,6 +563,8 @@ export function tauriTransport(): ShellTransport {
       const id = internals.transformCallback((e) => handler(e.payload as never));
       const eventId = await internals.invoke<number>('plugin:event|listen', { event, target: { kind: 'Any' }, handler: id });
       return () => {
+        // The webview keeps the callback until the event plugin forgets it, as `@tauri-apps/api` asks it to.
+        (globalThis as { __TAURI_EVENT_PLUGIN_INTERNALS__?: { unregisterListener(event: string, eventId: number): void } }).__TAURI_EVENT_PLUGIN_INTERNALS__?.unregisterListener(event, eventId);
         void internals.invoke('plugin:event|unlisten', { event, eventId });
       };
     },
@@ -1045,3 +1047,4 @@ export type Shell = ReturnType<typeof createShell>;
 
 export * from './concealedClipboard.js';
 export * from './pickers.js';
+export * from './lazyTransport.js';

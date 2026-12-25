@@ -1,7 +1,18 @@
 # Changelog
 
 ## 0.2.0
+- New subpath `components/transcriptRules` (`messageBody`, `approvalToolCallId`) and `diffLineMarker` in `components/diffParse`, moved from a host. Not compiled.
 
+- `markdownParser` exports `listItems`: a list block split back into its items. Not compiled.
+- New subpath `components/useComposer`: the command list, draft and images, slash command or message on submit, and a failed draft given back. The host passes `listCommands` and `runCommand`, from its daemon's generated client. Not compiled.
+- After the stream asked for a resync, the events and approvals missed were skipped, and the next one could be lost too. They are now read from the daemon's log before the stream resumes. Not compiled.
+- An answer could appear twice when a notice was added under it while it was being written. It now stays one row, and text before a tool call keeps its own. Not compiled.
+- The answer did not appear while it was being written, and a stored event could be lost after a live one. Live events are now shown without moving the resume position. Not compiled.
+- Added `useTranscriptSearch`, `matchingMessageIds`, `stepMatch`, `matchCommands`, `filesToAttachments`, `imageFilesFromClipboard`, `visibleDiffLines` and `gutterNumber`.
+- Added `offlineShell.js`, a service worker script that caches the shell the host names, the static files its fallback page names, and never a daemon call.
+- `send` rejects with `UnconfirmedMessageError` when the daemon refuses or does not answer. A repeat keeps its nonce unless the daemon did nothing with the message, and `lateNonce` names one the feed shows after all.
+- Breaking: `components/UsagePanel` is gone; the host draws it. `contexts/usage` holds `UsageState`, `EMPTY_USAGE` and `totalTokens`.
+- Breaking: removed `commandActionKind` and `CommandResult` from `components/inputBarHelpers`; use `runCommand` from `@rightkit/agent-ui-core/lib/daemon`.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - `./styles.css` and the unpublished dev host are gone with the client's page.
 - New subpaths for the Markdown parser, diff parser, input helpers, transcript window, link rule and the daemon and session contexts, so a host can render its own screens.

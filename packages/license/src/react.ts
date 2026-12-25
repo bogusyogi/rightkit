@@ -102,6 +102,13 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 // ---- licence section -----------------------------------------------------------------------------
 
+/** What a platform does with a one-time link code: an activated Mac issues it, a Windows PC redeems it. */
+export const linkCodeRole = (platform: string): 'issue' | 'redeem' | null =>
+  platform === 'macos' ? 'issue' : platform === 'windows' ? 'redeem' : null;
+
+/** A link code's expiry (unix milliseconds) as the viewer's local time of day. */
+export const formatLinkCodeExpiry = (expiresAtMs: number): string => new Date(expiresAtMs).toLocaleTimeString();
+
 export interface LicenseSettingsView {
   status: string;
   message?: unknown;
@@ -300,6 +307,9 @@ export function useLicenseSettings<V extends LicenseSettingsView, S extends { ki
     trialBusy,
     trialNote,
     requestTrial,
+    canActivate: !busy && keyInput.trim() !== '',
+    canRequestTrial: !trialBusy && trialEmail.trim() !== '',
+    canRedeemLinkCode: !winRedeemBusy && winRedeemCodeInput.trim() !== '',
     winLinkCode,
     winLinkBusy,
     winLinkError,
@@ -459,6 +469,8 @@ export function useAccountSession(port: AccountSessionPort, messages: AccountSes
     note,
     deleteConfirming,
     setDeleteConfirming,
+    canSendLink: !busy && email.trim() !== '',
+    canCompleteToken: !busy && token.trim() !== '',
     sendLink,
     completeToken,
     signOut,
@@ -571,6 +583,7 @@ export function useAccountDeviceRow(
     setRemoveConfirming,
     busy,
     rowError,
+    canRename: !busy && label.trim() !== '',
     rename,
     cancelRename,
     remove,

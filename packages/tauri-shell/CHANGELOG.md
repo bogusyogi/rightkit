@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- `lazyTauriTransport({ invoke? })`: `tauriTransport()` that can be built outside Tauri; its calls reject there instead of the construction throwing. Moved from RightPass; additive. Written, not compiled.
+
 ## 0.1.5
 
 - `UpdateHostState` gains `installed`, `UpdateHostMessage` gains `deferred` and `restartRequired`, as the native update host sends them.

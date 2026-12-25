@@ -1411,15 +1411,18 @@
       "surface": [
         ".",
         "./appName",
-        "./components/UsagePanel",
         "./components/diffParse",
         "./components/diffUtils",
         "./components/inputBarHelpers",
+        "./components/transcriptRules",
+        "./components/useComposer",
         "./components/useTranscriptWindow",
         "./contexts/DaemonContext",
         "./contexts/SessionContext",
+        "./contexts/usage",
         "./markdownParser",
         "./markdownSecurity",
+        "./offlineShell.js",
         "./package.json"
       ],
       "closure": {
@@ -1432,7 +1435,7 @@
       "files": {
         "ci/consumers/npm/agent-ui-web/README.md": "e7ccef104d806482bf6b7c7e066db05e161b8401fa04a4fdc395cc5bd089385a",
         "ci/consumers/npm/agent-ui-web/consumer.mjs": "ce251100aeff8a653666b71783cc9cf6d8c698a5e4a8f01d1b54e10dc5641847",
-        "ci/consumers/npm/agent-ui-web/entries.mjs": "312433a52bb8ee658727f0625c9642a7dd8a6d0e756bda43a609a2d6f85c3a98",
+        "ci/consumers/npm/agent-ui-web/entries.mjs": "3e23b7c73c213ec1bd0a462c419131c7cb3e8521d92d8cfb710b178a37a16979",
         "ci/consumers/npm/agent-ui-web/exports.mjs": "34c3a2cabe1e81d65c0729e3bc5de78489fb23c2be96a58eb0f029fb9bf51b0f",
         "ci/consumers/npm/agent-ui-web/package.json": "71b56ead0cf5a039306132c03e3af3337ba7d35b1516a7a7a34ccec8738660bd",
         "ci/consumers/npm/agent-ui-web/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
@@ -1555,6 +1558,7 @@
       "surface": [
         ".",
         "./eslint",
+        "./native-catalog",
         "./rust/*",
         "./settings-manifest",
         "./tsconfig/base.json",
