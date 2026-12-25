@@ -93,7 +93,11 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let transcript = json!({
             "schema": rightkit_transcript::SCHEMA,
+            "source_blake3": &id,
+            "language": "en",
             "duration_ms": 1000,
+            "vad": [],
+            "model": {"id": "test", "revision": "1", "backend": "test"},
             "words": [
                 {"text": "In", "start_ms": 0, "end_ms": 100},
                 {"text": "Paris,", "start_ms": 100, "end_ms": 500},
