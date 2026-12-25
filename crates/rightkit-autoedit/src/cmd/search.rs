@@ -7,6 +7,12 @@ use rightkit_video_project::{Access, Project, ProjectError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+/// A word as the search compares it: no surrounding punctuation, lower case.
+fn norm(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
 /// `phrase.search {dir, query, context_words?}`. Words match ignoring case and surrounding
 /// punctuation; each match carries its time range and `context_words` (default 12) either side.
 /// A source without a readable transcript is skipped.
@@ -18,17 +24,11 @@ pub fn m_phrase_search(dir: &Path, params: &Value) -> Result<Value, ProjectError
     }
     let q: P =
         serde_json::from_value(params.clone()).map_err(|e| bad(format!("invalid params: {e}")))?;
-    let needle: Vec<String> = q
-        .query
-        .split_whitespace()
-        .map(|w| w.to_lowercase())
-        .collect();
+    let needle: Vec<String> = q.query.split_whitespace().map(norm).collect();
     if needle.is_empty() {
         return Err(bad("empty query"));
     }
     let context = q.context_words.unwrap_or(12);
-    let norm = |s: &str| s.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
-    let needle: Vec<String> = needle.iter().map(|w| norm(w)).collect();
     let p = Project::open(dir, Access::Read)?;
     let mut matches = Vec::new();
     for record in &p.meta.sources {
@@ -63,4 +63,15 @@ pub fn m_phrase_search(dir: &Path, params: &Value) -> Result<Value, ProjectError
         }
     }
     Ok(json!({"query": q.query, "matches": matches}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::norm;
+
+    #[test]
+    fn a_capitalised_word_matches_its_lower_case_query() {
+        assert_eq!(norm("Paris,"), norm("paris"));
+        assert_eq!(norm("\u{c9}COLE."), "\u{e9}cole");
+    }
 }
