@@ -340,6 +340,27 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
           key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+      - name: Probe the sandbox and keep its test program (check branch only)
+        if: ${{ always() && contains(matrix.tokens, 'rightkit-sandbox') }}
+        shell: powershell
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'sandbox-probe'
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          $roots = @($env:GATE_CACHE_DIR, $env:GATE_HOME, 'D:\RustRightGate', (Join-Path $env:USERPROFILE '.cache\RustRight'), $env:GITHUB_WORKSPACE) | Where-Object { $_ -and (Test-Path $_) }
+          foreach ($want in @(@('rightkit_sandbox-*.exe', 'rightkit_sandbox-tests.exe'), @('rightkit-sandbox-exec.exe', 'rightkit-sandbox-exec.exe'))) {
+            $found = Get-ChildItem -Path $roots -Recurse -File -Filter $want[0] -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($found) { Copy-Item $found.FullName (Join-Path $tools $want[1]); "$($want[1]) <- $($found.FullName)" } else { "$($want[0]) not found" }
+          }
+          Copy-Item scripts/ci/sandbox-probe.ps1 $tools
+          & ./scripts/ci/sandbox-probe.ps1 -Tools $tools -Parents $env:GITHUB_WORKSPACE, $env:USERPROFILE
+      - name: Upload the sandbox test program (check branch only)
+        if: ${{ always() && contains(matrix.tokens, 'rightkit-sandbox') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sandbox-probe-${{ matrix.id }}
+          path: ${{ runner.temp }}/sandbox-probe
+          retention-days: 3
+          overwrite: true
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
