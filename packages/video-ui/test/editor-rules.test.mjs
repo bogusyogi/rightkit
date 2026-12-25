@@ -76,3 +76,9 @@ test("cut spans come latest first and overlaps once, so ripple deletes remove on
   const spans = coveredOutputRanges(ranges, 500, 1000);
   assert.deepEqual(spans, [{ startS: 10.5, endS: 11 }, { startS: 0.5, endS: 1 }]);
 });
+
+test("unlinked audio counts only for a source that has no footage", () => {
+  const audio = { inS: 0, outS: 2, outOffS: 10, alone: true };
+  assert.deepEqual(coveredOutputRanges([{ inS: 0, outS: 2, outOffS: 0 }, audio], 500, 1000), [{ startS: 0.5, endS: 1 }]);
+  assert.deepEqual(coveredOutputRanges([audio], 500, 1000), [{ startS: 10.5, endS: 11 }]);
+});

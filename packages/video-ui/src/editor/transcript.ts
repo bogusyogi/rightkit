@@ -9,8 +9,9 @@ import type { CaptionCue, TranscriptWord } from "../lib/media.js";
 import type { ProjectShow } from "../lib/project.js";
 import { fpsValue, ticksToSeconds } from "../lib/project.js";
 
-/** One placed source range: source [inS,outS) lands at outOffS + (t - inS). */
-export type ClipRange = { inS: number; outS: number; outOffS: number };
+/** One placed source range: source [inS,outS) lands at outOffS + (t - inS). `alone` marks audio
+ * that is not linked to footage. */
+export type ClipRange = { inS: number; outS: number; outOffS: number; alone?: boolean };
 
 /** source id → placed ranges, in output order (same walk as the engine). */
 export function clipRanges(show: ProjectShow): Map<string, ClipRange[]> {
@@ -37,7 +38,7 @@ export function clipRanges(show: ProjectShow): Map<string, ClipRange[]> {
       const inS = ticksToSeconds(clip.trim_in);
       const outS = ticksToSeconds(clip.trim_out);
       if (outS <= inS) continue;
-      push(clip.source, { inS, outS, outOffS: ticksToSeconds(clip.start) });
+      push(clip.source, { inS, outS, outOffS: ticksToSeconds(clip.start), alone: clip.link == null });
     }
   }
   for (const list of ranges.values()) list.sort((a, b) => a.outOffS - b.outOffS);
@@ -57,7 +58,8 @@ export function sourceToOutput(ranges: readonly ClipRange[], sourceMs: number): 
  * ripple-delete excises all of them. Pieces that overlap or touch (footage and
  * its linked audio) are merged, and they come latest first: a ripple delete
  * moves only what follows it, so applying them in this order keeps every later
- * piece's coordinates true.
+ * piece's coordinates true. Unlinked audio of a source that also has footage is
+ * left out: a ripple delete there would remove whatever footage plays under it.
  */
 export function coveredOutputRanges(
   ranges: readonly ClipRange[],
@@ -67,7 +69,9 @@ export function coveredOutputRanges(
   const out: { startS: number; endS: number }[] = [];
   const a = startMs / 1000;
   const b = endMs / 1000;
+  const footage = ranges.some((r) => !r.alone);
   for (const r of ranges) {
+    if (footage && r.alone) continue;
     const lo = Math.max(a, r.inS);
     const hi = Math.min(b, r.outS);
     if (hi <= lo) continue;
