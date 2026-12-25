@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Fixed, not compiled, money: Stable Audio 2.5 was reserved at $0.05 a clip and bills $0.20, so a spend cap admitted four times what it allowed. Both music models took up to 600 seconds; they make 190 (2.5) and 47.
 - Fixed, not compiled: one unreadable entry ended the gallery walk of its folder and the rest was missing. The walk goes on, and each such entry counts in `skipped_path_count`. (audit mailright-015-3)
 - Fixed, not compiled: with a cap below what was already spent, free local work (estimate 0) was refused. A zero estimate is no longer checked against any limit; its attempt row is still kept. (audit mailright-015-2)
 - Fixed, not compiled, money: cancelling a paid request before its reply came released its reservation. The reply then failed with `spend_already_settled`, so a charged result counted in no cap and got no asset row. The reservation now stays until the reply settles it; if the process dies first, the next start (`recoverable_jobs`) counts it as spent at its estimate. A provider job id that arrives after the cancel is written in a job event. (audit mailright-015-1)
