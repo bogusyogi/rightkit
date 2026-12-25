@@ -54,6 +54,12 @@ test("each approved workflow accepts only its own provisioner's exact root", () 
   assert.throws(() => validateContext(publish), /exact managed Chrome path/);
 });
 
+test("the crate publish is an approved workflow with publish.yml's root", () => {
+  const crate = fixture();
+  crate.env.GITHUB_WORKFLOW_REF = "bogusyogi/rightkit/.github/workflows/publish-crate-owner.yml@refs/heads/main";
+  assert.equal(validateContext(crate).root, "/home/runner/work/_temp/chrome-for-testing");
+});
+
 test("provisioner marker must exactly match pinned Linux version, URL & nonempty hash", () => {
   validateInstall(pins(), marker());
   for (const mutate of [

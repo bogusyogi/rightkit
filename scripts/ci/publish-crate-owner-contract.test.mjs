@@ -49,6 +49,8 @@ export function assertCrateOwnerDoc(doc) {
   const order = ["cargo clippy --locked", "cargo test --locked", "cargo package --locked", "cargo check --locked", "owner-upload.mjs"].map((s) => run.indexOf(s));
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), "lint, test, package, check the archive, upload");
   assert.match(run, /-- -D warnings/);
+  assert.ok(run.indexOf("chrome-linux-sandbox.mjs") > run.indexOf("node scripts/ci/provision-chrome.mjs") && run.indexOf("chrome-linux-sandbox.mjs") < run.indexOf("cargo test --locked"), "the pinned Chrome and its sandbox are in place before the tests");
+  assert.doesNotMatch(JSON.stringify(doc), /no-sandbox/);
   assert.match(run, /rust-toolchain\.toml/);
   assert.match(run, /\.target_directory/);
   assert.ok(run.includes('cargo package --locked --manifest-path "$manifest" --target-dir "$target"'));
@@ -66,6 +68,7 @@ test("the committed publish-crate-owner workflow holds its contract", () => {
 });
 const step = (job, pattern) => job.steps.find((s) => pattern.test(String(s.run ?? "")));
 const mutations = [
+  ["the tests run without the pinned Chrome", (d) => { for (const job of [d.jobs.publish, d.jobs.check]) job.steps = job.steps.filter((s) => !/provision-chrome/.test(String(s.run ?? ""))); }],
   ["a check run takes the token", (d) => { d.jobs.check.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
   ["a check run uploads", (d) => { d.jobs.check.steps.at(-1).run += "\nnode scripts/ci/owner-upload.mjs x y"; }],
   ["a check run holds the publish queue", (d) => { d.concurrency.group = "publish"; }],

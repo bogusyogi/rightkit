@@ -131,6 +131,19 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+      # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
+      # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
+      - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
+        env:
+          RIGHTKIT_CHROME_FOR_TESTING_ROOT: ${{ runner.temp }}/chrome-for-testing
+          RIGHTKIT_CHROME_FOR_TESTING: ${{ runner.temp }}/chrome-for-testing/current/chrome-linux64/chrome
+        run: |
+          set -euo pipefail
+          needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: [process.env.CRATE] } })))')
+          [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
+          node scripts/ci/provision-chrome.mjs
+          node scripts/ci/chrome-linux-sandbox.mjs
+          printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
         run: |
           set -euo pipefail
@@ -205,6 +218,19 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+      # rightkit-browser, -qa and -pdf drive Chrome in their tests. The pinned, hash-checked build and its own sandbox, as publish.yml
+      # sets them up: chrome-linux-sandbox.mjs grants user namespaces to that one executable.
+      - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
+        env:
+          RIGHTKIT_CHROME_FOR_TESTING_ROOT: ${{ runner.temp }}/chrome-for-testing
+          RIGHTKIT_CHROME_FOR_TESTING: ${{ runner.temp }}/chrome-for-testing/current/chrome-linux64/chrome
+        run: |
+          set -euo pipefail
+          needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: [process.env.CRATE] } })))')
+          [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
+          node scripts/ci/provision-chrome.mjs
+          node scripts/ci/chrome-linux-sandbox.mjs
+          printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
       - name: Lint and test the crate
         run: |
           set -euo pipefail
