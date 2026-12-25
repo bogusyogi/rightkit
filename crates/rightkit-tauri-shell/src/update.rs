@@ -56,6 +56,8 @@
 
 #[cfg(feature = "update-license")]
 mod accepted_keys;
+#[cfg(feature = "update-free")]
+pub mod free;
 pub mod managed_install;
 pub mod tauri_transport;
 pub use tauri_transport::{client_policy, TauriUpdateConfig, TauriUpdateTransport};

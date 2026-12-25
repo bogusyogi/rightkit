@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.8.24"
+version = "0.8.25"
 # Names this package for `DEP_RIGHTKIT_TAURI_SHELL_COMMANDS` (see build.rs).
 links = "rightkit_tauri_shell"
 edition = "2021"
@@ -51,6 +51,8 @@ start-refusal = ["dep:tauri-plugin-dialog"]
 app-update = ["host-services", "dep:rightkit-app-update"]
 update = ["host-services", "dep:tauri-plugin-updater", "dep:reqwest", "dep:sha2", "dep:tokio", "dep:rustls"]
 update-license = ["update", "dep:rightkit-license", "dep:url"]
+# `update::free`: the suite update host of an app that sells nothing, and the removal of its old licence items.
+update-free = ["update-license", "dep:rightkit-credentials"]
 # Native background checks only; host supplies cadence, readiness, headers & tier policy.
 background-update = ["dep:tauri-plugin-updater", "dep:tokio"]
 overlay = ["dep:rightkit-overlay"]
