@@ -323,6 +323,12 @@ fn is_metadata_host(host: &str) -> bool {
 
 /// Lowercase, strip IPv6 brackets and one trailing dot, and write an IPv6 address one way,
 /// so a listed host, a parsed URL's host and a resolver's name compare equal.
+/// A host named in a rule, read by the parser that reads a request's URL, so both are spelled the
+/// same. One it cannot read becomes the empty host, which no URL has.
+fn rule_host(host: &str) -> String {
+    crate::url_target::canonical_url_host(host).unwrap_or_default()
+}
+
 pub(crate) fn normalize_host(host: &str) -> String {
     let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
     if let Ok(addr) = h.parse::<Ipv6Addr>() {
@@ -589,7 +595,7 @@ impl AddressPolicy {
     /// denied and the custom denials below still apply.
     pub fn first_party(hosts: Vec<String>) -> Self {
         Self {
-            mode: Mode::FirstParty(hosts.iter().map(|h| normalize_host(h)).collect()),
+            mode: Mode::FirstParty(hosts.iter().map(|h| rule_host(h)).collect()),
             ..Self::public_web()
         }
     }
@@ -616,7 +622,7 @@ impl AddressPolicy {
     /// [`AddressPolicy::check_url_path`] is given a string another transport will send, so it
     /// also refuses `.` and `..` segments and spellings two parsers read differently.
     pub fn first_party_path_prefix(mut self, host: impl Into<String>, prefix: &str) -> Self {
-        let host = normalize_host(&host.into());
+        let host = rule_host(&host.into());
         if let Mode::FirstParty(hosts) = &mut self.mode {
             if !hosts.contains(&host) {
                 hosts.push(host.clone());
@@ -743,7 +749,7 @@ impl AddressPolicy {
     /// Link-local and metadata addresses, `deny_ranges` and `deny_if` still refuse. It has no
     /// effect on hosts that are not first-party.
     pub fn allow_private_resolution(mut self, host: impl Into<String>) -> Self {
-        self.private_ok.push(normalize_host(&host.into()));
+        self.private_ok.push(rule_host(&host.into()));
         self
     }
 
@@ -774,7 +780,7 @@ impl AddressPolicy {
         F: Fn(&IpAddr) -> bool + Send + Sync + 'static,
     {
         self.allow.push(AllowRule {
-            hosts: hosts.iter().map(|h| normalize_host(h)).collect(),
+            hosts: hosts.iter().map(|h| rule_host(h)).collect(),
             any_host: false,
             pred: Arc::new(pred),
         });
@@ -2187,6 +2193,24 @@ mod public_url_tests {
                 Err(UrlPolicyError::Malformed),
                 "{url}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod rule_host_tests {
+    use super::rule_host;
+
+    #[test]
+    fn a_rule_host_is_spelled_as_a_url_host_is() {
+        for (written, read) in [
+            ("127.1", "127.0.0.1"),
+            ("Example.COM.", "example.com"),
+            ("[::1]", "::1"),
+            ("bücher.example", "xn--bcher-kva.example"),
+            ("not a host", ""),
+        ] {
+            assert_eq!(rule_host(written), read, "{written}");
         }
     }
 }
