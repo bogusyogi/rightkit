@@ -898,9 +898,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("poll-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+        let base = std::env::temp_dir().join(format!("poll-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        // The store makes its folder's parent private, which the shared temp folder cannot be.
+        base.join("records")
     }
 
     #[test]
