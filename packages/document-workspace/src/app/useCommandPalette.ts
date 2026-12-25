@@ -6,7 +6,7 @@ import type { FileEntry } from "../state/library.js";
 import type { Settings } from "@rightkit/document-core/settings/settings";
 import type { DocxMenuApi } from "@rightkit/docx-editor/documents/docx/menuApi";
 
-interface PaletteCommandData {
+export interface PaletteCommandData {
   tab: { path: string; format: LoadedDocument["format"]; title: string };
   recent: { title: string };
   new: Record<never, never>;

@@ -50,7 +50,7 @@
     "@rightkit/qa": "0.7.1",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.5",
-    "@rightkit/release": "0.6.120-rc.40",
+    "@rightkit/release": "0.6.120-rc.41",
     "@rightkit/send-ui": "0.1.0",
     "@rightkit/settings-ui": "0.9.1",
     "@rightkit/social-ui": "0.2.1",
@@ -636,7 +636,8 @@
       "0.6.120-rc.14",
       "0.6.120-rc.15",
       "0.6.120-rc.16",
-      "0.6.120-rc.39"
+      "0.6.120-rc.39",
+      "0.6.120-rc.40"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
@@ -1046,7 +1047,7 @@
     "rightkit-web-session": "0.2.0",
     "rightkit-win-ui": "0.1.4",
     "rightkit-workflow": "0.2.4",
-    "rightkit-media-services": "0.1.0"
+    "rightkit-media-services": "0.2.0"
   },
   "swift": {
     "rightkit-swift": {

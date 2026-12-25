@@ -71,6 +71,7 @@ pub struct ServiceInfo {
     pub id: String,
     pub name: String,
     pub short: String,
+    pub icon: Option<String>,
     pub kind: Kind,
     pub backend: Backend,
     pub background: Background,
@@ -190,6 +191,7 @@ impl Hub {
                     .short
                     .clone()
                     .unwrap_or_else(|| s.name.chars().take(1).collect()),
+                icon: s.icon.clone(),
                 kind: s.kind,
                 backend: s.backend,
                 background: s.background,
@@ -224,13 +226,13 @@ impl Hub {
         now: Instant,
     ) -> Result<Opened, String> {
         let svc = self.service(id)?;
-        if svc.backend == Backend::External {
-            return Ok(Opened::External);
-        }
         if let Some(t) = &target
             && !svc.allows(t)
         {
             return Err(format!("{id}: target is not on the service's allow-list"));
+        }
+        if svc.backend == Backend::External {
+            return Ok(Opened::External);
         }
         if self.native {
             host.stop_native()
@@ -343,6 +345,20 @@ impl Hub {
             .entry(id.to_owned())
             .or_default()
             .insert(host.to_owned())
+    }
+
+    /// The hosts seen off each service's allow-list, for the host to keep across restarts.
+    pub fn off_list(&self) -> &HashMap<String, BTreeSet<String>> {
+        &self.off_list
+    }
+
+    /// Hosts noted in an earlier run. A service no longer in the registry is dropped.
+    pub fn restore_off_list(&mut self, seen: HashMap<String, BTreeSet<String>>) {
+        for (id, hosts) in seen {
+            if self.registry.get(&id).is_some() {
+                self.off_list.entry(id).or_default().extend(hosts);
+            }
+        }
     }
 
     /// The service a view label belongs to, when the host learns a view went away by itself
@@ -601,67 +617,110 @@ mod tests {
 
     const FIXTURE: &str = include_str!("../tests/fixtures/services.json");
 
-    #[derive(Default)]
-    struct FakeHost {
-        views: HashSet<String>,
-        visible: Option<String>,
-        log: Vec<String>,
-        fail_close: HashSet<String>,
-        fail_create: HashSet<String>,
-        native: bool,
+    /// One view: the page it is on and whether its media was paused.
+    struct View {
+        url: Url,
+        paused: bool,
     }
 
-    impl ServiceHost for FakeHost {
+    /// A host that lives in memory: its views, the visible one and the native engine.
+    #[derive(Default)]
+    struct MemoryHost {
+        views: HashMap<String, View>,
+        visible: Option<String>,
+        native: bool,
+        /// Ids whose view will not close.
+        refuses_close: HashSet<String>,
+        /// Ids whose view cannot be created.
+        refuses_create: HashSet<String>,
+    }
+
+    impl MemoryHost {
+        /// `None`: there is no view.
+        fn paused(&self, id: &str) -> Option<bool> {
+            self.views.get(id).map(|view| view.paused)
+        }
+
+        fn view_mut(&mut self, id: &str) -> Result<&mut View, String> {
+            self.views
+                .get_mut(id)
+                .ok_or_else(|| format!("no view: {id}"))
+        }
+    }
+
+    impl ServiceHost for MemoryHost {
         fn create(&mut self, svc: &Service, url: &Url) -> Result<(), String> {
-            if self.fail_create.contains(&svc.id) {
+            if self.refuses_create.contains(&svc.id) {
                 return Err("boom".into());
             }
-            self.log.push(format!("create {} {}", svc.id, url));
-            self.views.insert(svc.id.clone());
+            let view = View {
+                url: url.clone(),
+                paused: false,
+            };
+            self.views.insert(svc.id.clone(), view);
             self.visible = Some(svc.id.clone());
             Ok(())
         }
         fn exists(&self, svc: &Service) -> bool {
-            self.views.contains(&svc.id)
+            self.views.contains_key(&svc.id)
         }
-        fn show(&mut self, svc: &Service, _url: Option<&Url>) -> Result<(), String> {
-            self.log.push(format!("show {}", svc.id));
+        fn show(&mut self, svc: &Service, url: Option<&Url>) -> Result<(), String> {
+            let view = self.view_mut(&svc.id)?;
+            if let Some(url) = url {
+                view.url = url.clone();
+            }
             self.visible = Some(svc.id.clone());
             Ok(())
         }
         fn hide(&mut self, svc: &Service) -> Result<(), String> {
-            self.log.push(format!("hide {}", svc.id));
+            self.view_mut(&svc.id)?;
             if self.visible.as_deref() == Some(svc.id.as_str()) {
                 self.visible = None;
             }
             Ok(())
         }
         fn request_pause(&mut self, svc: &Service) -> Result<(), String> {
-            self.log.push(format!("pause {}", svc.id));
+            self.view_mut(&svc.id)?.paused = true;
             Ok(())
         }
         fn close(&mut self, svc: &Service) -> Result<(), String> {
-            if self.fail_close.contains(&svc.id) {
+            if self.refuses_close.contains(&svc.id) {
                 return Err("stuck".into());
             }
-            self.log.push(format!("close {}", svc.id));
             self.views.remove(&svc.id);
+            if self.visible.as_deref() == Some(svc.id.as_str()) {
+                self.visible = None;
+            }
             Ok(())
         }
         fn current_url(&self, svc: &Service) -> Option<Url> {
-            self.views.contains(&svc.id).then(|| {
-                Url::parse(&format!("https://www.{}.com/watch/1?token=x", svc.id)).unwrap()
-            })
+            self.views.get(&svc.id).map(|view| view.url.clone())
         }
         fn stop_native(&mut self) -> Result<(), String> {
             self.native = false;
-            self.log.push("stop-native".into());
             Ok(())
         }
     }
 
     fn hub() -> Hub {
         Hub::new(Registry::parse(FIXTURE).unwrap())
+    }
+
+    // rk-test: pure
+    #[test]
+    fn an_external_service_is_refused_a_target_off_its_allow_list() {
+        let json = FIXTURE.replacen(r#""backend": "embedded""#, r#""backend": "external""#, 1);
+        let mut h = Hub::new(Registry::parse(&json).unwrap());
+        let mut host = MemoryHost::default();
+        let off = Url::parse("https://elsewhere.example/").unwrap();
+        assert!(
+            h.open(&mut host, "netflix", Some(off), Instant::now())
+                .is_err()
+        );
+        assert!(matches!(
+            h.open(&mut host, "netflix", None, Instant::now()),
+            Ok(Opened::External)
+        ));
     }
 
     // rk-test: pure
@@ -677,26 +736,26 @@ mod tests {
     #[test]
     fn switching_parks_then_evicts() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t0 = Instant::now();
         h.open(&mut host, "netflix", None, t0).unwrap();
         h.open(&mut host, "prime", None, t0).unwrap();
         let s = describe(&h.snapshot(t0));
         assert_eq!(s["netflix"], Status::Warm);
         assert_eq!(s["prime"], Status::Active);
-        assert!(host.log.contains(&"pause netflix".to_string()));
+        assert_eq!(host.paused("netflix"), Some(true));
         // Deadline passes: netflix is released.
         let later = t0 + Duration::from_secs(121);
         assert!(h.evict_due(&mut host, later));
         assert_eq!(describe(&h.snapshot(later))["netflix"], Status::Absent);
-        assert!(!host.views.contains("netflix"));
+        assert!(!host.views.contains_key("netflix"));
     }
 
     // rk-test: pure
     #[test]
     fn warm_cap_is_one_by_default() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "netflix", None, t).unwrap();
         h.open(&mut host, "prime", None, t + Duration::from_secs(1))
@@ -714,26 +773,26 @@ mod tests {
     #[test]
     fn music_keeps_playing_on_home_and_pauses_for_another_service() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "soundcloud", None, t).unwrap();
         h.show_home(&mut host, t);
         assert_eq!(describe(&h.snapshot(t))["soundcloud"], Status::Background);
-        assert!(!host.log.contains(&"pause soundcloud".to_string()));
+        assert_eq!(host.paused("soundcloud"), Some(false));
         // exclusiveAudio "pause" (the default): music is paused and parked for a video service.
         h.open(&mut host, "netflix", None, t).unwrap();
         assert_eq!(describe(&h.snapshot(t))["soundcloud"], Status::Warm);
-        assert!(host.log.contains(&"pause soundcloud".to_string()));
+        assert_eq!(host.paused("soundcloud"), Some(true));
     }
 
     // rk-test: pure
     #[test]
     fn failed_open_changes_nothing_else() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "netflix", None, t).unwrap();
-        host.fail_create.insert("prime".into());
+        host.refuses_create.insert("prime".into());
         assert!(h.open(&mut host, "prime", None, t).is_err());
         let s = h.snapshot(t);
         assert_eq!(s.active.as_deref(), Some("netflix"));
@@ -744,10 +803,10 @@ mod tests {
     #[test]
     fn failed_close_is_retried_and_reported() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "netflix", None, t).unwrap();
-        host.fail_close.insert("netflix".into());
+        host.refuses_close.insert("netflix".into());
         assert!(h.close(&mut host, "netflix", t).is_err());
         let s = h.snapshot(t);
         assert!(
@@ -756,7 +815,7 @@ mod tests {
                 .any(|x| x.id == "netflix" && x.error.is_some())
         );
         assert_eq!(h.next_deadline(), Some(t + CLOSE_RETRY));
-        host.fail_close.clear();
+        host.refuses_close.clear();
         h.evict_due(&mut host, t + CLOSE_RETRY);
         assert_eq!(describe(&h.snapshot(t))["netflix"], Status::Absent);
     }
@@ -765,7 +824,7 @@ mod tests {
     #[test]
     fn native_grant_closes_every_view_and_service_open_stops_native() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "soundcloud", None, t).unwrap();
         h.show_home(&mut host, t);
@@ -775,17 +834,17 @@ mod tests {
         host.native = true;
         h.open(&mut host, "netflix", None, t).unwrap();
         assert!(!h.native_playing());
-        assert!(host.log.contains(&"stop-native".to_string()));
+        assert!(!host.native);
     }
 
     // rk-test: pure
     #[test]
     fn native_grant_refused_when_a_view_will_not_close() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "netflix", None, t).unwrap();
-        host.fail_close.insert("netflix".into());
+        host.refuses_close.insert("netflix".into());
         assert!(h.grant_native(&mut host, t).is_err());
         assert!(!h.native_playing());
     }
@@ -794,9 +853,12 @@ mod tests {
     #[test]
     fn remembered_url_is_stripped() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let t = Instant::now();
         h.open(&mut host, "netflix", None, t).unwrap();
+        // The page changes route by itself, after the view was created.
+        host.views.get_mut("netflix").unwrap().url =
+            Url::parse("https://www.netflix.com/watch/1?token=x").unwrap();
         h.close(&mut host, "netflix", t).unwrap();
         assert_eq!(
             h.remembered("netflix").map(Url::as_str),
@@ -808,11 +870,27 @@ mod tests {
     #[test]
     fn search_target_must_be_on_list() {
         let mut h = hub();
-        let mut host = FakeHost::default();
+        let mut host = MemoryHost::default();
         let bad = Url::parse("https://evil.example/").unwrap();
         assert!(
             h.open(&mut host, "netflix", Some(bad), Instant::now())
                 .is_err()
         );
+    }
+
+    // rk-test: pure
+    #[test]
+    fn off_list_hosts_outlive_a_restart_without_their_paths() {
+        let mut first = hub();
+        let sign_in = Url::parse("https://login.example.org/callback?token=secret").unwrap();
+        assert!(first.note_off_list("netflix", &sign_in));
+        let mut saved = first.off_list().clone();
+        assert!(!format!("{saved:?}").contains("secret"));
+        saved.insert("gone".into(), BTreeSet::from(["x.example".into()]));
+
+        let mut next = hub();
+        next.restore_off_list(saved);
+        assert!(!next.note_off_list("netflix", &sign_in));
+        assert!(!next.off_list().contains_key("gone"));
     }
 }

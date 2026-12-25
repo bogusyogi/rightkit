@@ -255,6 +255,17 @@ const fakeWindowsOps = ({ state = "holding", why = "", check = "IN" } = {}) => (
   selfCheck: () => check, sleep: () => {},
 });
 
+test("Windows: a child that has just exited does not keep the lock: release counts again", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-lock-exit-"));
+  const lockFile = path.join(dir, "repo.lock");
+  let asked = 0; // the first count still includes the child that exited a moment ago
+  const release = acquireSnapshotLock(lockFile, {}, { platform: "win32", windowsOps: { ...fakeWindowsOps(), query: () => ({ active: ++asked === 1 ? 2 : 1 }) } });
+  release();
+  assert.equal(asked, 2);
+  assert.equal(fs.existsSync(lockFile), false, `the lock is freed (kept for: ${JSON.stringify(release.kept ?? null)})`);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("Windows: the new holder is put in its lock's named job before work runs; a holder that cannot contain it refuses the lock and leaves none", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-lock-win-"));
   const lockFile = path.join(dir, "repo.lock");
