@@ -73,7 +73,7 @@ export async function liveVersions(name, index = "https://index.crates.io") {
 }
 
 /**
- * What the archive's lock file pins at another version than the workspace gives: [["name@pinned", "workspace version"], ...]. Such a crate
+ * What the archive's lock file pins at another version than the workspace gives, as "name@pinned". Such a crate
  * would be in the build twice, once from crates.io and once from the workspace, and their types do not match (rightkit-spend, 26 December 2026).
  */
 export function pinnedElsewhere(lock, patched) {
@@ -81,7 +81,7 @@ export function pinnedElsewhere(lock, patched) {
   return lock.split(/^\[\[package\]\]\s*$/m).slice(1).flatMap((block) => {
     const name = /^name = "([^"]+)"/m.exec(block)?.[1];
     const version = /^version = "([^"]+)"/m.exec(block)?.[1];
-    return own.has(name) && version !== own.get(name) ? [[`${name}@${version}`, own.get(name)]] : [];
+    return own.has(name) && version !== own.get(name) ? [`${name}@${version}`] : [];
   });
 }
 
@@ -102,13 +102,10 @@ async function main(crate, system) {
   const { version } = metadata.packages.find((p) => p.name === crate);
   const extracted = path.join(target, "package", `${crate}-${version}`, "Cargo.toml");
   const patches = patched.flatMap((p) => ["--config", `patch.crates-io.${p.name}.path=${JSON.stringify(path.dirname(p.manifest_path))}`]);
-  // One step can lift others with it, so the lock file is read anew before each.
-  const lock = () => (patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : []);
-  for (let left = lock(), steps = 0; left.length; left = lock(), steps += 1) {
-    if (steps > patched.length) throw new Error(`${crate}: these stay pinned at another version than the workspace's: ${left.map(([pinned]) => pinned).join(", ")}`);
-    const [pinned, version] = left[0];
-    cargo(["update", ...patches, "--manifest-path", extracted, "-p", pinned, "--precise", version]);
-  }
+  // All in one step: one alone can ask for a version of another that the workspace no longer has (rightkit-llm, 26 December 2026). Cargo takes
+  // the newest that fits, which is the workspace's.
+  const pinned = patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : [];
+  if (pinned.length) cargo(["update", ...patches, "--manifest-path", extracted, ...pinned.flatMap((name) => ["-p", name])]);
   const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate, system], { encoding: "utf8" }).trim().split("\n");
   for (const row of rows) {
     const [, ...set] = row.split(" ");
