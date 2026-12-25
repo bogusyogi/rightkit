@@ -7,12 +7,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rightkit_credentials::{Config, Namespace, Store};
+use rightkit_credentials::{Config, Namespace, Store, WindowsTarget};
 use tauri::{AppHandle, Url, Wry};
 
 use super::{
-    BindingToken, RequestHeaders, TauriUpdateConfig, TauriUpdateTransport, UpdateAuthority,
-    UpdateHost, UpdatePolicy, UpdateRefusal, UpdateRoute,
+    BindingToken, RequestHeaders, TauriUpdateTransport, UpdateAuthority, UpdateHost, UpdatePolicy,
+    UpdateRefusal, UpdateRoute,
 };
 use crate::host::{HostServicesBuilder, ServiceTrust};
 
@@ -51,10 +51,9 @@ impl FreeUpdates {
     fn host(&self, app: &AppHandle<Wry>) -> Result<UpdateHost, String> {
         let policy = UpdatePolicy::right_suite(self.app_key)
             .map_err(|error| format!("update policy refused: {error}"))?;
-        let config = TauriUpdateConfig::suite(self.app_key, self.update_timeout)
-            .map_err(|error| format!("update transport configuration refused: {error}"))?;
+        // The suite transport, so a release signed by a rotated suite key is still accepted.
         // `tauri_plugin_updater` must be registered before `setup` runs, as the transport needs.
-        let transport = TauriUpdateTransport::new(app.clone(), config)
+        let transport = TauriUpdateTransport::suite(app.clone(), self.app_key, self.update_timeout)
             .map_err(|error| format!("update transport could not start: {error:?}"))?;
         UpdateHost::new(policy, PublicAuthority, transport)
             .map_err(|error| format!("update host refused: {error:?}"))
@@ -95,10 +94,15 @@ const REMOVED: &str = "license-removed";
 /// next start.
 fn remove_license(retired: &[(&str, &str)], data_root: &Path) {
     let mut removed = true;
-    for (service, account) in retired {
-        removed &= Namespace::new(service)
-            .ok()
-            .is_some_and(|namespace| Store::open(Config::new(namespace)).delete(account).is_ok());
+    for &(service, account) in retired {
+        match Namespace::new(service) {
+            Ok(namespace) => {
+                for namespace in stored_under(namespace) {
+                    removed &= Store::open(Config::new(namespace)).delete(account).is_ok();
+                }
+            }
+            Err(_) => removed = false,
+        }
     }
     let folder = data_root.join("license");
     if folder.symlink_metadata().is_ok() {
@@ -107,6 +111,15 @@ fn remove_license(retired: &[(&str, &str)], data_root: &Path) {
     if removed {
         let _ = std::fs::write(data_root.join(REMOVED), b"");
     }
+}
+
+/// The names an item may be under. Releases that used the `keyring` crate wrote Windows entries as
+/// `account.service`, later ones as `service/account`; on the other systems both are the same item.
+fn stored_under(namespace: Namespace) -> [Namespace; 2] {
+    let keyring = namespace
+        .clone()
+        .windows_target(WindowsTarget::KeyringCompat);
+    [namespace, keyring]
 }
 
 #[cfg(test)]
@@ -125,6 +138,19 @@ mod tests {
                 format!("{:?}", RequestHeaders::none())
             );
         }
+    }
+
+    #[test]
+    fn both_windows_names_of_a_stored_item_are_removed() {
+        let names = stored_under(Namespace::new("app.example.updates").unwrap())
+            .map(|namespace| namespace.windows_target_name("activation"));
+        assert_eq!(
+            names,
+            [
+                "app.example.updates/activation",
+                "activation.app.example.updates"
+            ]
+        );
     }
 
     #[test]
