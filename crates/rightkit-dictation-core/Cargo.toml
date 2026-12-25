@@ -34,3 +34,4 @@ rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings", 
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-logs = { version = "0.4.9", path = "../rightkit-logs", default-features = false }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+rightkit-vad = { version = "0.2.1", path = "../rightkit-vad", default-features = false }
