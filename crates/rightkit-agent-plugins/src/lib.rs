@@ -404,3 +404,5 @@ mod runtime_tests {
         assert_eq!(env(spec, "HTTP_PROXY"), None);
     }
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.

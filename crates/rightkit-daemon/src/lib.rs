@@ -300,3 +300,5 @@ pub const SHARED_DIR_NAME: &str = rightkit_roots::SHARED_DIR_NAME;
 pub const SUITE_DIR_NAME: &str = rightkit_roots::SUITE_DIR_NAME;
 #[deprecated(since = "0.8.0", note = "use `rightkit_roots::CUTOVER_RECORD`")]
 pub const CUTOVER_RECORD: &str = rightkit_roots::CUTOVER_RECORD;
+
+// Check branch only: selects this crate for a hosted run; never merged.

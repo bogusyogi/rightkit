@@ -57,3 +57,5 @@ pub use trust::{
     fingerprint, ImportedTrust, PendingApproval, ServerSource, TrustDecision, TrustStore,
 };
 pub use types::*;
+
+// Check branch only: selects this crate for a hosted run; never merged.

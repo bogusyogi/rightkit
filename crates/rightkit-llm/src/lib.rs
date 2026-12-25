@@ -82,3 +82,5 @@ pub use tools::{
     ToolRegistry, ToolSetupError, ToolTally,
 };
 pub use types::*;
+
+// Check branch only: selects this crate for a hosted run; never merged.

@@ -1054,3 +1054,5 @@ pub fn top_by_memory(mut list: Vec<ProcessInfo>, count: usize) -> Vec<ProcessInf
     list.truncate(count);
     list
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
