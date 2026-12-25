@@ -168,7 +168,9 @@ public final class RightKitPanelJump {
     /// Jumps a panel that opens and folds: it lands folded and opens again if it was open.
     public func run(_ panel: NSPanel, reopening wasOpen: Bool, move: @escaping @MainActor () -> Void,
                     setOpen: @escaping @MainActor (Bool) -> Void) {
-        run(panel, jump: { move(); setOpen(false) }, then: wasOpen ? { setOpen(true) } : nil)
+        var reopen: (@MainActor () -> Void)?
+        if wasOpen { reopen = { setOpen(true) } }
+        run(panel, jump: { move(); setOpen(false) }, then: reopen)
     }
 
     public func run(_ panel: NSPanel, jump: @escaping @MainActor () -> Void, then: (@MainActor () -> Void)?) {

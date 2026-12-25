@@ -59,15 +59,12 @@ impl From<&CloudSyncServiceStatus> for SyncState {
             CloudSyncServiceState::Off => SyncState::Off,
             CloudSyncServiceState::Syncing => SyncState::Syncing,
             CloudSyncServiceState::Ready => SyncState::Ready,
-            CloudSyncServiceState::Unavailable => {
-                SyncState::Unavailable(status.detail.clone().unwrap_or_else(|| {
-                    rightkit_ingest_protocol::host::host()
-                        .text
-                        .sync
-                        .unavailable
-                        .to_string()
-                }))
-            }
+            CloudSyncServiceState::Unavailable => SyncState::Unavailable(
+                status
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| crate::text().sync.unavailable.to_string()),
+            ),
             CloudSyncServiceState::ConsentNeeded => SyncState::ConsentNeeded,
         }
     }
@@ -93,7 +90,7 @@ fn default_transport() -> LocalTransport {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        LocalTransport::unavailable(rightkit_ingest_protocol::host::host().text.sync.mac_only)
+        LocalTransport::unavailable(crate::text().sync.mac_only)
     }
 }
 
@@ -341,8 +338,7 @@ fn pump_loop(
                     let refusal = CloudTransportReply {
                         generation,
                         result: Err(WireError::from_sync_error(&SyncError::Transient(
-                            rightkit_ingest_protocol::host::host()
-                                .text
+                            crate::text()
                                 .sync
                                 .answer_not_relayed
                                 .replace("{error}", &message),

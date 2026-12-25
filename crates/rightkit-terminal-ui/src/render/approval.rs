@@ -1763,9 +1763,12 @@ mod tests {
             "{joined}"
         );
         assert!(rows[0].ends_with("gpt-6.1-sol wants to"), "{joined}");
-        assert!(
-            rows.iter()
-                .any(|r| r == "┃   rustright cargo test -p router retry"),
+        // The title carries the command, so it is not repeated below.
+        assert_eq!(
+            joined
+                .matches("rustright cargo test -p router retry")
+                .count(),
+            1,
             "{joined}"
         );
         assert!(
@@ -1788,6 +1791,15 @@ mod tests {
         assert!(
             !joined.contains('┌') && !joined.contains('└') && !joined.contains('│'),
             "{joined}"
+        );
+        // A title too narrow for the command repeats it in full below.
+        let narrow = render_dump(&mut overlay, 42, 24);
+        assert!(
+            narrow
+                .iter()
+                .any(|r| r == "┃   rustright cargo test -p router retry"),
+            "{}",
+            narrow.join("\n")
         );
     }
 

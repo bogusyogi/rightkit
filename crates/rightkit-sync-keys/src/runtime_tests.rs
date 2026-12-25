@@ -355,9 +355,10 @@ fn a_mistyped_code_can_be_typed_again() {
     let asked = runtime
         .call("sync.key.request", &json!({ "device": "typo-owner" }))
         .unwrap();
+    // The approving computer shows its code while the request is pending; approving spends that session.
+    let shown = approving.call("sync.key.show", &json!({})).unwrap();
     let typed = json!({ "typedCode": asked["code"] });
     approving.call("sync.key.approve", &typed).unwrap();
-    let shown = approving.call("sync.key.show", &json!({})).unwrap();
     let right = json!({ "typedCode": shown["code"] });
 
     let digits = shown["code"].as_str().unwrap().replace(' ', "");

@@ -39,6 +39,17 @@ mod tests {
     use crate::transcript::line_truncation::line_width;
     use ratatui::text::Line;
 
+    /// The cells ratatui draws decide: width sums and the cursor must agree with them.
+    #[test]
+    fn display_width_is_the_cells_ratatui_draws() {
+        for text in ["ｶﾞﾊﾟ", "ｶﾞﾞ", "界ﾞ", "abc"] {
+            let mut buffer =
+                ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 40, 1));
+            let style = ratatui::style::Style::default();
+            let (end, _) = buffer.set_stringn(0, 0, text, 40, style);
+            assert_eq!(usize::from(end), display_width(text), "{text}");
+        }
+    }
     #[test]
     fn display_width_matches_ratatui_halfwidth_sound_marks_without_overflow() {
         assert_eq!(display_width("ｶﾞﾊﾟ"), 4);

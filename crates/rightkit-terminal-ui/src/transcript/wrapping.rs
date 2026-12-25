@@ -1254,11 +1254,20 @@ mod tests {
     // wrapped one line at a time, and the adaptive wrap's rows without sources.
     fn word_wrap_lines<'a, O>(lines: &'a [Line<'a>], options: O) -> Vec<Line<'a>>
     where
-        O: Into<RtOptions<'a>> + Clone,
+        O: Into<RtOptions<'a>>,
     {
+        // The initial indent marks the first row of the whole block only.
+        let first: RtOptions<'a> = options.into();
+        let rest = first
+            .clone()
+            .initial_indent(first.subsequent_indent.clone());
         lines
             .iter()
-            .flat_map(|line| word_wrap_line(line, options.clone()))
+            .enumerate()
+            .flat_map(|(index, line)| {
+                let options = if index == 0 { &first } else { &rest };
+                word_wrap_line(line, options.clone())
+            })
             .collect()
     }
 

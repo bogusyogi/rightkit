@@ -3,7 +3,8 @@ import type { DuplicateReport, DuplicatesTrashResult, SystemClient } from "./api
 import { shortPath } from "./cleanupScreen.js";
 
 type ReviewPort = Pick<SystemClient, "homePath" | "duplicatesScan" | "duplicatesTrash">;
-interface Item { kept: string; path: string; bytes: number }
+/** One extra copy chosen for the Trash, beside the copy that stays. */
+export interface Item { kept: string; path: string; bytes: number }
 interface ReviewState {
   folder: string;
   draft: string;

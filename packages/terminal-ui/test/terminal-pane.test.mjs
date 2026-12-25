@@ -88,7 +88,7 @@ test("a pending action blocks only the control it belongs to", () => {
     processId: "p1", stopCandidateId: "p1", input: "ls", actionPending: null, hasSession: true, ...overrides,
   });
   assert.deepEqual(controls(), {
-    creating: false, sending: false, stopping: false, stopLocked: false, canOpen: true, canType: true, canSend: true,
+    creating: false, sending: false, stopping: false, stopLocked: false, canOpen: true, canType: true, canSend: true, hasSubmittableInput: true,
   });
   assert.equal(controls({ actionPending: "create" }).canOpen, false);
   assert.equal(controls({ hasSession: false }).canOpen, false);

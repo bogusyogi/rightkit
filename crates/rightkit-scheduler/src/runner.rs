@@ -9,7 +9,7 @@
 //!   was not ticking: `Skip` drops them, `Coalesce` runs once for all of them, `CatchUp` runs each.
 //! * Cron times are matched on the zone's wall clock. A wall time that falls in a clock gap
 //!   (spring forward) runs once, at the first minute after the gap; a wall time that occurs twice
-//!   (fall back) runs once, at its first occurrence, unless the hour field is a wildcard: such a
+//!   (fall back) runs once, at its first occurrence, unless the hour field is a bare `*`: such a
 //!   schedule runs through both hours.
 //! * Nothing is scheduled until the host confirms it: a schedule with `confirmed == false` is
 //!   never claimed and its cursor never moves.
@@ -481,11 +481,9 @@ pub fn cron_due(expr: &str, zone: &str, after: i64, through: i64) -> Result<Vec<
     let zone = normalize_time_zone(zone)?;
     // A malformed expression fails even when no minute is in range.
     cron_matches_local_minute(expr, 0)?;
-    // "Every hour" counts real hours, so a wildcard hour also runs in the repeated one.
-    let every_hour = expr
-        .split_whitespace()
-        .nth(1)
-        .is_some_and(|hour| hour == "*" || hour == "*/1");
+    // "Every hour" counts real hours, so a wildcard hour also runs in the repeated one. Only a bare
+    // `*` is a wildcard: a stepped hour (`*/1` included) is a set of wall hours.
+    let every_hour = expr.split_whitespace().nth(1) == Some("*");
     let mut out = Vec::new();
     let mut prev = time_zone_offset_minutes_at(&zone, after)?;
     for u in (after + 1)..=through {

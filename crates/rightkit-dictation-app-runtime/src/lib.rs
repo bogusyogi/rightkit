@@ -74,3 +74,19 @@ pub(crate) fn supervisor_config() -> SupervisorConfig {
         .map(|provider| provider())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// One temporary app data root for this test binary, injected through the seam a dev tool
+    /// uses. A test that builds a supervisor calls this first: an engine that dies writes its
+    /// dump under the root, and no test may resolve a real per-user folder.
+    pub(crate) fn data_root() {
+        static ROOT: std::sync::Once = std::sync::Once::new();
+        ROOT.call_once(|| {
+            let root = std::env::temp_dir()
+                .join(format!("rightkit-app-runtime-test-{}", std::process::id()));
+            std::fs::create_dir_all(&root).expect("create test data root");
+            assert!(rightkit_dictation_core::app_paths::set_app_data_root(root));
+        });
+    }
+}

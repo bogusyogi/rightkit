@@ -28,7 +28,7 @@ fn event() -> ContextEvent {
         provider_version: None,
         release_generation: None,
         phase: "policy.exposed".into(),
-        operation: "policy.exposed".into(),
+        operation: "evaluate".into(),
         status: "success".into(),
         reason_code: None,
         scope_id: None,

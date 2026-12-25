@@ -128,6 +128,8 @@ mod tests {
         let Ok(dir) = std::env::var(CHILD_ENV) else {
             return;
         };
+        // The host names its crash identity before it installs the hook.
+        configure_crash_identity("rightkit-crash-capture-test", env!("CARGO_PKG_VERSION"));
         install_at(PathBuf::from(dir), NativeCapture::Off);
         let _ = std::thread::Builder::new()
             .name("test-worker".into())

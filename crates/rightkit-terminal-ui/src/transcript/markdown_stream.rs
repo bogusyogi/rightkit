@@ -267,12 +267,15 @@ mod tests {
             &mut rendered_all,
         );
 
-        // Also assert exact expected plain strings for clarity.
+        // Also assert exact expected plain strings for clarity. A finished
+        // message separates every sibling once any item takes several rows.
         let expected = vec![
             "Loose vs. tight list items:".to_string(),
             "".to_string(),
             "1. Tight item".to_string(),
+            "".to_string(),
             "2. Another tight item".to_string(),
+            "".to_string(),
             "3. Loose item with its own paragraph.".to_string(),
             "".to_string(),
             "   This paragraph belongs to the same list item.".to_string(),

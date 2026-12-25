@@ -1941,15 +1941,34 @@ mod tests {
     async fn a_repeated_stop_writes_one_audit_entry() {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = config(dir.path().to_path_buf());
-        // The provider breaker is process-wide and keyed by URL.
-        cfg.provider.base_url = "https://a-repeated-stop.invalid/v1".into();
+        // A provider that takes the connection and never replies.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        cfg.provider.base_url = format!("https://{}/v1", listener.local_addr().unwrap());
+        // A model the catalog does not know is refused before any request is sent.
+        cfg.provider.model = "deepseek/deepseek-v4-pro".into();
         let runtime = MobileRuntime::new(cfg).unwrap();
-        // `join!` polls the turn first, so the stops land while it waits on the provider.
-        let (_, ()) = tokio::join!(runtime.submit("hello"), async {
+        let (turn, _connection) = tokio::join!(runtime.submit("hello"), async {
+            // Stop only once the turn has reached the provider.
+            let connection = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    match listener.accept() {
+                        Ok((connection, _)) => break connection,
+                        Err(_) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                    }
+                }
+            })
+            .await
+            .expect("the turn never reached the provider");
             runtime.interrupt();
             runtime.interrupt();
             runtime.interrupt();
+            connection
         });
+        assert!(
+            matches!(&turn, Err(RuntimeError::Engine(message)) if message == "run was interrupted"),
+            "{turn:?}"
+        );
         let storage = runtime.audit_log.path().parent().unwrap().to_path_buf();
         let stops = crate::audit_log::read_all(&storage, "s1")
             .unwrap()

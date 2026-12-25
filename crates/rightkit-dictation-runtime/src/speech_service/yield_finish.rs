@@ -134,6 +134,7 @@ mod tests {
     fn recording(session_id: &str) -> Arc<Mutex<EngineRuntime>> {
         let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
         assert!(runtime.begin_recording(session_id, None, None).is_ok());
+        crate::test_support::data_root();
         Arc::new(Mutex::new(runtime))
     }
 

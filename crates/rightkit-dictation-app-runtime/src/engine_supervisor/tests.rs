@@ -233,6 +233,7 @@ fn revocation_ack_requires_cancel_reply_without_error() {
 fn revoke_with_ack_does_not_spawn_a_sidecar_when_none_runs() {
     use super::revocation::RevocationOutcome;
     use rightkit_dictation_core::engine::StopKind;
+    crate::test_support::data_root();
     let (supervisor, _rx) = super::EngineSupervisor::new(false);
     let frame = sidecar_frame(
         EngineSchemaName::TranscribingStarted,
@@ -252,6 +253,7 @@ fn revoke_with_ack_does_not_spawn_a_sidecar_when_none_runs() {
 
 #[test]
 fn supervisor_final_wait_tracks_per_session() {
+    crate::test_support::data_root();
     let (supervisor, _rx) = super::EngineSupervisor::new(false);
     assert!(!supervisor.final_wait_expired("s"));
     supervisor.note_recording_started("s");
@@ -284,6 +286,7 @@ fn repeated_start_demands_cannot_reset_the_restart_breaker() {
         Duration::from_millis(5),
     )
     .unwrap();
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::with_parts(
         policy,
         Arc::new(Mutex::new(None)),
@@ -372,6 +375,7 @@ fn a_change_applied_without_a_restart_records_the_policy_and_fails_closed() {
     )
     .unwrap();
     // Says hello and never acknowledges a key hand-off.
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::with_parts(
         policy,
         Arc::new(Mutex::new(None)),
@@ -428,6 +432,7 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     .unwrap();
     // Says hello, then reads stdin forever without ever acknowledging the key hand-off; it leaves
     // when asked to shut down or when stdin closes.
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::with_parts(
         policy,
         Arc::new(Mutex::new(None)),
@@ -491,6 +496,7 @@ fn engine_with_a_failed_hand_off(
     )
     .unwrap();
     let marker = seen.to_path_buf();
+    crate::test_support::data_root();
     let (supervisor, events) = super::EngineSupervisor::with_parts(
         policy,
         Arc::new(Mutex::new(None)),
@@ -618,6 +624,7 @@ fn capability_gate_requires_the_advertised_string() {
 
 #[test]
 fn idle_supervisor_without_a_sidecar_needs_no_restart_or_message() {
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::new(false);
     assert_eq!(supervisor.reconfigure_l3_live(), Ok(true));
 }

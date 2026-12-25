@@ -488,7 +488,8 @@ fn a_late_charge_is_always_counted() {
     );
     let late = book.commit(&scope(), &id, 150).unwrap();
     assert!(late.reservation.over_reservation);
-    assert_eq!(committed_micro(&book), 250);
+    // 60 for q1, 40 + 10 for q2's two calls, 150 for q3's late bill.
+    assert_eq!(committed_micro(&book), 260);
     // The allowance covers it, and it still waits for a person.
     assert_eq!(
         book.reserve(&request("q4", 100)).unwrap_err().code(),

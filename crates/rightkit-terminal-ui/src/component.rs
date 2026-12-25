@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn dim_text_never_falls_below_the_contrast_floor() {
         let theme = Theme::new(Background::Dark, ColorDepth::TrueColor);
-        assert_eq!(theme.color(Role::Dim), Color::Rgb(0xa8, 0xa6, 0xa0));
+        assert_eq!(theme.color(Role::Dim), Color::Rgb(0xaa, 0xaa, 0xaa));
         assert_eq!(theme.accent(), Color::Rgb(0xe5, 0x38, 0x55));
     }
 

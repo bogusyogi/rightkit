@@ -70,6 +70,20 @@ mod tests {
         assert_eq!(grapheme_width("\t"), TAB_WIDTH);
     }
 
+    /// The cells ratatui draws decide: the cursor and wrapping must agree with them.
+    #[test]
+    fn widths_are_the_cells_ratatui_draws() {
+        // One grapheme each: plain, combining, wide, and the two halfwidth sound marks.
+        for text in ["a", "e\u{301}", "界", "ｶﾞ", "ﾊﾟ"] {
+            let mut buffer =
+                ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 40, 1));
+            let style = ratatui::style::Style::default();
+            let (end, _) = buffer.set_stringn(0, 0, text, 40, style);
+            assert_eq!(usize::from(end), grapheme_width(text), "{text}");
+            assert_eq!(usize::from(end), display_width(text), "{text}");
+        }
+    }
+
     #[test]
     fn wide_emoji_take_two_columns() {
         assert_eq!(grapheme_width("\u{1F600}"), 2);

@@ -62,3 +62,21 @@ pub use rightkit_dictation_text_pipeline::{
     canonical_polish_harness, guardrail_replay, l1c1_serialize, l3_cleanup, screen_vocab, settings,
     text_polish, vocabulary,
 };
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+pub(crate) mod test_support {
+    /// One temporary app data root for this test binary, injected through the seam a dev tool
+    /// uses. A test that reads settings or writes under the root calls this first, so it never
+    /// resolves a real per-user folder.
+    pub(crate) fn data_root() {
+        static ROOT: std::sync::Once = std::sync::Once::new();
+        ROOT.call_once(|| {
+            let root = std::env::temp_dir().join(format!(
+                "rightkit-dictation-runtime-test-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&root).expect("create test data root");
+            assert!(rightkit_dictation_core::app_paths::set_app_data_root(root));
+        });
+    }
+}

@@ -351,8 +351,9 @@ pub struct HookBus {
 pub type HookUrlSink = std::sync::Arc<dyn Fn(String, serde_json::Value) + Send + Sync>;
 
 /// Events the host's runner already serves `url` hooks for, because they are published on the
-/// bus; the chain must not post them a second time.
-const BUS_PUBLISHED_EVENTS: &[&str] = &[
+/// bus; the chain must not post them a second time. `PreCommit` is not one of them: the engine
+/// runs it through the chain and publishes nothing, so the chain posts it.
+pub(crate) const BUS_PUBLISHED_EVENTS: &[&str] = &[
     "SessionStart",
     "SessionEnd",
     "PreToolUse",
@@ -364,7 +365,6 @@ const BUS_PUBLISHED_EVENTS: &[&str] = &[
     "Stop",
     "SubagentStop",
     "Notification",
-    "PreCommit",
 ];
 
 /// Host-supplied test of whether an identified hook is revoked. The host decides the identity
@@ -478,10 +478,14 @@ impl HookBus {
             );
         }
         for (name, value) in extra_envs {
-            env.insert(
-                crate::agent_hooks::host_env_name(name).into(),
-                value.clone().into(),
-            );
+            // The staged diff leaves the machine, so its secrets are cut. A command hook still
+            // reads it whole: it is the gate that looks for them.
+            let value = if *name == "RIGHTKIT_HOOK_DIFF" {
+                rightkit_agent_engine_protocol::secret_scan::redact_irreversible(value).into_owned()
+            } else {
+                value.clone()
+            };
+            env.insert(crate::agent_hooks::host_env_name(name).into(), value.into());
         }
         let body = serde_json::json!({
             "event": event,
@@ -1005,7 +1009,32 @@ mod tests {
             },
         ];
         let names: Vec<&str> = events.iter().map(HookEvent::name).collect();
-        assert_eq!(names, crate::agent_hooks::chain::HOOK_EVENT_NAMES);
+        // The taxonomy is these bus events first, then the events fired through the chain. A new
+        // event must be placed in one of the two.
+        let (on_bus, through_chain) =
+            crate::agent_hooks::chain::HOOK_EVENT_NAMES.split_at(events.len());
+        assert_eq!(names, on_bus);
+        assert_eq!(
+            through_chain,
+            [
+                "PostToolUseFailure",
+                "PermissionRequest",
+                "PreModelRequest",
+                "PostModelRequest",
+                "PostCompact",
+                "SubagentStart",
+                "Interrupt",
+                "PostToolBatch",
+                "PermissionDenied",
+                "PreModelSwitch",
+                "PostModelSwitch",
+                "DirectoryAdded",
+                "FileChanged",
+                "PreCommit",
+            ]
+        );
+        // The bus host serves the `url` hooks of its events; the chain must not post them again.
+        assert!(names.iter().all(|name| BUS_PUBLISHED_EVENTS.contains(name)));
         assert!(events.iter().all(|e| e.session_id() == "s"));
         let json = serde_json::to_string(&events[7]).unwrap();
         assert!(json.contains(r#""kind":"preCompact""#));

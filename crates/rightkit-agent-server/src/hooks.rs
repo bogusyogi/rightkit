@@ -105,6 +105,9 @@ pub(crate) fn configure_session_hooks(bus: &HookBus, workspace_root: &Path) {
             Err(error) => hooks = hooks.with_error(error),
         }
     }
+    for warning in hooks.warnings() {
+        tracing::warn!(warning = %warning, "hook configuration");
+    }
     bus.set_configured_hooks(hooks);
     // Events the engine fires through the chain are not on the bus, so the chain hands their `url`
     // hooks to the same bounded fire-and-forget POST the runner uses.

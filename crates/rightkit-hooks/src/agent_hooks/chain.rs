@@ -38,8 +38,8 @@ pub fn project_hook_file() -> String {
 /// Every event name in the supported taxonomy (rule 58, parity list Q44): Claude Code's events
 /// including the permission-request and tool-failure events, and the Codex events this crate
 /// lacked (`PreModelRequest`, `PostModelRequest`, `PostCompact`, `SubagentStart`, `Interrupt`).
-/// The first nine are the events published on the bus as `HookEvent` variants, in that order;
-/// `PreCommit` is the auditor gate that runs outside the bus enum.
+/// The first nine are the events published on the bus as `HookEvent` variants, in that order.
+/// The rest are fired through the chain; `PreCommit`, the auditor gate, also has a variant.
 pub const HOOK_EVENT_NAMES: &[&str] = &[
     "PreToolUse",
     "PostToolUse",
@@ -565,6 +565,8 @@ pub struct ConfiguredHooks {
     project: Option<Value>,
     /// First problem found while validating either surface; makes `PreToolUse` fail closed.
     error: Option<String>,
+    /// Entries that are valid but do less than their event suggests; nothing is denied for them.
+    warnings: Vec<String>,
 }
 
 impl ConfiguredHooks {
@@ -581,10 +583,37 @@ impl ConfiguredHooks {
                 }
             }
         }
+        let mut warnings = Vec::new();
+        for event in HOOK_EVENT_NAMES {
+            let specs: Vec<HookSpec> = [&config, &project]
+                .into_iter()
+                .flatten()
+                .filter_map(|doc| parse_hook_specs_value(doc, event).ok())
+                .flatten()
+                .collect();
+            // The host's runner serves `mcp` hooks from the bus only, and an event fired through
+            // the chain is not published there.
+            if !crate::agent_hooks::bus::BUS_PUBLISHED_EVENTS.contains(event)
+                && specs.iter().any(|spec| spec.kind == HookKind::Mcp)
+            {
+                warnings.push(format!(
+                    "{event}: an mcp hook is configured and is never run"
+                ));
+            }
+            if *event == "PreCommit"
+                && !specs.is_empty()
+                && specs.iter().all(|spec| spec.kind != HookKind::Command)
+            {
+                warnings.push(
+                    "PreCommit has no command hook in the hook files, so they cannot deny a commit".to_string(),
+                );
+            }
+        }
         Self {
             config,
             project,
             error,
+            warnings,
         }
     }
 
@@ -593,6 +622,11 @@ impl ConfiguredHooks {
     pub fn with_error(mut self, error: String) -> Self {
         self.error.get_or_insert(error);
         self
+    }
+
+    /// What a host should show about these hooks although none of it is an error.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The validation or read error, if any.

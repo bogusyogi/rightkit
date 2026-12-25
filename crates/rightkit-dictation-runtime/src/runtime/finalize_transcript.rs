@@ -1288,6 +1288,7 @@ mod last_delivery_capture_tests {
         transcript: &str,
         local_only: bool,
     ) -> FinalizeCapture {
+        crate::test_support::data_root();
         runtime.begin_recording("s1", None, None).unwrap();
         runtime.begin_stop("s1", false, local_only).unwrap();
         let result = Ok(crate::worker::FinalTranscript {

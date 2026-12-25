@@ -404,7 +404,8 @@ pub struct EngineSupervisor {
     ran: AtomicBool,
     /// Highest generation an intentional shutdown stopped; its exits are not crashes.
     shutdown_generation: Arc<AtomicU64>,
-    /// When `Terminal::Failed` (a spent restart budget) was first seen. RightKit holds the failure
+    /// When a spent restart budget was first seen: RightKit latches `Terminal::Failed`, or refuses
+    /// calls with `restart_budget_spent` while its rolling window is full. A latched failure holds
     /// until `start()` runs again, and only `shutdown()` allowed that, so a spent budget used to
     /// disable dictation until the user changed a setting or relaunched. After
     /// `abandon_cooldown` the next demand starts a fresh run with a fresh budget. Cleared once the
@@ -756,19 +757,27 @@ impl EngineSupervisor {
             *self.terminal_since_lock() = None;
             return Ok("already-running".to_string());
         }
-        // A spent restart budget is sticky in RightKit: only a new `start()` clears it. Within the
-        // cooldown the failure is reported as is; after it, this demand is the explicit new run
-        // (a fresh budget), so a persistently broken engine costs one boot per cooldown, and only
-        // when the user asks for dictation.
+        // A spent restart budget outlasts the demand that found it: a latched `Terminal::Failed`
+        // clears only with a new `start()`, and a full rolling window refuses calls until it moves
+        // on. Within the cooldown the failure is reported; after it, this demand is the explicit
+        // new run (a fresh budget), so a persistently broken engine costs one budget of boots per
+        // cooldown, and only when the user asks for dictation.
         if self.ran.load(Ordering::Acquire) {
-            if let Some(Terminal::Failed { reason }) = self.rk.status().terminal {
-                let first_seen = self.note_terminal_failure();
-                if first_seen.elapsed() < self.abandon_cooldown {
-                    return Err(self.report_failure(format!("sidecar is down: {reason}")));
+            let latched = match self.rk.status().terminal {
+                Some(Terminal::Failed { reason }) => {
+                    self.note_terminal_failure();
+                    Some(reason)
                 }
+                _ => None,
+            };
+            let spent_since = *self.terminal_since_lock();
+            if spent_since.is_some_and(|since| since.elapsed() >= self.abandon_cooldown) {
                 *self.terminal_since_lock() = None;
+                let reason = latched.as_deref().unwrap_or("restart_budget_spent");
                 telemetry::log_message("sidecar_budget_reset", &format!("after={reason}"));
                 self.ran.store(false, Ordering::Release);
+            } else if let Some(reason) = latched {
+                return Err(self.report_failure(format!("sidecar is down: {reason}")));
             }
         }
         if !self.ran.load(Ordering::Acquire) {
@@ -804,12 +813,16 @@ impl EngineSupervisor {
             if let Err(error) = self.rk.call_with(&method, params, options) {
                 // The demand that spends the budget reports it through this error, not the
                 // terminal check above: start the cooldown from here.
-                if matches!(self.rk.status().terminal, Some(Terminal::Failed { .. })) {
+                if error.code == "restart_budget_spent"
+                    || matches!(self.rk.status().terminal, Some(Terminal::Failed { .. }))
+                {
                     self.note_terminal_failure();
                 }
                 return Err(self.report_failure(with_spawn_hint(&error.to_string())));
             }
         }
+        // The engine is up: a budget spent before this demand no longer counts.
+        *self.terminal_since_lock() = None;
         Ok(hello_version(self.rk.status().hello.as_ref()))
     }
 

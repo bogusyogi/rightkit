@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.1
+- `./duplicateReview` exports `Item`, the row type `useDuplicatesScreen` returns; without it the package did not type-check. Not compiled.
 - `./guestsPage` `canStopAll`, also from `useGuests`. Moved from an app; additive. Not compiled.
 - `./devicesPage` `activeDevices`, and `active` from `useDevicesPage`. Moved from an app; additive. Not compiled.
 - `./storageScreen` `selectableVolume` and `rowShare`. Moved from an app; additive. Not compiled.

@@ -859,10 +859,12 @@ mod tests {
 
     #[test]
     fn selection_wraps_and_selected_candidate_follows_it() {
+        // The bare `/` list is grouped: session (quit) comes first, info
+        // (help, then logs) last.
         let mut p = popup("");
         assert_eq!(
             p.selected_candidate().map(|c| c.name.as_str()),
-            Some("help")
+            Some("quit")
         );
         p.move_up();
         assert_eq!(
@@ -872,7 +874,7 @@ mod tests {
         p.move_down();
         assert_eq!(
             p.selected_candidate().map(|c| c.name.as_str()),
-            Some("help")
+            Some("quit")
         );
     }
 }

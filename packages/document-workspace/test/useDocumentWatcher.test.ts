@@ -17,6 +17,9 @@ import { fileFingerprint } from "@rightkit/document-core/state/tauriBridge";
 
 const FILE_A = "D:\\docs\\a.txt";
 
+// Node's own `localStorage` hides the page's.
+vi.stubGlobal("localStorage", (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
+
 vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
   fileFingerprint: vi.fn(async () => null),
   readDocument: vi.fn(async (path: string) => ({

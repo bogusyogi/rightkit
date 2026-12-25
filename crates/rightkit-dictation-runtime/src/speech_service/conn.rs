@@ -948,6 +948,8 @@ mod tests {
         std::sync::mpsc::Receiver<Vec<u8>>,
         Arc<AtomicBool>,
     ) {
+        // `send` stamps the engine version, which reads the persisted backend setting.
+        crate::test_support::data_root();
         let (tx, rx) = std::sync::mpsc::sync_channel(capacity);
         let disconnected = Arc::new(AtomicBool::new(false));
         let flag = disconnected.clone();
@@ -994,6 +996,7 @@ mod tests {
 
     /// A frame whose encoded line (payload plus newline) is exactly `MAX_LINE` bytes, built from the stamped frame `send` encodes.
     fn frame_with_line_len(len: usize) -> ServiceEnvelope {
+        crate::test_support::data_root();
         let base = encode_json_line(
             &stamp(&error_frame("rb", "E_ENGINE", "", false)),
             usize::MAX,
