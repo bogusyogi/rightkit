@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -166,11 +166,17 @@ export function hasValidAuthenticode(file, { ctx = windowsSigningContext({ quiet
 
 // bogusyogi/rightkit#2302: every file the release re-signed in place is read again, from the bytes now on disk, before anything is sealed.
 /** What templates/nsis-in-place-upgrade.nsi reads to have makensis sign the uninstaller it writes with this signer. */
-export const uninstallerSigningEnv = () => ({
-  RIGHT_RELEASE_SIGN_UNINSTALLER: "1",
-  RIGHT_RELEASE_NODE: process.execPath,
-  RIGHT_RELEASE_SIGN_WINDOWS: fileURLToPath(import.meta.url),
-});
+export const uninstallerSigningEnv = () => {
+  // One record per release, gone when the release's process ends.
+  const record = path.join(os.tmpdir(), `right-uninstaller-signed-${randomUUID()}`);
+  process.once("exit", () => rmSync(record, { force: true }));
+  return {
+    RIGHT_RELEASE_SIGN_UNINSTALLER: "1",
+    RIGHT_RELEASE_NODE: process.execPath,
+    RIGHT_RELEASE_SIGN_WINDOWS: fileURLToPath(new URL("./sign-uninstaller.mjs", import.meta.url)),
+    RIGHT_RELEASE_UNINSTALLER_PROOF: record,
+  };
+};
 
 export class SignedInPlaceError extends Error {
   constructor(code, file, found) {
