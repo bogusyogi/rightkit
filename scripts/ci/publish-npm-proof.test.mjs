@@ -8,7 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { checkJobName, main, proveNpmPackage, WORKFLOW } from "./publish-npm-proof.mjs";
+import { checkJobName, main, outsideReads, proveNpmPackage, WORKFLOW } from "./publish-npm-proof.mjs";
 
 const REPO = "bogusyogi/rightkit";
 const PKG = "packages/fx-npm";
@@ -47,6 +47,11 @@ const BASE = {
   "scripts/ci/tool.mjs": "export const t = 1;\n",
   ".github/workflows/publish-npm-owner.yml": "name: stand-in\n",
   "docs/readme.md": "one\n",
+  "scripts/ci/pack-npm.sh": "#!/usr/bin/env bash\nnode scripts/ci/publish-pins.mjs \"$name\"\n",
+  "scripts/ci/publish-pins.mjs": "import { publishPinProblems } from \"../preflight.mjs\";\nimport { readFileSync } from \"node:fs\";\nexport const inventory = readFileSync(\"ci/consumer-recipes.json\", \"utf8\");\nexport const problems = publishPinProblems();\n",
+  "scripts/preflight.mjs": "import { x } from \"../packages/release/gate-x.mjs\";\nexport function publishPinProblems() { return [x]; }\n",
+  "packages/release/gate-x.mjs": "export const x = 1;\n",
+  "ci/consumer-recipes.json": "{}\n",
 };
 
 /** A repository whose head is the tested commit; returns its dir and that commit. */
@@ -59,7 +64,7 @@ function repository() {
 const checkRun = (sha, overrides = {}) => ({
   head_sha: sha,
   path: WORKFLOW,
-  title: `publish-npm-owner ${PKG} @ ${sha} (check only)`,
+  title: `publish-npm-owner check @ ${sha}: ${PKG}`,
   jobs: [{ name: checkJobName(PKG), conclusion: "success" }],
   ...overrides,
 });
@@ -149,10 +154,10 @@ test("refused: a run of the crate workflow is no proof of an npm package", async
 test("refused: a run that checked another package, or was not a check", async () => {
   const { dir, tested } = repository();
   const wanted = commit(dir, { "docs/readme.md": "two\n" }, "docs");
-  const other = { 7: checkRun(tested, { title: `publish-npm-owner packages/fx-other @ ${tested} (check only)` }) };
+  const other = { 7: checkRun(tested, { title: `publish-npm-owner check @ ${tested}: packages/fx-other` }) };
   await assert.rejects(prove(dir, wanted, other), /checks packages\/fx-other, not packages\/fx-npm/);
-  const publication = { 7: checkRun(tested, { title: `publish-npm-owner ${PKG} @ ${tested}` }) };
-  await assert.rejects(prove(dir, wanted, publication), /not publish-npm-owner <package> @ <commit> \(check only\)/);
+  const publication = { 7: checkRun(tested, { title: `publish-npm-owner publish @ ${tested}: ${PKG}` }) };
+  await assert.rejects(prove(dir, wanted, publication), /not publish-npm-owner check @ <commit>: <package>/);
 });
 
 test("refused: a run that published, even when it passed", async () => {
@@ -242,7 +247,7 @@ test("refused: a run whose title names a commit this checkout does not have, say
   const { dir, tested } = repository();
   const wanted = docsCommit(dir);
   const missing = "2".repeat(40);
-  const run = checkRun(tested, { title: `publish-npm-owner ${PKG} @ ${missing} (check only)` });
+  const run = checkRun(tested, { title: `publish-npm-owner check @ ${missing}: ${PKG}` });
   await assert.rejects(prove(dir, wanted, { 7: run }), { message: noPassed(wanted, `not a commit of this checkout: ${missing}`) });
 });
 
@@ -325,9 +330,9 @@ test("the commit the title names is compared with the one to publish, whatever t
 test("refused: a publication title is named with the form it must have", async () => {
   const { dir, tested } = repository();
   const wanted = docsCommit(dir);
-  const title = `publish-npm-owner ${PKG} @ ${tested}`;
+  const title = `publish-npm-owner publish @ ${tested}: ${PKG}`;
   await assert.rejects(prove(dir, wanted, { 7: checkRun(tested, { title }) }), {
-    message: noPassed(wanted, `run 7 has the title ${JSON.stringify(title)}, not publish-npm-owner <package> @ <commit> (check only)`),
+    message: noPassed(wanted, `run 7 has the title ${JSON.stringify(title)}, not publish-npm-owner check @ <commit>: <package>`),
   });
 });
 
@@ -362,4 +367,36 @@ test("the command: usage names its line and exits 2; a refusal names itself and 
   const noRepo = await main([tested, PKG, "7"], { ...quiet, root: dir, env: { GITHUB_TOKEN: "stand-in-token" } });
   assert.equal(noRepo, 1);
   assert.equal(errors.at(-1), "publish-npm-proof: no repository: set GITHUB_REPOSITORY\n");
+});
+
+test("outside reads: the packing's script is followed to the files it runs, imports and reads, and only those are named", () => {
+  const { dir, tested } = repository();
+  assert.deepEqual([...outsideReads(dir, tested)].sort(), ["ci/consumer-recipes.json", "packages/release/gate-x.mjs", "scripts/preflight.mjs"]);
+});
+
+test("refused: a file the packing imports or reads outside scripts/ci, followed through an import, is a difference that counts", async () => {
+  const cases = [
+    ["an import of the packing's script", { "scripts/preflight.mjs": "export function publishPinProblems() { return [1]; }\n" }, /scripts\/preflight\.mjs/],
+    ["an import of an import", { "packages/release/gate-x.mjs": "export const x = 2;\n" }, /packages\/release\/gate-x\.mjs/],
+    ["a file the packing reads", { "ci/consumer-recipes.json": "{\"changed\": true}\n" }, /ci\/consumer-recipes\.json/],
+  ];
+  for (const [what, files, pattern] of cases) {
+    const { dir, tested } = repository();
+    const wanted = commit(dir, files, what);
+    await assert.rejects(prove(dir, wanted, { 7: checkRun(tested) }), pattern, what);
+  }
+});
+
+test("accepted: a file outside scripts/ci that the packing does not read changes, and the proof stands", async () => {
+  const { dir, tested } = repository();
+  const wanted = commit(dir, { "scripts/unrelated.mjs": "export const u = 2;\n" }, "unrelated");
+  assert.deepEqual(await prove(dir, wanted, { 7: checkRun(tested) }), { commit: wanted, run: "7" });
+});
+
+test("the title form: a check names its commit first and the package after it, within the first 120 characters of a long run", async () => {
+  const { dir, tested } = repository();
+  const wanted = docsCommit(dir);
+  const title = `publish-npm-owner check @ ${tested}: ${PKG}`;
+  assert.deepEqual(await prove(dir, wanted, { 7: checkRun(tested) }), { commit: wanted, run: "7" });
+  assert.ok(title.indexOf(tested) < 120, "the commit lies within the first 120 characters");
 });

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { hostOf, manifestNamesTarget, namesPlatformCode, systemsFor } from "./check-systems.mjs";
+import { hostOf, manifestNamesTarget, manifestPaths, namesPlatformCode, systemsFor } from "./check-systems.mjs";
 
 const manifest = { "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n' };
 /** A throwaway repository: `crates` maps a crate name to its files (path under crates/<name>/ -> text), `config` is ci/gate.config.json. */
@@ -162,4 +162,33 @@ test("the command line prints each crate's systems as JSON, and with no crate re
   const unknown = run("rightkit-no-such-crate");
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /unknown crate "rightkit-no-such-crate"/);
+});
+
+test("platform code in tests, examples and benches counts, and so does code in a path the manifest names outside src", () => {
+  withRepo({
+    "in-tests": { ...manifest, "tests/t.rs": "#[cfg(windows)]\nfn a() {}\n" },
+    "in-examples": { ...manifest, "examples/e/main.rs": "fn main() { let _ = std::os::unix::fs::symlink; }\n" },
+    "in-benches": { ...manifest, "benches/b.rs": '#[cfg(target_os = "macos")]\nfn a() {}\n' },
+    "named-lib": { "Cargo.toml": `${manifest["Cargo.toml"]}\n[lib]\npath = "lib/root.rs"\n`, "lib/root.rs": "#[cfg(unix)]\nfn a() {}\n" },
+    "named-build": { "Cargo.toml": '[package]\nname = "named-build"\nversion = "0.1.0"\nbuild = "build/gen.rs"\n', "build/gen.rs": "fn main() { let _ = std::env::consts::OS; }\n" },
+  }, { rust: {} }, (root) => {
+    for (const crate of ["in-tests", "in-examples", "in-benches", "named-lib", "named-build"]) assert.deepEqual(systemsFor(crate, root), ["linux", "macos", "windows"], crate);
+  });
+});
+
+test("code under target/ and a dependency's path do not count: only what the crate builds is read", () => {
+  withRepo({
+    "built-output": { ...manifest, "src/lib.rs": "fn a() {}\n", "target/debug/x.rs": "#[cfg(windows)]\nfn a() {}\n" },
+    "dependency-path": { "Cargo.toml": `${manifest["Cargo.toml"]}\n[dependencies]\nlocal = { path = "../local" }\n`, "src/lib.rs": "fn a() {}\n", "../local/src/lib.rs": "#[cfg(windows)]\nfn a() {}\n" },
+  }, { rust: {} }, (root) => {
+    assert.deepEqual(systemsFor("built-output", root), ["linux"]);
+    assert.deepEqual(systemsFor("dependency-path", root), ["linux"]);
+  });
+});
+
+test("manifestPaths reads the target and build paths, and only those: not a dependency's path", () => {
+  assert.deepEqual(
+    manifestPaths('[lib]\npath = "a.rs"\n[[bin]]\nname = "x"\npath = "src/bin/x.rs"\n[dependencies]\nq = { path = "../q" }\n[package]\nbuild = "b.rs"\n'),
+    ["a.rs", "src/bin/x.rs", "b.rs"],
+  );
 });

@@ -8,7 +8,7 @@
 # Each crate is linted, tested and packaged on that system, with the tools of the branch it was started from (the commit's own
 # scripts/ci is replaced by the branch's), and a crate the system does not list (check-systems.mjs) is refused by name in plan.
 name: publish-crate-owner
-run-name: publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}${{ inputs.only != '' && ' only' || '' }}
+run-name: publish-crate-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}${{ inputs.only != '' && ' only' || '' }}: ${{ inputs.crates }}
 on:
   workflow_dispatch:
     inputs:
@@ -134,7 +134,12 @@ jobs:
             test -n "$package" || { echo "::error::$manifest does not declare $crate"; exit 1; }
             jq -e '.publish == null or (.publish | index("crates-io"))' <<< "$package" >/dev/null || { echo "::error::$crate is not publishable"; exit 1; }
             systems=$(node scripts/ci/check-systems.mjs "$crate" | jq -c --arg c "$crate" '.[$c]')
-            jq -e --arg s "$SYSTEM" 'index($s) != null' <<< "$systems" >/dev/null || { echo "::error::$crate is not written for $SYSTEM (its systems: $systems)"; exit 1; }
+            if ! jq -e --arg s "$SYSTEM" 'index($s) != null' <<< "$systems" >/dev/null; then
+              # A publication is strict; a check names the crate it leaves out and checks the rest.
+              if [ "$CHECK_ONLY" != true ]; then echo "::error::$crate is not written for $SYSTEM (its systems: $systems)"; exit 1; fi
+              echo "left out: $crate is not written for $SYSTEM (its systems: $systems)"
+              continue
+            fi
             if [ "$width" != 1 ] && [ "$CHECK_ONLY" != true ]; then
               needs=$(jq -r --arg all "$CRATES" '($all | split(" ")) as $named | [.dependencies[] | select(.kind != "dev") | .name | select(IN($named[]))] | unique | join(" ")' <<< "$package")
               test -z "$needs" || { echo "::error::$crate needs $needs from this run; publish with parallel=1"; exit 1; }
@@ -156,6 +161,7 @@ jobs:
             entries+=$(jq -cn --arg crate "$crate" --arg name "$(label "$crate")" '{crate: $crate, name: $name}')$'\n'
             echo "$crate@$version"
           done
+          [ -n "$entries" ] || { echo "::error::no crate is left to check on $SYSTEM: the plan has nothing to run"; exit 1; }
           echo "matrix=$(jq -cs '{include: .}' <<< "$entries")" >> "$GITHUB_OUTPUT"
           echo "width=$width" >> "$GITHUB_OUTPUT"
       - name: One batch for a publication

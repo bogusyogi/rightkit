@@ -82,7 +82,7 @@ const X_DEPS = `serde = "1.0.0"\n`;
 const WINDOWS_TABLE = "\n[target.'cfg(windows)'.dependencies]\nwinapi = \"0.3\"\n";
 /** A run of the check workflow: head_sha is the branch it was started from, the title names the commit it tested. */
 function run(head, { title = head, crates = "x", ...overrides } = {}) {
-  return { id: 1, head_sha: head, path: WORKFLOW, repository: { full_name: REPO }, display_title: `publish-crate-owner ${crates} @ ${title} (check only)`, ...overrides };
+  return { id: 1, head_sha: head, path: WORKFLOW, repository: { full_name: REPO }, display_title: `publish-crate-owner check @ ${title}: ${crates}`, ...overrides };
 }
 const job = (name, conclusion = "success") => ({ name, conclusion, status: "completed" });
 
@@ -222,9 +222,9 @@ test("a run whose title is not the check form is refused, and the title is named
   await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha, { display_title: title }) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(title));
 });
 
-test("a run whose title does not name this crate is refused, and the crates it names are listed", async () => {
+test("a run whose check jobs name no job of this crate is refused, and the crates its jobs name are listed", async () => {
   const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
-  await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha, { crates: "y" }) }, jobs: { 1: [job("check (x)")] } }), (error) => /does not check x/.test(error.message) && /\by\b/.test(error.message));
+  await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha) }, jobs: { 1: [job("check (y)")] } }), (error) => /does not check x/.test(error.message) && /\by\b/.test(error.message));
 });
 
 test("a title commit that this checkout does not have is refused, and the commit is named", async () => {
@@ -264,6 +264,14 @@ test("a run that ran on a commit this checkout does not have is refused, and the
 test("without a token nothing is read, and the refusal names the variable", async () => {
   const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
   await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha) }, jobs: { 1: [job("check (x)")] }, token: "" }), (error) => /GITHUB_TOKEN/.test(error.message));
+});
+
+test("a publication names several runs: a run that does not check this crate is a reason, and the next run that checks it green is the proof", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
+  assert.deepEqual(
+    await attempt({ root: dir, commit: sha, runIds: ["1", "2"], runs: { 1: run(sha), 2: run(sha) }, jobs: { 1: [job("check (y)")], 2: [job("check (x)")] } }),
+    { commit: sha, proofs: { linux: "2" } },
+  );
 });
 
 test("the command prints the proof as JSON and exits 0; a refusal exits 1 naming the reason; no arguments exit 2", async () => {
@@ -447,4 +455,20 @@ test("imports that form a cycle are walked once each, and the walk ends", async 
     "packages/a/y.mjs": 'import { x } from "./x.mjs";\nexport const y = x;\n',
   });
   assert.deepEqual(outsideImports(root, ["scripts/ci/entry.mjs"]), ["packages/a/x.mjs", "packages/a/y.mjs"]);
+});
+
+test("the crates of a run come from its job names: a title of 512 characters cut in the middle of a name still names the commit, and the crate is found", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
+  const many = Array.from({ length: 206 }, (_, i) => `rightkit-crate-with-a-long-name-${i}`).join(" ");
+  const title = `publish-crate-owner check @ ${sha}: ${many}`.slice(0, 512);
+  assert.equal(title.length, 512);
+  const jobs = [job("check (x)"), ...Array.from({ length: 206 }, (_, i) => job(`check (rightkit-crate-with-a-long-name-${i})`))];
+  assert.deepEqual(await attempt({ root: dir, commit: sha, runs: { 1: run(sha, { display_title: title }) }, jobs: { 1: jobs } }), { commit: sha, proofs: { linux: "1" } });
+});
+
+test("a title in any other form is refused: the old form, a publish, or a run for only some crates", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }) });
+  for (const title of [`publish-crate-owner x @ ${sha} (check only)`, `publish-crate-owner check @ ${sha} only: x`, `publish @ ${sha}: x`]) {
+    await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha, { display_title: title }) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(title), title);
+  }
 });

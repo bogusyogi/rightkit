@@ -16,8 +16,9 @@ export const WORKFLOW = ".github/workflows/publish-crate-owner.yml";
 const CRATE_NAME = /^[A-Za-z0-9_-]+$/;
 const SYSTEMS = ["linux", "macos", "windows"];
 const CHECK_JOB = /^check \(([A-Za-z0-9_-]+)(?:, (macos|windows))?\)$/;
-// The title of a check run: "publish-crate-owner <crates> @ <commit> (check only)", the commit being the one it tested.
-const CHECK_TITLE = /^publish-crate-owner ((?:[A-Za-z0-9_-]+ )*[A-Za-z0-9_-]+) @ ([0-9a-f]{40}) \(check only\)$/;
+// The title of a check run starts "publish-crate-owner check @ <commit>: ", the commit being the one it tested.
+// GitHub cuts a title at 512 characters, so only its start is read: the commit it tested. The crates come from the jobs' names.
+const CHECK_TITLE = /^publish-crate-owner check @ ([0-9a-f]{40}): /;
 // The Linux-only checks, and the files they read from outside scripts/ci (by import, followed through imports, and by the explicit reads
 // in TESTED_INPUTS). A change to any of them between the tested commit and the wanted one counts for every crate. The check takes only
 // scripts/ci (and its workflow) from its own branch; everything else comes from the tested commit.
@@ -205,13 +206,17 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
     if (info.repository?.full_name !== repo) throw new Error(`run ${runId} belongs to ${info.repository?.full_name ?? "no repository"}, not ${repo}`);
     if (info.path !== WORKFLOW) throw new Error(`run ${runId} runs ${info.path}, not ${WORKFLOW}`);
     const title = CHECK_TITLE.exec(String(info.display_title ?? ""));
-    if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-crate-owner <crates> @ <commit> (check only)`);
-    const named = title[1].split(" ");
-    if (!named.includes(crate)) throw new Error(`run ${runId} does not check ${crate}: its title names ${named.join(" ")}`);
+    if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-crate-owner check @ <commit>: `);
     const jobs = await allJobs(api, token, repo, runId, fetchImpl);
     const publishing = jobs.find((job) => job.name.startsWith("publish") && job.conclusion !== "skipped");
     if (jobs.length === 0 || publishing) throw new Error(`run ${runId} would publish or has no jobs: ${publishing ? `job "${publishing.name}" is ${publishing.conclusion ?? "not finished"}` : "no jobs"}`);
-    const tested = title[2] === sha ? null : reasonOf(() => codeDifference(root, resolveCommit(root, title[2]), sha, crate));
+    const named = [...new Set(jobs.map((job) => parseCheckJobName(job.name)?.crate).filter(Boolean))];
+    if (!named.includes(crate)) {
+      // A publication names several runs, one per system or part: a run that does not check this crate is the reason for the systems still open.
+      for (const system of systems) if (!proofs[system]) problems[system].push(`run ${runId} does not check ${crate} (its check jobs name ${named.join(" ") || "no crate"})`);
+      continue;
+    }
+    const tested = title[1] === sha ? null : reasonOf(() => codeDifference(root, resolveCommit(root, title[1]), sha, crate));
     const checked = info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha));
     const reason = [tested, checked].filter(Boolean).join("; ") || null;
     for (const system of systems) {
@@ -221,7 +226,7 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
       if (matching.length === 0) { problems[system].push(`run ${runId}: no job ${name}`); continue; }
       const red = matching.find((job) => job.conclusion !== "success");
       if (red) { problems[system].push(`run ${runId}: job ${name} is ${red.conclusion ?? "not finished"}`); continue; }
-      if (reason) { problems[system].push(`run ${runId} (tested ${title[2]}, started from ${info.head_sha}): ${reason}`); continue; }
+      if (reason) { problems[system].push(`run ${runId} (tested ${title[1]}, started from ${info.head_sha}): ${reason}`); continue; }
       proofs[system] = runId;
     }
   }
