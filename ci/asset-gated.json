@@ -17,6 +17,7 @@
     "rightkit-review": "editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE) for tests/render_qa_gate.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail",
     "rightkit-shorts": "editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE), a talking-head clip (RIGHTKIT_TALKING_HEAD_CLIP) and a font (RIGHTKIT_FONT) for tests/render.rs; missing assets print SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail. tests/llm.rs has one #[ignore]d live-LLM test.",
     "rightkit-tts": "TTS engine models",
+    "rightkit-video-project": "ffmpeg on PATH for the cancellation test in src/worker.rs; a missing ffmpeg prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail",
     "rightkit-vad": "ONNX Runtime and the Silero model"
   },
   "npm": {
