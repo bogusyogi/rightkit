@@ -93,6 +93,14 @@ export interface PageAgentOptions {
   runtime: PageRuntime;
   // Shows or removes the app's lock notice. It is a notice only: no refusal depends on it.
   showBanner: (show: boolean) => void;
+  // Static legacy consumers default to capture. Gesture fill installs no submit listener or native-lock polling.
+  capture?: boolean;
+}
+
+// The extension API the script runs under: Firefox's `browser`, or Chromium's `chrome`. Both are promise-based in MV3.
+export function extensionApi<T>(): T {
+  const scope = globalThis as unknown as { browser?: T; chrome?: T };
+  return (scope.browser ?? scope.chrome) as T;
 }
 
 // The types of what an app's content script reaches when the build puts this module ahead of it as `pageRules`.
@@ -103,6 +111,7 @@ export interface PageRules {
   capturedPassword: typeof capturedPassword;
   startPageAgent: typeof startPageAgent;
   pageNotice: typeof pageNotice;
+  extensionApi: typeof extensionApi;
 }
 
 // The lock notice on a page, as a `showBanner` for startPageAgent. A closed shadow root, styled through the style object
@@ -381,6 +390,8 @@ export function startPageAgent(options: PageAgentOptions): void {
     sendResponse(fill(message));
     return undefined;
   });
+
+  if (options.capture === false) return;
 
   // ---- capture --------------------------------------------------------------------------------------------------
 

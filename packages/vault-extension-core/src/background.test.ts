@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type BackgroundBrowser, type BackgroundOptions, type BrowserSender, startBackground } from "./background.js";
+import {
+  BACKGROUND_DEFAULTS,
+  type BackgroundBrowser,
+  type BackgroundOptions,
+  type BrowserSender,
+  startBackground,
+} from "./background.js";
 import { PAGE_MESSAGES } from "./page.js";
 import { PENDING_TTL_MS } from "./pending.js";
 
@@ -36,6 +42,11 @@ const OPTIONS: BackgroundOptions = {
   },
 };
 
+function gestureOptions(): BackgroundOptions {
+  const { badge: _badge, pollAlarm: _pollAlarm, ...options } = OPTIONS;
+  return { ...options, gesturePageScript: "content.js" };
+}
+
 function field(key: string, type: string, autocomplete: string) {
   const box = { x: 10, y: 10, width: 100, height: 20 };
   return { key, type, autocomplete, name: key, id: key, visible: true, enabled: true, box, inOpenShadowRoot: false };
@@ -68,11 +79,12 @@ interface Request {
 }
 
 // A browser and a native host the test drives. `sessions` is what the host's lockdown answer counts.
-function fake() {
+function fake(options: BackgroundOptions = OPTIONS, alarms: number[] = []) {
   const requests: Request[] = [];
   const toPage: Array<{ message: Record<string, unknown>; options: unknown }> = [];
   const badges: Array<{ tabId?: number; text: string }> = [];
-  const state = { sessions: 0, documentId: "doc1", url: `${ORIGIN}/login`, activeTab: TAB, fields: FIELDS, badLockdown: false };
+  const injections: Array<{ target: { tabId: number; documentIds: [string] }; files: [string] }> = [];
+  const state = { wrongInjectionDocument: false, sessions: 0, documentId: "doc1", url: `${ORIGIN}/login`, activeTab: TAB, fields: FIELDS, badLockdown: false };
   const events = {
     alarm: (_a: { name: string }): void => {},
     message: (_m: unknown, _s: BrowserSender, _r: (reply: unknown) => void): boolean | undefined => undefined,
@@ -118,17 +130,38 @@ function fake() {
       getFrame: async () => ({ url: state.url, parentFrameId: -1, documentId: state.documentId, documentLifecycle: "active" }),
       onCommitted: { addListener: (listener) => void (events.committed = listener) },
     },
+    scripting: {
+      executeScript: async (request) => {
+        injections.push(request);
+        return [{ frameId: 0, documentId: state.wrongInjectionDocument ? "other-doc" : state.documentId }];
+      },
+    },
     action: { setBadgeText: async (details) => void badges.push(details) },
-    alarms: { create: () => {}, onAlarm: { addListener: (listener) => void (events.alarm = listener) } },
+    alarms: { create: (_name, info) => void alarms.push(info.periodInMinutes), onAlarm: { addListener: (listener) => void (events.alarm = listener) } },
   };
-  startBackground(api, OPTIONS);
+  startBackground(api, options);
   const send = (message: unknown, sender: BrowserSender = POPUP) =>
     new Promise<{ ok: boolean; code?: string; result?: Record<string, unknown> }>((resolve) => {
       events.message(message, sender, (reply) => resolve(reply as { ok: boolean }));
     });
   const asked = (method: string) => requests.filter((request) => request.method === method);
-  return { state, events, toPage, badges, send, asked };
+  return { state, events, toPage, badges, send, asked, injections };
 }
+
+test("background: omitted limits take the defaults, given ones win", () => {
+  assert.deepEqual(BACKGROUND_DEFAULTS, {
+    requestTimeoutMs: 15000,
+    pollMinutes: 0.5,
+    maxMatches: 50,
+    maxChoices: 50,
+    maxItemIdChars: 128,
+  });
+  const alarms: number[] = [];
+  const { pollMinutes: _omitted, ...bare } = OPTIONS;
+  fake(bare, alarms);
+  fake({ ...OPTIONS, pollMinutes: 2 }, alarms);
+  assert.deepEqual(alarms, [BACKGROUND_DEFAULTS.pollMinutes, 2]);
+});
 
 test("background: a popup message is refused from any other sender, and nothing reaches the host", async () => {
   const f = fake();
@@ -291,4 +324,45 @@ test("background: a new worker announces an unconfirmed first answer to the tool
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(f.badges, [{ text: "U" }]);
   assert.deepEqual(f.toPage, [{ message: { type: PAGE_MESSAGES.lock, state: "unconfirmed" }, options: { frameId: 0 } }]);
+});
+
+test("gesture mode: only a popup choice injects one packaged script into the document shown by the popup", async () => {
+  const alarms: number[] = [];
+  const f = fake(gestureOptions(), alarms);
+  assert.deepEqual(alarms, []);
+  const popup = await f.send({ type: "popup:state", tabId: TAB });
+  assert.equal(popup.result?.documentId, "doc1");
+  assert.deepEqual(f.injections, []);
+  assert.equal(f.toPage.length, 0);
+  const fill = { type: "popup:fill", tabId: TAB, itemId: "i1", documentId: "doc1" };
+  assert.equal((await f.send(fill, CONTENT)).code, "bad_sender");
+  assert.equal((await f.send(CAPTURE, CONTENT)).code, "bad_message");
+  assert.equal((await f.send({ type: "popup:save", tabId: TAB }, POPUP)).code, "nothing_to_save");
+  assert.equal(f.asked("capture").length, 0);
+  const checked = f.asked("lockdown").length;
+  assert.equal((await f.send({ type: PAGE_MESSAGES.lockState }, CONTENT)).code, "bad_message");
+  assert.equal(f.asked("lockdown").length, checked);
+  assert.deepEqual(f.injections, []);
+  assert.ok((await f.send(fill)).ok);
+  assert.deepEqual(f.injections, [{ target: { tabId: TAB, documentIds: ["doc1"] }, files: ["content.js"] }]);
+  assert.equal(f.asked("fill").length, 1);
+  assert.deepEqual(f.toPage.find((sent) => sent.message.type === PAGE_MESSAGES.fill)?.options, { documentId: "doc1" });
+  f.state.sessions = 1;
+  const locked = await f.send({ type: "popup:state", tabId: TAB });
+  assert.equal(locked.result?.lock, "locked");
+  assert.equal((await f.send(fill)).code, "locked");
+  assert.equal(f.asked("fill").length, 1);
+  assert.deepEqual(f.badges, []);
+});
+
+test("gesture mode: missing grant, different document and nonmatching injection receipt cannot reach host fill", async () => {
+  const f = fake(gestureOptions());
+  const fill = { type: "popup:fill", tabId: TAB, itemId: "i1" };
+  assert.equal((await f.send(fill)).code, "navigated");
+  assert.equal((await f.send({ ...fill, documentId: "old-doc" })).code, "navigated");
+  assert.deepEqual(f.injections, []);
+  f.state.wrongInjectionDocument = true;
+  assert.equal((await f.send({ ...fill, documentId: "doc1" })).code, "navigated");
+  assert.equal(f.asked("fill").length, 0);
+  assert.equal(f.toPage.filter((sent) => sent.message.type === PAGE_MESSAGES.fill).length, 0);
 });
