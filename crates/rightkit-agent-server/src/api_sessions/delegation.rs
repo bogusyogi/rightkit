@@ -136,6 +136,15 @@ fn status_of(error: &CreateSessionError) -> StatusCode {
     }
 }
 
+/// The first characters of a delegated session's id.
+const SESSION_PREFIX: &str = "del-";
+
+/// Whether this is a delegated session. Its ceiling holds every effect for an approval (or
+/// allows none), so a stored allow rule does not apply to it or to its sub-agents.
+pub(crate) fn is_delegated(session_id: &str) -> bool {
+    session_id.starts_with(SESSION_PREFIX)
+}
+
 /// The native session id of one delegation: derived from the idempotency id and the payload
 /// digest, so a retry after a partial start finds its own session and a different payload under
 /// the same id can never attach to it.
@@ -145,7 +154,7 @@ fn delegated_session_id(idempotency_id: &str, digest: &str) -> String {
     hasher.update(b"\n");
     hasher.update(digest.as_bytes());
     let hex = hasher.finalize();
-    format!("del-{}", &hex[..std::cmp::min(32, hex.len())])
+    format!("{SESSION_PREFIX}{}", &hex[..std::cmp::min(32, hex.len())])
 }
 
 /// `POST /delegations/coding`.

@@ -296,6 +296,7 @@ impl DaemonState {
         &self,
         rules: &mut rightkit_agent_policy::RuleStore,
         workspace_root: &str,
+        keep_allows: bool,
     ) {
         // Another process of the host may have added a rule (a deny) since this one read the file:
         // a session started now gets the rules as they are on disk. One `stat` when unchanged.
@@ -319,7 +320,13 @@ impl DaemonState {
                 })
                 .collect();
             let installed = match parsed {
-                Some(batch) => rules.try_add_all(batch).map_err(|e| e.to_string()),
+                Some(mut batch) => {
+                    batch.retain(|rule| {
+                        keep_allows
+                            || rule.effect != rightkit_agent_policy::PermissionDecision::Allow
+                    });
+                    rules.try_add_all(batch).map_err(|e| e.to_string())
+                }
                 None => Err("invalid permission rule effect".to_string()),
             };
             if let Err(error) = installed {

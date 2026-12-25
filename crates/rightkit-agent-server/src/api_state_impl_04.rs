@@ -984,7 +984,9 @@ impl DaemonState {
         let user_surfaces_enabled = session_user_surfaces_enabled(&options);
         if user_surfaces_enabled {
         let mut rules = lock_recover(&permission_rules, "session.permission_rules");
-        self.seed_persistent_permission_rules(&mut rules, workspace_root);
+        let delegated = crate::api_sessions::delegation::is_delegated(id)
+            || parent_session_id.is_some_and(crate::api_sessions::delegation::is_delegated);
+        self.seed_persistent_permission_rules(&mut rules, workspace_root, !delegated);
         }
         let hook_bus = rightkit_hooks::agent_hooks::HookBus::with_process_launcher(
             256,
