@@ -64,3 +64,5 @@ pub use backend::windows_usn::UsnJournal;
 pub use backend::windows_usn::{
     parse_usn_records, UsnError, UsnJournalInfo, UsnRecord, UsnRecords,
 };
+
+// Check branch only: selects this crate for a hosted run; never merged.
