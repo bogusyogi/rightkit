@@ -376,6 +376,21 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_would_cut_a_letter_does_not_crash() {
+        // 400 bytes before the match fall inside the two bytes of "é".
+        let text = format!("é{}outline-none", "x".repeat(399));
+        let (findings, _) = findings_for(&text);
+        assert!(format!("{findings:?}").contains("a11y.focus-outline-removed"));
+    }
+
+    #[test]
+    fn a_border_rule_elsewhere_does_not_restore_the_focus_frame() {
+        let text = "a:focus { color: red; }\nimg { border: none; }\nbutton { outline: none; }\n";
+        let (findings, _) = findings_for(text);
+        assert!(format!("{findings:?}").contains("a11y.focus-outline-removed"));
+    }
+
+    #[test]
     fn negative_tabindex_selectors_are_not_positive_assignments() {
         let text = r#"
 const focusable = host.querySelectorAll('[tabindex]:not([tabindex="-1"])');
