@@ -547,7 +547,8 @@ fn is_safe_svg(bytes: &[u8]) -> bool {
         Err(_) => return false,
     };
     let lower = text.to_ascii_lowercase();
-    let compact = lower
+    // References are read as the renderer reads them, before a link is followed.
+    let compact = decode_references(&lower)
         .chars()
         .filter(|ch| !ch.is_ascii_whitespace() && !ch.is_ascii_control())
         .collect::<String>();
@@ -563,12 +564,54 @@ fn is_safe_svg(bytes: &[u8]) -> bool {
         && !has_inline_event_handler(&lower)
 }
 
+/// Numeric character references, and the named ones that can sit inside a scheme, decoded.
+fn decode_references(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pieces = text.split('&');
+    out.push_str(pieces.next().unwrap_or_default());
+    for piece in pieces {
+        if let Some(number) = piece.strip_prefix('#') {
+            let (digits, radix) = match number.strip_prefix('x') {
+                Some(hex) => (hex, 16),
+                None => (number, 10),
+            };
+            let end = digits
+                .find(|ch: char| !ch.is_digit(radix))
+                .unwrap_or(digits.len());
+            if let Some(ch) = u32::from_str_radix(&digits[..end], radix)
+                .ok()
+                .and_then(char::from_u32)
+            {
+                out.push(ch);
+                out.push_str(digits[end..].strip_prefix(';').unwrap_or(&digits[end..]));
+                continue;
+            }
+        }
+        let named = [("colon;", ':'), ("tab;", '\t'), ("newline;", '\n')]
+            .into_iter()
+            .find_map(|(name, ch)| piece.strip_prefix(name).map(|rest| (ch, rest)));
+        match named {
+            Some((ch, rest)) => {
+                out.push(ch);
+                out.push_str(rest);
+            }
+            None => {
+                out.push('&');
+                out.push_str(piece);
+            }
+        }
+    }
+    out
+}
+
 fn has_inline_event_handler(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index + 2 < bytes.len() {
-        let boundary =
-            index == 0 || bytes[index - 1].is_ascii_whitespace() || bytes[index - 1] == b'<';
+        // An attribute can follow a space, a slash or the quote that ends the one before.
+        let boundary = index == 0
+            || bytes[index - 1].is_ascii_whitespace()
+            || matches!(bytes[index - 1], b'<' | b'/' | b'"' | b'\'');
         if boundary && bytes[index] == b'o' && bytes[index + 1] == b'n' {
             let mut cursor = index + 2;
             let name_start = cursor;
