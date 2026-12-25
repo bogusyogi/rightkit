@@ -3,7 +3,8 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::io::{BufRead, BufReader};
-use std::os::fd::RawFd;
+use std::os::fd::{IntoRawFd, RawFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -169,21 +170,32 @@ fn hung_up(fd: RawFd) -> bool {
 
 #[test]
 fn the_session_watchdog_holds_no_terminal_or_pipe_open() {
-    let (mut master, mut slave, mut pipe) = (-1, -1, [-1; 2]);
-    // SAFETY: the out-pointers are valid; fcntl acts on the descriptors just created.
+    // Every end is opened close-on-exec in one step: a sibling test forks children while this one runs, and a child that
+    // inherited an end would keep it from hanging up.
+    let terminal_end = |path: &str| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOCTTY)
+            .open(path)
+            .expect("terminal end")
+            .into_raw_fd()
+    };
+    let master = terminal_end("/dev/ptmx");
+    // SAFETY: a pty master just opened; the name is copied before anything else can ask for one.
+    let name = unsafe {
+        assert_eq!(libc::grantpt(master), 0);
+        assert_eq!(libc::unlockpt(master), 0);
+        std::ffi::CStr::from_ptr(libc::ptsname(master))
+            .to_str()
+            .expect("terminal name")
+            .to_owned()
+    };
+    let slave = terminal_end(&name);
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    let pipe = [reader.into_raw_fd(), writer.into_raw_fd()];
+    // SAFETY: descriptors just opened.
     unsafe {
-        let opened = libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        );
-        assert_eq!(opened, 0);
-        assert_eq!(libc::pipe(pipe.as_mut_ptr()), 0);
-        for fd in [master, slave, pipe[0], pipe[1]] {
-            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
         for fd in [master, pipe[0]] {
             libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
         }

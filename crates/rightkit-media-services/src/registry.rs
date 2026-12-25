@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn defaults_are_conservative() {
         let reg = Registry::parse(r#"{"defaults":{},"services":[]}"#).unwrap();
-        assert_eq!(reg.defaults.max_warm, Some(1));
+        assert_eq!(reg.defaults.max_warm, None);
         assert_eq!(reg.defaults.warm_seconds, None);
         let null = r#"{"defaults":{"warmSeconds":null},"services":[]}"#;
         assert_eq!(Registry::parse(null).unwrap().defaults.warm_seconds, None);
