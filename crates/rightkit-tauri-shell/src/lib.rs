@@ -2600,3 +2600,5 @@ mod module_tests {
     // Traffic lights without the shell plugin
     // ---------------------------------------------------------------------------------------------
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
