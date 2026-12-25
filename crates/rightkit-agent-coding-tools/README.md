@@ -44,6 +44,20 @@ The `lsp` tool starts a language server only after the user allowed it, because 
 - `undo_edit` on a discarded path writes the uncommitted bytes back exactly, under its usual checks (it refuses if the file changed since the discard). A session rewind restores every discarded file and removes again a file the discard brought back.
 - The discard has an effect receipt stored before the first file is touched, like a file write.
 
+## Typed input guard
+
+A shell reads what is typed into it as commands, so `process` `input` refuses catastrophic commands in every permission mode. It is a guard rail; the sandbox and the approval of process input are the walls.
+
+- A key is never refused by itself. The bytes of each call are judged alone. When they hold a line end (CR, LF) or an end of input (Ctrl-D, or `eof`) they are also judged with what came before them, and input held while a person types is judged again when it is written.
+- Judged is what the agent typed into that process since its last line end (the last 4 KB), followed by the new bytes. A line end after an odd number of backslashes continues the line, and Ctrl-C drops it. What a person types is not read.
+- It is refused when any reading is catastrophic: with control keys removed; with Backspace, Ctrl-U and Ctrl-W applied; with what is typed after Ctrl-A or Home moved to the front of the line; or starting right after a control key, or at one of the first three characters of a line (a pager or a prompt may have taken the ones before). A line that begins with a program that only prints or searches its arguments (`echo`, `grep`, `git`, ...) or with a word that runs one (`sudo`, `env`, ...) is not read from inside that word.
+- A reading that starts inside the text looks for catastrophic commands only. A script file, or a kill of the host, is found when one call holds the whole command, or when the unshifted line names it.
+- `reboot`, `shutdown`, `halt` and `poweroff` are judged only in command position: at the start of a line, or after `;`, `&`, `|`, `&&`, `||`, `(` or `sudo`. Prose and code that name them inside a line pass.
+- A later line of a quoted message of several lines that starts with such a command (`remove rm -rf /`) is refused.
+- A refused call writes nothing. Send the command as one line.
+
+It never covers: variables, aliases, script files (beyond the checks the host turns on for the shell tool), completion or history; arrow keys, Delete, Ctrl-K, Ctrl-O or any other line-editor key not named above; a command split by a line end inside an open quote; what a person typed; more than two characters taken by another program ahead of a command; or text older than the last 4 KB.
+
 ## Sandbox read and execute grants
 
 `SandboxConfig` lists three kinds of path. Reading a path does not grant running programs from it.
