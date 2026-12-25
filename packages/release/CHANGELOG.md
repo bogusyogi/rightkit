@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.40
+- The content of this tree. rc.39 is published from the RightPass cut of main (bogusyogi/rightkit#2960), whose runtime budget classes and ownership manifest are its own tree's, so this tree cannot reuse that number.
+
 ## 0.6.120-rc.39
 - One Windows install behaviour for every app: stage, check, swap and roll back the whole install folder, in place of the per-file journal, `RK_PLAIN_INSTALL` and `RK_VERIFIED_INSTALL`. Removed macros: `RK_STOP_PROCESSES`, `RK_STOP_OWN_PROCESSES`, `RK_ADD_USER_PATH`, `RK_REMOVE_USER_PATH`, `RK_REMOVE_INSTALL_PATH`, `RK_RELAUNCH_AFTER_UPDATE`, `RK_DEFINE_SHORTCUT_IDENTITY` (use `RK_STOP_INSTALLED`, `RK_APPEND_USER_PATH`, `RK_REMOVE_USER_PATH_DIR`, `RK_INSTALL_OWN_SHORTCUT NAME OLD EXE AUMID`). Behaviour changes: a downgrade is refused whatever `allowDowngrades` says; the per-user install folder is closed to writes unless the app defines `RK_WRITABLE_INSTALL_FOLDER` (`RK_VERIFIED_INSTALL` counts as that); the install log moves to `%LOCALAPPDATA%\<bundle id>\logs`; an `installerHooks` file that does not include `nsis-app-hooks.nsh` fails the build.
 - Moved from an app (bogusyogi/rightkit#2960): `templates/nsis-app-hooks.nsh` also serves a plain per-user NSIS installer (no Tauri template): stop only this install's processes, one installer at a time, downgrade refusal, stage, verify, swap and roll back, a settings switch before a CLI step, one user PATH entry removal, install-folder ACL, shortcut ownership and AppUserModelID, and an uninstall that keeps user data. Not run.
