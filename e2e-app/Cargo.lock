@@ -6196,7 +6196,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-app-settings"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "rightkit-app-cli",
  "rightkit-fs",
@@ -6658,7 +6658,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mcp"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",

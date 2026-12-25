@@ -2781,7 +2781,7 @@
       "pkId": "PK04",
       "id": "ci/consumers/rightkit-app-settings/src/main.rs",
       "files": {
-        "Cargo.toml": "2fb46f0b16ee08c107196b846f93ed6627ec2736b267a7ced55cbbdd89470ed5",
+        "Cargo.toml": "028a2f9a77d6185c94ea05bf8e0c7347518072077c548b8c0b026db96e4c98dc",
         "README.md": "ed9469dc9b44d7ad84fac2d146116e9013f3a9b0721ee72d0dc7729357e9d26e",
         "src/main.rs": "0664545c7512a8a68896ec174a7f498b082deb86f849afb0bcd8acd5d82350dd"
       }
@@ -3381,7 +3381,7 @@
       "pkId": "PK37",
       "id": "ci/consumers/rightkit-mcp/src/main.rs",
       "files": {
-        "Cargo.toml": "e378c9f98265b076a93825d041ad9427f1499b9dd0c70bb0c9c2e2f0273ede24",
+        "Cargo.toml": "7445f5e09844c3e18e2766e22c5e045e9361da672345886f1136e5b1413cbbc6",
         "README.md": "00380008eab8b972a86e80df704bbfbc2bbeb1361744e1e857409148c751139a",
         "src/main.rs": "01e99b7fdf687797cb1cfa605b26bfa725caee47718d4b0e98db08c36ad9ff94"
       }
@@ -3863,7 +3863,7 @@
       "pkId": "PK92",
       "id": "ci/consumers/rightkit-disk-cleanup/src/main.rs",
       "files": {
-        "Cargo.toml": "850812814e08e10bcfe61fc66ca97c09872dfc8aaacc1ec5eb1f203bec2816d4",
+        "Cargo.toml": "40bb02c907fe85c81326e6113243e6ddbcb1079123cb9afe06e305427a26401f",
         "README.md": "e94e1a225da26cd1130a968bed896ca944b8262c21d9d2bfbb76055b88074922",
         "src/main.rs": "5390ebfe754fad27c388cf46ba21774cf72592521f0973af82c9c9bcf275de8c"
       }
@@ -4135,7 +4135,7 @@
       "pkId": "PK122",
       "id": "ci/consumers/rightkit-voice-commands/src/main.rs",
       "files": {
-        "Cargo.toml": "1ac5d6e8c4dbe9d9f953e82b3140a7edb89c920fb6f035fe5d91b766d9671413",
+        "Cargo.toml": "c5ed2192b5ad6b5c83c05b1e4640ce7e67b809451168df3e4e19ce053d5a66eb",
         "README.md": "427f97892bddc5f9989bf02f7448c9d36fcccfe42a473a86dc2e92edc25a1a5b",
         "src/main.rs": "9f558ccc972a4e9d79741dc25cdb78926735af8a57bdf6c3e140663679714d89"
       }
@@ -4144,7 +4144,7 @@
       "pkId": "PK123",
       "id": "ci/consumers/rightkit-web-extract/src/main.rs",
       "files": {
-        "Cargo.toml": "7c2ab86660ad9b87b8021eec08e09d31a352f3c98536dab0734f508ee6b0168a",
+        "Cargo.toml": "0e67a83a0ce8d89393213d7630c730c6c9ca9780c55f624b2d2b120a200fe489",
         "README.md": "392b6edb079216c67e9855e783b222724a4d4cf99bff35f66bc2086c02b07db7",
         "src/main.rs": "bf8263a408ba7d0131e15c983eae2d152d088537da336c30473968aaeaf6d1d0"
       }

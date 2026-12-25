@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.11.0 (unpublished)
+## 0.11.1
+
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - Security (not compiled): a saved `local_dev` trust is checked again on each load; an HTTP or SSE server that is not on a loopback host loads as `remote_unreviewed`.
 
 - **Security:** a server's channel, mutating and trust limits also apply when it is named as in a qualified tool name. The gates asked for `my_server`, the row was kept under `My-Server`, and a miss counts as allowed, so a server limited to `desktop` could be called from any channel. `is_channel_allowed`, `is_mutating_allowed`, `channel_permissions` and `trust_policy` accept both names; when servers share the cleaned name, the channel and mutating gates take the strictest row. A tool of a server such as `foo-`, whose qualified name reads as server `foo` and could never be called, is no longer listed. Not compiled. (audit 031-1b)

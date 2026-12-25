@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.8
+## 0.2.9
+
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 
 - Fixed, not compiled: a Linux per-volume `.Trash-<uid>` counts as Trash; stopping and at once starting the image card leaves one poller.
 - Additive, not compiled: `rules::INITIAL_PACK_JSON`, the initial rule pack, so a host reads it from here instead of keeping a copy.
