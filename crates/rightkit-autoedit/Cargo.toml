@@ -25,7 +25,7 @@ chrono = { version = "0.4", features = ["serde", "clock"], optional = true }
 rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
 blake3 = "1.8"
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline" }
-rightkit-video-project = { version = "0.1.6", path = "../rightkit-video-project" }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project" }
 rightkit-ffmpeg = { version = "0.3.6", default-features = false, features = ["native"], path = "../rightkit-ffmpeg" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"], path = "../rightkit-fs" }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }

@@ -40,7 +40,7 @@ project = ["dep:rightkit-fs", "rightkit-fs/fs"]
 
 [dependencies]
 rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
-rightkit-video-project = { version = "0.1.6", path = "../rightkit-video-project", optional = true }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
