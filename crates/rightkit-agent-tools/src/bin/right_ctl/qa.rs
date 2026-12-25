@@ -634,18 +634,31 @@ mod tests {
         session.stop().unwrap();
     }
 
+    /// Writes an executable script from a separate process. A test thread that forks while this
+    /// process holds a file open for writing hands that descriptor to its child until the child
+    /// execs, and Linux refuses to run the file meanwhile ("Text file busy").
+    #[cfg(unix)]
+    fn write_script(path: &Path, text: &str) {
+        let mut writer = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$0\" && chmod 700 \"$0\""])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut writer.stdin.take().unwrap(), text.as_bytes()).unwrap();
+        assert!(writer.wait().unwrap().success());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_dev_app_that_exits_is_reported_and_close_needs_a_verified_restore() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let suite = Suite::at(root.clone()).unwrap();
         let exe = root.join("dev-app");
         let script = |restore: &str| {
             let text = format!("#!/bin/sh\nif [ \"$1\" = --qa-restore ]; then echo '{restore}'; exit 0; fi\necho 'live app is running' >&2\nexit 3\n");
-            std::fs::write(&exe, text).unwrap();
-            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+            write_script(&exe, &text);
         };
         script(r#"{"verified":false}"#);
         let open = args(&format!("open --app heardright --exe {}", exe.display()));
@@ -661,20 +674,19 @@ mod tests {
             .contains("already recorded"));
         assert!(run(&suite, &args("close --app heardright"), || None).is_err());
         script(r#"{"verified":true}"#);
-        assert!(run(&suite, &args("close --app heardright"), || None).is_ok());
+        let closed = run(&suite, &args("close --app heardright"), || None);
+        assert!(closed.is_ok(), "{closed:?}");
         assert!(run(&suite, &args("close --app heardright"), || None).is_err());
     }
 
     /// A stand-in dev app: it answers the restart and the restore, and `body` is its life.
     #[cfg(unix)]
     fn dev_app(root: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let exe = root.join("dev-app");
         let text = format!(
             "#!/bin/sh\ncase \"$1\" in\n--qa-restore) echo '{{\"verified\":true}}'; exit 0;;\n--qa-restart) echo '{{\"restart\":true}}'; exit 0;;\nesac\n{body}\n"
         );
-        std::fs::write(&exe, text).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        write_script(&exe, &text);
         exe
     }
 
