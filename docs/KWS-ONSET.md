@@ -1,6 +1,6 @@
 # KWS onset estimators (rightkit-asr)
 
-Owner: the HeardRight KWS lane (Adrian assigned the KWS objective; Fab2 disclaimed rightkit-asr; the Codex chat is advisory only). Issue: rightkit/rightkit#1273. Status: source only until the owner-approved compile, test and replay run.
+Owner: the HeardRight KWS lane (Adrian assigned the KWS objective; Fab2 disclaimed rightkit-asr; the Codex chat is advisory only). Issue: rightkit/rightkit#1273. Status: source only until the compile, test and replay run, which the agent makes (OD-45).
 
 ## D4 fricative onset estimator
 
@@ -8,7 +8,7 @@ Default off, diagnostic. `OnsetConfig.fricative` (`FricativeParams`: window 250 
 
 ## Firing trace (default off)
 
-Owner: the HeardRight KWS lane (issue rightkit#1533). Status: source only, uncompiled and untested until the owner-approved compile and replay. Purpose: observe, in the real build, the beam facts the offline port could not recover (the firing's decoder context and path, which hypotheses were alive, what was pruned or expired, and why a confirm stream did not fire). It is pure observation: nothing it records is read back by the decoder, so beam order, pruning, `ys_probs`, timestamps and firing cannot depend on it.
+Owner: the HeardRight KWS lane (issue rightkit#1533). Status: source only, uncompiled and untested until the compile and replay, which the agent makes (OD-45). Purpose: observe, in the real build, the beam facts the offline port could not recover (the firing's decoder context and path, which hypotheses were alive, what was pruned or expired, and why a confirm stream did not fire). It is pure observation: nothing it records is read back by the decoder, so beam order, pruning, `ys_probs`, timestamps and firing cannot depend on it.
 
 Switch: `KwsSwitches.trace: Option<KwsTraceConfig>` (`None` is the default); `rightkit_asr::kws::KeywordSpotterConfig.trace: Option<TraceConfig>` underneath. With it off a stream holds no trace state: the decoder pays one `Option` check per chunk and one `bool` check per step, allocates nothing, and every existing report field and replay row is unchanged. The only text change with it off is the load log line, whose `switches=` Debug gains `trace: None`.
 
@@ -25,7 +25,7 @@ Limits: padding provenance is the caller's (the crate cannot tell real from synt
 
 ## Stale-token gap guard (default off)
 
-Owner: the HeardRight KWS lane (plan arms B28 to B30, `docs/plans/2026-11-07-kws-lever-matrix.md`). Status: source only, uncompiled and untested until the owner-approved compile and replay. The guard changes what can be detected, so it needs the same qualification as any decoder lever; only the offline-port result (`2026-11-09-kws-beam-port-gap-guard.md`, a port hypothesis, not a live-path claim) exists for it.
+Owner: the HeardRight KWS lane (plan arms B28 to B30, `docs/plans/2026-11-07-kws-lever-matrix.md`). Status: source only, uncompiled and untested until the compile and replay, which the agent makes (OD-45). The guard changes what can be detected, so it needs the same qualification as any decoder lever; only the offline-port result (`2026-11-09-kws-beam-port-gap-guard.md`, a port hypothesis, not a live-path claim) exists for it.
 
 Switch: `KwsSwitches.gap_guard: Option<i32>` (`None` is the default, today's behaviour), `KeywordSpotterConfig.stale_gap_frames` underneath, replay flag `--gap-guard G`. G is in encoder frames (40 ms each), validated 1 to 1000; the plan's arms are 8, 12 and 16. It is set on the wake and confirm spotters and not on the hey-wake spotter (the port runs covered wake and confirm). With it off the decoder takes one `Option` check per emitted keyword token, allocates nothing, and every existing field and replay row is unchanged.
 
