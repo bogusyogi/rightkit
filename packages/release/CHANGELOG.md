@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.120-rc.43
+- Fix: the uninstaller of a Windows NSIS install was not signed. The shipped template (and `nsis-template`) now has it signed by the release's own signer, and the release refuses a finished installer whose uninstaller is not signed by it. An app with its own copy of the template must take the `rk-sign-uninstaller` block, or its release fails.
+
 ## 0.6.120-rc.42
 - Fix: a Windows target with `externalBin` or `windows.identity` failed packaging with "no such payload entry": the NSIS template stages into `$INSTDIR.new`, and the exact-member check now accepts that one folder (or the root). Any other folder, or two members, is still refused.
 

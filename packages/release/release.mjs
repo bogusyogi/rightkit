@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { expandPackageRecipeTarget, macPackageTriple } from "./package-recipe-targets.mjs";
 import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
-import { assertWindowsRunSigned, hasValidAuthenticode } from "./sign-windows.mjs";
+import { assertWindowsRunSigned, hasValidAuthenticode, uninstallerSigningEnv, verifyWindowsFiles } from "./sign-windows.mjs";
 import { WIN_PACKAGE_DEFAULT_TRIPLE, winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -815,6 +815,8 @@ if (opts.platform === "mac" && runMacPhase("package")) {
     else await buildStapledSwiftMacDmg(swiftDmg, { allowContentOnlyDevtools: devtoolsAllowance.mode === "content-only", remove: (file) => rmSync(file, { force: true }), signDmg: (dmg) => signMacos([{ file: dmg, options: [] }], root, "dmg-signing") });
   }
 }
+// The package command runs makensis, which writes the uninstaller: the installer template has it signed by this release's signer.
+if (opts.platform === "win") Object.assign(process.env, uninstallerSigningEnv());
 if (command && (opts.platform !== "mac" || runMacPhase("package"))) await runCommand(signStored ? installerCommand(command) : command, root);
 // The sign half compiles nothing: `build-app` read the web files where it built them, and the checkout it signs from may hold none.
 assertNoWebBundleMocksInFrontend("post-package", { required: !opts.dryRun && !signStored });
@@ -828,7 +830,8 @@ if (nativeFinalization) await completeNativeFinalization(nativeFinalization, { r
 // The files a config names are not all an installer carries: every member of a finished one is read before it is signed or goes further.
 const installerContents = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p)).map((installer) => {
   if (opts.dryRun) return console.log(`dry-run: open every member of ${path.basename(installer)}`);
-  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode }); } catch (error) { return fail(error.message); }
+  const requireUninstaller = /-before-nsis-v1$/.test(target.signingContract ?? "");
+  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller }); } catch (error) { return fail(error.message); }
 });
 
 if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNING_CONTRACT) {
