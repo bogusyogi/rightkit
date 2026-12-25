@@ -383,19 +383,31 @@ mod tests {
         (findings, locations)
     }
 
+    fn found(findings: &[FindingRef], rule: &str, line: usize) -> bool {
+        // An id is a digest of the rule, the file and the line.
+        let wanted = finding(rule, "error", "fixture.tsx", line).id;
+        findings.iter().any(|item| item.id == wanted)
+    }
+
     #[test]
     fn a_window_that_would_cut_a_letter_does_not_crash() {
         // 400 bytes before the match fall inside the two bytes of "é".
         let text = format!("é{}outline-none", "x".repeat(399));
         let (findings, _) = findings_for(&text);
-        assert!(format!("{findings:?}").contains("a11y.focus-outline-removed"));
+        assert!(
+            found(&findings, "a11y.focus-outline-removed", 1),
+            "{findings:?}"
+        );
     }
 
     #[test]
     fn a_border_rule_elsewhere_does_not_restore_the_focus_frame() {
         let text = "a:focus { color: red; }\nimg { border: none; }\nbutton { outline: none; }\n";
         let (findings, _) = findings_for(text);
-        assert!(format!("{findings:?}").contains("a11y.focus-outline-removed"));
+        assert!(
+            found(&findings, "a11y.focus-outline-removed", 3),
+            "{findings:?}"
+        );
     }
 
     #[test]

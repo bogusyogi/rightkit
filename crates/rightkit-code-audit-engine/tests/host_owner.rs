@@ -272,13 +272,22 @@ fn late_bound(
     (owner, cfg, ctx)
 }
 
+/// A system tool by its canonical path: on some Linux systems `/bin` is a link to `/usr/bin`, and
+/// a tool is taken only by the path it really has.
+fn tool(name: &str) -> String {
+    std::fs::canonicalize(format!("/bin/{name}"))
+        .expect("system tool")
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[test]
 fn unbound_plan_denies_then_frozen_plan_binds_once() {
     crate::isolated_path::set();
     let f = fixture();
-    let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
+    let (owner, cfg, ctx) = late_bound(&f, &tool("echo"), &sha256(&tool("echo")));
     assert_eq!(ctx.sandbox_receipt().id, cfg.containment_id());
-    let req = builder_request(&f, &ctx, "/bin/echo", &["hi"]).unwrap();
+    let req = builder_request(&f, &ctx, &tool("echo"), &["hi"]).unwrap();
     let policy = NativeAuthorizer::resolve(Some(owner.into_trusted()), Some(cfg));
     let denied = policy.authorize(&req);
     assert!(!denied.allowed);
@@ -297,12 +306,12 @@ fn unbound_plan_denies_then_frozen_plan_binds_once() {
 fn tool_absent_from_policy_has_no_pin_and_no_request() {
     crate::isolated_path::set();
     let f = fixture();
-    let (_owner, _cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
-    assert!(ctx.pin_for(PROVIDER, Path::new("/bin/ls")).is_none());
+    let (_owner, _cfg, ctx) = late_bound(&f, &tool("echo"), &sha256(&tool("echo")));
+    assert!(ctx.pin_for(PROVIDER, Path::new(&tool("ls"))).is_none());
     assert!(ctx
-        .pin_for("other.provider", Path::new("/bin/echo"))
+        .pin_for("other.provider", Path::new(&tool("echo")))
         .is_none());
-    assert!(builder_request(&f, &ctx, "/bin/ls", &[]).is_none());
+    assert!(builder_request(&f, &ctx, &tool("ls"), &[]).is_none());
 }
 
 #[test]
@@ -310,9 +319,9 @@ fn policy_digest_mismatch_with_the_binary_is_denied() {
     crate::isolated_path::set();
     let f = fixture();
     let wrong = format!("sha256:{}", "1".repeat(64));
-    let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &wrong);
+    let (owner, cfg, ctx) = late_bound(&f, &tool("echo"), &wrong);
     ctx.plan().bind(FROZEN_PLAN).unwrap();
-    let req = builder_request(&f, &ctx, "/bin/echo", &["hi"]).unwrap();
+    let req = builder_request(&f, &ctx, &tool("echo"), &["hi"]).unwrap();
     assert_eq!(req.expected_digest.as_deref(), Some(wrong.as_str()));
     let policy = NativeAuthorizer::resolve(Some(owner.into_trusted()), Some(cfg));
     let decision = policy.authorize(&req);
@@ -323,13 +332,13 @@ fn policy_digest_mismatch_with_the_binary_is_denied() {
 fn request_without_pin_or_with_wrong_policy_id_is_denied() {
     crate::isolated_path::set();
     let f = fixture();
-    let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
+    let (owner, cfg, ctx) = late_bound(&f, &tool("echo"), &sha256(&tool("echo")));
     ctx.plan().bind(FROZEN_PLAN).unwrap();
     let policy = NativeAuthorizer::resolve(Some(owner.into_trusted()), Some(cfg));
-    let mut req = builder_request(&f, &ctx, "/bin/echo", &["hi"]).unwrap();
+    let mut req = builder_request(&f, &ctx, &tool("echo"), &["hi"]).unwrap();
     req.expected_digest = None;
     assert!(!policy.authorize(&req).allowed);
-    let mut req = builder_request(&f, &ctx, "/bin/echo", &["hi"]).unwrap();
+    let mut req = builder_request(&f, &ctx, &tool("echo"), &["hi"]).unwrap();
     req.policy_id = "audit".into();
     assert!(!policy.authorize(&req).allowed);
 }
@@ -342,9 +351,9 @@ mod confined {
     async fn legacy_check_style_request_is_admitted_and_runs_confined() {
         crate::isolated_path::set();
         let f = fixture();
-        let (owner, cfg, ctx) = late_bound(&f, "/bin/echo", &sha256("/bin/echo"));
+        let (owner, cfg, ctx) = late_bound(&f, &tool("echo"), &sha256(&tool("echo")));
         ctx.plan().bind(FROZEN_PLAN).unwrap();
-        let req = builder_request(&f, &ctx, "/bin/echo", &["confined-ok"]).unwrap();
+        let req = builder_request(&f, &ctx, &tool("echo"), &["confined-ok"]).unwrap();
         let process = owner.process(&cfg).unwrap();
         let policy = NativeAuthorizer::resolve(Some(owner.into_trusted()), Some(cfg));
         let receipt =
@@ -358,7 +367,8 @@ mod confined {
     /// Run `/bin/sh -c script` as an admitted tool under no-node-python.
     async fn run_hardened(class: &str, script: &str) -> (ExecutionReceipt, String, String) {
         let f = fixture();
-        let path = write_policy(&f, "/bin/sh", class, &sha256("/bin/sh"), 0o600);
+        let shell = super::tool("sh");
+        let path = write_policy(&f, &shell, class, &sha256(&shell), 0o600);
         let owner = load(&f, &path).unwrap().unwrap();
         let cfg = owner
             .owner_config("host-plan", &f.frozen, &f.out)
@@ -369,7 +379,7 @@ mod confined {
         let req = request(
             &f,
             &cfg,
-            "/bin/sh",
+            &shell,
             match class {
                 "project-executing" => InvocationClass::ProjectExecuting,
                 _ => InvocationClass::ReadOnlyStatic,
