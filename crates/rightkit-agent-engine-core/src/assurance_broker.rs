@@ -531,9 +531,7 @@ mod forged_ledger_tests {
         let mut broker = AssuranceBroker::open(&path).unwrap();
         let criterion = CheckSpec {
             criterion_id: "c1".into(),
-            description: "the tests pass".into(),
             critical: true,
-            risk: "high".into(),
             evidence_class: "test".into(),
             operation: "test".into(),
             source_generation_required: false,

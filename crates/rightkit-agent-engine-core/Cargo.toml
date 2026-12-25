@@ -48,3 +48,6 @@ os-keyring = ["rightkit-agent-coding-tools/os-keyring", "rightkit-mcp/agent_mcp-
 host = ["os-keyring", "rightkit-agent-coding-tools/host", "rightkit-mcp/agent_mcp-host-env", "rightkit-hooks/agent_hooks-host-env", "dep:rquickjs"]
 # Crash-window fault points for a host's qualification runs: forwards the tools crate's. Never in a release build.
 qualification = ["rightkit-agent-coding-tools/qualification"]
+
+[dev-dependencies]
+tempfile = "3"
