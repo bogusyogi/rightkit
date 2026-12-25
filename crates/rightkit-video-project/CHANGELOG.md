@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Fixed:** two caption previews at once shared their temp files, and a hung ffmpeg hung the preview. Each has its own folder now, and both ffmpeg runs end after 60 s. Not compiled. (RightKit audit r12 V12)
+
 - **Changed:** `media.waveform` no longer holds the decoded audio in memory; new `waveform::RmsEnvelope` builds the envelope from pieces. Bar edges are now whole milliseconds. Not compiled. (RightKit audit r12 V10)
 
 - **Fixed:** automatic caption placement ran three ffmpeg processes per clip with no time limit, also on a dry run. It now samples at most 40 clip ranges, gives each frame 30 s, and a dry run skips it (no `caption_placement` in its report). Cancelling the job still does not reach it. Not compiled. (RightKit audit r12 V6)
