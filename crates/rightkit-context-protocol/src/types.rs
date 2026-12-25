@@ -901,13 +901,21 @@ fn keep(value: &mut serde_json::Value, keys: &[&str]) {
 
 impl ContextCandidateSetV1 {
     /// Reads the candidate set a host hands the planner. Keys the contract does not name are
-    /// dropped, not refused: a gateway sends its own reports beside the set.
-    pub fn from_host_value(mut value: serde_json::Value) -> Result<Self, serde_json::Error> {
+    /// dropped, not refused: a gateway sends its own reports beside the set. An `overlayIdentity`
+    /// that cannot be read is dropped too, and the second value says so.
+    pub fn from_host_value(
+        mut value: serde_json::Value,
+    ) -> Result<(Self, bool), serde_json::Error> {
         keep(&mut value, SET_KEYS);
+        let mut unreadable_overlay = false;
         if let Some(freshness) = value.get_mut("freshness") {
             keep(freshness, FRESHNESS_KEYS);
             if let Some(overlay) = freshness.get_mut("overlayIdentity") {
                 keep(overlay, OVERLAY_KEYS);
+                if !overlay.is_null() && OverlayIdentityV1::deserialize(&*overlay).is_err() {
+                    *overlay = serde_json::Value::Null;
+                    unreadable_overlay = true;
+                }
             }
         }
         if let Some(ceiling) = value.get_mut("providerCeiling") {
@@ -918,7 +926,7 @@ impl ContextCandidateSetV1 {
                 items.iter_mut().for_each(|item| keep(item, keys));
             }
         }
-        serde_json::from_value(value)
+        Ok((serde_json::from_value(value)?, unreadable_overlay))
     }
 }
 
@@ -1005,6 +1013,25 @@ mod host_set_tests {
             value.pointer_mut(at).unwrap()["gatewayReport"] = serde_json::json!(true);
         }
         assert!(serde_json::from_value::<ContextCandidateSetV1>(value.clone()).is_err());
-        assert_eq!(ContextCandidateSetV1::from_host_value(value).unwrap(), set);
+        assert_eq!(
+            ContextCandidateSetV1::from_host_value(value).unwrap(),
+            (set, false)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_overlay_identity_is_dropped_and_said() {
+        let mut value = serde_json::to_value(full()).unwrap();
+        for bad in [
+            serde_json::json!({"sessionId": "s"}),
+            serde_json::json!("x"),
+            serde_json::json!(7),
+        ] {
+            value["freshness"]["overlayIdentity"] = bad;
+            let (set, dropped) = ContextCandidateSetV1::from_host_value(value.clone()).unwrap();
+            assert!(dropped);
+            assert_eq!(set.freshness.overlay_identity, None);
+            assert_eq!(set.candidates, full().candidates);
+        }
     }
 }

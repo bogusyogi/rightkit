@@ -3156,7 +3156,7 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         .unwrap_or_else(|| Value::Array(Vec::new()));
     let source_resolution_receipts =
         crate::source_resolution::gate_source_resolutions(&mut raw_value);
-    let ccs = match ContextCandidateSetV1::from_host_value(raw_value) {
+    let (ccs, overlay_unreadable) = match ContextCandidateSetV1::from_host_value(raw_value) {
         Ok(v) => v,
         Err(e) => {
             return Err(format!(
@@ -3268,6 +3268,9 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
                 );
             }
         }
+    }
+    if overlay_unreadable {
+        payload["overlayIdentityDiagnostic"] = Value::String("unreadable".to_owned());
     }
     if let Some(fence) = publication_fence {
         payload["publicationFence"] = serde_json::to_value(fence)

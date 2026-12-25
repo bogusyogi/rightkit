@@ -127,7 +127,9 @@ fn host_candidate_set<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<ContextCandidateSetV1, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
-    ContextCandidateSetV1::from_host_value(value).map_err(serde::de::Error::custom)
+    ContextCandidateSetV1::from_host_value(value)
+        .map(|(set, _)| set)
+        .map_err(serde::de::Error::custom)
 }
 
 // ---- Errors ---------------------------------------------------------------
