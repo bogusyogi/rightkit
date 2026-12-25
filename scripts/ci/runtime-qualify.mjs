@@ -30,12 +30,6 @@ export function assertCrateName(value) { if (!isCrateName(value)) throw new Erro
 const FEATURES = /^[a-z0-9_-]+(?:,[a-z0-9_-]+)*$/;
 const TRAILING = /^(?:[0-9]+|--[a-z][a-z-]*)$/;
 // The 0.38 shell rows must resolve Tauri 2.11 independently of the root's Tauri 2.12 graph.
-const WV38_DIRECTORY = "ci/consumers/wv2-0_38";
-const WV38 = Object.freeze({
-  packageName: "rightkit-tauri-shell-wv38-runtime",
-  manifestPath: `../../${WV38_DIRECTORY}/Cargo.toml`,
-  inputs: Object.freeze(["Cargo.toml", "Cargo.lock", "build.rs"].map((file) => `${WV38_DIRECTORY}/${file}`)),
-});
 // `noDefaultFeatures` adds --no-default-features before --features (the shell rows select exactly one native binding).
 const cargoBench = (crate, { features, bench, trailing = [], noDefaultFeatures = false, fixture }) => {
   if (features !== null && !FEATURES.test(features)) throw new Error("trusted workload features are malformed");
@@ -93,7 +87,6 @@ const TRUSTED_COVERAGE = Object.freeze({
   "rightkit-tauri-shell": Object.freeze({
     defaultFeatures: true,
     coverage: Object.freeze({
-      "wv2-0_38": "native Wry hidden webview, Shell plugin, production presence loop, hidden-webview idle timer, singleton default watchdog; 0.38 native binding on Windows",
       "wv2-0_39": "same activated services with 0.39 native binding on Windows; explicit no-default-features",
       "host-services": "concrete settings/secrets services over isolated backends; CAS, write-only secrets and registered ContentWebview ACL refusal probes before paired observation; settings emitter remains installed throughout paired observation",
       "logs": "concrete LogsRuntime with actual accepted/flush-acknowledged renderer record; writer remains installed throughout paired observation",
@@ -104,9 +97,7 @@ const TRUSTED_COVERAGE = Object.freeze({
       "qa-probes": "development-only; excluded from published runtime workload",
     }),
     workloads: Object.freeze([
-      Object.freeze({ id: "native-shell-wv2-0_38", fixture: WV38, features: "wv2-0_38", noDefaultFeatures: true, bench: "budget_native", trailing: Object.freeze([]), env: Object.freeze([]), intervalMs: 1000, description: "CI isolated native Wry shell, 0.38 binding: paired bare/watchdog children, 5 s settling, then 30 s observation" }),
       Object.freeze({ id: "native-shell-wv2-0_39", features: "wv2-0_39", noDefaultFeatures: true, bench: "budget_native", trailing: Object.freeze([]), env: Object.freeze([]), intervalMs: 1000, description: "CI isolated native Wry shell, 0.39 binding: paired bare/watchdog children, 5 s settling, then 30 s observation" }),
-      Object.freeze({ id: "native-host-wv2-0_38", fixture: WV38, features: "wv2-0_38,host-services,logs,crash,content-devtools", noDefaultFeatures: true, bench: "budget_native", trailing: Object.freeze([]), env: Object.freeze([]), intervalMs: 1000, description: "CI isolated native Wry shell with settings/secrets services, registered ContentWebview ACL refusal, logs runtime and report-only crash adapter, 0.38 binding: paired children, then 30 s observation" }),
       Object.freeze({ id: "native-host-wv2-0_39", features: "wv2-0_39,host-services,logs,crash,content-devtools", noDefaultFeatures: true, bench: "budget_native", trailing: Object.freeze([]), env: Object.freeze([]), intervalMs: 1000, description: "CI isolated native Wry shell with settings/secrets services, registered ContentWebview ACL refusal, logs runtime and report-only crash adapter, 0.39 binding: paired children, then 30 s observation" }),
     ]),
     requiredSources: Object.freeze(["crates/rightkit-tauri-shell/src/watchdog.rs", "crates/rightkit-tauri-shell/src/lib.rs", "crates/rightkit-tauri-shell/src/host/mod.rs", "crates/rightkit-tauri-shell/src/host/policy.rs", "crates/rightkit-tauri-shell/src/logs_commands.rs"]),

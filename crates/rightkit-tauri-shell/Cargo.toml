@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.8.24"
+version = "0.9.0"
 # Names this package for `DEP_RIGHTKIT_TAURI_SHELL_COMMANDS` (see build.rs).
 links = "rightkit_tauri_shell"
 edition = "2021"
@@ -13,11 +13,8 @@ include = ["build.rs", "src/**", "README.md", "LICENSE-MIT", "LICENSE-APACHE", "
 
 [features]
 default = ["wv2-0_39", "viewer"]
-# Windows: which `windows` + `webview2-com` generation the app's Tauri resolves, so types cross the
-# boundary (Tauri 2.12: 0.62/0.39, the default since 0.5.0; Tauri 2.11: 0.61/0.38).
-# An app locked to Tauri 2.11 uses default-features = false, features = ["wv2-0_38"] (retain other features).
-# Enabling both selects 0.39.
-wv2-0_38 = ["dep:windows_061", "dep:webview2_com_038"]
+# Windows: the `windows` + `webview2-com` generation of Tauri 2.12, so types cross the boundary.
+# Tauri 2.11 is not supported since 0.9.0: it has no permission hook.
 wv2-0_39 = ["dep:windows_062", "dep:webview2_com_039"]
 # Engine sidecar wiring over rightkit-job-queue EngineClient + rightkit-child-process. Off by default: it pulls
 # rightkit-job-queue (db, time, uuid); apps that run an engine sidecar opt in.
@@ -83,7 +80,7 @@ menubar-helper = []
 image-pixels = ["dep:image"]
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri = { version = "2.12.4", features = ["tray-icon", "image-png", "image-ico"] }
 rightkit-daemon = { version = "0.9.10", path = "../rightkit-daemon" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
@@ -140,19 +137,6 @@ rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", optional = true }
 windows-sys = { workspace = true }
 rightkit-automation = { version = "0.7.14", path = "../rightkit-automation", default-features = false, features = ["desktop-context"], optional = true }
 rightkit-hotkeys = { version = "0.1.9", path = "../rightkit-hotkeys", optional = true }
-windows_061 = { package = "windows", version = "0.61", optional = true, features = [
-  "Win32_Foundation",
-  "Win32_Graphics_Dwm",
-  "Win32_System_Com",
-  "Win32_System_DataExchange",
-  "Win32_System_Memory",
-  "Win32_System_Ole",
-  "Win32_UI_Controls",
-  "Win32_UI_Shell",
-  "Win32_UI_Shell_Common",
-  "Win32_UI_WindowsAndMessaging",
-] }
-webview2_com_038 = { package = "webview2-com", version = "0.38", optional = true }
 windows_062 = { package = "windows", version = "0.62", optional = true, features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
@@ -179,6 +163,12 @@ harness = false
 [[test]]
 name = "close_approval"
 harness = false
+
+# A real content window asked for the camera: a real webview and event loop.
+[[test]]
+name = "capture_refused"
+harness = false
+required-features = ["viewer"]
 
 # A real app asked to reopen as the Dock asks it: a real event loop too.
 [[test]]

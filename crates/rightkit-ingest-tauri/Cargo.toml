@@ -16,7 +16,7 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-ingest-protocol = { version = "0.1.0", path = "../rightkit-ingest-protocol" }
-rightkit-tauri-shell = { version = "0.8.23", default-features = false, features = ["license", "pro-bridge", "crash", "wv2-0_39"], path = "../rightkit-tauri-shell" }
+rightkit-tauri-shell = { version = "0.9.0", default-features = false, features = ["license", "pro-bridge", "crash", "wv2-0_39"], path = "../rightkit-tauri-shell" }
 rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 rightkit-crash = { version = "0.4.5", path = "../rightkit-crash" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }

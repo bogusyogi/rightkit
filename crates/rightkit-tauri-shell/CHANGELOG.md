@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+- **Breaking: a host whose own pages use the camera or microphone (dictation) must call `ShellBuilder::allow_capture` for each, or the page is refused.**
+- **Breaking: Tauri 2.11 is no longer supported and the `wv2-0_38` feature is gone.** That release has no permission hook.
+- **Security (macOS): a page got the camera and the microphone with no question from the app.** No webview set a permission handler, and wry then grants a capture request (the system's own privacy prompt still applies to the app). Affected: content windows in every version that has `content_webview` (0.7.3 to 0.8.24), and app windows built by the shell in every earlier version.
+- Now a content window, and a popup the shell allows, is refused every device permission (media keys, autoplay and pointer lock stay with the platform). An app window is refused camera, microphone and display capture unless the host allowed that kind, which grants it to the app's own pages only. Popups are built by the shell; a content window's popup stays within its origins and popup origins.
+- Not covered: a window declared in `tauri.conf.json` (see the README); a permission a user once allowed and WebView2 saved; a frame inside an app page, which is judged by the page's address; and display capture on macOS and Windows, where wry passes no request to a handler.
+- Requires Tauri 2.12.4.
+
 ## 0.8.24
 - Additive, moved from a host, not compiled: `ResidentAttach::route_ticketed`, `route` for local work that takes a ticket before it is queued (feature `resident-attach`).
 - Additive, moved from a host, not compiled: `first_run::published_done`.

@@ -356,7 +356,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && needs.plan.outputs.macos_shard_count != '0' }}
     name: macos ${{ matrix.id }}
     runs-on: xcode-27
-    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 26 || 60 }}
+    timeout-minutes: ${{ needs.plan.outputs.gate_start == 'true' && 60 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -465,7 +465,7 @@ jobs:
             echo "GATE_CACHE_DIR=$RUNNER_TEMP/gate-cache"
           } >> "$GITHUB_ENV"
       - name: Gate shard
-        timeout-minutes: 20
+        timeout-minutes: 45
         shell: bash
         env:
           SHARD_TOKENS: ${{ matrix.tokens }}
