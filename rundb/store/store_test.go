@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bogusyogi/rightkit/rundb"
 	"github.com/bogusyogi/rightkit/rundb/store"
@@ -361,6 +362,81 @@ func TestAStrangeFileStopsEverything(t *testing.T) {
 			}
 			storetest.Same(t, before, storetest.Files(t, folder))
 		})
+	}
+}
+
+// SQLite does not see a journal whose database is gone, so it is still there.
+func TestAJournalWithoutItsDatabaseIsMovedAway(t *testing.T) {
+	_, s, want := broken(t)
+	for _, side := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(s.Path + side); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(s.Path+"-journal", []byte("left over"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, report := syncText(t, s)
+	if report.Restored == nil || got != want {
+		t.Fatalf("%+v\n%s", report, got)
+	}
+	if raw, err := os.ReadFile(filepath.Join(report.Restored.Quarantine, "sample.db-journal")); err != nil || string(raw) != "left over" {
+		t.Fatalf("%q %v", raw, err)
+	}
+	syncText(t, s)
+}
+
+// The index of the -wal file is never saved, so a power loss can change it.
+func TestAChangedIndexDoesNotStopARestore(t *testing.T) {
+	for _, at := range []string{"3", "4", "8"} { // before the first move, after it, and with all three moved
+		folder, s, want := broken(t)
+		place, _ := child(t, "restore", folder, "STORE_DIES_AT="+at)
+		found := 0
+		sets, _ := filepath.Glob(filepath.Join(s.QuarantineDir(), "*", "sample.db-shm"))
+		for _, path := range append(sets, s.Path+"-shm") {
+			if _, err := os.Stat(path); err == nil {
+				found++
+				if err := os.WriteFile(path, []byte("lost"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("%s: %d index files", place, found)
+		}
+		if got, report := syncText(t, s); got != want || report.Recovered == "" {
+			t.Fatalf("%s: %+v\n%s", place, report, got)
+		}
+	}
+}
+
+func TestASnapshotFromTheFutureIsTheLastChoice(t *testing.T) {
+	folder := t.TempDir()
+	s := sample(folder)
+	right := time.Now().UTC().Truncate(time.Second)
+	clock := right.AddDate(1, 0, 0)
+	s.Now = func() time.Time { return clock }
+	feed(t, folder, storetest.Failure)
+	syncText(t, s)
+	clock = right
+	feed(t, folder, storetest.Pass)
+	if _, report := syncText(t, s); !report.SnapshotMade {
+		t.Fatal("no snapshot once the clock was right")
+	}
+	if at, two, err := s.OldestSnapshot(); two || err != nil {
+		t.Fatalf("a source may be cleaned up to %s, %v", at, err)
+	}
+	storetest.Damage(t, s.Path, true)
+	if _, report := syncText(t, s); report.Restored == nil || !report.Restored.SnapshotAt.Equal(right) {
+		t.Fatalf("%+v", report.Restored)
+	}
+	clock = right.Add(25 * time.Hour)
+	syncText(t, s)
+	if at, two, err := s.OldestSnapshot(); !two || err != nil || !at.Equal(right) {
+		t.Fatal(at, two, err)
+	}
+	if all, _ := filepath.Glob(filepath.Join(s.SnapshotDir(), "*.db")); len(all) != 2 {
+		t.Fatal(all)
 	}
 }
 

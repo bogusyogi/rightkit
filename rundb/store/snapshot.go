@@ -28,7 +28,8 @@ type snapshot struct {
 }
 
 // snapshots lists the verified snapshots, newest first. One gets its name only
-// after it was checked.
+// after it was checked. One with a date in the future was made while the clock was
+// wrong: nobody knows how old it is, so it comes last.
 func (s *Store) snapshots() ([]snapshot, error) {
 	entries, err := os.ReadDir(s.SnapshotDir())
 	if errors.Is(err, os.ErrNotExist) {
@@ -43,15 +44,24 @@ func (s *Store) snapshots() ([]snapshot, error) {
 			all = append(all, snapshot{filepath.Join(s.SnapshotDir(), e.Name()), at})
 		}
 	}
-	slices.SortFunc(all, func(a, b snapshot) int { return b.at.Compare(a.at) })
+	now := s.now()
+	slices.SortFunc(all, func(a, b snapshot) int {
+		if wrong := a.at.After(now); wrong != b.at.After(now) {
+			if wrong {
+				return 1
+			}
+			return -1
+		}
+		return b.at.Compare(a.at)
+	})
 	return all, nil
 }
 
 // OldestSnapshot is when the older of the kept snapshots was made, and false
-// when there are not two. A source may be cleaned up only when that one holds it.
+// when there are not two whose dates can be right. A source may be cleaned up only when that one holds it.
 func (s *Store) OldestSnapshot() (time.Time, bool, error) {
 	all, err := s.snapshots()
-	if err != nil || len(all) < keptSnapshots {
+	if err != nil || len(all) < keptSnapshots || all[keptSnapshots-1].at.After(s.now()) {
 		return time.Time{}, false, err
 	}
 	return all[keptSnapshots-1].at, true, nil
