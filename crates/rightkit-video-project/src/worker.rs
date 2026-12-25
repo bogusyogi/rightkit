@@ -142,6 +142,25 @@ pub fn wait_with_output(mut child: OwnedChild) -> io::Result<Output> {
     })
 }
 
+/// Runs `ffmpeg` to its end, no longer than `timeout`, and returns what it wrote.
+pub fn capture_ffmpeg(
+    ffmpeg: &Path,
+    cmd: &FfmpegCommand,
+    timeout: std::time::Duration,
+) -> Result<rk::Captured, ProjectError> {
+    let verified = rk::verify_ffmpeg_handle(
+        ffmpeg,
+        rk::EXPORT_ASS_ZIMG_VARIANT,
+        crate::tools::VERIFY_TIMEOUT,
+    )
+    .or_else(|_| {
+        rk::verify_ffmpeg_handle(ffmpeg, rk::EXPORT_ASS_VARIANT, crate::tools::VERIFY_TIMEOUT)
+    })
+    .map_err(|e| ProjectError::MediaToolMissing(e.to_string()))?;
+    rk::run_capture(&verified, cmd, timeout, &rk::CancellationToken::new())
+        .map_err(|e| map_run_error(ffmpeg, "ffmpeg", timeout, e))
+}
+
 /// Runs `ffmpeg` with `cmd`. The command's own `-progress pipe:1` lines are read from
 /// stdout; stderr (warnings and errors) is kept as a bounded tail for failures.
 pub fn run_ffmpeg(
