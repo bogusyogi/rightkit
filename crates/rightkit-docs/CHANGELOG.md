@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10
 
 - Added, **not compiled or tested**: `files::write_pdf_bytes` and `files::MAX_PDF_BYTES` write and compare a PDF up to 8 GiB.
 

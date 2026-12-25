@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.11
 
 - Fixed, **not compiled or tested**: `mesh.ChatThread` keeps text typed while a message is being sent.
 

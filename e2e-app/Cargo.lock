@@ -6176,7 +6176,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -6463,7 +6463,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-docs"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "calamine",
  "lopdf 0.47.0",
@@ -6782,7 +6782,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "base64 0.23.1",
  "fontdb 0.24.0",
