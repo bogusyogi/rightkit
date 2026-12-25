@@ -276,9 +276,10 @@ fn part_starts(text: &[u8]) -> Vec<usize> {
 }
 
 fn begins_with_known_word(line: &[u8]) -> bool {
+    // A "(" directly before the word opens a group and does not change which command it is.
     let from = line
         .iter()
-        .position(|&b| b != b' ' && b != b'\t')
+        .position(|&b| b != b' ' && b != b'\t' && b != b'(')
         .unwrap_or(line.len());
     let word = line[from..]
         .split(|&b| b.is_ascii_whitespace() || b.is_ascii_control())

@@ -172,6 +172,7 @@ async fn quoted_data_of_a_search_or_print_command_is_not_refused() {
             "grep \"rm -rf /\" docs\r",
             "echo \"done & reboot\"\r",
             "git commit -m \"remove rm -rf / example\"\r",
+            "(grep \"rm -rf /\" docs)\r",
         ])
         .await;
     terminal.shell.kill();
