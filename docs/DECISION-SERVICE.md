@@ -385,7 +385,7 @@ The previous admitted revision stays installed. One switch returns every consume
 |---|---|---|---|
 | 0 | Each repository commits its files | Each agent | Adrian confirms the answers above |
 | 1 | DS-1 part A: inspect only, including the other Right apps, run as one inventory with Membrane's G0 at the same commits | The Prana lead, with Membrane's owner | The record page exists |
-| 2 | DS-1 part B: run the arms outside product code, including Membrane's family sets, locally | The Prana lead | Adrian's approval to download, run and spend |
+| 2 | DS-1 part B: run the arms outside product code, including Membrane's family sets, locally | The Prana lead | The agent downloads and runs; spending is Adrian's (OD-45) |
 | 3 | Contract types, manifest fields, method names, the client | The Prana lead, in RightKit and Pulse | Prana's CW1 |
 | 4 | Hosted backend, suggest assembly, pills on the surfaces. Runs inside Prana's engine through the RightKit library: rung 0 is code and rung 2 is hosted, so no model loads, and neither the resident nor the client binary is needed yet | The Prana lead | Prana's CW2a; the pills gate in section 9; mockup approval |
 | 5 | Local runtime, resident, client binary, embed methods, leases on every load, shadow, calibration | The Prana lead | Prana's CW3-V |
