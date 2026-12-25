@@ -167,6 +167,10 @@ jobs:
           # gate build's preflight compares with origin/main and needs their merge base.
           fetch-depth: 0
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
+      - name: Drive letter probe (diagnostic branch, never merged)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/drive-letter-probe.ps1
       - name: Name the crate workspaces of the job
         id: crate-workspaces
         shell: bash

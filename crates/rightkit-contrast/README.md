@@ -18,3 +18,5 @@ Catalog capability: `color-contrast` (declaration-only).
 Alpha compositing (composite first), colour spaces other than sRGB and OKLCH, palette generation (`@rightkit/theme`), video grading (`rightkit-color`).
 
 A luminance taken on gamma-encoded channels (`0.2126*r + 0.7152*g + 0.0722*b > 0.55`) is not WCAG luminance. Apps that carried that test (Pulse's clip strip, Windows `clip_strip/draw.rs` and macOS `ClipInk.isLight`) call `is_light` or `readable_on` instead.
+
+This line selects the crate on the drive probe branch.
