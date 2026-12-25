@@ -72,9 +72,6 @@
   "sideEffects": [
     "*.css"
   ],
-  "dependencies": {
-    "@rightkit/doc-render": "workspace:^"
-  },
   "peerDependencies": {
     "react": ">=18 <21",
     "react-dom": ">=18 <21"

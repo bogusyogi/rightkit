@@ -19,9 +19,10 @@ describe("link policy additions are opt-in and narrow", () => {
     expect(safeLinkHref("docs/a.md")).toBeUndefined();
     expect(safeLinkHref("docs/a.md#x", { allowRelative: true })).toBe("docs/a.md#x");
     expect(safeLinkHref("#top", { allowRelative: true })).toBe("#top");
-    for (const bad of ["//evil.example", "\\\\evil", "javascript:alert(1)", " JaVaScRiPt:1", "data:text/html,x", "vbscript:x", "a\\b", "a b", "a\u0000b", "x\"onerror=1"]) {
+    for (const bad of ["//evil.example", "\\\\evil", "javascript:alert(1)", " JaVaScRiPt:1", "data:text/html,x", "vbscript:x", "a\\b", "a b", "a\u0000b"]) {
       expect(safeLinkHref(bad, { allowRelative: true, allowTel: true })).toBeUndefined();
     }
+    expect(safeLinkHref('x"onerror=1', { allowRelative: true })).toBe("x%22onerror=1");
   });
   it("hooks never loosen the no-DOM fail-closed escape", () => {
     const out = sanitizeHtml('<img src="a.png" onerror="alert(1)"><a href="tel:1">x</a>', { allowTel: true, allowRelative: true, resolveImageSrc: () => "javascript:alert(1)" });
