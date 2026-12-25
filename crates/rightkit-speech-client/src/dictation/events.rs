@@ -70,6 +70,8 @@ impl VoiceEvent {
     }
 }
 
+/// Receives a session's events. A receiver must not call back into `Dictation` from `emit`: the
+/// session's last events are sent while it is held, so the call would never return.
 pub trait VoiceEvents: Send + Sync {
     fn emit(&self, event: &VoiceEvent);
 }

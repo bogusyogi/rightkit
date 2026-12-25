@@ -70,6 +70,8 @@ export function useDictation({
   const [notice, setNotice] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
   const phaseRef = useRef<DictationPhase>("idle");
+  // The start in flight, from the press until the microphone has opened or refused.
+  const startingRef = useRef<{ cancelled: boolean } | null>(null);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
 
@@ -125,7 +127,12 @@ export function useDictation({
     };
   }, [updatePhase]);
 
+  // A cancel during a start is remembered: there is nothing to cancel until the microphone opens.
   const cancel = useCallback(() => {
+    if (startingRef.current) {
+      startingRef.current.cancelled = true;
+      return;
+    }
     if (phaseRef.current === "idle") return;
     void commands.voice_dictation_cancel().catch(() => undefined);
     if (phaseRef.current === "recording") {
@@ -147,16 +154,23 @@ export function useDictation({
     }
   }, [fail, updatePhase]);
 
-  const start = useCallback(async () => {
-    setNotice(null);
-    setDenied(false);
-    try {
-      await commands.voice_dictation_start();
-      updatePhase("recording");
-    } catch (error) {
-      fail(error);
-    }
-  }, [fail, updatePhase]);
+  // Only a microphone this start opened is cancelled; after a refusal it is someone else's.
+  const start = useCallback(
+    async (attempt: { cancelled: boolean }) => {
+      setNotice(null);
+      setDenied(false);
+      try {
+        await commands.voice_dictation_start();
+        if (attempt.cancelled) void commands.voice_dictation_cancel().catch(() => undefined);
+        else updatePhase("recording");
+      } catch (error) {
+        if (!attempt.cancelled) fail(error);
+      } finally {
+        startingRef.current = null;
+      }
+    },
+    [fail, updatePhase],
+  );
 
   const toggle = useCallback(() => {
     if (availability === "hidden") return;
@@ -164,16 +178,22 @@ export function useDictation({
       void stop();
       return;
     }
-    if (phaseRef.current !== "idle") return;
+    if (phaseRef.current !== "idle" || startingRef.current) return;
+    const attempt = { cancelled: false };
+    startingRef.current = attempt;
     if (availability === "needs_heard_right") {
       void readAvailability().then((value) => {
         setAvailability(value);
-        if (value === "ready") void start();
-        else setNotice(unavailableText);
+        if (value === "ready" && !attempt.cancelled) {
+          void start(attempt);
+          return;
+        }
+        startingRef.current = null;
+        if (!attempt.cancelled) setNotice(unavailableText);
       });
       return;
     }
-    void start();
+    void start(attempt);
   }, [availability, start, stop, unavailableText]);
 
   useEffect(() => {

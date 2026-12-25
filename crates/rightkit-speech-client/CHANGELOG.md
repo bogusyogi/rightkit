@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.6
 
+- Fixed, written, not compiled: the dictation microphone is open only while a session holds it. `start` is `MicBusy` while another session is opening, recording or stopping; `cancel` reaches a session that is opening or stopping, and a cancel made before the session is freed delivers no text; `stop` while the microphone opens is remembered and both calls are `Cancelled`; a panic while opening or stopping frees the session; a session's last events come before any event of the next one, so a `VoiceEvents` sink must not call back into `Dictation`; a dropped `CpalRecorder` closes its microphone. Additive: `Dictation::start_for` and `Dictation::release`, so a closed window keeps no microphone.
 - Additive, not compiled: `QueueReason::WAITING_FOR_MODEL_LEASE` and `is_waiting_for_model_lease` name the reason that arrives as `Other`.
 - Additive, not compiled: `service_running`, moved from `rightkit-ingest-engine`.
 - Additive, moved from a host, not compiled: `Dictation::held`, `VoiceFailure::{refused_caller, joined_start, joined_stop}` and `dictation::settings::open_mic_privacy`: which failure a host command answers. (bogusyogi/coderight#567)
