@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 354 (57 with fingerprints, 297 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 356 (57 with fingerprints, 299 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -308,6 +308,8 @@ Capabilities: 354 (57 with fingerprints, 297 declaration-only). Internal owners 
 | spend-ledger | `rightkit-spend` | none | declaration-only | 0 | rightkit-spend: published 0.2.4 (crates.io) |
 | spreadsheet | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | sqlite-storage | `rightkit-db` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-db: published 0.5.13 (crates.io) |
+| stream-server | `rightkit-stream-server` | none | declaration-only | 0 | rightkit-stream-server: staged 0.1.0, not published |
+| stremio-addons | `rightkit-stremio` | none | declaration-only | 0 | rightkit-stremio: staged 0.1.0, not published |
 | structured-logging | `@rightkit/logs`, `rightkit-logs` | advise | fingerprinted | 8 (0 block, 8 advise) | @rightkit/logs: published 0.1.9 (npm); rightkit-logs: published 0.4.7 (crates.io) |
 | sync-key-management | `rightkit-sync-keys` | none | declaration-only | 0 | rightkit-sync-keys: published 0.1.0 (crates.io) |
 | sync-worker | `@rightkit/sync-worker` | none | declaration-only | 0 | @rightkit/sync-worker: none recorded |
