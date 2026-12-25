@@ -11,8 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rightkit_agent_coding_tools::background_shell::{
-    spawn_managed_channel, BgExecutionTarget, BgShell, BgStatus, BgStore, ProcessPersistence,
+    spawn_managed_channel, BgExecutionTarget, BgShell, BgStore, ProcessPersistence,
 };
+// Only the Unix tests wait for a program to exit.
+#[cfg(unix)]
+use rightkit_agent_coding_tools::background_shell::BgStatus;
 use rightkit_agent_coding_tools::process_launch::LocalProcessLaunchAdapter;
 use rightkit_sandbox::execution::{CommandLaunchSpec, ExecutionChannel, ProcessLaunchContext};
 
