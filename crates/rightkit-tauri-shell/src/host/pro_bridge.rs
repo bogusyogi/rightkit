@@ -69,7 +69,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{Manager, Webview, Wry};
+use tauri::{AppHandle, Manager, Runtime, Webview, Wry};
 
 use rightkit_credentials::apple_helper::{AppleHelper, HelperFailure, HelperTrust, Scope};
 use rightkit_credentials::Secret;
@@ -813,6 +813,23 @@ impl ProBridgeHost for ClientBridgeHost {
     }
 }
 
+/// The bridge's state file: `<app config>/<folder>/<file>`.
+///
+/// # Errors
+///
+/// The platform gives no app config folder.
+pub fn config_state_path<R: Runtime>(
+    app: &AppHandle<R>,
+    folder: &str,
+    file: &str,
+) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("could not resolve app config dir: {error}"))?;
+    Ok(base.join(folder).join(file))
+}
+
 /// The process's one bridge, built on first use.
 pub struct LazyProBridge(std::sync::OnceLock<Arc<ProBridge>>);
 
@@ -909,6 +926,222 @@ impl UnsupportedProBridgeStatus {
     }
 }
 
+/// The caller check of [`unsupported_pro_bridge_commands!`](crate::unsupported_pro_bridge_commands).
+///
+/// # Errors
+///
+/// `forbidden` when `allowed` refuses the window `label` for `command`.
+pub fn authorize_stand_in(
+    label: &str,
+    command: &str,
+    allowed: fn(&str, &str) -> bool,
+) -> Result<(), String> {
+    if allowed(label, command) {
+        Ok(())
+    } else {
+        Err("forbidden".to_string())
+    }
+}
+
+/// Define, in the calling module, the four bridge commands of a platform that has no bridge: each
+/// checks its caller, the status answers [`UnsupportedProBridgeStatus`] with `detail`, and the
+/// setters change nothing. `allowed` takes the window label and the command name. The commands have
+/// the names of the real ones, so the page and the app's handler list are the same on every platform.
+#[macro_export]
+macro_rules! unsupported_pro_bridge_commands {
+    ($detail:expr, $allowed:expr $(,)?) => {
+        #[::tauri::command]
+        pub async fn pro_bridge_status(
+            webview: ::tauri::Webview<::tauri::Wry>,
+        ) -> ::std::result::Result<
+            $crate::host::pro_bridge::UnsupportedProBridgeStatus,
+            ::std::string::String,
+        > {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_status",
+                $allowed,
+            )?;
+            Ok($crate::host::pro_bridge::UnsupportedProBridgeStatus::new(
+                $detail,
+            ))
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_set_sync_enabled(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            enabled: bool,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            let _ = enabled;
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_set_sync_enabled",
+                $allowed,
+            )
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_suppress_consumption(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            suppressed: bool,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            let _ = suppressed;
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_suppress_consumption",
+                $allowed,
+            )
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_after_activation(
+            webview: ::tauri::Webview<::tauri::Wry>,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_after_activation",
+                $allowed,
+            )
+        }
+    };
+}
+
+/// What only the app knows about its bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct ProBridgeSpec {
+    /// The signed Swift credentials helper.
+    pub helper_binary: &'static str,
+    /// The Apple team that must have signed it.
+    pub helper_team_id: &'static str,
+    pub sync_consent_marker: &'static str,
+    /// The state file is `<app config>/<state_folder>/<state_file>`.
+    pub state_folder: &'static str,
+    pub state_file: &'static str,
+    /// The app's licence client.
+    pub client: fn() -> Option<LicenseClient>,
+    /// The tier the client must grant for the user to be Pro.
+    pub tier: &'static str,
+}
+
+impl ProBridgeSpec {
+    /// The bridge over the app's licence client and state file.
+    ///
+    /// # Errors
+    ///
+    /// The platform gives no app config folder.
+    pub fn build<R: Runtime>(&self, app: &AppHandle<R>) -> Result<ProBridge, String> {
+        let state_path = config_state_path(app, self.state_folder, self.state_file)?;
+        let config = ProBridgeConfig::new(self.helper_binary, self.sync_consent_marker, state_path)
+            .with_helper_team_id(self.helper_team_id);
+        let host = ClientBridgeHost {
+            client: self.client,
+            tier: self.tier,
+        };
+        Ok(ProBridge::new(config, Arc::new(host)))
+    }
+}
+
+/// Define, in the calling module, `start` and the four bridge commands of a platform that has the
+/// bridge, over the [`ProBridgeSpec`] `spec`. Each command checks its caller first; `allowed` takes
+/// the window label and the command name. The command names are those of
+/// [`unsupported_pro_bridge_commands!`](crate::unsupported_pro_bridge_commands).
+#[macro_export]
+macro_rules! supported_pro_bridge_commands {
+    ($spec:expr, $allowed:expr $(,)?) => {
+        static BRIDGE: $crate::host::pro_bridge::LazyProBridge =
+            $crate::host::pro_bridge::LazyProBridge::new();
+
+        fn bridge(
+            app: &::tauri::AppHandle<::tauri::Wry>,
+        ) -> ::std::result::Result<
+            ::std::sync::Arc<$crate::host::pro_bridge::ProBridge>,
+            ::std::string::String,
+        > {
+            BRIDGE.get_or_build(|| $spec.build(app))
+        }
+
+        /// Run the bridge's launch step off the main thread.
+        pub fn start(app: ::tauri::AppHandle<::tauri::Wry>) {
+            $crate::host::pro_bridge::spawn_launch(move || bridge(&app));
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_status(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            app: ::tauri::AppHandle<::tauri::Wry>,
+        ) -> ::std::result::Result<
+            $crate::host::pro_bridge::SupportedProBridgeStatus,
+            ::std::string::String,
+        > {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_status",
+                $allowed,
+            )?;
+            $crate::host::pro_bridge::on_bridge(bridge(&app)?, "pro_bridge_status", |bridge| {
+                Ok(bridge.supported_status())
+            })
+            .await
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_set_sync_enabled(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            app: ::tauri::AppHandle<::tauri::Wry>,
+            enabled: bool,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_set_sync_enabled",
+                $allowed,
+            )?;
+            $crate::host::pro_bridge::on_bridge(
+                bridge(&app)?,
+                "pro_bridge_set_sync_enabled",
+                move |bridge| bridge.set_sync_enabled(enabled),
+            )
+            .await
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_suppress_consumption(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            app: ::tauri::AppHandle<::tauri::Wry>,
+            suppressed: bool,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_suppress_consumption",
+                $allowed,
+            )?;
+            $crate::host::pro_bridge::on_bridge(
+                bridge(&app)?,
+                "pro_bridge_suppress_consumption",
+                move |bridge| bridge.suppress_consumption(suppressed),
+            )
+            .await
+        }
+
+        #[::tauri::command]
+        pub async fn pro_bridge_after_activation(
+            webview: ::tauri::Webview<::tauri::Wry>,
+            app: ::tauri::AppHandle<::tauri::Wry>,
+        ) -> ::std::result::Result<(), ::std::string::String> {
+            $crate::host::pro_bridge::authorize_stand_in(
+                webview.label(),
+                "pro_bridge_after_activation",
+                $allowed,
+            )?;
+            $crate::host::pro_bridge::on_bridge(
+                bridge(&app)?,
+                "pro_bridge_after_activation",
+                $crate::host::pro_bridge::ProBridge::resume_after_activation,
+            )
+            .await
+        }
+    };
+}
+
 impl ProBridge {
     /// [`ProBridge::status`] marked as supported.
     pub fn supported_status(&self) -> SupportedProBridgeStatus {
@@ -927,5 +1160,24 @@ impl ProBridge {
         self.suppress_consumption(false)?;
         self.run_launch_algorithm();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use super::authorize_stand_in;
+
+    #[test]
+    fn a_stand_in_command_refuses_a_caller_the_host_does_not_allow() {
+        let allowed: fn(&str, &str) -> bool =
+            |label, command| label == "main" && command == "pro_bridge_status";
+        assert_eq!(
+            authorize_stand_in("main", "pro_bridge_status", allowed),
+            Ok(())
+        );
+        assert_eq!(
+            authorize_stand_in("other", "pro_bridge_status", allowed),
+            Err("forbidden".to_string())
+        );
     }
 }

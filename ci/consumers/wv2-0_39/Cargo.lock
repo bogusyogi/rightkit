@@ -3324,7 +3324,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "libc",

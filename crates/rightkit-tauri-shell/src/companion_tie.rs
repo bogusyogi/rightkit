@@ -2,6 +2,8 @@
 //! companion, opens the companion when none runs, and exits once the companion is gone. The host
 //! says what the companion is and how to verify it.
 
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
@@ -185,4 +187,77 @@ fn watch_companion<H: CompanionHost>(
         }
     };
     spawn_on(host, options.thread, watch);
+}
+
+/// The companion program beside `engine`, or beside this program when no engine is given. A given
+/// engine with no companion beside it finds none.
+pub fn program_beside(
+    engine: Option<&Path>,
+    beside: impl Fn(&Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match engine {
+        Some(engine) => beside(engine),
+        None => beside(&std::env::current_exe().ok()?),
+    }
+}
+
+/// What [`open_application`] opens for `program`: on macOS the bundle it runs from
+/// (`<X>.app/Contents/MacOS/<program>`), elsewhere the program itself.
+pub fn application_of(program: PathBuf) -> Option<PathBuf> {
+    if cfg!(not(target_os = "macos")) {
+        return Some(program);
+    }
+    let bundle = program.ancestors().nth(3)?;
+    bundle
+        .extension()
+        .is_some_and(|extension| extension == "app")
+        .then(|| bundle.to_path_buf())
+}
+
+/// Starts an application with no standard streams and does not wait for it.
+pub fn open_application(path: &Path) -> bool {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut open = rightkit_child_process::command_std("/usr/bin/open");
+        open.arg(path);
+        open
+    } else {
+        rightkit_child_process::command_std(path)
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_companion_is_sought_beside_the_given_engine_else_this_program() {
+        let beside = |program: &Path| Some(program.with_file_name("companion"));
+        assert_eq!(
+            program_beside(Some(Path::new("/e/engine")), beside),
+            Some(PathBuf::from("/e/companion"))
+        );
+        assert_eq!(
+            program_beside(None, beside),
+            Some(std::env::current_exe().unwrap().with_file_name("companion"))
+        );
+        assert_eq!(program_beside(Some(Path::new("/e/engine")), |_| None), None);
+    }
+
+    #[test]
+    fn an_application_is_the_bundle_on_macos_and_the_program_elsewhere() {
+        let program = PathBuf::from("/a/X.app/Contents/MacOS/X");
+        let bare = PathBuf::from("/a/bin/x/y/X");
+        if cfg!(target_os = "macos") {
+            assert_eq!(application_of(program), Some(PathBuf::from("/a/X.app")));
+            assert_eq!(application_of(bare), None);
+        } else {
+            assert_eq!(application_of(program.clone()), Some(program));
+        }
+    }
 }

@@ -16,6 +16,27 @@ pub struct LivenessOptions {
     pub beat_stale: Duration,
 }
 
+impl LivenessOptions {
+    /// A check every 5 s, a stall after 15 s, said again each minute; the host sets how old its
+    /// heartbeat may be.
+    pub fn standard(beat_stale: Duration) -> Self {
+        Self {
+            every: Duration::from_secs(5),
+            stalled: Duration::from_secs(15),
+            repeat: Duration::from_secs(60),
+            beat_stale,
+        }
+    }
+}
+
+/// A beat source that is not read while the heartbeat is kept elsewhere, as by a resident engine.
+pub fn beat_unless(
+    elsewhere: impl Fn() -> bool,
+    mut age: impl FnMut() -> Option<u64>,
+) -> impl FnMut() -> Option<Option<u64>> {
+    move || (!elsewhere()).then(&mut age)
+}
+
 pub enum Liveness {
     Stalled { ms: u64 },
     Recovered { ms: u64 },
@@ -100,6 +121,30 @@ pub fn watch<R: Runtime>(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn standard_pace_and_a_beat_kept_elsewhere_is_not_read() {
+        let options = LivenessOptions::standard(Duration::from_secs(10));
+        assert_eq!(
+            (
+                options.every,
+                options.stalled,
+                options.repeat,
+                options.beat_stale
+            ),
+            (
+                Duration::from_secs(5),
+                Duration::from_secs(15),
+                Duration::from_secs(60),
+                Duration::from_secs(10)
+            )
+        );
+        let elsewhere = std::cell::Cell::new(true);
+        let mut beat = beat_unless(|| elsewhere.get(), || Some(7));
+        assert_eq!(beat(), None);
+        elsewhere.set(false);
+        assert_eq!(beat(), Some(Some(7)));
+    }
 
     #[test]
     fn a_stall_is_reported_once_and_then_recovered() {

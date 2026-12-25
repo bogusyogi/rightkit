@@ -30,9 +30,15 @@ pub mod agent_room;
 pub mod b64;
 #[cfg(feature = "background-update")]
 pub mod background_update;
+#[cfg(feature = "background-update")]
+pub mod background_update_session;
+pub mod blocking_task;
 pub mod boot;
 pub mod broker;
+#[cfg(feature = "engine")]
+pub mod bundled_program;
 pub mod caller_gate;
+pub mod carry_on;
 #[cfg(feature = "cli-accounts")]
 pub mod cli_accounts;
 pub mod clipboard;
@@ -60,16 +66,24 @@ pub mod daemon_stream;
 #[cfg(all(feature = "companion", target_os = "macos"))]
 pub mod darwin_notices;
 pub mod devtools;
+#[cfg(feature = "dictation")]
+pub mod dictation_commands;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(feature = "logs")]
+pub mod engine_log;
 pub mod entitlement_backend;
 mod entropy;
 pub mod error;
 pub mod external_link;
+#[cfg(feature = "resident-attach")]
+pub mod first_run;
 pub mod frameless;
 pub mod harden;
 #[cfg(feature = "host-services")]
 pub mod host;
+#[cfg(all(feature = "companion", any(windows, target_os = "macos")))]
+pub mod hub_notices;
 pub mod hub_window;
 pub mod idle;
 #[cfg(feature = "image-pixels")]
@@ -86,6 +100,9 @@ pub mod liveness;
 pub mod logs_commands;
 #[cfg(target_os = "macos")]
 pub mod macos_dock;
+#[cfg(target_os = "macos")]
+mod macos_dock_onboarding;
+pub mod macos_settings;
 pub mod main_reveal;
 pub mod menu;
 #[cfg(all(feature = "menubar-helper", target_os = "macos"))]
@@ -93,6 +110,8 @@ pub mod menubar_helper;
 pub mod modules;
 pub mod nav;
 pub mod notify;
+#[cfg(feature = "resident-attach")]
+pub mod open_main;
 pub mod open_paths;
 pub mod open_url;
 pub mod opener;
@@ -123,16 +142,20 @@ pub mod run_support;
 pub mod save_pdf;
 pub mod script_actions;
 pub mod self_test;
+pub mod session_launch;
 pub mod shortcut_routing;
 pub mod single_instance_host;
 #[cfg(feature = "viewer")]
 pub mod site;
+#[cfg(feature = "start-refusal")]
+pub mod start_refusal;
 pub mod startup;
 pub mod startup_cache;
 pub mod startup_error;
 pub mod startup_extension;
 pub mod startup_log;
 pub mod startup_park;
+pub mod startup_steps;
 #[cfg(feature = "viewer")]
 pub mod stream;
 pub mod surface;
@@ -161,6 +184,8 @@ pub(crate) mod winapi {
     pub use ::{webview2_com_039 as webview2_com, windows_062 as windows};
 }
 pub mod windows;
+#[cfg(all(feature = "companion", windows))]
+pub mod windows_notices;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -402,6 +427,7 @@ pub struct ShellBuilder {
     main_label: String,
     hardening: Hardening,
     hardening_script: HardeningScript,
+    policy_main_only: bool,
     devtools_policy: DevToolsPolicy,
     content_webviews: Vec<ContentWebview>,
     nav: NavPolicy,
@@ -415,6 +441,7 @@ pub struct ShellBuilder {
     destroy_on_close: bool,
     webview_lifecycle: WebviewLifecycle,
     on_visibility: Option<VisibilityCallback>,
+    owner_session: bool,
     close_hook: Option<CloseHook>,
     new_window_router: Option<NewWindowRouter>,
     protocol_consent: Option<Arc<consent::ProtocolConsent>>,
@@ -478,6 +505,7 @@ impl Shell {
             main_label: "main".into(),
             hardening: Hardening::default(),
             hardening_script: HardeningScript::default(),
+            policy_main_only: false,
             devtools_policy: DevToolsPolicy::default(),
             content_webviews: Vec::new(),
             nav: NavPolicy::default(),
@@ -491,6 +519,7 @@ impl Shell {
             destroy_on_close: false,
             webview_lifecycle: WebviewLifecycle::KeepAlive,
             on_visibility: None,
+            owner_session: false,
             close_hook: None,
             new_window_router: None,
             protocol_consent: None,
@@ -559,6 +588,14 @@ impl ShellBuilder {
     /// Native hardening & navigation policy still apply when the script is off.
     pub fn hardening_script(mut self, scope: HardeningScript) -> Self {
         self.hardening_script = scope;
+        self
+    }
+    /// Keep the webview policy (hardening script, native hardening, navigation policy) to the
+    /// [`ShellBuilder::main_label`] webview. Every other webview is left to its owner's own policy:
+    /// for an app that embeds third-party pages in child views and popups, whose sign-in needs
+    /// `window.open` and cross-origin navigation. The DevTools policy still applies to every webview.
+    pub fn webview_policy_main_only(mut self) -> Self {
+        self.policy_main_only = true;
         self
     }
     /// Who may use DevTools. The default, [`DevToolsPolicy::Denied`], makes no webview of the app
@@ -657,6 +694,13 @@ impl ShellBuilder {
         f: impl Fn(&AppHandle<Wry>, lifecycle::Visibility) + Send + Sync + 'static,
     ) -> Self {
         self.on_visibility = Some(Arc::new(f));
+        self
+    }
+    /// A tester drives this process: the main webview stays whole for it. Whatever else the builder
+    /// says, the webview is not destroyed on hide or suspended when idle, and `on_visibility` is not
+    /// called.
+    pub fn owner_session(mut self, on: bool) -> Self {
+        self.owner_session = on;
         self
     }
     /// Host-declared "never show": the shell shows, unminimises and focuses no window under any
@@ -857,6 +901,26 @@ impl ShellBuilder {
         self.on_second_instance = Some(Arc::new(f));
         self
     }
+    /// The second-launch behaviour of an app whose installer asks the running instance to save
+    /// before it replaces files. A second launch carrying [`lifecycle::PREPARE_SETUP_ARG`] emits
+    /// [`lifecycle::EVENT_PREPARE_SETUP`] to the page and shows nothing; any other reveals the main
+    /// window. `sent` receives the result of that emit.
+    ///
+    /// This is an [`ShellBuilder::on_second_instance`] callback: it replaces the default behaviour,
+    /// and a later `on_second_instance` call replaces it.
+    pub fn prepare_setup_on_second_instance(
+        self,
+        sent: impl Fn(tauri::Result<()>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_second_instance(move |app, argv, _cwd| {
+            use tauri::Emitter;
+            if lifecycle::wants_prepare_setup(argv) {
+                sent(app.emit(lifecycle::EVENT_PREPARE_SETUP, ()));
+                return;
+            }
+            windows::reveal_with(app, None, lifecycle::RevealSource::SecondInstance);
+        })
+    }
     /// Let the app veto or defer a window close (for example while work is unsaved). `f` runs first in
     /// every close request, before the window-state save and close-to-tray: [`CloseDecision::Allow`]
     /// lets the close proceed, `Prevent` and `Defer` keep the window open. A deferred window is closed
@@ -992,7 +1056,13 @@ impl ShellBuilder {
         self.engine_policy = policy;
         self
     }
-    pub fn build(self) -> Shell {
+    pub fn build(mut self) -> Shell {
+        if self.owner_session {
+            self.webview_lifecycle = WebviewLifecycle::KeepAlive;
+            self.idle_after = None;
+            self.idle_options = None;
+            self.on_visibility = None;
+        }
         assert!(
             !self.app_id.is_empty()
                 && self.app_id.len() <= 40
@@ -1010,12 +1080,17 @@ impl Shell {
     /// Install single-instance arbitration only. Add this plugin FIRST.
     /// Only the builder's app_id is used; arbitration is always enabled.
     /// The callback receives forwarded argv & cwd and owns all second-launch behavior.
+    /// Launches are not parked: the callback can run while the app is still starting, before its
+    /// windows exist.
     /// No script, navigation policy, window state, presence loop or ShellState is installed.
     /// Keep using the app's own invoke handler; `handler!` requires the full shell.
     pub fn single_instance_plugin(
         self,
         on_second_instance: impl Fn(&AppHandle<Wry>, &[String], &str) + Send + Sync + 'static,
     ) -> TauriPlugin<Wry> {
+        if self.cfg.owner_session {
+            lifecycle::note_tester();
+        }
         let app_id = self.cfg.app_id;
         PluginBuilder::<Wry>::new("rightkit-single-instance")
             .setup(move |app, _api| {
@@ -1116,9 +1191,17 @@ fn startup_script(
     }
 }
 
+/// Whether the webview policy reaches `label`: every webview, or the one it is kept to.
+fn policy_covers(only: Option<&str>, label: &str) -> bool {
+    only.is_none_or(|only| only == label)
+}
+
 /// Build the plugin for `cfg`, honouring `cfg.modules`. Shared by [`Shell::plugin`] and
 /// [`ShellPluginBuilder::build`].
 pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
+    if cfg.owner_session {
+        lifecycle::note_tester();
+    }
     let modules = cfg.modules;
     let mut nav_policy = cfg.nav.clone();
     for scheme in &cfg.extra_internal_schemes {
@@ -1151,6 +1234,8 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
         .unwrap_or_else(|_| DevToolsGate::denied(&cfg.main_label));
     let content_labels = gate_for_views.content_labels();
     let harden_webviews = modules.contains(Module::JsHardening);
+    let policy_label = cfg.policy_main_only.then(|| cfg.main_label.clone());
+    let (nav_scope, view_scope) = (policy_label.clone(), policy_label.clone());
     let show_on_ready_explicit = cfg.show_on_ready;
     // `lifecycle_only` turns ShowOnReady off; only the host's explicit `show_on_ready(true)` brings
     // it back. Every other module set is decided by `modules` alone.
@@ -1175,6 +1260,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     // The browser process may write its port file after the webview is ready: look once more
     // when the first page has loaded.
     plugin = plugin.on_page_load(|webview, payload| {
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+            lifecycle::renderer_gone(webview.app_handle(), webview.label());
+        }
         #[cfg(feature = "app-lock")]
         if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
             && !host::app_lock::invalidate(
@@ -1194,13 +1282,14 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
     });
     if modules.contains(Module::NavigationPolicy) {
         plugin = plugin.on_navigation(move |webview, url| {
+            if !policy_covers(nav_scope.as_deref(), webview.label()) {
+                return true;
+            }
             // A remote-origin content window is governed by its own spec (origin allow-list).
             #[cfg(feature = "viewer")]
             if content_webview::is_content(webview.label()) {
                 return true;
             }
-            #[cfg(not(feature = "viewer"))]
-            let _ = webview;
             let decision = if broker_only {
                 match nav_hook.decide_broker(url) {
                     Some(decision) => decision,
@@ -1230,7 +1319,7 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             if devtools::apply_native(&webview, decision).is_err() {
                 return;
             }
-            if harden_webviews {
+            if harden_webviews && policy_covers(view_scope.as_deref(), webview.label()) {
                 harden::apply_native(&webview, &hardening_for_views, decision);
             }
             if let Err(e) = devtools::verify_not_remote_debuggable(webview.app_handle()) {
@@ -1333,8 +1422,14 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
         });
     // Tauri keeps ONE script per plugin: `js_init_script` and `js_init_script_on_all_frames` replace
     // whatever was set before, so everything is joined here and set once.
-    let hardening_script = (harden_webviews && !matches!(script_scope, HardeningScript::Off))
-        .then(|| hardening.script_for(&content_labels));
+    let hardening_script =
+        (harden_webviews && !matches!(script_scope, HardeningScript::Off)).then(|| {
+            let script = hardening.script_for(&content_labels);
+            match &policy_label {
+                Some(label) => harden::only_in(label, &script),
+                None => script,
+            }
+        });
     // Every profile, `lifecycle_only` included: the first render already knows the OS.
     let mut top_only: Vec<String> = platform_init_script().into_iter().collect();
     // Before Tauri's own drag script sees the press (window capture phase).
@@ -1399,6 +1494,51 @@ fn invalid_app_id_error(e: &instance::InvalidAppId) -> Box<dyn std::error::Error
     format!("rightkit-tauri-shell: single-instance cannot start, app id is not usable: {e}").into()
 }
 
+/// Engine-authored text on its way to the webview: scrubbed, or left out when this build has no
+/// scrubber (feature `logs` off).
+#[cfg(all(feature = "engine", feature = "logs"))]
+fn webview_text(text: &str) -> String {
+    rightkit_logs::scrub_text(text)
+}
+
+#[cfg(all(feature = "engine", not(feature = "logs")))]
+fn webview_text(_: &str) -> String {
+    String::new()
+}
+
+/// A failed engine call as the webview may see it: its message is scrubbed, or left out when this
+/// build has no scrubber. `details` is protocol data a host may need intact (a sign-in address, a
+/// revision to compare), so it passes through.
+#[cfg(feature = "engine")]
+fn webview_call_error(mut error: engine::EngineCallError) -> engine::EngineCallError {
+    error.message = webview_text(&error.message);
+    error
+}
+
+/// The supervisor's lifecycle event as the webview may see it.
+#[cfg(feature = "engine")]
+fn webview_lifecycle_event(mut event: engine::LifecycleEvent) -> engine::LifecycleEvent {
+    let scrub = |text: Option<String>| {
+        text.map(|text| webview_text(&text))
+            .filter(|text| !text.is_empty())
+    };
+    event.stderr_tail = scrub(event.stderr_tail);
+    event.last_exit_reason = scrub(event.last_exit_reason);
+    event.message = webview_text(&event.message);
+    event
+}
+
+/// A lifecycle state (`EngineHost::lifecycle` or the start outcome) as the webview may see it.
+#[cfg(feature = "engine")]
+fn webview_lifecycle_state(mut state: serde_json::Value) -> serde_json::Value {
+    for key in ["message", "last_error"] {
+        if let Some(serde_json::Value::String(text)) = state.get_mut(key) {
+            *text = webview_text(text);
+        }
+    }
+    state
+}
+
 /// The window-visibility policy a configuration declares.
 fn show_policy_of(cfg: &ShellBuilder) -> lifecycle::ShowPolicy {
     lifecycle::ShowPolicy {
@@ -1423,6 +1563,9 @@ fn setup(
     }
     // 1. Single-instance arbitration, before anything heavy.
     let mut single = String::from("disabled");
+    // A forwarded launch needs `ShellState`, the open-paths queue and the windows: it waits until the
+    // app is ready.
+    let parked = Arc::new(lifecycle::LaunchPark::new());
     let mode = lifecycle::instance_mode(
         cfg.single_instance,
         cfg.qa_instance_exempt,
@@ -1433,6 +1576,7 @@ fn setup(
     }
     if mode == lifecycle::InstanceMode::Arbitrate {
         let for_cb = app.clone();
+        let park = Arc::clone(&parked);
         let custom = cfg.on_second_instance.clone();
         let decider = cfg.on_second_instance_reveal.clone();
         let version = app.package_info().version.to_string();
@@ -1442,13 +1586,15 @@ fn setup(
             &version,
             Some(identifier.as_str()),
             Arc::new(move |s| {
-                lifecycle::on_second_launch(
-                    &for_cb,
-                    custom.as_ref(),
-                    &s.argv,
-                    &s.cwd,
-                    decider.as_ref(),
-                )
+                if let Some((argv, cwd)) = park.offer((s.argv.clone(), s.cwd.clone())) {
+                    lifecycle::on_second_launch(
+                        &for_cb,
+                        custom.as_ref(),
+                        &argv,
+                        &cwd,
+                        decider.as_ref(),
+                    )
+                }
             }),
         ) {
             instance::Arbitration::Primary(h) => {
@@ -1472,6 +1618,7 @@ fn setup(
             .map(|d| d.join("shell"))
             .unwrap_or_else(|_| std::env::temp_dir().join(&cfg.app_id)),
     };
+    lifecycle::take_open_window(&state_dir);
     let exe = std::env::current_exe().unwrap_or_default();
     let tray_runtime = cfg.tray.as_ref().map(|t| tray::TrayRuntime {
         icon: Mutex::new(None),
@@ -1545,6 +1692,16 @@ fn setup(
                 "rightkit-tauri-shell: could not migrate the tauri-plugin-autostart login entry: {e}"
             ),
         }
+    }
+    // A lifecycle-only host may move its own entry; two writers would leave two entries.
+    if !cfg.lifecycle_only {
+        // Off the start: on Windows it asks `reg`.
+        let login_entry = autostart_spec.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = autostart::add_missing_args(&login_entry) {
+                eprintln!("rightkit-tauri-shell: the login entry still lacks its arguments: {e}");
+            }
+        });
     }
     if cfg.autostart.macos_backend == autostart::MacosBackend::ServiceManagement {
         // Move the shell's own LaunchAgent plist to SMAppService (macOS 13+ in a bundle; a no-op elsewhere).
@@ -1687,12 +1844,19 @@ fn setup(
                     use tauri::Emitter;
                     loop {
                         let Some(host) = host.upgrade() else { break };
-                        if host.is_shutting_down() { break; }
+                        if host.is_shutting_down() {
+                            break;
+                        }
                         match events.recv_timeout(std::time::Duration::from_millis(250)) {
                             Ok(event) => {
-                                let _ = handle.emit(EVENT_ENGINE, serde_json::json!({
-                                    "call": "$lifecycle", "event": host.lifecycle(), "supervisor": event
-                                }));
+                                let _ = handle.emit(
+                                    EVENT_ENGINE,
+                                    serde_json::json!({
+                                        "call": "$lifecycle",
+                                        "event": webview_lifecycle_state(host.lifecycle()),
+                                        "supervisor": webview_lifecycle_event(event)
+                                    }),
+                                );
                             }
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1743,6 +1907,7 @@ fn setup(
                         serde_json::json!({"state": "error", "code": e.code, "message": e.message})
                     }
                 };
+                let payload = webview_lifecycle_state(payload);
                 engine.set_lifecycle(payload.clone());
                 if !supervised {
                     let _ = handle.emit(
@@ -1774,6 +1939,13 @@ fn setup(
         .push_all(argv.iter().map(String::as_str), &state.schemes);
     notify::set_default_app_id(&app.config().identifier);
     open_url::deliver(&argv);
+    // Answered at `RunEvent::Ready` (see `lifecycle::run_event`): Tauri creates the configured windows
+    // only after plugin setup.
+    app.manage(lifecycle::ParkedLaunches {
+        park: parked,
+        custom: cfg.on_second_instance.clone(),
+        decider: cfg.on_second_instance_reveal.clone(),
+    });
     Ok(())
 }
 
@@ -2172,6 +2344,48 @@ macro_rules! __rk_handler_pdf {
     ($($cmd:tt)*) => { $crate::__rk_handler_logs![$($cmd)*] };
 }
 
+#[cfg(all(test, feature = "engine"))]
+mod webview_lifecycle_tests {
+    #[test]
+    fn a_failed_call_is_scrubbed_before_it_reaches_the_webview() {
+        let raw = "GET https://h.example/o?sig=S1 by ada@example.com";
+        let error = super::webview_call_error(crate::engine::EngineCallError {
+            code: "failed".into(),
+            message: raw.into(),
+            origin: "engine",
+            details: Some(serde_json::json!({"login_url": raw})),
+        });
+        assert!(
+            !error.message.contains("S1") && !error.message.contains("ada@"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.details, Some(serde_json::json!({"login_url": raw})));
+    }
+
+    #[test]
+    fn engine_text_is_scrubbed_before_it_reaches_the_webview() {
+        let raw = "GET https://h.example/o?fields=a,b&sig=S1 by ada@example.com";
+        let event = super::webview_lifecycle_event(crate::engine::LifecycleEvent {
+            state: rightkit_job_queue::Lifecycle::Down,
+            generation: 1,
+            attempt: 1,
+            restart_count_window: 0,
+            last_exit_code: Some(1),
+            last_exit_reason: Some(raw.into()),
+            recovery_ms: None,
+            stderr_tail: Some(raw.into()),
+            restart_on_demand: false,
+            message: raw.into(),
+        });
+        let state =
+            super::webview_lifecycle_state(serde_json::json!({"message": raw, "last_error": raw}));
+        let out = format!("{event:?} {state}");
+        assert!(!out.contains("S1") && !out.contains("ada@"), "{out}");
+        assert_eq!(cfg!(feature = "logs"), event.stderr_tail.is_some());
+    }
+}
+
 #[cfg(test)]
 mod platform_init_tests {
     #[test]
@@ -2193,8 +2407,61 @@ mod platform_init_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_owner_session_keeps_the_main_webview_whole() {
+        let build = |owner| {
+            super::Shell::builder("app")
+                .owner_session(owner)
+                .webview_lifecycle(super::WebviewLifecycle::DestroyOnHide)
+                .webview_idle(std::time::Duration::from_secs(60))
+                .on_visibility(|_, _| {})
+                .build()
+                .cfg
+        };
+        let owner = build(true);
+        assert!(owner.webview_lifecycle == super::WebviewLifecycle::KeepAlive);
+        assert!(owner.idle_after.is_none() && owner.idle_options.is_none());
+        assert!(owner.on_visibility.is_none());
+        let person = build(false);
+        assert!(person.webview_lifecycle == super::WebviewLifecycle::DestroyOnHide);
+        assert!(person.idle_after.is_some() && person.on_visibility.is_some());
+    }
+
     use super::*;
     use tauri::plugin::Plugin;
+
+    #[test]
+    fn main_only_policy_guards_the_script_by_the_main_label() {
+        let guard = "if (rkLabel ? rkLabel !== \"shell\" : !rkLocal) return;";
+        let everywhere = Shell::builder("test-shell").main_label("shell").build();
+        let script = everywhere.plugin().initialization_script_2().unwrap();
+        assert!(!script.script.contains("rkLabel"));
+        for scope in [HardeningScript::AllFrames, HardeningScript::TopFrameOnly] {
+            let script = Shell::builder("test-shell")
+                .main_label("shell")
+                .hardening_script(scope)
+                .webview_policy_main_only()
+                .build()
+                .plugin()
+                .initialization_script_2()
+                .unwrap()
+                .script;
+            // The guard returns from the hardening's own function, before the hardening.
+            let (before, after) = script.split_once(guard).unwrap();
+            assert!(before.contains("(function () {"));
+            assert!(!before.contains("root.__rkShell"));
+            assert!(after.contains("root.__rkShell"));
+        }
+    }
+
+    #[test]
+    fn main_only_policy_covers_the_main_webview_alone() {
+        assert!(policy_covers(None, "svc-video"));
+        assert!(policy_covers(Some("main"), "main"));
+        for other in ["svc-video", "popup-0", "main-2", ""] {
+            assert!(!policy_covers(Some("main"), other));
+        }
+    }
 
     #[test]
     fn full_plugin_preserves_all_frame_default_and_supports_top_frame_or_off() {

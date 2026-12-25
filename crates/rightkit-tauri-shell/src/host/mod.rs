@@ -77,6 +77,12 @@ pub mod license_client_setup;
 pub mod license_registration;
 #[cfg(feature = "license")]
 pub mod license_runtime;
+#[cfg(feature = "license")]
+pub mod license_stored_setup;
+#[cfg(all(feature = "license", feature = "update-license"))]
+pub mod license_suite;
+#[cfg(all(feature = "license", feature = "app-update"))]
+pub mod licensed_start;
 #[cfg(feature = "models")]
 pub mod models;
 pub mod policy;
@@ -84,6 +90,8 @@ pub mod policy;
 pub mod pro_bridge;
 #[cfg(feature = "pro-bridge")]
 pub mod pro_bridge_wiring;
+#[cfg(feature = "license")]
+mod pro_gate;
 pub mod secrets;
 pub mod settings;
 /// The first-run completion flag over one app-settings document.
@@ -115,7 +123,8 @@ pub use legal::{
 pub use license::{LicenseHostService, LicenseOps, EVENT_LICENSE_CHANGED};
 #[cfg(feature = "license")]
 pub use license_registration::{
-    registered_http_client, registered_license_client, LicenseRegistration,
+    registered_http_client, registered_license_client, registered_license_client_unless_guarded,
+    LicenseRegistration,
 };
 #[cfg(feature = "models")]
 pub use models::{DeclaredModel, ModelEntry, ModelState, ModelsHostService, EVENT_MODELS_ENTRY};
@@ -354,6 +363,25 @@ impl HostServicesBuilder {
         self.service(ServiceId::LICENSE, trust, LicenseHostService::new(client))
     }
 
+    /// [`HostServicesBuilder::license_client`] for a client that may not have started: the failure
+    /// goes to `unavailable`, no licence service is registered, so its commands answer
+    /// `unsupported`, and the app still runs as a free install.
+    #[cfg(feature = "license")]
+    pub fn license_client_or_free(
+        self,
+        trust: ServiceTrust,
+        client: Result<rightkit_license::LicenseClient, String>,
+        unavailable: impl FnOnce(String),
+    ) -> Self {
+        match client {
+            Ok(client) => self.license_client(trust, client),
+            Err(error) => {
+                unavailable(error);
+                self
+            }
+        }
+    }
+
     /// Register the Pro bridge behind the five `pro_bridge_*` commands (feature `pro-bridge`); the
     /// trust's actions are the command names without the `pro_bridge_` prefix. Trust the window that
     /// shows the Apple-devices setting; a registered content webview is refused regardless. The app
@@ -382,6 +410,29 @@ impl HostServicesBuilder {
     /// Slot for the update service.
     pub fn update<T: Any + Send + Sync>(self, trust: ServiceTrust, instance: T) -> Self {
         self.service(ServiceId::UPDATE, trust, instance)
+    }
+
+    /// [`HostServicesBuilder::update`] for an update host that may have failed to build: the app
+    /// then runs without one (update checks answer with an error) and `sink` gets `error_event`
+    /// with the reason. `ready` runs only for a built host, before it is registered.
+    pub fn update_or_log<T: Any + Send + Sync>(
+        self,
+        trust: ServiceTrust,
+        host: Result<T, String>,
+        error_event: &str,
+        sink: fn(&str, &str),
+        ready: impl FnOnce(),
+    ) -> Self {
+        match host {
+            Ok(host) => {
+                ready();
+                self.update(trust, host)
+            }
+            Err(error) => {
+                sink(error_event, &error);
+                self
+            }
+        }
     }
 
     /// Register boot probation and the fetch bridge (feature `app-update`): the
@@ -656,6 +707,19 @@ mod host_services_tests {
 
     fn values(snapshot: &SettingsSnapshot) -> &serde_json::Map<String, Value> {
         snapshot.values.as_object().unwrap()
+    }
+
+    #[cfg(feature = "license")]
+    #[test]
+    fn a_licence_client_that_did_not_start_registers_nothing_and_is_reported() {
+        let mut said = None;
+        let builder = crate::host::HostServices::builder().license_client_or_free(
+            crate::host::ServiceTrust::for_labels(["main"]),
+            Err("no store".to_string()),
+            |error| said = Some(error),
+        );
+        assert_eq!(said.as_deref(), Some("no store"));
+        assert!(!builder.slots.contains_key(&crate::host::ServiceId::LICENSE));
     }
 
     // ---- settings bridge ----------------------------------------------------------------------

@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
+pub use rightkit_daemon::loopback::session_stream::ReplayCursor;
 use rightkit_daemon::loopback::session_stream::{
-    stream_status, ReplayCursor, SequencedEvent, StreamOptions, StreamTransport,
+    stream_status, SequencedEvent, StreamOptions, StreamTransport,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
@@ -88,6 +89,28 @@ pub fn connect_stream_transport(
     let transport = StreamTransport::connect(&registry.names.stream, address, token, resume_from)
         .map_err(|error| error.to_string())?;
     Ok(registry.insert(transport))
+}
+
+/// Define, in the calling module, the `stream_transport_connect` command over the app's
+/// [`DaemonHost`](crate::daemon_host::DaemonHost) `host` (feature `daemon-host`): it connects to the
+/// daemon that host started or adopted.
+#[macro_export]
+macro_rules! stream_transport_connect_command {
+    ($host:expr $(,)?) => {
+        #[::tauri::command]
+        pub fn stream_transport_connect(
+            registry: ::tauri::State<'_, $crate::daemon_stream::StreamTransportRegistry>,
+            resume_from: ::std::vec::Vec<$crate::daemon_stream::ReplayCursor>,
+        ) -> ::std::result::Result<::std::string::String, ::std::string::String> {
+            let info = $host.require_connection("the daemon is not running")?;
+            $crate::daemon_stream::connect_stream_transport(
+                &registry,
+                &info.url,
+                info.token,
+                resume_from,
+            )
+        }
+    };
 }
 
 /// Subscribe to a session and forward what it delivers to the webview.

@@ -14100,7 +14100,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.23"
+version = "0.8.24"
 dependencies = [
  "block2",
  "futures-util",
@@ -14109,6 +14109,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "rcgen",
  "reqwest",
  "rightkit-agents",
  "rightkit-app-settings",
@@ -14135,8 +14136,10 @@ dependencies = [
  "rightkit-overlay",
  "rightkit-pdf",
  "rightkit-presence",
+ "rightkit-sandbox",
  "rightkit-sidecar",
  "rightkit-signal",
+ "rightkit-speech-client",
  "rightkit-sys",
  "rightkit-wait",
  "rustls",
