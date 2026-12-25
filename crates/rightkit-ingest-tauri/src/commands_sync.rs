@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 use std::sync::Arc;
+use tauri::Manager;
 
 use crate::cloud_sync::{CloudSyncHandle, SupervisorEngine, SyncState};
 use crate::queue::Queue;
@@ -48,25 +49,33 @@ pub fn cloud_sync_status(handle: tauri::State<CloudSyncHandle>) -> CloudSyncStat
 /// worker bound to the live engine; disabling kills it before returning — an
 /// off toggle means nothing touches iCloud, by construction.
 #[tauri::command]
-pub fn set_cloud_sync_enabled(
+pub async fn set_cloud_sync_enabled(
     enabled: bool,
-    handle: tauri::State<CloudSyncHandle>,
-    queue: tauri::State<Queue>,
+    app: tauri::AppHandle,
 ) -> Result<CloudSyncStatus, String> {
-    let engine = SupervisorEngine::new(queue.supervisor());
-    handle.set_enabled(enabled, Arc::new(engine));
-    Ok(status_of(&handle))
+    // Waits for the engine, so not on the main thread, where a sync command runs.
+    crate::commands::run_blocking_free(move || {
+        let handle = app.state::<CloudSyncHandle>();
+        let engine = SupervisorEngine::new(app.state::<Queue>().supervisor());
+        handle.set_enabled(enabled, Arc::new(engine));
+        Ok(status_of(&handle))
+    })
+    .await
 }
 
 /// "Sync now" nudge — wakes the worker out of its poll sleep. Refused when
 /// sync is off so the UI can't prod a dead worker.
 #[tauri::command]
-pub fn cloud_sync_now(handle: tauri::State<CloudSyncHandle>) -> Result<(), String> {
-    if !handle.is_enabled() {
-        return Err(crate::text().sync.off.to_string());
-    }
-    handle.sync_now();
-    Ok(())
+pub async fn cloud_sync_now(app: tauri::AppHandle) -> Result<(), String> {
+    crate::commands::run_blocking_free(move || {
+        let handle = app.state::<CloudSyncHandle>();
+        if !handle.is_enabled() {
+            return Err(crate::text().sync.off.to_string());
+        }
+        handle.sync_now();
+        Ok(())
+    })
+    .await
 }
 
 /// Answer the "You switched iCloud accounts" question once (status state
@@ -74,10 +83,14 @@ pub fn cloud_sync_now(handle: tauri::State<CloudSyncHandle>) -> Result<(), Strin
 /// account, `false` ("start fresh") keeps every transcript that exists now on
 /// this Mac only. Nothing is deleted locally or tombstoned remotely either way.
 #[tauri::command]
-pub fn cloud_sync_grant_consent(
+pub async fn cloud_sync_grant_consent(
     merge: bool,
-    handle: tauri::State<CloudSyncHandle>,
+    app: tauri::AppHandle,
 ) -> Result<CloudSyncStatus, String> {
-    handle.grant_consent(merge)?;
-    Ok(status_of(&handle))
+    crate::commands::run_blocking_free(move || {
+        let handle = app.state::<CloudSyncHandle>();
+        handle.grant_consent(merge)?;
+        Ok(status_of(&handle))
+    })
+    .await
 }
