@@ -2,6 +2,7 @@ package rundb
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -96,10 +97,13 @@ func (r Record) Check() error {
 	return nil
 }
 
-// NewID is a random 128-bit id, for a live event or a run.
+// NewID is a 128-bit id for a live event or a run: the time in milliseconds in
+// 48 bits, then 80 random ones. New ids stand together in an index, so that a
+// large database takes them in with few writes.
 func NewID() string {
 	var raw [16]byte
-	_, _ = rand.Read(raw[:]) // it never fails on the systems the products run on
+	binary.BigEndian.PutUint64(raw[:], uint64(time.Now().UnixMilli())<<16)
+	_, _ = rand.Read(raw[6:]) // it never fails on the systems the products run on
 	return hex.EncodeToString(raw[:])
 }
 

@@ -374,6 +374,11 @@ func TestOutcomesAndIDs(t *testing.T) {
 	if NewID() == NewID() || len(NewID()) != 32 {
 		t.Error("ids are not random")
 	}
+	first := NewID()
+	time.Sleep(20 * time.Millisecond) // longer than a step of any system's clock
+	if second := NewID(); first >= second {
+		t.Errorf("a later id %s stands before %s", second, first)
+	}
 	if ImportedID("a", "b", "c", "1", "2") != ImportedID("a", "b", "c", "1", "2") || ImportedID("a", "bc", "", "1", "2") == ImportedID("a", "b", "c", "1", "2") {
 		t.Error("an imported id does not stand for its place")
 	}
