@@ -247,7 +247,7 @@ impl GradleBindOnlySandbox {
 #[cfg(target_os = "macos")]
 fn profile(project: &str) -> String {
     let project = project.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("(version 1)\n(allow default)\n(deny network*)\n(deny file-write* (subpath \"{project}\"))\n(allow file-write-data (require-all (subpath \"{project}\") (vnode-type DIRECTORY)))\n(allow network-bind (local udp \"*:*\"))\n")
+    format!("(version 1)\n(allow default)\n{}(deny network*)\n(deny file-write* (subpath \"{project}\"))\n(allow file-write-data (require-all (subpath \"{project}\") (vnode-type DIRECTORY)))\n(allow network-bind (local udp \"*:*\"))\n", crate::sandbox::NO_DELEGATION)
 }
 
 #[cfg(target_os = "macos")]

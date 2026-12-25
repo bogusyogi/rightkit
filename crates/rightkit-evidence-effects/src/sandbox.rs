@@ -269,18 +269,25 @@ pub fn authenticate(
     })
 }
 
+/// Operations that have a process outside the profile act for the confined one: opening through
+/// LaunchServices, sending an Apple event, creating a launchd job. A default-allow profile has to
+/// name them. The same three as `rightkit-sandbox`'s write-only profile.
+#[cfg(target_os = "macos")]
+pub(crate) const NO_DELEGATION: &str =
+    "(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n";
+
 #[cfg(target_os = "macos")]
 fn render_profile(mode: SandboxMode, cwd: &str) -> String {
     let escaped = cwd.replace('\\', "\\\\").replace('"', "\\\"");
     match mode {
         SandboxMode::DenyNetwork => format!(
-            "(version 1)\n(allow default)\n(deny network*)\n(allow file-read* file-write* (subpath \"{escaped}\"))\n"
+            "(version 1)\n(allow default)\n{NO_DELEGATION}(deny network*)\n(allow file-read* file-write* (subpath \"{escaped}\"))\n"
         ),
         SandboxMode::DenyNetworkDenyProjectWrite => format!(
-            "(version 1)\n(allow default)\n(deny network*)\n(allow file-read* (subpath \"{escaped}\"))\n(deny file-write* (subpath \"{escaped}\"))\n"
+            "(version 1)\n(allow default)\n{NO_DELEGATION}(deny network*)\n(allow file-read* (subpath \"{escaped}\"))\n(deny file-write* (subpath \"{escaped}\"))\n"
         ),
         SandboxMode::AllowNetworkDenyProjectWrite => format!(
-            "(version 1)\n(allow default)\n(allow network*)\n(allow file-read* (subpath \"{escaped}\"))\n(deny file-write* (subpath \"{escaped}\"))\n"
+            "(version 1)\n(allow default)\n{NO_DELEGATION}(allow network*)\n(allow file-read* (subpath \"{escaped}\"))\n(deny file-write* (subpath \"{escaped}\"))\n"
         ),
     }
 }
