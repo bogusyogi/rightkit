@@ -20,7 +20,7 @@ crate-type = ["rlib", "staticlib"]
 # with `default-features = false` to omit KWS exports. Detokenization still needs
 # rightkit-asr, which retains transitive rightkit-onnx/session & ort dependencies.
 default = ["kws"]
-kws = ["dep:rightkit-onnx"]
+kws = ["rightkit-asr/kws-ffi"]
 # UniFFI dictation session for Kotlin shells (`session` module): PCM session, Parakeet TDT ONNX
 # decode and BYOK polish. Off by default; the C surface and the Apple static library are unchanged.
 session = ["dep:rightkit-onnx", "dep:rightkit-llm", "dep:tracing", "dep:uniffi", "rightkit-asr/onnx-tdt"]
