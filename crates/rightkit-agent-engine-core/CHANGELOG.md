@@ -1,6 +1,8 @@
 # Changelog
 ## 0.3.0
 
+- **Security** (not compiled): every assurance ledger line is signed with a key of the host kept outside the workspace and checked when read; a line written by hand no longer counts as proof. Ledgers written before this are not trusted.
+
 - **Security:** the host an approval card names is read with the `url` crate (new dependency); an unreadable address is named as such. Not compiled.
 - **Changed:** after a stop, and so after a revoke, which reaches a running engine as a stop, no `PostToolUse`, `PostToolUseFailure`, `PostToolBatch` or `FileChanged` hook starts, neither the command hooks the engine runs nor the hooks its `PostToolUse` event feeds, and no verifier starts; `main` ran them for the calls that had finished. A `PostToolBatch` or `FileChanged` hook already running runs to its end or its own timeout; a running `PostToolUse` hook is cut, as before. Several hooks configured on one event run as one chain, so the rest of a chain already running still starts. One `post_edit_verification` observation and a note to the model name the skipped hooks and the edited files left unverified. Not compiled.
 - **Security:** through a link inside the workspace, an Allow for the target alone ran the call and hid an Ask or Deny for the path as written; both paths are judged now, so an Allow must cover both. Not compiled.
