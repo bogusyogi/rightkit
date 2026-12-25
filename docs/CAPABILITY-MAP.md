@@ -227,7 +227,7 @@ Capabilities: 354 (57 with fingerprints, 297 declaration-only). Internal owners 
 | media-pipelines | `rightkit-ffmpeg` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-ffmpeg: published 0.3.5 (crates.io) |
 | media-playback | `rightkit-playback` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-playback: published 0.3.2 (crates.io) |
 | media-production-pipelines | `rightkit-media-pipeline` | none | declaration-only | 0 | rightkit-media-pipeline: published 0.2.2 (crates.io) |
-| media-services | `rightkit-media-services` | none | declaration-only | 0 | rightkit-media-services: staged 0.1.1, not published |
+| media-services | `rightkit-media-services` | none | declaration-only | 0 | rightkit-media-services: staged 0.2.0, not published |
 | media-session-control | `rightkit-media-control` | none | declaration-only | 0 | rightkit-media-control: published 0.1.3 (crates.io) |
 | media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.13 (npm) |
 | memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.3.1 (crates.io) |

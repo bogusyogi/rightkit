@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (293)
+## Rust crates (294)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -200,7 +200,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-media-gen-models` | crates.io | 0.2.0 | 0.1.1 | 0.2.0 | staged, not yet published | media-gen-models | Local model management for the media-generation engine: hardware fit, installs through the rightkit-models store, a memory-aware governor for heavy local models, per-capability routes and the studio.models.* commands |
 | `rightkit-media-library` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | media-library | Media library on SQLite: opened-history, watchlist, playback progress and unified search with optional TMDB watch providers. |
 | `rightkit-media-pipeline` | crates.io | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published | media-production-pipelines | Named production pipelines on rightkit-media-gen: compose, dubbing with retiming, translation with terminology, fan-out multi-job steps, finishing hand-off and the campaign production stack |
-| `rightkit-media-services` | crates.io | 0.1.1 | none recorded | 0.1.1 | staged, never published | media-services | Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play. |
+| `rightkit-media-services` | crates.io | 0.2.0 | none recorded | 0.2.0 | staged, never published | media-services | Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play. |
 | `rightkit-memory` | crates.io | 0.4.0 | 0.3.1 | 0.4.0 | staged, not yet published | agent-memory, memory | The RightKit memory engine (Pulse's Cortex): memory tiers, retrieval, planning and review from rightkit-memory-core, the durable SQLite store from rightkit-memory-store. |
 | `rightkit-memory-client` | crates.io | 0.3.0 | 0.2.1 | 0.3.0 | staged, not yet published | agent-memory-client | Client of the RightKit memory engine: the typed MemoryBackend over the external membrane CLI, durable-write screening and a small in-memory store, on the engine's own types. |
 | `rightkit-memory-core` | crates.io | 0.3.0 | 0.2.2 | 0.3.0 | staged, not yet published | durable-memory-core | Durable-memory core: memory tiers, retrieval ranking, a quality eval gate and token accounting, with no I/O. |
@@ -265,6 +265,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-speech-client` | crates.io | 0.5.5 | 0.5.3 | 0.5.5 | staged, not yet published | shared-speech-service | Client and contract for the Orthic Labs shared speech service (one resident engine per machine), built on rightkit-daemon. Wire-compatible with HeardRight's v1 host. |
 | `rightkit-spend` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | spend-ledger | Spend reservation, allowance and compare-and-swap ledger on SQLite: integer micro-units, idempotent reserve, atomic multi-cap reserve, carry-over, budgets, reconciliation, cap audit. |
 | `rightkit-spend-cost` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | spend-cost | Cost model over rightkit-spend: versioned price rows and their qualification, per-route safety factors and ceilings, allowance currency, variance flags and the guarded reserve, commit and release flow. |
+| `rightkit-stream-server` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Supervisor and lease client for an on-demand loopback stream-server sidecar that the application supplies. |
 | `rightkit-sync` | crates.io | 0.4.7 | 0.4.6 | 0.4.7 | staged, not yet published | cloud-sync | Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff. |
 | `rightkit-sync-keys` | crates.io | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published | sync-key-management | End-to-end sync key management for Right Suite apps: account data key, versioned rotation, per-zone key derivation, OS credential storage, and device-approval key transfer (X25519 + short code + AEAD). |
 | `rightkit-sys` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | sys | Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions. |

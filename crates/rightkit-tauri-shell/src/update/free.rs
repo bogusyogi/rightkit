@@ -11,8 +11,9 @@ use rightkit_credentials::{Config, Namespace, Store, WindowsTarget};
 use tauri::{AppHandle, Url, Wry};
 
 use super::{
-    BindingToken, RequestHeaders, TauriUpdateTransport, UpdateAuthority, UpdateHost, UpdatePolicy,
-    UpdateRefusal, UpdateRoute,
+    tauri_transport::{suite_parts, SuiteParts},
+    BindingToken, RequestHeaders, TauriUpdateTransport, TransportError, UpdateAuthority,
+    UpdateHost, UpdatePolicy, UpdateRefusal, UpdateRoute,
 };
 use crate::host::{HostServicesBuilder, ServiceTrust};
 
@@ -48,12 +49,19 @@ pub struct FreeUpdates {
 }
 
 impl FreeUpdates {
+    /// The suite transport's settings and keys, rotated ones included.
+    fn parts(&self) -> Result<SuiteParts, TransportError> {
+        suite_parts(self.app_key, self.update_timeout)
+    }
+
     fn host(&self, app: &AppHandle<Wry>) -> Result<UpdateHost, String> {
         let policy = UpdatePolicy::right_suite(self.app_key)
             .map_err(|error| format!("update policy refused: {error}"))?;
         // The suite transport, so a release signed by a rotated suite key is still accepted.
         // `tauri_plugin_updater` must be registered before `setup` runs, as the transport needs.
-        let transport = TauriUpdateTransport::suite(app.clone(), self.app_key, self.update_timeout)
+        let transport = self
+            .parts()
+            .and_then(|parts| TauriUpdateTransport::from_parts(app.clone(), parts))
             .map_err(|error| format!("update transport could not start: {error:?}"))?;
         UpdateHost::new(policy, PublicAuthority, transport)
             .map_err(|error| format!("update host refused: {error:?}"))
@@ -151,6 +159,18 @@ mod tests {
                 "activation.app.example.updates"
             ]
         );
+    }
+
+    #[test]
+    fn a_free_host_accepts_every_suite_updater_key() {
+        let free = FreeUpdates {
+            app_key: "viewright",
+            update_timeout: Duration::from_secs(5),
+            retired: &[],
+        };
+        let (_, keys) = free.parts().unwrap();
+        assert!(!keys.is_empty());
+        assert_eq!(keys, rightkit_license::suite_api::updater_keys());
     }
 
     #[test]

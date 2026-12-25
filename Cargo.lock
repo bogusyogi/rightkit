@@ -13289,7 +13289,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-services"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -14331,6 +14331,15 @@ dependencies = [
  "rightkit-db",
  "rightkit-spend",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rightkit-stream-server"
+version = "0.1.0"
+dependencies = [
+ "rightkit-child-process",
+ "rightkit-sidecar",
+ "serde_json",
 ]
 
 [[package]]

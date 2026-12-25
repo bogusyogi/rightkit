@@ -120,6 +120,19 @@ pub struct TauriUpdateTransport {
     checked: Mutex<Option<(ReleaseInfo, Update)>>,
 }
 
+/// What a suite transport is built from: the contract's configuration and every updater key it lists.
+#[cfg(feature = "update-license")]
+pub(super) type SuiteParts = (
+    TauriUpdateConfig,
+    Vec<rightkit_license::suite_api::UpdaterKey>,
+);
+
+#[cfg(feature = "update-license")]
+pub(super) fn suite_parts(app_key: &str, timeout: Duration) -> Result<SuiteParts, TransportError> {
+    let config = TauriUpdateConfig::suite(app_key, timeout).map_err(|_| TransportError::Failed)?;
+    Ok((config, rightkit_license::suite_api::updater_keys()))
+}
+
 struct VerifiedBytes {
     update: Update,
     bytes: Vec<u8>,
@@ -151,9 +164,18 @@ impl TauriUpdateTransport {
         app_key: &str,
         timeout: Duration,
     ) -> Result<Self, TransportError> {
-        let config =
-            TauriUpdateConfig::suite(app_key, timeout).map_err(|_| TransportError::Failed)?;
-        Ok(Self::new(app, config)?.with_suite_keys())
+        Self::from_parts(app, suite_parts(app_key, timeout)?)
+    }
+
+    /// The transport of [`suite_parts`].
+    #[cfg(feature = "update-license")]
+    pub(super) fn from_parts(
+        app: AppHandle<Wry>,
+        (config, keys): SuiteParts,
+    ) -> Result<Self, TransportError> {
+        let mut transport = Self::new(app, config)?;
+        transport.keys = keys;
+        Ok(transport)
     }
 
     /// Accept every updater key the Right Suite contract lists, in addition to the key of the

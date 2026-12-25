@@ -1,8 +1,6 @@
 # Changelog
 ## Unreleased
 - Additive, not compiled: feature `update-free` with `update::free::{FreeUpdates, PublicAuthority}`: the Right Suite update host of an app that sells nothing (every release for everyone, no key on any request) and the one-time removal of what its licensed builds stored.
-
-## Unreleased
 - Security (not compiled): the engine's `hello` reached the webview as sent. It is scrubbed like the rest of the lifecycle state, and left out when the build has no scrubber (`logs` off).
 
 ## 0.8.24
