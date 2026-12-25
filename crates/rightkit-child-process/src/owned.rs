@@ -2053,29 +2053,46 @@ mod tests {
         drop((first, second));
     }
 
+    #[cfg(windows)]
+    const TREE_PID_FILE: &str = "RIGHTKIT_CHILD_TREE_PID_FILE";
+    #[cfg(windows)]
+    const TREE_WAIT: &str = "RIGHTKIT_CHILD_TREE_WAIT";
+
+    /// The root of `tree_with_grandchild`, which runs this test program again: no shell has to
+    /// start, which a cold hosted runner does not do inside the setup wait four times at once.
+    /// Without its variable it does nothing.
+    #[cfg(windows)]
+    #[test]
+    fn tree_root_helper() {
+        let Some(pid_file) = std::env::var_os(TREE_PID_FILE) else {
+            return;
+        };
+        let mut grandchild = std::process::Command::new("ping.exe")
+            .args(["-n", "61", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::fs::write(pid_file, grandchild.id().to_string()).unwrap();
+        if std::env::var_os(TREE_WAIT).is_some() {
+            grandchild.wait().unwrap();
+        }
+    }
+
     /// An owned tree whose root starts a grandchild (left in the root's private job) and
     /// records its pid; with `wait` the root then waits on it, else the root exits at once.
     #[cfg(windows)]
     fn tree_with_grandchild(pid_file: &std::path::Path, wait: bool) -> (super::OwnedChild, u32) {
         use std::time::{Duration, Instant};
         let _ = std::fs::remove_file(pid_file);
-        let quoted = pid_file.display().to_string().replace('\'', "''");
-        let tail = if wait {
-            "; Wait-Process -Id $child.Id"
-        } else {
-            ""
-        };
-        let mut command = std::process::Command::new("powershell.exe");
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        if wait {
+            command.env(TREE_WAIT, "1");
+        }
         command
-            .args([
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!(
-                    "$child = Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 60' -PassThru; Set-Content -LiteralPath '{quoted}' -Value $child.Id{tail}"
-                ),
-            ])
+            .args(["--exact", "owned::tests::tree_root_helper"])
+            .env(TREE_PID_FILE, pid_file)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
