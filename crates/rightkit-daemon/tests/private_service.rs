@@ -37,6 +37,11 @@ fn start(secret: &PrivateSecret) -> (tempfile::TempDir, Suite, Hosted) {
     (dir, suite, hosted)
 }
 
+/// The host of these tests runs inside the test program.
+fn this_program() -> HostExpectation {
+    HostExpectation::executable(std::env::current_exe().unwrap())
+}
+
 #[test]
 fn a_client_with_the_secret_is_served() {
     let secret = PrivateSecret::generate().unwrap();
@@ -44,7 +49,7 @@ fn a_client_with_the_secret_is_served() {
     let config = ClientConfig::new("private-svc", "app")
         .suite(suite)
         .secret(secret);
-    let client = Client::connect_config(&config).expect("connects");
+    let client = Client::connect_expecting(&config, &this_program()).expect("connects");
     assert_eq!(
         client.call("echo", json!({"n": 1})).unwrap(),
         json!({"n": 1})
@@ -76,9 +81,9 @@ fn a_client_with_a_wrong_secret_is_refused_at_hello() {
     let config = ClientConfig::new("private-svc", "app")
         .suite(suite)
         .secret(other);
-    let error = match Client::connect_config(&config) {
+    let error = match Client::connect_expecting(&config, &this_program()) {
         Ok(_) => panic!("a wrong secret must be refused"),
-        Err(error) => error,
+        Err(error) => error.into_service_error(),
     };
     assert_eq!(error.code, ERROR_UNAUTHENTICATED);
 }
