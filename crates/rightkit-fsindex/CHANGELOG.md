@@ -2,6 +2,7 @@
 
 ## 0.6.8
 
+- Tests only, no behaviour change: the live-change and temporary-folder content tests run on macOS; Windows tests assert what Windows Search does instead (watching refused, an unindexed folder has no hits).
 - Additive, moved from a host, not compiled: `policy::bare_scope`.
 
 - Additive, written, not compiled: `supervisor::{LimitKeys, Limits::from_settings}`.
