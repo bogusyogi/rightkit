@@ -350,8 +350,10 @@ pub fn is_pro() -> bool {
     pushed_pro_flag().unwrap_or_else(unpushed_default)
 }
 
+/// Whether local diagnostics may be written: the app's own setting, as pushed to this process or
+/// read from its settings. Without either, off.
 pub fn diagnostics_enabled() -> bool {
-    true
+    load_settings().diagnostics_enabled.unwrap_or(false)
 }
 
 fn compute_profile(value: Option<String>, fallback: &str, allow_inherit: bool) -> String {
