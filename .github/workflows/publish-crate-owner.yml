@@ -128,11 +128,14 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/owner-publish"
           mkdir -p "$out"
-          version=$(cargo metadata --no-deps --format-version 1 --manifest-path "crates/$CRATE/Cargo.toml" | jq -r --arg n "$CRATE" '.packages[] | select(.name == $n) | .version')
-          (cd "crates/$CRATE" && cargo package --locked)
-          archive="$PWD/crates/$CRATE/target/package/$CRATE-$version.crate"
+          manifest="crates/$CRATE/Cargo.toml"
+          metadata=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest")
+          version=$(jq -er --arg n "$CRATE" '.packages[] | select(.name == $n) | .version' <<< "$metadata")
+          target=$(jq -er '.target_directory | strings | select(startswith("/"))' <<< "$metadata")
+          cargo package --locked --manifest-path "$manifest" --target-dir "$target"
+          archive="$target/package/$CRATE-$version.crate"
           jq -n --arg archive "$archive" --arg sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" --arg version "$version" '{archive: $archive, sha256: $sha256, version: $version}' > "$out/$CRATE.json"
-          extracted="$PWD/crates/$CRATE/target/package/$CRATE-$version"
+          extracted="$target/package/$CRATE-$version"
           tar -tzf "$archive" "$CRATE-$version/Cargo.lock" >/dev/null || { echo "::error::$CRATE: packaged archive lacks Cargo.lock"; exit 1; }
           test -f "$extracted/Cargo.lock" || { echo "::error::$CRATE: package verification directory lacks Cargo.lock"; exit 1; }
           while read -r _ set; do

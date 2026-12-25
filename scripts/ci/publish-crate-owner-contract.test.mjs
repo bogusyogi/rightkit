@@ -37,6 +37,10 @@ export function assertCrateOwnerDoc(doc) {
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), "lint, test, package, check the archive, upload");
   assert.match(run, /-- -D warnings/);
   assert.match(run, /rust-toolchain\.toml/);
+  assert.match(run, /\.target_directory/);
+  assert.ok(run.includes('cargo package --locked --manifest-path "$manifest" --target-dir "$target"'));
+  assert.ok(run.includes('archive="$target/package/$CRATE-$version.crate"'));
+  assert.ok(run.includes('extracted="$target/package/$CRATE-$version"'));
   assert.doesNotMatch(JSON.stringify([doc.env ?? null, plan, publish.env]), /secrets\./, "no secret outside a publish step");
   const holders = publish.steps.filter((s) => /secrets\./.test(JSON.stringify(s)));
   assert.equal(holders.length, 1);
@@ -55,6 +59,10 @@ const mutations = [
   ["the tests go", (d) => { const s = step(d.jobs.publish, /cargo test/); s.run = s.run.replace("cargo test", "cargo build"); }],
   ["lint findings pass", (d) => { const s = step(d.jobs.publish, /cargo clippy/); s.run = s.run.replace("-- -D warnings", ""); }],
   ["a failed test is ignored", (d) => { step(d.jobs.publish, /cargo test/)["continue-on-error"] = "true"; }],
+  ["the archive is read from the member directory instead of Cargo's target", (d) => {
+    const s = step(d.jobs.publish, /cargo package/);
+    s.run = s.run.replace('archive="$target/package/', 'archive="$PWD/crates/$CRATE/target/package/');
+  }],
   ["the archive is not checked", (d) => { const s = step(d.jobs.publish, /cargo check/); s.run = s.run.replace("cargo check --locked", "echo"); }],
   ["any commit publishes", (d) => { d.jobs.plan.steps = d.jobs.plan.steps.filter((s) => !/is-ancestor/.test(String(s.run ?? ""))); }],
   ["an input lands in a script", (d) => { d.jobs.plan.steps[0].run += "\necho ${{ inputs.crates }}"; }],
