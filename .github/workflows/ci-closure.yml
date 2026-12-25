@@ -220,14 +220,14 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-429e900d12fb-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-429e900d12fb-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
+          ref: 429e900d12fb6920118a8ea41d26f1da402faf40
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -240,8 +240,8 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"429e900d12fb6920118a8ea41d26f1da402faf40"* ]]; then
+            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=429e900d12fb6920118a8ea41d26f1da402faf40" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           fi
           rm -rf .rustright-gate
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
@@ -289,7 +289,7 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-429e900d12fb-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -381,14 +381,14 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-429e900d12fb-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-429e900d12fb-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
+          ref: 429e900d12fb6920118a8ea41d26f1da402faf40
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -401,8 +401,8 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"429e900d12fb6920118a8ea41d26f1da402faf40"* ]]; then
+            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=429e900d12fb6920118a8ea41d26f1da402faf40" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           fi
           rm -rf .rustright-gate
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
@@ -450,7 +450,7 @@ jobs:
             !D:/RustRightGate/cache/cargo-compiling
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-${{ matrix.swift && 'xcode-27' || 'macos-26' }}-429e900d12fb-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
