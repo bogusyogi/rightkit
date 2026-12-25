@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- Security, not compiled: a release answers a popup or hover card only on the card and button the press went down on, and chooses the menu's Quit only after a press on the menu; before, a card replaced in between could be accepted or declined.
 - Moved from a host, not compiled: `wheel::{ToolNeed::of, card_tools}`, which capability each built-in tool needs and which tools a card lists.
 - Tests: `access::add_shown_card` adds a card only while its window shows, and only for its own notch. Not compiled or run.
 - Additive, moved from a host, not compiled: `access` (Windows), the accessibility tree of the notch and its card; `cells`, the views and ring roles of the shown gauges from the host's readings; `layout::second_ring_radius`; `card::Panel::{fill_row, first_of, drawn_answer}`.

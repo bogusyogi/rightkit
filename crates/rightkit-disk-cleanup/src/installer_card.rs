@@ -3,7 +3,7 @@
 //! for the images and the eject ([`crate::eject_windows`]), and draws the card.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -82,7 +82,9 @@ pub struct ImageCardFlow<H: ImageCardHost + 'static> {
     config: ImageCardConfig,
     model: Mutex<Model>,
     started: AtomicBool,
-    stop: AtomicBool,
+    /// Raised by each stop. A poller ends when it is not the one it was started under, so one that is still inside
+    /// its look when polling is started again does not stay beside the new one.
+    run: AtomicU64,
     wake: (Mutex<()>, Condvar),
 }
 
@@ -107,7 +109,7 @@ impl<H: ImageCardHost + 'static> ImageCardFlow<H> {
                 busy: false,
             }),
             started: AtomicBool::new(false),
-            stop: AtomicBool::new(false),
+            run: AtomicU64::new(0),
             wake: (Mutex::new(()), Condvar::new()),
         }
     }
@@ -165,19 +167,18 @@ impl<H: ImageCardHost + 'static> ImageCardFlow<H> {
         }
     }
 
-    fn poller(&self) {
-        while !self.stop.load(Ordering::SeqCst) {
+    fn poller(&self, run: u64) {
+        let ended = || self.run.load(Ordering::SeqCst) != run;
+        while !ended() {
             self.look();
             let guard = self.wake.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.stop.load(Ordering::SeqCst) {
+            if ended() {
                 return;
             }
             drop(
                 self.wake
                     .1
-                    .wait_timeout_while(guard, self.config.poll, |_| {
-                        !self.stop.load(Ordering::SeqCst)
-                    })
+                    .wait_timeout_while(guard, self.config.poll, |_| !ended())
                     .unwrap_or_else(PoisonError::into_inner),
             );
         }
@@ -189,11 +190,11 @@ impl<H: ImageCardHost + 'static> ImageCardFlow<H> {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.stop.store(false, Ordering::SeqCst);
+        let run = self.run.load(Ordering::SeqCst);
         prepare();
         if let Err(error) = std::thread::Builder::new()
             .name(self.config.poll_thread.into())
-            .spawn(move || self.poller())
+            .spawn(move || self.poller(run))
         {
             self.host.thread_failed(&error.to_string());
         }
@@ -202,7 +203,7 @@ impl<H: ImageCardHost + 'static> ImageCardFlow<H> {
     pub fn stop(&self) {
         {
             let _guard = self.wake.0.lock().unwrap_or_else(PoisonError::into_inner);
-            self.stop.store(true, Ordering::SeqCst);
+            self.run.fetch_add(1, Ordering::SeqCst);
         }
         self.wake.1.notify_all();
         self.started.store(false, Ordering::SeqCst);

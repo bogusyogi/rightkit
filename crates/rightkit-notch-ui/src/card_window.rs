@@ -151,6 +151,10 @@ pub struct Cards<A> {
     press: Option<CardPress>,
     /// The notice the button went down on, and what of it was under the pointer.
     notice_press: Option<(Panel<A>, Option<Hit>)>,
+    /// The same for every other card: the button under the pointer when it went down.
+    card_down: Option<(Panel<A>, Hit)>,
+    /// The button went down on the open menu.
+    menu_down: bool,
     notice_timer: bool,
     anim_ms: u32,
 }
@@ -169,6 +173,8 @@ impl<A: Clone> Cards<A> {
             menu_hot: false,
             press: None,
             notice_press: None,
+            card_down: None,
+            menu_down: false,
             notice_timer: false,
             anim_ms: 0,
         }
@@ -932,6 +938,13 @@ fn begin_card_press<H: DockHost>(host: &H, x: i32, y: i32) {
                 .and_then(|dpi| card_hit(host, &dock.card, &shown.panel.content, dpi, (x, y)));
             (shown.panel.clone(), hit)
         });
+        let card = dock.card.shown.as_ref().filter(|shown| !shown.notice);
+        dock.card.card_down = card.and_then(|shown| {
+            let dpi = dock.dpi_of(shown.key)?;
+            let hit = card_hit(host, &dock.card, &shown.panel.content, dpi, (x, y))?;
+            Some((shown.panel.clone(), hit))
+        });
+        dock.card.menu_down = dock.card.menu.is_some();
     });
 }
 
@@ -973,11 +986,15 @@ fn on_card_click<H: DockHost>(host: &H, x: i32, y: i32) {
         on_notice_click(host, x, y);
         return;
     }
+    // As for a notice: only the card and the button the press went down on answer the release, so a card
+    // that took its place in between is not answered by it.
     let found = host.state(|dock, _| {
+        let down = dock.card.card_down.take();
         let shown = dock.card.shown.as_ref()?;
         let dpi = dock.dpi_of(shown.key)?;
-        let action = card_hit(host, &dock.card, &shown.panel.content, dpi, (x, y))
-            .and_then(|hit| shown.panel.action(hit))?;
+        let hit = card_hit(host, &dock.card, &shown.panel.content, dpi, (x, y))?;
+        down.filter(|(panel, at)| *panel == shown.panel && *at == hit)?;
+        let action = shown.panel.action(hit)?;
         Some((action, layout::cell_at(shown.cell)))
     });
     if let Some((action, cell)) = found {
@@ -1210,7 +1227,11 @@ fn card_proc_dispatch<H: DockHost>(
             MSG_MOUSELEAVE => {
                 // The window takes no capture, so a release outside it is never seen: a press that
                 // left must not be finished by a later release that was dragged in.
-                host.state(|dock, _| dock.card.notice_press = None);
+                host.state(|dock, _| {
+                    dock.card.notice_press = None;
+                    dock.card.card_down = None;
+                    dock.card.menu_down = false;
+                });
                 if host.state(|dock, _| dock.card.menu.is_some()) {
                     host.state(|dock, _| dock.card.tracking = false);
                     set_card_pressed(host, false);
@@ -1242,6 +1263,10 @@ fn card_proc_dispatch<H: DockHost>(
                 }
                 let menu_open = host.state(|dock, _| dock.card.menu.is_some());
                 if menu_open {
+                    // A release with no press on the menu chooses nothing.
+                    if !host.state(|dock, _| std::mem::take(&mut dock.card.menu_down)) {
+                        return LRESULT(0);
+                    }
                     close_menu(host);
                     if let Some(controller) = host.controller()
                         && let Err(error) =

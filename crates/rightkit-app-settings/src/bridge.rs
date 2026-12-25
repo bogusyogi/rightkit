@@ -472,6 +472,9 @@ pub struct SettingsBridge {
     schema: Arc<dyn SettingsSchema>,
     read_only: bool,
     apply: Option<ApplyHook>,
+    /// Held from the read a save starts from until it is stored or undone, so that one save's
+    /// [`Undo`] cannot take away what another has applied since.
+    saving: Mutex<()>,
     observed: Mutex<Option<Observed>>,
     listeners: Listeners,
     next_id: AtomicU64,
@@ -489,6 +492,7 @@ impl SettingsBridge {
             schema: Arc::new(schema),
             read_only: false,
             apply: None,
+            saving: Mutex::new(()),
             observed: Mutex::new(None),
             listeners: Arc::new(Mutex::new(Vec::new())),
             next_id: AtomicU64::new(0),
@@ -525,7 +529,7 @@ impl SettingsBridge {
     /// consumer). It returns an [`Undo`] that runs when the commit then fails (a revision conflict or
     /// a storage error), so a rejected save leaves the file and the live app in agreement. A refusal
     /// from `apply` is a `validation_failed` error and changes nothing. A commit that reached the
-    /// file keeps its effects.
+    /// file keeps its effects. Saves run one at a time, so `apply` must not save through this bridge.
     pub fn with_apply(
         mut self,
         apply: impl Fn(&Map<String, Value>) -> Result<Undo, String> + Send + Sync + 'static,
@@ -780,9 +784,11 @@ impl SettingsBridge {
         };
         let mut lost_race = None;
         for _ in 0..attempts {
-            let before = self.read()?;
             // A baseline for the diff, and a notice of anything another writer changed meanwhile.
-            let _ = self.observe(&before);
+            // Subscribers may save, so they are told before the lock is taken and after it is let go.
+            let _ = self.observe(&self.read()?);
+            let saving = lock(&self.saving);
+            let before = self.read()?;
             if let Some(expected) = expected_revision {
                 if expected != before.revision {
                     return Err(SettingsError::Conflict {
@@ -811,6 +817,7 @@ impl SettingsBridge {
                     undo();
                 }
             }
+            drop(saving);
             match stored {
                 Ok(state) => {
                     let after = current_of(state);
@@ -998,14 +1005,13 @@ impl DefaultOnSetting {
         }))
     }
 
-    /// The choice for a reader that runs before the app opens its settings: on when the document
-    /// cannot be opened (`None`) or read.
+    /// The choice for a reader that runs before the app opens its settings: off when the document
+    /// cannot be opened (`None`) or read, for the person may have turned it off.
     pub fn persisted(&self, document: Option<&Document>, fallback: impl FnOnce() -> bool) -> bool {
-        document.is_none_or(|document| self.choice(document, fallback))
+        self.startup(document, fallback)
     }
 
-    /// The choice applied at startup: off when the document cannot be opened (`None`), on when it
-    /// cannot be read.
+    /// The choice applied at startup: off when the document cannot be opened (`None`) or read.
     pub fn startup(&self, document: Option<&Document>, fallback: impl FnOnce() -> bool) -> bool {
         document.is_some_and(|document| self.choice(document, fallback))
     }
@@ -1022,7 +1028,7 @@ impl DefaultOnSetting {
         match self.stored(document) {
             Ok(Some(enabled)) => enabled,
             Ok(None) => fallback(),
-            Err(_) => true,
+            Err(_) => false,
         }
     }
 }
@@ -1152,9 +1158,20 @@ mod legacy_settings_tests {
     }
 
     #[test]
-    fn a_document_that_cannot_be_opened_is_on_when_persisted_and_off_at_startup() {
+    fn a_document_that_cannot_be_read_is_off() {
+        let folder = tempfile::tempdir().expect("folder");
         let flag = DefaultOnSetting::new("diagnostics");
-        assert!(flag.persisted(None, || false));
+        let document = open(folder.path());
+        // A folder where the file should be: there, and not readable as one.
+        std::fs::create_dir(folder.path().join("settings.json")).expect("damage");
+        assert!(!flag.persisted(Some(&document), || true));
+        assert!(!flag.startup(Some(&document), || true));
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_opened_is_off() {
+        let flag = DefaultOnSetting::new("diagnostics");
+        assert!(!flag.persisted(None, || true));
         assert!(!flag.startup(None, || true));
         flag.apply(None, |_| panic!("no document"));
     }

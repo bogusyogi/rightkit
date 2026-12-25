@@ -443,7 +443,45 @@ fn same_spelling(a: &Path, b: &Path) -> bool {
     trim(a) == trim(b)
 }
 
+/// `path`, as written, may be opened by the service without reaching another computer: a drive path, with no link on
+/// the way that leads anywhere else. Asked before the first filesystem call on a caller's text: the service runs as
+/// SYSTEM, and a share would see it sign in as the computer itself.
+fn stays_local(path: &Path) -> bool {
+    let mut path = path.to_path_buf();
+    // A chain of links longer than this is not followed.
+    'link: for _ in 0..16 {
+        let Some(drive) = plain(Path::new(&path.to_string_lossy().replace('/', "\\"))) else {
+            return false;
+        };
+        let drive = lexical(&drive);
+        let mut walked = PathBuf::new();
+        let mut parts = drive.components();
+        while let Some(part) = parts.next() {
+            walked.push(part);
+            if !std::fs::symlink_metadata(&walked).is_ok_and(|m| m.file_type().is_symlink()) {
+                continue;
+            }
+            let Ok(target) = std::fs::read_link(&walked) else {
+                return false;
+            };
+            path = walked
+                .parent()
+                .unwrap_or(&walked)
+                .join(target)
+                .join(parts.as_path());
+            continue 'link;
+        }
+        return true;
+    }
+    false
+}
+
 fn pin_existing(typed: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
+    if !stays_local(typed) {
+        return Err(not_locked(
+            "a path in the command does not stay on this computer's drives",
+        ));
+    }
     let canonical = typed
         .canonicalize()
         .ok()
@@ -671,9 +709,9 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         None | Some("") => system_root().join("System32"),
         Some(cwd) => PathBuf::from(cwd),
     };
-    let folder = folder
-        .canonicalize()
-        .ok()
+    let folder = Some(folder)
+        .filter(|p| stays_local(p))
+        .and_then(|p| p.canonicalize().ok())
         .and_then(|p| plain(&p))
         .filter(|p| p.is_dir())
         .ok_or_else(folder_unsafe)?;
@@ -734,9 +772,9 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
             )
         })?
     };
-    let program = candidate
-        .canonicalize()
-        .ok()
+    let program = Some(candidate)
+        .filter(|p| stays_local(p))
+        .and_then(|p| p.canonicalize().ok())
         .and_then(|p| plain(&p))
         .ok_or_else(|| refuse("program_unknown", "the program does not exist"))?;
     let is_exe = program
@@ -1061,6 +1099,27 @@ mod tests {
         assert_eq!(plain(Path::new(r"\\?\Volume{0a1b}\x")), None);
         assert_eq!(plain(Path::new(r"C:relative")), None);
         assert_eq!(plain(Path::new(r"relative\x")), None);
+    }
+
+    #[test]
+    fn only_a_path_on_a_local_drive_is_opened() {
+        assert!(stays_local(Path::new(r"C:\Windows\System32")));
+        assert!(stays_local(Path::new("C:/Windows/missing")));
+        for elsewhere in [
+            r"\\server\share\x",
+            "//server/share/x",
+            r"\\?\UNC\server\share",
+            r"C:relative",
+            r"relative\x",
+        ] {
+            assert!(!stays_local(Path::new(elsewhere)), "{elsewhere}");
+        }
+        // Making a symlink needs developer mode or an administrator; without it this part has nothing to check.
+        let link = std::env::temp_dir().join(format!("rk-elevated-link-{}", std::process::id()));
+        if std::os::windows::fs::symlink_dir(r"\\localhost\missing", &link).is_ok() {
+            assert!(!stays_local(&link.join("x")));
+            std::fs::remove_dir(&link).unwrap();
+        }
     }
 
     /// Proves one argument against System32 with the answer about the drive root given.
