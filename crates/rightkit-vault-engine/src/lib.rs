@@ -113,3 +113,5 @@ fn flag(params: &Value, name: &str) -> JobResult<bool> {
         Some(_) => Err(invalid(format!("`{name}` must be true or false"))),
     }
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
