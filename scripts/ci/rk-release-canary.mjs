@@ -328,17 +328,36 @@ export async function packCandidate({ root = ROOT, sha, version, outDir, run = e
     const untar = await run("tar", ["-xf", tar, "-C", src], { timeoutMs: 120_000 });
     if (!ok(untar)) throw new CanaryInfraError(`tar -x: ${untar.stderr.trim().slice(0, 300)}`);
     const dir = path.join(src, "packages", "release");
+    const sourcePkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    let outdatedVersion;
+    if (sourcePkg.dependencies?.["@rightkit/outdated"] === "workspace:*") {
+      // pnpm needs the sibling manifest to convert workspace:* to an exact
+      // version. Resolve from the same Git object, never live node_modules.
+      const sibling = await run("git", ["-C", root, "show", `${sha}:packages/outdated/package.json`], { timeoutMs: 120_000 });
+      if (!ok(sibling)) throw new CanaryInfraError(`cannot resolve @rightkit/outdated at ${sha}: packages/outdated/package.json is absent or unreadable`);
+      const dep = JSON.parse(sibling.stdout);
+      if (dep.name !== "@rightkit/outdated" || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(dep.version ?? "")) {
+        throw new CanaryInfraError(`invalid @rightkit/outdated package identity at ${sha}`);
+      }
+      outdatedVersion = dep.version;
+      const installed = path.join(dir, "node_modules", "@rightkit", "outdated");
+      fs.mkdirSync(installed, { recursive: true });
+      fs.writeFileSync(path.join(installed, "package.json"), sibling.stdout, { flag: "wx" });
+    }
     const packed = path.join(work, "out");
     fs.mkdirSync(packed);
     const r = await run(pnpm, ["pack", "--pack-destination", packed], { cwd: dir, timeoutMs: 300_000, env: { ...process.env, npm_config_manage_package_manager_versions: "false", COREPACK_ENABLE_STRICT: "0" } });
     if (!ok(r)) throw new CanaryInfraError(`pnpm pack at ${sha}: ${(r.stderr || r.stdout).trim().slice(0, 400)}`);
     const tgz = fs.readdirSync(packed).filter((f) => f.endsWith(".tgz"));
     if (tgz.length !== 1) throw new CanaryInfraError(`pnpm pack produced ${tgz.length} tarballs`);
-    const file = path.join(outDir, "candidate.tgz");
-    fs.copyFileSync(path.join(packed, tgz[0]), file);
-    const bytes = fs.readFileSync(file);
+    const bytes = fs.readFileSync(path.join(packed, tgz[0]));
     const pkg = JSON.parse(readTarball(bytes).find((e) => e.path === "package/package.json")?.data.toString("utf8") ?? "null");
     if (pkg?.name !== UNIT || pkg.version !== version) throw new CanaryInfraError(`packed ${pkg?.name}@${pkg?.version}, expected ${UNIT}@${version}`);
+    if (outdatedVersion !== undefined && pkg.dependencies?.["@rightkit/outdated"] !== outdatedVersion) {
+      throw new CanaryInfraError(`packed @rightkit/outdated pin does not match ${outdatedVersion} at ${sha}`);
+    }
+    const file = path.join(outDir, "candidate.tgz");
+    fs.writeFileSync(file, bytes);
     return { file, sha256: sha256(bytes), version, dependencies: pkg.dependencies ?? {} };
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
