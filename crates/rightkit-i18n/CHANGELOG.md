@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.1
+- Additive, moved from a host: `compiled::{system_tag, lookup, Picked}` for tables compiled into a native host. Not compiled.
 
 - Additive, moved from a host. `positional::{fill, argument_in}`: templates with positional arguments. Not compiled or run.
 

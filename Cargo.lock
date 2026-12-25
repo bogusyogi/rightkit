@@ -11465,7 +11465,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-content-proof"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "rightkit-context"
@@ -11608,7 +11608,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-contrast"
-version = "0.1.0"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "rightkit-control"
@@ -13109,6 +13112,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-media-services"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "rightkit-memory"
 version = "0.4.0"
 dependencies = [
@@ -14174,7 +14186,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-time"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "rightkit-timeline"
@@ -14191,7 +14203,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -14544,7 +14556,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-web-extract"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "libloading 0.9.0",
  "regex",

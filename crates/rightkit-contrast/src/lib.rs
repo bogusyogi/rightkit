@@ -12,6 +12,19 @@
 //!
 //! `readable_on(Rgb::from_hex("#F2C200").unwrap(), Rgb::WHITE, Rgb::DEFAULT_DARK)` is the dark ink.
 
+#[cfg(feature = "engine-commands")]
+pub mod cmd;
+mod oklch;
+
+pub use oklch::{from_oklch, to_oklch, Gamut, Oklch};
+
+/// WCAG 2.x AA minimum for normal text.
+pub const AA_NORMAL: f64 = 4.5;
+/// WCAG 2.x AA minimum for large text and interface components.
+pub const AA_LARGE: f64 = 3.0;
+/// WCAG 2.x AAA minimum for normal text.
+pub const AAA_NORMAL: f64 = 7.0;
+
 /// An sRGB colour, 8 bits per channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb {
@@ -77,6 +90,26 @@ pub fn relative_luminance(c: Rgb) -> f64 {
 pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
     let (la, lb) = (relative_luminance(a), relative_luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// One foreground on background pair measured against its minimum.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairCheck {
+    /// The unrounded contrast ratio.
+    pub ratio: f64,
+    pub min: f64,
+    /// `ratio >= min`.
+    pub pass: bool,
+}
+
+/// Measure a pair against `min` (for example [`AA_NORMAL`]).
+pub fn check_pair(foreground: Rgb, background: Rgb, min: f64) -> PairCheck {
+    let ratio = contrast_ratio(foreground, background);
+    PairCheck {
+        ratio,
+        min,
+        pass: ratio >= min,
+    }
 }
 
 /// Whichever of `light` and `dark` reads better on `background`; a tie picks `light`

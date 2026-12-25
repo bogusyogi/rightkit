@@ -39,6 +39,12 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// The UTC day of `unix_secs` as `Oct 11, 2026`, the month (0 is January) worded by `month`.
+pub fn month_day_year<'a>(unix_secs: u64, month: impl FnOnce(usize) -> &'a str) -> String {
+    let (year, number, day) = civil_from_days((unix_secs / 86_400) as i64);
+    format!("{} {day}, {year}", month(number as usize - 1))
+}
+
 pub fn is_leap_year(y: i64) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
@@ -97,6 +103,18 @@ impl Date {
     pub fn weekday(&self) -> u32 {
         weekday(self.year, self.month, self.day)
     }
+}
+
+/// The 12-hour time of day at Unix second `secs` under `offset_secs`, as `9:05\u{2009}PM` with
+/// the caller's two words.
+pub fn twelve_hour(secs: u64, offset_secs: i64, am: &str, pm: &str) -> String {
+    let local = (secs as i64 + offset_secs).rem_euclid(86_400);
+    let (hour, minute) = (local / 3600, local % 3600 / 60);
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    format!(
+        "{twelve}:{minute:02}\u{2009}{}",
+        if hour < 12 { am } else { pm }
+    )
 }
 
 /// A civil date and time with a fixed UTC offset in seconds (east positive).
@@ -453,5 +471,15 @@ mod tests {
             }
             u += 1_234_567_891;
         }
+    }
+}
+
+#[cfg(test)]
+mod month_day_year_tests {
+    #[test]
+    fn a_day_is_said_with_the_callers_month() {
+        let month = |index: usize| ["Jan", "Feb"][index];
+        assert_eq!(super::month_day_year(0, month), "Jan 1, 1970");
+        assert_eq!(super::month_day_year(31 * 86_400 + 5, month), "Feb 1, 1970");
     }
 }
