@@ -345,7 +345,7 @@ jobs:
   check:
     needs: plan
     if: ${{ inputs.check_only }}
-    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-15' || 'windows-2025' }}
     name: ${{ matrix.name }}
     timeout-minutes: 60
     defaults:
