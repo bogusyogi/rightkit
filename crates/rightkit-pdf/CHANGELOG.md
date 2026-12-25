@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.11
+
+**Not compiled or tested.** `redact` rules:
+
+- A removed run of text is one number, or one move, holding its total advance; where no shown text depends on it there is none.
+- With `sanitize`, the file holds only what showing its pages needs. Bookmarks, named destinations, threads, page labels, the structure tree, attachments, XMP and private data, thumbnails, `/Info`, `/XFA`, layer names, scripts and every action but going somewhere are gone. A link that used a named destination keeps its target.
+- No string or stream holds the removed text, except as text a page shows outside every mark. `verify_redacted` checks this from `RedactOptions::removed_text`, and also checks the two rules above.
+- New: `RedactOptions::removed_text`, `RedactOutcome::removed_text`, `RemovedText`.
+- **Redact again, from the original, any file made with an earlier version.**
+
 ## 0.3.10
 
 - macOS: the native thumbnail rail is removed on every change away from `thumbs`, including to the outline.
