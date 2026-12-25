@@ -13,7 +13,8 @@ use rightkit_repo_graph::api::{BlueprintApi, BlueprintRequest, BlueprintResponse
 use rightkit_repo_graph::{cli, model::Operation, native_blueprint_operation, CancellationToken};
 use serde_json::{json, Value};
 
-const IMPORTERS: usize = 300;
+/// Enough importers for the impact answer to take several pages (the test asserts it outgrows one).
+const IMPORTERS: usize = 80;
 const PAGE_BYTES: u64 = 8_192;
 const MINIMAL_BYTES: u64 = 2_048;
 

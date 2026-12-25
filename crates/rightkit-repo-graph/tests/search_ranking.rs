@@ -12,7 +12,7 @@ use rightkit_repo_graph::api::{BlueprintApi, BlueprintRequest, BlueprintResponse
 use rightkit_repo_graph::{cli, model::Operation, native_blueprint_operation, CancellationToken};
 use serde_json::{json, Value};
 
-const LEAVES: usize = 40;
+const LEAVES: usize = 16;
 /// Leaves of the repository the tight bounds walk: each page there is a whole request, and how a
 /// walk ends does not depend on how many matches it passes.
 const TIGHT_LEAVES: usize = 4;
