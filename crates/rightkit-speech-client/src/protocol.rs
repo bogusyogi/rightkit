@@ -1567,6 +1567,12 @@ mod tests {
             service_dir(root),
             root.join("runtime").join("speech-service")
         );
+        #[cfg(windows)]
+        assert_eq!(
+            endpoint_for(root, "x"),
+            r"\\.\pipe\orthic-labs-speech-x-3d6dad29"
+        );
+        #[cfg(not(windows))]
         assert_eq!(
             endpoint_for(root, "x"),
             root.join("runtime/speech-service/speech.sock")
