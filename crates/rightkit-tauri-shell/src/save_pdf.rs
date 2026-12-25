@@ -10,9 +10,12 @@
 //! There is no command here on purpose: the destination is a path to write, so the host checks it
 //! against its own file grants before it calls [`save_webview_pdf`].
 
+#[cfg(any(windows, target_os = "macos", test))]
 use std::fs::File;
+#[cfg(any(windows, target_os = "macos", test))]
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+#[cfg(any(windows, target_os = "macos"))]
 use std::time::Duration;
 
 use tauri::{Runtime, WebviewWindow};
@@ -21,6 +24,7 @@ use crate::broker::PathBroker;
 use crate::ShellError;
 
 /// Longest wait for the engine to finish the file.
+#[cfg(any(windows, target_os = "macos"))]
 const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
 #[cfg(target_os = "macos")]
 const POLL: Duration = Duration::from_millis(100);
@@ -95,6 +99,7 @@ fn staged_path(destination: &Path) -> Result<PathBuf, ShellError> {
 }
 
 /// Whether `path` holds a whole PDF: the header at the start and the end marker in the last bytes.
+#[cfg(any(windows, target_os = "macos", test))]
 fn is_complete_pdf(path: &Path) -> bool {
     let read = || -> std::io::Result<bool> {
         let mut file = File::open(path)?;
