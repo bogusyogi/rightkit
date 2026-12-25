@@ -160,3 +160,115 @@ async fn typed_input_that_runs_a_catastrophic_script_is_refused() {
     let _ = std::fs::remove_dir_all(&outside);
     assert!(!result.is_error, "{}", result.content);
 }
+
+/// Types each chunk into one live `cat` process, one call each, and returns every answer.
+async fn type_in_calls(name: &str, chunks: &[&str]) -> Vec<ToolResult> {
+    let _ = install_process_resource_profile(ResourceProfile::Expanded);
+    let root = test_root(name);
+    std::fs::create_dir_all(&root).unwrap();
+    let store = BgStore::default();
+    let process_id = spawn_background("cat".into(), &root, &store, None).unwrap();
+    let ctx = ToolContext::new(
+        "process-input-guard",
+        &root,
+        PermissionMode::Bypass,
+        WorkspaceTrust::Trusted,
+    )
+    .with_background_shells(store.clone())
+    .with_durable_write_approval(true);
+
+    let mut results = Vec::new();
+    // A refused call writes nothing, so it does not use up its sequence number.
+    let mut sequence = 0;
+    for chunk in chunks {
+        let result = ProcessTool
+            .execute(
+                serde_json::json!({
+                    "operation": "input",
+                    "process_id": process_id,
+                    "input": chunk,
+                    "lease_epoch": 1,
+                    "input_sequence": sequence,
+                }),
+                &ctx,
+            )
+            .await;
+        sequence += u64::from(!result.is_error);
+        results.push(result);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    results
+}
+
+#[tokio::test]
+async fn a_command_split_over_calls_is_refused_before_its_last_part_is_sent() {
+    let cases: [(&str, &[&str], &str); 8] = [
+        ("split", &["rm -rf ", "/\n"], "Blocked by destructive guard"),
+        (
+            "split-backspace",
+            &["rm -rf /x", "\u{7f}\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "split-kill-line",
+            &["echo ", "\u{15}rm -rf ", "/\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "split-kill-word",
+            &["rm -rf /x", "\u{17}\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "split-continued",
+            &["rm -rf \\\n", "/\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "split-quote",
+            &["echo \"\n", "\"; rm -rf /\n"],
+            "Blocked by destructive guard",
+        ),
+        (
+            "split-insert",
+            &["m -rf /", "\u{1}", "r\n"],
+            "line-editing keys",
+        ),
+        (
+            "split-kill-all",
+            &["kill -9 ", "-1\n"],
+            "owning-process-protection",
+        ),
+    ];
+    for (name, chunks, refusal) in cases {
+        let results = type_in_calls(name, chunks).await;
+        let (last, earlier) = results.split_last().unwrap();
+        for result in earlier {
+            assert!(!result.is_error, "{chunks:?}: {}", result.content);
+        }
+        assert!(last.is_error, "{chunks:?}: {}", last.content);
+        assert!(
+            last.content.contains(refusal),
+            "{chunks:?}: {}",
+            last.content
+        );
+    }
+}
+
+#[tokio::test]
+async fn ordinary_split_input_reaches_the_process() {
+    let cases: [&[&str]; 7] = [
+        &["ec", "ho hi\n"],
+        &["rm -rf ", "build\n"],
+        &["ls /", "\n"],
+        &["hel", "\u{7f}", "lp\n"],
+        &["rm -rf \\\n", "build\n"],
+        &["rm -rf x\n", "cd /\n"],
+        &["it's done\n", "\u{4}"],
+    ];
+    for (index, chunks) in cases.into_iter().enumerate() {
+        for result in type_in_calls(&format!("split-ordinary-{index}"), chunks).await {
+            assert!(!result.is_error, "{chunks:?}: {}", result.content);
+        }
+    }
+}
