@@ -18,16 +18,16 @@ use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_ELEVATION,
-    TOKEN_QUERY, TokenElevation,
+    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY,
+    TokenElevation,
 };
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows::Win32::System::EventLog::{
     EVENTLOG_INFORMATION_TYPE, EVENTLOG_WARNING_TYPE, RegisterEventSourceW, ReportEventW,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
@@ -225,43 +225,8 @@ thread_local! {
     static CALLER_PIPE: Cell<isize> = const { Cell::new(0) };
 }
 
-/// This thread under the pipe caller's token until dropped. The service runs as SYSTEM: what it opens for a
-/// caller's text it opens with the caller's rights, so a share sees the caller, and a file the caller cannot read
-/// is neither read nor digested for them.
-struct AsCaller;
-
-impl AsCaller {
-    fn of(pipe: isize) -> Option<Self> {
-        // SAFETY: a handle that is not the connected server end of a pipe this thread has read from makes the
-        // call fail, which is answered by `None`.
-        unsafe { ImpersonateNamedPipeClient(HANDLE(pipe as *mut c_void)) }
-            .ok()
-            .map(|()| AsCaller)
-    }
-}
-
-impl Drop for AsCaller {
-    fn drop(&mut self) {
-        // SAFETY: ends this thread's impersonation.
-        if unsafe { RevertToSelf() }.is_err() {
-            // A thread left under a caller's token must not serve on.
-            std::process::abort();
-        }
-    }
-}
-
-fn resolve_as_caller(
-    argv: &[String],
-    cwd: Option<&str>,
-) -> Result<policy::Resolved, policy::Refusal> {
-    let Some(_caller) = AsCaller::of(CALLER_PIPE.get()) else {
-        return Err(policy::Refusal {
-            code: "caller_unknown",
-            message: "the service cannot act as the program that asked, so it opens nothing for it"
-                .to_string(),
-        });
-    };
-    policy::resolve(argv, cwd)
+fn caller() -> policy::LookUp {
+    policy::LookUp::Pipe(CALLER_PIPE.get())
 }
 
 fn handle_check(request: &Value) -> Value {
@@ -269,7 +234,7 @@ fn handle_check(request: &Value) -> Value {
         return refusal("invalid", "the command is missing");
     };
     let cwd = request.get("cwd").and_then(Value::as_str);
-    match resolve_as_caller(&argv, cwd) {
+    match policy::resolve(&argv, cwd, caller()) {
         Ok(r) => json!({ "ok": true, "argv": r.argv, "cwd": r.cwd, "program": r.program_id }),
         Err(r) => refusal(r.code, &r.message),
     }
@@ -352,16 +317,16 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
     if run::stopping() {
         return stopping_refusal();
     }
-    let resolve_same = || {
-        resolve_as_caller(&argv, Some(cwd))
-            .ok()
-            .filter(|r| r.argv == argv && r.cwd == cwd && r.program_id == program)
-    };
-    if resolve_same().is_none() {
-        return refusal(
+    let resolve_same = || match policy::resolve(&argv, Some(cwd), caller()) {
+        Ok(r) if r.argv == argv && r.cwd == cwd && r.program_id == program => Ok(r),
+        Err(r) if r.code.starts_with("caller_") => Err(refusal(r.code, &r.message)),
+        _ => Err(refusal(
             "program_changed",
             "the program or folder is not the one that was approved; nothing ran",
-        );
+        )),
+    };
+    if let Err(reply) = resolve_same() {
+        return reply;
     }
 
     {
@@ -466,11 +431,9 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
 
     // `approved.held` keeps the program and the named files unchangeable from this check until
     // `run::execute` has seen the process end; it is dropped after that call, below.
-    let Some(approved) = resolve_same() else {
-        return refusal(
-            "program_changed",
-            "the program or folder changed after it was approved; nothing ran",
-        );
+    let approved = match resolve_same() {
+        Ok(approved) => approved,
+        Err(reply) => return reply,
     };
     if run::stopping() {
         return stopping_refusal();
@@ -497,9 +460,17 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             argv[0]
         ),
     );
-    let line = policy::command_line(&argv);
+    // What runs is what is held, by the held files' own paths.
+    let line = policy::command_line(&approved.argv);
     let env = policy::environment(&run::temp_dir(&data_dir()));
-    let result = run::execute(&token, &argv[0], &line, cwd, &env, secret.as_bytes());
+    let result = run::execute(
+        &token,
+        &approved.argv[0],
+        &line,
+        &approved.cwd,
+        &env,
+        secret.as_bytes(),
+    );
     drop(approved.held);
     match result {
         Ok(out) => {
