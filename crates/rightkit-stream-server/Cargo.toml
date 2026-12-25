@@ -8,11 +8,16 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
 keywords = ["streaming", "sidecar", "supervisor", "loopback"]
-include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "tests/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [lib]
 name = "rightkit_stream_server"
 path = "src/lib.rs"
+
+# Its own program is the sidecar it supervises.
+[[test]]
+name = "sidecar"
+harness = false
 
 [dependencies]
 rightkit-child-process = { version = "0.5.21", path = "../rightkit-child-process" }
