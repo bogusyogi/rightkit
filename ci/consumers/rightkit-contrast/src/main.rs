@@ -1,4 +1,4 @@
-// rightkit-contrast 0.1.0 consumed by exact registry pin (`=0.1.0`), outside the workspace.
+// rightkit-contrast 0.1.1 consumed by exact registry pin (`=0.1.1`), outside the workspace.
 // Pure colour arithmetic: no file, network, process or display is touched.
 use rightkit_contrast::{contrast_ratio, is_light, readable_on, relative_luminance, Rgb};
 
@@ -77,5 +77,5 @@ fn main() {
     check("white background is light", is_light(Rgb::WHITE));
     check("black background is not light", !is_light(Rgb::BLACK));
 
-    println!("OK rightkit-contrast 0.1.0 (registry consumer, public API)");
+    println!("OK rightkit-contrast 0.1.1 (registry consumer, public API)");
 }
