@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -54,12 +54,16 @@ test("install.sh upgrades and uninstalls without touching the app's data beside 
   const data = path.join(share, "documents.db");
   mkdirSync(share, { recursive: true });
   writeFileSync(data, "kept");
+  // As an earlier script left it: the program straight in the share folder.
+  writeFileSync(path.join(share, "editor"), "old", { mode: 0o755 });
   for (const pass of [1, 2]) {
     const result = run();
     assert.equal(result.status, 0, `install ${pass}: ${result.stderr}`);
     assert.ok(existsSync(data) && existsSync(path.join(home, ".local", "bin", "editor")));
+    assert.ok(lstatSync(path.join(share, "editor")).isSymbolicLink(), "what named the old path still starts the program");
   }
   const removed = run("--uninstall");
   assert.equal(removed.status, 0, removed.stderr);
   assert.ok(existsSync(data) && !existsSync(path.join(share, "rightkit-app")));
+  assert.throws(() => lstatSync(path.join(share, "editor")), "the link goes with the program");
 });

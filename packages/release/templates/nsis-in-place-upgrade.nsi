@@ -1119,6 +1119,10 @@ rk_un_free:
     SetShellVarContext current
     !insertmacro RK_REMOVE_TREE "$APPDATA\${BUNDLEID}"
     !insertmacro RK_REMOVE_TREE "$LOCALAPPDATA\${BUNDLEID}"
+    ; The person asked for the data to go, so say when some of it stayed.
+    ${If} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Some app data could not be deleted and is still in $APPDATA\${BUNDLEID}." /SD IDOK
+    ${EndIf}
   ${EndIf}
   !endif
 

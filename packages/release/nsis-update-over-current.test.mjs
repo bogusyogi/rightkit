@@ -421,3 +421,30 @@ test("legacy cleanup removes adjacent uninstall entries and never follows a junc
   assert.ok(!fs.existsSync(path.join(root, "legacy")));
   assert.equal(text(path.join(root, "outside"), "theirs.txt"), "theirs");
 });
+
+test("a folder whose link cannot be removed is kept, and the log says so", options, (t) => {
+  const { root } = scene(t, named("Stuck"));
+  const stuck = path.join(root, "legacy");
+  const link = path.join(stuck, "link");
+  put(path.join(root, "outside"), "theirs.txt", "theirs");
+  put(stuck, "old.exe", "old");
+  fs.symlinkSync(path.join(root, "outside"), link, "junction");
+  const acl = (...args) => assert.equal(spawnSync("icacls", args).status, 0, args.join(" "));
+  // Neither the link nor its folder lets it go. Taken back here, for the temp folder could not be removed with it on.
+  acl(link, "/deny", "*S-1-1-0:(D)", "/L");
+  acl(stuck, "/deny", "*S-1-1-0:(DC)");
+  try {
+    const exe = path.join(root, "cleanup.exe");
+    const log = path.join(root, "said.txt");
+    compile(`${exe}.nsi`, ["Unicode true", "RequestExecutionLevel user", "SilentInstall silent", "!include LogicLib.nsh", `!include "${appHooks}"`, `OutFile "${exe}"`,
+      "!macro RkLog TEXT", `FileOpen $9 "${log}" a`, 'FileWrite $9 "${TEXT}"', "FileClose $9", "!macroend",
+      "Section", `!insertmacro RK_REMOVE_LEGACY_INSTALL_DIR "${root}" "legacy"`, "SectionEnd", ""].join("\n"));
+    assert.equal(run(exe, ["/S"]), 0);
+    assert.equal(text(stuck, "old.exe"), "old");
+    assert.equal(text(path.join(root, "outside"), "theirs.txt"), "theirs");
+    assert.match(fs.readFileSync(log, "utf8"), /could not be removed/);
+  } finally {
+    acl(stuck, "/remove:d", "*S-1-1-0");
+    acl(link, "/remove:d", "*S-1-1-0", "/L");
+  }
+});

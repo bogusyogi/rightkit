@@ -355,8 +355,13 @@ test("a new box gets its token, users, permissions and admission unit before the
 test("the engine script acts on the old account's state only as that account", (t) => {
   const user = render(t, "engine", ENGINE).text("tool-user.sh");
   assert.ok(user.indexOf('require_own_path "$OLD_USER" "$OLD_STATE"') < user.indexOf('cp -a "$OLD_STATE"'));
-  const asRoot = user.split(/\n|\|/).map((line) => line.trim()).filter((line) => /^(rm|cp|chown|chmod|install|rsync|tar) .*\$OLD_STATE/.test(line));
-  assert.deepEqual(asRoot, []);
+  // Whatever would stop the move is found while the services still run.
+  for (const check of ['require_own_path "$OLD_USER" "$OLD_STATE"', 'find "$OLD_STATE"']) {
+    assert.ok(user.indexOf(check) > 0 && user.indexOf(check) < user.indexOf("disable --now"), check);
+  }
+  const asRoot = user.split(/\n|\||;|\bthen\b/).map((line) => line.trim()).filter((line) => /^(rm|cp|chown|chmod|install|rsync|tar) .*\$OLD_STATE/.test(line));
+  // Only the backup, which reads into a folder of root's own.
+  assert.deepEqual(asRoot, ['cp -a "$OLD_STATE" "$BACKUP/state"']);
 });
 test("a link or another account's folder on the way to the old state stops the engine script", linuxOnly, (t) => {
   const user = render(t, "engine", ENGINE).text("tool-user.sh");

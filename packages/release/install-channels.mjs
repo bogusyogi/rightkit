@@ -154,7 +154,7 @@ export function renderInstallSh(facts) {
       '    SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/$SLUG"; BIN="$HOME/.local/bin"',
       // The app may keep its data in $SHARE: the script only ever replaces or removes its own folder inside it.
       '    DIR="$SHARE/rightkit-app"',
-      '    if [ "$UNINSTALL" = 1 ]; then rm -rf "$DIR" "$DIR.new" "$DIR.previous" "$BIN/$BINARY"; [ -f "$SHARE/$BINARY" ] && rm -f "$SHARE/$BINARY"; rmdir "$SHARE" 2>/dev/null || true; printf "%s removed\\n" "$APP"; exit 0; fi',
+      '    if [ "$UNINSTALL" = 1 ]; then rm -rf "$DIR" "$DIR.new" "$DIR.previous" "$BIN/$BINARY"; if [ -L "$SHARE/$BINARY" ] || [ -f "$SHARE/$BINARY" ]; then rm -f "$SHARE/$BINARY"; fi; rmdir "$SHARE" 2>/dev/null || true; printf "%s removed\\n" "$APP"; exit 0; fi',
       ...linuxDownload,
       '    [ ! -e "$DIR" ] && [ -d "$DIR.previous" ] && mv "$DIR.previous" "$DIR"',
       '    rm -rf "$DIR.new" "$DIR.previous"; mkdir -p "$DIR.new" "$BIN"',
@@ -162,7 +162,13 @@ export function renderInstallSh(facts) {
       '    [ -x "$DIR.new/$BINARY" ] || die "$BINARY is not in the archive"',
       '    [ -d "$DIR" ] && mv "$DIR" "$DIR.previous"',
       '    mv "$DIR.new" "$DIR" || { [ -d "$DIR.previous" ] && mv "$DIR.previous" "$DIR"; die "install failed; the previous copy was restored"; }',
-      '    rm -rf "$DIR.previous"; [ -f "$SHARE/$BINARY" ] && rm -f "$SHARE/$BINARY"; ln -sfn "$DIR/$BINARY" "$BIN/$BINARY"',
+      '    rm -rf "$DIR.previous"; ln -sfn "$DIR/$BINARY" "$BIN/$BINARY"',
+      // An earlier script unpacked straight into $SHARE. Its program files go, and a link stays where the program
+      // was, for a menu or autostart entry may name that path.
+      '    if [ -f "$SHARE/$BINARY" ] || [ -L "$SHARE/$BINARY" ]; then',
+      '      if [ ! -L "$SHARE/$BINARY" ]; then tar -tzf "$TMP/app.tar.gz" | while IFS= read -r f; do f="${f#./}"; case "$f" in ""|/*|*..*|*/) ;; *) rm -f "$SHARE/$f" ;; esac; done; fi',
+      '      ln -sfn "$DIR/$BINARY" "$SHARE/$BINARY"',
+      '    fi',
       '    printf "%s %s installed in %s (link %s/%s)\\n" "$APP" "$VERSION" "$DIR" "$BIN" "$BINARY"',
       "    ;;",
     );
