@@ -2,6 +2,8 @@
 
 ## 0.4.3
 
+- **Fixed** (not compiled): a `boards.json` that is locked or does not parse gives `Status::Unreadable` and is not written; it counted as no boards and was overwritten, so their items lost protection.
+
 - **Fixed** (not compiled), Windows: the content stream of a dragged image is handed out at its start; it was at its end, so a receiver reading from there got nothing.
 
 - **Security** (not compiled), Windows: the decrypted images a multi-item paste writes to the temporary folder are removed when the burst ends or is dismissed, 30 s after a paste, and at start; they stayed until the next burst.

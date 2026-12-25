@@ -264,7 +264,7 @@ pub enum Status {
     Ready,
     /// The index is from a newer version: it is not written and nothing is captured.
     Newer,
-    /// The index could not be read: it is left as it is.
+    /// The index or the boards file could not be read: both are left as they are.
     Unreadable,
     /// Another process holds the folder's lock.
     Locked,
@@ -660,13 +660,26 @@ impl Store {
         self.items_dir().join(name).is_file()
     }
 
+    fn boards_unreadable(&mut self) {
+        if self.status == Status::Ready {
+            self.status = Status::Unreadable;
+        }
+    }
+
     fn read_boards(&mut self) {
         let path = self.dir.join("boards.json");
+        // Only a file that is not there means "no boards". One that is locked or does not parse is
+        // left alone: saving over it would take its items' protection and retention would then
+        // remove them.
         let Some(bytes) = clip_seal::read(&path) else {
+            if !matches!(path.try_exists(), Ok(false)) {
+                self.boards_unreadable();
+            }
             return;
         };
         let Some(Value::Object(members)) = json::parse_with_items(&bytes, INDEX_BYTES, INDEX_ITEMS)
         else {
+            self.boards_unreadable();
             return;
         };
         for (key, value) in &members {
