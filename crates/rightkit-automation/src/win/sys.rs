@@ -711,21 +711,27 @@ pub fn clip_snapshot() -> Option<ClipSnapshot> {
     })
 }
 
-fn write_unicode(text: &str) -> bool {
+/// `text` in a moveable block the clipboard can take.
+fn global_unicode(text: &str) -> Option<HGLOBAL> {
     unsafe {
         let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) else {
-            return false;
-        };
-        // SAFETY: `g` is ours until `SetClipboardData` succeeds, which transfers ownership to the
-        // clipboard (never free it afterwards). Every earlier failure path must free it.
+        let g = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).ok()?;
         let p = GlobalLock(g) as *mut u16;
         if p.is_null() {
             let _ = GlobalFree(Some(g));
-            return false;
+            return None;
         }
         std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
         let _ = GlobalUnlock(g);
+        Some(g)
+    }
+}
+
+/// Hands a block from [`global_unicode`] to the open clipboard, or frees it.
+fn put_unicode(g: HGLOBAL) -> bool {
+    unsafe {
+        // SAFETY: `g` is ours until `SetClipboardData` succeeds, which transfers ownership to the
+        // clipboard (never free it afterwards).
         let stored = SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(g.0))).is_ok();
         if !stored {
             let _ = GlobalFree(Some(g));
@@ -734,11 +740,20 @@ fn write_unicode(text: &str) -> bool {
     }
 }
 
+fn write_unicode(text: &str) -> bool {
+    global_unicode(text).is_some_and(put_unicode)
+}
+
 pub fn clip_write(text: &str) -> Option<u64> {
     {
-        let _c = Clip::open()?;
-        unsafe { EmptyClipboard() }.ok()?;
-        if !write_unicode(text) {
+        // Made before the clipboard is emptied: a failure here leaves what was on it.
+        let block = global_unicode(text)?;
+        let opened = Clip::open().filter(|_| unsafe { EmptyClipboard() }.is_ok());
+        let Some(_c) = opened else {
+            let _ = unsafe { GlobalFree(Some(block)) };
+            return None;
+        };
+        if !put_unicode(block) {
             return None;
         }
     }
