@@ -493,13 +493,20 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
     // The names `read` refuses are left out of a folder search too: `option` words the exclusion
     // for the tool. They go after the caller's own flags, so no glob of the caller takes them back.
     let with_args = |base: &[&str], option: &dyn Fn(&str) -> String, at_end: bool| -> Vec<String> {
+        // `--hidden` is rg's word; the grep tools search hidden files anyway and refuse it.
+        let skip_hidden = !base.contains(&"--color");
         let split = match args.iter().position(|arg| arg == "--") {
             Some(split) if !at_end => split,
             _ => args.len(),
         };
         base.iter()
             .map(|flag| (*flag).to_owned())
-            .chain(args[..split].iter().cloned())
+            .chain(
+                args[..split]
+                    .iter()
+                    .filter(|arg| !(skip_hidden && arg.as_str() == "--hidden"))
+                    .cloned(),
+            )
             .chain(
                 crate::analysis_scope::SECRET_DENY_PATTERNS
                     .iter()
@@ -577,7 +584,9 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
             return Err(BlueprintError::new("blueprint_grep_failed", message))
         }
     };
-    if code >= 2 {
+    // With lines found, a status of 2 means a folder could not be read or a file vanished on the
+    // way; a pattern or a flag that is wrong finds nothing.
+    if code >= 2 && bytes.is_empty() {
         return Err(BlueprintError::new(
             "blueprint_grep_failed",
             format!("{tool} exited with status {code}"),
