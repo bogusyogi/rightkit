@@ -12053,7 +12053,6 @@ dependencies = [
  "objc2-core-ml",
  "objc2-foundation",
  "parking_lot 0.13.0",
- "realfft",
  "rightkit-asr",
  "rightkit-audio",
  "rightkit-child-process",
