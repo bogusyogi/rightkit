@@ -78,6 +78,8 @@ export function useJobSignIn(args: {
   }, [browserChoice, job.input, job.needs_auth, onError]);
 
   return {
+    /** The engine takes imported cookies for this platform only; show the import controls on it. */
+    canImportCookies: job.needs_auth === "instagram",
     cookieText,
     setCookieText,
     importing,

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
+- Fix: the sign-in hook offered cookie import for every platform and the engine refuses all but Instagram. `useJobSignIn` returns `canImportCookies`; show the import controls on it. Written, not compiled.
 - `STANDARD_DELIVERY_WIRE`: the delivery store's wire values. Moved from a host app; additive. Written, not compiled.
 - Fix: `useHistoryStats` returned a new object on every render; it now returns the same one until a reading or the known term count changes. Not compiled.
 - `./queue`: `videoQualityOptions`, `accountState`, `speechRuntimeState`, `failedOf`, `fileBadgeCode`, `ingestDoctorChecks`, `INGEST_UPDATE_COMMANDS`, `INGEST_REQUEST_COMMAND`, `useDropOverlayVisible`; `usePasteBarController` returns `submitOrPick` and `onDraftKeyDown`; `useTranscriptDetailController` returns `seek`, `handleOpenTarget` and `handleRevealTarget`. Main entry: `findKeyDown`, `findPosition`. Rules moved from a host app; additive. Written, not compiled.
