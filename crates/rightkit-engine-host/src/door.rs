@@ -55,10 +55,17 @@ pub trait Request {
     fn stream(&self) -> Result<Value, ServiceError>;
     /// Refuses a method that needs chat while chat is starting.
     fn chat_gate(&self) -> Result<(), ServiceError>;
-    /// The answer of a `device.*` method; `None` while no device link runs.
-    fn device(&self) -> Option<Result<Value, ServiceError>>;
+    /// The answer of a `device.*` method; `None` while no device link runs. `params` as for
+    /// [`Request::dispatch`].
+    fn device(&self, params: &Value) -> Option<Result<Value, ServiceError>>;
     /// Every other method, with the verified label of the caller of a remote-owner method.
-    fn dispatch(&self, remote_owner: Option<&'static str>) -> Result<Value, ServiceError>;
+    /// `params` are the ones to act on: what [`Door::owner_params`] reserves is already removed
+    /// for any other caller.
+    fn dispatch(
+        &self,
+        params: &Value,
+        remote_owner: Option<&'static str>,
+    ) -> Result<Value, ServiceError>;
 }
 
 impl Door {
@@ -87,6 +94,7 @@ impl Door {
         &self,
         cx: &CallContext,
         method: &str,
+        params: &Value,
         request: &impl Request,
     ) -> Result<Value, ServiceError> {
         if method == SHUTDOWN {
@@ -98,14 +106,15 @@ impl Door {
             return request.stream();
         }
         request.chat_gate()?;
+        let sent = self.without_owner_params(cx, method, params);
         if self.device_methods.contains(&method) {
-            return request.device().unwrap_or_else(|| {
+            return request.device(&sent).unwrap_or_else(|| {
                 let refusal = crate::gate::no_device_link();
                 Err(ServiceError::new(refusal.code, refusal.message))
             });
         }
         self.verify_program(cx, method)?;
-        request.dispatch(remote_owner)
+        request.dispatch(&sent, remote_owner)
     }
 
     /// The verified label of the caller, for a method that must know who asks.
@@ -432,6 +441,7 @@ mod tests {
         steps: std::cell::RefCell<Vec<&'static str>>,
         chat_starting: bool,
         device_link: bool,
+        dispatched: RefCell<Option<Value>>,
     }
 
     impl Recorded {
@@ -463,10 +473,11 @@ mod tests {
             }
             Ok(())
         }
-        fn device(&self) -> Option<Result<Value, ServiceError>> {
+        fn device(&self, _: &Value) -> Option<Result<Value, ServiceError>> {
             self.device_link.then(|| self.step("device"))
         }
-        fn dispatch(&self, _: Option<&'static str>) -> Result<Value, ServiceError> {
+        fn dispatch(&self, params: &Value, _: Option<&'static str>) -> Result<Value, ServiceError> {
+            *self.dispatched.borrow_mut() = Some(params.clone());
             self.step("dispatch")
         }
     }
@@ -476,7 +487,7 @@ mod tests {
         let (door, window) = (door(), declared("window"));
         let run = |method: &str, request: Recorded| {
             let code = door
-                .serve(&window, method, &request)
+                .serve(&window, method, &Value::Null, &request)
                 .err()
                 .map(|refused| refused.code.to_string());
             (request.steps.into_inner(), code)
@@ -536,6 +547,18 @@ mod tests {
         assert_eq!(
             *door.without_owner_params(&window, "other", &params),
             params
+        );
+    }
+
+    #[test]
+    fn serve_dispatches_without_a_reserved_param_an_unverified_caller_sent() {
+        let (door, window) = (door(), declared("window"));
+        let request = Recorded::default();
+        let params = serde_json::json!({ "elevate": true, "app": "x" });
+        door.serve(&window, "uninstall", &params, &request).unwrap();
+        assert_eq!(
+            request.dispatched.into_inner(),
+            Some(serde_json::json!({ "app": "x" }))
         );
     }
 
