@@ -63,9 +63,36 @@ impl HookEvent {
             Self::Unknown(value) => value,
         }
     }
+}
 
-    pub const fn is_deny_boundary(&self) -> bool {
-        matches!(self, Self::PreToolUse | Self::Stop)
+/// An event name the dispatch result and host response can carry: [`HookEvent`] here, and the
+/// event type of `rightkit-hooks`.
+pub trait HookEventName {
+    /// The host's name of the event.
+    fn name(&self) -> &str;
+
+    /// Events on which a blocked module denies the action.
+    fn is_deny_boundary(&self) -> bool {
+        matches!(self.name(), "PreToolUse" | "Stop")
+    }
+
+    /// Events whose host schema takes `hookSpecificOutput`. Emitting it for any other event makes
+    /// Claude reject the whole response.
+    fn takes_host_projection(&self) -> bool {
+        matches!(
+            self.name(),
+            "SessionStart"
+                | "UserPromptSubmit"
+                | "PreToolUse"
+                | "PostToolUse"
+                | "PostToolUseFailure"
+        )
+    }
+}
+
+impl HookEventName for HookEvent {
+    fn name(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -293,15 +320,15 @@ impl HookModuleResultV1 {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HookDispatchResultV1 {
+pub struct HookDispatchResultV1<E = HookEvent> {
     pub schema_version: u32,
-    pub event: HookEvent,
+    pub event: E,
     pub status: HookInvocationStatus,
     pub results: Vec<HookModuleResultV1>,
 }
 
-impl HookDispatchResultV1 {
-    pub fn new(event: HookEvent, results: Vec<HookModuleResultV1>) -> Self {
+impl<E> HookDispatchResultV1<E> {
+    pub fn new(event: E, results: Vec<HookModuleResultV1>) -> Self {
         let status = aggregate_hook_status(&results);
         Self {
             schema_version: HOOK_SCHEMA_VERSION,
@@ -337,8 +364,8 @@ pub enum HookPermissionDecision {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HookSpecificOutputV1 {
-    pub hook_event_name: HookEvent,
+pub struct HookSpecificOutputV1<E = HookEvent> {
+    pub hook_event_name: E,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_decision: Option<HookPermissionDecision>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,34 +373,70 @@ pub struct HookSpecificOutputV1 {
     pub additional_context: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HookHostResponseV1 {
-    #[serde(skip_serializing_if = "Option::is_none")]
+/// The HookHost response: the host's own control fields plus the full `membraneHook` record.
+///
+/// `hookSpecificOutput` is absent on the wire for events without a host projection, so reading one
+/// rebuilds it from `membraneHook.event`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HookHostResponseV1<E = HookEvent> {
     pub decision: Option<HookHostDecision>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    pub hook_specific_output: HookSpecificOutputV1,
-    pub membrane_hook: HookDispatchResultV1,
+    pub hook_specific_output: HookSpecificOutputV1<E>,
+    pub membrane_hook: HookDispatchResultV1<E>,
+}
+
+/// Wire shape read by [`HookHostResponseV1`]'s `Deserialize` impl.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HookHostResponseWireV1<E> {
+    decision: Option<HookHostDecision>,
+    reason: Option<String>,
+    hook_specific_output: Option<HookSpecificOutputV1<E>>,
+    membrane_hook: HookDispatchResultV1<E>,
+}
+
+impl<'de, E> Deserialize<'de> for HookHostResponseV1<E>
+where
+    E: HookEventName + Clone + Deserialize<'de>,
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = HookHostResponseWireV1::<E>::deserialize(deserializer)?;
+        let event = &wire.membrane_hook.event;
+        let hook_specific_output = match wire.hook_specific_output {
+            Some(output) => output,
+            // Events without a host projection never carry hookSpecificOutput on the wire; the
+            // projection's values for them are not transmitted, so the carrier starts empty.
+            None if !event.takes_host_projection() => HookSpecificOutputV1 {
+                hook_event_name: event.clone(),
+                permission_decision: None,
+                permission_decision_reason: None,
+                additional_context: String::new(),
+            },
+            None => {
+                return Err(<D::Error as serde::de::Error>::missing_field(
+                    "hookSpecificOutput",
+                ));
+            }
+        };
+        Ok(Self {
+            decision: wire.decision,
+            reason: wire.reason,
+            hook_specific_output,
+            membrane_hook: wire.membrane_hook,
+        })
+    }
 }
 
 // Only events with a native context projection receive hookSpecificOutput.
 // Other lifecycle callbacks retain typed receipts, with top-level Stop control.
 // Emitting unsupported event variants makes Claude reject the entire response.
-impl serde::Serialize for HookHostResponseV1 {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
+impl<E: HookEventName + Serialize> Serialize for HookHostResponseV1<E> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let omit_host_projection = !matches!(
-            &self.hook_specific_output.hook_event_name,
-            HookEvent::SessionStart
-                | HookEvent::UserPromptSubmit
-                | HookEvent::PreToolUse
-                | HookEvent::PostToolUse
-                | HookEvent::PostToolUseFailure
-        );
+        let omit_host_projection = !self
+            .hook_specific_output
+            .hook_event_name
+            .takes_host_projection();
         let count = 1
             + usize::from(!omit_host_projection)
             + usize::from(self.decision.is_some())
@@ -394,7 +457,9 @@ impl serde::Serialize for HookHostResponseV1 {
 }
 
 /// Projects native module results into HookHost's deterministic JSON response.
-pub fn project_hook_host_response(result: HookDispatchResultV1) -> HookHostResponseV1 {
+pub fn project_hook_host_response<E: HookEventName + Clone>(
+    result: HookDispatchResultV1<E>,
+) -> HookHostResponseV1<E> {
     let additional_context = result
         .results
         .iter()
@@ -426,18 +491,15 @@ pub fn project_hook_host_response(result: HookDispatchResultV1) -> HookHostRespo
                 .or_else(|| Some(output.reason.clone()))
         })
         .or_else(|| deny.then(|| "semantic edit fence not cleared".to_owned()));
+    let is_stop = result.event.name() == "Stop";
+    let is_pre_tool = result.event.name() == "PreToolUse";
     HookHostResponseV1 {
-        decision: (deny && result.event == HookEvent::Stop).then_some(HookHostDecision::Block),
-        reason: (deny && result.event == HookEvent::Stop)
-            .then(|| reason.clone())
-            .flatten(),
+        decision: (deny && is_stop).then_some(HookHostDecision::Block),
+        reason: (deny && is_stop).then(|| reason.clone()).flatten(),
         hook_specific_output: HookSpecificOutputV1 {
             hook_event_name: result.event.clone(),
-            permission_decision: (deny && result.event == HookEvent::PreToolUse)
-                .then_some(HookPermissionDecision::Deny),
-            permission_decision_reason: (deny && result.event == HookEvent::PreToolUse)
-                .then(|| reason.clone())
-                .flatten(),
+            permission_decision: (deny && is_pre_tool).then_some(HookPermissionDecision::Deny),
+            permission_decision_reason: (deny && is_pre_tool).then(|| reason.clone()).flatten(),
             additional_context,
         },
         membrane_hook: result,
@@ -648,4 +710,21 @@ pub fn hook_injection_point_descriptors() -> [HookInjectionPointDescriptorV1; 8]
             receipt_kind: "membrane.context-receipt.v1 (or the equivalent MCP resource/prompt response) with material omissions recorded.",
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_response_without_a_host_projection_reads_back() {
+        let response = project_hook_host_response(HookDispatchResultV1::new(
+            HookEvent::PreCompact,
+            Vec::new(),
+        ));
+        let wire = serde_json::to_string(&response).unwrap();
+        assert!(!wire.contains("hookSpecificOutput"));
+        let back: HookHostResponseV1 = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back, response);
+    }
 }
