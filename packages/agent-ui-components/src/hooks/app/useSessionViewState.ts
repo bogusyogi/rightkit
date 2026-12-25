@@ -2,10 +2,10 @@ import { useState } from "react";
 import type { CommandInfo, PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import type { CoreSandboxSettings } from "@rightkit/agent-ui-core/lib/types";
 
-/** What an agent shell remembers about the open session between its hooks. Edits are asked for until told otherwise. */
+/** What an agent shell remembers about the open session between its hooks. No permission mode is shown until one is read. */
 export function useSessionViewState() {
   const [isWorking, setIsWorking] = useState(false);
-  const [permissionMode, setPermissionModeState] = useState<PermissionMode>("ask");
+  const [permissionMode, setPermissionModeState] = useState<PermissionMode | null>(null);
   const [coreSandboxSettings, setCoreSandboxSettings] = useState<CoreSandboxSettings | null>(null);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [runtimeMiddlewarePending, setRuntimeMiddlewarePending] = useState<string | null>(null);

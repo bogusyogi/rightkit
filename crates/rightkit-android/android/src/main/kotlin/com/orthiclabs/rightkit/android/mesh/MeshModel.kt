@@ -2,6 +2,10 @@ package com.orthiclabs.rightkit.android.mesh
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +59,11 @@ public object PairingNumber {
     public fun isComplete(number: String): Boolean = number.length == LENGTH
 }
 
+/** The chats of computers still in [peers], each under its computer as it is now, newest first. */
+internal fun listedChats(chats: List<ChatSummary>, peers: List<ChatPeer>): List<ChatSummary> =
+    chats.mapNotNull { chat -> peers.firstOrNull { it.id == chat.peer.id }?.let { chat.copy(peer = it) } }
+        .sortedByDescending { it.lastActivityMs }
+
 /** Peers, chats and pairing over a [MeshClient]. */
 public class MeshModel(public val client: MeshClient) : ViewModel() {
     private val mutable = MutableStateFlow(MeshState())
@@ -67,22 +76,39 @@ public class MeshModel(public val client: MeshClient) : ViewModel() {
         }
     }
 
+    private var refreshJob: Job? = null
+
+    /** Asks every computer at once and lists each answer as it comes. A later call replaces a running one. */
     public fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             mutable.update { it.copy(refreshing = true) }
             val peers = client.peers()
-            mutable.update { it.copy(peers = peers) }
-            val all = mutableListOf<ChatSummary>()
+            ensureActive()
+            mutable.update { it.copy(peers = peers, chats = listedChats(it.chats, peers)) }
             var failure: String? = null
-            for (peer in peers) {
-                try { all += client.chats(peer) } catch (e: Exception) { failure = e.message }
+            coroutineScope {
+                for (peer in peers) launch {
+                    val answer = try {
+                        client.chats(peer)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = e.message
+                        emptyList()
+                    }
+                    ensureActive()
+                    mutable.update { state ->
+                        state.copy(chats = listedChats(state.chats.filter { it.peer.id != peer.id } + answer, peers))
+                    }
+                }
             }
             val fresh = client.peers()
+            ensureActive()
             mutable.update {
                 it.copy(
                     peers = fresh,
-                    chats = all.sortedByDescending { chat -> chat.lastActivityMs }
-                        .map { chat -> chat.copy(peer = fresh.firstOrNull { p -> p.id == chat.peer.id } ?: chat.peer) },
+                    chats = listedChats(it.chats, fresh),
                     error = failure ?: if (it.pairing != null) it.error else null,
                     resumeFailure = client.resumeFailure,
                     refreshing = false,

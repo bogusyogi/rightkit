@@ -61,6 +61,27 @@ fn a_missing_library_folder_is_an_error() {
     assert_eq!(errors_of(dir.path()), ["T01-R10 library/ does not exist"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "shut/kept.md", "kept");
+    let shut = dir.path().join("shut");
+    let allow = |mode| {
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    // Root reads it all the same, so there is nothing to report then.
+    let shut_out = std::fs::read_dir(&shut).is_err();
+    let mut errors = Vec::new();
+    let listed = list_files(dir.path(), "T01-R10", "core/x", &mut errors);
+    allow(0o700);
+    listed.unwrap();
+    assert_eq!(errors.len(), usize::from(shut_out), "{errors:?}");
+}
+
 #[test]
 fn the_limits_themselves_are_allowed() {
     let dir = tempfile::tempdir().unwrap();

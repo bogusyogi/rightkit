@@ -1,6 +1,7 @@
 //! Continuing tasks whose owner answered: a parked task goes back to the queue, and a task that has ended is asked again
 //! with the answer.
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +13,26 @@ use super::{Journal, JournalService};
 use crate::host::LogLevel;
 
 const POLL: Duration = Duration::from_secs(5);
+/// The wait after a failed ask doubles this often at most: 512 polls, about 43 minutes.
+const MOST_DOUBLINGS: u32 = 9;
+
+/// Failed asks by request: failures in a row, and the polls still to sit out.
+type Delays = HashMap<String, (u32, u32)>;
+
+/// Whether the request sits this poll out.
+fn sits_out(delays: &mut Delays, request: &str) -> bool {
+    let Some((_, left)) = delays.get_mut(request).filter(|(_, left)| *left > 0) else {
+        return false;
+    };
+    *left -= 1;
+    true
+}
+
+fn put_off(delays: &mut Delays, request: &str) {
+    let (failed, left) = delays.entry(request.to_string()).or_default();
+    *failed = (*failed + 1).min(MOST_DOUBLINGS);
+    *left = (1 << *failed) - 1;
+}
 
 /// An answer of the owner that no task has taken yet.
 pub struct AnsweredWait {
@@ -51,9 +72,10 @@ impl JournalService {
                 if journal.automation_stop().is_ok_and(|stop| !stop.stopped) {
                     host.reconcile_lost_effects();
                 }
+                let mut delays = Delays::new();
                 while !journal.closing.load(Ordering::SeqCst) {
                     if host.switched_on() {
-                        hand_on(&journal, host.as_ref());
+                        hand_on(&journal, host.as_ref(), &mut delays);
                     }
                     rightkit_wait::named("journal::resume pause").settle(POLL);
                 }
@@ -68,7 +90,7 @@ impl JournalService {
     }
 }
 
-fn hand_on(journal: &Journal, host: &dyn ResumeHost) {
+fn hand_on(journal: &Journal, host: &dyn ResumeHost, delays: &mut Delays) {
     for wait in host.answered() {
         if host.resume_parked(journal, &wait) {
             host.acknowledge(&wait.request_id);
@@ -80,13 +102,22 @@ fn hand_on(journal: &Journal, host: &dyn ResumeHost) {
         {
             continue;
         }
+        if sits_out(delays, &wait.request_id) {
+            continue;
+        }
         match host.ask_again(journal, &wait) {
-            Ok(()) => host.acknowledge(&wait.request_id),
-            Err(error) => journal.log(
-                LogLevel::Warn,
-                "needs.resume_failed",
-                json!({ "request": wait.request_id, "code": error.code }),
-            ),
+            Ok(()) => {
+                delays.remove(&wait.request_id);
+                host.acknowledge(&wait.request_id);
+            }
+            Err(error) => {
+                put_off(delays, &wait.request_id);
+                journal.log(
+                    LogLevel::Warn,
+                    "needs.resume_failed",
+                    json!({ "request": wait.request_id, "code": error.code }),
+                );
+            }
         }
     }
 }
@@ -104,8 +135,24 @@ mod tests {
     use rightkit_agent_task_contract::TaskStatus::{self, *};
     use serde_json::json;
 
-    use super::is_live;
+    use super::{is_live, put_off, sits_out, Delays};
     use crate::pulse_name;
+
+    #[test]
+    fn a_failing_ask_is_retried_ever_less_often() {
+        let mut delays = Delays::new();
+        let mut polls_after_a_failure = || {
+            put_off(&mut delays, "r");
+            let mut polls = 0;
+            while sits_out(&mut delays, "r") {
+                polls += 1;
+            }
+            assert!(!sits_out(&mut delays, "other"));
+            polls
+        };
+        let waited: Vec<u32> = (0..12).map(|_| polls_after_a_failure()).collect();
+        assert_eq!(waited, [1, 3, 7, 15, 31, 63, 127, 255, 511, 511, 511, 511]);
+    }
 
     #[test]
     fn only_a_task_that_can_take_the_answer_holds_it_back() {

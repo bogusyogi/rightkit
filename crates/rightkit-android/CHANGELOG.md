@@ -2,6 +2,7 @@
 
 ## 0.3.11
 
+- Fixed, **not compiled or tested**: `mesh.MeshModel.refresh` could list the chats of a just-unpaired computer again, and one offline computer delayed every list. It now replaces a running refresh, asks all computers at once and lists each answer as it comes.
 - Fixed, **not compiled or tested**: `mesh.ChatThread` keeps text typed while a message is being sent.
 - Fixed, **not compiled or tested**: `ChatThreadSendTest` used `ChatHarness.entries`, which a data class does not have, so the mesh tests could not compile.
 

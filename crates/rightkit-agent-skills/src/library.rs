@@ -290,7 +290,7 @@ fn is_tool_name(text: &str) -> bool {
 }
 
 /// Every file under `folder` as `(relative path, full path)`, in path order. Symbolic links are
-/// errors and are not followed. A folder that cannot be read lists nothing; a name that is not
+/// errors and are not followed. A folder that cannot be read is an error; a name that is not
 /// Unicode fails the run.
 fn list_files(
     folder: &Path,
@@ -303,7 +303,10 @@ fn list_files(
     while let Some((base, dir)) = pending.pop() {
         let names = match names_in(&dir) {
             Ok(names) => names,
-            Err(LibraryError::Io { .. }) => continue,
+            Err(error @ LibraryError::Io { .. }) => {
+                errors.push(format!("{rule} {label}: cannot read {error}"));
+                continue;
+            }
             Err(error) => return Err(error),
         };
         for name in names {

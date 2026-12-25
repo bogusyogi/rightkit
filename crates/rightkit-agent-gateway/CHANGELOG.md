@@ -2,6 +2,7 @@
 
 ## 0.4.1 (unpublished)
 
+- Fixed, not compiled: `redact::sign_in_codes` took quadratic time on a mail of single characters.
 - Security, not compiled: `redact` also masks what `rightkit_logs::secrets` finds (named values from 8 characters).
 - Additive, moved from a host, not compiled: `Origin::of_caller`.
 - Security, additive: `redact::sign_in_codes` finds the sign-in codes of a mail and `redact::mask_values` masks them in each part of it, with every other secret; `redact::SecretScan` looks for a secret in a text that comes in pieces. Not compiled.
