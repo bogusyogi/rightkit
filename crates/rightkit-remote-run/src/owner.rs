@@ -239,7 +239,12 @@ fn program_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn script_of(program: &Path, args: &[String]) -> Result<Option<(PathBuf, String)>, Refusal> {
+/// The script an interpreter would read, found as the run finds it: from `cwd`.
+fn script_of(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+) -> Result<Option<(PathBuf, String)>, Refusal> {
     let name = program_name(program);
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
     if !INTERPRETERS.contains(&stem) {
@@ -254,7 +259,7 @@ fn script_of(program: &Path, args: &[String]) -> Result<Option<(PathBuf, String)
     {
         return Ok(None);
     }
-    let path = Path::new(first);
+    let path = cwd.join(first);
     if !path.is_file() {
         return Ok(None);
     }
@@ -408,7 +413,6 @@ impl OwnerRuns {
         let program_sha = sha256_file(&program)
             .map_err(|_| refuse("program_unreadable", "the program cannot be read"))?;
         let args: Vec<String> = argv[1..].to_vec();
-        let script = script_of(&program, &args)?;
         let cwd = match string_param(params, "cwd") {
             Some(dir) => PathBuf::from(dir),
             None => home().ok_or_else(|| refuse("bad_request", "no home folder; pass --cwd"))?,
@@ -418,6 +422,7 @@ impl OwnerRuns {
             .ok()
             .filter(|p| p.is_dir())
             .ok_or_else(|| refuse("bad_cwd", "--cwd must be an existing absolute folder"))?;
+        let script = script_of(&program, &args, &cwd)?;
 
         self.sweep();
         let now = Instant::now();
