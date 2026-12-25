@@ -962,6 +962,14 @@ mod gap_read_tests {
     use crate::daemon::handoff_saga::HandoffCallbacks;
 
     #[test]
+    fn a_handoff_payload_never_carries_the_owner_token() {
+        let state = crate::scratch_state::scratch_daemon();
+        let payload = session_handoff_payload(&state, "s", serde_json::json!({}));
+        let shown = serde_json::to_string(&payload).unwrap();
+        assert!(!shown.contains(&state.token), "{shown}");
+    }
+
+    #[test]
     fn a_failed_read_of_held_messages_does_not_count_as_stopped() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.db");
