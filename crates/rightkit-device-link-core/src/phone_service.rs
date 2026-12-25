@@ -939,3 +939,33 @@ pub(crate) fn now_ms() -> u64 {
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod owner_phone_tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::DevicePlatform;
+    use crate::identity::DeviceIdentity;
+    use crate::registry::RegistryStore;
+    use crate::test_support::{parsed, record, temp_dir};
+
+    #[test]
+    fn a_paired_phone_without_an_enrolled_key_is_not_the_owners() {
+        let root = temp_dir();
+        let phone = DeviceIdentity::from_seed(&[7; 32], DevicePlatform::Ios, None).unwrap();
+        RegistryStore::new(root.join("registry.json"))
+            .update(|registry| {
+                registry.devices.push(parsed(&record(&phone, json!({}))));
+                Ok(())
+            })
+            .unwrap();
+        let caller = Caller {
+            device_id: phone.device_id().to_string(),
+            pairing_id: format!("pairing-{}", phone.device_id()),
+            name: "phone".to_string(),
+            platform: "ios".to_string(),
+        };
+        assert!(!is_owner_phone(&root, &caller));
+    }
+}
