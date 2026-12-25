@@ -224,3 +224,21 @@ fn unsupported_mode_is_never_silently_authenticated() {
     let gap = SandboxGap::ToolMissing;
     assert!(gap.as_str().contains("sandbox_tool_missing"));
 }
+
+#[test]
+fn no_profile_lets_another_process_act() {
+    for mode in [
+        SandboxMode::DenyNetwork,
+        SandboxMode::DenyNetworkDenyProjectWrite,
+        SandboxMode::AllowNetworkDenyProjectWrite,
+    ] {
+        let profile = render_profile(mode, "/tmp/project");
+        for denied in [
+            "(deny lsopen)",
+            "(deny appleevent-send)",
+            "(deny job-creation)",
+        ] {
+            assert!(profile.contains(denied), "{denied}\n{profile}");
+        }
+    }
+}

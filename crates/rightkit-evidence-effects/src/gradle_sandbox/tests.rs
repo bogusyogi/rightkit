@@ -431,3 +431,10 @@ fn gradle_bind_only_native_confinement() {
     }
     fs::write(&output,serde_json::to_vec_pretty(&json!({"schema":"legion-gradle-bind-confinement/1","sandboxAdmission":QUALIFICATION_ADMISSION,"sourceDigest":hash(include_bytes!("../gradle_sandbox.rs")),"complete":true,"controls":rows})).unwrap()).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_gradle_profile_lets_no_other_process_act() {
+    let profile = super::profile("/tmp/project");
+    assert!(profile.contains(crate::sandbox::NO_DELEGATION), "{profile}");
+}

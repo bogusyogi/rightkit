@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Security (macOS, not compiled): a confined command could write a `.command` file and `open` it, send an Apple event or submit a launchd job, and so run outside the profile. All profiles deny `lsopen`, `appleevent-send` and `job-creation`.
 - Fix (Windows): a cancelled, timed-out or over-limit child is asked to stop before it is killed. It had a console of its own, which the request could not reach, so it was always killed. It now shares the console of a host that has one; for a host without one it keeps its own, without a window, and the host joins that for the request.
 
 ## 0.1.3
