@@ -27,7 +27,7 @@ pub use candidates_store::{Candidates, Listed};
 pub use catalogues::run_bounded;
 pub use configure::{configure_page, take_offer};
 pub use env::{HostError, Storage, Web, WebLimits};
-pub use inspect::{inspect_addon, AddonPreview};
+pub use inspect::{inspect_addon, shown, AddonPreview};
 pub use map::{
     candidate_view, classify_stream, merge_by_id, merge_episodes, meta, preview, Candidate,
 };

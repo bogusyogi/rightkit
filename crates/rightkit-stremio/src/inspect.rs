@@ -54,8 +54,10 @@ pub fn inspect_addon(web: &Web, address: &str) -> Result<AddonPreview> {
     preview_of(url, &answered, manifest)
 }
 
-/// A stranger's text made fit to show: no control or direction characters, no more than `max` characters.
-fn shown(text: &str, max: usize) -> String {
+/// A stranger's text made fit to show: no control or direction characters, no more than `max` characters, and empty
+/// when nothing in it would be seen. For the app too: a name read from [`AddonPreview::manifest`] goes through it
+/// wherever it is listed.
+pub fn shown(text: &str, max: usize) -> String {
     let safe: String = text
         .chars()
         .filter_map(|c| match c {
@@ -70,6 +72,14 @@ fn shown(text: &str, max: usize) -> String {
         })
         .take(max)
         .collect();
+    // Zero-width characters join visible ones, so they stay there; alone they are no text.
+    let unseen = |c: char| {
+        c.is_whitespace()
+            || matches!(c, '\u{00ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+    };
+    if safe.chars().all(unseen) {
+        return String::new();
+    }
     safe.trim().to_owned()
 }
 
@@ -161,5 +171,12 @@ mod tests {
         );
         assert!(preview.view()["logo"].is_null());
         assert!(!format!("{preview:?}").contains("secret-key"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn zero_width_characters_alone_are_no_text() {
+        assert_eq!(shown("\u{200b} \u{200d}\u{feff}", 10), "");
+        assert_eq!(shown("a\u{200d}b", 10), "a\u{200d}b");
     }
 }

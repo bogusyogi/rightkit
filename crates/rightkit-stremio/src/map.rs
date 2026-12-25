@@ -369,7 +369,7 @@ pub fn candidate_view(
     };
     let mut out = json!({
         "candidateId": candidate_id,
-        "addonName": addon_name,
+        "addonName": crate::shown(addon_name, 100),
         "name": text(raw, "name"),
         "title": text(raw, "title").or_else(|| text(raw, "description")),
         "kind": kind,
