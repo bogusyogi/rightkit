@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Added feature `test-support`: `testing::project_with_source`, a project with one registered source for tests. Not compiled.
+
 - **Changed:** `audio.reverb_throw` writes only a new file: an output that already exists is refused, so a rerun needs the earlier output removed or renamed. Its volume measurement now has the same time limit as its other steps (new `worker::capture_ffmpeg`). Not compiled. (RightKit audit r12 V4)
 
 
