@@ -3,6 +3,8 @@
 ## 0.2.2
 
 - `rightkit-tauri-shell` 0.9.0. Not compiled.
+- Fix: an unconfirmed automation result did not compile. A receipt shows it as `unconfirmed`, and the
+  action answers `act_unconfirmed`, which says not to send it again. Not compiled.
 
 ## 0.2.1
 
