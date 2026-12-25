@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- `usePersistentTerminal` comes from `@rightkit/terminal-ui` (new dependency). Not compiled.
 - Added `hunkDecisionBlocked`, moved from the desktop app. Not compiled.
 - Added `drainDeeplinkQueue`, which `useAppEffects` reads queued links with, and tests for the queue. Not compiled.
 - Added `useAwaySummaryDismissal`, moved from the desktop app. Not compiled.

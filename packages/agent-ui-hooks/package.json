@@ -244,6 +244,7 @@
     "@rightkit/app-update": "workspace:^",
     "@rightkit/react-shell": "workspace:^",
     "@rightkit/tauri": "workspace:^",
+    "@rightkit/terminal-ui": "workspace:^",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.3"
   },

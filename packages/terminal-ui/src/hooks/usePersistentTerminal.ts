@@ -12,6 +12,7 @@ import type {
   ExecutionProcessLogs,
   ExecutionProcessRow,
 } from "@rightkit/agent-ui-core/lib/types";
+import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 export interface PersistentTerminalOptions {
   config: DaemonConfig | null;
@@ -43,6 +44,8 @@ export interface PersistentTerminalState {
  * The process and scrollback remain daemon state. This hook only keeps the
  * selected process and its projection alive while the terminal surface is
  * hidden, and rejects late responses after a session switch or newer request.
+ * Only the process list takes a request token: a poll of it must not cancel a
+ * log read, a launch, a send or a stop.
  */
 export function usePersistentTerminal({
   config,
@@ -51,8 +54,8 @@ export function usePersistentTerminal({
   pollIntervalMs = 1500,
 }: PersistentTerminalOptions): PersistentTerminalState {
   const guardsRef = useRef<RuntimeGuards | null>(null);
-  if (!guardsRef.current) guardsRef.current = createRuntimeGuards();
-  const guards = guardsRef.current!;
+  const guards = guardsRef.current ?? createRuntimeGuards();
+  guardsRef.current = guards;
 
   const [processes, setProcesses] = useState<ExecutionProcessRow[]>([]);
   const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null);
@@ -64,6 +67,8 @@ export function usePersistentTerminal({
   const [history, setHistory] = useState<string[]>([]);
 
   const activeWorkspace = workspaceRoot.trim();
+  // The process whose log was asked for last; a slower answer for another one is dropped.
+  const logProcessRef = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!config || !sessionId || !activeWorkspace) {
@@ -97,14 +102,15 @@ export function usePersistentTerminal({
   const loadLogs = useCallback(
     async (processId: string) => {
       if (!config || !sessionId || !processId) return;
-      const token = guards.beginRequest(sessionId);
+      const scope = guards.scope();
+      logProcessRef.current = processId;
+      const wanted = () => guards.acceptsFrame(scope, { sessionId }) && logProcessRef.current === processId;
       try {
         const response = await getExecutionProcessLogs(config, processId, 128 * 1024);
-        if (!guards.isCurrent(token)) return;
+        if (!wanted()) return;
         setLogs(response.logs);
-        setError(null);
       } catch (reason) {
-        if (guards.isCurrent(token)) {
+        if (wanted()) {
           setError(reason instanceof Error ? reason.message : "Terminal logs failed");
         }
       }
@@ -124,12 +130,11 @@ export function usePersistentTerminal({
       return;
     }
 
-    // Open the renderer session before any process or log request starts.
     guards.openSession(sessionId);
     void refresh();
-    const interval = window.setInterval(() => void refresh(), pollIntervalMs);
+    const stopInterval = setVisibleInterval(() => void refresh(), pollIntervalMs);
     return () => {
-      window.clearInterval(interval);
+      stopInterval();
       guards.closeSession();
     };
   }, [activeWorkspace, config, guards, pollIntervalMs, refresh, sessionId]);
@@ -139,20 +144,25 @@ export function usePersistentTerminal({
     if (selectedProcessId) void loadLogs(selectedProcessId);
   }, [loadLogs, selectedProcessId]);
 
+  useEffect(() => {
+    if (!selectedProcessId) return;
+    return setVisibleInterval(() => void loadLogs(selectedProcessId), pollIntervalMs);
+  }, [loadLogs, pollIntervalMs, selectedProcessId]);
+
   const createTerminal = useCallback(async () => {
     if (!config || !sessionId) return;
-    const token = guards.beginRequest(sessionId);
+    const scope = guards.scope();
     setActionPending("create");
     setError(null);
     try {
       const response = await createExecutionProcess(config, { sessionId });
-      if (!guards.isCurrent(token)) return;
+      if (!guards.acceptsFrame(scope, { sessionId })) return;
       setSelectedProcessId(response.process.id);
       setInput("");
       await refresh();
       await loadLogs(response.process.id);
     } catch (reason) {
-      if (guards.isCurrent(token)) {
+      if (guards.acceptsFrame(scope, { sessionId })) {
         setError(reason instanceof Error ? reason.message : "Terminal launch failed");
       }
     } finally {
@@ -163,7 +173,7 @@ export function usePersistentTerminal({
   const sendInput = useCallback(
     async (value = input) => {
       if (!config || !sessionId || !selectedProcessId || !value.length) return;
-      const token = guards.beginRequest(sessionId);
+      const scope = guards.scope();
       setActionPending(`stdin:${selectedProcessId}`);
       setError(null);
       try {
@@ -171,12 +181,12 @@ export function usePersistentTerminal({
           input: value,
           appendNewline: true,
         });
-        if (!guards.isCurrent(token)) return;
+        if (!guards.acceptsFrame(scope, { sessionId })) return;
         setHistory((current) => [value.trim(), ...current.filter((item) => item !== value.trim())].filter(Boolean).slice(0, 500));
         setInput("");
         await loadLogs(selectedProcessId);
       } catch (reason) {
-        if (guards.isCurrent(token)) {
+        if (guards.acceptsFrame(scope, { sessionId })) {
           setError(reason instanceof Error ? reason.message : "Terminal stdin failed");
         }
       } finally {
@@ -189,16 +199,16 @@ export function usePersistentTerminal({
   const stopProcess = useCallback(
     async (processId: string) => {
       if (!config || !sessionId) return;
-      const token = guards.beginRequest(sessionId);
+      const scope = guards.scope();
       setActionPending(`kill:${processId}`);
       setError(null);
       try {
         await killExecutionProcess(config, processId);
-        if (!guards.isCurrent(token)) return;
+        if (!guards.acceptsFrame(scope, { sessionId })) return;
         await refresh();
         if (selectedProcessId === processId) await loadLogs(processId);
       } catch (reason) {
-        if (guards.isCurrent(token)) {
+        if (guards.acceptsFrame(scope, { sessionId })) {
           setError(reason instanceof Error ? reason.message : "Terminal stop failed");
         }
       } finally {
