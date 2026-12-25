@@ -1129,6 +1129,26 @@ mod tests {
             list_indexed_web_logins(&path, &index, &index_key, &layout, root.expose(), &page)?;
         assert_eq!(at(&result, "/logins/0/id"), &json!(id));
         assert!(!result.to_string().contains(&saved_password()));
+        let native = |origin: &str| {
+            crate::password_candidates_at(&path, &index, &index_key, &layout, root.expose(), origin)
+        };
+        let reply: Value = serde_json::from_slice(&native("https://candidate.invalid")?)?;
+        assert_eq!(
+            reply,
+            json!({
+                "version": 1, "passkeys": [], "passwords": [{
+                    "record_id": id, "title": "Synthetic chooser login", "user": "person",
+                    "origins": ["https://candidate.invalid"],
+                }]
+            })
+        );
+        let other: Value = serde_json::from_slice(&native("https://not.candidate.invalid")?)?;
+        assert_eq!(
+            other,
+            json!({"version": 1, "passkeys": [], "passwords": []})
+        );
+        assert!(native("http://candidate.invalid").is_err());
+
         assert!(list_indexed_web_logins(
             &path,
             &index,
@@ -1139,6 +1159,11 @@ mod tests {
         )
         .is_err());
         vault.trash(&id, NOW + 1)?;
+        assert_eq!(
+            code_of(native("https://candidate.invalid")),
+            Some("vault_format")
+        );
+
         assert_eq!(
             code_of(list_indexed_web_logins(
                 &path,

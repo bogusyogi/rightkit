@@ -280,6 +280,57 @@ pub fn password_fill_at(
     })
 }
 
+/// A native, already OS-verified password chooser for one exact service URL.
+/// The host must provide paired, owner-published record/index files and two
+/// independently provisioned keys released only for the same verification session.
+/// This response uses the existing Apple identity shape, but contains only this
+/// origin and never password values. It cannot fall back to a full vault scan.
+#[cfg(feature = "record-store")]
+pub fn password_candidates_at(
+    vault_path: &Path,
+    index_path: &Path,
+    independent_index_key: &Zeroizing<[u8; 32]>,
+    layout: &Layout,
+    root_key: &[u8],
+    service_url: &str,
+) -> Result<Vec<u8>, Failure> {
+    layout.validate()?;
+    let page = password_origin(service_url)?;
+    let root = root_key_from(root_key)?;
+    let passwords = rightkit_password_vault::read_indexed_web_login_candidates(
+        vault_path,
+        index_path,
+        independent_index_key,
+        &page,
+        root,
+    )?
+    .into_iter()
+    .filter_map(|item| {
+        if authorize_password_fill(&item, &page, None).is_err()
+            || !item.secret_fields.contains(&layout.login_password_field)
+        {
+            return None;
+        }
+        let user = item.username.unwrap_or_default();
+        if user.is_empty() {
+            return None;
+        }
+        Some(PasswordIdentity {
+            record_id: item.id,
+            title: item.title,
+            user,
+            origins: vec![page.to_string()],
+        })
+    })
+    .collect();
+    serde_json::to_vec(&Identities {
+        version: 1,
+        passwords,
+        passkeys: Vec::new(),
+    })
+    .map_err(|_| Failure::internal("identity json"))
+}
+
 impl Session {
     /// Opens the vault file at `path` and unlocks it with `root_key`, holding this process's claim for the life of the
     /// session. Waits while another thread holds the claim; answers `locked` when this thread already holds it. Nothing is

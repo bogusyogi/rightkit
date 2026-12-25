@@ -13,7 +13,7 @@ include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE
 
 [features]
 # Native host opt-in: a joined/restored portable snapshot becomes a local record store.
-record-store = ["driver", "rightkit-password-vault/record-store"]
+record-store = ["driver", "rightkit-password-vault/record-store", "rightkit-fs/digest"]
 default = ["http"]
 # `HttpSyncServer`: the `SyncServer` trait over `rightkit-http` for the sync worker. Off, the crate has no HTTP stack.
 http = ["dep:rightkit-http"]

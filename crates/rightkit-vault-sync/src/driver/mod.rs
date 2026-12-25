@@ -71,6 +71,83 @@ use header::{
 };
 use relay::{Credential, Invitation, Relay, RelayError, Role};
 
+fn vault_install_error(err: impl std::fmt::Display) -> JobError {
+    refuse(
+        "state",
+        format!("the vault file could not be written: {err}"),
+    )
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+struct PreparedNativeVault {
+    writer: rightkit_fs::AtomicWriter,
+    digest: (String, u64),
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
+impl PreparedNativeVault {
+    fn new(target: &Path, bytes: &[u8]) -> JobResult<Self> {
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let parent = target
+            .parent()
+            .ok_or_else(|| vault_install_error("missing vault directory"))?;
+        rightkit_fs::ensure_private_dir(parent).map_err(vault_install_error)?;
+        let folder =
+            parent.join(crate::random_id(".record-restore-").map_err(vault_install_error)?);
+        std::fs::create_dir(&folder).map_err(vault_install_error)?;
+        let scratch = Scratch(folder);
+        rightkit_fs::ensure_private_dir(&scratch.0).map_err(vault_install_error)?;
+        let staged = scratch.0.join("records");
+        Vault::open_from_bytes(bytes)
+            .and_then(|v| v.stage_record_store(&staged))
+            .map_err(vault_install_error)?;
+        let digest =
+            rightkit_fs::digest::sha256_file_with_len(&staged).map_err(vault_install_error)?;
+        let mut input = std::fs::File::open(&staged).map_err(vault_install_error)?;
+        let mut writer =
+            rightkit_fs::AtomicWriter::create_new_private(target).map_err(vault_install_error)?;
+        std::io::copy(&mut input, &mut writer.writer()).map_err(vault_install_error)?;
+        Ok(Self { writer, digest })
+    }
+
+    fn publish(self) -> JobResult<()> {
+        self.writer
+            .commit_checked(|path| {
+                if rightkit_fs::digest::sha256_file_with_len(path)? == self.digest {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other(
+                        "native restore candidate did not verify",
+                    ))
+                }
+            })
+            .map_err(|err| {
+                if err.target_replaced() {
+                    vault_install_error(
+                        "native vault may already be published; reopen it before retrying",
+                    )
+                } else {
+                    vault_install_error(err)
+                }
+            })
+    }
+}
+
+#[cfg(not(all(not(target_arch = "wasm32"), feature = "record-store")))]
+enum PreparedNativeVault {}
+
+#[cfg(not(all(not(target_arch = "wasm32"), feature = "record-store")))]
+impl PreparedNativeVault {
+    fn publish(self) -> JobResult<()> {
+        match self {}
+    }
+}
+
 /// Window-only methods. They are registered on the window's stdio command set only: the broker lists none of them,
 /// so neither the CLI label nor the agent label can reach them.
 pub const SYNC_METHODS: &[&str] = &[
@@ -455,24 +532,29 @@ impl SyncHost {
         })
     }
 
-    /// Install a validated portable sealed snapshot at an empty local vault path.
-    fn install_portable_vault(&self, bytes: &[u8]) -> JobResult<()> {
-        let io = |err: String| {
-            refuse(
-                "state",
-                format!("the vault file could not be written: {err}"),
-            )
-        };
+    // Validate, build and copy a sealed native candidate before OS credential and sync
+    // state mutations. This stages only native restores; the portable path is unchanged.
+    fn prepare_native_restore(&self, _bytes: &[u8]) -> JobResult<Option<PreparedNativeVault>> {
         #[cfg(all(not(target_arch = "wasm32"), feature = "record-store"))]
         if self.new_record_store {
-            return rightkit_password_vault::Vault::open_from_bytes(bytes)
-                .and_then(|vault| vault.stage_record_store(&self.vault_path))
-                .map_err(|e| io(e.to_string()));
+            return PreparedNativeVault::new(&self.vault_path, _bytes).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Publish at the empty local vault path, never replacing an existing vault.
+    fn install_portable_vault(
+        &self,
+        bytes: &[u8],
+        prepared: Option<PreparedNativeVault>,
+    ) -> JobResult<()> {
+        if let Some(prepared) = prepared {
+            return prepared.publish();
         }
         let mut stage = rightkit_fs::AtomicWriter::create_new_private(&self.vault_path)
-            .map_err(|e| io(e.to_string()))?;
-        stage.write_all(bytes).map_err(|e| io(e.to_string()))?;
-        stage.commit().map_err(|e| io(e.to_string()))
+            .map_err(vault_install_error)?;
+        stage.write_all(bytes).map_err(vault_install_error)?;
+        stage.commit().map_err(vault_install_error)
     }
 
     fn state_format(&self) -> String {
@@ -1953,5 +2035,58 @@ impl Actor {
                 self.mirror.problem = Some(format!("the sync state could not be written: {e}"))
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "record-store"))]
+mod native_restore_stage_tests {
+    use super::*;
+    use rightkit_password_vault::KdfParams;
+
+    // rk-test: contract
+    #[test]
+    fn native_restore_is_invisible_until_publish_and_never_replaces_an_existing_file() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let fixture = Fixture(
+            std::env::temp_dir().join(crate::random_id("rp-restore-stage-").expect("fixture id")),
+        );
+        std::fs::create_dir(&fixture.0).expect("synthetic root");
+        rightkit_fs::ensure_private_dir(&fixture.0).expect("private synthetic root");
+        let target = fixture.0.join("vault.rkpv");
+        let (source, _) =
+            Vault::create_in_memory("synthetic only", "Personal", KdfParams::minimum())
+                .expect("source");
+        let sealed = source.to_bytes().expect("portable backup");
+
+        assert!(PreparedNativeVault::new(&target, b"invalid sealed input").is_err());
+        assert!(!target.exists());
+
+        let prepared = PreparedNativeVault::new(&target, &sealed).expect("native stage");
+        assert!(!target.exists());
+        std::fs::write(&target, b"concurrent synthetic winner").expect("other writer wins");
+        assert!(prepared.publish().is_err());
+        assert_eq!(
+            std::fs::read(&target).expect("preserved"),
+            b"concurrent synthetic winner"
+        );
+
+        let clean = fixture.0.join("other.vault");
+        let prepared = PreparedNativeVault::new(&clean, &sealed).expect("next stage");
+        prepared.publish().expect("publish");
+        assert!(std::fs::read(&clean)
+            .expect("native")
+            .starts_with(b"SQLite format 3\0"));
+        assert_eq!(
+            Vault::open(&clean)
+                .expect("reopen")
+                .to_bytes()
+                .expect("export"),
+            sealed
+        );
     }
 }

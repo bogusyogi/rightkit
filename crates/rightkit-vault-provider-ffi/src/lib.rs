@@ -32,7 +32,7 @@ use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
 /// The ABI version. `rkvp_abi_version` returns it, and the host side refuses to run against another value.
-pub const ABI_VERSION: i32 = 4;
+pub const ABI_VERSION: i32 = 5;
 /// Largest byte input or text accepted: a vault path, an id, a URL or a client data hash is far below this.
 const MAX_INPUT_BYTES: usize = 1 << 20;
 
@@ -340,6 +340,75 @@ pub unsafe extern "C" fn selected_password_fill<L: HostLayout>(
         )?;
         // SAFETY: out is non-null and the caller provided writable space.
         unsafe { publish(out, json) }
+    })
+}
+
+/// Borrowed, request-scoped native chooser inputs; both keys are exactly 32 bytes.
+#[repr(C)]
+pub struct RkvpChooserRequest {
+    pub vault_path: *const c_char,
+    pub index_path: *const c_char,
+    pub root_key: *const u8,
+    pub root_key_len: usize,
+    pub index_key: *const u8,
+    pub index_key_len: usize,
+    pub service_url: *const c_char,
+}
+
+/// Read already-verified Apple credential identities from the paired SQLCipher index.
+/// Without the record-store feature this always returns an unsupported status.
+///
+/// # Safety
+/// `request` points at a readable request for this call. String pointers are readable UTF-8
+/// C strings, byte buffers contain their stated number of readable bytes, and `out` is
+/// null or points at a separate writable buffer slot.
+pub unsafe extern "C" fn indexed_password_candidates<L: HostLayout>(
+    request: *const RkvpChooserRequest,
+    out: *mut RkvpBuffer,
+) -> i32 {
+    // SAFETY: the output is null or valid writable memory.
+    unsafe { clear(out) };
+    run(|| {
+        if out.is_null() || request.is_null() {
+            return Err(Failure::malformed("argument"));
+        }
+        // SAFETY: caller promises a readable request through the duration of this call.
+        let request = unsafe { &*request };
+        if request.root_key_len != 32 || request.index_key_len != 32 {
+            return Err(Failure::malformed("vault keys must be 32 bytes"));
+        }
+        let layout = L::layout();
+        // SAFETY: caller promises readable strings and buffers.
+        let (vault, index, service, root, key) = unsafe {
+            (
+                text(request.vault_path)?,
+                text(request.index_path)?,
+                text(request.service_url)?,
+                bytes(request.root_key, request.root_key_len)?,
+                bytes(request.index_key, request.index_key_len)?,
+            )
+        };
+        #[cfg(feature = "record-store")]
+        {
+            let index_key = Zeroizing::new(
+                <[u8; 32]>::try_from(key).map_err(|_| Failure::malformed("index key"))?,
+            );
+            let json = rightkit_vault_provider::password_candidates_at(
+                Path::new(vault),
+                Path::new(index),
+                &index_key,
+                &layout,
+                root,
+                service,
+            )?;
+            // SAFETY: out is writable and non-null.
+            unsafe { publish(out, Zeroizing::new(json)) }
+        }
+        #[cfg(not(feature = "record-store"))]
+        {
+            let _ = (vault, index, service, root, key, layout);
+            Err(Failure::unsupported("record-store chooser"))
+        }
     })
 }
 
@@ -680,6 +749,19 @@ macro_rules! export_layout_abi {
                     out,
                 )
             }
+        }
+
+        /// `rkvp_password_candidates_at` of the header.
+        ///
+        /// # Safety
+        /// All pointers meet the contract of `indexed_password_candidates`.
+        #[no_mangle]
+        pub unsafe extern "C" fn rkvp_password_candidates_at(
+            request: *const $crate::RkvpChooserRequest,
+            out: *mut $crate::RkvpBuffer,
+        ) -> i32 {
+            // SAFETY: the exact request and output contracts are passed through.
+            unsafe { $crate::indexed_password_candidates::<RkvpHostLayout>(request, out) }
         }
 
         /// `rkvp_save_login` of the header.

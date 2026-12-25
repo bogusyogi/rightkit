@@ -70,6 +70,10 @@ fn null_arguments_are_refused_not_followed() {
     // SAFETY: a null handle is refused before use; `out` is valid for one buffer.
     let status = unsafe { rkvp_vault_fill_items(std::ptr::null(), &mut out) };
     assert_eq!(status, Status::InvalidArgument.code());
+    // SAFETY: a null request is explicitly refused; output is valid.
+    let status = unsafe { rkvp_password_candidates_at(std::ptr::null(), &mut out) };
+    assert_eq!(status, Status::InvalidArgument.code());
+    assert!(out.data.is_null() && out.len == 0);
     // SAFETY: NULL is documented as ignored.
     unsafe { rkvp_vault_close(std::ptr::null_mut()) };
     // SAFETY: NULL is documented as ignored.
