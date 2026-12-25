@@ -1016,6 +1016,51 @@ mod tests {
         Hub::new(Registry::parse(json).unwrap())
     }
 
+    /// One view and the page it is on.
+    struct MemoryView {
+        url: Url,
+    }
+
+    /// A host that lives in memory: the views that exist and the page each is on.
+    #[derive(Default)]
+    struct MemoryHost {
+        views: std::collections::HashMap<String, MemoryView>,
+    }
+
+    impl ServiceHost for MemoryHost {
+        fn create(&mut self, svc: &Service, url: &Url) -> Result<(), String> {
+            let view = MemoryView { url: url.clone() };
+            self.views.insert(svc.id.clone(), view);
+            Ok(())
+        }
+        fn exists(&self, svc: &Service) -> bool {
+            self.views.contains_key(&svc.id)
+        }
+        fn show(&mut self, svc: &Service, url: Option<&Url>) -> Result<(), String> {
+            let view = self.views.get_mut(&svc.id).ok_or("no view")?;
+            if let Some(url) = url {
+                view.url = url.clone();
+            }
+            Ok(())
+        }
+        fn hide(&mut self, _svc: &Service) -> Result<(), String> {
+            Ok(())
+        }
+        fn request_pause(&mut self, _svc: &Service) -> Result<(), String> {
+            Ok(())
+        }
+        fn close(&mut self, svc: &Service) -> Result<(), String> {
+            self.views.remove(&svc.id);
+            Ok(())
+        }
+        fn current_url(&self, svc: &Service) -> Option<Url> {
+            self.views.get(&svc.id).map(|view| view.url.clone())
+        }
+        fn stop_native(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
     /// Opens `id`, lets its page move to `address`, and closes it.
     fn leave_at(h: &mut Hub, host: &mut MemoryHost, id: &str, address: &str) {
         h.open(host, id, None, Instant::now()).unwrap();

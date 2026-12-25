@@ -123,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }),
                     on_title: Arc::new(move |_, title| add(&seen, title)),
+                    ..ViewHooks::default()
                 },
             );
             let whole = Rect {
