@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.11
+
+**Not compiled or tested.** `redact` rules:
+
+- A removed run of text is one position move; state changes between two shown things collapse to their final value, and content that shows nothing is not written.
+- A font that drew a removed glyph holds no character-map entry, width or outline for a code no longer shown, and numbers its codes from the redacted document alone. Embedded Type1, simple TrueType and CFF fonts that lost a code or have no standard named encoding, `CIDFontType0`, Type 3 and Type0 encodings other than `Identity-H` are refused.
+- A clip made under a mark is written only if nothing shown uses it; otherwise the page is refused.
+- Content of layers that are off and appearances that are not shown are removed; a form, pattern or appearance holding content of an off layer is refused.
+- With `sanitize`, the file holds only what showing its pages needs. Bookmarks, named destinations, threads, page labels, the structure tree, attachments, XMP and private data, thumbnails, `/Info`, `/XFA`, layer names, scripts and every action but going somewhere are gone. A link that used a named destination keeps its target. `/Lang` and `/ViewerPreferences` stay.
+- No string or stream holds the removed text, except as text a page shows outside every mark. A piece shorter than three characters is matched as whole words in shown text only.
+- Every stream is stored as the encoding of what it decodes to. One that cannot be decoded refuses the file and names the object: indirect or unknown filters, filtered inline images, and **every JPEG, JPEG 2000, fax or JBIG2 image**.
+- `verify_redacted` **takes the removed text as a required argument**, and so does `host::redact_apply::verify_saved`. `host::save_flow::verify_redacted_file` checks only a candidate prepared by the same process and refuses any other file.
+- New: `RedactOutcome::removed_text`, `RemovedText`, `RedactReport::signatures_invalidated`; `RedactError` has `UnreadableStream`, `UnsupportedFont`, `ClipInUse` and `HiddenContent`. The `redact` feature now needs `subsetter`.
+- **Redact again, from the original, any file made with an earlier version.**
+
 ## 0.3.10
 
 - macOS: the native thumbnail rail is removed on every change away from `thumbs`, including to the outline.
