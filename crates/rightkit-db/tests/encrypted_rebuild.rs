@@ -7,6 +7,7 @@ use rightkit_db::encrypted_lifecycle::{
     PendingRevision, ProtectedKeySession, ProtectedKeyStore, RebuildPolicy, RebuildReason,
     RebuildStep,
 };
+use rightkit_db::rusqlite::config::DbConfig;
 use rightkit_db::DbOptions;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -431,11 +432,18 @@ fn the_intent_record_finishes_a_rebuild_whose_reason_switch_is_off() {
 #[test]
 fn a_crash_with_wal_sidecars_moves_them_all_aside() {
     let w = world("wal", None);
-    // A live writer leaves `-wal` and `-shm` beside the file while the "process" dies.
+    // A writer's death leaves `-wal` and `-shm` beside the file and, as the OS closes its handles,
+    // nothing holding them. A leaked connection would keep them open, and Windows refuses to rename
+    // an open file, so the writer is closed without the checkpoint that would empty the log.
     let conn = options_for(&w.db, OLD_KEY).open_writer().unwrap();
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
     conn.execute_batch("INSERT INTO t VALUES ('in the wal');")
         .unwrap();
-    std::mem::forget(conn);
+    drop(conn);
+    let sidecar = |suffix: &str| PathBuf::from(format!("{}{suffix}", w.db.display()));
+    assert!(std::fs::metadata(sidecar("-wal")).unwrap().len() > 0);
+    assert!(sidecar("-shm").exists());
     for step in [RebuildStep::MainMoved, RebuildStep::QuarantineRecorded] {
         let _ =
             EncryptedStore::open_with_faults(w.config(Some(w.policy(true, true))), &DieAfter(step));
