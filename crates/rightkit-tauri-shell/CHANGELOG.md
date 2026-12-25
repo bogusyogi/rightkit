@@ -1,5 +1,5 @@
 # Changelog
-## 0.8.25
+## Unreleased
 - Additive, not compiled: feature `update-free` with `update::free::{FreeUpdates, PublicAuthority}`: the Right Suite update host of an app that sells nothing (every release for everyone, no key on any request) and the one-time removal of what its licensed builds stored.
 
 ## 0.8.24
