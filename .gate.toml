@@ -1218,7 +1218,7 @@ features = "engine-commands"
 features = "native,still-finish"
 
 [workspace.rightkit-search]
-features = "filename-index"
+features = "filename-index,workspace-grep"
 
 [workspace.rightkit-typeset]
 features = "latex,embedded-fonts"
