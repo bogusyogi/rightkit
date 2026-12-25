@@ -117,11 +117,16 @@ impl MiniWindow {
     /// a `WebviewWindow`, so the caller passes that.
     ///
     /// Call it off the main thread (an async command, or `spawn_blocking`): it waits for the window to be out of full
-    /// screen and maximised, which takes a while on macOS, and on the main thread that cannot finish while it waits.
+    /// screen and maximised, which takes a while on macOS, and on the main thread that cannot finish while it waits. A
+    /// call from the main thread is refused with [`MiniError::MainThread`].
     ///
     /// [`MiniError::Busy`] and [`MiniError::NotReleased`] leave everything as it was. After any other failure on the
     /// way in, mini mode counts as on: turning it off restores the window.
     pub fn set<R: Runtime>(&self, window: &Window<R>, on: bool) -> Result<bool, MiniError> {
+        // Rust names the process's first thread "main", which is where the event loop runs.
+        if std::thread::current().name() == Some("main") {
+            return Err(MiniError::MainThread);
+        }
         let mut before = match self.before.try_lock() {
             Ok(before) => before,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
@@ -236,6 +241,8 @@ impl MiniWindow {
 pub enum MiniError {
     /// Another call is changing the window. Nothing was done; ask again.
     Busy,
+    /// The call came from the main thread. Nothing was done.
+    MainThread,
     /// The window did not leave full screen or maximised in time. It was asked to go back.
     NotReleased,
     /// A window call or the file failed.
@@ -246,6 +253,7 @@ impl fmt::Display for MiniError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MiniError::Busy => f.write_str("the window is already being changed"),
+            MiniError::MainThread => f.write_str("mini mode cannot be changed on the main thread"),
             MiniError::NotReleased => f.write_str("the window did not leave full screen in time"),
             MiniError::Window(e) => f.write_str(e),
         }
