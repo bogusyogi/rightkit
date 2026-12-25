@@ -1027,3 +1027,22 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod search_and_typing_tests {
+    use super::*;
+
+    #[test]
+    fn a_program_in_the_current_folder_is_not_found_by_name() {
+        let dir = std::env::temp_dir().join(format!("rk-search-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("rk-probe-{}.exe", std::process::id());
+        std::fs::write(dir.join(&name), b"MZ").unwrap();
+        let before = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let found = resolve_launch(&name);
+        std::env::set_current_dir(before).unwrap();
+        assert!(matches!(found, Err(Error::NotFound(_))), "{found:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
