@@ -217,6 +217,9 @@ async fn open_session_handler<S: BrowserWorkspaceServices>(
     if !verdict.allowed {
         return Err(capability_denied_response(&verdict));
     }
+    if state.services.is_paused(&session_id) {
+        return Err(paused_response());
+    }
     let decision = state.services.host_policy_decision(&session_id, &req.url);
     let navigation_trust = state.services.navigation_trust(&session_id);
     workspace_ssrf_check(

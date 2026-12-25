@@ -517,7 +517,10 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
             .await?,
         );
         let id = browser.id.clone();
-        store.lock().await.insert(id.clone(), browser);
+        let mut browsers = store.lock().await;
+        // Read under the store's lock: a pause made while Chrome started is not lost.
+        browser.set_operator_paused(self.is_paused(session_id));
+        browsers.insert(id.clone(), browser);
         Ok(id)
     }
 
