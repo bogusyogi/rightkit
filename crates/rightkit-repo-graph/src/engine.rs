@@ -187,7 +187,29 @@ impl NativeBlueprintOperation {
                 // to a second JS detector or an unpinned live scan.
                 let generation = load_stored_generation_bounded(db_path)?;
                 let state_dir = crate::graph_dir::findings_baselines_dir(root);
-                crate::findings::execute_findings(&generation, request, context, &state_dir)
+                // Findings describe the indexed files: the answer says when the files moved on.
+                let indexed: HashSet<String> = generation
+                    .nodes
+                    .iter()
+                    .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
+                    .filter_map(|node| node.get("path").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
+                let receipt = generation_freshness_receipt(
+                    root,
+                    generation.generation_id().unwrap_or(""),
+                    generation.source_observation.as_ref(),
+                    Some(&indexed),
+                    FreshnessObservation::LiveBounded(context.deadline.remaining()),
+                );
+                let mut request = request.clone();
+                if receipt.get("freshness").and_then(Value::as_str) != Some("fresh") {
+                    if !request.input.is_object() {
+                        request.input = json!({});
+                    }
+                    request.input["stale"] = json!(true);
+                }
+                crate::findings::execute_findings(&generation, &request, context, &state_dir)
             }
             Operation::DocumentTruth => {
                 // Ported from blueprint/src/lib/application/service.mjs
