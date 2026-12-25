@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- Fix, not compiled: `google::found` takes `rightkit_google_apis::discovery::Checked` (from `discover_checked`), not `Discovery`. It dropped `unread`, `left_out` and `listing_full`, so mail a reconcile did not read was passed over with no record.
 - Additive, moved from an app, not compiled: feature `host`, `host_errors::job_error`, an `ApiError` or `ReplayRefusal` as the job error a host answers with. Adds `rightkit-job-queue` with that feature.
 
 - Additive, moved from a host, not compiled: `rule_admin::call_job` (feature `journal`).

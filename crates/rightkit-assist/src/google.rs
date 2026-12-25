@@ -1,13 +1,29 @@
 //! Google mail discovery, messages and calendar events as the assistant's inputs.
 
-use rightkit_google_apis::discovery::{Discovery, RawEvent, RawMail};
+use rightkit_google_apis::discovery::{Checked, Discovery, RawEvent, RawMail};
 
 use crate::calendar::{organizer_is_self, InboundEvent};
 use crate::poll::Found;
 use crate::sort::InboundMail;
 
-pub fn found(found: Discovery) -> Found {
-    match found {
+/// Takes what `discover_checked` returns, not a plain `Discovery`: the loop keeps or reports what a reconcile did not
+/// read, and `discover` cannot say what that is.
+pub fn found(checked: Checked) -> Found {
+    marked(
+        checked.discovery,
+        checked.unread,
+        checked.left_out,
+        checked.listing_full,
+    )
+}
+
+fn marked(
+    discovery: Discovery,
+    unread: Vec<String>,
+    left_out: Vec<String>,
+    listing_full: bool,
+) -> Found {
+    let found = match discovery {
         Discovery::Baseline { cursor } => Found {
             cursor,
             ids: Vec::new(),
@@ -33,6 +49,12 @@ pub fn found(found: Discovery) -> Found {
             advanced: true,
             ..Found::default()
         },
+    };
+    Found {
+        unread,
+        left_out,
+        listing_full,
+        ..found
     }
 }
 
@@ -80,5 +102,28 @@ pub fn inbound(raw: RawMail) -> InboundMail {
         headers,
         plain_text: raw.plain.unwrap_or_default(),
         html: raw.html,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The cursor is past all of these: what is dropped here is never read and never reported.
+    #[test]
+    fn a_reconcile_keeps_what_it_did_not_read() {
+        let found = marked(
+            Discovery::Reconcile {
+                cursor: "9".into(),
+                ids: vec!["a".into()],
+                reason: "cursor_too_old",
+            },
+            vec!["unread".into()],
+            vec!["left".into()],
+            true,
+        );
+        assert_eq!(found.unread, ["unread"]);
+        assert_eq!(found.left_out, ["left"]);
+        assert!(found.listing_full);
     }
 }
