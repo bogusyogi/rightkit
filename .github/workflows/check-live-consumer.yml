@@ -1,0 +1,64 @@
+# The check after each batch: the crates and npm packages just published, taken from crates.io and the npm registry the way a consumer
+# takes them, then built and imported (scripts/ci/live-consumer.mjs). Nothing is published; the job holds no secret and no environment.
+#   gh workflow run check-live-consumer.yml --repo bogusyogi/rightkit --ref main -f crates="rightkit-fs@0.1.2" -f packages="@rightkit/logs@0.1.6"
+name: check-live-consumer
+run-name: check-live-consumer ${{ inputs.system }}: ${{ inputs.crates }} ${{ inputs.packages }}
+on:
+  workflow_dispatch:
+    inputs:
+      crates:
+        description: Crates as name@version, separated by spaces; each is pinned exactly from crates.io
+        type: string
+        default: ""
+      packages:
+        description: npm packages as name@version, separated by spaces; each is installed exactly from the registry
+        type: string
+        default: ""
+      system:
+        description: The system the crates are built on
+        type: choice
+        options: [linux, macos, windows]
+        default: linux
+permissions:
+  contents: read
+# A run queues as a whole and shares nothing with other runs.
+concurrency:
+  group: check-live-consumer-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  consume:
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Install the Rust toolchain rust-toolchain.toml pins
+        if: ${{ inputs.crates != '' }}
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustc --version | grep -F "rustc $channel "
+      # The list publish-crate-owner.yml installs for Linux, so a crate builds here as it does there.
+      - name: Install the Linux system libraries RightKit crates build against
+        if: ${{ inputs.crates != '' && inputs.system == 'linux' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg
+      - name: Check the crates and packages the way a consumer takes them
+        env:
+          CRATES: ${{ inputs.crates }}
+          PACKAGES: ${{ inputs.packages }}
+          SYSTEM: ${{ inputs.system }}
+        run: node scripts/ci/live-consumer.mjs

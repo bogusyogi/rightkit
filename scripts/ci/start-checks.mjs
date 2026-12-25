@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Starts the checks of the open crates of one system, most needed first, at most 250 crates per workflow run.
-//   start-checks.mjs [--dry-run] <linux|macos|windows> <commit> <width> [name...]
+//   start-checks.mjs [--dry-run] [--ref <branch>] <linux|macos|windows> <commit> <width> [name...]   (the branch defaults to main)
 // Without names, the open crates are the publishable crates of the workspace at <commit> whose version the registry does not list as
 // live. --dry-run prints each command; otherwise each one is started with gh.
 import { execFileSync } from "node:child_process";
@@ -15,7 +15,9 @@ const SYSTEMS = ["linux", "macos", "windows"];
 const CRATE_NAME = /^[A-Za-z0-9_-]+$/;
 const REPOSITORY = "bogusyogi/rightkit";
 const WORKFLOW = "publish-crate-owner.yml";
-const REF = "watchdog/publish-scripts";
+export const DEFAULT_REF = "main";
+const REF_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const USAGE = "usage: start-checks.mjs [--dry-run] [--ref <branch>] <linux|macos|windows> <commit> <width> [name...]\n";
 
 /** The names, most needed first: by the number of crates that need each one, directly or through others (dev needs left out); ties by name. */
 export function neededFirst(workspace, names) {
@@ -51,16 +53,23 @@ export async function openCrates(workspace, indexBase, fetchImpl) {
 }
 
 /** The arguments of the gh command that starts the check of `names` on one system. */
-export function startCommand({ system, commit, width, names, ref = REF }) {
+export function startCommand({ system, commit, width, names, ref = DEFAULT_REF }) {
   return ["workflow", "run", WORKFLOW, "-R", REPOSITORY, "--ref", ref, "-f", `crates=${names.join(" ")}`, "-f", `commit=${commit}`, "-f", `system=${system}`, "-f", `parallel=${width}`, "-f", "check_only=true"];
 }
 
 /** The command: prints each gh command (--dry-run) or starts it and prints its answer. Returns the exit code. */
 export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = execFileSync, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
-  const dryRun = args[0] === "--dry-run";
-  const [system, commitArg, width, ...requestedNames] = dryRun ? args.slice(1) : args;
-  if (!SYSTEMS.includes(system) || !commitArg || !/^[1-9]\d*$/.test(width ?? "")) {
-    err("usage: start-checks.mjs [--dry-run] <linux|macos|windows> <commit> <width> [name...]\n");
+  let dryRun = false;
+  let ref = DEFAULT_REF;
+  const rest = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--dry-run") dryRun = true;
+    else if (args[i] === "--ref") { ref = args[i + 1]; i += 1; }
+    else rest.push(args[i]);
+  }
+  const [system, commitArg, width, ...requestedNames] = rest;
+  if (!SYSTEMS.includes(system) || !commitArg || !/^[1-9]\d*$/.test(width ?? "") || !REF_NAME.test(ref ?? "")) {
+    err(USAGE);
     return 2;
   }
   try {
@@ -74,7 +83,7 @@ export async function main(args, { root = ROOT, indexBase = "https://index.crate
     for (let i = 0; i < ordered.length; i += RUN_LIMIT) runs.push(ordered.slice(i, i + RUN_LIMIT));
     out(`${system}: ${ordered.length} crates in ${runs.length} run(s)\n`);
     for (const batch of runs) {
-      const command = startCommand({ system, commit, width, names: batch });
+      const command = startCommand({ system, commit, width, names: batch, ref });
       out(dryRun ? `gh ${command.join(" ")}\n` : `${String(exec("gh", command, { encoding: "utf8" })).trim()}\n`);
     }
     return 0;

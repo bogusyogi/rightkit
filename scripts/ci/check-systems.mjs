@@ -63,10 +63,12 @@ export function manifestPaths(text) {
     const line = raw.trim();
     const header = /^\[\[?\s*([^\]]+?)\s*\]\]?$/.exec(line);
     if (header) { section = header[1]; continue; }
-    const named = /^(path|build)\s*=\s*"([^"]+)"/.exec(line);
+    // A TOML basic string ("...") or a literal string ('...'): both name a path.
+    const named = /^(path|build)\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line);
     if (!named) continue;
-    if (named[1] === "build" && section === "package") paths.push(named[2]);
-    if (named[1] === "path" && ["lib", "bin", "test", "bench", "example"].includes(section)) paths.push(named[2]);
+    const target = named[2] ?? named[3];
+    if (named[1] === "build" && section === "package") paths.push(target);
+    if (named[1] === "path" && ["lib", "bin", "test", "bench", "example"].includes(section)) paths.push(target);
   }
   return paths;
 }
