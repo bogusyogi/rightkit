@@ -77,9 +77,11 @@ fn command_spec_analyze(state: &DaemonState, spec_id: &str) -> CommandResult {
             return command_err(format!("Spec not found: `{spec_id}`"));
         };
         let tasks = store.tasks(spec_id);
-        let run = rightkit_evidence::analyze_spec(
+        let decisions = store.constitution_decisions(spec_id);
+        let run = rightkit_evidence::analyze_spec_with_constitution_decisions(
             &spec,
             &tasks,
+            &decisions,
             format!("spec-slash-analysis-{}", crate::api::now_millis()),
             crate::api::now_iso(),
         );
