@@ -10,4 +10,4 @@ We do not place analytics, personalization, or advertising cookies without first
 
 You can delete or block browser storage through browser settings. This does not delete order, license, tax, fraud-prevention, or support records retained on our systems under the applicable Privacy Notice.
 
-Questions: privacy@damnedventures.com.
+Questions: hello@orthiclabs.com.

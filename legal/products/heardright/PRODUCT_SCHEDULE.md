@@ -95,6 +95,6 @@ The public refund policy currently offers a 14-day request window for a paid Hea
 - Pricing: <https://heardright.app/pricing/>
 
 Support and privacy requests: hello@heardright.app  
-Legal requests: legal@damnedventures.com  
+Legal requests: hello@orthiclabs.com  
 Rotten Hand LLC, doing business as Orthic Labs, 169 Madison Ave STE 15182, New York, NY 10016, United States  
 +1 337-602-9228

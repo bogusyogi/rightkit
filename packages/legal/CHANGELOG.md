@@ -3,6 +3,7 @@
 ## 0.6.6
 
 - Company facts name Rotten Hand LLC, doing business as Orthic Labs, at 169 Madison Ave STE 15182; new `paymentsTakenBy` fact (Damned Ventures LLC) prints in paid apps' commerce texts, and `paid: false` (also a `legalPoliciesModule` option, default paid) renders no refund policy or commerce text. Policy digests change.
+- Legal, privacy and security contact is `hello@orthiclabs.com`, the support address.
 
 ## 0.6.5
 

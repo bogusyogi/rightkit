@@ -16,7 +16,7 @@
       "publicUrl": "https://rke2e.example/legal/license/",
       "treatment": "agree",
       "material": true,
-      "sha256": "ce0036b24dae2920ddbf91f4387a8e4e73d88565ad8c90c695748c8e4bf155b0"
+      "sha256": "31254255134d8aac249cec13010c0858c5ed1717a03d2946e2f353b005c61fe5"
     },
     {
       "id": "eula",
@@ -27,7 +27,7 @@
       "publicUrl": "https://rke2e.example/legal/eula/",
       "treatment": "agree",
       "material": true,
-      "sha256": "acd40ddba83aa99c3af2d33c9d4450f90f28512d662a2b0fb0e761455dc317d3"
+      "sha256": "b8d9c78945eb85aff67223a38ee4899594acefe19cb8536b9554ab8c167dc05d"
     },
     {
       "id": "acceptable-use",
@@ -38,7 +38,7 @@
       "publicUrl": "https://rke2e.example/legal/acceptable-use/",
       "treatment": "agree",
       "material": true,
-      "sha256": "2fa8470434259ba4ef182999c8ca9212185424991a6dbae16ffd60471baa41c9"
+      "sha256": "4c60a7d343a086b8ace6c62d4ac13b706ff839f95c9371a66f090e778fb80ba2"
     },
     {
       "id": "product-schedule",
@@ -60,7 +60,7 @@
       "publicUrl": "https://rke2e.example/legal/privacy/",
       "treatment": "acknowledge",
       "material": false,
-      "sha256": "91eac398b3d2160f2eaaea9c52ba4ec9c5a5155b4df8a1a4dd2c0567d0e5978d"
+      "sha256": "bed27f5567968ef51b5bcd12e3cad04ccd312f820b5d481d439e0de2b7112c85"
     },
     {
       "id": "notices",

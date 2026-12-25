@@ -31,4 +31,4 @@ Third-party software, fonts, models, weights, datasets, and other components rem
 The Right Suite EULA, the applicable Product Schedule, the Acceptable Use Policy, and any accepted Commercial Order define the actual permission to use a product. Nothing in this notice restricts a right that applicable law does not permit the parties to waive.
 
 **Licensor:** Rotten Hand LLC, doing business as Orthic Labs, 169 Madison Ave STE 15182, New York, NY 10016, United States  
-**Legal contact:** legal@damnedventures.com
+**Legal contact:** hello@orthiclabs.com

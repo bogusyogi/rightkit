@@ -65,5 +65,5 @@ The order term and license duration are stated in the Commercial Order. Either p
 
 An accepted Commercial Order controls its identified commercial fields and expressly negotiated amendments. The Product Schedule then controls product-specific terms, these Enterprise Order Terms control order administration, and the EULA controls use of the Software. A change is effective only in a writing or authenticated online order record accepted by authorized representatives of both parties.
 
-**Licensor contact:** legal@damnedventures.com  
+**Licensor contact:** hello@orthiclabs.com  
 **Billing contact:** hello@heardright.app or the product contact stated in the order

@@ -40,8 +40,8 @@ export const RIGHT_SUITE_COMPANY_FACTS: Readonly<SuiteCompanyFacts> = Object.fre
   address: Object.freeze({
     lines: Object.freeze(["169 Madison Ave STE 15182", "New York, NY 10016", "United States"]),
   }),
-  // Source: D:\Claude\rightkit\legal\EULA.md section 18 (legal@damnedventures.com).
-  contactEmail: "legal@damnedventures.com",
+  // Source: the owner's decision: one address for legal, privacy, security and support.
+  contactEmail: "hello@orthiclabs.com",
   // Source: D:\Claude\rightkit\legal\EULA.md section 16 (Wyoming law, conflict rules excluded).
   governingLaw: "Wyoming",
   // Source: D:\Claude\rightkit\legal\EULA.md section 16 (state and federal courts located in Wyoming);

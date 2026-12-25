@@ -8,7 +8,7 @@ Rotten Hand LLC, doing business as Orthic Labs
 169 Madison Ave STE 15182  
 New York, NY 10016, United States  
 +1 337-602-9228  
-legal@damnedventures.com
+hello@orthiclabs.com
 
 ## 1. Agreement and authority
 
@@ -79,4 +79,4 @@ We may update these Website Terms prospectively. The posted effective date ident
 
 ## 15. Contact
 
-Questions: legal@damnedventures.com. Support for a product may use the address shown on that product's Site.
+Questions: hello@orthiclabs.com. Support for a product may use the address shown on that product's Site.

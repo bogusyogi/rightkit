@@ -12,4 +12,4 @@ RkE2E is not directed to anyone under 18.
 
 ## Contact
 
-Questions or rights requests: hello@orthiclabs.com. Company contact: legal@damnedventures.com.
+Questions or rights requests: hello@orthiclabs.com. Company contact: hello@orthiclabs.com.

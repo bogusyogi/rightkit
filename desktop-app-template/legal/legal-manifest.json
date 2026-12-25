@@ -16,7 +16,7 @@
       "publicUrl": "https://rightapp.example/legal/license/",
       "treatment": "agree",
       "material": true,
-      "sha256": "ce0036b24dae2920ddbf91f4387a8e4e73d88565ad8c90c695748c8e4bf155b0"
+      "sha256": "31254255134d8aac249cec13010c0858c5ed1717a03d2946e2f353b005c61fe5"
     },
     {
       "id": "eula",
@@ -27,7 +27,7 @@
       "publicUrl": "https://rightapp.example/legal/eula/",
       "treatment": "agree",
       "material": true,
-      "sha256": "acd40ddba83aa99c3af2d33c9d4450f90f28512d662a2b0fb0e761455dc317d3"
+      "sha256": "b8d9c78945eb85aff67223a38ee4899594acefe19cb8536b9554ab8c167dc05d"
     },
     {
       "id": "acceptable-use",
@@ -38,7 +38,7 @@
       "publicUrl": "https://rightapp.example/legal/acceptable-use/",
       "treatment": "agree",
       "material": true,
-      "sha256": "2fa8470434259ba4ef182999c8ca9212185424991a6dbae16ffd60471baa41c9"
+      "sha256": "4c60a7d343a086b8ace6c62d4ac13b706ff839f95c9371a66f090e778fb80ba2"
     },
     {
       "id": "product-schedule",
@@ -60,7 +60,7 @@
       "publicUrl": "https://rightapp.example/legal/privacy/",
       "treatment": "acknowledge",
       "material": false,
-      "sha256": "63101d8b02ea2ce27e99be1c8dc099cbedb75b6ceef23bc0aba56651b11bf290"
+      "sha256": "43d023246ae1c41e858461a106d89e446af9e061c4f6d7f0e2eac009bd6b456d"
     },
     {
       "id": "notices",

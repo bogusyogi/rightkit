@@ -77,6 +77,6 @@ Mandatory consumer rights continue to apply.
 - Third-Party Notices: <https://orthiclabs.com/cutright/legal/third-party/>
 
 Support and privacy requests: hello@orthiclabs.com  
-Legal requests: legal@damnedventures.com  
+Legal requests: hello@orthiclabs.com  
 Rotten Hand LLC, doing business as Orthic Labs, 169 Madison Ave STE 15182, New York, NY 10016, United States  
 +1 337-602-9228

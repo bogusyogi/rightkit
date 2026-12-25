@@ -55,7 +55,7 @@ Except where this EULA expressly permits it or applicable law provides a right t
 - remove, hide, or alter copyright, trademark, attribution, license, security, or provenance notices; or
 - use a license key, account, device identity, or Commercial Order outside its authorized scope.
 
-These restrictions apply only to Licensor's proprietary material. They do not override Third-Party Component licenses, do not restrict your content or output, and do not prevent observation, testing, backup, decompilation for interoperability, security research, or another act to the limited extent applicable law makes that right non-waivable. Where law requires information from Licensor before an otherwise permitted interoperability act, request it at legal@damnedventures.com first.
+These restrictions apply only to Licensor's proprietary material. They do not override Third-Party Component licenses, do not restrict your content or output, and do not prevent observation, testing, backup, decompilation for interoperability, security research, or another act to the limited extent applicable law makes that right non-waivable. Where law requires information from Licensor before an otherwise permitted interoperability act, request it at hello@orthiclabs.com first.
 
 ## 5. Devices, users, license keys, and verification
 
@@ -144,4 +144,4 @@ This EULA, the Ownership Notice, the Acceptable Use Policy, the Product Schedule
 **Rotten Hand LLC, doing business as Orthic Labs**  
 169 Madison Ave STE 15182  
 New York, NY 10016, United States  
-legal@damnedventures.com
+hello@orthiclabs.com
