@@ -2,6 +2,8 @@
 
 ## 0.2.4
 
+- **Changed:** the `rightkit_dictation_kws_*` functions forward to `rightkit_asr::kws_ffi` (same settings). The library also exports the `rightkit_asr_kws_*` symbols, and the not-bound error names `rightkit_asr_kws_runtime_init`. Not compiled. (RightKit audit C5)
+
 - `configure_brand_homophones`: a Rust host installs its static brand table without encoding it as JSON. Additive. Written, not compiled.
 - On iOS, `rightkit_dictation_kws_runtime_init` returns an error when ort already holds another API binding, instead of ignoring the refusal. Needs the `rightkit-asr` release that adds `static_ort`.
 - New off-by-default feature `session`: a UniFFI `DictationCore` for Kotlin shells (model load, bounded 16 kHz PCM session, conditioning and greedy Parakeet TDT decode, BYOK polish over the `rightkit-llm` preset table; model id, instruction and user agent come from the host). Kotlin package `com.orthiclabs.rightkit.dictation.core`. Not compiled or run yet.
