@@ -2,6 +2,7 @@
 
 ## 0.4.13
 
+- `right-ctl qa`: a session lock held for a moment (the copy a just-forked child has until it execs) is waited for, up to 2 s, instead of reported as another command running.
 - Security (not compiled): `task_submit` asks nobody, so it takes the job kinds `agent.request` and `storage.snapshot` only. An acting run is `task_act`, which asks the owner. A host that submitted another kind through this tool gives that kind its own asking tool.
 
 ## 0.4.12
