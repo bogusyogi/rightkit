@@ -1786,3 +1786,18 @@ pub(crate) fn build_units(
     tasks.sort_by_key(|task| !task.requirement.is_required());
     tasks
 }
+
+#[cfg(test)]
+mod test_budget_tests {
+    use super::*;
+
+    #[test]
+    fn a_test_run_is_not_cut_off_after_the_other_units_bound() {
+        let budgets = VerifyBudgets::default();
+        let test = command_budget(FindingCategory::Test, &budgets);
+        assert!(test > std::time::Duration::from_secs(16), "{test:?}");
+        assert!(budgets.aggregate >= test, "{:?}", budgets.aggregate);
+        let other = command_budget(FindingCategory::Format, &budgets);
+        assert_eq!(other, budgets.per_verifier);
+    }
+}
