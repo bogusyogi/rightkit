@@ -180,6 +180,19 @@ mod tests {
     }
 
     #[test]
+    fn an_attached_text_reaches_the_prompt() {
+        let blocks = vec![ContentBlock::Resource(crate::agent_acp::EmbeddedResource {
+            uri: "file:///notes.txt".to_string(),
+            mime_type: None,
+            text: Some("the attached words".to_string()),
+        })];
+        assert_eq!(
+            prompt_to_text(&blocks),
+            "[resource: file:///notes.txt]\nthe attached words"
+        );
+    }
+
+    #[test]
     fn session_row_json_round_trips() {
         let request = NewSessionRequest {
             cwd: "D:/work".to_string(),
