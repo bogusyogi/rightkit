@@ -338,6 +338,17 @@
     },
     "rightkit-tauri-shell": {
       "featureSets": [
+        {
+          "features": [
+            "--no-default-features",
+            "--features",
+            "wv2-0_39,viewer"
+          ],
+          "hosts": [
+            "darwin"
+          ],
+          "hostsReason": "the content window's capture test drives a real WKWebView"
+        },
         [
           "--no-default-features",
           "--features",

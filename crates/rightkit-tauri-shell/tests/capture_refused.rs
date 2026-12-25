@@ -1,0 +1,128 @@
+//! A remote-origin content window refuses the camera. A real WKWebView with WebKit's mock capture
+//! devices: no camera and no system prompt, so the only thing that can refuse is the window's own
+//! permission handler. wry grants a capture request when a webview has none.
+//!
+//! `harness = false`: the event loop must run on the main thread on macOS.
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    mac::main()
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+    use objc2_foundation::{NSString, NSURL};
+    use rightkit_tauri_shell::{content_webview, ContentWebviewSpec, Shell};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    use tauri::test::{mock_context, noop_assets};
+    use tauri::{AppHandle, Manager, WebviewWindow, Wry};
+
+    const NAME: &str = "a_content_window_refuses_the_camera";
+    const DEADLINE: Duration = Duration::from_secs(60);
+    const ORIGIN: &str = "https://content.example";
+
+    /// Asks for the camera and says what it got in the document's title.
+    const PAGE: &str = "<!doctype html><title></title><script>const say=a=>document.title=a;\
+        if(!navigator.mediaDevices)say('no-mediaDevices');\
+        else navigator.mediaDevices.getUserMedia({video:true}).then(()=>say('granted'),e=>say(e.name))\
+        </script>";
+
+    /// Turns on WebKit's mock camera and loads the page as `ORIGIN`, with no network.
+    fn load(window: &WebviewWindow<Wry>) {
+        window
+            .with_webview(|platform| {
+                // SAFETY: `inner` is the window's live WKWebView and this runs on its main thread.
+                // The private preference is set only where the object answers to it.
+                unsafe {
+                    let webview = &*platform.inner().cast::<AnyObject>();
+                    let configuration: Retained<AnyObject> = msg_send![webview, configuration];
+                    let preferences: Retained<AnyObject> = msg_send![&*configuration, preferences];
+                    let knows: bool = msg_send![&*preferences, respondsToSelector: sel!(_setMockCaptureDevicesEnabled:)];
+                    assert!(knows, "this WebKit has no mock capture devices");
+                    let () = msg_send![&*preferences, _setMockCaptureDevicesEnabled: true];
+                    let base = NSURL::URLWithString(&NSString::from_str(ORIGIN)).expect("base url");
+                    let page = NSString::from_str(PAGE);
+                    let _: Option<Retained<AnyObject>> =
+                        msg_send![webview, loadHTMLString: &*page, baseURL: &*base];
+                }
+            })
+            .expect("with_webview");
+    }
+
+    fn title(window: &WebviewWindow<Wry>) -> String {
+        let (told, hears) = mpsc::channel();
+        window
+            .with_webview(move |platform| {
+                // SAFETY: as in `load`.
+                let title: Option<Retained<NSString>> = unsafe {
+                    let webview = &*platform.inner().cast::<AnyObject>();
+                    msg_send![webview, title]
+                };
+                let _ = told.send(title.map(|title| title.to_string()).unwrap_or_default());
+            })
+            .expect("with_webview");
+        hears.recv_timeout(DEADLINE).expect("the title")
+    }
+
+    fn journey(app: &AppHandle<Wry>) {
+        let spec = ContentWebviewSpec::new("content", &format!("{ORIGIN}/"))
+            .allow_origin(ORIGIN)
+            .app_acl_manifest(true);
+        let label = content_webview::open(app, &spec).expect("open the content window");
+        let window = app.get_webview_window(&label).expect("the window");
+        load(&window);
+        let end = Instant::now() + DEADLINE;
+        let mut said = String::new();
+        while said.is_empty() {
+            assert!(Instant::now() < end, "the page never answered");
+            std::thread::sleep(Duration::from_millis(100));
+            said = title(&window);
+        }
+        assert_eq!(
+            said, "NotAllowedError",
+            "what the page got when it asked for the camera"
+        );
+    }
+
+    pub fn main() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.iter().any(|arg| arg == "--list") {
+            if !args.iter().any(|arg| arg == "--ignored") {
+                println!("{NAME}: test");
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let shell = Shell::builder("rk-capture")
+            .single_instance(false)
+            .state_dir(dir.path().join("state"))
+            .build();
+        let mut context = mock_context::<Wry, _>(noop_assets());
+        context.config_mut().identifier = "app.rightkit.capturetest".into();
+        let app = tauri::Builder::default()
+            .plugin(shell.lifecycle_plugin())
+            .build(context)
+            .expect("app");
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| journey(&handle)));
+            let _ = dir.close();
+            let (said, code) = if outcome.is_ok() {
+                ("ok", 0)
+            } else {
+                ("FAILED", 101)
+            };
+            println!("test {NAME} ... {said}");
+            std::process::exit(code);
+        });
+        app.run(|_, _| {});
+    }
+}

@@ -180,6 +180,12 @@ harness = false
 name = "close_approval"
 harness = false
 
+# A real content window asked for the camera: a real webview and event loop.
+[[test]]
+name = "capture_refused"
+harness = false
+required-features = ["viewer"]
+
 # A real app asked to reopen as the Dock asks it: a real event loop too.
 [[test]]
 name = "reveal_after_event"
