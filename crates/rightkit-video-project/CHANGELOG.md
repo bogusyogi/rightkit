@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+
+- **Fixed:** waveforms cached before the content check could still be served; they are computed again. Not compiled. (RightKit audit r12 V9)
 - **Changed:** placing narration registers (and so hashes) the asset once instead of twice. Not compiled. (RightKit audit r12 V11)
 
 - **Fixed:** two caption previews at once shared their temp files, and a hung ffmpeg hung the preview. Each has its own folder now, and both ffmpeg runs end after 60 s. Not compiled. (RightKit audit r12 V12)
