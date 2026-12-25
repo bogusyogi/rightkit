@@ -1880,3 +1880,34 @@ mod tests {
         assert_eq!(nested.entries.len(), 1);
     }
 }
+
+#[cfg(test)]
+mod tracked_folder_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_tracked_file_in_a_folder_named_target_is_inventoried() {
+        let root = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root.path())
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "--quiet"]);
+        std::fs::create_dir_all(root.path().join("src/target")).unwrap();
+        std::fs::create_dir_all(root.path().join("target")).unwrap();
+        std::fs::write(root.path().join("src/target/lib.rs"), "pub fn f() {}\n").unwrap();
+        std::fs::write(root.path().join("target/built.rs"), "// output\n").unwrap();
+        git(&["add", "src/target/lib.rs"]);
+        let inventory = FilesystemInventorySource::new(root.path())
+            .unwrap()
+            .inventory("repo")
+            .unwrap();
+        let paths: Vec<&str> = inventory.paths().collect();
+        assert!(paths.contains(&"src/target/lib.rs"), "{paths:?}");
+        assert!(!paths.contains(&"target/built.rs"), "{paths:?}");
+    }
+}
