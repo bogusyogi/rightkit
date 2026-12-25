@@ -267,7 +267,7 @@ fn native_owner_denial_preserves_plan_report_binding_and_provider_coverage() {
     #[cfg(unix)]
     let process = rightkit_evidence_effects::platform::unix::UnixProcess::new();
     #[cfg(windows)]
-    let process = rightkit_evidence_effects::platform::windows::WindowsProcess::default();
+    let process = rightkit_evidence_effects::platform::windows::WindowsProcess;
     let registry = NativeProviderRegistry::new(&root).with_external_project_tool(Arc::new(
         rightkit_evidence_effects::EffectExecutor::new(
             process,
