@@ -450,6 +450,9 @@ build = [
 ]
 tests = ["go vet ./...", "go test ./..."]
 
+[workspace.rightkit-contrast]
+features = "engine-commands"
+
 [workspace.rundb-go]
 dir = "rundb"
 kind = "go"
