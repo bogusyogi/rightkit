@@ -11,6 +11,8 @@ import { treeProvenByChanges, SNAPSHOT_PROOF_COUNTS } from "./snapshot.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A Unix socket path holds 104 bytes on macOS and the suite's TMPDIR is already near that, so sockets go under /tmp.
+const shortSocketDir = () => (process.platform === "win32" ? null : fs.mkdtempSync("/tmp/rk-"));
 
 test("only the host's own snapshot root may start a server", () => {
   assert.equal(isHostSnapshotRoot(fs.mkdtempSync(path.join(os.tmpdir(), "rk-not-host-")), { platform: "win32" }), false);
@@ -23,7 +25,8 @@ test("after a proof the server names what changed; a later proof checks those fi
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   fs.writeFileSync(path.join(dir, "src", "a.txt"), "a"); fs.writeFileSync(path.join(dir, "b.txt"), "b");
   const entries = [{ path: "src/a.txt", mode: "100644", oid: blobOid(Buffer.from("a")) }, { path: "b.txt", mode: "100644", oid: blobOid(Buffer.from("b")) }];
-  const sock = process.platform === "win32" ? `\\\\.\\pipe\\rk-serve-changes-test-${process.pid}-${Date.now()}` : path.join(root, "test.sock");
+  const sockets = shortSocketDir();
+  const sock = sockets ? path.join(sockets, "test.sock") : `\\\\.\\pipe\\rk-serve-changes-test-${process.pid}-${Date.now()}`;
   const script = `import(${JSON.stringify(pathToFileURL(path.join(here, "gate-serve.mjs")).href)}).then((m) => m.serve({ root: ${JSON.stringify(root)}, listenOn: ${JSON.stringify(sock)} }));`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
   const ask = (req) => serveRequest(req, { sock, env: {} });
@@ -71,5 +74,6 @@ test("after a proof the server names what changed; a later proof checks those fi
     child.kill();
     await sleep(200);
     fs.rmSync(root, { recursive: true, force: true });
+    if (sockets) fs.rmSync(sockets, { recursive: true, force: true });
   }
 });

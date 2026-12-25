@@ -16,6 +16,8 @@ test("importing gate-serve from a -e helper whose argv[1] is a payload, not a fi
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A Unix socket path holds 104 bytes on macOS and the suite's TMPDIR is already near that, so sockets go under /tmp.
+const shortSocketDir = () => (process.platform === "win32" ? null : fs.mkdtempSync("/tmp/rk-"));
 
 const STAND_IN = `
 import fs from "node:fs"; import path from "node:path"; import readline from "node:readline";
@@ -45,7 +47,8 @@ test("with the helper: the process reports its source, keeps proofs only for lis
   fs.mkdirSync(path.join(dir, "src"), { recursive: true }); fs.writeFileSync(path.join(dir, "src", "a.txt"), "a");
   const dirB = path.join(root, "bbbbbbbbbbbbbbbb"); fs.mkdirSync(dirB);
   const standIn = path.join(base, "stand-in.mjs"); fs.writeFileSync(standIn, STAND_IN);
-  const sock = process.platform === "win32" ? `\\\\.\\pipe\\rk-serve-helper-test-${process.pid}-${Date.now()}` : path.join(base, "test.sock");
+  const sockets = shortSocketDir();
+  const sock = sockets ? path.join(sockets, "test.sock") : `\\\\.\\pipe\\rk-serve-helper-test-${process.pid}-${Date.now()}`;
   const log = path.join(base, "serve.log");
   const script = `import(${JSON.stringify(pathToFileURL(path.join(here, "gate-serve.mjs")).href)}).then((m) => m.serve({ root: ${JSON.stringify(root)}, listenOn: ${JSON.stringify(sock)}, helper: { command: process.execPath, args: [${JSON.stringify(standIn)}] }, log: (l) => require("node:fs").appendFileSync(${JSON.stringify(log)}, l + "\\n") }));`;
   const child = spawn(process.execPath, ["--input-type=commonjs", "-e", script], { stdio: "ignore" });
@@ -87,14 +90,15 @@ test("with the helper: the process reports its source, keeps proofs only for lis
   } finally {
     child.kill();
     await sleep(300);
-    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true }); if (sockets) fs.rmSync(sockets, { recursive: true, force: true });
   }
 });
 
 test("without a helper the process says so: Node's watcher", async () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-serve-nohelper-")));
   const root = path.join(base, "snapshots"); fs.mkdirSync(path.join(root, "aaaaaaaaaaaaaaaa"), { recursive: true });
-  const sock = process.platform === "win32" ? `\\\\.\\pipe\\rk-serve-nohelper-test-${process.pid}-${Date.now()}` : path.join(base, "test.sock");
+  const sockets = shortSocketDir();
+  const sock = sockets ? path.join(sockets, "test.sock") : `\\\\.\\pipe\\rk-serve-nohelper-test-${process.pid}-${Date.now()}`;
   const script = `import(${JSON.stringify(pathToFileURL(path.join(here, "gate-serve.mjs")).href)}).then((m) => m.serve({ root: ${JSON.stringify(root)}, listenOn: ${JSON.stringify(sock)}, helper: null }));`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
   try {
@@ -102,5 +106,5 @@ test("without a helper the process says so: Node's watcher", async () => {
     for (let i = 0; i < 100 && !up; i += 1) { up = serveRequest({ op: "status" }, { sock, env: {} }); if (!up) await sleep(100); }
     assert.equal(up?.changeSource, "node-fs-watch");
     assert.equal(serveRequest({ op: "begin", dir: path.join(root, "aaaaaaaaaaaaaaaa") }, { sock, env: {} }).source, "node-fs-watch");
-  } finally { child.kill(); await sleep(200); fs.rmSync(base, { recursive: true, force: true }); }
+  } finally { child.kill(); await sleep(200); fs.rmSync(base, { recursive: true, force: true }); if (sockets) fs.rmSync(sockets, { recursive: true, force: true }); }
 });

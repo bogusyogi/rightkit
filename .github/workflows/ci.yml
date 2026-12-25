@@ -168,8 +168,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # gate build's preflight reads the commit's first parent (repository-preflight).
-          fetch-depth: 2
+          # gate build's preflight compares with origin/main and needs their merge base.
+          fetch-depth: 0
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -251,15 +251,15 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
+          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -272,13 +272,13 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
+            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           fi
           rm -rf .rustright-gate
-          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages. Only a job
-          # that installed the pinned toolchain runs a Rust step; a job without it (npm) has nothing to fetch for.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .; fi
+          # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
+          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
+          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
@@ -318,7 +318,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -344,8 +344,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # gate build's preflight reads the commit's first parent (repository-preflight).
-          fetch-depth: 2
+          # gate build's preflight compares with origin/main and needs their merge base.
+          fetch-depth: 0
       # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
       - name: Name the crate workspaces of the job
         id: crate-workspaces
@@ -410,15 +410,15 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
+            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.rust && 'rk-' || 'no-rust' }}
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
+          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -431,13 +431,13 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
+            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           fi
           rm -rf .rustright-gate
-          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages. Only a job
-          # that installed the pinned toolchain runs a Rust step; a job without it (npm) has nothing to fetch for.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .; fi
+          # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
+          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
+          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
@@ -477,7 +477,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -584,14 +584,14 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
+          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -604,13 +604,13 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
+            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           fi
           rm -rf .rustright-gate
-          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages. Only a job
-          # that installed the pinned toolchain runs a Rust step; a job without it (npm) has nothing to fetch for.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .; fi
+          # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
+          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
+          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
@@ -650,7 +650,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -739,14 +739,14 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
+            rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-
       - name: Check out the RustRight gate at its pinned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bogusyogi/rustright
-          ref: 2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9
+          ref: d0148e024f5fe1fef9de4b15b2cc9bc16ca85891
           persist-credentials: false
           path: .rustright-gate
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -759,13 +759,13 @@ jobs:
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           # A gate restored from the cache is reused only when it is the pinned commit's.
-          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9"* ]]; then
-            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=2b27ad5eaf4f4f121ef7e0da36b5e36b7b9d01e9" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
+          if [[ "$("$RUNNER_TEMP/gate-bin/gate$exe" version 2>/dev/null || true)" != *"d0148e024f5fe1fef9de4b15b2cc9bc16ca85891"* ]]; then
+            (cd .rustright-gate/qualification-gate/src && go build -trimpath -buildvcs=false -ldflags "-X main.commit=d0148e024f5fe1fef9de4b15b2cc9bc16ca85891" -o "$RUNNER_TEMP/gate-bin/gate$exe" .)
           fi
           rm -rf .rustright-gate
-          # The gate fetches every Cargo.lock it discovers, once each, so its offline lock check finds the packages. Only a job
-          # that installed the pinned toolchain runs a Rust step; a job without it (npm) has nothing to fetch for.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch .; fi
+          # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
+          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
+          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
@@ -805,7 +805,7 @@ jobs:
             !D:/RustRightGate/cache/active-users
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
-          key: rk-gate-${{ runner.os }}-2b27ad5eaf4f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rk-gate-${{ runner.os }}-d0148e024f5f-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cacheKey }}-${{ github.sha }}-${{ github.run_attempt }}
       - name: Upload QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -372,7 +372,40 @@ test("packCandidate packs packages/release as committed (pnpm pack at the SHA), 
   assert.ok(names.includes("package/cli/right-release.mjs"));
   assert.ok(!names.some((n) => n.endsWith(".test.mjs")));
   assert.equal(packed.dependencies["smol-toml"], "1.9.1");
+  const outdated = JSON.parse(spawnSync("git", ["-C", REPO, "show", `${sha}:packages/outdated/package.json`], { encoding: "utf8" }).stdout);
+  assert.equal(packed.dependencies["@rightkit/outdated"], outdated.version);
+  assert.ok(!names.some((n) => n.includes("/node_modules/")));
   await assert.rejects(packCandidate({ root: REPO, sha, version: "0.0.1", outDir, run }), /expected @rightkit\/release@0\.0\.1/);
+});
+
+test("packCandidate resolves a workspace dependency only from the selected commit", async (t) => {
+  if (spawnSync("pnpm", ["--version"]).status !== 0) return t.skip("pnpm not on PATH");
+  const root = tmp(t);
+  const commit = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const write = (dir, value) => {
+    fs.mkdirSync(path.join(root, dir), { recursive: true });
+    fs.writeFileSync(path.join(root, dir, "package.json"), JSON.stringify(value));
+  };
+  commit("init", "-q");
+  write("packages/release", { name: "@rightkit/release", version: "1.0.0", dependencies: { "@rightkit/outdated": "workspace:*" } });
+  commit("add", ".");
+  commit("commit", "-qm", "missing dependency");
+  const missing = commit("rev-parse", "HEAD");
+  write("packages/outdated", { name: "@rightkit/outdated", version: "2.3.4" });
+  commit("add", ".");
+  commit("commit", "-qm", "bind dependency");
+  const present = commit("rev-parse", "HEAD");
+  write("packages/outdated", { name: "@rightkit/outdated", version: "9.9.9" });
+  const refusedOut = tmp(t);
+  await assert.rejects(packCandidate({ root, sha: missing, version: "1.0.0", outDir: refusedOut }),
+    (error) => error instanceof CanaryInfraError && /cannot resolve @rightkit\/outdated at/.test(error.message));
+  assert.deepEqual(fs.readdirSync(refusedOut), [], "an absent committed sibling produces no archive");
+  const packed = await packCandidate({ root, sha: present, version: "1.0.0", outDir: tmp(t) });
+  assert.equal(packed.dependencies["@rightkit/outdated"], "2.3.4");
 });
 
 // ---------- legs and the whole run ----------

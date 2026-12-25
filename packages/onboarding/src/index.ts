@@ -25,8 +25,10 @@ export type {
 } from "./trial-activation.js";
 export { licenseBackendFromView, licenseStateFromView, signInBackendFromOAuth } from "./adapters.js";
 export type { LicenseViewBackendOptions, LicenseViewClient, LicenseViewLike, OAuthSignInPort } from "./adapters.js";
-export { LEGAL_RECEIPT_COMMANDS, createLegalReceiptThen, createNativeLegalReceiptPort, quitFromLegalGate, reopenLegalAcceptance, resetLegalAcceptance } from "./legal-receipt.js";
+export { LEGAL_RECEIPT_COMMANDS, createLegalReceiptThen, createNativeLegalReceiptPort, legalReceiptPortThen, quitFromLegalGate, reopenLegalAcceptance, resetLegalAcceptance } from "./legal-receipt.js";
 export type { LegalReceiptInvoke, NativeLegalReceiptPortOptions } from "./legal-receipt.js";
+export { LegalReceiptBoundary } from "./legal-receipt-gate.js";
+export type { LegalReceiptBoundaryProps } from "./legal-receipt-gate.js";
 export type * from "./types.js";
 export { useOnboardingPermissions, isWindowsMicStatus, windowsMicPermissionState } from "./permissions-flow.js";
 export type {
@@ -53,7 +55,9 @@ export {
   micCheckView,
   showsMicSetupStatus,
   setupDeviceStepReady,
+  type SetupDeviceStep,
   previewChordKey,
+  platformPreviewChordKey,
   setupControlsReady,
   setupHardwareReady,
   setupModelAdvancePatch,
@@ -114,7 +118,11 @@ export type {
 export { isSetupComplete, readStartupGate, useStartupGate } from "./startupGate.js";
 export type { StartupGatePhase, StartupGateSources, SetupRequirements } from "./startupGate.js";
 export * from "./receipt-acceptance.js";
+export { openSetupUnlessAccepted, rerunSetup, startupStillNeeded, useReopenableSetup } from "./reopen-setup.js";
+export type { RerunSetupOptions, ReopenableSetupOptions } from "./reopen-setup.js";
 export * from "./session-settings.js";
 export * from "./setup-gate.js";
-export { completeHostSetup, useHostLicenseStep, useHostRoster } from "./host-setup.js";
+export { freshSetupProgress, loadSetupProgress, useFeatureSetup, writeSetupSetting, writeSetupSettings, STANDARD_FEATURE_NEEDS, withStandardNeeds, outstandingSetupCount } from "./feature-setup.js";
+export type { SetupFeature, SetupPermission, SetupProgress, SetupSettingsHost, SetupValue, UseFeatureSetupOptions } from "./feature-setup.js";
+export { completeHostSetup, rosterStatusLine, useHostLicenseStep, useHostRoster } from "./host-setup.js";
 export type { HostProStatus, HostRoster, UseHostLicenseStepOptions } from "./host-setup.js";

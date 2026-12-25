@@ -53,6 +53,12 @@ export function flattenNav(groups: readonly NavGroup[]): NavItem[] {
   return groups.flatMap(visibleItems);
 }
 
+/** The label of the destination `id`, for a page title; `fallback` when no row has it. A hidden row still answers. */
+export function navLabel(groups: readonly NavGroup[], id: string, fallback: string): string {
+  for (const group of groups) for (const item of group.items) if (item.id === id) return item.label;
+  return fallback;
+}
+
 /**
  * Roving index for sidebar arrow-key navigation (HeardRight): vertical sidebars use Up/Down,
  * the narrow horizontal rail uses Left/Right; Home/End jump. Returns null when the key is not

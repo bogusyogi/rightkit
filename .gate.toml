@@ -422,6 +422,9 @@ features = "project-budgets"
 [workspace.rightkit-agent-task-journal]
 features = "cli-run,tool-broker"
 
+[workspace.rightkit-contrast]
+features = "engine-commands"
+
 [workspace.rightkit-tauri-shell]
 features = "app-lock,background-update,companion,crash,daemon-host,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,qa-probes,quick-fill,resident-attach,update,update-license,workspace-tools"
 

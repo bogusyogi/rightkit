@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+CHAT_USER="${CHAT_USER:-@SITE_USER@}"
+ALLOW="${ALLOW:-}"
+INBOX=/var/lib/@NAME@-inbox
+BRIDGE=/etc/@NAME@/chat-bridge.json
+@NAME_UPPER@_BIN=/usr/local/bin/@NAME@
+TRUST_FILE="/var/lib/@NAME@/.local/share/@VENDOR@/@PRODUCT@/mesh-send-trust.json"
+DROPIN_DIR=/etc/systemd/system/@NAME@-engine.service.d
+die() { echo "ERROR: $*" >&2; exit 1; }
+as_@NAME@() { runuser -u @NAME@ -- env HOME=/var/lib/@NAME@ "$@"; }
+
+[[ $EUID -eq 0 ]] || die "run as root (sudo env ... bash @NAME@-inbox.sh)"
+id @NAME@ >/dev/null 2>&1 || die "no user @NAME@: run @NAME@-user.sh first"
+id "$CHAT_USER" >/dev/null 2>&1 || die "no user $CHAT_USER: set CHAT_USER"
+[[ -f $BRIDGE ]] || die "$BRIDGE is missing: this box does not run the engine and the chats as different users, so the inbox is not used"
+python3 - "$BRIDGE" "$(id -u "$CHAT_USER")" <<'PY' || die "CHAT_USER is not the chat user of $BRIDGE: the engine would refuse the inbox"
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1])).get("chat_uid") == int(sys.argv[2]) else 1)
+PY
+
+paired_ids() {
+  as_@NAME@ "$@NAME_UPPER@_BIN" device list --json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+rows = d.get("devices", d) if isinstance(d, dict) else d
+for x in rows:
+    if x.get("state") == "active":
+        print(x.get("deviceId", ""))
+'
+}
+
+show_devices() {
+  as_@NAME@ "$@NAME_UPPER@_BIN" device list --json | python3 -c '
+import json, sys
+try:
+    trust = json.load(open(sys.argv[1]))
+except Exception:
+    trust = {}
+d = json.load(sys.stdin)
+rows = d.get("devices", d) if isinstance(d, dict) else d
+print("%-22s %-36s %-9s %-13s %s" % ("name", "device id", "platform", "role", "send trust"))
+for x in rows:
+    if x.get("state") != "active":
+        continue
+    i = x.get("deviceId", "")
+    print("%-22s %-36s %-9s %-13s %s" % (x.get("name"), i, x.get("platform"), x.get("role"), trust.get(i, "ask (default)")))
+' "$TRUST_FILE"
+}
+
+trust_of() {
+  python3 - "$TRUST_FILE" "$1" <<'PY'
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get(sys.argv[2], "ask"))
+except Exception:
+    print("unreadable")
+PY
+}
+
+for id in $ALLOW; do
+  [[ $id =~ ^dev_[0-9a-f]{32}$ ]] || die "ALLOW: '$id' is not a device id (dev_ and 32 lowercase hex characters)"
+done
+if [[ -n $ALLOW ]]; then
+  BEFORE=$(paired_ids) || die "the engine does not answer; start @NAME@-engine, then run this again (nothing was changed)"
+  for id in $ALLOW; do
+    grep -qx "$id" <<<"$BEFORE" || die "ALLOW: $id is not a paired device here (nothing was changed); paired ids:"$'\n'"$BEFORE"
+  done
+fi
+
+GROUP=$(id -gn "$CHAT_USER")
+install -d -m 0750 -o @NAME@ -g "$GROUP" "$INBOX"
+chown @NAME@:"$GROUP" "$INBOX"
+chmod 2750 "$INBOX"
+install -d -m 0755 "$DROPIN_DIR"
+printf '[Service]\nReadWritePaths=%s\n# What the engine writes into the inbox (a folder send) is group-readable.\nUMask=0027\n' "$INBOX" >"$DROPIN_DIR/inbox.conf"
+systemctl daemon-reload
+systemctl restart @NAME@-engine.service
+echo "--- inbox (expect @NAME@:$GROUP 2750)"
+stat -c '%U:%G %a %n' "$INBOX"
+echo "--- chat user can read it, cannot write it"
+runuser -u "$CHAT_USER" -- ls "$INBOX" >/dev/null && echo "ok: can list" || echo "FAILED: cannot list"
+runuser -u "$CHAT_USER" -- touch "$INBOX/.probe" 2>/dev/null && { rm -f "$INBOX/.probe"; echo "WARNING: chat user can write"; } || echo "ok: cannot write"
+systemctl is-active @NAME@-engine.service || true
+
+echo "--- waiting for the engine"
+UP=""
+for _ in $(seq 1 30); do paired_ids >/dev/null 2>&1 && { UP=1; break; }; sleep 2; done
+[[ -n $UP ]] || die "the engine does not answer after the restart; the inbox is made, no device was changed. See: journalctl -u @NAME@-engine -n 30"
+echo "--- paired devices"
+show_devices
+for id in $ALLOW; do
+  grep -qx "$id" <<<"$(paired_ids)" || die "ALLOW: $id is not paired after the restart; nothing set for it"
+  as_@NAME@ "$@NAME_UPPER@_BIN" share trust set "$id" allow --yes || die "setting $id to allow failed"
+  [[ $(trust_of "$id") == allow ]] || die "$id was not recorded as allow in $TRUST_FILE (trust now: $(trust_of "$id"))"
+  echo "ok: $id set to allow"
+done
+if [[ -n $ALLOW ]]; then
+  echo "--- paired devices after"
+  show_devices
+fi
+echo "--- done: a Send from an allowed or owner-marked computer now lands in $INBOX"

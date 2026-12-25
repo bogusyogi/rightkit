@@ -24,6 +24,9 @@ export interface SecureList {
   spentCents?: Record<string, number>;
 }
 
+/** What a save answers: the stored item, or that the owner closed the host's dialog. */
+export type SecureSaved = SecureItem | { cancelled: true };
+
 export interface SecureBoxClient {
   list(): Promise<SecureList>;
   remove(id: string): Promise<unknown>;
@@ -193,7 +196,7 @@ export const heldNotes = (t: SecureBoxLabels, caps: Caps | null, auto: number | 
   ].filter((n): n is string => n !== null).join(" ");
 
 /** The draft of one spending cap: the text typed, the problem with it, and the save that writes whole cents. */
-export function useCapDraft(s: SettingValues, set: SetSetting, k: string, t: Pick<SecureBoxLabels, "capInvalid">) {
+export function useCapDraft(s: SettingValues, set: SetSetting, k: string, t: Pick<SecureBoxLabels, "capInvalid" | "noAmount">) {
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const save = () => {
@@ -203,7 +206,11 @@ export function useCapDraft(s: SettingValues, set: SetSetting, k: string, t: Pic
     setDraft(null);
     set(k, cents);
   };
-  return { shown: k in s, current: typeof s[k] === "number" ? (s[k] as number) : undefined, draft, setDraft, problem, save };
+  const current = typeof s[k] === "number" ? (s[k] as number) : undefined;
+  const shownText = current !== undefined ? dollars(t, current) : "";
+  /** Something is typed that differs from what is saved. */
+  const canSave = draft !== null && draft !== shownText;
+  return { shown: k in s, current, shownText, draft, setDraft, problem, save, canSave };
 }
 
 /** The draft of the login managers: one per line, written back in the shape the host published it in. */
@@ -224,6 +231,8 @@ export interface SecureBoxGroupState {
   /** Whether the host publishes any of the box's keys on this platform. */
   published: boolean;
   toolsOn: boolean;
+  /** The other password managers need saved logins as well as the tools switch. */
+  managersBlocked: boolean;
   items: SecureItem[];
   caps: (SecureList & Caps) | null;
   data: SecureList | null;
@@ -342,9 +351,12 @@ export function useSecureBox({ s, keys, client, errorText: message, labels: t }:
   const auto = toCents(autoD), monthCents = toCents(monthD);
 
   return {
-    published, toolsOn, items, caps, data, mode, busy, problem, status,
+    published, toolsOn, managersBlocked: !toolsOn || !Boolean(s[keys.logins]), items, caps, data, mode, busy, problem, status,
     label, setLabel, host, setHost, zip, setZip, maxD, setMaxD, autoD, setAutoD, monthD, setMonthD,
     virtual, setVirtual, withTotp, setWithTotp, target, pin, setPin, auto, monthCents,
     reset, open, saveLogin, saveTotp, saveCard, remove,
   };
 }
+
+/** The longest text each secure-box field takes. */
+export const SECURE_BOX_LIMITS = { pin: 64, label: 64, zip: 10 } as const;

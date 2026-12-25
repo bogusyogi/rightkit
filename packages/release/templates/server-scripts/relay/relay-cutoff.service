@@ -1,0 +1,7 @@
+[Unit]
+Description=@VENDOR@ relay byte-budget cutoff
+
+[Service]
+Type=oneshot
+ExecStart=@BIN_DIR@/relay-cutoff.sh
+StateDirectory=@CUTOFF_STATE_NAME@

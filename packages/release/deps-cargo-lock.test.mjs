@@ -11,7 +11,8 @@ import { cargoUpdateArgv, parsePins, runCargoLockCommand, updateCargoLock } from
 const ORIGINAL_LOCK = "version = 4\n# before\n";
 
 // Real git fixtures under the scratch volume (never the workspace root); the cargo runner is always a fake.
-const scratchRoot = existsSync("/Volumes/D/scratch") ? "/Volumes/D/scratch" : os.tmpdir();
+// Resolved, so a Windows host with a folder of that name on its current drive answers with the drive letter the tool reports.
+const scratchRoot = existsSync("/Volumes/D/scratch") ? path.resolve("/Volumes/D/scratch") : os.tmpdir();
 const git = (args, cwd) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] }).toString();
 
 function fixture(t) {

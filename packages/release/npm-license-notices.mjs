@@ -84,11 +84,13 @@ export function completeProductionGroups(groups, closure, loadAll, exclude = ["@
 export function renderNpmNotices({ productName, depsHash, lockHash, packages, readNames = (dir) => readdirSync(dir), readText = (file) => readFileSync(file, "utf8") }) {
   let fallbackCount = 0;
   const sections = packages.map((entry) => {
-    const packageRoot = entry.paths[0];
-    const files = readNames(packageRoot).filter((name) => /^(?:license|copying|notice)(?:[._-]|$)/i.test(name)).sort();
+    // Each installed version has its own folder and may carry its own text; the same file is shown once.
+    const files = entry.paths.flatMap((root) => readNames(root)
+      .filter((name) => /^(?:licen[cs]e|copying|notice)(?:[._-]|$)/i.test(name)).sort()
+      .map((name) => `<h3>${escapeHtml(name)}</h3><pre>${escapeHtml(readText(path.join(root, name)))}</pre>`));
     let texts;
     if (files.length) {
-      texts = files.map((name) => `<h3>${escapeHtml(name)}</h3><pre>${escapeHtml(readText(path.join(packageRoot, name)))}</pre>`).join("\n");
+      texts = [...new Set(files)].join("\n");
     } else {
       const fallback = SPDX_FALLBACK_TEXT[entry.license];
       if (!fallback) {

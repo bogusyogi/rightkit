@@ -80,6 +80,17 @@ export function createNativeLegalReceiptPort({ invoke, commands }: NativeLegalRe
   };
 }
 
+/** `port` with a follow-up after each created receipt, awaited before `create` resolves. Its failure is ignored. */
+export function legalReceiptPortThen(port: LegalReceiptPort, after: () => Promise<unknown>): LegalReceiptPort {
+  const { create } = port;
+  if (!create) return port;
+  return {
+    ...port,
+    create: (request: LegalReceiptCreateRequest) =>
+      createLegalReceiptThen({ create: (next) => create.call(port, next) }, request, [after]),
+  };
+}
+
 /**
  * Re-opens the agreement: the stored acceptance stops counting, so the gate shows as a re-acceptance on the next mount of
  * `Onboarding`. The old record (and the app's receipt) stays until the user agrees again; agreeing creates the new receipt and
@@ -114,17 +125,18 @@ export async function resetLegalAcceptance({ settings, legalReceipt }: { setting
 
 /**
  * Records an acceptance, then runs the follow-up steps in order, ignoring their failures (`false` skips one).
- * A failed receipt rejects and no step runs.
+ * Resolves with what `create` resolved. A failed receipt rejects and no step runs.
  */
-export async function createLegalReceiptThen(
-  port: { create(request: LegalReceiptCreateRequest): unknown },
+export async function createLegalReceiptThen<Created>(
+  port: { create(request: LegalReceiptCreateRequest): Created },
   request: LegalReceiptCreateRequest,
   followUps: ReadonlyArray<false | (() => Promise<unknown>)> = [],
-): Promise<void> {
-  await port.create(request);
+): Promise<Awaited<Created>> {
+  const created = await port.create(request);
   for (const step of followUps) {
     if (step) await step().catch(() => undefined);
   }
+  return created;
 }
 
 /** Quits the app, swallowing a refused exit so the gate stays up. */

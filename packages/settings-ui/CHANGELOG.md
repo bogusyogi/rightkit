@@ -1,6 +1,46 @@
 # Changelog
 
-## 0.8.3
+## Unreleased
+- Rules moved from an app, additive, not compiled: `./rows-logic` `offeredWhenPublished`, `subSettingsShown` (now behind `windowManagementView().shown`), `onWindowsHost` and `numberBounds`; `./window-shortcuts-logic` `shortcutsReset`; `./account-logins-logic` `providerShortName`.
+
+- `./headless` `HISTORY_RETENTIONS`, `dictationLanguageOptions` (no `yue`), `pushToTalkKeys` and the type `PushToTalkKey`. Moved from an app; additive. Not compiled.
+- Rules moved from an app, additive, not compiled: `createProtectedSettings().needsOwner`; `./account-logins-logic` `ALL_MODELS_WINDOW` (now the default of `claudeColumns` and `claudeWindows`), `standardWindow` and `durationStep`; `./window-shortcuts-logic` `windowManagementView`.
+- Rules moved from an app, additive, not compiled: `./rows-logic` `dependentChoice`, a choice's declared default and its disabling while the switch it depends on is off.
+- Rules moved from an app, additive, not compiled: `useOwnerPinEntry().cancel`, which clears the typed PIN and leaves PIN setting before the host closes the card.
+- `useUpdates().restart`: asks the client again for the restart that did not happen after an install, for a host's `onRestart`. Moved from an app. Additive, not compiled.
+- `useSettingsPage` takes `entrySections`: a row `sectionFor` does not place opens the section whose `entries` list it, so a host no longer names the standard sections' rows itself. Additive. Written, not compiled.
+- Rules moved from an app, additive, not compiled: `useHostLogView`, `correctionStart`, `useFactProfile().canAnswer`.
+- Dictation page rules moved from an app, additive, not compiled: `DEFAULT_HISTORY_RETENTION`, `dictationLanguagePick`, `micAccessRow`, `useKeyRows().row`, `useDraftCommit` of any value with `commitValue`, `useHostRead` `onOpen`, `useScrollToAnchor`, `isCustomChord`.
+- Rules moved from an app, additive, not compiled: `offersKeyReplace`, `publishedSwitch`, `publishedText`; `./nearby-share-logic` `chatSwitchOffered`, and `unverified`, `canForget` on `trustRowFacts`.
+- Rules moved from an app, additive, not compiled: `./account-logins-logic` `cachedAt`, `canForget`, `accountActions`; `needsInputMonitoring`; `rowPresence`; `updatesView().restore`.
+- Rules moved from an app, additive, not compiled: `./remote-approvals-logic` `decisionPin`, and `canDecide`, `canApprove`, `approve`, `lacksPin` from `useRemoteApprovals`; `notSavedText`; `useOwnerPinEntry` `ready` and `submit`; `useCapDraft` `shownText` and `canSave` (its words now take `noAmount` too).
+- Added, moved from a host, not built or run: `formatFileSize`, the 1024-based size a media list shows (`formatBytes` stays 1000-based).
+- `useModelUpdateTriggers` takes `onNavigateRequest`, run when a navigation request names the prompt's model, so a host no longer matches that request a second time. Additive. Written, not compiled.
+- Fix: `licenseSection`: `onActivated` fired after "Verify purchase" on an active licence. It now follows an activation only; `useLicenseSection` takes `onActivated`.
+- `useDeviceKeySync`: `keyElsewhere` after `createKey` is refused with `sync_key_elsewhere`, and `replaceKey`, from the optional `DeviceKeySyncClient.replaceKey`, for a key that is lost; the next status read drops the offer. Moved from an app (bogusyogi/prana#774). Additive, not compiled.
+- Rules moved from an app, not compiled: `./remote-access-logic` `remoteSwitchBlocked`; `switchOn`; `requestPermission`; `SECURE_BOX_LIMITS` and `useSecureBox().managersBlocked`; `VOCABULARY_LIMITS`; `defaultDictationChords`, `polishSwitchBlocked`, `useLocalModelStep`; `chatSwitchOn`, `hookDeliveryMode`; `useDeviceKeySync().untold` with `revokeUntold`.
+## 0.9.1
+
+- Fix: `licenseSection`: a first licence read that fails no longer shows "Free", the plan panel or the purchase row. The status says the licence is unknown; the key row keeps the read's error.
+- `licenseSection` `firstRead`: the body waits for the first view, shows a failed start's fixed text or the disabled-build notice, and `frame` wraps it. Moved from an app. Additive.
+- `LicenseLabels.activeDetail` receives a third argument, `pro`. Additive.
+- `ManualDownloadRow` and `UpdatesAdapter.manualDownload`: the row that offers a staged manual download. Moved from an app; needs `@rightkit/app-update` 0.4.13 for its update flow. Additive.
+- `aboutSection`, `legalSection` and `licenseSection` return `StaticSettingsSection`: `render()` takes no settings context. Additive.
+
+## 0.9.0
+- `diagnosticsSection` takes `extra` (app rows after the body), and `apiKeys` takes `hideWhenEmpty`, which `standardSections` reads to leave the API keys section out while it has no slots. Both additive; unset, nothing changes. Written, not compiled. `licenseSection` takes `onActivated`.
+- `licensePlanSlot`, `deviceSyncRows` and `useStoredPrefs`: which plan slot a licence state shows, the display rules of the sync, consent and Pro-resolution rows, and the hook over a `createStoredPrefs` store. The host passes its words and elements. Moved from an app; additive. Written, not compiled.
+- Rules a host page had written itself: `useSpeechModels` `altActive` / `isLanguageActive`, `canAdd` on `useVocabulary` and `useKeyValueList`, `useProviderKeys` `canSave`, `useDeveloperTools` `showCaptures`, `onEnterKey` takes an Escape action; `./headless`: `transcriptCleanupFor`, `smartPolishAvailable`. Additive. Not compiled.
+- Fix: `createPatchedSettings`: a slow answer from the host no longer puts older settings back on screen. Before, the next edit of a list, such as voice snippets, saved the older list and deleted an entry. A refused change puts back only its own key, to what the host last answered or a later load read, and a later load does not remove its message. A list a load could not replace is read again after the save is answered.
+- Fix: `useSettingsController` / `createRevisionedSettings`: a refused change, such as a folder that is not allowed, no longer stays on the page as if it was saved. An edit made while a conflict is being read again stays on the page once saved.
+- Fix: `useRemoteApprovals`: "wrong PIN" stays until the next decision or until its request leaves the list; reading the list again removed it at once. A failed read of the list is shown before it.
+- `deviceOwnerProof` answers `pinOnly` without asking the host, an unreadable signature fails without being quoted, `windowState` gives `percent`, and `phaseProblem` and the `SecureSaved` type are new. Additive. Written, not compiled.
+- `createProtectedSettings` (owner-only settings behind the platform check or a PIN), `recoverOwnerPin`, `quietSign` and `hasErrorCode`; `micSelectOptions` takes its two marker words as optional. Moved from an app; additive. Written, not compiled.
+- The logic of a desktop host's settings pages, moved from an app: owner signing (`signOwnerChallenge`, `deviceOwnerProof`, `bindOwnerKey`), coded errors, shortcut rebinding, model lanes, the command catalogue, account freshness, nearby-sharing commands, launcher list edits, and the types and rules of the fact, review and key-sync pages. Additive. Written, not compiled.
+- **Breaking**, fix: `useHistoryKey` asks before a shorter period deletes records: `confirmRetention`, `acceptRetention` and `cancelRetention`. `HistoryKeyClient.setRetention` takes `mayDelete` and resolves a `HistoryRetentionChange`.
+- Fix: after a refused, cancelled or failed change `useHistoryKey` shows the period the host has stored, also after quick changes in a row.
+- `mergeSections` throws when the standard sections repeat an id, as it already did for the app's sections. An app section that repeats a standard id still replaces it.
+- `createStoredPrefs` gives `subscribe`: a mounted screen hears of preferences saved in the same window. Additive.
 - `headsetReplacement`: the microphone used in place of a Bluetooth headset. Moved from an app. Additive.
 - `useSettings`: after a switch of `backend`, a late write failure on the old one no longer replaces the new one's own error.
 - `useSettingsController`: `bridgeOn`, true only when both Apple sync channels are on. Additive.
@@ -10,6 +50,7 @@
 - `./rows-logic`, `./permissions-logic`, `./account-logins-logic`, `./order-rows-logic`, `./window-shortcuts-logic`, `./service-rows-logic`, `./service-updates-logic`, `./pin-rows-logic`, `./path-lists-logic`, `./nearby-share-logic`, `./launcher-lists-logic`, `./secure-box-logic`, `./owner-pin-logic`, `./remote-approvals-logic`: the state, rules and calls behind those settings rows and cards. The host passes the client and keeps markup, classes and words. Moved from an app. Additive.
 - `./headless`: `createPatchedSettings`, accelerator capture, `useMicrophoneAccess`, `useDownloadProgress`, `useKeyRows`, `useHistoryKey`, `useImportPreview` and `isMissingCommand`. Moved from an app. Additive.
 - `./headless`: `useHostRead`, `useHostAction`, `useReviewQueue`, `useDeviceKeySync` and `useFactProfile`: the logic of a context engine's review, key sync and profile pages. The host supplies the client and the wording. Moved from an app. Additive.
+- `modelStoreCommands`: its `status` and `ensure` over the shell's model store commands. Additive.
 - `createModelStoreBackend`: the Models section over a shared model store, with the host's words. Additive (bogusyogi/rightkit#1471).
 - `./headless`: `useDraftCommit`, a field draft that is saved on the host's commit. Additive.
 - `errText` is exported from `./core`: the text of a rejection (`Error`, host error envelope or any value). Additive.

@@ -24,6 +24,8 @@ export interface UseModelUpdateTriggersOptions {
   takeRequest(): Promise<boolean>;
   /** The store's `open`. */
   open(info?: { modelLabel?: string; downloadBytes?: number }): void;
+  /** A navigation request named this backend's model (a settings page that shows it starts over). */
+  onNavigateRequest?(): void;
 }
 
 export function useModelUpdateTriggers(options: UseModelUpdateTriggersOptions): void {
@@ -43,7 +45,9 @@ export function useModelUpdateTriggers(options: UseModelUpdateTriggersOptions): 
   useEffect(() => {
     const un = ref.current.listen<Record<string, string | undefined>>(navigateEvent, (p) => {
       const o = ref.current;
-      if (p?.[o.navigateField] === o.backend) o.open();
+      if (p?.[o.navigateField] !== o.backend) return;
+      o.open();
+      o.onNavigateRequest?.();
     });
     return () => void un.then((f) => f()).catch(() => undefined);
   }, [navigateEvent]);

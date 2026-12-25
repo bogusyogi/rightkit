@@ -15,6 +15,7 @@ export type {
   RecognitionCheckStart,
   UseRecognitionCheckOptions,
 } from "./recognition-check.js";
+export { micMeterFree } from "./recognition-check.js";
 export { useSetupRecording } from "./setup-recording.js";
 export type {
   MicCheckState,
@@ -24,7 +25,7 @@ export type {
   ShortcutKind,
   UseSetupRecordingArgs,
 } from "./setup-recording.js";
-export { clampMicLevel, micMeterActiveBars, micMeterBarHeight, useMicLevel } from "./mic-meter.js";
-export type { MicLevelSubscribe, MicMeterBarShape } from "./mic-meter.js";
+export { clampMicLevel, micMeterActiveBars, micMeterBarHeight, useMicLevel, useMicMeter } from "./mic-meter.js";
+export type { MicLevelSubscribe, MicMeterBarShape, MicMeterReading, UseMicMeterOptions } from "./mic-meter.js";
 export { platformPttMatcher, resolvePttKey } from "./ptt.js";
 export type { PlatformPttMatchers, ResolvePttKeyConfig } from "./ptt.js";

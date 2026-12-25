@@ -1,0 +1,23 @@
+[Unit]
+Description=@PRODUCT@ device mesh relay (iroh-relay 1.3.0, @RELAY_ISSUE@)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@RELAY_USER@
+Group=@RELAY_USER@
+ExecStart=/usr/local/bin/iroh-relay --config-path @CONFIG_DIR@/relay.toml
+Restart=on-failure
+RestartSec=5
+Environment=RUST_LOG=info
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=@CONFIG_DIR@
+MemoryMax=512M
+CPUQuota=100%
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

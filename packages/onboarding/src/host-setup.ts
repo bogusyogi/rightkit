@@ -119,6 +119,11 @@ export function useHostRoster<Model extends { id: string }>({
   return { models, error, chosenSelectable };
 }
 
+/** The line a host's last setup step shows: a model roster that failed to load matters more than the connection. */
+export function rosterStatusLine(rosterError: string | null, connectionStatus: string | null | undefined): string {
+  return rosterError ?? connectionStatus ?? "";
+}
+
 /** Tells the host setup is done, drops the stored progress (and the host's own keys) and closes the window. */
 export async function completeHostSetup({
   settings,

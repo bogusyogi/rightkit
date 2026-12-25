@@ -1560,7 +1560,7 @@
     {
       "package": "rightkit-contrast",
       "capability": "color-contrast",
-      "summary": "WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours",
+      "summary": "WCAG relative luminance, contrast ratio, readable ink on a background, pair audits and OKLCH conversion for sRGB colours",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -3592,6 +3592,17 @@
       "package": "rightkit-media-pipeline",
       "capability": "media-production-pipelines",
       "summary": "Named production pipelines and campaign production stack; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-media-services",
+      "capability": "media-services",
+      "summary": "Service hub core: registry validation, embedded-service lifecycle, hard caps, deadline eviction and the one owner of who may play.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [

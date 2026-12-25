@@ -3,12 +3,14 @@ import { formatChord as formatChordFor, normalizePlatform, type FormatChordOptio
 export { normalizePlatform, platformInitializationScript, type FormatChordOptions, type Platform } from "./format.js";
 export { blockNativeContextMenu } from "./context-menu.js";
 export { mmss, relativeTimeFrom } from "./time.js";
+export { formatUnixDate, formatUnixDateTime } from "./stamp.js";
 export * from "./toast.js";
 export {
   isMacPttKeyEvent,
   isWindowsPttKeyEvent,
   pushToTalkChord,
   pushToTalkCopy,
+  pushToTalkKeyName,
   pushToTalkSendGesture,
   type PushToTalkLabels,
 } from "./ptt.js";
@@ -140,6 +142,11 @@ function resolvePlatform(): Platform {
 /** Display tokens for a canonical chord. `platform` defaults to the detected platform. */
 export function formatChord(chord: string, platform: Platform = getPlatform(), options: FormatChordOptions = {}): string[] {
   return formatChordFor(chord, platform, options);
+}
+
+/** The system's file manager, as "Show in …" names it. */
+export function fileManagerName(platform: Platform = getPlatform()): "Finder" | "Explorer" {
+  return platform === "macos" ? "Finder" : "Explorer";
 }
 
 export function platformCapabilities(platform: Platform = getPlatform()) {

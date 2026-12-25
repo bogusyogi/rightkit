@@ -110,6 +110,21 @@ test("partial GitHub add-on release uploads only missing assets then verifies al
   assert.equal(result.status, "resumed-verified"); assert.deepEqual(uploads, ["second"]);
 });
 
+test("GitHub release is created at the sealed commit, not at the branch head", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "right-release-target-")); const asset = path.join(root, "membrane.zip"); writeFileSync(asset, "one");
+  const sealedCommit = "0123456789abcdef0123456789abcdef01234567"; const created = [];
+  const run = (_command, args) => {
+    if (args[0] === "repo") return JSON.stringify({ visibility: "PUBLIC" });
+    if (args[0] === "release" && args[1] === "view") return { ok: false, error: "not found" };
+    if (args[0] === "release" && args[1] === "create") { created.push(args); throw new Error("stop after create"); }
+    throw new Error(`unexpected call: ${args.join(" ")}`);
+  };
+  const plan = { kind: "addon", commit: sealedCommit, publicationArtifacts: captured([asset]), manifest: { files: [] }, sealedDir: root, tag: "immutable", assets: [asset], manifestUrl: "https://example.test/manifest", notes: "notes", notesFile: path.join(root, "notes.md"), title: "t" };
+  assert.throws(() => publishGitHubRelease(plan, { repo: "Orthic-Labs/Membrane", run }), /stop after create/);
+  assert.equal(created.length, 1);
+  assert.equal(created[0][created[0].indexOf("--target") + 1], sealedCommit);
+});
+
 function directFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "right-release-direct-github-"));
   const archive = path.join(root, "cutright-windows-x86_64.zip");

@@ -1,7 +1,23 @@
 # Changelog
+## Unreleased
+- `useHashTarget` runs `watchHashTarget` (module level, same behaviour), now tested. Not run.
+- `cssVar(name, fallback)`: a CSS custom property's value on the document root. `showStartFailure` is exported from the root entry. Additive. Written, not compiled.
+- `useHashTarget(hash, run)` (`./headless`): runs on mount while the hash matches and on each change to it. `isThemeChoice(value)`: a stored value is a theme choice. Rules moved from a host app; additive. Written, not compiled.
+- `useContextMenu` returns `reopen(context)`: opens again where the menu last opened, for a second step such as a confirmation. Moved from a host app; additive. Written, not compiled.
+- `useStoredThemeChoice(store)` (`./react`): a picker reads the stored choice instead of mirroring it. Moved from a host app; additive. Written, not compiled.
+
+## 0.9.5
+
+- `bootstrapWindows({ failureMessage })` (`./react`): a start that throws writes the host's words into the mount element as an alert and throws the error on. `navLabel(groups, id, fallback)`: the label of a destination, for a page title. Moved from RightPass; additive. Written, not compiled.
+- `ToastViewport`: the `renderRow` context has `act()`, which runs the toast's action once and dismisses the row, and does nothing while the row is leaving. Moved from a host app; additive. Written, not compiled.
 
 ## 0.9.4
+- Written, not compiled. `Popover` and `ContextMenu` take `isolateClicks`: clicks in the panel stop at the panel, so they do not reach the React handlers of the element that opened it. Default false; additive.
+- `./headless`: `ignoreHeldEnter`, the key handler of a button that asks to be clicked again to confirm. Moved from a host app; additive. Written, not compiled.
+- `./headless`: `catalogHasNoMatch`. Additive. Not compiled.
+- Fix: a forked conversation never takes the id of a removed one, and a row whose parent was removed is still listed. Written, not compiled.
 
+- `./headless`: `useHubSection`, `useHubMode`, `useStateCues` and `useConversationList` with `arrangeList` and `needsYouCount`; `./react`: `useCanvasAnimation`. Moved from an app; additive. Written, not compiled.
 - `dictationCueFor`, `dictationErrorRules` (`./headless`) and `useFeatureReelPlayback` `regionProps`. Moved from a host app; additive. (bogusyogi/heardright#349)
 - `runWhenIdle`. Additive.
 - `readKept` and `writeKept`: a string kept in the webview across reloads, stored as written. Moved from an app. Additive.

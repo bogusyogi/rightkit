@@ -38,6 +38,8 @@ export interface UseLicenseSectionOptions {
   notAcceptedMessage?: string;
   /** Fired with the view once activate or deactivate succeeds (after a deactivation, the view the client returned). */
   onChange?: (view: LicenseView | null) => void;
+  /** Fired after `onChange` when `activate()` returns an active licence; never for a read, a verify or a deactivation. */
+  onActivated?: () => void;
 }
 
 export interface UseLicenseSectionResult {
@@ -169,7 +171,8 @@ export function useLicenseSection(options: UseLicenseSectionOptions): UseLicense
         const view = await client.activate(key.trim());
         if (mounted.current) {
           apply(view);
-          if (view.status !== "active") {
+          if (view.status === "active") opts.current.onActivated?.();
+          else {
             const keyText = opts.current.notAcceptedMessage ?? licenseMessage("keyNotAccepted");
             setError(view.message === "none" || view.message === "keyNotAccepted" ? keyText : licenseMessage(view.message));
           }

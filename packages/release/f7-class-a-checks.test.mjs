@@ -128,10 +128,29 @@ test("rightkit-signing-agent validates and executes probe requests without leaki
       }
       if (cmd === "/usr/bin/security" && args[0] === "show-keychain-info") return { status: 0, stdout: "", stderr: "" };
       if (cmd === "/usr/bin/security" && args[0] === "find-generic-password") return { status: 0, stdout: "SECRET_SHOULD_NOT_LEAK", stderr: "" };
+      if (cmd === "/usr/bin/xcrun") return { status: 0, stdout: "{}", stderr: "" };
       return { status: 1, stdout: "", stderr: "" };
     },
   });
   assert.deepEqual(res, { schema: 1, ok: true, hasDeveloperId: true, keychainOk: true, notaryOk: true });
+
+  // A stored profile Apple refuses is not confirmed; the pinned identity and updater key are answered without reading the key.
+  const calls = [];
+  const asked = validateSigningRequest({ schema: 1, token, type: "probe", profile: "notary-hr", identity: "Developer ID Application: Other (TEAM)", updaterKey: true }, { roots: [] });
+  const refused = executeSigningRequest(asked, {
+    home: "/Users/test", username: "tester",
+    run: (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if (args[0] === "find-identity") return { status: 0, stdout: '  1) ABC "Developer ID Application: Test (TEAM)"\n', stderr: "" };
+      if (cmd === "/usr/bin/xcrun") return { status: 1, stdout: "", stderr: "HTTP status code: 401" };
+      return { status: args[0] === "find-generic-password" ? 44 : 0, stdout: "", stderr: "" };
+    },
+  });
+  assert.equal(refused.notaryOk, false);
+  assert.equal(refused.identityOk, false);
+  assert.equal(refused.updaterKeyOk, false);
+  assert.ok(calls.every((call) => !call.includes("-w")));
+  assert.throws(() => validateSigningRequest({ schema: 1, token, type: "probe", updaterKey: "yes" }, { roots: [] }));
 });
 
 test("NN-30: smol-toml load failures are rethrown, genuine TOML parse errors are not load errors", async () => {

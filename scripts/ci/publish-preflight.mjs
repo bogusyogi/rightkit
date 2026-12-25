@@ -16,7 +16,7 @@ export const PUBLISH_ROUTE_CHECKS = Object.freeze([
 // first; where it is installed already this is a no-op.
 export const PUBLISH_ROUTE_SUITES = Object.freeze([
   ["rustup", ["toolchain", "install"]],
-  ["node", ["--test", "packages/release/*.test.mjs", "packages/release/gate/*.test.mjs"]],
+  ["node", ["packages/release/scripts/run-tests.mjs", "gate-admission-fill.test.mjs"]],
   // @rightkit/ci publishes through this route too and renders every app's CI workflows. No job ran its suite on
   // a pull request or a push either (rightkit#2261: two failures stood on main unseen). It needs node and pnpm
   // only (pack-smoke packs the package), and takes about a second.

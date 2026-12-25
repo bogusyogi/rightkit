@@ -53,3 +53,46 @@ export function useListDraft(s: SettingValues, set: SetSetting, k: string) {
   });
   return { ...field, list };
 }
+
+/** A list setting published as an array, else `fallback`. */
+export const listSettingOr = (v: unknown, fallback: string[]): string[] => (Array.isArray(v) ? (v as string[]) : fallback);
+
+/** The items the host offers; all of them when it does not say. */
+export const offeredItems = <T extends { id: string }>(items: readonly T[], offered: unknown): T[] =>
+  items.filter((item) => !Array.isArray(offered) || offered.includes(item.id));
+
+/** An item named in `needs` is offered only once the host publishes the setting it names; the others always are. */
+export const offeredWhenPublished = <T extends { id: string }>(items: readonly T[], values: object, needs: Readonly<Record<string, string>>): T[] =>
+  items.filter((item) => {
+    const key = needs[item.id];
+    return key === undefined || key in values;
+  });
+
+/** The settings under a parent setting show while it is on, and a search finds them while it is off. */
+export const subSettingsShown = (parent: unknown, searching: boolean): boolean => Boolean(parent) || searching;
+
+/** True where the page or the host says it runs on Windows. */
+export const onWindowsHost = (page: boolean, reported: unknown): boolean => page || reported === "windows";
+
+/** A number row's limits: the row's own, then the setting's declared ones, else the safe integers. */
+export const numberBounds = (own: { min?: number; max?: number }, spec: { min?: number; max?: number } | undefined): { min: number; max: number } => ({
+  min: own.min ?? spec?.min ?? Number.MIN_SAFE_INTEGER,
+  max: own.max ?? spec?.max ?? Number.MAX_SAFE_INTEGER,
+});
+
+/** Whether the host on `platform` is expected to publish a setting. */
+export const publishedOn = (spec: { publishedBy: string } | undefined, platform: string): boolean =>
+  spec !== undefined && (spec.publishedBy === "both" || spec.publishedBy === platform);
+
+/** A setting's row: shown once published, "unpublished" where this platform's host should publish it and has not, else hidden. */
+export const rowPresence = (values: object, key: string, spec: { publishedBy: string } | undefined, platform: string): "shown" | "unpublished" | "hidden" =>
+  key in values ? "shown" : publishedOn(spec, platform) ? "unpublished" : "hidden";
+
+/** A switch that reads its declared default until the host publishes a value: anything but `false` is on. */
+export const switchOn = (published: unknown, declared: unknown): boolean => (published ?? declared) !== false;
+
+/** A choice that depends on a switch: it reads its declared default while the host publishes none or an empty one, and cannot be changed while the switch is off. */
+export const dependentChoice = (published: unknown, declared: unknown, on: boolean): { value: string; disabled: boolean } => ({
+  value: String(published || declared || ""),
+  disabled: !on,
+});

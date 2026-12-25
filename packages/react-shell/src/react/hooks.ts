@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ThemeStorage } from "../theme.js";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ThemeChoice, ThemeStorage, ThemeStore } from "../theme.js";
 
 /* Focus and dismiss hooks live in @rightkit/platform-ui/headless (no app-shell peer needed). */
 export { useFocusTrap, useLatest, useModalDismiss } from "@rightkit/platform-ui/headless";
@@ -76,4 +76,38 @@ export function usePersistedState<T>(key: string | null, initial: T, options: Pe
     [key],
   );
   return [value, set];
+}
+
+/**
+ * Draws a canvas frame by frame: `paint` gets a time that starts at `start` and grows by `step` each frame. While the
+ * system asks for reduced motion it draws one still frame instead. Put the returned ref on the canvas.
+ */
+export function useCanvasAnimation(paint: (context: CanvasRenderingContext2D, time: number) => void, { start = 0, step }: { start?: number; step: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef(paint);
+  latest.current = paint;
+  const time = useRef(start);
+  const still = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useEffect(() => {
+    const context = canvas.current?.getContext("2d");
+    if (!context) return;
+    if (still) {
+      latest.current(context, time.current);
+      return;
+    }
+    const draw = () => {
+      latest.current(context, time.current);
+      time.current += step;
+      frame = requestAnimationFrame(draw);
+    };
+    let frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [still, step]);
+  return canvas;
+}
+
+/** The choice kept by a `createThemeStore` store, read again each time the store reports it, and its save. */
+export function useStoredThemeChoice(store: Pick<ThemeStore, "read" | "save" | "subscribe">): [ThemeChoice, (choice: ThemeChoice) => void] {
+  const choice = useSyncExternalStore(store.subscribe, store.read, store.read);
+  return [choice, store.save];
 }

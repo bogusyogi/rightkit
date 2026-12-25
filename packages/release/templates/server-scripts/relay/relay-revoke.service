@@ -1,0 +1,9 @@
+[Unit]
+Description=Cut live relay connections when an admitted key is removed
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=@BIN_DIR@/relay-revoke.sh
+StateDirectory=@REVOKE_STATE_NAME@
+StateDirectoryMode=0700

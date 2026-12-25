@@ -357,6 +357,20 @@ test("the updates adapter maps a current result and refuses an install with noth
   assert.deepEqual(await adapter.install(), { kind: "error", message: "No update is ready to install. Check for updates first." });
 });
 
+test("the updates adapter offers the staged manual download", async () => {
+  const { flow, opened } = harness({
+    rightkit_update_check: () => { throw new Error("network down"); },
+    rightkit_update_release_status: releaseStatus("0.2.1"),
+  });
+  const adapter = flow.createUpdatesAdapter();
+  assert.equal(adapter.manualDownload.pending(), false);
+  await adapter.check();
+  assert.equal(adapter.manualDownload.pending(), true);
+  await adapter.manualDownload.open();
+  assert.equal(opened.length, 1);
+  assert.ok(opened[0].endsWith("/mac/current/Example.dmg"), opened[0]);
+});
+
 test("the background check announces an eligible update only", async () => {
   const eligible = harness({ rightkit_update_check: checkAvailable() }).flow;
   assert.deepEqual(await eligible.checkForBackgroundUpdate(), { version: "0.2.0", tier: "patch" });

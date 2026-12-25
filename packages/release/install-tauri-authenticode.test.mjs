@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { spawnSync } from "./background-process.mjs";
-import { classifyStagedFiles, installTauriAuthenticode } from "./install-tauri-authenticode.mjs";
+import { classifyStagedFiles, configSidecarNames, installTauriAuthenticode } from "./install-tauri-authenticode.mjs";
 import { endRun, startRun } from "./gate-stages.mjs";
 import { treeEntries } from "./snapshot.mjs";
 import { SOURCE_IDENTITY_FILE, sourceIdentityBytes } from "./snapshot-identity.mjs";
@@ -43,6 +43,16 @@ function fixture(t) {
   return { dir, repo, snapshot, stateFile, state, commit, tree, appRoot, tauriDir, classify };
 }
 const refused = (run) => assert.throws(run, { code: "TAURI_AUTHENTICODE_TRACKED_RESOURCE" });
+
+test("a staged file with a destination is no sidecar", () => {
+  assert.deepEqual(configSidecarNames({ sidecars: [
+    { kind: "cargo-bin", package: "engine", bin: "engine" },
+    { kind: "remote", name: "tls-client-win", dest: "resources/tls.dll", platforms: ["win"] },
+    { kind: "remote", name: "runtime-win", to: "resources/runtime.dll" },
+    { kind: "command", name: "licenses", cmd: "node", output: "L.txt", dest: "resources/L.txt" },
+    { kind: "command", name: "helper", cmd: "node", output: "helper.exe", externalBin: true },
+  ] }), ["engine", "helper"]);
+});
 
 test("#1549: a nested git-free snapshot classifies the selected tree and commit ignore rules", (t) => {
   const f = fixture(t);

@@ -190,6 +190,13 @@ export function formatDownloadSize(bytes: number): string {
   return bytes > 0 ? formatBytes(bytes) : "";
 }
 
+/** A file's size in 1024-based units, as a media library lists it: whole KB (never 0), then MB and GB. */
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
 export function formatBytes(n: number | undefined): string {
   if (n === undefined) return "";
   const units = ["B", "KB", "MB", "GB", "TB"];

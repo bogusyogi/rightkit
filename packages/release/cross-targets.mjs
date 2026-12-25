@@ -13,6 +13,11 @@ export function hostTarget(platform = process.platform, arch = process.arch) {
   return target;
 }
 
+// The Windows triple a release on this host builds, whatever system the config is read on.
+export function windowsTargetTriple(arch = process.arch) {
+  return hostTarget("win32", arch);
+}
+
 export function crossTargetsFor(entry = {}, platform = "darwin") {
   if (entry?.crossTargets !== undefined || entry?.crossTargetsSkip !== undefined) throw new Error("ci/gate.config.json crossTargets/crossTargetsSkip is not allowed: a host checks its own target only");
   if (!CROSS_TARGETS[platform]) throw new Error(`no native target for ${platform}`);

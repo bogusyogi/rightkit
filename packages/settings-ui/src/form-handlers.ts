@@ -1,10 +1,14 @@
 // Small event wiring for forms and confirm dialogs. Imports only `react`.
 import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 
-/** An `onKeyDown` that calls `action` on Enter and ignores other keys. Pass `fn` as is: it is called with no arguments. */
-export function onEnterKey(action: () => void): (event: KeyboardEvent<HTMLElement>) => void {
+/**
+ * An `onKeyDown` that calls `action` on Enter, `cancel` (if given) on Escape, and ignores other keys. Pass each `fn`
+ * as is: it is called with no arguments.
+ */
+export function onEnterKey(action: () => void, cancel?: () => void): (event: KeyboardEvent<HTMLElement>) => void {
   return (event) => {
     if (event.key === "Enter") action();
+    else if (event.key === "Escape") cancel?.();
   };
 }
 

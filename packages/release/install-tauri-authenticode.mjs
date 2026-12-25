@@ -83,6 +83,8 @@ export function configSidecarNames(releaseConfig) {
     if (!item || typeof item !== "object" || !["cargo-bin", "command", "remote", "cmake", "prebuilt"].includes(item.kind)) continue;
     if (Array.isArray(item.platforms) && !item.platforms.includes("win")) continue;
     if (item.kind === "command" && item.externalBin === false) continue;
+    // As in stage-sidecar: an entry with a destination is a staged file, not a <name>-<triple> sidecar.
+    if (item.dest !== undefined || item.to !== undefined) continue;
     const name = item.name ?? item.bin ?? item.package;
     if (typeof name === "string" && name) names.push(exeBase(name));
   }
@@ -133,25 +135,34 @@ const mergePatch = (base, over) => {
   return over;
 };
 const globRegex = (segment) => new RegExp(`^${segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
-const collectExecutables = (dir, rel = "") => {
+const collectFiles = (dir, include, rel = "") => {
   const found = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const next = rel ? `${rel}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) found.push(...collectExecutables(path.join(dir, entry.name), next));
-    else if (/\.exe$/i.test(entry.name)) found.push({ abs: path.join(dir, entry.name), rel: next });
+    if (entry.isDirectory()) found.push(...collectFiles(path.join(dir, entry.name), include, next));
+    else if (include(entry.name)) found.push({ abs: path.join(dir, entry.name), rel: next });
   }
   return found;
 };
 
-export function deriveResourceExecutables({ tauriDir, readFile = readText }) {
+/**
+ * What `bundle.resources` of the Windows config bundles from disk: base config, then tauri.windows.conf.json, then each config the
+ * bundle step passes (`configFiles`), merged as Tauri merges them. Each hit names its file and the entry that brought it in.
+ */
+export function expandTauriResources({ tauriDir, configFiles = [], include = () => true, readFile = readText }) {
   const base = readJson(readFile, path.join(tauriDir, "tauri.conf.json"));
   const windows = readJson(readFile, path.join(tauriDir, "tauri.windows.conf.json"));
-  const resources = mergePatch(base?.bundle?.resources, windows?.bundle?.resources);
+  let resources = mergePatch(base?.bundle?.resources, windows?.bundle?.resources);
+  for (const file of configFiles) {
+    const config = readJson(readFile, file);
+    if (config === null) refuse("TAURI_AUTHENTICODE_CONFIG", `the config the bundle step passes is missing: ${file}`);
+    resources = mergePatch(resources, config.bundle?.resources);
+  }
   if (resources === undefined || resources === null) return [];
   const pairs = Array.isArray(resources)
     ? resources.map((src) => [src, null])
     : isPlainObject(resources) ? Object.entries(resources) : refuse("TAURI_AUTHENTICODE_CONFIG", "bundle.resources must be a list or a map");
-  const found = new Map();
+  const found = [];
   for (const [src, destValue] of pairs) {
     const source = String(src).replaceAll("\\", "/").replace(/^\.\//, "");
     const segments = source.split("/");
@@ -162,30 +173,36 @@ export function deriveResourceExecutables({ tauriDir, readFile = readText }) {
     const walk = (dir, rest, rel) => {
       if (!existsSync(dir) || !statSync(dir).isDirectory()) return;
       const [head, ...tail] = rest;
-      if (head === undefined) { for (const item of collectExecutables(dir)) hits.push({ abs: item.abs, rel: rel ? `${rel}/${item.rel}` : item.rel }); return; }
+      if (head === undefined) { for (const item of collectFiles(dir, include)) hits.push({ abs: item.abs, rel: rel ? `${rel}/${item.rel}` : item.rel }); return; }
       if (head === "**") { walk(dir, tail, rel); for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) walk(path.join(dir, entry.name), rest, rel ? `${rel}/${entry.name}` : entry.name); return; }
       const matcher = globRegex(head);
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (!matcher.test(entry.name)) continue;
         const next = rel ? `${rel}/${entry.name}` : entry.name;
         if (entry.isDirectory()) walk(path.join(dir, entry.name), tail.length ? tail : [], next);
-        else if (tail.length === 0 && /\.exe$/i.test(entry.name)) hits.push({ abs: path.join(dir, entry.name), rel: next });
+        else if (tail.length === 0 && include(entry.name)) hits.push({ abs: path.join(dir, entry.name), rel: next });
       }
     };
     if (wild !== -1) walk(prefix, segments.slice(wild), "");
     else if (existsSync(prefix) && statSync(prefix).isDirectory()) walk(prefix, [], "");
-    else if (/\.exe$/i.test(prefix) && isFile(prefix)) hits.push({ abs: prefix, rel: path.posix.basename(source) });
+    else if (include(path.basename(prefix)) && existsSync(prefix)) hits.push({ abs: prefix, rel: path.posix.basename(source) });
     const isDir = wild !== -1 || (existsSync(prefix) && statSync(prefix).isDirectory());
-    for (const hit of hits) {
-      let dest;
-      if (destValue === null || destValue === undefined) dest = source.replaceAll("../", "_up_/");
-      else if (isDir || String(destValue).endsWith("/")) dest = `${String(destValue).replace(/\/+$/, "")}${destValue === "" ? "" : "/"}${isDir ? hit.rel : path.posix.basename(source)}`;
-      else dest = String(destValue);
-      dest = dest.replaceAll("\\", "/").replace(/^\.?\//, "");
-      if (destValue === null || destValue === undefined) dest = isDir ? `${dest.replace(/\/+$/, "")}/${hit.rel}`.replace(/^\/+/, "") : dest;
-      if (!isFile(hit.abs) || found.has(hit.abs.toLowerCase())) continue;
-      found.set(hit.abs.toLowerCase(), { name: dest, file: path.posix.basename(dest), installRel: dest, kind: "resource", copies: [{ role: "resource", path: hit.abs }] });
-    }
+    for (const hit of hits) if (existsSync(hit.abs) && statSync(hit.abs).isFile()) found.push({ ...hit, source, destValue, isDir });
+  }
+  return found;
+}
+
+export function deriveResourceExecutables({ tauriDir, readFile = readText }) {
+  const found = new Map();
+  for (const { abs, rel, source, destValue, isDir } of expandTauriResources({ tauriDir, readFile, include: (name) => /\.exe$/i.test(name) })) {
+    let dest;
+    if (destValue === null || destValue === undefined) dest = source.replaceAll("../", "_up_/");
+    else if (isDir || String(destValue).endsWith("/")) dest = `${String(destValue).replace(/\/+$/, "")}${destValue === "" ? "" : "/"}${isDir ? rel : path.posix.basename(source)}`;
+    else dest = String(destValue);
+    dest = dest.replaceAll("\\", "/").replace(/^\.?\//, "");
+    if (destValue === null || destValue === undefined) dest = isDir ? `${dest.replace(/\/+$/, "")}/${rel}`.replace(/^\/+/, "") : dest;
+    if (!isFile(abs) || found.has(abs.toLowerCase())) continue;
+    found.set(abs.toLowerCase(), { name: dest, file: path.posix.basename(dest), installRel: dest, kind: "resource", copies: [{ role: "resource", path: abs }] });
   }
   return [...found.values()];
 }

@@ -149,6 +149,21 @@ export function verifyWindowsFiles(files, { ctx = windowsSigningContext() } = {}
   return absolute.map((file) => ({ file, ...assertVerification(file, ctx.run(signtool, ["verify", "/pa", "/v", file])) }));
 }
 
+// Whether `file` carries a valid Authenticode signature, by anyone: an installer also carries other publishers' programs. Throws when
+// the verifier cannot run, which says nothing about the file.
+export function hasValidAuthenticode(file, { ctx = windowsSigningContext({ quiet: true }) } = {}) {
+  const absolute = path.resolve(file);
+  requireWindowsHost(ctx, [absolute]);
+  const signtool = requireSigntool(ctx);
+  try {
+    ctx.run(signtool, ["verify", "/pa", absolute]);
+    return true;
+  } catch (error) {
+    if (!(error instanceof WindowsSigningError) || /\(exit unavailable\)/.test(error.message)) throw error;
+    return false;
+  }
+}
+
 // bogusyogi/rightkit#2302: every file the release re-signed in place is read again, from the bytes now on disk, before anything is sealed.
 export class SignedInPlaceError extends Error {
   constructor(code, file, found) {

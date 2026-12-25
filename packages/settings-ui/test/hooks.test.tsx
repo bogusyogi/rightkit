@@ -17,6 +17,17 @@ const make = (over: Partial<LicenseClientLike> = {}) => {
 };
 
 describe("useLicenseSection", () => {
+  it("onActivated follows an activation only, never a verify", async () => {
+    const onActivated = vi.fn();
+    const client = make({ status: async () => active, refresh: async () => ({ view: active }) as never });
+    const { result } = renderHook(() => useLicenseSection({ client, onActivated }));
+    await waitFor(() => expect(result.current.license).toBe(active));
+    await act(async () => void (await result.current.verify()));
+    expect(onActivated).not.toHaveBeenCalled();
+    await act(async () => void (await result.current.activate("RK-KEY")));
+    expect(onActivated).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the licence on mount with status() and reports pro and tier", async () => {
     const { result } = renderHook(() => useLicenseSection({ client: make({ status: async () => active }) }));
     await waitFor(() => expect(result.current.pro).toBe(true));

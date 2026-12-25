@@ -20,7 +20,7 @@ export const TOP_LEVEL_KEYS = Object.freeze([
   "$schema", "$comment", "schema", "app", "version", "channel", "distribution", "packageManager", "workdir", "targets", "development",
   "deps", "checks", "buildInputs", "hostedWorkflows", "devtools", "releaseSwitches", "qa", "nativeAssembly", "legal", "security", "web", "tests",
   "sidecars", "directRelease", "modelBundles", "runtimeArtifacts", "assembly", "releaseDependencies", "appStoreConnect", "storage", "cargoProfileExempt", "windows",
-  "runtimeStage", "macBundleChecks", "stopProcesses", "modelDelivery",
+  "runtimeStage", "macBundleChecks", "stopProcesses", "modelDelivery", "releasePolicy", "installChannels",
 ]);
 export const TEMPLATE_TOKENS = Object.freeze(["app", "version", "home", "localAppData"]);
 
@@ -226,11 +226,11 @@ const COMMON_TARGET_KEYS = [
 ];
 const DESKTOP_TARGET_KEYS = [
   "prePackage", "package", "postSign", "preSeal", "sign", "packageKind", "hardening", "hardeningAllowances",
-  "publish", "upload", "installer", "updater", "externalBin", "mediaSidecar", "mirror", "requiredFiles",
+  "publish", "upload", "installer", "updater", "externalBin", "mediaSidecar", "mirror", "requiredFiles", "requiredPins",
   "qaControlScan", "webBundleScan", "plugin", "bundleMarker", "provenance",
 ];
 const PLATFORM_KEYS = {
-  mac: [...DESKTOP_TARGET_KEYS, "macPackage", "dmg", "notarize", "archive", "archivePath"],
+  mac: [...DESKTOP_TARGET_KEYS, "macPackage", "dmg", "notarize", "signingIdentity", "archive", "archivePath"],
   win: [...DESKTOP_TARGET_KEYS, "winPackage", "msix", "packageIdentity", "nsisUpgradeContract"],
   ios: ["iosPackage", "distribution"],
   android: ["gradle", "ndk", "aab", "signing", "task", "distribution"],
@@ -262,6 +262,9 @@ function validateReleaseSections(config, file) {
     const recipe = os + "Package";
     if (Object.hasOwn(target, recipe) && !isObject(target[recipe])) {
       fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name}.${recipe} must declare a package producer`, { file });
+    }
+    if (Object.hasOwn(target, "requiredPins") && !Object.hasOwn(target, recipe)) {
+      fail("RELEASE_CONFIG_SCHEMA", `${file}: ${name}.requiredPins is read only with winPackage or macPackage; nothing would check it here`, { file });
     }
   }
   section(config.modelDelivery, "modelDelivery", ["r2", "worker"]);

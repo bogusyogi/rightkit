@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LEGAL_RECEIPT_COMMANDS, createNativeLegalReceiptPort, reopenLegalAcceptance, resetLegalAcceptance } from "../dist/legal-receipt.js";
+import { readFileSync } from "node:fs";
+import { LEGAL_RECEIPT_COMMANDS, createNativeLegalReceiptPort, legalReceiptPortThen, reopenLegalAcceptance, resetLegalAcceptance } from "../dist/legal-receipt.js";
 import { onboardingStateKey } from "../dist/Onboarding.js";
 
 const KEY = onboardingStateKey();
@@ -122,4 +123,42 @@ test("reset without a receipt port only clears the settings copy", async () => {
   await resetLegalAcceptance({ settings: s.backend });
   assert.equal(s.values[KEY].legalAccepted, false);
   assert.equal(s.values[KEY].legalAcceptance, undefined);
+});
+
+// The package stays free of Tauri, so it has its own copy of these names.
+test("the receipt commands are the ones the desktop shell names and serves", () => {
+  const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const shell = read("packages/tauri-shell/src/index.ts").match(/LEGAL_RECEIPT_COMMANDS = Object\.freeze\(\{([^}]*)\}/);
+  const named = Object.fromEntries([...shell[1].matchAll(/(\w+): '([^']+)'/g)].map(([, key, name]) => [key, name]));
+  assert.deepEqual({ ...LEGAL_RECEIPT_COMMANDS }, named);
+  const host = read("crates/rightkit-tauri-shell/src/host/legal.rs");
+  for (const name of Object.values(named)) assert.match(host, new RegExp(`pub async fn ${name}\\(`));
+});
+
+test("a port with a follow-up creates the receipt, then awaits the follow-up, then resolves", async () => {
+  const order = [];
+  const record = rec("v1");
+  const port = {
+    read: () => null,
+    async create() {
+      order.push("create");
+      return record;
+    },
+  };
+  const wrapped = legalReceiptPortThen(port, async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    order.push("after");
+    throw new Error("ignored");
+  });
+  assert.equal(await wrapped.create(request), record);
+  order.push("resolved");
+  assert.deepEqual(order, ["create", "after", "resolved"]);
+  assert.equal(wrapped.read, port.read);
+
+  const refused = legalReceiptPortThen({ read: () => null, create: async () => { throw new Error("no receipt"); } }, async () => order.push("never"));
+  await assert.rejects(refused.create(request), /no receipt/);
+  assert.equal(order.includes("never"), false);
+
+  const writeOnly = { read: () => null, write: () => {} };
+  assert.equal(legalReceiptPortThen(writeOnly, async () => {}), writeOnly);
 });
