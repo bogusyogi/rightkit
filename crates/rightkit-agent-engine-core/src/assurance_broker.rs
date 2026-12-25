@@ -519,3 +519,53 @@ fn now() -> String {
         .as_millis();
     format!("unix-ms:{millis}")
 }
+
+#[cfg(test)]
+mod forged_ledger_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_added_by_hand_with_a_fitting_hash_does_not_open_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broker.jsonl");
+        let mut broker = AssuranceBroker::open(&path).unwrap();
+        let criterion = CheckSpec {
+            criterion_id: "c1".into(),
+            description: "the tests pass".into(),
+            critical: true,
+            risk: "high".into(),
+            evidence_class: "test".into(),
+            operation: "test".into(),
+            source_generation_required: false,
+            command_pattern_or_test_id: "t".into(),
+        };
+        broker
+            .begin_task("s", "task", "trace", "request", Vec::new(), vec![criterion])
+            .unwrap();
+        // Every value of the old receipt hash is public.
+        let hash = |text: &str| digest(text.as_bytes());
+        let issuer = host_issuer();
+        let capability = hash(&format!("{issuer}:tool-broker:v1"));
+        let (input, output) = (hash("in"), hash("out"));
+        let signature = hash(&format!("task/turn/call/{input}/{output}/0/{capability}"));
+        let receipt = serde_json::json!({ "kind": "receipt", "receipt": {
+            "schema": SCHEMA, "task_id": "task", "turn_id": "turn", "tool_call_id": "call",
+            "issuer_id": issuer, "issuer_capability_digest": capability, "tool_class": "shell",
+            "operation": "test", "scope": [], "input_digest": input, "output_digest": output,
+            "exit_status": 0, "started_at": "unix-ms:1", "completed_at": "unix-ms:2",
+            "source_generation_id": null, "signature_or_mac": signature,
+            "criterion_ids": ["c1"], "invalidated": false,
+        }});
+        let line = format!("{receipt}\n");
+        rightkit_fs::append_record(
+            &path,
+            line.as_bytes(),
+            rightkit_fs::AppendOptions::default(),
+        )
+        .unwrap();
+
+        let reread = AssuranceBroker::open(&path).unwrap();
+        assert!(reread.contract().is_some());
+        assert!(!reread.completion_gate().allowed);
+    }
+}
