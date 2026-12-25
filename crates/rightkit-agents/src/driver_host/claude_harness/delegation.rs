@@ -577,6 +577,21 @@ mod policy_tests {
             .expect("legacy launch shape must satisfy the delegation policy");
     }
 
+    #[test]
+    fn a_launch_that_loads_setting_files_is_refused() {
+        // Without the flag the CLI loads every source, a project's own hooks among them.
+        let launch = tampered_launch(|launch| {
+            let at = launch
+                .argv
+                .iter()
+                .position(|arg| arg == "--setting-sources");
+            if let Some(at) = at {
+                launch.argv.drain(at..at + 2);
+            }
+        });
+        assert!(enforce_delegation_launch_policy(&launch).is_err());
+    }
+
     fn tampered_launch(mutate: impl FnOnce(&mut CliLaunchSpec)) -> CliLaunchSpec {
         let dir = tempfile::tempdir().unwrap();
         let mut launch = claude_launch_for_workspace(dir.path());
