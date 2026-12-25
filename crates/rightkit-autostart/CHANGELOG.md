@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.3
+- Security (not compiled): `RIGHTKIT_SHELL_HOME` is read only with the new `host-env` feature. A shipped app ignores it, so setting its environment no longer moves its login entry. A QA or sandbox entry that redirects through the variable turns the feature on.
+
 ## 0.1.2
 - Additive, moved from a host: `windows_run::RunStatus::permission_state`, the status as a settings permission row's word. Not compiled.
 - Fix (Windows): a login entry disabled in Task Manager still read as on, and turning it off and on did not bring it back. It now reads as off, and turning it on clears Task Manager's flag. Not compiled.
