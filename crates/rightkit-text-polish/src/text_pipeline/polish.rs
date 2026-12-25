@@ -149,11 +149,31 @@ fn apply_lexicon(text: &str) -> String {
     // cloning the whole string on every no-op pass.
     let mut out: Cow<str> = Cow::Borrowed(text);
     for (pattern, replacement) in replacements {
-        if let Cow::Owned(s) = re(pattern).replace_all(&out, replacement) {
-            out = Cow::Owned(s);
+        let hit = match re(pattern).replace_all(&out, |found: &Captures<'_>| {
+            let word = found.get(0).map_or((0, 0), |m| (m.start(), m.end()));
+            if part_of_a_name(&out, word.0, word.1) {
+                out[word.0..word.1].to_string()
+            } else {
+                replacement.to_string()
+            }
+        }) {
+            Cow::Owned(changed) => Some(changed),
+            Cow::Borrowed(_) => None,
+        };
+        if let Some(changed) = hit {
+            out = Cow::Owned(changed);
         }
     }
     out.into_owned()
+}
+
+/// Whether `text[start..end]` is inside a file name, host name or identifier ("config.json",
+/// "api.example.com", "my_api"), which is left as said.
+fn part_of_a_name(text: &str, start: usize, end: usize) -> bool {
+    let joins = |sign: char| matches!(sign, '.' | '_' | '@' | '\\');
+    let mut after = text[end..].chars();
+    text[..start].chars().next_back().is_some_and(joins)
+        || (after.next().is_some_and(joins) && after.next().is_some_and(char::is_alphanumeric))
 }
 
 /// How one brand homophone decides to keep its literal reading instead of being repaired.
