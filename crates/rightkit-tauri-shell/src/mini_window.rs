@@ -4,9 +4,11 @@
 //! The app decides what turns it on (a button, a global shortcut) and what follows it. While it is on, the window's
 //! geometry is not saved as its normal one.
 
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, TryLockError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Window};
@@ -29,8 +31,7 @@ pub struct MiniSpec {
 
 /// The window as it was before mini mode.
 struct Before {
-    fullscreen: bool,
-    maximized: bool,
+    was: Full,
     /// Where and how large it was when neither full screen nor maximised: desktop pixels, logical size. None if mini
     /// mode failed before they could be read.
     normal: Option<(PhysicalPosition<i32>, LogicalSize<f64>)>,
@@ -112,38 +113,39 @@ impl MiniWindow {
         self.on.load(Ordering::SeqCst)
     }
 
-    /// Turns mini mode on or off. `Ok(false)` when nothing was done: it already was, or another call is changing the
-    /// window. A window with child web views is a [`Window`], not a `WebviewWindow`, so the caller passes that. If a
-    /// step fails, mini mode counts as on: turning it off restores the window.
-    pub fn set<R: Runtime>(&self, window: &Window<R>, on: bool) -> Result<bool, String> {
+    /// Turns mini mode on or off. `Ok(false)` when it already was. A window with child web views is a [`Window`], not
+    /// a `WebviewWindow`, so the caller passes that.
+    ///
+    /// Call it off the main thread (an async command, or `spawn_blocking`): it waits for the window to be out of full
+    /// screen and maximised, which takes a while on macOS, and on the main thread that cannot finish while it waits.
+    ///
+    /// [`MiniError::Busy`] and [`MiniError::NotReleased`] leave everything as it was. After any other failure on the
+    /// way in, mini mode counts as on: turning it off restores the window.
+    pub fn set<R: Runtime>(&self, window: &Window<R>, on: bool) -> Result<bool, MiniError> {
         let mut before = match self.before.try_lock() {
             Ok(before) => before,
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
-            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::WouldBlock) => return Err(MiniError::Busy),
         };
         if before.is_some() == on {
             return Ok(false);
         }
-        let text = |e: tauri::Error| e.to_string();
         if on {
-            let as_it_was = Before {
-                fullscreen: window.is_fullscreen().map_err(text)?,
-                maximized: window.is_maximized().map_err(text)?,
+            hold_state(window);
+            let was = match leave_full(window) {
+                Ok(was) => was,
+                Err(e) => {
+                    release_state(window);
+                    return Err(e);
+                }
+            };
+            // Kept before anything more is changed, so a step that fails half way can still be undone.
+            let saved = before.insert(Before {
+                was,
                 normal: None,
                 arrived: false,
-            };
-            hold_state(window);
-            // Kept before anything is changed, so a step that fails half way can still be undone.
-            let saved = before.insert(as_it_was);
+            });
             self.on.store(true, Ordering::SeqCst);
-            if saved.fullscreen {
-                window.set_fullscreen(false).map_err(text)?;
-            }
-            // Asked again: leaving full screen can bring a maximised window back.
-            saved.maximized |= window.is_maximized().map_err(text)?;
-            if saved.maximized {
-                window.unmaximize().map_err(text)?;
-            }
             let scale = window.scale_factor().map_err(text)?;
             saved.normal = Some((
                 window.outer_position().map_err(text)?,
@@ -172,15 +174,8 @@ impl MiniWindow {
             saved.arrived = true;
         } else if let Some(saved) = before.as_ref() {
             // The small window may itself have been made full screen or maximised: that is not its size.
-            let fullscreen = window.is_fullscreen().map_err(text)?;
-            let maximized = window.is_maximized().map_err(text)?;
-            if fullscreen {
-                window.set_fullscreen(false).map_err(text)?;
-            }
-            if maximized {
-                window.unmaximize().map_err(text)?;
-            }
-            if saved.arrived && !fullscreen && !maximized {
+            let now = leave_full(window)?;
+            if saved.arrived && now == Full::default() {
                 if let Err(e) = self.remember(window) {
                     eprintln!("rightkit-tauri-shell: the small window was not remembered: {e}");
                 }
@@ -195,10 +190,10 @@ impl MiniWindow {
                 window.set_position(at).map_err(text)?;
                 window.set_size(size).map_err(text)?;
             }
-            if saved.maximized {
+            if saved.was.maximized {
                 window.maximize().map_err(text)?;
             }
-            if saved.fullscreen {
+            if saved.was.fullscreen {
                 window.set_fullscreen(true).map_err(text)?;
             }
             // Dropped only now: a failed restore keeps what is needed to try again.
@@ -216,8 +211,7 @@ impl MiniWindow {
             .unwrap_or_else(|| Place::first(&self.spec))
     }
 
-    fn remember<R: Runtime>(&self, window: &Window<R>) -> Result<(), String> {
-        let text = |e: tauri::Error| e.to_string();
+    fn remember<R: Runtime>(&self, window: &Window<R>) -> Result<(), MiniError> {
         let Some(screen) = window.current_monitor().map_err(text)? else {
             return Ok(());
         };
@@ -231,9 +225,171 @@ impl MiniWindow {
             right: far_half(area.position.x, area.size.width, at.x, own.width),
             bottom: far_half(area.position.y, area.size.height, at.y, own.height),
         };
-        let bytes = serde_json::to_vec(&place).map_err(|e| e.to_string())?;
-        rightkit_fs::atomic_write_private(&self.file, &bytes).map_err(|e| e.to_string())
+        let bytes = serde_json::to_vec(&place).map_err(|e| MiniError::Window(e.to_string()))?;
+        rightkit_fs::atomic_write_private(&self.file, &bytes)
+            .map_err(|e| MiniError::Window(e.to_string()))
     }
+}
+
+/// Why [`MiniWindow::set`] did not do what was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MiniError {
+    /// Another call is changing the window. Nothing was done; ask again.
+    Busy,
+    /// The window did not leave full screen or maximised in time. It was asked to go back.
+    NotReleased,
+    /// A window call or the file failed.
+    Window(String),
+}
+
+impl fmt::Display for MiniError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MiniError::Busy => f.write_str("the window is already being changed"),
+            MiniError::NotReleased => f.write_str("the window did not leave full screen in time"),
+            MiniError::Window(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for MiniError {}
+
+fn text(e: tauri::Error) -> MiniError {
+    MiniError::Window(e.to_string())
+}
+
+/// How often a window that was asked to leave full screen or maximised is looked at again, and how many times.
+const PAUSE: Duration = Duration::from_millis(50);
+const LOOKS: u32 = 100;
+
+/// Whether a window is full screen and maximised.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Full {
+    fullscreen: bool,
+    maximized: bool,
+}
+
+/// The part of a window that changes later than the call asking for it.
+trait Enlarged {
+    /// What was last asked of it.
+    fn asked_fullscreen(&self) -> Result<bool, MiniError>;
+    /// Full screen, or still on the way out of it.
+    fn still_fullscreen(&self) -> Result<bool, MiniError>;
+    fn maximized(&self) -> Result<bool, MiniError>;
+    fn fill_screen(&self, on: bool) -> Result<(), MiniError>;
+    fn fill_area(&self, on: bool) -> Result<(), MiniError>;
+    fn pause(&self);
+
+    /// Looks until `still` says no.
+    fn until_not(&self, still: fn(&Self) -> Result<bool, MiniError>) -> Result<(), MiniError> {
+        for look in 0..=LOOKS {
+            if !still(self)? {
+                return Ok(());
+            }
+            if look < LOOKS {
+                self.pause();
+            }
+        }
+        Err(MiniError::NotReleased)
+    }
+}
+
+/// Takes the window out of full screen and out of maximised and waits until it is out of both: only then are its bounds
+/// its own. Returns what it was in. A window that does not get out is asked to go back.
+fn leave_full(window: &impl Enlarged) -> Result<Full, MiniError> {
+    let mut was = Full {
+        fullscreen: window.asked_fullscreen()?,
+        maximized: false,
+    };
+    let left = (|| {
+        if was.fullscreen {
+            window.fill_screen(false)?;
+        }
+        window.until_not(Enlarged::still_fullscreen)?;
+        // Asked after full screen: leaving it can bring a maximised window back.
+        was.maximized = window.maximized()?;
+        if was.maximized {
+            window.fill_area(false)?;
+            window.until_not(Enlarged::maximized)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = left {
+        let back = (|| {
+            if was.maximized {
+                window.fill_area(true)?;
+            }
+            if was.fullscreen {
+                window.fill_screen(true)?;
+            }
+            Ok::<(), MiniError>(())
+        })();
+        if let Err(again) = back {
+            eprintln!("rightkit-tauri-shell: the window was not put back: {again}");
+        }
+        return Err(e);
+    }
+    Ok(was)
+}
+
+impl<R: Runtime> Enlarged for Window<R> {
+    fn asked_fullscreen(&self) -> Result<bool, MiniError> {
+        self.is_fullscreen().map_err(text)
+    }
+
+    fn still_fullscreen(&self) -> Result<bool, MiniError> {
+        // macOS: the window library answers "no" as soon as it has asked; AppKit knows when the window is out.
+        #[cfg(target_os = "macos")]
+        if in_fullscreen_space(self)? {
+            return Ok(true);
+        }
+        self.asked_fullscreen()
+    }
+
+    fn maximized(&self) -> Result<bool, MiniError> {
+        self.is_maximized().map_err(text)
+    }
+
+    fn fill_screen(&self, on: bool) -> Result<(), MiniError> {
+        self.set_fullscreen(on).map_err(text)
+    }
+
+    fn fill_area(&self, on: bool) -> Result<(), MiniError> {
+        if on {
+            self.maximize().map_err(text)
+        } else {
+            self.unmaximize().map_err(text)
+        }
+    }
+
+    fn pause(&self) {
+        std::thread::sleep(PAUSE);
+    }
+}
+
+/// Whether AppKit still counts the window as full screen.
+#[cfg(target_os = "macos")]
+fn in_fullscreen_space<R: Runtime>(window: &Window<R>) -> Result<bool, MiniError> {
+    use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+
+    let (answer, asked) = std::sync::mpsc::channel();
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let full = target.ns_window().map(|handle| {
+                // SAFETY: Tauri returns the live NSWindow of this window; used here, on the main thread, only.
+                unsafe { handle.cast::<NSWindow>().as_ref() }
+                    .is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::FullScreen))
+            });
+            if answer.send(full).is_err() {
+                eprintln!("rightkit-tauri-shell: nothing waited for the window's state");
+            }
+        })
+        .map_err(text)?;
+    asked
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|e| MiniError::Window(format!("main thread unavailable: {e}")))?
+        .map_err(text)
 }
 
 /// Save what a move just before this left to be saved later, then stop saving.
@@ -255,8 +411,7 @@ fn release_state<R: Runtime>(window: &Window<R>) {
 }
 
 /// The work areas of the monitors that are there now, the window's own first.
-fn areas<R: Runtime>(window: &Window<R>) -> Result<Vec<Area>, String> {
-    let text = |e: tauri::Error| e.to_string();
+fn areas<R: Runtime>(window: &Window<R>) -> Result<Vec<Area>, MiniError> {
     let current = window.current_monitor().map_err(text)?;
     let all = window.available_monitors().map_err(text)?;
     Ok(current
@@ -343,6 +498,8 @@ fn far_half(start: i32, length: u32, window: i32, own: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     const SPEC: MiniSpec = MiniSpec {
@@ -409,6 +566,76 @@ mod tests {
                 ..Place::first(&SPEC)
             };
             assert_eq!(place.size(&SPEC), LogicalSize::new(expected.0, expected.1));
+        }
+    }
+
+    /// A window on a fake clock: it is out of full screen `slow` pauses after being asked.
+    struct Fake {
+        fullscreen: Cell<bool>,
+        maximized: Cell<bool>,
+        slow: u32,
+        to_go: Cell<u32>,
+        waited: Cell<u32>,
+    }
+
+    impl Enlarged for Fake {
+        fn asked_fullscreen(&self) -> Result<bool, MiniError> {
+            Ok(self.fullscreen.get())
+        }
+        fn still_fullscreen(&self) -> Result<bool, MiniError> {
+            Ok(self.fullscreen.get() || self.to_go.get() > 0)
+        }
+        fn maximized(&self) -> Result<bool, MiniError> {
+            Ok(self.maximized.get())
+        }
+        fn fill_screen(&self, on: bool) -> Result<(), MiniError> {
+            self.fullscreen.set(on);
+            self.to_go.set(if on { 0 } else { self.slow });
+            Ok(())
+        }
+        fn fill_area(&self, on: bool) -> Result<(), MiniError> {
+            self.maximized.set(on);
+            Ok(())
+        }
+        fn pause(&self) {
+            self.to_go.set(self.to_go.get().saturating_sub(1));
+            self.waited.set(self.waited.get() + 1);
+        }
+    }
+
+    // rk-test: pure
+    #[test]
+    fn bounds_are_read_only_once_it_is_out_of_full_screen() {
+        let both = Full {
+            fullscreen: true,
+            maximized: true,
+        };
+        // pauses the exit takes, outcome, pauses waited, what the window is in afterwards
+        for (slow, outcome, waited, after) in [
+            (0, Ok(both), 0, Full::default()),
+            (1, Ok(both), 1, Full::default()),
+            (LOOKS + 1, Err(MiniError::NotReleased), LOOKS, {
+                // Asked back into full screen; maximised was never touched.
+                Full {
+                    fullscreen: true,
+                    maximized: true,
+                }
+            }),
+        ] {
+            let window = Fake {
+                fullscreen: Cell::new(true),
+                maximized: Cell::new(true),
+                slow,
+                to_go: Cell::new(0),
+                waited: Cell::new(0),
+            };
+            assert_eq!(leave_full(&window), outcome, "exit takes {slow}");
+            assert_eq!(window.waited.get(), waited, "exit takes {slow}");
+            let now = Full {
+                fullscreen: window.fullscreen.get(),
+                maximized: window.maximized.get(),
+            };
+            assert_eq!(now, after, "exit takes {slow}");
         }
     }
 
