@@ -75,7 +75,7 @@ const IOS_PIPELINE_FINGERPRINT = createHash("sha256")
   .slice(0, 16);
 
 const SHARED_PIPELINE_FINGERPRINT_SOURCES = ["signing-receipts.mjs", "tauri-bundle-marker.mjs", "media-sidecar.mjs", "media-sidecar-catalog.mjs"];
-const WIN_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-windows.mjs", "signing-env.mjs", "signing-identity.mjs", "nsis-payload.mjs", "msix-build.mjs", "msix-plan.mjs"];
+const WIN_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-windows.mjs", "sign-uninstaller.mjs", "signing-env.mjs", "signing-identity.mjs", "nsis-payload.mjs", "msix-build.mjs", "msix-plan.mjs"];
 const MAC_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-macos.mjs", "macos-signing-session.mjs", "codesign-environment.mjs", "codesign-shim.mjs", "codesign-argv.mjs", "osascript-guard.mjs", "dmg-build.mjs", "dmg-layout.mjs", "dmg-spec.mjs", "swift-mac-dmg.mjs", "mac-bundle-signing.mjs", "mac-signing-matrix.mjs", "mac-sign-core.mjs", "mac-signed-policy.mjs", "macos-file-evidence.mjs", "swift-mac-app.mjs", "rightkit-signing-agent.mjs", "notarize-macos.mjs", "macos-notarization.mjs"];
 const digestPipelineSources = (sources, extra = "") => {
   const h = createHash("sha256");
