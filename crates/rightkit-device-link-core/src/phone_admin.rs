@@ -1441,3 +1441,50 @@ impl Phone {
         })
     }
 }
+
+#[cfg(all(test, unix))]
+mod switched_off_tests {
+    use super::*;
+    use crate::chat_confirm::ConfirmConfig;
+
+    static NAMES: PhoneNames = PhoneNames {
+        app: "Test",
+        enable_setting: "setting",
+        enrol_command: "enrol",
+        helper: "helper",
+        methods: &[],
+        confirm: ConfirmConfig {
+            payload_tag: "payload",
+            operation_tag: "operation",
+            audit_file: "audit.jsonl",
+        },
+        command_hash_tag: "hash",
+        askpass_env: "TEST_ASKPASS",
+        askpass_tag: "test",
+        askpass_program: "no-such-program",
+        script_name: "script",
+        admin_thread: "thread",
+    };
+
+    #[test]
+    fn a_command_switched_off_between_the_steps_does_not_go_on() {
+        let request = AdminRequest {
+            argv: vec!["true".into()],
+            cwd: None,
+            reason: String::new(),
+            agent: String::new(),
+        };
+        let bound = AdminBinding {
+            id: "id".into(),
+            machine: "machine".into(),
+            program: "program".into(),
+            hash: "hash".into(),
+            created_ms: 0,
+            cancel: Arc::new(AtomicBool::new(true)),
+            approval: None,
+        };
+        let secret = Some(Secret::from_text("password"));
+        let refused = SudoElevator(&NAMES).run_bound(&request, &bound, secret);
+        assert!(matches!(refused, Err(AdminFailure::Failed(e)) if e.code == "revoked"));
+    }
+}
