@@ -4,6 +4,7 @@
 - Fixed (not compiled): `merge_abort` puts back only what the merge changed; it was a hard reset that also dropped unrelated work.
 - Fixed (not compiled): staging a change over 256 KiB reported a failure although it was staged.
 - Fixed (not compiled): Fly.io `list_apps` asked a wrong address and `destroy_machine` lost `force=true`; the query was sent inside the path.
+- Security (not compiled): the file tool never deletes, trashes or moves the workspace folder itself, approved or not.
 - **Breaking:** the `github` tool takes its API address from `ToolContext::github_api_base` (https only, default github.com), no longer from a `base_url` argument.
 - What the candidate holds on top of the published 0.3.1.
 
