@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { heavyCommandViolation } from './agent-heavy-write-guard.mjs';
+import { heavyCommandViolation, heavyPathViolation, loadAppOwners } from './agent-heavy-write-guard.mjs';
 
 const REPO = '/Volumes/D/claude/app';
 const DIRECTORIES = new Set(['/', '/Users', '/Users/agent', '/Volumes', '/Volumes/D', '/Volumes/D/claude', REPO, `${REPO}/.git`, '/Volumes/D/scratch', '/Volumes/D/scratch/x']);
@@ -64,4 +64,14 @@ test('a redirect that uses a variable assigned on another line is refused', () =
     'cd /Volumes/D/scratch/x\nD=/Volumes/D/scratch/x; echo note > "$D/n.md"',
     'D=/Volumes/D/scratch/x\nD=/Volumes/D/scratch/x && echo note > "$D/n.md"',
   ]) assert.equal(check(command), null, command);
+});
+
+test('the Ward rename protects both old installed RightPass caches and the new repository cache name', () => {
+  const owners = loadAppOwners();
+  for (const owner of ['RightPass', 'com.orthiclabs.rightpass', 'Ward']) {
+    const hit = heavyPathViolation(`/Users/agent/Library/Caches/${owner}/entry`, {
+      fs, home: '/Users/agent', cwd: REPO, owners,
+    });
+    assert.equal(hit?.rule, 'internal-heavy-path', owner);
+  }
 });
