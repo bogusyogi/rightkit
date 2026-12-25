@@ -207,3 +207,5 @@ pub fn plugin(identity: DemoIdentity) -> tauri::plugin::TauriPlugin<Wry> {
         })
         .build()
 }
+
+// Check branch only: selects this crate for a hosted run; never merged.
