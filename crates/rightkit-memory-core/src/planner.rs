@@ -36,136 +36,54 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// ---- Schema mirror ----------------------------------------------------------
+// ---- Contract types ---------------------------------------------------------
 //
-// These mirror the canonical v1 + v2 definitions in
-// tools/lib/context-contracts.schema.json byte-for-byte. The planner rejects
-// unknown schemaVersion and rejects v1 receipts that lack planner-observability
-// fields when the caller accepts receipt v2.
+// `rightkit-context-protocol` owns every wire shape; these are the ones the planner reads and
+// writes. Wire counts are u64 and the planner counts in usize.
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CandidateV1 {
-    pub id: String,
-    pub layer: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    pub source_kind: String,
-    pub source_ref: String,
-    pub source_hash: String,
-    pub trust_class: String,
-    pub instruction_policy: String,
-    pub provider_score: f64,
-    #[serde(default)]
-    pub score_components: BTreeMap<String, f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub freshness_class: Option<FreshnessClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
-    pub estimated_tokens: usize,
-    pub protected: bool,
-    pub exact: bool,
-    pub recoverable: bool,
-    pub resolver: String,
-    pub text: String,
+pub use rightkit_context_protocol::types::ContextReceiptV1 as ContextReceiptV2;
+pub use rightkit_context_protocol::types::{
+    BlockV1, BlockV2, BudgetV1, CandidateV1, ContextCandidateSetV1, ContextPacketV1,
+    ContextPacketV2, ContextPacketVersion, ContextPacketVersionError, DegradationReason,
+    DeliveryClass, DeliveryStage, DropReason, FallbackMode, FreshnessClass, FreshnessV1,
+    GraphState, OmissionV1, ProviderAccountingV1, ProviderCeilingV1, ProviderStatus,
+    ReleaseGenerationStatus, StatusScope, CONTEXT_PACKET_SCHEMA_VERSIONS,
+    CONTEXT_PACKET_V1_SCHEMA_VERSION, CONTEXT_PACKET_V2_SCHEMA_VERSION,
+};
+
+fn count(value: u64) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OmissionV1 {
-    pub id: String,
-    #[serde(default)]
-    pub layer: Option<u8>,
-    pub reason: String,
-    /// Content-free provider attribution retained across native Pull conversion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stage: Option<String>,
+fn wire(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextCandidateSetV1 {
-    pub schema_version: u32,
-    pub trace_id: String,
-    pub indexed_at: String,
-    pub task: String,
-    pub mode: String,
-    pub provider: String,
-    pub freshness: FreshnessV1,
-    pub provider_ceiling: ProviderCeilingV1,
-    pub candidates: Vec<CandidateV1>,
-    pub omissions: Vec<OmissionV1>,
+fn fallback_label(mode: FallbackMode) -> &'static str {
+    match mode {
+        FallbackMode::None => "none",
+        FallbackMode::NonGraphSourcesOnly => "non_graph_sources_only",
+        FallbackMode::PortableTextOnly => "portable_text_only",
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FreshnessV1 {
-    pub revision: String,
-    pub indexed_at: String,
-    pub stale: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub graph_state: Option<GraphState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_release_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_release_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release_generation_status: Option<ReleaseGenerationStatus>,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ReleaseGenerationStatus {
-    Matched,
-    Mismatch,
-    Unavailable,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum FreshnessClass {
-    Current,
-    CommittedSnapshot,
-    DirtyOverlay,
-    StaleSnapshot,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum GraphState {
-    Clean,
-    DirtyOverlay,
-    StaleSnapshot,
-    MissingSnapshot,
-    PartialReindex,
-    ConcurrentUpdate,
-    Indeterminate,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderCeilingV1 {
-    pub max_candidates: usize,
-    pub max_estimated_tokens: usize,
+fn degradation_label(reason: DegradationReason) -> &'static str {
+    match reason {
+        DegradationReason::None => "none",
+        DegradationReason::BlueprintStale => "blueprint_stale",
+        DegradationReason::BlueprintUnavailable => "blueprint_unavailable",
+        DegradationReason::BlueprintCorrupt => "blueprint_corrupt",
+        DegradationReason::ProviderCapabilityMissing => "provider_capability_missing",
+        DegradationReason::ReleaseGenerationMismatch => "release_generation_mismatch",
+        DegradationReason::ReleaseGenerationUnavailable => "release_generation_unavailable",
+    }
 }
 
 // ---- Planner input/output --------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannerInput {
+    #[serde(deserialize_with = "host_candidate_set")]
     pub candidate_set: ContextCandidateSetV1,
     pub max_tokens: usize,
     /// Optional lower character ceiling selected for the active model. Exact rendered character
@@ -205,480 +123,11 @@ fn default_accepted_versions() -> Vec<u32> {
     vec![2]
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderStatus {
-    Fresh,
-    Stale,
-    Unavailable,
-    Degraded,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum FallbackMode {
-    None,
-    NonGraphSourcesOnly,
-    PortableTextOnly,
-}
-
-impl FallbackMode {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::NonGraphSourcesOnly => "non_graph_sources_only",
-            Self::PortableTextOnly => "portable_text_only",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DegradationReason {
-    None,
-    BlueprintStale,
-    BlueprintUnavailable,
-    BlueprintCorrupt,
-    ProviderCapabilityMissing,
-    ReleaseGenerationMismatch,
-    ReleaseGenerationUnavailable,
-}
-
-impl DegradationReason {
-    fn as_str(&self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::BlueprintStale => "blueprint_stale",
-            Self::BlueprintUnavailable => "blueprint_unavailable",
-            Self::BlueprintCorrupt => "blueprint_corrupt",
-            Self::ProviderCapabilityMissing => "provider_capability_missing",
-            Self::ReleaseGenerationMismatch => "release_generation_mismatch",
-            Self::ReleaseGenerationUnavailable => "release_generation_unavailable",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextPacketV1 {
-    pub schema_version: u32,
-    pub trace_id: String,
-    pub task: String,
-    pub mode: String,
-    pub budget: BudgetV1,
-    pub allocations: BTreeMap<String, usize>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub provider_accounting: BTreeMap<String, ProviderAccountingV1>,
-    pub blocks: Vec<BlockV1>,
-    pub omissions: Vec<OmissionV1>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BudgetV1 {
-    pub max_tokens: usize,
-    pub admitted_tokens: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packet_char_budget_default: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packet_char_budget_override: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packet_char_budget_model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configured_packet_char_budget: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effective_packet_char_budget: Option<usize>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderAccountingV1 {
-    pub delivery_stage: DeliveryStage,
-    pub selected_tokens: usize,
-    pub rendered_tokens: usize,
-    pub delivered_chars: usize,
-    pub drop_reason: DropReason,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryStage {
-    Planned,
-    Finalized,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryClass {
-    ResolverBacked,
-    MetadataOnly,
-    Rendered,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DropReason {
-    None,
-    MissingResolver,
-    TrustGateDropped,
-    SealFailed,
-    AdditionalContextCharCap,
-    PacketBudgetExceeded,
-    NotSelected,
-    Multiple,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum StatusScope {
-    CandidateSet,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockV1 {
-    pub id: String,
-    pub layer: u8,
-    pub provider: String,
-    pub source_kind: String,
-    pub source_ref: String,
-    pub source_hash: String,
-    pub trust_class: String,
-    pub instruction_policy: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub freshness_class: Option<FreshnessClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
-    pub priority: u8,
-    pub estimated_tokens: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_stage: Option<DeliveryStage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_class: Option<DeliveryClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_tokens: Option<usize>,
-    /// Planner-owned transform target. `estimated_tokens` remains original
-    /// candidate size; consumers may compress to this bounded allocation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allotted_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_chars: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop_reason: Option<DropReason>,
-    pub protected: bool,
-    pub recoverable: bool,
-    pub resolver: String,
-    pub text: String,
-}
-
-pub const CONTEXT_PACKET_V1_SCHEMA_VERSION: u32 = 1;
-pub const CONTEXT_PACKET_V2_SCHEMA_VERSION: u32 = 2;
-pub const CONTEXT_PACKET_SCHEMA_VERSIONS: &[u32] = &[
-    CONTEXT_PACKET_V1_SCHEMA_VERSION,
-    CONTEXT_PACKET_V2_SCHEMA_VERSION,
-];
-
-/// Context packet wire version. V1 is the default; V2 only when the caller negotiated it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum ContextPacketVersion {
-    #[default]
-    V1,
-    V2,
-}
-
-impl ContextPacketVersion {
-    pub const fn schema_version(self) -> u32 {
-        match self {
-            Self::V1 => CONTEXT_PACKET_V1_SCHEMA_VERSION,
-            Self::V2 => CONTEXT_PACKET_V2_SCHEMA_VERSION,
-        }
-    }
-
-    pub fn from_schema_version(found: u32) -> Result<Self, ContextPacketVersionError> {
-        match found {
-            CONTEXT_PACKET_V1_SCHEMA_VERSION => Ok(Self::V1),
-            CONTEXT_PACKET_V2_SCHEMA_VERSION => Ok(Self::V2),
-            _ => Err(ContextPacketVersionError::Unsupported { found }),
-        }
-    }
-
-    /// An empty list keeps V1. V2 is chosen only when the caller lists 2.
-    pub fn negotiate(accepted: &[u32]) -> Result<Self, ContextPacketVersionError> {
-        if accepted.is_empty() {
-            Ok(Self::V1)
-        } else if accepted.contains(&CONTEXT_PACKET_V2_SCHEMA_VERSION) {
-            Ok(Self::V2)
-        } else if accepted.contains(&CONTEXT_PACKET_V1_SCHEMA_VERSION) {
-            Ok(Self::V1)
-        } else {
-            Err(ContextPacketVersionError::NoneAccepted {
-                accepted: accepted.to_vec(),
-            })
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ContextPacketVersionError {
-    Unsupported { found: u32 },
-    NoneAccepted { accepted: Vec<u32> },
-    RecoveryHandleRequiresV2 { block: String },
-}
-
-impl std::fmt::Display for ContextPacketVersionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unsupported { found } => write!(
-                f,
-                "context packet schemaVersion {found} is not supported; supported: {CONTEXT_PACKET_SCHEMA_VERSIONS:?}"
-            ),
-            Self::NoneAccepted { accepted } => write!(
-                f,
-                "caller accepted context packet versions {accepted:?}; supported: {CONTEXT_PACKET_SCHEMA_VERSIONS:?}"
-            ),
-            Self::RecoveryHandleRequiresV2 { block } => write!(
-                f,
-                "block {block} carries recoveryHandle, which context packet v1 cannot carry; negotiate packet version 2"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ContextPacketVersionError {}
-
-/// [`BlockV1`] plus the optional `recoveryHandle` of a reduced block.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockV2 {
-    pub id: String,
-    pub layer: u8,
-    pub provider: String,
-    pub source_kind: String,
-    pub source_ref: String,
-    pub source_hash: String,
-    pub trust_class: String,
-    pub instruction_policy: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub freshness_class: Option<FreshnessClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
-    pub priority: u8,
-    pub estimated_tokens: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_stage: Option<DeliveryStage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_class: Option<DeliveryClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allotted_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_chars: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop_reason: Option<DropReason>,
-    pub protected: bool,
-    pub recoverable: bool,
-    pub resolver: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery_handle: Option<String>,
-    pub text: String,
-}
-
-/// ContextPacketV2: [`ContextPacketV1`] whose blocks may carry `recoveryHandle`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextPacketV2 {
-    pub schema_version: u32,
-    pub trace_id: String,
-    pub task: String,
-    pub mode: String,
-    pub budget: BudgetV1,
-    pub allocations: BTreeMap<String, usize>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub provider_accounting: BTreeMap<String, ProviderAccountingV1>,
-    pub blocks: Vec<BlockV2>,
-    pub omissions: Vec<OmissionV1>,
-}
-
-impl From<BlockV1> for BlockV2 {
-    fn from(block: BlockV1) -> Self {
-        Self {
-            id: block.id,
-            layer: block.layer,
-            provider: block.provider,
-            source_kind: block.source_kind,
-            source_ref: block.source_ref,
-            source_hash: block.source_hash,
-            trust_class: block.trust_class,
-            instruction_policy: block.instruction_policy,
-            base_commit: block.base_commit,
-            overlay_digest: block.overlay_digest,
-            freshness_class: block.freshness_class,
-            snapshot_id: block.snapshot_id,
-            priority: block.priority,
-            estimated_tokens: block.estimated_tokens,
-            delivery_stage: block.delivery_stage,
-            delivery_class: block.delivery_class,
-            selected_tokens: block.selected_tokens,
-            allotted_tokens: block.allotted_tokens,
-            rendered_tokens: block.rendered_tokens,
-            delivered_chars: block.delivered_chars,
-            drop_reason: block.drop_reason,
-            protected: block.protected,
-            recoverable: block.recoverable,
-            resolver: block.resolver,
-            recovery_handle: None,
-            text: block.text,
-        }
-    }
-}
-
-impl TryFrom<BlockV2> for BlockV1 {
-    type Error = ContextPacketVersionError;
-
-    fn try_from(block: BlockV2) -> Result<Self, Self::Error> {
-        if block.recovery_handle.is_some() {
-            return Err(ContextPacketVersionError::RecoveryHandleRequiresV2 { block: block.id });
-        }
-        Ok(Self {
-            id: block.id,
-            layer: block.layer,
-            provider: block.provider,
-            source_kind: block.source_kind,
-            source_ref: block.source_ref,
-            source_hash: block.source_hash,
-            trust_class: block.trust_class,
-            instruction_policy: block.instruction_policy,
-            base_commit: block.base_commit,
-            overlay_digest: block.overlay_digest,
-            freshness_class: block.freshness_class,
-            snapshot_id: block.snapshot_id,
-            priority: block.priority,
-            estimated_tokens: block.estimated_tokens,
-            delivery_stage: block.delivery_stage,
-            delivery_class: block.delivery_class,
-            selected_tokens: block.selected_tokens,
-            allotted_tokens: block.allotted_tokens,
-            rendered_tokens: block.rendered_tokens,
-            delivered_chars: block.delivered_chars,
-            drop_reason: block.drop_reason,
-            protected: block.protected,
-            recoverable: block.recoverable,
-            resolver: block.resolver,
-            text: block.text,
-        })
-    }
-}
-
-impl From<ContextPacketV1> for ContextPacketV2 {
-    fn from(packet: ContextPacketV1) -> Self {
-        Self {
-            schema_version: CONTEXT_PACKET_V2_SCHEMA_VERSION,
-            trace_id: packet.trace_id,
-            task: packet.task,
-            mode: packet.mode,
-            budget: packet.budget,
-            allocations: packet.allocations,
-            provider_accounting: packet.provider_accounting,
-            blocks: packet.blocks.into_iter().map(BlockV2::from).collect(),
-            omissions: packet.omissions,
-        }
-    }
-}
-
-impl TryFrom<ContextPacketV2> for ContextPacketV1 {
-    type Error = ContextPacketVersionError;
-
-    fn try_from(packet: ContextPacketV2) -> Result<Self, Self::Error> {
-        let blocks = packet
-            .blocks
-            .into_iter()
-            .map(BlockV1::try_from)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            schema_version: CONTEXT_PACKET_V1_SCHEMA_VERSION,
-            trace_id: packet.trace_id,
-            task: packet.task,
-            mode: packet.mode,
-            budget: packet.budget,
-            allocations: packet.allocations,
-            provider_accounting: packet.provider_accounting,
-            blocks,
-            omissions: packet.omissions,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextReceiptV2 {
-    pub schema_version: u32,
-    pub trace_id: String,
-    pub id: String,
-    pub layer: u8,
-    pub provider: String,
-    pub source_kind: String,
-    pub source_ref: String,
-    pub before_chars: usize,
-    pub admitted_chars: usize,
-    pub decision: String,
-    pub reason: String,
-    pub content_sha256: String,
-    /// IDs absorbed into this winner during planner deduplication. IDs are
-    /// content-free provenance, allowing a consumer to reconcile omission.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deduplicated_from: Vec<String>,
-    /// Winning candidate ID when this candidate lost source/content deduplication.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deduplicated_to: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub freshness_class: Option<FreshnessClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_stage: Option<DeliveryStage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_class: Option<DeliveryClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allotted_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rendered_tokens: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_chars: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop_reason: Option<DropReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status_scope: Option<StatusScope>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status_provider: Option<String>,
-    pub provider_status: ProviderStatus,
-    pub fallback_mode: FallbackMode,
-    pub degradation_reason: DegradationReason,
-    pub source_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_release_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_release_generation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release_generation_status: Option<ReleaseGenerationStatus>,
+fn host_candidate_set<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ContextCandidateSetV1, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    ContextCandidateSetV1::from_host_value(value).map_err(serde::de::Error::custom)
 }
 
 // ---- Errors ---------------------------------------------------------------
@@ -801,7 +250,7 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             FallbackMode::NonGraphSourcesOnly,
             DegradationReason::ProviderCapabilityMissing,
         )
-    } else if let Some(reason) = release_degradation_reason.clone() {
+    } else if let Some(reason) = release_degradation_reason {
         (FallbackMode::PortableTextOnly, reason)
     } else if freshness_stale {
         // Stale graph data remains usable. The stale provider status and
@@ -810,9 +259,7 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
     } else {
         (
             FallbackMode::None,
-            graph_degradation_reason
-                .clone()
-                .unwrap_or(DegradationReason::None),
+            graph_degradation_reason.unwrap_or(DegradationReason::None),
         )
     };
     let provider_status = if provider_unsupported || release_degradation_reason.is_some() {
@@ -1019,8 +466,8 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             })
             .take(BLUEPRINT_REPO_CODE_LANE_BLOCKS)
         {
-            let cost = cand.estimated_tokens;
-            if admitted_tokens + cost > input.max_tokens {
+            let cost = count(cand.estimated_tokens);
+            if admitted_tokens.saturating_add(cost) > input.max_tokens {
                 continue;
             }
             admitted_tokens += cost;
@@ -1044,8 +491,8 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         if fallback_quarantines_candidate(cand, fallback_only) {
             continue;
         }
-        let cost = cand.estimated_tokens;
-        if admitted_tokens + cost > input.max_tokens {
+        let cost = count(cand.estimated_tokens);
+        if admitted_tokens.saturating_add(cost) > input.max_tokens {
             continue;
         }
         admitted_tokens += cost;
@@ -1076,8 +523,10 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             if fallback_quarantines_candidate(cand, fallback_only) {
                 continue; // pass 2 emits the fallback_quarantine receipt
             }
-            let cost = cand.estimated_tokens;
-            if lane_tokens + cost > *lane_budget || admitted_tokens + cost > input.max_tokens {
+            let cost = count(cand.estimated_tokens);
+            if lane_tokens.saturating_add(cost) > *lane_budget
+                || admitted_tokens.saturating_add(cost) > input.max_tokens
+            {
                 continue; // over the lane: falls through to pass 2's general fill
             }
             lane_tokens += cost;
@@ -1107,8 +556,8 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             decisions.push((cand.clone(), "rejected".into(), "packet_block_limit".into()));
             continue;
         }
-        let cost = cand.estimated_tokens;
-        if admitted_tokens + cost > input.max_tokens {
+        let cost = count(cand.estimated_tokens);
+        if admitted_tokens.saturating_add(cost) > input.max_tokens {
             decisions.push((cand.clone(), "rejected".into(), "budget_exhausted".into()));
             continue;
         }
@@ -1127,7 +576,7 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         .clone()
         .unwrap_or_else(|| input.candidate_set.trace_id.clone());
 
-    let mut allocations: BTreeMap<String, usize> = BTreeMap::new();
+    let mut allocations: BTreeMap<String, u64> = BTreeMap::new();
     allocations.insert("3".into(), 0);
     allocations.insert("7".into(), 0);
     allocations.insert("other".into(), 0);
@@ -1142,7 +591,7 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         };
         allocations
             .entry(layer_key.into())
-            .and_modify(|v| *v += cand.estimated_tokens)
+            .and_modify(|v| *v = v.saturating_add(cand.estimated_tokens))
             .or_insert(cand.estimated_tokens);
         let provider = candidate_provider(cand, &input.candidate_set.provider);
         let (delivery_class, drop_reason) =
@@ -1150,7 +599,9 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         provider_accounting
             .entry(provider.clone())
             .and_modify(|accounting| {
-                accounting.selected_tokens += cand.estimated_tokens;
+                accounting.selected_tokens = accounting
+                    .selected_tokens
+                    .saturating_add(cand.estimated_tokens);
                 accounting.drop_reason = combine_drop_reasons(accounting.drop_reason, drop_reason);
             })
             .or_insert(ProviderAccountingV1 {
@@ -1175,13 +626,15 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             snapshot_id: cand.snapshot_id.clone(),
             priority: (cand.provider_score * 100.0).round() as u8,
             estimated_tokens: cand.estimated_tokens,
-            allotted_tokens: allotments.get(&cand.id).copied(),
+            allotted_tokens: allotments.get(&cand.id).copied().map(wire),
             delivery_stage: Some(DeliveryStage::Planned),
             delivery_class: Some(delivery_class),
             selected_tokens: Some(cand.estimated_tokens),
             rendered_tokens: Some(0),
             delivered_chars: Some(0),
             drop_reason: Some(drop_reason),
+            delivery_mode: None,
+            lane: None,
             protected: cand.protected,
             recoverable: cand.recoverable,
             resolver: cand.resolver.clone(),
@@ -1215,16 +668,16 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         task: input.candidate_set.task.clone(),
         mode: input.candidate_set.mode.clone(),
         budget: BudgetV1 {
-            max_tokens: input.max_tokens,
-            admitted_tokens,
-            packet_char_budget_default: Some(DEFAULT_PACKET_CHAR_BUDGET),
-            packet_char_budget_override,
+            max_tokens: wire(input.max_tokens),
+            admitted_tokens: wire(admitted_tokens),
+            packet_char_budget_default: Some(wire(DEFAULT_PACKET_CHAR_BUDGET)),
+            packet_char_budget_override: packet_char_budget_override.map(wire),
             packet_char_budget_model: input
                 .packet_char_budget_model
                 .as_ref()
                 .filter(|value| !value.trim().is_empty())
                 .cloned(),
-            configured_packet_char_budget: Some(configured_packet_char_budget),
+            configured_packet_char_budget: Some(wire(configured_packet_char_budget)),
             // The pure planner has no rendered fragments or door prefix/header. Python/JS
             // finalization writes the effective value once exact remaining capacity is known.
             effective_packet_char_budget: None,
@@ -1233,6 +686,7 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         provider_accounting,
         blocks,
         omissions: packet_omissions,
+        reconciliation: None,
     };
 
     // 8. Receipts. One per decision. Receipts are content-free: text is
@@ -1274,16 +728,16 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
             delivery_class: Some(delivery_class),
             selected_tokens: Some(selected_tokens),
             allotted_tokens: admitted
-                .then(|| allotments.get(&cand.id).copied())
+                .then(|| allotments.get(&cand.id).copied().map(wire))
                 .flatten(),
             rendered_tokens: Some(0),
             delivered_chars: Some(0),
             drop_reason: Some(drop_reason),
             status_scope: Some(StatusScope::CandidateSet),
             status_provider: Some(input.candidate_set.provider.clone()),
-            provider_status: provider_status.clone(),
-            fallback_mode: fallback_mode.clone(),
-            degradation_reason: degradation_reason.clone(),
+            provider_status,
+            fallback_mode,
+            degradation_reason,
             source_generation: source_generation.clone(),
             expected_release_generation: input
                 .candidate_set
@@ -1303,8 +757,8 @@ pub fn plan(input: &PlannerInput) -> Result<PlannerOutput, PlannerError> {
         event: "context_fallback".into(),
         trace_id: trace_id.clone(),
         provider: input.candidate_set.provider.clone(),
-        reason: degradation_reason.as_str().into(),
-        mode: fallback_mode.as_str().into(),
+        reason: degradation_label(degradation_reason).into(),
+        mode: fallback_label(fallback_mode).into(),
     };
 
     Ok(PlannerOutput {
@@ -1409,7 +863,7 @@ fn score_proportional_allotments(candidates: &[&CandidateV1]) -> BTreeMap<String
         lane.sort_by(|left, right| left.id.cmp(&right.id));
         let total = lane
             .iter()
-            .map(|candidate| candidate.estimated_tokens)
+            .map(|candidate| count(candidate.estimated_tokens))
             .sum::<usize>();
         let mut provider_maxima: BTreeMap<&str, f64> = BTreeMap::new();
         for candidate in lane.iter() {

@@ -48,13 +48,13 @@ pub struct LaneAllocation {
     pub lane: BudgetLaneKind,
     /// Maximum tokens this lane may consume. Zero for lanes that never
     /// consume tokens (native, resolver_backed, metadata_only).
-    pub max_tokens: u32,
+    pub max_tokens: u64,
     /// Tokens the planner actually selected into this lane.
-    pub selected_tokens: u32,
+    pub selected_tokens: u64,
 }
 
 impl LaneAllocation {
-    pub fn new(lane: BudgetLaneKind, max_tokens: u32) -> Self {
+    pub fn new(lane: BudgetLaneKind, max_tokens: u64) -> Self {
         Self {
             lane,
             max_tokens: if lane.consumes_tokens() {
@@ -68,7 +68,7 @@ impl LaneAllocation {
 
     /// Try to reserve `tokens` against this lane. Returns `true` and adds to
     /// `selected_tokens` when the lane has capacity, `false` otherwise.
-    pub fn try_select(&mut self, tokens: u32) -> bool {
+    pub fn try_select(&mut self, tokens: u64) -> bool {
         if !self.lane.consumes_tokens() {
             // Non-consuming lanes always accept; selection is recorded on the
             // accounting side, not here.
@@ -89,11 +89,11 @@ impl LaneAllocation {
 pub struct LaneAccounting {
     pub lane: BudgetLaneKind,
     /// Tokens the planner selected for this lane.
-    pub selected_tokens: u32,
+    pub selected_tokens: u64,
     /// Tokens the renderer/delivery actually emitted for this lane.
-    pub delivered_tokens: u32,
+    pub delivered_tokens: u64,
     /// Unicode code points (chars) carried in this lane across all blocks.
-    pub delivered_chars: u32,
+    pub delivered_chars: u64,
     /// Number of blocks that occupied this lane.
     pub blocks: u32,
 }
@@ -110,7 +110,7 @@ impl LaneAccounting {
     }
 
     /// Record one block against this lane.
-    pub fn record(&mut self, selected_tokens: u32, delivered_tokens: u32, delivered_chars: u32) {
+    pub fn record(&mut self, selected_tokens: u64, delivered_tokens: u64, delivered_chars: u64) {
         self.selected_tokens = self.selected_tokens.saturating_add(selected_tokens);
         self.delivered_tokens = self.delivered_tokens.saturating_add(delivered_tokens);
         self.delivered_chars = self.delivered_chars.saturating_add(delivered_chars);

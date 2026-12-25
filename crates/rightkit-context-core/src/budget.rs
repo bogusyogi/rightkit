@@ -20,9 +20,9 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CrossProviderBudget {
     /// The single global token ceiling the budget enforces.
-    pub max_tokens: u32,
+    pub max_tokens: u64,
     /// The number of tokens the planner selected across every lane.
-    pub selected_tokens: u32,
+    pub selected_tokens: u64,
     /// One allocation per lane, keyed by lane kind. The map is populated by
     /// `new` and never reordered; reconciliations iterate in
     /// [`BUDGET_LANE_KINDS`] order, not by map insertion.
@@ -35,11 +35,11 @@ impl CrossProviderBudget {
     /// are derived from `default_lane_share` (defaulting to the full ceiling
     /// for the single consuming lane) but may be re-capped individually with
     /// [`Self::set_lane_cap`].
-    pub fn new(max_tokens: u32) -> Self {
+    pub fn new(max_tokens: u64) -> Self {
         let consuming = BUDGET_LANE_KINDS
             .iter()
             .filter(|lane| lane.consumes_tokens())
-            .count() as u32;
+            .count() as u64;
         let default_lane_share = max_tokens.checked_div(consuming).unwrap_or(0);
         let mut lanes = BTreeMap::new();
         for lane in BUDGET_LANE_KINDS {
@@ -62,7 +62,7 @@ impl CrossProviderBudget {
 
     /// Replace the per-lane cap. Useful for plans that want to reserve a
     /// lane's full capacity for a single provider block.
-    pub fn set_lane_cap(&mut self, lane: BudgetLaneKind, max_tokens: u32) {
+    pub fn set_lane_cap(&mut self, lane: BudgetLaneKind, max_tokens: u64) {
         let entry = self
             .lanes
             .entry(lane.as_str().to_string())
@@ -77,7 +77,7 @@ impl CrossProviderBudget {
     /// Try to admit `tokens` against the named lane. Records the selection on
     /// the lane and the cross-provider total only when the lane has capacity
     /// and the global ceiling is not exceeded.
-    pub fn try_select(&mut self, lane: BudgetLaneKind, tokens: u32) -> bool {
+    pub fn try_select(&mut self, lane: BudgetLaneKind, tokens: u64) -> bool {
         // Non-consuming lanes do not count toward the global token ceiling.
         if !lane.consumes_tokens() {
             let entry = self
@@ -101,7 +101,7 @@ impl CrossProviderBudget {
     }
 
     /// The selected tokens held by the named lane.
-    pub fn lane_selected(&self, lane: BudgetLaneKind) -> u32 {
+    pub fn lane_selected(&self, lane: BudgetLaneKind) -> u64 {
         self.lanes
             .get(lane.as_str())
             .map(|entry| entry.selected_tokens)
@@ -117,7 +117,7 @@ impl CrossProviderBudget {
     }
 
     /// Reserve headroom (`max_tokens - selected_tokens`), clamped to zero.
-    pub fn remaining_tokens(&self) -> u32 {
+    pub fn remaining_tokens(&self) -> u64 {
         self.max_tokens.saturating_sub(self.selected_tokens)
     }
 }

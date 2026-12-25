@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Uses the one set of context types; a host's candidate set is still read with extra keys dropped. Not compiled. (RightKit audit.)
 - Security, not compiled: the pushed-memory secret check takes its shapes from `rightkit_logs::secrets`. Transcripts the ledger already stored are not redacted again.
 - Additive, from a host, not compiled: `push::compress::llmlingua_assets_from_store` (feature `llmlingua-onnx`) fetches the catalogued model into the host\'s named store.
 - Fixed: `blueprint path A B` answered found with an empty path; the two words are now its `from` and `to`.

@@ -26,7 +26,8 @@ pub fn run(
     accepted_receipt_versions: Vec<u32>,
 ) -> Result<(), String> {
     let raw = read_input(&candidate_set).map_err(|e| format!("read input: {e}"))?;
-    let ccs: ContextCandidateSetV1 = serde_json::from_str(&raw)
+    let ccs = serde_json::from_str(&raw)
+        .and_then(ContextCandidateSetV1::from_host_value)
         .map_err(|e| format!("candidate_set is not a ContextCandidateSet v1: {e}"))?;
     let versions = if accepted_receipt_versions.is_empty() {
         vec![2]

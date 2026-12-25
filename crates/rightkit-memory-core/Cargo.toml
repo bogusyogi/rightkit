@@ -23,6 +23,7 @@ embed = ["dep:rightkit-embed"]
 
 [dependencies]
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+rightkit-context-protocol = { version = "0.2.3", path = "../rightkit-context-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }

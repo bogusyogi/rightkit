@@ -497,11 +497,11 @@ impl Provider for BlueprintSourceOwnerProvider {
                     Ok((resolver, sha256)) => {
                         candidate.resolver = resolver.clone();
                         candidate.source_hash = sha256;
-                        candidate.estimated_tokens = rightkit_memory_core::estimate_tokens(
-                            &format!("{}\n{}", candidate.text, resolver),
-                        )
-                        .min(u32::MAX as usize)
-                            as u32;
+                        let measured = rightkit_memory_core::estimate_tokens(&format!(
+                            "{}\n{}",
+                            candidate.text, resolver
+                        ));
+                        candidate.estimated_tokens = u64::try_from(measured).unwrap_or(u64::MAX);
                         receipts.push(SourceResolutionReceiptV1 {
                             schema_version: 1,
                             candidate_id: candidate.id.clone(),

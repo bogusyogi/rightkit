@@ -476,7 +476,7 @@ fn file_candidate(anchor: &str, relative: &str, bytes: &[u8]) -> CandidateV1 {
         overlay_digest: None,
         freshness_class: None,
         snapshot_id: None,
-        estimated_tokens: (text.chars().count() / 4).max(1) as u32,
+        estimated_tokens: (text.chars().count() / 4).max(1) as u64,
         protected: true,
         exact: true,
         recoverable: true,
