@@ -24,6 +24,7 @@ const INPUTS = "Check the inputs";
 const FOLDER = "The package folder is a public @rightkit package";
 const SCRIPTS = "The package has its lint, typecheck and test scripts";
 const REPORT = "Report the checks that were red";const PUBLISH = "Publish with provenance and read it back";
+const INTEGRITY_STEP = "The packed archive's integrity";
 
 const stepsOf = (job) => job.steps ?? [];
 const runOf = (job) => stepsOf(job).map((s) => String(s.run ?? "")).join("\n");
@@ -75,9 +76,10 @@ export function assertOwnerDoc(doc) {
   for (const job of [proof, publish, check]) {
     assert.deepEqual(job.defaults, { run: { shell: "bash" } });
     for (const step of stepsOf(job)) {
-      const reported = job === check && ["pack", "lint", "typecheck", "test"].includes(step.id); // the report ends the job red
+      const reported = job === check && ["pack", "integrity", "lint", "typecheck", "test"].includes(step.id); // the report ends the job red; the integrity step reads the pack
       if (!reported) assert.equal(step["continue-on-error"], undefined);
-      if (!(job === check && step.name === REPORT)) assert.equal(step.if, undefined, "no step is skipped");
+      const condition = job === check && step.name === REPORT ? "${{ always() && steps.guard.outcome == 'success' }}" : job === check && step.name === INTEGRITY_STEP ? "${{ steps.pack.outcome == 'success' }}" : undefined;
+      assert.equal(step.if, condition, "no step is skipped except by its own condition");
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
     }
   }
@@ -118,6 +120,18 @@ export function assertOwnerDoc(doc) {
   assert.match(report.run, /exit "\$failed"/, "the job ends red when a check was red");
   assert.match(report.run, /red: /, "each red check is named on its own line");
   assert.deepEqual(publish.permissions, { contents: "read", "id-token": "write" }, "the publish job reads no run: the proof does");
+  assert.equal(doc["run-name"], "publish-npm-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}: ${{ inputs.package }}", "the title names its kind and its commit first, so the commit lies within 120 characters");
+  const integrity = stepNamed(check, INTEGRITY_STEP);
+  assert.equal(integrity.id, "integrity", "the integrity step is named so the report can read it");
+  assert.equal(integrity.if, "${{ steps.pack.outcome == 'success' }}", "the integrity is read from a packed archive only");
+  assert.equal(String(integrity["continue-on-error"]), "true", "the integrity step does not stop the checks after it");
+  assert.match(integrity.run, /GITHUB_STEP_SUMMARY/, "the integrity goes into the summary");
+  assert.match(integrity.run, /createHash\("sha512"\)/, "the integrity is the sha512 npm stores");
+  assert.equal(stepNamed(check, REPORT).env?.INTEGRITY, "${{ steps.integrity.outcome }}", "a failed integrity step is named by the report");
+  assert.match(runOf(publish), /dist-tags\.latest/, "a stable version reads the live latest");
+  assert.match(runOf(publish), /is not higher than the live latest/, "a stable version that is not higher than the live latest is refused");
+  assert.match(runOf(publish), /--prefer-online/, "the registry is read again after the upload, not from a cached packument");
+  assert.match(runOf(publish), /the registry does not hold the archive packed here/, "the registry's integrity is compared with the packed archive");
   assert.equal(stepsOf(check).some((s) => s.uses === SETUP_NODE), true);
   assert.equal(stepsOf(check).some((s) => s.uses === PNPM), true);
   assert.equal(stepsOf(check)[0].name, INPUTS);
@@ -161,6 +175,11 @@ const mutations = [
   ["the report runs with no guard", (d) => { stepNamed(d.jobs.check, REPORT).if = "${{ always() }}"; }],
   ["the report is left out", (d) => { d.jobs.check.steps = stepsOf(d.jobs.check).filter((s) => s.name !== REPORT); }],
   ["the publish job reads the runs", (d) => { d.jobs.publish.permissions.actions = "read"; }],
+  ["a stable version takes latest without a look", (d) => { const step = stepNamed(d.jobs.publish, PUBLISH); step.run = step.run.replace("is not higher than the live latest", "is ignored"); }],
+  ["the upload is not compared with the packed archive", (d) => { const step = stepNamed(d.jobs.publish, PUBLISH); step.run = step.run.replace("the registry does not hold the archive packed here", "the registry holds a version"); }],
+  ["the registry is read from the cache after the upload", (d) => { const step = stepNamed(d.jobs.publish, PUBLISH); step.run = step.run.replace(" --prefer-online", ""); }],
+  ["the integrity is not in the summary", (d) => { stepNamed(d.jobs.check, INTEGRITY_STEP).run = "set -euo pipefail"; }],
+  ["the title leads with the package", (d) => { d["run-name"] = "publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}"; }],
   ["the publish queue is shared with the crates", (d) => { d.concurrency.group = "publish"; }],
   ["a check holds the publish queue", (d) => { d.concurrency.group = "publish-npm"; }],
   ["a job queues on its own", (d) => { d.jobs.publish.concurrency = { group: "publish-npm", "cancel-in-progress": false }; }],
@@ -348,4 +367,87 @@ test("h) a version not yet live is published with provenance and its build; a pr
   const recorded = fs.readFileSync(log, "utf8");
   assert.match(recorded, /publish --provenance --access public --ignore-scripts --tag rc /, "a prerelease goes under its own label, with provenance");
   assert.match(result.stdout, /@rightkit\/fx-npm@1\.2\.4-rc\.1 published with provenance/);
+});
+
+// ---- round five: latest, the registry's integrity after the upload, and the integrity of the check ----
+
+const TARBALL = Buffer.from("stand-in archive bytes");
+
+/** The registry as it is before the publish, and with the published version once the shim has recorded the publish. */
+function registryAfterPublish(live, version, integrity, publishedFlag) {
+  return (req, res) => {
+    const before = live["@rightkit/fx-npm"] ?? {};
+    const listed = fs.existsSync(publishedFlag)
+      ? { "@rightkit/fx-npm": { ...before, [version]: { name: "@rightkit/fx-npm", version, dist: { integrity } } } }
+      : live;
+    registry(listed)(req, res);
+  };
+}
+
+/** Runs the publish step for one version against a registry that lists `live`; `shown` is the integrity the registry shows after it. */
+async function publishVersion({ version, live, shown = null }) {
+  const doc = load();
+  const folder = packageFolder({ version });
+  const runnerTemp = packedFolder(TARBALL);
+  const log = path.join(tmp("rk-npm-log-"), "publish.log");
+  const published = path.join(tmp("rk-npm-flag-"), "published");
+  const server = http.createServer(registryAfterPublish(live, version, shown ?? integrityOf(TARBALL), published));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const shim = npmShim({ registryUrl: `http://127.0.0.1:${server.address().port}/`, publishedFlag: published, log });
+    const result = await runStep(doc, "publish", PUBLISH, {
+      cwd: path.join(folder, "packages", "fx-npm"),
+      extra: { bin: shim.bin, ...shim.env, RUNNER_TEMP: runnerTemp, NPM_TOKEN: "stand-in-npm-token", PACKAGE: "packages/fx-npm", COMMIT: SHA },
+    });
+    return { ...result, logged: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+const liveAt = (...versions) => ({ "@rightkit/fx-npm": Object.fromEntries(versions.map((v) => [v, { name: "@rightkit/fx-npm", version: v, dist: { integrity: "sha512-old" } }])) });
+
+test("latest: a stable version takes latest only when it is higher than the live latest; a lower one is refused and publishes nothing", async () => {
+  const lower = await publishVersion({ version: "1.2.4", live: liveAt("1.2.5") });
+  assert.equal(lower.status, 1, lower.output);
+  assert.match(lower.output, /is not higher than the live latest 1\.2\.5/);
+  assert.equal(lower.logged, "", "nothing is published");
+  const higher = await publishVersion({ version: "1.2.6", live: liveAt("1.2.5") });
+  assert.equal(higher.status, 0, higher.output);
+  assert.match(higher.logged, /--tag latest/);
+  const overPrerelease = await publishVersion({ version: "1.2.4", live: liveAt("1.2.4-rc.1") });
+  assert.equal(overPrerelease.status, 0, "a stable version is higher than its own prerelease");
+  assert.match(overPrerelease.logged, /--tag latest/);
+});
+
+test("latest: a new package has no live latest and its first version takes latest; a prerelease goes under its own label", async () => {
+  const first = await publishVersion({ version: "1.0.0", live: {} });
+  assert.equal(first.status, 0, first.output);
+  assert.match(first.output, /\(none: a new package\)/);
+  assert.match(first.logged, /--tag latest/);
+  const prerelease = await publishVersion({ version: "1.2.4-rc.1", live: liveAt("1.2.5") });
+  assert.equal(prerelease.status, 0, prerelease.output);
+  assert.match(prerelease.logged, /--tag rc/, "a prerelease never takes latest");
+});
+
+test("integrity: the registry's copy after the upload must be the archive packed here; another integrity is refused, and the same is named", async () => {
+  const other = await publishVersion({ version: "1.2.6", live: liveAt("1.2.5"), shown: "sha512-other" });
+  assert.equal(other.status, 1, other.output);
+  assert.match(other.output, /the registry does not hold the archive packed here/);
+  assert.match(other.logged, /publish/, "the upload had gone out before the comparison");
+  const same = await publishVersion({ version: "1.2.6", live: liveAt("1.2.5") });
+  assert.equal(same.status, 0, same.output);
+  assert.match(same.output, /the registry shows integrity sha512-.+, the integrity of the archive packed here \(sha512-.+\)/, "the message says what was compared");
+});
+
+test("integrity: the check logs the packed archive's integrity and writes it to the summary", async () => {
+  const doc = load();
+  const runnerTemp = packedFolder(TARBALL);
+  const summary = path.join(tmp("rk-npm-summary-"), "summary.md");
+  fs.writeFileSync(summary, "");
+  const result = await runStep(doc, "check", INTEGRITY_STEP, {
+    cwd: tmp("rk-npm-cwd-"), inputs: { package: "packages/fx-npm" }, extra: { RUNNER_TEMP: runnerTemp, GITHUB_STEP_SUMMARY: summary },
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, new RegExp(`packages/fx-npm packs as ${integrityOf(TARBALL).replace(/[+/=]/g, "\\$&")}`));
+  assert.match(fs.readFileSync(summary, "utf8"), new RegExp(`integrity: \`${integrityOf(TARBALL).replace(/[+/=]/g, "\\$&")}\``));
 });

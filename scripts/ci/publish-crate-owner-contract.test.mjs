@@ -131,7 +131,9 @@ export function assertCrateOwnerDoc(doc) {
   assert.ok(crates, "a step with id crates");
   assert.equal(crates.name, CRATES);
   assert.match(crates.run, /check-systems\.mjs/);
-  assert.match(crates.run, /is not written for/, "a crate the system does not list is refused by name");
+  assert.match(crates.run, /CHECK_ONLY" != true \]; then echo "::error::\$crate is not written for/, "a publication refuses a crate the system does not list, by name");
+  assert.match(crates.run, /left out: \$crate is not written for/, "a check names the crate it leaves out and checks the rest");
+  assert.match(crates.run, /no crate is left to check on/, "a check is red only when nothing is left");
   assert.match(crates.run, /is not publishable/);
   assert.match(crates.run, /select\(\.kind != "dev"\)/, "dependencies name the crates a run needs");
   assert.match(crates.run, /test -z "\$needs" \|\| \{ .*publish with parallel=1"; exit 1; \}/, "a publication of dependent crates is one at a time");
@@ -167,7 +169,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(lint.run, /echo "reached=true" >> "\$GITHUB_OUTPUT"/, "the step says it reached its end");
   assert.match(lint.run, /cat "\$reds"; exit 1/, "the step ends red with its list");
   assert.equal(stepNamed(check, CHECK_PACK).if, "${{ always() && steps.lint.outputs.reached == 'true' && inputs.only == '' }}", "the archive runs after a red lint, not after a set-up that failed, and not for only");
-  assert.equal(doc["run-name"], "publish-crate-owner ${{ inputs.crates }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}${{ inputs.only != '' && ' only' || '' }}", "a check with only ends its title in only");
+  assert.equal(doc["run-name"], "publish-crate-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}${{ inputs.only != '' && ' only' || '' }}: ${{ inputs.crates }}", "the title names its kind and commit first, and an only check says only after the commit");
   const onlyInput = doc.on.workflow_dispatch.inputs.only;
   assert.ok(onlyInput, "only is an input");
   assert.equal(onlyInput.type, "string", "only is text of test names");
@@ -525,9 +527,18 @@ test("c) the crates: a crate the system does not list is refused by name; a chec
   const fx = fixture({ crates: ALL });
   const doc = load();
   const check = (crates, system) => planCrates(doc, fx, LIVE, { check_only: "true", crates, system });
-  const refused = await check("rightkit-fx-linux", "macos");
-  assert.equal(refused.status, 1);
-  assert.match(refused.output, /rightkit-fx-linux is not written for macos/, "named in the plan");
+  // A check leaves out a crate its system is not written for, names it, and is red only when nothing is left.
+  const nothingLeft = await check("rightkit-fx-linux", "macos");
+  assert.equal(nothingLeft.status, 1, "a check with nothing left for its system is red");
+  assert.match(nothingLeft.output, /left out: rightkit-fx-linux is not written for macos/, "the crate is named as left out");
+  assert.match(nothingLeft.output, /no crate is left to check on macos/, "red because nothing is left");
+  const someLeft = await check("rightkit-fx-linux rightkit-fx-own", "macos");
+  assert.equal(someLeft.status, 0, someLeft.output);
+  assert.match(someLeft.output, /left out: rightkit-fx-linux is not written for macos/);
+  assert.deepEqual(JSON.parse(someLeft.outputs.matrix).include.map((entry) => entry.crate), ["rightkit-fx-own"], "only the crate left is checked");
+  const strict = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-linux", system: "macos" });
+  assert.equal(strict.status, 1, "a publication does not leave a crate out");
+  assert.match(strict.output, /rightkit-fx-linux is not written for macos/, "a publication names it and stops");
   const linux = await check("rightkit-fx-linux", "linux");
   assert.equal(linux.status, 0);
   assert.equal(JSON.parse(linux.outputs.matrix).include[0].name, checkJobName("rightkit-fx-linux", "linux"));
@@ -613,7 +624,7 @@ test("f) the proof: a publication's proof runs first and names a refusal; withou
     const run = match && runs[match[1]];
     if (!run) return { status: 404, body: { message: "Not Found" } };
     if (match[2]) return { status: 200, body: { total_count: run.jobs.length, jobs: run.jobs } };
-    return { status: 200, body: { id: Number(match[1]), head_sha: run.head_sha, path: ".github/workflows/publish-crate-owner.yml", repository: { full_name: REPOSITORY }, display_title: `publish-crate-owner rightkit-fx-linux rightkit-fx-own @ ${fx.sha} (check only)` } };
+    return { status: 200, body: { id: Number(match[1]), head_sha: run.head_sha, path: ".github/workflows/publish-crate-owner.yml", repository: { full_name: REPOSITORY }, display_title: `publish-crate-owner check @ ${fx.sha}: rightkit-fx-linux rightkit-fx-own` } };
   };
   await serve(github, async (api) => {
     const proof = (crate, proofRuns) => runStep(doc, "publish", PROOF, {
@@ -713,14 +724,32 @@ test("only: the inputs take test names of letters, digits, _ and : separated by 
   assert.match(publication.output, /only is for a check/, "only is refused for a publication");
 });
 
-test("only: a check's title ends in only, and publish-proof's title form cannot read it as a full check", () => {
+test("only: a check's title says only after its commit, and publish-proof's title form cannot read it as a full check", () => {
   const source = fs.readFileSync(path.join(ROOT, "scripts", "ci", "publish-proof.mjs"), "utf8");
   const literal = /^const CHECK_TITLE = (\/.+\/);$/m.exec(source);
   assert.ok(literal, "publish-proof.mjs keeps its check title in CHECK_TITLE");
   const checkTitle = new Function(`return ${literal[1]};`)();
   const sha = SHA("c");
-  assert.equal(checkTitle.test(`publish-crate-owner rightkit-fx-linux @ ${sha} (check only)`), true, "a full check's title is read");
-  assert.equal(checkTitle.test(`publish-crate-owner rightkit-fx-linux @ ${sha} (check only) only`), false, "an only check's title is not");
+  assert.equal(checkTitle.test(`publish-crate-owner check @ ${sha}: rightkit-fx-linux`), true, "a full check's title is read");
+  assert.equal(checkTitle.test(`publish-crate-owner check @ ${sha} only: rightkit-fx-linux`), false, "an only check's title is not");
+});
+
+test("title: 206 names leave the kind and the commit in the first 120 characters of the run's title", () => {
+  const doc = load();
+  const sha = SHA("d");
+  const names = Array.from({ length: 206 }, (_, i) => `rightkit-crate-${String(i).padStart(3, "0")}`).join(" ");
+  // The run-name expression with its inputs filled in: the kind, the commit, the only marker, then the names.
+  const expand = (only) => doc["run-name"]
+    .replace("${{ inputs.check_only && 'check' || 'publish' }}", "check")
+    .replace("${{ inputs.commit }}", sha)
+    .replace("${{ inputs.only != '' && ' only' || '' }}", only ? " only" : "")
+    .replace("${{ inputs.crates }}", names);
+  for (const title of [expand(false), expand(true)]) {
+    assert.ok(title.length > 512, "the list is long enough that GitHub cuts the title at 512 characters");
+    assert.ok(title.slice(0, 120).includes(`publish-crate-owner check @ ${sha}`), "the kind and the commit are within 120 characters");
+    assert.ok(title.endsWith(names), "the names follow");
+  }
+  assert.equal(expand(true).slice(0, 120).includes(`check @ ${sha} only`), true, "an only check says only after the commit");
 });
 
 test("lint: a red clippy does not stop the tests; every row runs and the step ends red with one line per red", async () => {

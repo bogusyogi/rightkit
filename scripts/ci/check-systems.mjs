@@ -55,14 +55,44 @@ export function manifestNamesTarget(text) {
   return /^[ \t]*\[target[.'"]/m.test(text);
 }
 
+/** The paths a manifest names for its targets ([lib], [[bin]], [[test]], [[bench]], [[example]] path) and its build script (build in [package]). */
+export function manifestPaths(text) {
+  const paths = [];
+  let section = "";
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const header = /^\[\[?\s*([^\]]+?)\s*\]\]?$/.exec(line);
+    if (header) { section = header[1]; continue; }
+    const named = /^(path|build)\s*=\s*"([^"]+)"/.exec(line);
+    if (!named) continue;
+    if (named[1] === "build" && section === "package") paths.push(named[2]);
+    if (named[1] === "path" && ["lib", "bin", "test", "bench", "example"].includes(section)) paths.push(named[2]);
+  }
+  return paths;
+}
+
+/** Every .rs file of a crate's folder (any depth, target/ left out), and the files its manifest names outside that folder too. */
+function rustFiles(crateDirectory) {
+  const files = [];
+  const walk = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === "target") continue;
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else if (entry.name.endsWith(".rs")) files.push(file);
+    }
+  };
+  walk(crateDirectory);
+  for (const named of manifestPaths(fs.readFileSync(path.join(crateDirectory, "Cargo.toml"), "utf8"))) {
+    const file = path.resolve(crateDirectory, named);
+    if (fs.existsSync(file) && !files.includes(file)) files.push(file);
+  }
+  return files;
+}
+
 function hasOwnCode(crateDirectory) {
   if (manifestNamesTarget(fs.readFileSync(path.join(crateDirectory, "Cargo.toml"), "utf8"))) return true;
-  const sources = [path.join(crateDirectory, "build.rs")];
-  const src = path.join(crateDirectory, "src");
-  if (fs.existsSync(src)) {
-    for (const file of fs.readdirSync(src, { recursive: true })) if (String(file).endsWith(".rs")) sources.push(path.join(src, String(file)));
-  }
-  return sources.some((file) => fs.existsSync(file) && namesPlatformCode(fs.readFileSync(file, "utf8")));
+  return rustFiles(crateDirectory).some((file) => namesPlatformCode(fs.readFileSync(file, "utf8")));
 }
 
 /** The systems one crate must be checked on, in the order linux, macos, windows. */

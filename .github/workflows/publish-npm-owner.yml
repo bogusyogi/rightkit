@@ -8,7 +8,7 @@
 # holds no key and reads the runs (scripts/ci/publish-npm-proof.mjs); the publish job, which holds the key, starts only after it passed.
 #   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha> -f proof_runs="<run-id>"
 name: publish-npm-owner
-run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}${{ inputs.check_only && ' (check only)' || '' }}
+run-name: publish-npm-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}: ${{ inputs.package }}
 on:
   workflow_dispatch:
     inputs:
@@ -150,11 +150,35 @@ jobs:
             echo "$name@$version is already live with the same integrity: done"
             exit 0
           fi
-          # A prerelease goes under its own label (0.6.120-rc.34 under rc), never under latest.
-          tag=latest; [[ "$version" == *-* ]] && { tag="${version#*-}"; tag="${tag%%.*}"; }
+          # A prerelease goes under its own label (0.6.120-rc.34 under rc). A stable version takes latest only when it is higher than the
+          # live latest; a package with no live version has none, so its first version takes latest.
+          tag=latest
+          if [[ "$version" == *-* ]]; then
+            tag="${version#*-}"; tag="${tag%%.*}"
+          else
+            latest=$(npm view "$name" dist-tags.latest 2>"$RUNNER_TEMP/npm-latest.err" || true)
+            if [ -z "$latest" ] && ! grep -q E404 "$RUNNER_TEMP/npm-latest.err"; then echo "::error::could not read the live latest of $name: $(cat "$RUNNER_TEMP/npm-latest.err")"; exit 1; fi
+            if [ -n "$latest" ]; then
+              node -e '
+                const core = (v) => v.split("-")[0].split(".").map(Number);
+                const [mine, live] = process.argv.slice(1);
+                const a = core(mine), b = core(live);
+                let cmp = 0;
+                for (let i = 0; i < 3 && cmp === 0; i += 1) cmp = Math.sign((a[i] ?? 0) - (b[i] ?? 0));
+                if (cmp === 0 && live.includes("-")) cmp = 1;
+                process.exit(cmp > 0 ? 0 : 1);
+              ' "$version" "$latest" || { echo "::error::$name@$version is not higher than the live latest $latest: a stable version takes the latest tag only when it is higher"; exit 1; }
+            fi
+            echo "$name@$version is higher than the live latest ${latest:-(none: a new package)}: it takes latest"
+          fi
           npm publish --provenance --access public --ignore-scripts --tag "$tag" "$RUNNER_TEMP/packed/package.tgz"
+          # The registry must show the archive packed here: the same integrity, not merely a version that is listed.
           for _ in $(seq 1 40); do
-            if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version published with provenance"; exit 0; fi
+            if shown=$(npm view "$name@$version" dist.integrity --prefer-online 2>/dev/null) && [ -n "$shown" ]; then
+              [ "$shown" = "$mine" ] || { echo "::error::$name@$version is on npm with integrity $shown, but this run packed $mine: the registry does not hold the archive packed here"; exit 1; }
+              echo "$name@$version published with provenance: the registry shows integrity $shown, the integrity of the archive packed here ($mine)"
+              exit 0
+            fi
             sleep 15
           done
           echo "::error::$name@$version not visible on npm after publish"; exit 1
@@ -217,6 +241,18 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
         run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
+      # The packed archive's integrity: logged and written to the summary; a publication compares the registry's copy with it after its upload.
+      - name: The packed archive's integrity
+        id: integrity
+        if: ${{ steps.pack.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          integrity=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$RUNNER_TEMP/packed/package.tgz")
+          echo "$PACKAGE packs as $integrity"
+          { echo "### $PACKAGE"; echo "integrity: \`$integrity\`"; } >> "$GITHUB_STEP_SUMMARY"
       - name: Lint the package
         id: lint
         continue-on-error: true
@@ -242,10 +278,11 @@ jobs:
           LINT: ${{ steps.lint.outcome }}
           TYPECHECK: ${{ steps.typecheck.outcome }}
           TEST: ${{ steps.test.outcome }}
+          INTEGRITY: ${{ steps.integrity.outcome }}
         run: |
           set -uo pipefail
           failed=0
-          for pair in "pack:$PACK" "lint:$LINT" "typecheck:$TYPECHECK" "test:$TEST"; do
+          for pair in "pack:$PACK" "integrity:$INTEGRITY" "lint:$LINT" "typecheck:$TYPECHECK" "test:$TEST"; do
             if [ "${pair#*:}" != success ]; then echo "red: ${pair%%:*}"; failed=1; fi
           done
           exit "$failed"

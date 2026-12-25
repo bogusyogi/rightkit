@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Whether one npm package may be published from one commit: a named run of publish-npm-owner.yml that checked this package (its title
-// is "publish-npm-owner <package> @ <commit> (check only)", its job "check (<package>)") must have passed, and nothing that counts may
+// is "publish-npm-owner check @ <commit>: <package>", its job "check (<package>)") must have passed, and nothing that counts may
 // differ between the commit it tested and the commit to publish. What counts: the package's own folder, the workspace packages it needs
-// (directly or through others), pnpm-lock.yaml, the root package.json, pnpm-workspace.yaml, scripts/ci and the workflow file.
+// (directly or through others), pnpm-lock.yaml, the root package.json, pnpm-workspace.yaml, scripts/ci, the workflow file, and what the packing reads outside scripts/ci (followed from scripts/ci/pack-npm.sh).
 // A run that published, that was cancelled, skipped or red, that ran another workflow, or that checked another package is no proof.
 //   publish-npm-proof.mjs <commit> <package> <run-id>...   prints { "commit", "run" }; refuses with the reasons
 import { spawnSync } from "node:child_process";
@@ -13,10 +13,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 export const WORKFLOW = ".github/workflows/publish-npm-owner.yml";
 const PACKAGE = /^packages\/[a-z0-9][a-z0-9-]*$/;
 const COMMIT = /^[0-9a-f]{40}$/;
-const TITLE = /^publish-npm-owner (packages\/[a-z0-9][a-z0-9-]*) @ ([0-9a-f]{40}) \(check only\)$/;
+const TITLE = /^publish-npm-owner check @ ([0-9a-f]{40}): (packages\/[a-z0-9][a-z0-9-]*)$/;
 // Files that steer every package's build or its check, whatever the package.
 const COUNTING_FILES = ["pnpm-lock.yaml", "package.json", "pnpm-workspace.yaml", WORKFLOW];
 const COUNTING_FOLDERS = ["scripts/ci/"];
+const PACK_SCRIPT = "scripts/ci/pack-npm.sh";
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
 /** The name of the job that checks one package: "check (<package>)", the package folder as the owner names it. */
@@ -79,13 +80,48 @@ export function neededFolders(root, commit, packageDir) {
   return needed;
 }
 
+const IMPORT = /\b(?:from|import)\s*\(?\s*"(\.[^"]+)"/g;
+// A literal path a file reads: a quoted string with a slash and a known extension, taken from the file's folder and from the root.
+const READ = /["'`]([^"'`\s]+\/[^"'`\s]+\.(?:json|mjs|js|cjs|sh|toml|txt|md))["'`]/g;
+// A node script a shell script runs.
+const RUNS = /\bnode\s+([^\s"'`;|&)]+\.(?:mjs|js|cjs))\b/g;
+
+/**
+ * The files outside scripts/ci that the packing reads at one commit: from pack-npm.sh, each script it runs, and each import and literal
+ * path of those, followed as publish-proof follows the imports of its scripts. Files are read at the commit, not in the checkout.
+ */
+export function outsideReads(root, commit, entries = [PACK_SCRIPT]) {
+  const tracked = new Set(git(root, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean));
+  const found = new Set();
+  const seen = new Set();
+  const stack = [...entries];
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = tracked.has(file) ? gitFile(root, commit, file) : null;
+    if (text === null) continue;
+    const named = [...text.matchAll(IMPORT), ...text.matchAll(READ), ...text.matchAll(RUNS)].map((match) => match[1]);
+    const targets = named.flatMap((name) => [path.posix.join(path.posix.dirname(file), name), name]);
+    for (const raw of targets) {
+      const target = path.posix.normalize(raw);
+      if (target.startsWith("../") || path.posix.isAbsolute(target) || !tracked.has(target)) continue;
+      if (!target.startsWith("scripts/ci/")) found.add(target);
+      stack.push(target);
+    }
+  }
+  return found;
+}
+
 /** The first difference that counts between two commits for one package, or null when nothing that counts differs. */
 export function countingDifference(root, from, to, packageDir) {
   const changed = git(root, ["diff", "--name-only", "--no-renames", from, to]).split("\n").filter(Boolean);
   const folders = new Set([...neededFolders(root, from, packageDir), ...neededFolders(root, to, packageDir)]);
+  const outside = new Set([...outsideReads(root, from), ...outsideReads(root, to)]);
   const counts = (file) => COUNTING_FILES.includes(file)
     || COUNTING_FOLDERS.some((folder) => file.startsWith(folder))
-    || [...folders].some((folder) => file.startsWith(`${folder}/`));
+    || [...folders].some((folder) => file.startsWith(`${folder}/`))
+    || outside.has(file);
   const hit = changed.filter(counts);
   return hit.length ? `these changed between ${from.slice(0, 12)} and ${to.slice(0, 12)}: ${hit.join(", ")}` : null;
 }
@@ -127,8 +163,8 @@ export async function proveNpmPackage({ root = ROOT, commit, packageDir, runIds,
       if (info.repository?.full_name !== repo) throw new Error(`run ${runId} belongs to ${info.repository?.full_name ?? "no repository"}, not ${repo}`);
       if (info.path !== WORKFLOW) throw new Error(`run ${runId} runs ${info.path}, not ${WORKFLOW}`);
       const title = TITLE.exec(String(info.display_title ?? ""));
-      if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-npm-owner <package> @ <commit> (check only)`);
-      if (title[1] !== packageDir) throw new Error(`run ${runId} checks ${title[1]}, not ${packageDir}`);
+      if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-npm-owner check @ <commit>: <package>`);
+      if (title[2] !== packageDir) throw new Error(`run ${runId} checks ${title[2]}, not ${packageDir}`);
       const jobs = await allJobs(api, token, repo, runId, fetchImpl);
       if (jobs.length === 0) throw new Error(`run ${runId} has no jobs`);
       const publishing = jobs.find((job) => job.name === "publish" && job.conclusion !== "skipped");
@@ -138,10 +174,10 @@ export async function proveNpmPackage({ root = ROOT, commit, packageDir, runIds,
       const red = matching.find((job) => job.conclusion !== "success");
       if (red) throw new Error(`run ${runId}: job "${check}" is ${red.conclusion ?? "not finished"}`);
       const reasons = [];
-      if (title[2] !== sha) reasons.push(countingDifference(root, resolveCommit(root, title[2]), sha, packageDir));
+      if (title[1] !== sha) reasons.push(countingDifference(root, resolveCommit(root, title[1]), sha, packageDir));
       if (info.head_sha !== sha) reasons.push(countingDifference(root, resolveCommit(root, info.head_sha), sha, packageDir));
       const reason = reasons.filter(Boolean).join("; ");
-      if (reason) throw new Error(`run ${runId} (tested ${title[2]}, started from ${info.head_sha}): ${reason}`);
+      if (reason) throw new Error(`run ${runId} (tested ${title[1]}, started from ${info.head_sha}): ${reason}`);
       return { commit: sha, run: runId };
     } catch (error) {
       problems.push(error.message);

@@ -67,7 +67,7 @@ function dependencyValue(value) {
  * for every target, also the [dependencies.<name>] form) with its path or version, and the [workspace.dependencies] paths.
  */
 export function parseManifest(text) {
-  const out = { name: null, version: null, deps: [], shared: new Map() };
+  const out = { name: null, version: null, publish: true, deps: [], shared: new Map() };
   let mode = null;
   let kind = null;
   let record = null;
@@ -98,6 +98,7 @@ export function parseManifest(text) {
     if (mode === "package") {
       if (key === "name") out.name = stringValue(value);
       if (key === "version") out.version = stringValue(value);
+      if (key === "publish" && value.trim() === "false") out.publish = false;
     } else if (mode === "shared") {
       const shared = dependencyValue(value);
       if (shared.path) out.shared.set(key, { path: shared.path, version: shared.version });
@@ -139,7 +140,7 @@ export function readWorkspace(root, commit) {
       if (!byDir.has(target)) continue;
       needs.push({ name: byDir.get(target), kind: dependency.kind, req: dependency.version ?? inherited?.version ?? null });
     }
-    crates.set(manifest.name, { name: manifest.name, dir, version: manifest.version, needs });
+    crates.set(manifest.name, { name: manifest.name, dir, version: manifest.version, publishable: manifest.publish, needs });
   }
   return crates;
 }
@@ -154,7 +155,7 @@ export function knownRedEntries(text) {
 export const redKeys = (name) => [name, `rust:${name}`, `crates/${name}`];
 
 /** The versions of `name` that the registry lists as not yanked; an unknown crate has none. */
-async function liveVersions(name, indexBase, fetchImpl) {
+export async function liveVersions(name, indexBase, fetchImpl) {
   const response = await fetchImpl(`${indexBase}/${crateIndexPath(name)}`, { signal: AbortSignal.timeout(30_000) });
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`index read failed for ${name}: HTTP ${response.status}`);
