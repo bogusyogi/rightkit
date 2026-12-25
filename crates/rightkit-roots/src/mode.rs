@@ -264,6 +264,20 @@ mod tests {
     const HEARD: AppId = AppId::with_dir("heardright", "HeardRightNext").without_org();
     const VIEW: AppId = AppId::with_dir("viewright", "ViewRight").with_dev_dir("ViewRightDev");
 
+    /// A fake Unix path, made absolute on the host that runs the case.
+    #[cfg(windows)]
+    macro_rules! unix {
+        ($path:literal) => {
+            concat!("C:", $path)
+        };
+    }
+    #[cfg(not(windows))]
+    macro_rules! unix {
+        ($path:literal) => {
+            $path
+        };
+    }
+
     /// A fake OS: the account's base folders for `os`, the suite under `per_user`, and a set of
     /// folders that "exist". Never reads the process environment.
     struct Fake {
@@ -304,7 +318,7 @@ mod tests {
                 ("LOCALAPPDATA", r"D:\Relocated\Local"),
                 ("USERPROFILE", r"C:\Users\a"),
             ],
-            per_user: "/unused/Orthic Labs/shared",
+            per_user: unix!("/unused/Orthic Labs/shared"),
             existing: vec![],
         }
     }
@@ -312,8 +326,8 @@ mod tests {
     fn mac() -> Fake {
         Fake {
             os: Os::MacOs,
-            env: vec![("HOME", "/Users/a")],
-            per_user: "/Users/a/Library/Application Support/Orthic Labs/shared",
+            env: vec![("HOME", unix!("/Users/a"))],
+            per_user: unix!("/Users/a/Library/Application Support/Orthic Labs/shared"),
             existing: vec![],
         }
     }
@@ -336,7 +350,7 @@ mod tests {
     fn heardright_macos_is_application_support_flat() {
         assert_eq!(
             app_dir(&HEARD, &mac()),
-            PathBuf::from("/Users/a/Library/Application Support/HeardRightNext")
+            PathBuf::from(unix!("/Users/a/Library/Application Support/HeardRightNext"))
         );
     }
 
@@ -344,13 +358,13 @@ mod tests {
     fn heardright_linux_is_local_share_flat() {
         let linux = Fake {
             os: Os::Linux,
-            env: vec![("HOME", "/home/a")],
-            per_user: "/home/a/.local/share/Orthic Labs/shared",
+            env: vec![("HOME", unix!("/home/a"))],
+            per_user: unix!("/home/a/.local/share/Orthic Labs/shared"),
             existing: vec![],
         };
         assert_eq!(
             app_dir(&HEARD, &linux),
-            PathBuf::from("/home/a/.local/share/HeardRightNext")
+            PathBuf::from(unix!("/home/a/.local/share/HeardRightNext"))
         );
     }
 
@@ -361,13 +375,17 @@ mod tests {
         let roots = roots_with(&VIEW, &Mode::Release, &input).unwrap();
         assert_eq!(
             roots.app_dir,
-            PathBuf::from("/Users/a/Library/Application Support/Orthic Labs/ViewRight")
+            PathBuf::from(unix!(
+                "/Users/a/Library/Application Support/Orthic Labs/ViewRight"
+            ))
         );
         assert_eq!(roots.app_dir.parent(), roots.suite.root().parent());
         let plain = AppId::new("cutright");
         assert_eq!(
             app_dir(&plain, &input),
-            PathBuf::from("/Users/a/Library/Application Support/Orthic Labs/cutright")
+            PathBuf::from(unix!(
+                "/Users/a/Library/Application Support/Orthic Labs/cutright"
+            ))
         );
     }
 
@@ -378,19 +396,23 @@ mod tests {
         assert_eq!(dev.id(), "viewright");
         assert_eq!(
             app_dir(&dev, &mac()),
-            PathBuf::from("/Users/a/Library/Application Support/Orthic Labs/ViewRightDev")
+            PathBuf::from(unix!(
+                "/Users/a/Library/Application Support/Orthic Labs/ViewRightDev"
+            ))
         );
         let flat_dev = HEARD.with_dev_dir("HeardRightNextDev").dev_variant();
         assert_eq!(
             app_dir(&flat_dev, &mac()),
-            PathBuf::from("/Users/a/Library/Application Support/HeardRightNextDev")
+            PathBuf::from(unix!(
+                "/Users/a/Library/Application Support/HeardRightNextDev"
+            ))
         );
     }
 
     #[test]
     fn legacy_folder_is_used_only_when_current_is_missing() {
         let app = AppId::with_dir("app", "New").with_legacy_names(&["Old"]);
-        let base = "/Users/a/Library/Application Support/Orthic Labs";
+        let base = unix!("/Users/a/Library/Application Support/Orthic Labs");
         let mut input = mac();
         assert_eq!(app_dir(&app, &input), PathBuf::from(base).join("New"));
         input.existing = vec![PathBuf::from(base).join("Old")];
@@ -399,7 +421,7 @@ mod tests {
         assert_eq!(app_dir(&app, &input), PathBuf::from(base).join("New"));
 
         let flat = app.without_org();
-        let support = "/Users/a/Library/Application Support";
+        let support = unix!("/Users/a/Library/Application Support");
         let mut input = mac();
         input.existing = vec![PathBuf::from(support).join("Old")];
         assert_eq!(app_dir(&flat, &input), PathBuf::from(support).join("Old"));
