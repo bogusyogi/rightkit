@@ -24,7 +24,7 @@ rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", op
 rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", optional = true }
 rightkit-search = { version = "0.4.1", path = "../rightkit-search", optional = true }
 rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
-rightkit-review = { version = "0.6.1", path = "../rightkit-review", optional = true }
+rightkit-review = { version = "0.6.2", path = "../rightkit-review", optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-features = false, optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-captions = { version = "0.1.0", path = "../rightkit-captions" }

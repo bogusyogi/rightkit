@@ -43,7 +43,7 @@ rightkit-agent-engine-core = { version = "0.3.0", path = "../rightkit-agent-engi
 rightkit-hooks = { version = "0.4.0", path = "../rightkit-hooks", features = ["agent_hooks", "agent_hooks-host-env"] }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_providers-os-keyring", "agent_providers-host-env", "agent_router", "agent_router-os-keyring"] }
 rightkit-memory-client = { version = "0.3.0", path = "../rightkit-memory-client", features = ["agent_host"] }
-rightkit-agent-policy = { version = "0.2.5", path = "../rightkit-agent-policy" }
+rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy" }
 rightkit-logs = { version = "0.4.5", path = "../rightkit-logs", features = ["tracing"], default-features = false }
 rightkit-agent-telemetry = { version = "0.1.1", path = "../rightkit-agent-telemetry" }
 rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools", features = ["host"] }
