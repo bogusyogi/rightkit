@@ -2742,7 +2742,7 @@
       "gateEvidence": "ffmpeg is never resolved, verified or run; no assets needed; the embedded catalog is parsed only. Default feature native stays on (no extra gate row needed for pure items)",
       "consumes": "motion dependency (PK19 proposal; rightkit-motion encode feature uses rightkit-ffmpeg =0.2.9 per PROPOSAL.txt:157); rightkit-ffmpeg public items used: lib.rs pcm_s16le_16khz_mono_args (src/lib.rs ~1136), command::extract_args and command::transcode_audio_command (src/command.rs:220,276), encoders::EncoderInventory::parse and pick_h264 (src/encoders.rs:115,203), ArtifactCatalog::embedded and parse (src/lib.rs:237-245), MediaError (src/lib.rs:628)",
       "files": {
-        "Cargo.toml": "55237cfdf52837749921fbc24067d90e1b8070e6c352de2e4d799726ae062902",
+        "Cargo.toml": "f88d3389016b7f5358c0cd754173f902deed0a22234bdbd7fbb78eb41176962b",
         "README.md": "bf9a3d9a6f9bc80b9a7dd8e99b797c3d1257471064fc207b34ca665fc312696a",
         "src/main.rs": "fcd2cf237f28083e92e235c0682df4a8cabe260a57df6320c65e707c2da38820"
       },
@@ -3563,7 +3563,7 @@
       "pkId": "PK56",
       "id": "ci/consumers/rightkit-video-project/src/main.rs",
       "files": {
-        "Cargo.toml": "ade8376b2c578a21726912edca2f8d540ce45f14f84857ab10f056add7e4eaaa",
+        "Cargo.toml": "45390b29b6dfd1fe25525b71b26494677d27303b515ffeac97d1d23931f8c3be",
         "README.md": "091fcdf702be270365d6051dcd003549dc086f625f6f6a9fc288cc8ef1699c2c",
         "src/main.rs": "4e4aa0e429b5619e48c8e8fa98d18259c8e3993f6cf308db86b0394eaf4dacd3"
       }
@@ -3581,7 +3581,7 @@
       "pkId": "PK58",
       "id": "ci/consumers/rightkit-reframe/src/main.rs",
       "files": {
-        "Cargo.toml": "55096d85d3ca22564dcf002955cd906315bf44816dbf84de3cf096e8030b83de",
+        "Cargo.toml": "0692c96cb5c6a9b84841d93323ec8daabc1bc72734dbbb0818460b9b4e626158",
         "README.md": "375309718b38c6fac678d543e50013cc1b6cd598a4f1c9124912ef70063957a0",
         "src/main.rs": "d496b52275c2f1d8ff2e810bf8061672f337e100d751165486932271395ba5c7"
       }
@@ -3599,7 +3599,7 @@
       "pkId": "PK60",
       "id": "ci/consumers/rightkit-pipeline/src/main.rs",
       "files": {
-        "Cargo.toml": "9eefa2513a4ba4b3cf2985439ccfcce8c5c63946a5eabfeeac90408325534290",
+        "Cargo.toml": "3d463ee308eafa269c14189fce52177cf737c5508d33c25669150ff2d0764dd7",
         "README.md": "23033cbd366687ac936af877ea44b56972b6d11071cab2b2778c71b350e7429f",
         "src/main.rs": "e712dd0476ec38e9d99c1aed26a1b50a73ac447f2baf274c34cec809359bfe8b"
       }
@@ -5344,7 +5344,7 @@
       "pkId": "PK297",
       "id": "ci/consumers/rightkit-media-services/src/main.rs",
       "files": {
-        "Cargo.toml": "32cf8f9502e26a2a0d7c983b9dc3442fed3160af0684bf361186e16fd52d546b",
+        "Cargo.toml": "32d01c2cf0981e775a86f8bd4b89ef96fb55c9aae8ade46db12ed40dd4751ac9",
         "README.md": "99a9fcd8abe23198ca0359533642c910498f119230a442b1143e5f1503e76082",
         "src/main.rs": "92bb7c9ea7ce04d345d4d02790dfe24c656218b7266a19ff15b68f20ba0d0ac4"
       }

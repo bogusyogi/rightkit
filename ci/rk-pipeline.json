@@ -76,7 +76,7 @@
     "maxAttemptsPerUnit": 1,
     "exceptions": {
       "rightkit-ffmpeg": {
-        "version": "0.3.6",
+        "version": "0.3.7",
         "allow": [
           "allow_missing_assets"
         ],
@@ -139,7 +139,7 @@
         "reason": "ci/asset-gated.json: editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE) for tests/ffmpeg.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-reframe": {
-        "version": "0.3.0",
+        "version": "0.3.1",
         "allow": [
           "allow_missing_assets"
         ],

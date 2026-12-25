@@ -3096,6 +3096,7 @@ version = "0.7.15"
 dependencies = [
  "rightkit-wait",
  "serde_json",
+ "url",
  "windows 0.62.2",
 ]
 
@@ -3197,7 +3198,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "rightkit-child-process",
  "rightkit-fs",

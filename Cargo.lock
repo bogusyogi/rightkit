@@ -10426,6 +10426,7 @@ dependencies = [
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -11151,6 +11152,7 @@ dependencies = [
  "rightkit-engine-host",
  "rightkit-ffmpeg",
  "rightkit-fs",
+ "rightkit-review",
  "rightkit-timeline",
  "rightkit-transcript",
  "rightkit-video-project",
@@ -11173,6 +11175,7 @@ dependencies = [
  "rightkit-roots",
  "rightkit-wait",
  "serde_json",
+ "url",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
@@ -11502,6 +11505,7 @@ name = "rightkit-content-plan"
 version = "0.3.0"
 dependencies = [
  "rightkit-fs",
+ "rightkit-http",
  "rightkit-platform-rules",
  "rightkit-social-analytics",
  "rightkit-social-publish",
@@ -12514,7 +12518,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "rightkit-agent-policy",
  "rightkit-child-process",
@@ -12969,6 +12973,7 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "ureq",
+ "url",
  "windows-sys 0.61.2",
 ]
 
@@ -12978,6 +12983,7 @@ version = "0.1.5"
 dependencies = [
  "rightkit-search",
  "serde",
+ "url",
 ]
 
 [[package]]
@@ -13281,7 +13287,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-media-services"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -13688,7 +13694,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pipeline"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rightkit-media-gen-client",
  "rightkit-video-project",
@@ -13836,6 +13842,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "toml 1.2.0+spec-1.1.0",
+ "url",
  "webview2-com 0.38.2",
  "webview2-com 0.39.1",
  "windows 0.61.3",
@@ -13888,7 +13895,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-reframe"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "rightkit-engine-host",
@@ -14894,7 +14901,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-video-project"
-version = "0.1.6"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "rightkit-app-settings",

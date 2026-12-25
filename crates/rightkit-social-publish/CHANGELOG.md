@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Civil time zones come from `rightkit_time::zones`; `rightkit-time` 0.1.6 or newer. Not compiled. (RightKit audit F)
 - Security (not compiled): base URLs, media URLs and the LinkedIn upload-token rule read hosts with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); Instagram's host check no longer passes `localhost.`.
 
 - Security: `platforms::linkedin::upload_token_policy` refuses a URL with a user name, password or backslash. It could answer that the token may go to a URL whose real host is not LinkedIn's. Not compiled.
