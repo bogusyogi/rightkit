@@ -165,6 +165,10 @@ pub fn compose_candidate_on_base(
     fonts: &dyn PdfFontResolver,
 ) -> Result<ComposedCandidate, PdfEditError> {
     if commands.is_empty() {
+        // Nothing to change is still an edit of a protected document: it is refused like any other.
+        if inspect::load_pdf(base).is_ok_and(|doc| crate::inspect::is_protected(&doc)) {
+            return Err(PdfEditError::EncryptedDocument);
+        }
         return Ok(ComposedCandidate {
             bytes: base.to_vec(),
             affected_pages: Vec::new(),
