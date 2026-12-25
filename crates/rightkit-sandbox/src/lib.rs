@@ -107,3 +107,5 @@ pub use windows_appcontainer::{
     AncestorLeasePolicy, AppContainerAncestorLease, AppContainerProfile, ProfileKept,
     ProfileSweepReport, UnleasableAncestor, WithGrantError,
 };
+
+// Check branch only: selects this crate for a hosted run; never merged.

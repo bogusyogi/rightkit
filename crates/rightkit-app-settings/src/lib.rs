@@ -88,3 +88,5 @@ pub use store::{
     read_with_defaults, read_with_options, Change, Error, Migration, PatchPreview, PreserveStep,
     Refusal, Schema, Store, Subscription,
 };
+
+// Check branch only: selects this crate for a hosted run; never merged.

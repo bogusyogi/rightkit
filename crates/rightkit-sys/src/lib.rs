@@ -17,3 +17,5 @@ pub mod win_token;
 
 #[cfg(target_os = "macos")]
 pub mod darwin;
+
+// Check branch only: selects this crate for a hosted run; never merged.
