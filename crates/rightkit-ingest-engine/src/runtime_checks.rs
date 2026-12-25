@@ -62,10 +62,21 @@ fn probe_with_success_cache(
 /// successfully within `timeout`, `Ok(false)` when it fails or its process tree
 /// is terminated at the deadline, `Err` when it cannot launch.
 fn status_with_timeout(cmd: &str, args: &[&str], timeout: Duration) -> Result<bool, String> {
-    let output =
-        rightkit_child_process::run(cmd, args, &rightkit_child_process::RunOptions::new(timeout))
-            .map_err(|e| e.to_string())?;
+    let output = run_tied(cmd, args, timeout).map_err(|e| e.to_string())?;
     Ok(output.status.success() && !output.timed_out)
+}
+
+/// `rightkit_child_process::run` for a program that must not outlive the engine.
+pub(crate) fn run_tied(
+    program: impl AsRef<std::ffi::OsStr>,
+    args: &[&str],
+    timeout: Duration,
+) -> std::io::Result<rightkit_child_process::RunOutput> {
+    let mut command = rightkit_child_process::OwnedCommand::new(program);
+    command.command_mut().args(args);
+    command.kill_on_parent_exit(true);
+    let options = rightkit_child_process::RunOptions::new(timeout);
+    rightkit_child_process::run_command(command, None, &options)
 }
 
 #[cfg(test)]
@@ -93,6 +104,56 @@ mod tests {
             Duration::from_secs(5)
         )
         .is_err());
+    }
+
+    /// The test program runs itself again as the engine, is killed while its probe runs, and
+    /// the probed tool must be gone.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_killed_engine_takes_its_probe_with_it() {
+        const PID_FILE: &str = "RIGHTKIT_INGEST_ENGINE_KILLED_PID_FILE";
+        if let Ok(pid_file) = std::env::var(PID_FILE) {
+            let script = "echo $$ > \"$0\"; exec sleep 60";
+            let _ = status_with_timeout(
+                "/bin/sh",
+                &["-c", script, &pid_file],
+                Duration::from_secs(60),
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().expect("scratch folder");
+        let pid_file = dir.path().join("tool.pid");
+        let program = std::env::current_exe().expect("this program");
+        let mut engine = std::process::Command::new(program)
+            .args([
+                "--exact",
+                "runtime_checks::tests::a_killed_engine_takes_its_probe_with_it",
+            ])
+            .env(PID_FILE, &pid_file)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start the engine");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let tool = loop {
+            let said = std::fs::read_to_string(&pid_file).unwrap_or_default();
+            if let Ok(pid) = said.trim().parse::<std::num::NonZeroU32>() {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "the tool did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // The tool leads its own group; the tie is armed a few milliseconds after the start.
+        let running = || rightkit_child_process::process_group_exists(tool).expect("group");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(running(), "the tool ended by itself");
+        engine.kill().expect("kill the engine");
+        engine.wait().expect("reap it");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while running() {
+            assert!(Instant::now() < deadline, "the tool outlived the engine");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
