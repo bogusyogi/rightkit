@@ -131,6 +131,8 @@ impl Document {
     }
 
     /// Whether a document is stored but unreadable, which [`Document::get`] answers as `None`.
+    /// Only the settings bridge asks.
+    #[cfg(feature = "bridge")]
     pub(crate) fn damaged(&self) -> bool {
         self.backend.damaged()
     }

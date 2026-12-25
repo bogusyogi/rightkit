@@ -178,7 +178,8 @@ fn secret_value(line: &str, from: usize) -> Option<(usize, usize)> {
         let mut escaped = false;
         for (at, c) in value.char_indices().skip(1) {
             if c == quote && !escaped {
-                return (at - 1 >= 4).then_some((start + 1, start + at));
+                // At least four characters inside the quotes.
+                return (at > 4).then_some((start + 1, start + at));
             }
             escaped = c == '\\' && !escaped;
         }

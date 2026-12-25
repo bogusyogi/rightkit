@@ -1347,7 +1347,7 @@ mod base64_tests {
 #[cfg(test)]
 mod callback_wait_tests {
     use super::*;
-    use std::io::{Read as _, Write as _};
+    use std::io::Read as _;
 
     #[test]
     fn a_connection_closed_without_a_request_does_not_end_the_wait() {
