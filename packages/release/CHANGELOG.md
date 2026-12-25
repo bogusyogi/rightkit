@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.120-rc.42
+- Fix: a Windows target with `externalBin` or `windows.identity` failed packaging with "no such payload entry": the NSIS template stages into `$INSTDIR.new`, and the exact-member check now accepts that one folder (or the root). Any other folder, or two members, is still refused.
+
 ## 0.6.120-rc.41
 - EN3 allows Tauri's headless test runtime in test code (`tauri::test::mock_builder`, `mock_context`, `MockRuntime`): the toolkit's own, with nothing of the app's replaced. Every other mock and fake rule stays.
 - Snapshot lock on Windows: a release counts the job again for a few seconds when a child that has just exited is still counted, and a kept lock is reported.
