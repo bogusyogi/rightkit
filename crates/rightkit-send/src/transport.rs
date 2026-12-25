@@ -403,20 +403,7 @@ pub fn strict_relative(name: &str) -> Result<Vec<String>, NameProblem> {
             if part.ends_with('.') || part.ends_with(' ') {
                 return Err(NameProblem::TrailingDotOrSpace);
             }
-            let stem = part
-                .split('.')
-                .next()
-                .unwrap_or("")
-                .trim_end_matches(' ')
-                .to_ascii_uppercase();
-            let reserved = matches!(
-                stem.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-                && stem.len() == 4
-                && stem.as_bytes()[3].is_ascii_digit()
-                && stem.as_bytes()[3] != b'0');
-            if reserved {
+            if rightkit_fs::names::is_windows_reserved_name(part) {
                 return Err(NameProblem::ReservedDeviceName);
             }
         }
@@ -1042,6 +1029,14 @@ impl Receiver {
 #[cfg(test)]
 mod wording_tests {
     use super::*;
+
+    #[test]
+    fn a_device_name_is_refused_on_windows() {
+        for name in ["COM\u{b9}", "a/lpt\u{b2}.txt", "CONIN$"] {
+            let want = cfg!(windows).then_some(NameProblem::ReservedDeviceName);
+            assert_eq!(strict_relative(name).err(), want, "{name}");
+        }
+    }
 
     #[test]
     fn the_generic_sentence_adds_nothing() {

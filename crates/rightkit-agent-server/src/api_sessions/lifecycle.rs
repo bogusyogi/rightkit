@@ -2192,8 +2192,8 @@ async fn apply_live_session_status(
 /// The rule is the same on every OS, because a session can move between hosts:
 /// ids Windows cannot hold as a directory name are refused everywhere too
 /// (the characters `: * ? " < > |`, a trailing `.` or space, and the reserved
-/// device names `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with
-/// or without an extension). Windows rejects or rewrites those names (`...`
+/// device names of [`rightkit_fs::names::is_windows_reserved_name`], with or
+/// without an extension). Windows rejects or rewrites those names (`...`
 /// resolves to the parent directory), so the isolation worktree would fall
 /// back to running in place (audit 2026-11-05 round 2, finding 5).
 pub(super) fn is_safe_client_session_id(id: &str) -> bool {
@@ -2206,23 +2206,7 @@ pub(super) fn is_safe_client_session_id(id: &str) -> bool {
         })
         && !id.ends_with('.')
         && !id.ends_with(' ')
-        && !is_windows_reserved_name(id)
-}
-
-/// Whether `name` is a Windows device name (`CON`, `NUL`, `COM1`, `LPT9`, ...),
-/// in any case, alone or followed by an extension (`nul.txt`) or trailing spaces.
-fn is_windows_reserved_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
-    let upper = stem.to_ascii_uppercase();
-    match upper.as_str() {
-        "CON" | "PRN" | "AUX" | "NUL" => true,
-        _ => {
-            let bytes = upper.as_bytes();
-            bytes.len() == 4
-                && (upper.starts_with("COM") || upper.starts_with("LPT"))
-                && (b'1'..=b'9').contains(&bytes[3])
-        }
-    }
+        && !rightkit_fs::names::is_windows_reserved_name(id)
 }
 
 /// Where a fork's history copy is read from and written to (audit 2026-11-05
@@ -2318,8 +2302,30 @@ mod client_session_id_tests {
     #[test]
     fn ids_windows_cannot_hold_as_a_directory_are_refused_everywhere() {
         for id in [
-            "x:y", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "...", "a.", "a ", "CON", "con",
-            "Nul", "nul.txt", "AUX", "PRN", "COM1", "com9.log", "LPT1", "CON .x",
+            "x:y",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "...",
+            "a.",
+            "a ",
+            "CON",
+            "con",
+            "Nul",
+            "nul.txt",
+            "AUX",
+            "PRN",
+            "COM1",
+            "com9.log",
+            "LPT1",
+            "CON .x",
+            "COM\u{b9}",
+            "lpt\u{b2}.txt",
+            "CONIN$",
+            "conout$.log",
         ] {
             assert!(!is_safe_client_session_id(id), "{id:?}");
         }

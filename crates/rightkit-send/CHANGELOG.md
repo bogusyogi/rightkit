@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.6.0
+
+- Fixed (not compiled): on Windows a name from a peer such as `COM¹` was not treated as a device. Both name checks now use `rightkit_fs::names::is_windows_reserved_name`.
 - Additive, moved from a host, not compiled: `hub::state::{Route::named, FileNote, Transfer::file_note, Transfer::done_file_count}` and `hub::cards::Quick::route`.
 - Moved from an app, not compiled: `supervisor::Supervisor::retry_known` refuses an unknown transfer with `not_found` before retrying. **Breaking:** `Supervisor::knows_transfer` is gone.
 - `hub::state::Device::route` reads the named route from `named_route`; same answers. Not compiled or run.

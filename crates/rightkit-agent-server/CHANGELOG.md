@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+- Fixed (not compiled): a new session id such as `CONIN$` or `COM¹` was accepted. The device-name check is now `rightkit_fs::names::is_windows_reserved_name`.
 - Security (not compiled): an MCP server at `https://localhost.evil.example` was saved as `local_dev` and trusted. Local now means the parsed host is loopback.
 - The web client core adds `showSession`, `startSession` (create, list, open) and `sendsOnKey`, moved from a host. An error while opening a session at sign-in now goes back to sign-in; before, it was unhandled. Not compiled.
 - The web client core keeps the page state a host page kept and the rules over it: `pageState`, `handleEvent`, `applyChange`, `openSession`, `refreshSessions`, `enter`, `signInWith`, `start`, `answerCard`, the settle rules, `stopTurn`, `browseAt` and `fileText`. Moved from a host, not compiled.
