@@ -341,7 +341,7 @@ test("crates: a yanked version is red, and a feature row the check cannot expres
     fetchText: registryFetch({ "rightkit-http": indexLine("0.3.0", { features: { async: [], gzip: [] } }) }).fetchText,
   }));
   assert.deepEqual(rows.map((r) => [r.result, r.reason]), [
-    ["pass", "default features, with the set"],
+    ["pass", "default features, alone"],
     ["pass", "features --all-features"],
     ["pass", "features --features async"],
     ["left out", "features --frobnicate: --frobnicate is not a row this check runs"],
