@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The packaging of publish-crate-owner's check_only, for a crate whose siblings are not on crates.io yet. Cargo packages them together
+// The packaging of publish-crate-owner's check_only, for a crate whose siblings crates.io does not satisfy yet. Cargo packages them together
 // and verifies each archive against the others, then each Linux feature row is checked on the crate's own archive, the unpublished
 // siblings taken from the workspace. Nothing is uploaded.
 //   check-pack.mjs <crate>
@@ -7,31 +7,67 @@ import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** The workspace crates a package of `name` needs: every path dependency that keeps a version requirement, however deep. */
-export function siblings(metadata, name) {
-  const members = new Map(metadata.packages.filter((p) => metadata.workspace_members.includes(p.id)).map((p) => [p.name, p]));
-  if (!members.has(name)) throw new Error(`${name} is not a member of the root workspace`);
-  const found = new Map();
-  const queue = [name];
-  while (queue.length) {
-    const current = members.get(queue.shift());
-    for (const dependency of current.dependencies) {
-      // Cargo drops a path dependency without a version from the package ("*"): only a dev-dependency may have none.
-      if (!dependency.path || dependency.req === "*" || dependency.name === name || found.has(dependency.name)) continue;
-      const sibling = members.get(dependency.name);
-      if (!sibling) throw new Error(`${current.name} needs ${dependency.name}, which is outside the root workspace`);
-      found.set(sibling.name, sibling);
-      queue.push(sibling.name);
-    }
-  }
-  return [...found.values()];
+/** Whether `version` meets `requirement` as `cargo metadata` states it (caret or exact). Any other form asks for `own`, the
+ * workspace's version. */
+export function meets(version, requirement, own) {
+  const [, operator, ...parts] = /^([\^=])(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(requirement) ?? [];
+  if (!operator) return version === own;
+  const wanted = parts.filter((part) => part !== undefined).map(Number);
+  const have = version.split(".").map(Number);
+  // Caret: nothing left of the first non-zero part may change. Exact: none of the parts given.
+  const fixed = operator === "=" ? wanted.length : (wanted.findIndex((part) => part !== 0) + 1 || wanted.length);
+  if (wanted.slice(0, fixed).some((part, at) => have[at] !== part)) return false;
+  for (let at = fixed; at < wanted.length; at += 1) if (have[at] !== wanted[at]) return have[at] > wanted[at];
+  return true;
 }
 
-async function onCratesIo(name, version) {
+/**
+ * What a package of `name` takes from the workspace. `missing`: the path siblings no published version satisfies, to be packaged
+ * with it. `patched`: those and everything they reach by path, which the archive check takes from the workspace too, so that no
+ * crate is in it twice. `published` answers a crate's live versions.
+ */
+export async function fromWorkspace(metadata, name, published) {
+  const members = new Map(metadata.packages.filter((p) => metadata.workspace_members.includes(p.id)).map((p) => [p.name, p]));
+  if (!members.has(name)) throw new Error(`${name} is not a member of the root workspace`);
+  // Cargo drops a path dependency without a version from the package ("*"): only a dev-dependency may have none.
+  const paths = (crate) => members.get(crate).dependencies.filter((d) => d.path && d.req !== "*" && d.name !== name);
+  const sibling = (dependency, from) => {
+    const found = members.get(dependency.name);
+    if (!found) throw new Error(`${from} needs ${dependency.name}, which is outside the root workspace`);
+    return found;
+  };
+  const missing = new Map();
+  const queue = [name];
+  while (queue.length) {
+    const current = queue.shift();
+    for (const dependency of paths(current)) {
+      if (missing.has(dependency.name)) continue;
+      const found = sibling(dependency, current);
+      if ((await published(dependency.name)).some((version) => meets(version, dependency.req, found.version))) continue;
+      missing.set(found.name, found);
+      queue.push(found.name);
+    }
+  }
+  const patched = new Map(missing);
+  const below = [...missing.keys()];
+  while (below.length) {
+    const current = below.shift();
+    for (const dependency of paths(current)) {
+      if (patched.has(dependency.name)) continue;
+      patched.set(dependency.name, sibling(dependency, current));
+      below.push(dependency.name);
+    }
+  }
+  return { missing: [...missing.values()], patched: [...patched.values()] };
+}
+
+/** The versions of `name` on crates.io that a requirement can pick: not yanked, no pre-release. */
+async function liveVersions(name) {
   const response = await fetch(`https://index.crates.io/ri/gh/${name}`, { headers: { "user-agent": "rightkit-ci" } });
-  if (response.status === 404) return false;
+  if (response.status === 404) return [];
   if (!response.ok) throw new Error(`the crates.io index answered HTTP ${response.status} for ${name}`);
-  return (await response.text()).split("\n").filter(Boolean).some((line) => JSON.parse(line).vers === version);
+  const lines = (await response.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  return lines.filter((line) => !line.yanked && !line.vers.includes("-")).map((line) => line.vers);
 }
 
 function cargo(args) {
@@ -43,18 +79,18 @@ function cargo(args) {
 async function main(crate) {
   const manifest = `crates/${crate}/Cargo.toml`;
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest], { encoding: "utf8", maxBuffer: 1 << 27 }));
-  const missing = [];
-  for (const sibling of siblings(metadata, crate)) if (!(await onCratesIo(sibling.name, sibling.version))) missing.push(sibling);
-  console.log(`from the workspace, not on crates.io: ${missing.map((p) => `${p.name}@${p.version}`).join(" ") || "none"}`);
+  const { missing, patched } = await fromWorkspace(metadata, crate, liveVersions);
+  const named = (crates) => crates.map((p) => `${p.name}@${p.version}`).join(" ") || "none";
+  console.log(`no published version meets: ${named(missing)}; taken from the workspace by the archive check: ${named(patched)}`);
   const target = metadata.target_directory;
   cargo(["package", "--locked", "--manifest-path", manifest, "--target-dir", target, "-p", crate, ...missing.flatMap((p) => ["-p", p.name])]);
   const { version } = metadata.packages.find((p) => p.name === crate);
   const extracted = path.join(target, "package", `${crate}-${version}`, "Cargo.toml");
-  const patches = missing.flatMap((p) => ["--config", `patch.crates-io.${p.name}.path=${JSON.stringify(path.dirname(p.manifest_path))}`]);
+  const patches = patched.flatMap((p) => ["--config", `patch.crates-io.${p.name}.path=${JSON.stringify(path.dirname(p.manifest_path))}`]);
   const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate], { encoding: "utf8" }).trim().split("\n");
   for (const row of rows) {
     const [, ...set] = row.split(" ");
-    cargo(["check", ...(missing.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, ...set]);
+    cargo(["check", ...(patched.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, ...set]);
   }
 }
 
