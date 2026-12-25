@@ -13,6 +13,14 @@ const HEAD_BYTES: usize = 3;
 /// Commands that are one bare word. A reading from inside a line does not put one in command
 /// position, because prose and code name them.
 const BARE_WORDS: [&str; 4] = ["reboot", "shutdown", "halt", "poweroff"];
+/// First words that are commands: the programs that only print or search their arguments, and
+/// the words that run another command. A line that begins with one is not read from inside that
+/// word, where its arguments would stop being its data.
+const KNOWN_FIRST_WORDS: &[&str] = &[
+    "echo", "printf", "grep", "egrep", "fgrep", "rg", "git", "!", "{", "if", "then", "elif",
+    "else", "while", "until", "do", "sudo", "doas", "env", "exec", "nohup", "command", "time",
+    "nice", "xargs", "timeout",
+];
 const TYPED_NOTE: &str = "Nothing from this call was sent; send the command as one line.";
 
 #[derive(Default)]
@@ -28,17 +36,12 @@ struct TypedInput {
 
 impl BgShell {
     /// Why `input` may not be written after what the agent already typed into the process and
-    /// after `held`, its input still waiting for a person. Only input that ends a line or the
-    /// input is judged: CR, LF, Ctrl-D, or the `eof` operation.
+    /// after `held`, its input still waiting for a person.
     fn typed_refusal(&self, held: Vec<u8>, input: &[u8], eof: bool) -> Option<String> {
-        if !eof && !input.iter().any(|&b| matches!(b, b'\r' | b'\n' | 4)) {
-            return None;
-        }
-        let mut text = lock_recover(&self.typed.kept, "background_shell.typed").clone();
-        text.extend(held);
-        text.extend_from_slice(input);
+        let mut before = lock_recover(&self.typed.kept, "background_shell.typed").clone();
+        before.extend(held);
         let root = lock_recover(&self.typed.workspace_root, "background_shell.typed").clone();
-        typed_text_refusal(&text, &root)
+        call_refusal(&before, input, eof, &root)
     }
 
     /// Keeps agent input that was written. A person's input is not kept.
@@ -94,6 +97,20 @@ fn continues(before: &[u8], end: u8) -> bool {
         == 1
 }
 
+/// Why a call's `input` is refused after `before`, the agent text it follows. Its own bytes are
+/// judged on every call. With `before` they are judged when they end a line or the input: CR, LF,
+/// Ctrl-D, or the `eof` operation.
+fn call_refusal(before: &[u8], input: &[u8], eof: bool, workspace_root: &Path) -> Option<String> {
+    let alone = without_power_names(&String::from_utf8_lossy(input));
+    if let Some(refusal) = typed_command_refusal(&alone, workspace_root) {
+        return Some(format!("{refusal} {TYPED_NOTE}"));
+    }
+    if !eof && !input.iter().any(|&b| matches!(b, b'\r' | b'\n' | 4)) {
+        return None;
+    }
+    typed_text_refusal(&[before, input].concat(), workspace_root)
+}
+
 /// Why typed text is refused: any reading of it is catastrophic. The whole text gets every refusal
 /// of the shell tool, a part of it the catastrophic commands only.
 fn typed_text_refusal(text: &[u8], workspace_root: &Path) -> Option<String> {
@@ -147,7 +164,36 @@ fn typed_forms(text: &str) -> Vec<String> {
         .filter(|moved| !forms.contains(moved))
         .collect();
     forms.extend(moved);
-    forms
+    forms.iter().map(|form| without_power_names(form)).collect()
+}
+
+/// `text` with each bare power word that is a name there, not a command, replaced by `_`: one
+/// that no other word precedes and that has `(` before it, or `(`, `)` or `=` after it.
+fn without_power_names(text: &str) -> String {
+    let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let blank = [' ', '\t'];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let length = if in_word(first) {
+            rest.find(|c: char| !in_word(c)).unwrap_or(rest.len())
+        } else {
+            first.len_utf8()
+        };
+        let (word, after) = rest.split_at(length);
+        let named = BARE_WORDS
+            .iter()
+            .any(|bare| word.eq_ignore_ascii_case(bare))
+            && {
+                let before = out.trim_end_matches(blank);
+                !before.ends_with(in_word)
+                    && (before.ends_with('(')
+                        || after.trim_start_matches(blank).starts_with(['(', ')', '=']))
+            };
+        out.push_str(if named { "_" } else { word });
+        rest = after;
+    }
+    out
 }
 
 /// `text` with what is typed after Ctrl-A or Home moved to the front of its line.
@@ -202,13 +248,21 @@ fn erased(text: &str, to_blank: bool) -> String {
     out
 }
 
-/// Where a further reading of `text` starts: right after a control key, and at each of the first
-/// [`HEAD_BYTES`] characters of a line.
+/// Where a further reading of `text` starts: right after a control key, at the start of a line,
+/// and, unless the line begins with a known command, at the rest of its first [`HEAD_BYTES`]
+/// characters.
 fn part_starts(text: &[u8]) -> Vec<usize> {
     let mut starts = Vec::new();
-    let (mut in_line, mut after_control) = (0, false);
+    let (mut in_line, mut head, mut after_control) = (0, HEAD_BYTES, false);
     for (at, &byte) in text.iter().enumerate() {
-        if in_line < HEAD_BYTES || after_control {
+        if in_line == 0 {
+            head = if begins_with_known_word(&text[at..]) {
+                1
+            } else {
+                HEAD_BYTES
+            };
+        }
+        if in_line < head || after_control {
             starts.push(at);
         }
         after_control = byte.is_ascii_control() && byte != b'\t';
@@ -219,6 +273,20 @@ fn part_starts(text: &[u8]) -> Vec<usize> {
         };
     }
     starts
+}
+
+fn begins_with_known_word(line: &[u8]) -> bool {
+    let from = line
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .unwrap_or(line.len());
+    let word = line[from..]
+        .split(|&b| b.is_ascii_whitespace() || b.is_ascii_control())
+        .next()
+        .unwrap_or_default();
+    KNOWN_FIRST_WORDS
+        .iter()
+        .any(|known| known.as_bytes() == word)
 }
 
 /// The part of `text` from `start`: [`PART_BYTES`], then on to the next blank or control key, so
@@ -236,14 +304,13 @@ fn part_from(text: &[u8], start: usize) -> &[u8] {
 mod typed_line_tests {
     use super::*;
 
-    /// Types the calls in turn; a call that ends a line is judged with what is kept before it.
+    /// Types the calls in turn, each judged after what is kept of those before it.
     fn refused(calls: &[&str]) -> bool {
         let mut kept: Vec<u8> = Vec::new();
         calls.iter().any(|call| {
-            let text = [kept.as_slice(), call.as_bytes()].concat();
+            let refusal = call_refusal(&kept, call.as_bytes(), false, Path::new(""));
             keep_typed(&mut kept, call.as_bytes());
-            call.contains(['\r', '\n', '\u{4}'])
-                && typed_text_refusal(&text, Path::new("")).is_some()
+            refusal.is_some()
         })
     }
 
@@ -299,6 +366,9 @@ mod typed_line_tests {
             &["sudo reboot\r"],
             &["qsudo reboot\r"],
             &["ls; reboot\r"],
+            &["shutdown -h now\r"],
+            &["(systemctl reboot)\r"],
+            &["sudo reboot)\r"],
         ] {
             assert!(refused(calls), "{calls:?}");
         }
@@ -318,7 +388,13 @@ mod typed_line_tests {
             &["a reboot is due\r"],
             &["fn shutdown() {\r"],
             &["s.shutdown()\r"],
+            &["register(shutdown)\r"],
+            &["shutdown = True\r"],
             &["rm -rf build\n"],
+            &["grep \"rm -rf /\" docs\r"],
+            &["sudo grep \"rm -rf /\" docs\r"],
+            &["echo \"done & reboot\"\r"],
+            &["git commit -m \"remove rm -rf / example\"\r"],
         ] {
             assert!(!refused(calls), "{calls:?}");
         }

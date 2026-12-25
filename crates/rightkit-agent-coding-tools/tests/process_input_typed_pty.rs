@@ -158,6 +158,49 @@ async fn a_catastrophic_command_typed_in_pieces_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn quoted_data_of_a_search_or_print_command_is_not_refused() {
+    let (reader, argv): (&str, &[&str]) = if cfg!(windows) {
+        ("findstr", &["x"])
+    } else {
+        ("cat", &[])
+    };
+    let dir = scratch("data");
+    let mut terminal = Terminal::start(reader, argv, &dir).await;
+    terminal
+        .allowed(&[
+            "grep \"rm -rf /\" docs\r",
+            "echo \"done & reboot\"\r",
+            "git commit -m \"remove rm -rf / example\"\r",
+        ])
+        .await;
+    terminal.shell.kill();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A call's own bytes get every refusal of the shell tool, whatever a program took before them.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_call_after_a_pager_key_is_judged_by_itself() {
+    rightkit_agent_coding_tools::shell::set_shell_exec_boundary_guard(true);
+    let dir = scratch("own-bytes");
+    let script = dir.join("wipe.sh");
+    std::fs::write(&script, "rm -rf /\n").unwrap();
+    let runs_script = format!("sh {}\r", script.display());
+    let kills_host = format!("kill {}\r", std::process::id());
+    for (call, refusal) in [
+        (runs_script, "runs a file"),
+        (kills_host, "owning-process-protection"),
+    ] {
+        let mut terminal = Terminal::start("cat", &[], &dir).await;
+        terminal.allowed(&["q"]).await;
+        let error = terminal.send(&call).await.expect_err("the call is refused");
+        assert!(error.contains(refusal), "{call:?}: {error}");
+        terminal.shell.kill();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn keys_without_a_line_end_are_never_refused() {

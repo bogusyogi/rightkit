@@ -310,12 +310,14 @@ fn cat_in(root: &std::path::Path) -> (BgStore, String, ToolContext) {
 async fn end_of_input_is_judged_with_what_was_typed() {
     let root = test_root("eof");
     let (_store, process_id, ctx) = cat_in(&root);
-    let typed =
-        serde_json::json!({"operation": "input", "process_id": process_id, "input": "rm -rf /"});
-    let result = process_call(&ctx, typed, 0).await;
-    assert!(!result.is_error, "{}", result.content);
+    for (sequence, input) in ["rm -rf ", "/"].into_iter().enumerate() {
+        let typed =
+            serde_json::json!({"operation": "input", "process_id": process_id, "input": input});
+        let result = process_call(&ctx, typed, sequence as u64).await;
+        assert!(!result.is_error, "{input:?}: {}", result.content);
+    }
     let eof = serde_json::json!({"operation": "eof", "process_id": process_id});
-    let result = process_call(&ctx, eof, 1).await;
+    let result = process_call(&ctx, eof, 2).await;
     assert!(result.is_error, "{}", result.content);
     assert!(
         result.content.contains("send the command as one line"),
