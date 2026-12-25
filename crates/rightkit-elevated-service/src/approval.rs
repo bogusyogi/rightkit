@@ -21,8 +21,28 @@ fn key_id(public: &[u8]) -> String {
     hex_encode(&sha256(public)[..16])
 }
 
+/// `Ok(None)`: nothing is enrolled yet. A file that is there and cannot be read is an error, so that it is never
+/// written over: it holds the other phones' keys.
+fn parse(read: std::io::Result<Vec<u8>>) -> Result<Option<Value>, &'static str> {
+    let bytes = match read {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("the phone-key file cannot be read"),
+        Ok(bytes) => bytes,
+    };
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .filter(|file| file.is_object() && file.get("keys").is_none_or(Value::is_array))
+        .map(Some)
+        .ok_or("the phone-key file is damaged")
+}
+
+fn stored() -> Result<Option<Value>, &'static str> {
+    parse(std::fs::read(path()))
+}
+
+/// For what only reads: an unreadable file enrols nobody.
 fn load() -> Option<Value> {
-    serde_json::from_slice(&std::fs::read(path()).ok()?).ok()
+    stored().ok().flatten()
 }
 
 fn field<'a>(request: &'a Value, key: &str, max: usize) -> Option<&'a str> {
@@ -221,7 +241,7 @@ pub fn enrol(computer: &str, device: &str, public_hex: &str) -> Result<(), Strin
         .filter(|p| p.len() == 65 && p[0] == 4)
         .ok_or("the key is not a P-256 public key")?;
     let id = key_id(&public);
-    let mut file = load().unwrap_or_else(|| json!({}));
+    let mut file = stored()?.unwrap_or_else(|| json!({}));
     let keys: Vec<Value> = file
         .get("keys")
         .and_then(Value::as_array)
@@ -283,6 +303,17 @@ pub fn revoke(target: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_key_file_is_not_read_as_an_empty_one() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(parse(Err(Error::from(ErrorKind::NotFound))), Ok(None));
+        assert!(parse(Err(Error::from(ErrorKind::PermissionDenied))).is_err());
+        for damaged in ["", "{", "[]", r#"{"keys":1}"#] {
+            assert!(parse(Ok(damaged.into())).is_err(), "{damaged}");
+        }
+        assert!(parse(Ok(r#"{"keys":[]}"#.into())).is_ok_and(|file| file.is_some()));
+    }
 
     #[test]
     fn a_device_that_enrols_again_leaves_no_earlier_key() {

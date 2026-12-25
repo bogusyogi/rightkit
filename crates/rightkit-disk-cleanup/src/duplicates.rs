@@ -696,6 +696,10 @@ fn is_trash_folder(path: &Path) -> bool {
     [".Trash", ".Trashes", "$Recycle.Bin"]
         .iter()
         .any(|trash| name.eq_ignore_ascii_case(trash))
+        // Linux keeps one per volume and user: `.Trash-1000`.
+        || name
+            .strip_prefix(".Trash-")
+            .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
         || (name.eq_ignore_ascii_case("Trash")
             && path.parent().is_some_and(|p| p.ends_with(".local/share")))
 }

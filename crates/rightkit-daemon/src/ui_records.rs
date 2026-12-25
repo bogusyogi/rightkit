@@ -23,6 +23,11 @@ pub fn find_ui(exe_name: &str, subfolders: &[&str], installed: Option<PathBuf>) 
 /// The JSON record at `path`, at most `max_bytes` long, with or without a UTF-8 BOM; `read`
 /// hears the size read.
 pub fn read_record(path: &Path, max_bytes: usize, read: impl FnOnce(u64)) -> Option<Value> {
+    let size = std::fs::metadata(path).ok()?.len();
+    if size > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
+        read(size);
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
     read(bytes.len() as u64);
     if bytes.len() > max_bytes {

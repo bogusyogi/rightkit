@@ -234,7 +234,12 @@ impl EngineHost {
                     .min(request_wait),
                 None => request_wait,
             };
-            let (error, connected) = match self.connect(&suite, request_wait) {
+            // A bounded call's wait for the connection is part of its total.
+            let connect_wait = match bound {
+                Some(_) => self.connect_wait.min(request_wait),
+                None => self.connect_wait,
+            };
+            let (error, connected) = match self.connect(&suite, connect_wait, request_wait) {
                 Err(error) => (error, false),
                 Ok(client) => match client.call(method, params.clone()) {
                     Ok(value) => return Ok(value),
@@ -245,7 +250,7 @@ impl EngineHost {
                 return Err(if connected {
                     unresponsive("the request", request_wait)
                 } else {
-                    unresponsive("the connection", self.connect_wait)
+                    unresponsive("the connection", connect_wait)
                 });
             }
             if error.code == ENGINE_STARTING {
@@ -284,13 +289,18 @@ impl EngineHost {
         }
     }
 
-    fn connect(&self, suite: &Suite, request_wait: Duration) -> Result<Client, ServiceError> {
+    fn connect(
+        &self,
+        suite: &Suite,
+        connect_wait: Duration,
+        request_wait: Duration,
+    ) -> Result<Client, ServiceError> {
         let engine = format!("{}{}", self.executable, std::env::consts::EXE_SUFFIX);
         let expect = HostExpectation::sibling_executable(&engine)
             .map_err(|error| ServiceError::new("host_unknown", error.to_string()))?;
         let config = ClientConfig::new(self.service, self.app)
             .suite(suite.clone())
-            .deadline(Some(self.connect_wait));
+            .deadline(Some(connect_wait));
         let client = Client::connect_expecting(&config, &expect)
             .map_err(ConnectError::into_service_error)?;
         client.set_deadline(Some(request_wait));

@@ -87,12 +87,21 @@ pub fn install_dir() -> PathBuf {
     app_dir(env_dir("ProgramFiles", r"C:\Program Files"))
 }
 
+const LOG_MAX: u64 = 4 * 1024 * 1024;
+
 pub(crate) fn log(kind: &str, line: &str) {
     let text = format!("{} {kind} {line}", now_ms());
+    let file = data_dir().join("admin.log");
+    // One earlier file is kept.
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > LOG_MAX)
+        && std::fs::rename(&file, data_dir().join("admin.log.1")).is_err()
+    {
+        // Still open elsewhere: a later line rotates it.
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(data_dir().join("admin.log"))
+        .open(file)
     {
         writeln!(file, "{text}").unwrap_or_default();
     }
@@ -298,23 +307,6 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
     if run::stopping() {
         return stopping_refusal();
     }
-    match consume(&format!("n:{nonce}")) {
-        Ok(true) => {}
-        Ok(false) => {
-            log(
-                "denied",
-                &format!("nonce_used id={id} hash={hash} pid={pid}"),
-            );
-            return refusal("nonce_used", "that approval was already used; nothing ran");
-        }
-        Err(()) => {
-            return refusal(
-                "state_unwritable",
-                "the service cannot record the approval as used, so it will not run it",
-            );
-        }
-    }
-
     let resolve_same = || {
         policy::resolve(&argv, Some(cwd))
             .ok()
@@ -356,6 +348,23 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             "another approved command is running; try again when it ends",
         );
     };
+    // Used up only now: a refusal above leaves the approval to be sent again.
+    match consume(&format!("n:{nonce}")) {
+        Ok(true) => {}
+        Ok(false) => {
+            log(
+                "denied",
+                &format!("nonce_used id={id} hash={hash} pid={pid}"),
+            );
+            return refusal("nonce_used", "that approval was already used; nothing ran");
+        }
+        Err(()) => {
+            return refusal(
+                "state_unwritable",
+                "the service cannot record the approval as used, so it will not run it",
+            );
+        }
+    }
 
     let Some(sid) = owner_sid() else {
         return refusal(
@@ -1002,6 +1011,9 @@ pub fn install(owner: &str) -> Result<(), String> {
             data.display()
         ));
     }
+    if owner_sid().is_some_and(|before| before != owner) {
+        forget(&["phones.json", "owner-keys.json"]);
+    }
     std::fs::write(data.join("owner.sid"), format!("{owner}\n")).map_err(|e| e.to_string())?;
 
     let dir = install_dir();
@@ -1081,6 +1093,16 @@ pub fn install(owner: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn forget(names: &[&str]) {
+    for name in names {
+        if let Err(error) = std::fs::remove_file(data_dir().join(name))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log("failed", &format!("{name} was not removed: {error}"));
+        }
+    }
+}
+
 pub fn uninstall() -> Result<(), String> {
     if !is_elevated() {
         return Err("uninstall must run elevated".to_string());
@@ -1109,14 +1131,8 @@ pub fn uninstall() -> Result<(), String> {
         )),
         Err(error) => Some(format!("cannot remove {}: {error}", install.display())),
     };
-    if let Err(error) = std::fs::remove_file(data_dir().join("owner.sid"))
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        log(
-            "failed",
-            &format!("the owner record was not removed: {error}"),
-        );
-    }
+    // The approval keys go with the owner record: a later install may be another person's.
+    forget(&["owner.sid", "phones.json", "owner-keys.json"]);
     log("install", "uninstalled");
     leftover.map_or(Ok(()), Err)
 }

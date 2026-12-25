@@ -2,6 +2,7 @@
 
 ## 0.9.13
 
+- Fixed, not compiled: a bounded engine call no longer waits for the connection beyond its total; `read_record` refuses an oversized file before reading it.
 - `daemon_http_client` reads the daemon's host with the `url` crate. Not compiled. (audit 022-1)
 
 ## 0.9.12
