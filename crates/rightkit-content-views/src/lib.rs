@@ -3,8 +3,9 @@
 //! This is the only crate that touches Tauri's unstable multi-webview API, so an upstream
 //! change is a one-crate fix. What it guarantees for every view it creates:
 //!
-//! - **No IPC.** Views and popups are labelled with prefixes no capability may name; nothing here injects a
-//!   bridge or reads anything back from a page except its URL and title.
+//! - **No app capability.** Views and popups are labelled with prefixes no capability may name, and nothing here
+//!   reads anything back from a page except its URL and title. Tauri still registers its own scripts (`isTauri`,
+//!   `__TAURI_INTERNALS__`) in every view and popup.
 //! - **A profile per slot.** On Windows a WebView2 user data folder per slot; on macOS 14+ a
 //!   `WKWebsiteDataStore` per slot (derived 16-byte id). Destroying a view never signs anyone out.
 //! - **Origin policy.** Every top-level navigation and every popup is checked by the caller's

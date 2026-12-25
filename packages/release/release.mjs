@@ -43,6 +43,7 @@ import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRight
 import { collectReleasePreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
 import { inspectNsisContents, nsisInstallersOf, verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
+import { uninstallerProof } from "./sign-uninstaller.mjs";
 import { terminateProcessTree } from "./heavy-command.mjs";
 import { materializeHardeningEvidence } from "./hardening-evidence.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";
@@ -53,6 +54,7 @@ import { notarizeAppBundle, validateNotarizationReceipt } from "./macos-notariza
 import { MACOS_PORTABLE_SIGNING_CONTRACT } from "./macos-signing-contract.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
 import { assertMacPolicyReceipt } from "./mac-signed-policy.mjs";
+import { checkSignedMacCode } from "./mac-code-check.mjs";
 import { readDmgSpec } from "./dmg-spec.mjs";
 import { hasNonDefaultSettings, matrixReceiptProblems, planMacSigning, validateMacSigningConfig } from "./mac-signing-matrix.mjs";
 import { buildStapledSwiftMacDmg, swiftMacDmgConfigError, swiftMacDmgPlan } from "./swift-mac-dmg.mjs";
@@ -760,6 +762,12 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   if (opts.buildApp) await endBuildHalf({ sidecarPlan, externalPlan });
   if (runMacPhase("sign")) {
     await signMacos(signingEntries, root, "signing", macSigning.nestedCode, macSigning.nestedSigning);
+    // Another team's app went in: read every program in the signed bundle, so one the signing missed fails before it ships.
+    if (target.recipe?.helperApps && !opts.dryRun) {
+      const app = signingEntries.find((entry) => /\.app\/?$/.test(entry.file));
+      try { console.log(`right-release: ${checkSignedMacCode({ app: app.file, universal: target.recipe.universal, helpers: target.recipe.helperApps }).checked} program(s) in the signed app checked`); }
+      catch (error) { fail(error.message); }
+    }
     if (sidecarPlan && !opts.dryRun) {
       const app = signingEntries.find((entry) => /\.app\/?$/.test(entry.file));
       if (!app) fail("mediaSidecar on macOS needs an .app entry in sign.prePackageFiles");
@@ -828,10 +836,12 @@ for (const rel of target.artifacts ?? []) {
 if (nativeFinalization) await completeNativeFinalization(nativeFinalization, { root, target, nativeAssembly });
 
 // The files a config names are not all an installer carries: every member of a finished one is read before it is signed or goes further.
-const installerContents = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p)).map((installer) => {
+const builtInstallers = opts.platform !== "win" ? [] : nsisInstallersOf(target).map((p) => resolveReleaseArtifactPath(root, p));
+const { signed: uninstallerSignedAtBuild, gap: uninstallerGap } = uninstallerProof(builtInstallers);
+const installerContents = builtInstallers.map((installer) => {
   if (opts.dryRun) return console.log(`dry-run: open every member of ${path.basename(installer)}`);
   const requireUninstaller = /-before-nsis-v1$/.test(target.signingContract ?? "");
-  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller }); } catch (error) { return fail(error.message); }
+  try { return inspectNsisContents(installer, { isSigned: hasValidAuthenticode, checkUninstaller: (file) => verifyWindowsFiles([file]), requireUninstaller, uninstallerSignedAtBuild, uninstallerGap }); } catch (error) { return fail(error.message); }
 });
 
 if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNING_CONTRACT) {

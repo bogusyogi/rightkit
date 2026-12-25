@@ -1,7 +1,7 @@
 # rightkit-content-views
 
 Remote pages shown as children of a Tauri window. `ContentViews` creates, places, shows, hides and closes one view per key,
-each with its own profile, and clears a profile's stored data. The page gets no IPC, no downloads and no DevTools.
+each with its own profile, and clears a profile's stored data. The page gets no app capability, no downloads and no DevTools; Tauri still registers its own scripts (`isTauri`, `__TAURI_INTERNALS__`) in every view and popup.
 Device permissions are refused without a prompt. A pause request holds until the view is shown again. On macOS, frames inside an allowed page may come from other sites, and the main page is judged only once it arrives: a refused one's first request has been sent, with that slot's cookies, before the view closes.
 
 The application supplies the parent window, the label prefixes, the popup cap (`ViewsConfig`), the rule for which URLs may
