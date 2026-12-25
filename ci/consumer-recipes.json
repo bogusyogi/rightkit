@@ -5432,6 +5432,15 @@
         "README.md": "742db9d601f51dc96e6282b430a0edc03a21ac4fb1c6a6122ada67447221d5a5",
         "src/main.rs": "8589cea2b83f5e5450f3f520a74cfdff4561d7c0a3f9556e661eaa17a943aec9"
       }
+    },
+    "rightkit-stremio": {
+      "pkId": "PK312",
+      "id": "ci/consumers/rightkit-stremio/src/main.rs",
+      "files": {
+        "Cargo.toml": "f1a19d17dd26e41183fa9b902d1db438147ae98edcac99daea4e13ce019e63f1",
+        "README.md": "5db56d0fe9ff0eaef4546cee560123013ca8ca5b0b17304e0277b20de22ea84c",
+        "src/main.rs": "d89e160d2af21bed46214a9de34c1522e5ca582fd43b04f8217f91d293aecc54"
+      }
     }
   }
 }

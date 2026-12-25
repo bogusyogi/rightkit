@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-stremio",
+  "capabilities": [
+    {
+      "capability": "stremio-addons",
+      "summary": "Neutral parts of a Stremio add-on client: add-on URL rules, opaque stream candidates with private addresses refused, and the account key in the OS credential store.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
