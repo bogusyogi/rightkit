@@ -14343,6 +14343,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-stremio"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "rightkit-credentials",
+ "rightkit-crypto",
+ "rightkit-fs",
+ "rightkit-http",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
+]
+
+[[package]]
 name = "rightkit-sync"
 version = "0.4.7"
 dependencies = [

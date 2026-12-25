@@ -12,7 +12,7 @@ Flagged mismatches: 0.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (294)
+## Rust crates (295)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -266,6 +266,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-spend` | crates.io | 0.2.5 | 0.2.4 | 0.2.5 | staged, not yet published | spend-ledger | Spend reservation, allowance and compare-and-swap ledger on SQLite: integer micro-units, idempotent reserve, atomic multi-cap reserve, carry-over, budgets, reconciliation, cap audit. |
 | `rightkit-spend-cost` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | spend-cost | Cost model over rightkit-spend: versioned price rows and their qualification, per-route safety factors and ceilings, allowance currency, variance flags and the guarded reserve, commit and release flow. |
 | `rightkit-stream-server` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Supervisor and lease client for an on-demand loopback stream-server sidecar that the application supplies. |
+| `rightkit-stremio` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Neutral parts of a Stremio add-on client: bounded public-web requests, add-on URL rules, typed stream candidates and the account key in the OS credential store |
 | `rightkit-sync` | crates.io | 0.4.7 | 0.4.6 | 0.4.7 | staged, not yet published | cloud-sync | Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff. |
 | `rightkit-sync-keys` | crates.io | 0.1.1 | 0.1.0 | 0.1.1 | staged, not yet published | sync-key-management | End-to-end sync key management for Right Suite apps: account data key, versioned rotation, per-zone key derivation, OS credential storage, and device-approval key transfer (X25519 + short code + AEAD). |
 | `rightkit-sys` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published | sys | Safe functions over small platform calls: tagged heap accounting, process and thread calls, console and stop signals, Windows windows, events and tokens, and macOS notifications, polling and permissions. |
