@@ -23,16 +23,17 @@ use tokio::time::{sleep, timeout, Sleep};
 
 use crate::cancel::CancelToken;
 use crate::client::{
-    attempt_delivery, header_of, observe_attempt_outcome, redact_str, redaction_values_for,
-    scrub_error, status_error, AttemptDelivery, AttemptEvent, AttemptOutcome,
+    attempt_delivery, header_of, observe_attempt_outcome, redact_request_url, redact_str,
+    redaction_values_for, scrub_error, status_error, AttemptDelivery, AttemptEvent, AttemptOutcome,
     AttemptOutcomeObserver, ClientConfig, Method, Request, Response, RetryEvent,
 };
 use crate::error::{HttpError, Phase, MAX_ERROR_BODY_BYTES};
-use crate::netpolicy::{denial_in_chain, normalize_host, AddressPolicy};
+use crate::netpolicy::{denial_in_chain, AddressPolicy};
 use crate::redirect;
 use crate::retry::{parse_retry_after, AttemptBudgets};
 use crate::sse::{EofPolicy, SseDecoder, SseEvent};
-use crate::urlredact::{redact_url, redact_urls_in_text};
+use crate::url_target::{enter, url_host, EntryUrl};
+use crate::urlredact::redact_urls_in_text;
 
 /// Default per-line bound for [`AsyncStreamResponse::sse`].
 pub const DEFAULT_SSE_MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -430,6 +431,9 @@ impl AsyncClient {
         let max = policy.max_attempts.max(1);
         let deadline = req.deadline.map(|d| Instant::now() + d);
         let cancel = req.cancel.as_ref();
+        // Parsed once, here. Everything after reads this object, and it is what reqwest is given.
+        let target =
+            enter(&req.url).ok_or_else(|| HttpError::InvalidRequest("invalid URL".into()))?;
         let mut budgets = AttemptBudgets::new();
         let mut attempt = 0u32;
         loop {
@@ -452,7 +456,7 @@ impl AsyncClient {
             attempt += 1;
             if let Some(hook) = &self.config.on_attempt {
                 hook(&AttemptEvent {
-                    url: redact_str(&redact_url(&req.url), values),
+                    url: redact_request_url(&req.url, values),
                     method: req.method,
                     attempt,
                     max_attempts: max,
@@ -466,7 +470,7 @@ impl AsyncClient {
             let mut identity = None;
             let outcome = match race_cancel(
                 cancel,
-                self.once(req, attempt_total, values, attempt, &mut identity),
+                self.once(req, &target, attempt_total, values, attempt, &mut identity),
             )
             .await
             {
@@ -559,7 +563,7 @@ impl AsyncClient {
             let delay = chosen_delay;
             if let Some(obs) = &self.config.on_retry {
                 obs(&RetryEvent {
-                    url: redact_str(&redact_url(&req.url), values),
+                    url: redact_request_url(&req.url, values),
                     retry: attempt,
                     reason: redact_str(&redact_urls_in_text(&reason), values),
                     delay,
@@ -582,6 +586,7 @@ impl AsyncClient {
     async fn once(
         &self,
         req: &Request,
+        target: &EntryUrl,
         total: Option<Duration>,
         secrets: &[String],
         attempt: u32,
@@ -590,16 +595,12 @@ impl AsyncClient {
         let started = Instant::now();
         let overall = total.map(|t| started + t);
         let mut method = req.method;
-        // The URL parser rewrites legacy IPv4 spellings, so the spelling check reads the host
-        // from the string as written, and redirects are resolved on strings as well.
-        let mut raw_url = req.url.clone();
-        let mut url = reqwest::Url::parse(&raw_url)
-            .map_err(|_| HttpError::InvalidRequest("invalid URL".into()))?;
+        let mut url = target.clone();
         let mut headers = req.headers.clone();
         // The credential scope binds the first request as well as later hops: outside
         // it, credentials are stripped exactly as for a cross-origin hop.
         if let Some(scope) = &req.credential_scope {
-            if !scope.allows(&raw_url) {
+            if !scope.allows_url(&url.url) {
                 redirect::strip_cross_origin(&mut headers, secrets);
             }
         }
@@ -628,9 +629,15 @@ impl AsyncClient {
                     Some(left)
                 }
             };
-            *identity = Some((raw_url.clone(), method, hops, None));
+            // The first hop is shown as written, so a secret in it still matches when scrubbed.
+            let shown = if hops == 0 {
+                req.url.clone()
+            } else {
+                url.url.to_string()
+            };
+            *identity = Some((shown, method, hops, None));
             let raw = match self
-                .once_hop(method, &url, &raw_url, &headers, &body, remaining, hops > 0)
+                .once_hop(method, &url, &headers, &body, remaining, hops > 0)
                 .await
             {
                 Ok(raw) => raw,
@@ -686,32 +693,35 @@ impl AsyncClient {
                 });
             }
             hops += 1;
-            let unusable = || redirect::unusable_location(&raw_url);
-            let next_raw = redirect::resolve_location(&raw_url, location).ok_or_else(unusable)?;
-            let next = reqwest::Url::parse(&next_raw)
-                .ok()
-                .filter(|u| matches!(u.scheme(), "http" | "https"))
-                .ok_or_else(unusable)?;
+            let next = redirect::next_hop(&url.url, location)?;
             // `https_only` first: its error names the rule the caller set, where the address
             // policy's downgrade refusal (always on) would hide it.
             redirect::require_https(
                 self.config.https_only,
-                next.scheme(),
-                next.host_str().unwrap_or(""),
+                next.url.scheme(),
+                next.url.host_str().unwrap_or(""),
                 true,
             )?;
             self.config
                 .address_policy
-                .check_redirect_scheme(url.scheme(), next.scheme(), next.host_str().unwrap_or(""))
+                .check_redirect_scheme(
+                    url.url.scheme(),
+                    next.url.scheme(),
+                    next.url.host_str().unwrap_or(""),
+                )
                 .map_err(|d| HttpError::from(d).into_redirect_phase())?;
             // Shape and approved-origin rules, after the scheme rules above so their errors
             // keep precedence. Nothing is sent to a refused target.
-            redirect::vet_redirect(&req.url, &next_raw, req.approved_redirect_origins.as_ref())?;
-            if next.origin() != url.origin() {
+            redirect::vet_redirect(
+                &target.url,
+                &next.url,
+                req.approved_redirect_origins.as_ref(),
+            )?;
+            if next.url.origin() != url.url.origin() {
                 redirect::strip_cross_origin(&mut headers, secrets);
             }
             if let Some(scope) = &req.credential_scope {
-                if !scope.allows(&next_raw) {
+                if !scope.allows_url(&next.url) {
                     redirect::strip_cross_origin(&mut headers, secrets);
                 }
             }
@@ -721,40 +731,30 @@ impl AsyncClient {
             }
             method = next_method;
             url = next;
-            raw_url = next_raw;
             // `raw` (and its connection) is dropped here before the next hop.
         }
     }
 
-    /// Admission for one URL: metadata names, the first-party pin, and IP literals. Names
-    /// are vetted by [`VettingDns`] when the connection resolves them. Through a proxy the
-    /// proxy resolves the name instead, so the name rules apply here and its address is
-    /// not checked. Legacy IPv4 spellings are canonicalised first, as the URL parser does.
-    fn precheck(
-        &self,
-        url: &reqwest::Url,
-        raw_url: &str,
-        redirect_hop: bool,
-    ) -> Result<bool, HttpError> {
+    /// Admission for one parsed URL: metadata names, the first-party pin, and IP literals.
+    /// Names are vetted by [`VettingDns`] when the connection resolves them. Through a proxy the
+    /// proxy resolves the name instead, so the name rules apply here and its address is not
+    /// checked.
+    fn precheck(&self, target: &EntryUrl, redirect_hop: bool) -> Result<bool, HttpError> {
         let policy: &AddressPolicy = &self.config.address_policy;
-        let host = match url.host_str() {
-            Some(h) => normalize_host(h),
-            None => return Err(HttpError::InvalidRequest("URL has no host".into())),
-        };
-        let raw_host = redirect::raw_host_of(raw_url).unwrap_or_else(|| host.clone());
+        let url = &target.url;
+        let host =
+            url_host(url).ok_or_else(|| HttpError::InvalidRequest("URL has no host".into()))?;
         redirect::require_https(
             self.config.https_only,
             url.scheme(),
-            &raw_host,
+            url.host_str().unwrap_or(""),
             redirect_hop,
         )?;
-        policy.admit(url.scheme(), &raw_host)?;
-        policy.check_path(raw_url)?;
+        policy.admit_url(target)?;
+        policy.check_url_object(url)?;
         let via_proxy = if let Some(r) = &self.routes {
             // Per request: the bypass list and the scheme's own endpoint decide.
-            r.routes
-                .proxy_for(&url.scheme().to_ascii_lowercase(), &host)
-                .is_some()
+            r.routes.proxy_for(url.scheme(), &host).is_some()
         } else {
             self.proxy.as_ref().is_some_and(|p| {
                 url.as_str()
@@ -776,8 +776,7 @@ impl AsyncClient {
     async fn once_hop(
         &self,
         method: Method,
-        url: &reqwest::Url,
-        raw_url: &str,
+        target: &EntryUrl,
         headers: &[(String, String)],
         body: &[u8],
         total: Option<Duration>,
@@ -791,7 +790,8 @@ impl AsyncClient {
             Method::Delete => reqwest::Method::DELETE,
             Method::Head => reqwest::Method::HEAD,
         };
-        let via_proxy = self.precheck(url, raw_url, redirect_hop)?;
+        let via_proxy = self.precheck(target, redirect_hop)?;
+        let url = &target.url;
         // The transport follows the decision the policy was applied for.
         let client = match (&self.routes, &self.http_proxy, via_proxy) {
             (Some(r), _, true) => {
@@ -876,8 +876,9 @@ type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 impl reqwest::dns::Resolve for VettingDns {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let policy = self.policy.clone();
-        let host = normalize_host(name.as_str());
+        let name = name.as_str().to_string();
         Box::pin(async move {
+            let host = policy.caller_host(&name)?;
             let vetted = vetted_addrs(&policy, &host).await?;
             let iter = vetted
                 .into_iter()
