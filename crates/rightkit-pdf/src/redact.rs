@@ -548,9 +548,11 @@ fn matrix_of(numbers: &[f64]) -> Option<Matrix> {
 }
 
 fn bounds_of(points: &[(f64, f64)]) -> Option<PdfRect> {
-    let mut iter = points
-        .iter()
-        .filter(|(x, y)| x.is_finite() && y.is_finite());
+    // One point that is not a finite number leaves the extent unknown.
+    if points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        return None;
+    }
+    let mut iter = points.iter();
     let first = iter.next()?;
     let (mut min_x, mut min_y, mut max_x, mut max_y) = (first.0, first.1, first.0, first.1);
     for (x, y) in iter {
@@ -874,9 +876,11 @@ fn plan_page(
                 }
                 continue;
             };
-            let Some(bounds) = quads.next().and_then(quad_bounds) else {
-                continue;
-            };
+            // A letter with no position cannot be shown to lie outside the marks.
+            let bounds = quads
+                .next()
+                .and_then(quad_bounds)
+                .ok_or(RedactError::UnlocatableText { page })?;
             let marked = hits(rects, &bounds);
             let off_layer = unseen.contains(&(
                 address.contents_index as usize,
@@ -1002,7 +1006,9 @@ fn plan_page(
                         }
                     });
                     if off_layer
-                        || (!ignore_paths && bounds.is_some_and(|b| hits_inclusive(rects, &b)))
+                        || (!ignore_paths
+                            && !path_points.is_empty()
+                            && bounds.is_none_or(|b| hits_inclusive(rects, &b)))
                     {
                         plan.paths += 1;
                         if path_clip {
@@ -1047,7 +1053,7 @@ fn plan_page(
                 "BI" => {
                     let corners =
                         [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|p| ctm.transform(p));
-                    if bounds_of(&corners).is_some_and(|b| hits_inclusive(rects, &b)) {
+                    if bounds_of(&corners).is_none_or(|b| hits_inclusive(rects, &b)) {
                         // The operator, its data and `EI` are separate operations: no clean cut.
                         return Err(RedactError::UnsupportedContent {
                             page,
