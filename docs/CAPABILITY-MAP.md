@@ -9,7 +9,7 @@ Owners come from `packages/release/rightkit-ownership.json`, which the ownership
 - Published availability: `published` means a registry version is recorded. `staged` means a version is prepared and unverified on the registry.
 - Hosted sync: the `rightkit-sync` `http` feature and `@rightkit/sync-worker` are live and supported (rightkit#967).
 
-Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners that are not application capabilities are excluded.
+Capabilities: 340 (57 with fingerprints, 283 declaration-only). Internal owners that are not application capabilities are excluded.
 
 | Capability | Owner | Tier | Detection | Fingerprints | Published availability |
 |---|---|---|---|---|---|
@@ -151,6 +151,7 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | durable-memory-core | `rightkit-memory-core` | none | declaration-only | 0 | rightkit-memory-core: published 0.2.2 (crates.io) |
 | elevated-runner-service | `rightkit-elevated-service` | none | declaration-only | 0 | rightkit-elevated-service: staged 0.1.0, not published |
 | email-alias | `rightkit-email-alias` | none | declaration-only | 0 | rightkit-email-alias: published 0.1.0 (crates.io) |
+| embedded-content-views | `rightkit-content-views` | none | declaration-only | 0 | rightkit-content-views: staged 0.1.0, not published |
 | embeddings | `rightkit-embed` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-embed: published 0.7.2 (crates.io) |
 | engine-host | `rightkit-engine-host` | none | declaration-only | 0 | rightkit-engine-host: published 0.2.2 (crates.io) |
 | env | `rightkit-env` | none | declaration-only | 0 | rightkit-env: staged 0.1.0, not published |
@@ -216,10 +217,11 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | media-gen-client | `rightkit-media-gen-client` | none | declaration-only | 0 | rightkit-media-gen-client: published 0.1.1 (crates.io) |
 | media-gen-models | `rightkit-media-gen-models` | none | declaration-only | 0 | rightkit-media-gen-models: published 0.1.1 (crates.io) |
 | media-gen-ui | `@rightkit/media-gen-ui` | none | declaration-only | 0 | @rightkit/media-gen-ui: published 0.2.1 (npm) |
+| media-library | `rightkit-media-library` | none | declaration-only | 0 | rightkit-media-library: staged 0.1.0, not published |
 | media-pipelines | `rightkit-ffmpeg` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-ffmpeg: published 0.3.5 (crates.io) |
 | media-playback | `rightkit-playback` | advise | fingerprinted | 1 (0 block, 1 advise) | rightkit-playback: published 0.3.2 (crates.io) |
 | media-production-pipelines | `rightkit-media-pipeline` | none | declaration-only | 0 | rightkit-media-pipeline: published 0.2.2 (crates.io) |
-| media-services | `rightkit-media-services` | none | declaration-only | 0 | rightkit-media-services: staged 0.2.1, not published |
+| media-services | `rightkit-media-services` | none | declaration-only | 0 | rightkit-media-services: staged 0.3.0, not published |
 | media-session-control | `rightkit-media-control` | none | declaration-only | 0 | rightkit-media-control: published 0.1.3 (crates.io) |
 | media-ui | `@rightkit/media-ui` | advise | fingerprinted | 1 (0 block, 1 advise) | @rightkit/media-ui: published 0.3.13 (npm) |
 | memory | `rightkit-memory` | none | declaration-only | 0 | rightkit-memory: published 0.3.1 (crates.io) |
@@ -229,6 +231,7 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | motion-beat-sync | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
 | motion-inspect-sheets | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
 | motion-takes | `rightkit-motion` | none | declaration-only | 0 | rightkit-motion: published 0.4.1 (crates.io) |
+| mpv-playback | `rightkit-mpv` | none | declaration-only | 0 | rightkit-mpv: staged 0.1.0, not published |
 | nearby-sharing | `rightkit-send` | none | declaration-only | 0 | rightkit-send: published 0.5.0 (crates.io) |
 | notch-ui | `rightkit-notch-ui` | none | declaration-only | 0 | rightkit-notch-ui: published 0.2.5 (crates.io) |
 | notifications | `rightkit-notifications` | none | declaration-only | 0 | rightkit-notifications: published 0.1.2 (crates.io) |
@@ -292,6 +295,8 @@ Capabilities: 335 (57 with fingerprints, 278 declaration-only). Internal owners 
 | spend-ledger | `rightkit-spend` | none | declaration-only | 0 | rightkit-spend: published 0.2.4 (crates.io) |
 | spreadsheet | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | sqlite-storage | `rightkit-db` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-db: published 0.5.13 (crates.io) |
+| stream-server | `rightkit-stream-server` | none | declaration-only | 0 | rightkit-stream-server: staged 0.1.0, not published |
+| stremio-addons | `rightkit-stremio` | none | declaration-only | 0 | rightkit-stremio: staged 0.1.0, not published |
 | structured-logging | `@rightkit/logs`, `rightkit-logs` | advise | fingerprinted | 8 (0 block, 8 advise) | @rightkit/logs: published 0.1.9 (npm); rightkit-logs: published 0.4.7 (crates.io) |
 | sync-key-management | `rightkit-sync-keys` | none | declaration-only | 0 | rightkit-sync-keys: published 0.1.0 (crates.io) |
 | sync-worker | `@rightkit/sync-worker` | none | declaration-only | 0 | @rightkit/sync-worker: none recorded |

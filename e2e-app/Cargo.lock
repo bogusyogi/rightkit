@@ -6319,7 +6319,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.20"
+version = "0.5.21"
 dependencies = [
  "libc",
  "tokio",
@@ -6760,7 +6760,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ownership"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "base64 0.23.1",
  "fancy-regex 0.20.0",
@@ -6932,7 +6932,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc",
  "serde",

@@ -2714,7 +2714,7 @@
       "pkId": "PK06",
       "id": "ci/consumers/rightkit-sidecar/src/main.rs",
       "files": {
-        "Cargo.toml": "dadc06149f9f926192371aa5009249584b613240ff2cb2d87bff583aadab2c26",
+        "Cargo.toml": "0da3c48d7dab2fc9516e35835fb1e0e450a0109a2a09255c57dddaaabe4cda67",
         "README.md": "9357b45245ed0e9c9c9a05b32c3b894b68b14234ac02a47bccde46addd94c994",
         "src/main.rs": "2b8439ab27e28074f38c981423b5f142a8e406397a63f75fca092a27c763f07d"
       }
@@ -2861,7 +2861,7 @@
       "gateEvidence": "existing consumer runs the child as itself for process cases; bundle resolver case uses a synthetic temporary .app tree, never launches a child, and refuses an escaping relative path; no network or real user data",
       "consumes": "PK02 plan (01-packages.md:116-129): ScrapeRight and CodeRight runners; public items exercised: run (crates/rightkit-child-process/src/run.rs:192), run_with_stdin (src/run.rs:173), run_command (src/run.rs:249), run_command_capture (src/run.rs:271), RunOptions (src/run.rs:64), CaptureOptions (src/run.rs:105), OwnedCommand::new and command_mut (src/owned.rs:167,216); 0.5.5 descriptor policy surface: OwnedCommand::inherit_all_descriptors and inherit_fd (src/owned.rs:255,273); 0.5.14 bundled_app::resolve_app_in_bundle resolves nested app placement and refuses escaping relative paths without child launch",
       "files": {
-        "Cargo.toml": "d4b6729faed3741f0a4b499d2410af95ee67687bc333c966fb47c4f663ce514c",
+        "Cargo.toml": "d4488bd2ff95acf46ac83e9b623a5a921d644052d1a45fabc054079f5a9cad22",
         "README.md": "852edbc451881d88c9f3b3064200faaf1e973b5e09f11aef2e7e2c5d58509a71",
         "src/main.rs": "41e97e7d733d7be1465825efa6a5126e993d90eb9a339424295f309fe70ee487"
       },
@@ -3019,7 +3019,7 @@
       "gateEvidence": "embedded catalog only; in-memory trust loader with an unavailable checkpoint authority, so no protected trust file, key, git remote or signature is used; scans one temp directory holding one file, removed at the end; no network",
       "consumes": "PK14 quality-gate consumer (reviewed recipe, named product consumers not re-read here); rightkit-ownership public items used: catalog, catalog_value, scanner_policy_digest, SCANNER_VERSION, ownership_verdict, ownership_cache_key, is_blocking_finding, codes, canonical_repository_identity, Scanner::with_embedded_catalog (inputs, scan), ScanContext, ManualClock, keyauth::AuthorityEnv",
       "files": {
-        "Cargo.toml": "434476112765ba436af196c6fb645fae479f0d18584b7c80eef7c31c7b0cce41",
+        "Cargo.toml": "0b82fc3638c126743dc4d4fd0a927b61ead86d62c0a714b015ddd051c634386f",
         "README.md": "ce0f6d0da5c89859187f1a6c3d00ebfe2a1f5cd1f91ed20d92c5ef481512d448",
         "src/main.rs": "4a624a85b992e1acc685765888eae0fd661495cd7fffdd73ed12d0cab488bca1"
       },
@@ -5207,9 +5207,55 @@
       "pkId": "PK297",
       "id": "ci/consumers/rightkit-media-services/src/main.rs",
       "files": {
-        "Cargo.toml": "bb8df38eafc87ffdf284f78b0ad76ad91436a678d45294b742291c91a0b512ae",
-        "README.md": "e4ddb885f6904b988c8ab85cbeadd920a631a55b8bfc6fea8e71355d9a3f7cfa",
+        "Cargo.toml": "fbc866d8a207c8c8f7f0cdb13b16b9b69da56d565d8dfd8a5b3c2d58640a5a29",
+        "README.md": "b60b67ce33a4cbe441189140beac0fc602d728e1de27b1695b5c2258b3aaa72d",
         "src/main.rs": "92bb7c9ea7ce04d345d4d02790dfe24c656218b7266a19ff15b68f20ba0d0ac4"
+      }
+    },
+    "rightkit-content-views": {
+      "pkId": "PK299",
+      "id": "ci/consumers/rightkit-content-views/src/main.rs",
+      "files": {
+        "Cargo.toml": "ac4e8a21c330cb28b0bf44535df019c2e2d9fe5a6d4136daffdd65c9dbac4388",
+        "README.md": "a2c25cb8f609dc050da8c95443ff8005b7188db6aa326db411ec3e3f9e3e9820",
+        "build.rs": "a15dcd4d69ec26853c55178a58c86519d147c9a5cf9e809d3e190d9ef59e390d",
+        "src/main.rs": "fd487dd9a0629f852f9b5248afe3a672d84e4098f4511c4c2d67f1720201bd05"
+      }
+    },
+    "rightkit-media-library": {
+      "pkId": "PK298",
+      "id": "ci/consumers/rightkit-media-library/src/main.rs",
+      "files": {
+        "Cargo.toml": "57555e78ad2a78cbeae8681b03a197c11b7086917a312ab06dc23a982acdcbcc",
+        "README.md": "2f4d237ec5bf1cffba1b8e3c13868043868c72c9416dbe874e75cee8e80797f0",
+        "src/main.rs": "6c2b4fdc403e0e2b457e1f36a2e6bdced1eb90ddeff839f030b07e8133532106"
+      }
+    },
+    "rightkit-mpv": {
+      "pkId": "PK300",
+      "id": "ci/consumers/rightkit-mpv/src/main.rs",
+      "files": {
+        "Cargo.toml": "549b9fa031b98936ff1ba71b0a472403e0c1d8d9590f193916c657f683b6b755",
+        "README.md": "913bd6889998fb309d3a2c22e46c59bb179680b3515219a372a07d692c5b88b3",
+        "src/main.rs": "707a4cdfd6195f5d64ff70705e699887a3a146e6e32956f70da803f386b0b2e3"
+      }
+    },
+    "rightkit-stremio": {
+      "pkId": "PK312",
+      "id": "ci/consumers/rightkit-stremio/src/main.rs",
+      "files": {
+        "Cargo.toml": "f1a19d17dd26e41183fa9b902d1db438147ae98edcac99daea4e13ce019e63f1",
+        "README.md": "855eff6718a732b9766219afd2d35ee1e6d1e3e27ec0a431deed1855964009b9",
+        "src/main.rs": "ecf1b9765b21c78572cfc991cb705dee85263460f2b88d00e96f91cf1b7ac294"
+      }
+    },
+    "rightkit-stream-server": {
+      "pkId": "PK311",
+      "id": "ci/consumers/rightkit-stream-server/src/main.rs",
+      "files": {
+        "Cargo.toml": "fe4dc0cbe24e63c79626bf40f2cb242810eaba55431ebc14234463dd0ae62a8b",
+        "README.md": "742db9d601f51dc96e6282b430a0edc03a21ac4fb1c6a6122ada67447221d5a5",
+        "src/main.rs": "8589cea2b83f5e5450f3f520a74cfdff4561d7c0a3f9556e661eaa17a943aec9"
       }
     }
   }

@@ -56,6 +56,21 @@ enum Reads {
     TreeContent,
 }
 
+/// Whether a word of `git grep` is `-O` / `--open-files-in-pager`, alone, shortened or in a cluster.
+fn opens_pager(arg: &str) -> bool {
+    if arg.starts_with("--") {
+        let name = arg.split('=').next().unwrap_or(arg);
+        return name.starts_with("--op") && "--open-files-in-pager".starts_with(name);
+    }
+    // The rest of a cluster after one of these letters is its value.
+    arg.strip_prefix('-').is_some_and(|cluster| {
+        cluster
+            .chars()
+            .take_while(|letter| !"efABCm".contains(*letter))
+            .any(|letter| letter == 'O')
+    })
+}
+
 fn kind(args: &[OsString]) -> Option<Reads> {
     let word = |at: usize| args.get(at).and_then(|arg| arg.to_str());
     let options = || {
@@ -66,6 +81,16 @@ fn kind(args: &[OsString]) -> Option<Reads> {
     };
     // `--output=<file>` of the diff family, also shortened. `--output-indicator-*` is unused here.
     if options().any(|arg| arg.starts_with("--ou")) {
+        return None;
+    }
+    // `git grep -O<program>` starts the program its caller names. Every word is looked at, so one that
+    // is a value to git is refused too.
+    if word(0)? == "grep"
+        && args
+            .iter()
+            .skip(1)
+            .any(|arg| opens_pager(&arg.to_string_lossy()))
+    {
         return None;
     }
     match word(0)? {
