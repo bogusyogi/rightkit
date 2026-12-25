@@ -203,9 +203,21 @@ pub fn is_secret_name(name: &[u8]) -> bool {
 /// Whether a value under `name` is a secret when it also looks random.
 pub fn is_weak_secret_name(name: &[u8]) -> bool {
     !is_plain_name(name)
+        && !names_a_digest(name)
         && WEAK_NAMES
             .iter()
             .any(|word| has_word(name, word.as_bytes()))
+}
+
+/// `authority_manifest_sha256`: a last word that says the value is a digest. A digest looks random
+/// and is no secret; a password or key named this way is still judged by those names.
+fn names_a_digest(name: &[u8]) -> bool {
+    name_words(name).last().is_some_and(|last| {
+        matches!(
+            last.as_slice(),
+            b"sha1" | b"sha256" | b"sha512" | b"digest" | b"hash"
+        )
+    })
 }
 
 /// The words of a name, lower-cased: split at `_`, `-`, `.` and at a change of case.

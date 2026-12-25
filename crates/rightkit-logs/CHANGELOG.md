@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.9
+- **Not compiled:** a value under a name that ends in `sha256`, `sha1`, `sha512`, `digest` or `hash` is no longer taken for a secret only because the name also holds `auth`, `key` or the like: a record's own digests made the memory store refuse it.
 - Security (not compiled): `secrets` also masks the password of `user:password@host:port` written with no scheme and of `curl -u`/`--user`, and no longer masks code under a secret name (a call, a type, `<string>`).
 - Security (not compiled): `validate_endpoint` reads the URL with the `url` crate (new dependency) and refuses what it cannot read; cleartext needs a loopback host written literally.
 
