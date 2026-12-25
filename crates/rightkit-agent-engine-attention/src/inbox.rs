@@ -133,6 +133,10 @@ pub struct InboxItem {
     /// When it reached a terminal state.
     #[serde(default)]
     pub resolved_at: Option<i64>,
+    /// When the state last changed after the item was raised: what a replicated copy is compared
+    /// by. Absent on an item that never changed.
+    #[serde(default)]
+    pub changed_at: Option<i64>,
     #[serde(default)]
     pub deliveries: Vec<InboxDelivery>,
     /// The human request this item carries (R4 `14`), with its responses, receipt, locators and
@@ -393,6 +397,7 @@ pub fn raise_with(
         snooze_until: deferred.as_ref().map(|d| d.until),
         expires_at: new.expires_at,
         resolved_at: if expired { Some(now) } else { None },
+        changed_at: None,
         deliveries: Vec::new(),
         human: None,
         receipt,
@@ -441,9 +446,10 @@ pub fn mark_handled(items: &mut [InboxItem], id: &str, now: i64) -> Transition {
 
 /// The version a replicated item is compared by, in milliseconds.
 pub fn synced_version(item: &InboxItem) -> i64 {
-    item.resolved_at
-        .unwrap_or(item.created_at)
-        .max(item.created_at)
+    [item.resolved_at, item.changed_at]
+        .into_iter()
+        .flatten()
+        .fold(item.created_at, i64::max)
         .saturating_mul(1000)
 }
 
@@ -458,6 +464,7 @@ pub fn merge_synced_items(items: &mut Vec<InboxItem>, incoming: Vec<InboxItem>) 
                 local.state = remote.state;
                 local.resolved_at = remote.resolved_at;
                 local.snooze_until = remote.snooze_until;
+                local.changed_at = remote.changed_at;
             }
             Some(_) => {}
         }
@@ -475,6 +482,7 @@ pub fn snooze(items: &mut [InboxItem], id: &str, until: i64, now: i64) -> Transi
     }
     item.state = InboxState::Snoozed;
     item.snooze_until = Some(until);
+    item.changed_at = Some(now);
     Transition::Applied
 }
 
@@ -570,6 +578,7 @@ pub fn tick(
         if item.state == InboxState::Snoozed && item.snooze_until.is_none_or(|at| at <= now) {
             item.state = InboxState::Open;
             item.snooze_until = None;
+            item.changed_at = Some(now);
             item.deliveries.clear();
             report.woken.push(item.id.clone());
         }
@@ -2466,6 +2475,7 @@ fn revise_inner(
     item.expires_at = Some(secs_ceil(expires_at_ms));
     item.state = InboxState::Open;
     item.snooze_until = None;
+    item.changed_at = Some(secs_floor(now_ms));
     item.deliveries.clear();
     Ok(reference)
 }
