@@ -858,6 +858,27 @@ fn key(path: &Path, sid: &str) -> String {
     format!("{sid}|{}", lexical_path_key(path))
 }
 
+/// The live ancestor entries of this process, and whether each one's ACE is still on its folder.
+#[cfg(test)]
+pub(super) fn live_entries() -> Vec<String> {
+    registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .map(|entry| {
+            let there = DaclSnapshot::read(&entry.path)
+                .and_then(|snapshot| snapshot.aces())
+                .map(|aces| aces.contains(&entry.ace));
+            format!(
+                "{} {} count={} ace on folder: {there:?}",
+                entry.path.display(),
+                entry.sid_text,
+                entry.count
+            )
+        })
+        .collect()
+}
+
 fn sweep_chain(
     chain: &[PathBuf],
     owned: &[String],

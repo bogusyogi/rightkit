@@ -150,11 +150,16 @@ fn finished(
 ) -> io::Result<SandboxOutput> {
     let started = Instant::now();
     let sandbox = Sandbox::new(ResourceAuthority::unlimited());
+    #[cfg(all(test, windows))]
+    let cwd = command.cwd.clone();
     let mut child = match input {
         Some(_) => sandbox.spawn_piped(policy, command),
         None => sandbox.spawn(policy, command),
     }
     .map_err(crate::confine::to_io)?;
+    // Tests only: the grants outlive the child, to be looked at if git could not read its folder.
+    #[cfg(all(test, windows))]
+    let _kept = child.keep_leases();
     // Beside the reads below, so that neither side waits for a full pipe.
     let writer = input.map(|bytes| {
         let (stdin, bytes) = (child.take_stdin(), bytes.to_vec());
@@ -168,6 +173,12 @@ fn finished(
     let output = child.wait_with_output_capped(timeout.saturating_sub(started.elapsed()), cap);
     if let Some(writer) = writer {
         let _ = writer.join();
+    }
+    #[cfg(all(test, windows))]
+    {
+        if let (Ok(done), Some(cwd)) = (&output, &cwd) {
+            crate::windows_appcontainer::cwd_probe::when_refused(policy, cwd, &done.stderr);
+        }
     }
     output
 }
@@ -903,6 +914,49 @@ mod tests {
                 PathBuf::from("/home/u/extra")
             ]
         );
+    }
+
+    /// Diagnostic: the scenarios that start git in the container, over and over, until one fails.
+    #[cfg(windows)]
+    #[test]
+    fn the_sandboxed_scenarios_hold_twenty_times() {
+        const SCENARIOS: [(&str, fn()); 5] = [
+            (
+                "program",
+                a_program_the_repository_names_cannot_leave_the_workspace,
+            ),
+            (
+                "switch",
+                a_switch_to_a_branch_with_filtered_files_is_refused_before_it_starts,
+            ),
+            (
+                "unused",
+                a_configured_filter_that_no_file_uses_blocks_nothing,
+            ),
+            (
+                "reset",
+                a_filter_met_any_other_way_stops_git_before_it_writes_unfiltered,
+            ),
+            ("patch", a_patch_reaches_git_on_its_input),
+        ];
+        let started = Instant::now();
+        let mut failed = Vec::new();
+        for round in 1..=20 {
+            for (name, scenario) in SCENARIOS {
+                if std::panic::catch_unwind(scenario).is_err() {
+                    failed.push(format!("round {round}: {name}"));
+                }
+            }
+            if !failed.is_empty() {
+                break;
+            }
+            // Inside the job step's 20 minutes, with the build before it.
+            assert!(
+                round == 20 || started.elapsed() < Duration::from_secs(600),
+                "only {round} of 20 rounds in 10 minutes"
+            );
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     fn refused(folder: &Path) {

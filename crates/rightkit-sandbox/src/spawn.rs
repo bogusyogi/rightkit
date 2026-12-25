@@ -704,6 +704,15 @@ impl SandboxedChild {
         }
     }
 
+    /// [`crate::windows_appcontainer::ConfinedChild::keep_leases`], for a test.
+    #[cfg(all(test, windows))]
+    pub(crate) fn keep_leases(&self) -> Option<Box<dyn std::any::Any>> {
+        match &self.inner {
+            Inner::Owned(_) => None,
+            Inner::Confined(c) => Some(c.keep_leases()),
+        }
+    }
+
     /// Take the write end of the child's stdin (a [`Sandbox::spawn_piped`] child only). Dropping
     /// it, or the child, ends the child's input.
     pub fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {

@@ -28,6 +28,9 @@ use crate::{
 };
 #[path = "windows_ancestors.rs"]
 mod ancestors;
+#[cfg(test)]
+#[path = "windows_cwd_probe.rs"]
+pub(crate) mod cwd_probe;
 pub use ancestors::{
     sweep_stale_appcontainer_ancestor_aces, sweep_stale_appcontainer_ancestor_aces_for_owner,
     AncestorLeasePolicy, AppContainerAncestorLease, UnleasableAncestor,
@@ -1948,6 +1951,12 @@ pub(crate) struct ConfinedChild {
 unsafe impl Send for ConfinedChild {}
 
 impl ConfinedChild {
+    /// The leases of this launch, for a test that looks at them after the child has ended.
+    #[cfg(test)]
+    pub(crate) fn keep_leases(&self) -> Box<dyn std::any::Any> {
+        Box::new(self._leases.clone())
+    }
+
     pub(crate) fn id(&self) -> u32 {
         self.pid
     }
