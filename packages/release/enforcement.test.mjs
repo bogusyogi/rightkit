@@ -5,9 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { scanEnforcement, scanSnapshotEnforcement, parseEnforcementExceptions } from "./enforcement.mjs";
 import { sidecarBoundCrate, isDeterministicCompileDiagnostics } from "./deterministic-scans.mjs";
-test("EN planted cases fail EN1-EN7", () => {
+test("EN planted cases fail EN2-EN7", () => {
   const cases = [
-    [{ path: "src/x.test.mjs", text: "test()" }, "EN1"],
     [{ path: "src/a.mjs", text: "// EN-EXCEPTION" }, "EN2"],
     [{ path: "src/a.mjs", text: "seed_users()" }, "EN3"],
     [{ path: "src/a.mjs", text: "--remote-debugging-port=9333" }, "EN4"],
@@ -48,7 +47,7 @@ test("EN2: a malformed or invalid exception file fails EN2 and excepts nothing",
     assert.ok(ids(out).includes("EN3"), text);
   }
   for (const rule of ["EN2", "EN4", "EN7"]) assert.ok(parseEnforcementExceptions(EXC({ rule, path: "a", reason: "x" })).errors.some((e) => e.includes("cannot be excepted")), rule);
-  assert.deepEqual(parseEnforcementExceptions(EXC({ rule: "EN1", path: "a.test.mjs", reason: "x" })).errors, []);
+  assert.deepEqual(parseEnforcementExceptions(EXC({ rule: "EN3", path: "a.test.mjs", reason: "x" })).errors, []);
   assert.deepEqual(ids(scanEnforcement([{ path: "src/a.mjs", text: "// EN-EXCEPTION" }])), ["EN2"]);
 });
 
@@ -80,7 +79,7 @@ test("scanSnapshotEnforcement scans the actual snapshot files, advisory or block
     assert.equal(adv.mode, "advisory");
     assert.equal(adv.ok, true);
     assert.deepEqual(adv.findings.map((x) => `${x.id} ${x.path}`).sort(), ["EN3 src/bad.mjs", "EN6 crates/x-e2e/src/lib.rs"]);
-    assert.ok(adv.lines.includes("EN3 src/bad.mjs: mock/fake/seed data"));
+    assert.ok(adv.lines.includes("EN3 src/bad.mjs: mock, fake or stub, or made-up data outside a unit or integration test"));
     const blocking = scanSnapshotEnforcement({ root, mode: "blocking" });
     assert.equal(blocking.ok, false);
     const owned = scanSnapshotEnforcement({ root, appOwned: true });
@@ -127,19 +126,16 @@ test("proc-macro panic & missing generated inputs are not deterministic", () => 
 // ---- precision: each false-positive class must not fire, each real pattern must still fire ----------------------
 const scan1 = (file, text, opts) => ids(scanEnforcement([{ path: file, text }], opts));
 
-test("EN1 precision: reads the path, and test attributes only in Rust code", () => {
-  assert.deepEqual(scan1("docs/inv.json", '{"path": "core/tests/activity.rs"}'), []);
-  assert.deepEqual(scan1("journeys.toml", 'sources = ["hub/qa-e2e/tests/hub_sections.rs"]'), []);
-  assert.deepEqual(scan1("qa/a.scenario.toml", "# hub_tour() in hub/qa-e2e/tests/ui.rs"), []);
-  assert.deepEqual(scan1("scripts/comments.mjs", "if (r.test.test(group.text)) {}"), []);
-  assert.deepEqual(scan1("src/lib.rs", "// #[test] is how tests are marked\nfn a() {}"), []);
-  assert.deepEqual(scan1("src/x.test.mjs", "test()"), ["EN1"]);
-  assert.deepEqual(scan1("core/tests/activity.rs", "fn a() {}"), ["EN1"]);
-  assert.deepEqual(scan1("tests/a.rs", "fn a() {}"), ["EN1"]);
-  assert.deepEqual(scan1("src/lib.rs", "#[test]\nfn a() {}"), ["EN1"]);
-  assert.deepEqual(scan1("src/lib.rs", "#[cfg(test)]\nmod t {}"), ["EN1"]);
+test("OD-44: unit and integration tests are free and may hold made-up plain data; a mock is not, and journeys hold neither", () => {
+  assert.deepEqual(scan1("src/lib.rs", "#[cfg(test)]\nmod t { const FIXTURE: u8 = 1; fn seed_users() {} }"), []);
+  assert.deepEqual(scan1("src/x.test.mjs", "const fixtureRows = dummyData; seed_rows();"), []);
+  assert.deepEqual(scan1("app/tests/data.json", '{"kind": "fixture"}'), []);
+  assert.deepEqual(scan1("src/lib.rs", "let fixture = 1;\n#[cfg(test)]\nmod t {}"), ["EN3"]);
+  assert.deepEqual(scan1("src/x.test.mjs", "const host = new MockHost();"), ["EN3"]);
+  assert.deepEqual(scan1("src/x.test.mjs", 'vi.mock("./store", () => ({}));'), ["EN3"]);
+  assert.deepEqual(scan1("src/x.test.mjs", 'jest.doMock("@/store");'), ["EN3"]);
+  assert.deepEqual(scan1("crates/journey/a.mjs", "load(fixture)", { journeyCrates: new Set(["crates/journey"]) }), ["EN3", "EN6"]);
 });
-
 test("EN3 precision: seed_ names, negations, comments, schema literal, docs inventories, toml captions", () => {
   const clean = [["a.rs", "fn seed_attempts() {}"], ["a.rs", "seed_ids: &[String]"], ["a.rs", "seed_32: *const u8"], ["a.rs", "pub seed_documents: Vec<String>"],
     ["Cargo.toml", 'description = "real data; no fixture, mock or redirected folder."'], ["a.toml", "# (real scan, no fixture) minus its fixtures"],
@@ -170,7 +166,7 @@ test("EN5 precision: comments and _comment fields are not switches; code is", ()
   assert.deepEqual(scan1("ci/gate.config.json", JSON.stringify({ _comment: "x", env: "RIGHTKIT_QA_NATIVE" })), ["EN5"]);
 });
 
-test("journey crates: journeys.toml [[adapter]] manifests are journey crates, so their #[test] is not EN1", () => {
+test("journey crates: journeys.toml [[adapter]] manifests are journey crates, where fake data and eval are refused", () => {
   const files = ["journeys.toml", "hub/qa-e2e/Cargo.toml", "hub/qa-e2e/tests/hub_sections.rs", "src/lib.rs"];
   const content = {
     "journeys.toml": '[[adapter]]\nname = "x"\nbuild = ["cargo", "test", "--manifest-path", "hub/qa-e2e/Cargo.toml", "--test", "hub_sections"]\n[[bridge]]\napp = "x"\n',
@@ -179,22 +175,13 @@ test("journey crates: journeys.toml [[adapter]] manifests are journey crates, so
     "src/lib.rs": "#[test]\nfn unit() {}",
   };
   const r = scanSnapshotEnforcement({ files, mode: "blocking", readFile: (f) => content[f] });
-  assert.deepEqual(r.findings.map((x) => x.id + " " + x.path), ["EN1 src/lib.rs"]);
+  assert.deepEqual(r.findings.map((x) => x.id + " " + x.path), []);
   const bad = { ...content, "hub/qa-e2e/tests/hub_sections.rs": "page.eval(js);" };
   assert.ok(scanSnapshotEnforcement({ files, mode: "blocking", readFile: (f) => bad[f] }).findings.some((x) => x.id === "EN6"));
   assert.ok(scan1("crates/journey/a.toml", "load a fixture", { journeyCrates: new Set(["crates/journey"]) }).includes("EN6"));
 });
 
 // ---- round 2 precision ---------------------------------------------------------------------------------------
-test("EN1 round 2: globs and path prose are not tests; test code in a tests/ directory is", () => {
-  assert.deepEqual(scan1("biome.json", '{"files": {"includes": ["!**/tests/visual-baselines"]}}'), []);
-  assert.deepEqual(scan1("right-release.config.mjs", 'export const releaseBuildExcludes = ["**/tests/**", "**/*.test.*"];'), []);
-  assert.deepEqual(scan1("scripts/a.py", 'ROOT = "D:/Claude/app/tests/asr_global_eval"'), []);
-  assert.deepEqual(scan1("app/tests/scenarios/launch.scenario.toml", "[[step]]\nact = 'open'"), []);
-  assert.deepEqual(scan1("app/tests/test_a.py", "def test_a(): pass"), ["EN1"]);
-  assert.deepEqual(scan1("app/tests/a.mjs", "x"), ["EN1"]);
-});
-
 test("EN5 round 2: history prose, docs records, journey-runner env, docstrings; real switches still fire", () => {
   assert.deepEqual(scan1(".rightkit/advisory-exceptions.json", JSON.stringify({ reason: "glib removed 2026-11-01 (dropped from qa-native: the runner drives it)" })), []);
   assert.deepEqual(scan1("journeys.toml", "# RIGHTKIT_QA_TIER=all selects the tier\n[a]"), []);
