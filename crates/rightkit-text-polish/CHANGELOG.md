@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.5
+
+- **Fixed** (not compiled): "at 9.30" is no longer read as an address, "config.json" keeps its dot unspaced, "at the rate" becomes @ only inside an address, and saved words with a sign at an edge ("C#", ".NET") match.
 - The vocabulary store takes the changes moved from a host app. Written, not compiled.
 
 ## 0.1.4

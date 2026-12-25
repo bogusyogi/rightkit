@@ -32,7 +32,17 @@ pub(crate) fn regexes_for_keys(
         snapshot.regexes = keys
             .iter()
             .map(|key| {
-                Regex::new(&format!(r"(?i)\b{}\b", regex::escape(key))).expect("escaped term regex")
+                // A word boundary only beside a letter or digit: "C#" and ".NET" end in signs.
+                let edge = |c: Option<char>| {
+                    if c.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        r"\b"
+                    } else {
+                        ""
+                    }
+                };
+                let (start, end) = (edge(key.chars().next()), edge(key.chars().last()));
+                Regex::new(&format!(r"(?i){start}{}{end}", regex::escape(key)))
+                    .expect("escaped term regex")
             })
             .collect();
         snapshot.keys = keys.to_vec();
