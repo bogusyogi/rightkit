@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-edit-plan"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Edit plans for video projects: a hash-chained decision ledger, an edit plan applied as one revision group with crash recovery, and the plan commands over them."
