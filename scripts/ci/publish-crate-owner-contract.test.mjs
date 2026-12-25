@@ -24,8 +24,9 @@ const INPUTS = "Check the inputs";
 const COMMIT_ON_MAIN = "The commit is on main";
 const TOOLS = "The tools are the branch's for a check";
 const CRATES = "Every crate is publishable and checked on this system";
-const BATCH = "One batch for a publication";
-const PROOF = "The passed checks of this crate on every system it is written for";
+const BATCH = "One run for a publication";
+const PROVEN = "The proof of every crate of a publication";
+const PROOF = "The passed checks of this crate, proved by the plan";
 const RUST = "Install the Rust toolchain rust-toolchain.toml pins";
 const LINUX_LIBS = "Install the Linux system libraries RightKit crates build against";
 const CHROME = "Put the pinned Chrome for Testing in place for a crate whose tests drive it";
@@ -79,7 +80,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.equal(check.name, "${{ matrix.name }}", "the job is named as publish-proof.mjs reads it");
   assert.equal(String(publish["timeout-minutes"]), "60");
   assert.equal(String(check["timeout-minutes"]), "60");
-  assert.deepEqual(plan.outputs, { matrix: "${{ steps.crates.outputs.matrix }}", width: "${{ steps.crates.outputs.width }}" });
+  assert.deepEqual(plan.outputs, { matrix: "${{ steps.proof.outputs.matrix }}", width: "${{ steps.crates.outputs.width }}" });
   assert.deepEqual(check.strategy, { "fail-fast": "false", "max-parallel": "${{ fromJSON(needs.plan.outputs.width) }}", matrix: "${{ fromJSON(needs.plan.outputs.matrix) }}" }, "a check's crates all run, one refusal does not stop the rest");
   assert.deepEqual(publish.strategy, { "fail-fast": "${{ needs.plan.outputs.width == '1' }}", "max-parallel": "${{ fromJSON(needs.plan.outputs.width) }}", matrix: "${{ fromJSON(needs.plan.outputs.matrix) }}" }, "one crate at a time stops at a refusal; a wider publication does not");
   assert.equal(check.concurrency, undefined, "no job has a queue: GitHub keeps one running and one waiting job per group, so the entries of a matrix would cancel each other");
@@ -141,8 +142,8 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(crates.run, /NEW_NAMES|new_names|publish-crates-new/, "new names get a queue of their own");
   assert.match(crates.run, /uploader compares it/, "a live version goes on to the uploader");
   const batch = stepNamed(plan, BATCH);
-  assert.match(batch.run, /publish-batch\.mjs "\$COMMIT"/);
-  assert.match(batch.run, /length == 1/, "a publication is exactly one batch");
+  assert.match(batch.run, /publish-batch\.mjs --one-run "\$COMMIT"/);
+  assert.ok(!/length == 1/.test(batch.run), "a publication is not refused for its number of batches");
   assert.match(batch.run, /CHECK_ONLY/, "the known-red list binds a publication only");
   // The check job: its own system's set-up, the system passed to the two scripts, the sandbox admitting a check
   assert.equal(stepsOf(check)[0].uses, CHECKOUT, "the checkout comes first");
@@ -183,10 +184,8 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(String(stepsOf(publish)[1].uses ?? ""), /^actions\/setup-node@/, "node is set up before the proof, so its version is the one named");
   assert.equal(stepsOf(publish)[2].name, PROOF, "without a proof no later step runs");
   const proof = stepNamed(publish, PROOF);
-  assert.equal(proof.env?.GITHUB_TOKEN, "${{ github.token }}");
-  assert.equal(proof.env?.COMMIT, "${{ inputs.commit }}");
-  assert.equal(proof.env?.PROOF_RUNS, "${{ inputs.proof_runs }}");
-  assert.match(proof.run, /publish-proof\.mjs "\$COMMIT" "\$CRATE" "\$\{runs\[@\]\}"/);
+  assert.equal(proof.env?.RUNS, "${{ matrix.runs }}", "the publishing job keeps the run ids the plan named");
+  assert.ok(!/publish-proof\.mjs/.test(proof.run), "the publishing job does not read the proof again");
   assert.equal(stepNamed(publish, UPLOAD).name, stepsOf(publish).at(-1).name);
   const run = runOf(publish);
   const order = ["cargo clippy --locked", "cargo test --locked", "cargo package --locked", "cargo check --locked", "owner-upload.mjs"].map((s) => run.indexOf(s));
@@ -407,9 +406,9 @@ const evaluate = (text, ctx) => {
 };
 
 /** Runs one named step of a job as the runner would: bash -e with pipefail, its env as the file gives it, the test's values for the rest. */
-async function runStep(doc, job, name, { cwd, inputs = {}, github = {}, matrix = {}, extra = {}, replace = [] }) {
+async function runStep(doc, job, name, { cwd, inputs = {}, github = {}, matrix = {}, steps = {}, extra = {}, replace = [] }) {
   const step = stepNamed(doc.jobs[job], name);
-  const ctx = { inputs: { ...INPUT_DEFAULTS, ...inputs }, github: { ...GITHUB_DEFAULTS, ...github }, matrix };
+  const ctx = { inputs: { ...INPUT_DEFAULTS, ...inputs }, github: { ...GITHUB_DEFAULTS, ...github }, matrix, steps };
   const runnerTemp = tmp("rk-runner-");
   const output = path.join(runnerTemp, "github-output");
   fs.writeFileSync(output, "");
@@ -581,15 +580,15 @@ test("e) the width: a check defaults to 20, a publication to 1, a named width is
   assert.equal((await planCrates(doc, fx, {}, { crates: "rightkit-fx-linux rightkit-fx-dep", check_only: "true", parallel: "2" })).status, 0, "a check may run dependent crates side by side");
 });
 
-test("e) a publication is exactly one batch and refuses a crate on ci/known-red.json; a check is not bound by that list", async () => {
+test("e) a publication is one run: a crate that needs a crate of the run which is not live yet is refused, and a crate on ci/known-red.json is refused; a check is not bound by that list", async () => {
   const fx = fixture({ crates: ALL, knownRed: { linux: { "rightkit-fx-own": "stand-in reason" } } });
   const doc = load();
   const batch = (crates, check) => runStep(doc, "plan", BATCH, { cwd: fx.dir, inputs: { commit: fx.sha, crates, check_only: check } });
   const one = await batch("rightkit-fx-linux rightkit-fx-private", "false");
   assert.equal(one.status, 0, "independent crates are one batch");
   const two = await batch("rightkit-fx-linux rightkit-fx-dep", "false");
-  assert.equal(two.status, 1, "a publication that needs two batches is refused");
-  assert.match(two.output, /one batch/);
+  assert.equal(two.status, 1, "a dependent crate whose needed crate is not live yet is refused");
+  assert.match(two.output, /rightkit-fx-dep needs rightkit-fx-linux, which is not live yet/);
   const red = await batch("rightkit-fx-own", "false");
   assert.equal(red.status, 1, "a known-red crate is refused for a publication");
   assert.match(red.output, /known-red/);
@@ -625,14 +624,14 @@ test("g) the queues: new_names holds for the whole run: every crate new, or none
   assert.equal(checked.status, 0, "a check is not bound by new_names");
 });
 
-test("f) the proof: a publication's proof runs first and names a refusal; without a passed check on each system nothing goes on", async () => {
+test("f) the proof is read in the plan: every crate's proof runs there, a refusal names every crate without proof, and a publishing job only prints the run ids", async () => {
   const fx = fixture({ crates: ALL });
   const doc = load();
-  const passed = (name, conclusion) => ({ name, conclusion });
+  const passed = (name, conclusion = "success") => ({ name, conclusion });
+  const OWN_JOBS = ["check (rightkit-fx-own)", "check (rightkit-fx-own, macos)", "check (rightkit-fx-own, windows)"].map((n) => passed(n));
   const runs = {
-    7: { head_sha: fx.sha, jobs: [passed("check (rightkit-fx-linux)", "success")] },
-    8: { head_sha: fx.sha, jobs: [passed("check (rightkit-fx-linux)", "failure")] },
-    9: { head_sha: fx.sha, jobs: [passed("check (rightkit-fx-own)", "success")] },
+    7: { head_sha: fx.sha, title: "rightkit-fx-linux rightkit-fx-own", jobs: [passed("check (rightkit-fx-linux)"), ...OWN_JOBS] },
+    8: { head_sha: fx.sha, title: "rightkit-fx-linux rightkit-fx-own", jobs: [passed("check (rightkit-fx-linux)", "failure"), passed("check (rightkit-fx-own)")] },
   };
   const github = (req) => {
     const match = /^\/repos\/bogusyogi\/rightkit\/actions\/runs\/(\d+)(\/jobs)?/.exec(req.url ?? "");
@@ -642,20 +641,32 @@ test("f) the proof: a publication's proof runs first and names a refusal; withou
     return { status: 200, body: { id: Number(match[1]), head_sha: run.head_sha, path: ".github/workflows/publish-crate-owner.yml", repository: { full_name: REPOSITORY }, display_title: `publish-crate-owner check @ ${fx.sha}: rightkit-fx-linux rightkit-fx-own` } };
   };
   await serve(github, async (api) => {
-    const proof = (crate, proofRuns) => runStep(doc, "publish", PROOF, {
-      cwd: fx.dir, inputs: { commit: fx.sha, proof_runs: proofRuns }, matrix: { crate },
-      github: { token: "stand-in-token" }, extra: { GITHUB_API_URL: api },
+    const matrix = JSON.stringify({ include: ["rightkit-fx-linux", "rightkit-fx-own"].map((crate) => ({ crate, name: `check (${crate})`, linux: true })) });
+    const plan = (proofRuns) => runStep(doc, "plan", PROVEN, {
+      cwd: fx.dir,
+      inputs: { commit: fx.sha, crates: "rightkit-fx-linux rightkit-fx-own", check_only: "false", new_names: "true", proof_runs: proofRuns },
+      github: { token: "stand-in-token" }, steps: { crates: { outputs: { matrix } } }, extra: { bin: fx.bin, GITHUB_API_URL: api },
     });
-    const linux = await proof("rightkit-fx-linux", "7");
-    assert.equal(linux.status, 0, linux.stderr);
-    assert.match(linux.stdout, /"linux": "7"/);
-    const own_ = await proof("rightkit-fx-own", "7");
-    assert.equal(own_.status, 1, "a crate with own code needs its own system's pass too");
-    assert.match(own_.output, /no passed check on macos/);
-    const failed = await proof("rightkit-fx-linux", "8");
-    assert.equal(failed.status, 1, "a failed job is no proof");
-    const other = await proof("rightkit-fx-linux", "9");
-    assert.equal(other.status, 1, "another crate's job is no proof of this one");
+    // A check asks for no proof: the matrix goes on as it is.
+    const checking = await runStep(doc, "plan", PROVEN, { cwd: fx.dir, inputs: { commit: fx.sha, crates: "rightkit-fx-linux rightkit-fx-own", check_only: "true", proof_runs: "" }, github: { token: "stand-in-token" }, steps: { crates: { outputs: { matrix } } }, extra: { bin: fx.bin, GITHUB_API_URL: "http://127.0.0.1:9" } });
+    assert.equal(checking.status, 0, checking.output);
+    assert.equal(checking.outputs.matrix, matrix, "a check keeps its matrix");
+    // Every crate has its proof in one run: the plan gives each crate its run ids, and the matrix carries them.
+    const pass = await plan("7");
+    assert.equal(pass.status, 0, pass.output);
+    assert.deepEqual(JSON.parse(pass.outputs.matrix).include.map((entry) => [entry.crate, entry.runs]), [["rightkit-fx-linux", "7"], ["rightkit-fx-own", "7"]]);
+    assert.match(pass.output, /proof rightkit-fx-linux: runs 7/, "the plan prints the run ids of each crate");
+    // Run 8 holds no passed check of either crate on every system: the plan is red, and names both crates that lack a proof.
+    const refused = await plan("8");
+    assert.equal(refused.status, 1, "a crate without proof makes the plan red");
+    assert.match(refused.output, /no proof for 2 of 2 crates \(rightkit-fx-linux, rightkit-fx-own\); nothing is published/, "every crate that lacks a proof is named");
+    assert.ok(!refused.outputs.matrix, "no matrix is given to the publishing jobs");
+    // A publishing job prints the run ids the plan named, and is red without them.
+    const printed = await runStep(doc, "publish", PROOF, { cwd: fx.dir, matrix: { crate: "rightkit-fx-linux", runs: "7" } });
+    assert.equal(printed.status, 0, printed.stderr);
+    assert.match(printed.stdout, /rightkit-fx-linux: proof runs 7/);
+    const none = await runStep(doc, "publish", PROOF, { cwd: fx.dir, matrix: { crate: "rightkit-fx-linux", runs: "" } });
+    assert.equal(none.status, 1, "a publishing job with no run id is red");
   });
 });
 

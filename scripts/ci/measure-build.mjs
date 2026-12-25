@@ -164,6 +164,141 @@ export function summaryTable(result) {
   return lines.join("\n");
 }
 
+// Together: the same three steps (clippy, build, tests built) run one crate after the other, and as one cargo call for all the
+// named crates, each from an empty target folder, release. Then cargo's own answer on the features each crate gets alone and
+// together (cargo tree -e features), which says whether the one call proves the same.
+export const SIZES = [5, 10, 20];
+export const LIMIT_S = 3600;
+
+/** The sizes measured for a list of this many crates: 5, 10 and 20 that fit; the whole list when it is under 5. */
+export function sizesOf(count) {
+  const sizes = SIZES.filter((size) => size <= count);
+  return sizes.length > 0 ? sizes : [count];
+}
+
+/** Whether the next size fits the limit: the last size's total, scaled by the crates' count, added to the time already used. */
+export function fitSize({ prevTotal, prevSize, size, elapsed, limit = LIMIT_S }) {
+  const predicted = prevTotal * size / prevSize;
+  const end = elapsed + predicted;
+  return { fits: end <= limit, predicted: round(predicted), end: round(end) };
+}
+
+/** Packages of a `cargo tree -e features --prefix none -f '{p} {f}'` answer, each with the union of its features. */
+export function parseFeatureTree(text) {
+  const map = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(\S+ v\S+)(?: \([^)]*\))?(?: (\S*))?\s*$/.exec(line.trim());
+    if (!m) continue;
+    const set = map.get(m[1]) ?? new Set();
+    for (const feature of (m[2] ?? "").split(",").filter(Boolean)) set.add(feature);
+    map.set(m[1], set);
+  }
+  return map;
+}
+
+/** Packages of a crate's own tree alone whose features differ from the set's tree: one entry per crate and package. */
+export function differingFeatures(aloneTrees, together) {
+  const out = [];
+  for (const { crate, map } of aloneTrees) {
+    for (const [key, set] of map) {
+      const alone = [...set].sort().join(","), all = [...(together.get(key) ?? [])].sort().join(",");
+      if (alone !== all) out.push({ crate, package: key, alone, together: all });
+    }
+  }
+  return out;
+}
+
+const countCompiled = (text) => (text.match(/^\s*(Compiling|Checking) /gm) ?? []).length;
+
+export async function measureTogether({ crates, system, commit, root, out, cargo = "cargo", limit = LIMIT_S }) {
+  const started = performance.now();
+  const cores = os.cpus().length;
+  const sizes = sizesOf(crates.length);
+  const rows = [], features = [], leftOut = [];
+  const release = ["--release"];
+  let prev = null;
+  for (const size of sizes) {
+    const elapsed = (performance.now() - started) / 1000;
+    if (prev) {
+      const fit = fitSize({ prevTotal: prev.total, prevSize: prev.size, size, elapsed, limit });
+      if (!fit.fits) {
+        leftOut.push({ size, reason: `predicted ${fit.predicted} s from ${prev.size} crates (${prev.total} s), so it would end at ${fit.end} s, past the ${limit} s limit` });
+        continue;
+      }
+    }
+    const named = crates.slice(0, size);
+    const packages = named.flatMap((c) => ["-p", c]);
+    const oneByOne = named.flatMap((c) => [
+      { tag: "clippy", label: c, args: ["clippy", "-p", c, "--lib", ...release] },
+      { tag: "build", label: c, args: ["build", "-p", c, "--lib", ...release] },
+      { tag: "tests-build", label: c, args: ["test", "-p", c, "--no-run", ...release] },
+    ]);
+    const oneCall = [
+      { tag: "clippy", label: "all", args: ["clippy", ...packages, "--lib", ...release] },
+      { tag: "build", label: "all", args: ["build", ...packages, "--lib", ...release] },
+      { tag: "tests-build", label: "all", args: ["test", ...packages, "--no-run", ...release] },
+    ];
+    const runVariant = async (variant, steps) => {
+      const target = path.join(out, `target-${size}-${variant}`);
+      fs.mkdirSync(target, { recursive: true });
+      const env = { ...process.env, CARGO_TARGET_DIR: target };
+      let wall = 0, cpu = 0, processes = 0;
+      for (const step of steps) {
+        const files = { out: path.join(out, `${size}-${variant}-${step.tag}-${step.label}.out`), err: path.join(out, `${size}-${variant}-${step.tag}-${step.label}.err`) };
+        const r = await timed(cargo, step.args, { cwd: root, env, ...files });
+        const n = countCompiled(fs.readFileSync(files.err, "utf8"));
+        wall += r.wall;
+        cpu += r.cpu ?? 0;
+        processes += n;
+        rows.push({ size, variant, phase: step.tag, crates: step.label, wall: round(r.wall), cpu: r.cpu === null ? null : round(r.cpu), compiler_processes: n, threads: cores, status: r.code === 0 ? "pass" : "fail" });
+      }
+      return { wall, cpu, processes };
+    };
+    const one = await runVariant("one-by-one", oneByOne);
+    const call = await runVariant("one-cargo-call", oneCall);
+    // cargo's own answer on the features: each crate alone, then the set
+    const treeArgs = (specs) => ["tree", ...specs, "-e", "features", "--prefix", "none", "-f", "{p} {f}"];
+    let qWall = 0, qCpu = 0;
+    const aloneTrees = [];
+    for (const c of named) {
+      const files = { out: path.join(out, `${size}-features-${c}.out`), err: path.join(out, `${size}-features-${c}.err`) };
+      const r = await timed(cargo, treeArgs(["-p", c]), { cwd: root, env: process.env, ...files });
+      qWall += r.wall;
+      qCpu += r.cpu ?? 0;
+      aloneTrees.push({ crate: c, map: parseFeatureTree(fs.readFileSync(files.out, "utf8")) });
+    }
+    const setFiles = { out: path.join(out, `${size}-features-set.out`), err: path.join(out, `${size}-features-set.err`) };
+    const set = await timed(cargo, treeArgs(packages), { cwd: root, env: process.env, ...setFiles });
+    qWall += set.wall;
+    qCpu += set.cpu ?? 0;
+    const together = parseFeatureTree(fs.readFileSync(setFiles.out, "utf8"));
+    const differing = differingFeatures(aloneTrees, together);
+    rows.push({ size, variant: "features", phase: "cargo tree", crates: "each alone and all together", wall: round(qWall), cpu: round(qCpu), compiler_processes: 0, threads: cores, status: set.code === 0 ? "pass" : "fail" });
+    features.push({ size, question_wall: round(qWall), question_cpu: round(qCpu), differing_packages: [...new Set(differing.map((d) => d.package))], differing });
+    prev = { size, total: one.wall + call.wall + qWall };
+  }
+  const result = { schema: SCHEMA, mode: "together", commit, system, cores, profile: "release", crates, sizes, limit_seconds: limit, rows, features, left_out: leftOut };
+  fs.writeFileSync(path.join(out, "measure-build.json"), `${JSON.stringify(result, null, 2)}\n`);
+  return result;
+}
+
+/** A Markdown table per size: wall, CPU and compiler processes of each variant, the feature question, and the sizes left out. */
+export function togetherSummary(result) {
+  const lines = ["| crates | variant | wall s | CPU s | compiler processes |", "|---|---|---|---|---|"];
+  for (const size of result.sizes) {
+    for (const variant of ["one-by-one", "one-cargo-call"]) {
+      const mine = result.rows.filter((r) => r.size === size && r.variant === variant);
+      const wall = mine.reduce((sum, r) => sum + r.wall, 0), cpu = mine.reduce((sum, r) => sum + (r.cpu ?? 0), 0);
+      lines.push(`| ${size} | ${variant} | ${round(wall)} | ${round(cpu)} | ${mine.reduce((sum, r) => sum + r.compiler_processes, 0)} |`);
+    }
+  }
+  for (const f of result.features) {
+    lines.push("", `Features, ${f.size} crates: cargo tree took ${f.question_wall} s wall. Packages whose features differ: ${f.differing_packages.join(", ") || "none"}.`);
+  }
+  for (const l of result.left_out) lines.push("", `Left out, ${l.size} crates: ${l.reason}.`);
+  return lines.join("\n");
+}
+
 function argsOf(list) {
   const out = {};
   for (let i = 0; i < list.length; i += 2) out[list[i].replace(/^--/, "")] = list[i + 1];
@@ -173,7 +308,16 @@ function argsOf(list) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "matrix") {
-    process.stdout.write(JSON.stringify({ crate: crateList(rest[0] ?? "") }));
+    const crates = crateList(rest[0] ?? "");
+    process.stdout.write(JSON.stringify({ crate: rest[1] === "together" ? ["together"] : crates }));
+  } else if (command === "together") {
+    const a = argsOf(rest);
+    const root = path.resolve(a.root ?? ".");
+    const out = path.resolve(a.out);
+    fs.mkdirSync(out, { recursive: true });
+    const crates = crateList(a.crates ?? "");
+    const result = await measureTogether({ crates, system: a.system, commit: a.commit, root, out });
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## together, ${a.system}, release\n\n${togetherSummary(result)}\n`);
   } else if (command === "run") {
     const a = argsOf(rest);
     const root = path.resolve(a.root ?? ".");

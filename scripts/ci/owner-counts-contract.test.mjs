@@ -229,9 +229,14 @@ test("the npm check takes a system: linux keeps its job name, another system is 
 });
 
 const PACK_SH = "scripts/ci/pack-npm.sh";
+// The pins step: a check runs it in its own branch; a publication stays strict. Point 6: a check goes on only past the answer "not published
+// yet" (the pin problems that npm does not hold); any other pin problem, or a failure with no named problem, is red.
 function assertPackPins(text) {
-  assert.match(text, /if \[ "\$\{PINS_CHECK:-\}" = true \]; then\n[\s\S]*publish-pins\.mjs "\$name" \|\| echo/, "a check names unpublished pins and goes on");
+  assert.match(text, /if \[ "\$\{PINS_CHECK:-\}" = true \]; then/, "a check runs the pins step in its own branch");
   assert.match(text, /else\n\s*node scripts\/ci\/publish-pins\.mjs "\$name"\n\s*fi/, "a publication stays strict");
+  assert.ok(!/publish-pins\.mjs "\$name" \|\| echo/.test(text), "no pin failure is hidden by || echo");
+  assert.ok(text.includes("grep -v 'which npm does not hold'"), "only the answer not published yet goes on");
+  assert.ok(text.includes("a pin problem other than not published yet"), "any other pin problem is red");
 }
 test("pack-npm.sh: the pins step is strict unless a check says PINS_CHECK", () => assertPackPins(read(PACK_SH)));
 
@@ -252,7 +257,7 @@ for (const [label, mutate] of NPM_SYSTEM_MUTATIONS) {
 test("mutation (pins): a check that stops at a pin not yet published is red", () => {
   const text = read(PACK_SH);
   assert.throws(() => assertPackPins(replaced(text, '"${PINS_CHECK:-}" = true', '"${PINS_CHECK:-}" = never')), assert.AssertionError);
-  assert.throws(() => assertPackPins(replaced(text, 'publish-pins.mjs "$name" || echo', 'publish-pins.mjs "$name"; echo')), assert.AssertionError);
+  assert.throws(() => assertPackPins(replaced(text, "pins=0\n", "pins=0\n  node scripts/ci/publish-pins.mjs \"$name\" || echo hidden\n")), assert.AssertionError);
 });
 
 // ---- the proof reads ci/known-red.json and asks every system -------------------------------------------------------------------------
@@ -296,4 +301,109 @@ function assertJsonNamed(src) {
 test("live consumer: a line that is not JSON names its package and the first lines of the output", () => assertJsonNamed(read(LIVE)));
 test("mutation (live consumer): a parse that is not guarded is red", () => {
   assert.throws(() => assertJsonNamed(replaced(read(LIVE), "first lines of its output: ${head}", "its output: ${head}")), assert.AssertionError);
+});
+
+// ---- the eleventh round: one run, the proof in the plan, main only, E404 only, left-out rows, pins that name "not published yet" ---------
+
+import { verdict } from "./live-consumer.mjs";
+const PACK_SCRIPT = "scripts/ci/pack-npm.sh";
+const READER = "scripts/ci/github-read.mjs";
+const CRATE_PROOF = "scripts/ci/publish-proof.mjs";
+const NPM_PROOF = "scripts/ci/publish-npm-proof.mjs";
+
+// Point 1: the plan asks publish-batch for one run; a publishing job reads no proof again; point 2: the plan reads every crate's proof once.
+function assertPlanProof(text) {
+  const wf = parseYaml(text);
+  const plan = wf.jobs.plan;
+  const publish = wf.jobs.publish;
+  assert.match(runOf(plan, "One run for a publication"), /publish-batch\.mjs --one-run "\$COMMIT"/, "the plan asks publish-batch for one run");
+  assert.ok(!stepsOf(plan).some((s) => String(s.run ?? "").includes(".batches | length == 1")), "no plan step refuses a publication for having more than one batch");
+  assert.ok(String(byId(plan, "proof").run).includes('node scripts/ci/publish-proof.mjs "$COMMIT" "${crates[@]}" -- "${runs[@]}"'), "the plan reads the proof of every crate in one process");
+  assert.equal(String(plan.permissions?.actions ?? ""), "read", "the plan may read the runs");
+  assert.ok(!stepsOf(publish).some((s) => String(s.run ?? "").includes("publish-proof.mjs")), "a publishing job reads no proof again");
+  assert.match(String(one(publish, "The passed checks of this crate, proved by the plan").env?.RUNS ?? ""), /matrix\.runs/, "a publishing job keeps the run ids the plan named");
+}
+function runOf(job, name) { return String(one(job, name).run ?? ""); }
+test("one run and the proof in the plan: the crate workflow asks publish-batch for one run and reads the proof once, in the plan", () => assertPlanProof(read(".github/workflows/publish-crate-owner.yml")));
+test("mutation (one run): a plan that splits a publication into batches is red", () => {
+  assert.throws(() => assertPlanProof(replaced(read(".github/workflows/publish-crate-owner.yml"), "publish-batch.mjs --one-run", "publish-batch.mjs")), assert.AssertionError);
+});
+test("mutation (proof in the plan): a publishing job that reads the proof again is red", () => {
+  const text = read(".github/workflows/publish-crate-owner.yml");
+  const mutated = replaced(text, "\n  publish:\n", "\n  publish:\n");
+  const injected = mutated.replace(/(\n  publish:\n[\s\S]*?\n    steps:\n)/, "$1      - run: node scripts/ci/publish-proof.mjs x y\n");
+  assert.notEqual(injected, mutated, "the publish job's steps were found");
+  assert.throws(() => assertPlanProof(injected), assert.AssertionError);
+});
+test("mutation (proof in the plan): a plan that reads the proof of each crate on its own is red", () => {
+  assert.throws(() => assertPlanProof(replaced(read(".github/workflows/publish-crate-owner.yml"), '-- "${runs[@]}"', '"${runs[@]}"')), assert.AssertionError);
+});
+
+// Point 2: the crate and npm proofs read GitHub only through githubGet, which waits out a limit once, or refuses it with its reset time.
+function assertGithubRead(proofText, npmText, readerText) {
+  assert.match(proofText, /import \{ githubGet \} from "\.\/github-read\.mjs";/, "the crate proof reads GitHub through githubGet");
+  assert.match(npmText, /import \{ githubGet \} from "\.\/github-read\.mjs";/, "the npm proof reads GitHub through githubGet");
+  assert.match(readerText, /const WAIT_LIMIT_MS = 15 \* 60_000;/, "a limit is waited out only within fifteen minutes");
+  assert.match(readerText, /status === 429/, "a 429 is a limit");
+  assert.match(readerText, /x-ratelimit-remaining"\) === "0"/, "a 403 with no requests left is a limit");
+  assert.match(readerText, /GitHub's hourly limit, resets at \$\{at\}/, "the refusal names the reset time");
+  assert.match(readerText, /still limited after the one wait/, "the limit is waited out once, not again");
+}
+test("the GitHub reads of both proofs go through githubGet, which waits a limit out once", () => assertGithubRead(read(CRATE_PROOF), read(NPM_PROOF), read(READER)));
+test("mutation (GitHub limit): a wait of an hour is red", () => {
+  assert.throws(() => assertGithubRead(read(CRATE_PROOF), read(NPM_PROOF), replaced(read(READER), "const WAIT_LIMIT_MS = 15 * 60_000;", "const WAIT_LIMIT_MS = 60 * 60_000;")), assert.AssertionError);
+});
+test("mutation (GitHub limit): a proof that reads GitHub on its own is red", () => {
+  assert.throws(() => assertGithubRead(replaced(read(CRATE_PROOF), 'import { githubGet } from "./github-read.mjs";', ""), read(NPM_PROOF), read(READER)), assert.AssertionError);
+});
+
+// Point 3 and point 4: the npm publication refuses a ref other than main by itself; a live read is E404 (not live) or a value, and any other error is red.
+function assertNpmPublish(text) {
+  const inputs = one(parseYaml(text).jobs.publish, "Check the inputs");
+  assert.match(String(inputs.run), /test "\$REF" = refs\/heads\/main \|\| \{ echo "::error::publish from main, not \$REF"; exit 1; \}/, "a publication refuses a ref other than main");
+  assert.equal(String(inputs.env?.REF), "${{ github.ref }}", "the ref is the run's own ref");
+  assert.match(text, /npm_view\(\) \{/, "the registry reads go through one helper");
+  assert.match(text, /grep -q E404 "\$RUNNER_TEMP\/npm-view\.err" && return 3/, "E404 is the answer not live");
+  assert.match(text, /failed three times/, "any other error is retried, then red");
+  assert.ok(!/npm view[^\n]*\|\| true/.test(text), "no registry read hides its error with || true");
+}
+test("npm publication: a ref other than main is refused, and the registry reads tell not-live from an error", () => assertNpmPublish(read(".github/workflows/publish-npm-owner.yml")));
+test("mutation (npm ref): a publication without the main check is red", () => {
+  const lock = 'test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }';
+  const text = read(".github/workflows/publish-npm-owner.yml").replaceAll(lock, "true");
+  assert.throws(() => assertNpmPublish(text), assert.AssertionError);
+});
+test("mutation (npm live read): a live read that hides every error with || true is red", () => {
+  const text = replaced(read(".github/workflows/publish-npm-owner.yml"), 'if live=$(npm_view "$name@$version" dist.integrity); then', 'if live=$(npm view "$name@$version" dist.integrity 2>/dev/null || true); then');
+  assert.throws(() => assertNpmPublish(text), assert.AssertionError);
+});
+test("mutation (npm live read): a helper that treats every error as not live is red", () => {
+  const text = replaced(read(".github/workflows/publish-npm-owner.yml"), 'grep -q E404 "$RUNNER_TEMP/npm-view.err" && return 3', "return 3");
+  assert.throws(() => assertNpmPublish(text), assert.AssertionError);
+});
+
+// Point 5: left-out rows are counted apart, and a crate whose every row is left out is red.
+function assertVerdict(src) {
+  assert.match(src, /count\("fail"\) === 0 && allLeft\.length === 0/, "a fail is red, and so is a crate whose every row is left out");
+  assert.match(src, /\$\{count\("left out"\)\} left out/, "the summary counts left-out rows apart from passes");
+}
+test("live consumer: the summary counts left-out rows apart, and a crate with only left-out rows is red", () => {
+  assertVerdict(read(LIVE));
+  const row = (name, result) => ({ kind: "crate", name, version: "1", result, reason: "" });
+  assert.deepEqual(verdict([row("a", "pass"), row("a", "left out")]), { ok: true, line: "1 pass, 1 left out, 0 fail", allLeft: [] });
+  assert.equal(verdict([row("a", "left out"), row("a", "left out")]).ok, false, "a crate with every row left out is red");
+  assert.deepEqual(verdict([row("a", "left out"), row("a", "left out")]).allLeft, ["a"]);
+  assert.equal(verdict([row("a", "pass"), row("b", "fail")]).ok, false);
+});
+test("mutation (left out): a verdict that lets a crate of left-out rows pass is red", () => {
+  assert.throws(() => assertVerdict(replaced(read(LIVE), 'return { ok: count("fail") === 0 && allLeft.length === 0, line', 'return { ok: count("fail") === 0, line')), assert.AssertionError);
+});
+
+test("pack-npm.sh: a check goes on only past the answer not published yet", () => assertPackPins(read(PACK_SCRIPT)));
+test("mutation (pins): a check that hides every pin failure with || echo is red", () => {
+  const text = replaced(read(PACK_SCRIPT), "pins=0\n", "pins=0\n  node scripts/ci/publish-pins.mjs \"$name\" || echo hidden\n");
+  assert.throws(() => assertPackPins(text), assert.AssertionError);
+});
+test("mutation (pins): a check that lets every answer through is red", () => {
+  assert.throws(() => assertPackPins(replaced(read(PACK_SCRIPT), "grep -v 'which npm does not hold'", "cat")), assert.AssertionError);
 });

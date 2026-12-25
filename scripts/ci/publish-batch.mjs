@@ -203,7 +203,7 @@ function requestedReach(workspace, start, requested) {
  * Splits the crates into batches: a crate goes after every requested crate it needs, directly or through others. Refuses, naming each
  * problem, what publishing must not do; the registry's live versions are read at `indexBase`.
  */
-export async function planBatches({ root = ROOT, commit, names, indexBase = "https://index.crates.io", fetchImpl = fetch, withoutRed = false, max = null, rate = false }) {
+export async function planBatches({ root = ROOT, commit, names, indexBase = "https://index.crates.io", fetchImpl = fetch, withoutRed = false, max = null, rate = false, oneRun = false }) {
   const requestedNames = [...new Set(names)];
   if (requestedNames.length > MAX_CRATES) throw new Error(`${requestedNames.length} crates requested; the limit is ${MAX_CRATES}`);
   if (requestedNames.length === 0) throw new Error("no crate named");
@@ -236,6 +236,13 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
 
   const requested = new Set(wanted);
   const live = new Map();
+  // The registry's versions of a crate, read once; a crate is live at the version the workspace has when that version is listed.
+  const indexed = new Map();
+  const versionsOf = async (name) => {
+    if (!indexed.has(name)) indexed.set(name, await liveVersions(name, indexBase, fetchImpl));
+    return indexed.get(name);
+  };
+  const isLive = async (name) => (await versionsOf(name)).includes(workspace.get(name).version);
   for (const name of wanted) {
     for (const need of workspace.get(name).needs) {
       if (need.req === null) {
@@ -245,6 +252,8 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
       if (requested.has(need.name)) {
         const version = workspace.get(need.name).version;
         if (!matches(version, need.req)) problems.push(`${name} needs ${need.name} ${need.req}, but ${need.name} is ${version} at ${sha}`);
+        // In one run only a crate that needs another crate of the run which is not live yet is refused: the pair is named.
+        if (oneRun && !(await isLive(need.name))) problems.push(`${name} needs ${need.name}, which is not live yet: ${name} and ${need.name} cannot be published in one run; publish ${need.name} in a run of its own first`);
         continue;
       }
       if (!live.has(need.name)) live.set(need.name, await liveVersions(need.name, indexBase, fetchImpl));
@@ -252,6 +261,15 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
     }
   }
 
+  // One run (publication): every crate goes in the one batch, with live crates (the uploader compares them), open crates and at most
+  // NEW_NAME_BURST new names, whose count is those with no version listed. Only the refusals above can stop it.
+  if (oneRun) {
+    const fresh = [];
+    for (const name of wanted) if ((await versionsOf(name)).length === 0) fresh.push(name);
+    if (fresh.length > NEW_NAME_BURST) problems.push(`${fresh.length} new crate names (${fresh.join(", ")}) in one run: at most ${NEW_NAME_BURST}, as crates.io takes ${NEW_NAME_BURST} new names at once; split the new names across runs`);
+    if (problems.length) throw new Error(problems.join("\n"));
+    return { batches: [[...wanted].sort()] };
+  }
   const reach = new Map(wanted.map((name) => [name, requestedReach(workspace, name, requested)]));
   const cyclic = wanted.filter((name) => reach.get(name).cycle);
   if (cyclic.length) problems.push(`cycle: ${cyclic.join(", ")} need each other and cannot be split into batches`);
@@ -301,12 +319,14 @@ function chunk(list, size) {
 
 /** The command: prints the batches, or names the refusal. Returns the exit code. */
 export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, rate = true, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
-  const usage = "usage: publish-batch.mjs [--without-red] [--max <n>] <commit> <crate>...\n";
+  const usage = "usage: publish-batch.mjs [--one-run | --without-red] [--max <n>] <commit> <crate>...\n";
   const rest = [];
   let withoutRed = false;
+  let oneRun = false;
   let max = null;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--without-red") withoutRed = true;
+    else if (args[i] === "--one-run") oneRun = true;
     else if (args[i] === "--max") {
       if (!/^[1-9]\d*$/.test(args[i + 1] ?? "")) { err(usage); return 2; }
       max = Number(args[i + 1]);
@@ -317,7 +337,7 @@ export async function main(args, { root = ROOT, indexBase = "https://index.crate
   const [commit, ...names] = rest;
   if (!commit || names.length === 0) { err(usage); return 2; }
   try {
-    out(`${JSON.stringify(await planBatches({ root, commit, names, indexBase, fetchImpl, withoutRed, max, rate }), null, 2)}\n`);
+    out(`${JSON.stringify(await planBatches({ root, commit, names, indexBase, fetchImpl, withoutRed, max, rate, oneRun }), null, 2)}\n`);
     return 0;
   } catch (error) {
     err(`publish-batch: ${error.message}\n`);

@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { systemsFor } from "./check-systems.mjs";
 import { gitFile, readWorkspace, redKeys, resolveCommit } from "./publish-batch.mjs";
+import { githubGet } from "./github-read.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WORKFLOW = ".github/workflows/publish-crate-owner.yml";
@@ -64,14 +65,7 @@ export function parseCheckJobName(name) {
   return match ? { crate: match[1], system: match[2] ?? "linux" } : null;
 }
 
-async function github(api, token, route, fetchImpl) {
-  const response = await fetchImpl(`${api}${route}`, {
-    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`GitHub ${route.split("?")[0]} answered HTTP ${response.status}`);
-  return response.json();
-}
+const github = (api, token, route, fetchImpl) => githubGet(api, token, route, fetchImpl);
 
 /** The jobs of a run's latest attempt, all pages: a job that ran again is read as its last run. */
 async function allJobs(api, token, repo, runId, fetchImpl) {
@@ -254,7 +248,7 @@ function reasonOf(check) {
  * The proof for one crate from one commit: for each system it is written for, the id of a named run with a passed job of this crate on
  * that system. Refuses with the system or the file that lacks it.
  */
-export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch }) {
+export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch, cache = new Map() }) {
   if (!CRATE_NAME.test(crate)) throw new Error(`not a crate name: ${JSON.stringify(crate)}`);
   if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error(`run ids must be numbers: ${JSON.stringify(runIds)}`);
   if (!token) throw new Error("no GitHub token: set GITHUB_TOKEN, which reads the checks");
@@ -264,13 +258,22 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
   if (systems.length === 0) throw new Error(`${crate}: no system to prove: its platforms list names none`);
   const proofs = {};
   const problems = Object.fromEntries(systems.map((system) => [system, []]));
+  // A run is read once for the whole publication: its record and all its job pages, shared by every crate through the cache.
+  const readRun = (runId) => {
+    if (!cache.has(runId)) {
+      cache.set(runId, (async () => ({
+        info: await github(api, token, `/repos/${repo}/actions/runs/${runId}`, fetchImpl),
+        jobs: await allJobs(api, token, repo, runId, fetchImpl),
+      }))());
+    }
+    return cache.get(runId);
+  };
   for (const runId of runIds) {
-    const info = await github(api, token, `/repos/${repo}/actions/runs/${runId}`, fetchImpl);
+    const { info, jobs } = await readRun(runId);
     if (info.repository?.full_name !== repo) throw new Error(`run ${runId} belongs to ${info.repository?.full_name ?? "no repository"}, not ${repo}`);
     if (info.path !== WORKFLOW) throw new Error(`run ${runId} runs ${info.path}, not ${WORKFLOW}`);
     const title = CHECK_TITLE.exec(String(info.display_title ?? ""));
     if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-crate-owner check @ <commit>: `);
-    const jobs = await allJobs(api, token, repo, runId, fetchImpl);
     const publishing = jobs.find((job) => job.name.startsWith("publish") && job.conclusion !== "skipped");
     if (jobs.length === 0 || publishing) throw new Error(`run ${runId} would publish or has no jobs: ${publishing ? `job "${publishing.name}" is ${publishing.conclusion ?? "not finished"}` : "no jobs"}`);
     const named = [...new Set(jobs.map((job) => parseCheckJobName(job.name)?.crate).filter(Boolean))];
@@ -300,12 +303,52 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
   return { commit: sha, proofs };
 }
 
-/** The command: prints the proof, or names the refusal. Returns the exit code. */
+/**
+ * The proof for every crate of one publication, read in one process: each named run and its job pages are read once. A crate without
+ * proof is named with its reason; then nothing is proved, and the refusal lists every crate that lacks it.
+ * Returns { commit, crates: { <crate>: { <system>: <run id> } }, runs: { <crate>: "<run id> ..." } }.
+ */
+export async function proveCrates({ root = ROOT, commit, crates, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch }) {
+  if (crates.length === 0) throw new Error("no crate named");
+  const cache = new Map();
+  const proofs = {};
+  const refusals = [];
+  for (const crate of crates) {
+    try {
+      const { proofs: found } = await proveCrate({ root, commit, crate, runIds, repo, api, token, fetchImpl, cache });
+      proofs[crate] = found;
+    } catch (error) {
+      refusals.push(error.message);
+    }
+  }
+  if (refusals.length) {
+    const lacking = crates.filter((crate) => !proofs[crate]);
+    throw new Error(`no proof for ${lacking.length} of ${crates.length} crates (${lacking.join(", ")}); nothing is published\n${refusals.join("\n")}`);
+  }
+  const sha = resolveCommit(root, commit);
+  const runs = Object.fromEntries(crates.map((crate) => [crate, [...new Set(Object.values(proofs[crate]))].join(" ")]));
+  return { commit: sha, crates: proofs, runs };
+}
+
+/**
+ * The command: prints the proof, or names the refusal. Returns the exit code. Two forms: `<commit> <crate> <run-id>...` proves one crate;
+ * `<commit> <crate>... -- <run-id>...` proves every crate of a publication in one read.
+ */
 export async function main(args, { env = process.env, root = ROOT, fetchImpl = fetch, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
-  const [commit, crate, ...runIds] = args;
-  if (!commit || !crate || runIds.length === 0) { err("usage: publish-proof.mjs <commit> <crate> <run-id>...\n"); return 2; }
+  const usage = "usage: publish-proof.mjs <commit> <crate> <run-id>...  or  publish-proof.mjs <commit> <crate>... -- <run-id>...\n";
+  const separator = args.indexOf("--");
+  const common = { root, repo: env.GITHUB_REPOSITORY ?? "", api: env.GITHUB_API_URL ?? "https://api.github.com", token: env.GITHUB_TOKEN ?? "", fetchImpl };
   try {
-    const result = await proveCrate({ root, commit, crate, runIds, repo: env.GITHUB_REPOSITORY ?? "", api: env.GITHUB_API_URL ?? "https://api.github.com", token: env.GITHUB_TOKEN ?? "", fetchImpl });
+    if (separator >= 0) {
+      const [commit, ...crates] = args.slice(0, separator);
+      const runIds = args.slice(separator + 1);
+      if (!commit || crates.length === 0 || runIds.length === 0) { err(usage); return 2; }
+      out(`${JSON.stringify(await proveCrates({ ...common, commit, crates, runIds }), null, 2)}\n`);
+      return 0;
+    }
+    const [commit, crate, ...runIds] = args;
+    if (!commit || !crate || runIds.length === 0) { err(usage); return 2; }
+    const result = await proveCrate({ ...common, commit, crate, runIds });
     out(`${JSON.stringify(result, null, 2)}\n`);
     return 0;
   } catch (error) {

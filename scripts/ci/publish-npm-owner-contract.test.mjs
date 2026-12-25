@@ -220,7 +220,7 @@ const evaluate = (text, ctx) => {
 /** Runs one named step of a job as the runner does: bash -eo pipefail, the step's env from the file, the test's values for the rest. */
 async function runStep(doc, job, name, { cwd, inputs = {}, extra = {} }) {
   const step = stepNamed(doc.jobs[job], name);
-  const ctx = { inputs: { ...INPUT_DEFAULTS, ...inputs }, github: { sha: SHA, run_id: "1" }, secrets: CTX_SECRETS };
+  const ctx = { inputs: { ...INPUT_DEFAULTS, ...inputs }, github: { sha: SHA, run_id: "1", ref: inputs.ref ?? "refs/heads/main" }, secrets: CTX_SECRETS };
   const runnerTemp = tmp("rk-npm-runner-");
   const output = path.join(runnerTemp, "github-output");
   fs.writeFileSync(output, "");
@@ -300,6 +300,9 @@ test("a) the admission: a package is an @rightkit package, not private; the comm
   const check = (inputs) => runStep(doc, "check", INPUTS, { cwd: folder, inputs: { check_only: "true", ...inputs } });
   assert.equal((await check({})).status, 0, "a check passes the same inputs");
   assert.equal((await check({ commit: "abc" })).status, 1, "a check refuses a short commit too");
+  const branch = await runStep(doc, "publish", INPUTS, { cwd: folder, inputs: { ref: "refs/heads/feature" } });
+  assert.equal(branch.status, 1, "a publication refuses a ref other than main by itself");
+  assert.match(branch.output, /publish from main, not refs\/heads\/feature/);
   const notRightkit = packageFolder({ name: "other-scope" });
   const folderRun = (dir, job) => runStep(doc, job, FOLDER, { cwd: dir, inputs: { check_only: job === "check" ? "true" : "false" } });
   const refused = await folderRun(notRightkit, "check");

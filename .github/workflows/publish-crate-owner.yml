@@ -57,11 +57,14 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
     defaults:
       run:
         shell: bash
     outputs:
-      matrix: ${{ steps.crates.outputs.matrix }}
+      matrix: ${{ steps.proof.outputs.matrix }}
       width: ${{ steps.crates.outputs.width }}
     steps:
       - name: Check the inputs
@@ -120,6 +123,7 @@ jobs:
           CHECK_ONLY: ${{ inputs.check_only }}
           SYSTEM: ${{ inputs.system }}
           NEW_NAMES: ${{ inputs.new_names }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           set -euo pipefail
           read -r -a crates <<< "$CRATES"
@@ -176,7 +180,7 @@ jobs:
           [ -n "$entries" ] || { echo "::error::no crate is left to check on $SYSTEM: the plan has nothing to run"; exit 1; }
           echo "matrix=$(jq -cs '{include: .}' <<< "$entries")" >> "$GITHUB_OUTPUT"
           echo "width=$width" >> "$GITHUB_OUTPUT"
-      - name: One batch for a publication
+      - name: One run for a publication
         env:
           COMMIT: ${{ inputs.commit }}
           CRATES: ${{ inputs.crates }}
@@ -185,8 +189,27 @@ jobs:
           set -euo pipefail
           if [ "$CHECK_ONLY" = true ]; then exit 0; fi
           read -r -a crates <<< "$CRATES"
-          batches=$(node scripts/ci/publish-batch.mjs "$COMMIT" "${crates[@]}")
-          jq -e '.batches | length == 1' <<< "$batches" >/dev/null || { echo "::error::a publication is one batch; publish-batch gives $(jq -c '.batches' <<< "$batches"): publish the crates that need each other in separate runs"; exit 1; }
+          # publish-batch --one-run refuses only a crate that needs another crate of the run which is not live yet, and more than five new names.
+          node scripts/ci/publish-batch.mjs --one-run "$COMMIT" "${crates[@]}" >/dev/null
+      # The proof of every crate is read here, in one process: each named run and its job pages are read once. A crate without proof makes
+      # the plan red, all that lack one are named, and no publishing job starts.
+      - name: The proof of every crate of a publication
+        id: proof
+        env:
+          CHECK_ONLY: ${{ inputs.check_only }}
+          COMMIT: ${{ inputs.commit }}
+          CRATES: ${{ inputs.crates }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
+          MATRIX: ${{ steps.crates.outputs.matrix }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$CHECK_ONLY" = true ]; then echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"; exit 0; fi
+          read -r -a crates <<< "$CRATES"
+          read -r -a runs <<< "$PROOF_RUNS"
+          proof=$(node scripts/ci/publish-proof.mjs "$COMMIT" "${crates[@]}" -- "${runs[@]}")
+          jq -r '.runs | to_entries[] | "proof \(.key): runs \(.value)"' <<< "$proof"
+          echo "matrix=$(jq -c --argjson proof "$proof" '{include: [.include[] | . + {runs: $proof.runs[.crate]}]}' <<< "$MATRIX")" >> "$GITHUB_OUTPUT"
   publish:
     needs: plan
     if: ${{ !inputs.check_only }}
@@ -216,15 +239,15 @@ jobs:
         with:
           node-version: "26.15.0"
           package-manager-cache: false
-      - name: The passed checks of this crate on every system it is written for
+      - name: The passed checks of this crate, proved by the plan
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
-          PROOF_RUNS: ${{ inputs.proof_runs }}
+          CRATE: ${{ matrix.crate }}
+          RUNS: ${{ matrix.runs }}
         run: |
           set -euo pipefail
-          read -r -a runs <<< "$PROOF_RUNS"
-          node scripts/ci/publish-proof.mjs "$COMMIT" "$CRATE" "${runs[@]}"
+          # The plan read the proof of every crate in one process and named its run ids here; a crate without proof stopped the plan.
+          test -n "$RUNS" || { echo "::error::the plan gave $CRATE no proof run"; exit 1; }
+          echo "$CRATE: proof runs $RUNS"
       - name: Install the Rust toolchain rust-toolchain.toml pins
         run: |
           set -euo pipefail

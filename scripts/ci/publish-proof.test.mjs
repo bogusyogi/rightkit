@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkJobName, main, outsideImports, parseCheckJobName, proveCrate, TESTED_ENTRIES, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
+import { checkJobName, main, outsideImports, parseCheckJobName, proveCrate, proveCrates, TESTED_ENTRIES, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
 
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -129,6 +129,31 @@ test("a pass on every system from the same commit is accepted, a pass for each s
   const runs = { 1: run(sha, { crates: "w" }), 2: run(sha, { crates: "w" }) };
   const jobs = { 1: [job("check (w)"), job("check (w, macos)")], 2: [job("check (w, windows)")] };
   assert.deepEqual(await attempt({ root: dir, commit: sha, crate: "w", runIds: ["1", "2"], runs, jobs }), { commit: sha, proofs: { linux: "1", macos: "1", windows: "2" } });
+});
+
+test("the proof of several crates reads each named run and its job pages once, and gives each crate its run ids", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x"), ...crateFiles("y") });
+  const runs = { 1: run(sha, { crates: "x y" }) };
+  const jobs = { 1: ["x", "y"].flatMap((c) => [job(`check (${c})`), job(`check (${c}, macos)`), job(`check (${c}, windows)`)]) };
+  await github(runs, jobs, async (api) => {
+    const reads = [];
+    const counting = (url, options) => { const { pathname, search } = new URL(url); reads.push(pathname + search); return fetch(url, options); };
+    const result = await proveCrates({ root: dir, commit: sha, crates: ["x", "y"], runIds: ["1"], repo: REPO, api, token: TOKEN, fetchImpl: counting });
+    assert.equal(reads.filter((read) => read === `/repos/${REPO}/actions/runs/1`).length, 1, "the run record is read once");
+    assert.equal(reads.filter((read) => read.startsWith(`/repos/${REPO}/actions/runs/1/jobs`)).length, 1, "the job page is read once");
+    assert.deepEqual(result.runs, { x: "1", y: "1" });
+    assert.deepEqual(result.crates.x, result.crates.y);
+  });
+});
+
+test("a crate with no proof makes the whole proof refused, names every crate that lacks it, and nothing is proved", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x"), ...crateFiles("z") });
+  const runs = { 1: run(sha, { crates: "x z" }) };
+  const jobs = { 1: ["x"].flatMap((c) => [job(`check (${c})`), job(`check (${c}, macos)`), job(`check (${c}, windows)`)]) };
+  await github(runs, jobs, (api) => assert.rejects(
+    proveCrates({ root: dir, commit: sha, crates: ["x", "z"], runIds: ["1"], repo: REPO, api, token: TOKEN }),
+    (error) => /no proof for 1 of 2 crates \(z\); nothing is published/.test(error.message),
+  ));
 });
 
 test("a crate with no passed Windows job is refused, and the refusal names windows", async () => {

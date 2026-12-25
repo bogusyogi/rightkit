@@ -99,11 +99,14 @@ jobs:
           PACKAGE: ${{ inputs.package }}
           COMMIT: ${{ inputs.commit }}
           SYSTEM: ${{ inputs.system }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
           [ "$SYSTEM" = linux ] || { echo "::error::a publication runs on linux, not $SYSTEM"; exit 1; }
+          test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
@@ -150,12 +153,34 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
+          # A read of the registry: its value and exit 0; exit 3 when the registry answers E404 or an empty value (not live); any other
+          # error is retried twice, then the step is red.
+          npm_view() {
+            local attempt out
+            for attempt in 1 2 3; do
+              if out=$(npm view "$1" "$2" 2>"$RUNNER_TEMP/npm-view.err"); then
+                [ -n "$out" ] || return 3
+                printf '%s' "$out"
+                return 0
+              fi
+              grep -q E404 "$RUNNER_TEMP/npm-view.err" && return 3
+              sleep 5
+            done
+            echo "::error::npm view $1 $2 failed three times: $(cat "$RUNNER_TEMP/npm-view.err")" >&2
+            return 1
+          }
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
           tgz="$RUNNER_TEMP/packed/package.tgz"
           # The integrity npm stores for the archive: a version already live is done when it is this archive, refused otherwise.
           mine=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$tgz")
-          live=$(npm view "$name@$version" dist.integrity 2>/dev/null || true)
+          if live=$(npm_view "$name@$version" dist.integrity); then
+            :
+          else
+            status=$?
+            [ "$status" = 3 ] || exit 1
+            live=""
+          fi
           if [ -n "$live" ]; then
             [ "$live" = "$mine" ] || { echo "::error::$name@$version is live with integrity $live, not the packed $mine"; exit 1; }
             echo "$name@$version is already live with the same integrity: done"
@@ -167,8 +192,13 @@ jobs:
           if [[ "$version" == *-* ]]; then
             tag="${version#*-}"; tag="${tag%%.*}"
           else
-            latest=$(npm view "$name" dist-tags.latest 2>"$RUNNER_TEMP/npm-latest.err" || true)
-            if [ -z "$latest" ] && ! grep -q E404 "$RUNNER_TEMP/npm-latest.err"; then echo "::error::could not read the live latest of $name: $(cat "$RUNNER_TEMP/npm-latest.err")"; exit 1; fi
+            if latest=$(npm_view "$name" dist-tags.latest); then
+              :
+            else
+              status=$?
+              [ "$status" = 3 ] || exit 1
+              latest=""
+            fi
             if [ -n "$latest" ]; then
               node -e '
                 const core = (v) => v.split("-")[0].split(".").map(Number);

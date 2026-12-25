@@ -1,27 +1,30 @@
 #!/usr/bin/env node
-// Publishes open npm packages one at a time, each after the packages it needs, through publish-npm-owner.yml. One run is open at a time:
-// the run started is the one whose title and start time match, never the newest. A red or cancelled run holds that package and every
-// package that needs it; the rest goes on. Every package is started, even one whose version is live: the publishing job compares the
-// registry's checksum with the packed file and says so. The manifests are read with git at the commit, never from the working tree.
-// A failure while waiting is asked again once; a second failure, a title that never appears, or a run that never ends stops the batch:
-// that package is held and no later package is started.
-//   publish-npm-batch.mjs [--dry-run] [--ref <branch>] <commit> <check-run-id>... <package>...
+// Publishes npm packages one at a time, each after the packages it needs, through publish-npm-owner.yml, from main (the workflow's default
+// branch; no --ref). The passed check runs of the commit are read once, with gh, by title: each package is handed only the ids of its own
+// checks, one per system npmSystemsFor names. A package without a passed check on one of its systems is held before anything starts, and
+// so is every package that needs it; the rest goes on. One run is open at a time: the run started is the one whose title and start time
+// match, never the newest. A red or cancelled run holds that package and every package that needs it. A failure while waiting is asked
+// again once; a second failure, a title that never appears, or a run that never ends stops the batch: that package is held and no later
+// package is started. Every package is started even when its version is live: the publishing job compares the registry's checksum with the
+// packed file and says so. The manifests are read with git at the commit, never from the working tree.
+//   publish-npm-batch.mjs [--dry-run] <commit> <package>...
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { npmSystemsFor } from "./check-systems.mjs";
 import { gitFile, resolveCommit } from "./publish-batch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const REPOSITORY = "bogusyogi/rightkit";
 export const WORKFLOW = "publish-npm-owner.yml";
-export const DEFAULT_REF = "main";
-const REF_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-const USAGE = "usage: publish-npm-batch.mjs [--dry-run] [--ref <branch>] <commit> <check-run-id>... <package>...\n";
+const USAGE = "usage: publish-npm-batch.mjs [--dry-run] <commit> <package>...\n";
 // GitHub's clock and this one may differ: a run created a little before the start call still counts.
 const CLOCK_SLACK_MS = 5 * 60_000;
 const FIND_LIMIT = 20;
 const POLL_MS = 15_000;
 const POLL_LIMIT = 1200;
+const LIST_LIMIT = 500;
+const NPM_JOB = /^check \((packages\/[^,)]+)(?:, (macos|windows))?\)$/;
 
 /** The packages in an order where each comes after the requested packages it needs (dependencies, peer and optional ones). */
 export function orderPackages(units, names) {
@@ -59,6 +62,30 @@ export function readNpmAt(root, commit) {
   return units;
 }
 
+/**
+ * The passed check runs of one commit for the given package folders, read once by title: Map "<dir>|<system>" -> the newest run id whose
+ * check job of that package and system passed. A run that is not finished, or whose title names another package, is not read.
+ */
+export function passedNpmChecks(commit, dirs, gh) {
+  if (dirs.length === 0) return new Map();
+  const listed = JSON.parse(gh(["run", "list", "-R", REPOSITORY, "--workflow", WORKFLOW, "--limit", String(LIST_LIMIT), "--json", "databaseId,displayTitle,createdAt,status,conclusion"]));
+  const titles = new Map(dirs.map((dir) => [`publish-npm-owner check @ ${commit}: ${dir}`, dir]));
+  const own = listed
+    .filter((run) => titles.has(run.displayTitle) && run.status === "completed")
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const passed = new Map();
+  for (const run of own) {
+    const jobs = JSON.parse(gh(["run", "view", String(run.databaseId), "-R", REPOSITORY, "--json", "jobs"])).jobs ?? [];
+    for (const job of jobs) {
+      const match = NPM_JOB.exec(job.name);
+      if (job.conclusion !== "success" || !match || match[1] !== titles.get(run.displayTitle)) continue;
+      const key = `${match[1]}|${match[2] ?? "linux"}`;
+      if (!passed.has(key)) passed.set(key, run.databaseId);
+    }
+  }
+  return passed;
+}
+
 const defaultGh = (args) => execFileSync("gh", args, { encoding: "utf8" });
 const firstLine = (error) => String(error.message).split("\n")[0];
 
@@ -76,11 +103,11 @@ async function askGh(gh, args, { sleep, pollMs }) {
   }
 }
 
-/** Starts the publication of one package, finds that run, waits until it has ended, and returns its id and conclusion. */
-async function publishOne({ unit, commit, runIds, ref, gh, now, sleep, pollMs, pollLimit }) {
+/** Starts the publication of one package from main, finds that run, waits until it has ended, and returns its id and conclusion. */
+async function publishOne({ unit, commit, runIds, gh, now, sleep, pollMs, pollLimit }) {
   const startedAt = now();
   // A failure of the start itself is not retried: the run may have started, and a second start would publish twice.
-  gh(["workflow", "run", WORKFLOW, "-R", REPOSITORY, "--ref", ref, "-f", `package=${unit.dir}`, "-f", `commit=${commit}`, "-f", "check_only=false", "-f", `proof_runs=${runIds.join(" ")}`]);
+  gh(["workflow", "run", WORKFLOW, "-R", REPOSITORY, "-f", `package=${unit.dir}`, "-f", `commit=${commit}`, "-f", "check_only=false", "-f", `proof_runs=${runIds.join(" ")}`]);
   // The whole title, exactly: a package "packages/ab" has a title that starts like "packages/a" and must never match it.
   const title = `publish-npm-owner publish @ ${commit}: ${unit.dir}`;
   let run = null;
@@ -100,20 +127,18 @@ async function publishOne({ unit, commit, runIds, ref, gh, now, sleep, pollMs, p
   }
 }
 
-/** The command: prints the order and what is held or published. Returns the exit code (1 when anything is held). */
+/** The command: prints the order, what is held before any start, and what is published. Returns the exit code (1 when anything is held). */
 export async function main(args, { root = ROOT, gh = defaultGh, now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), pollMs = POLL_MS, pollLimit = POLL_LIMIT, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   let dryRun = false;
-  let ref = DEFAULT_REF;
   const rest = [];
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "--dry-run") dryRun = true;
-    else if (args[i] === "--ref") { ref = args[i + 1]; i += 1; }
-    else rest.push(args[i]);
+  for (const arg of args) {
+    if (arg === "--dry-run") dryRun = true;
+    else if (arg.startsWith("--")) { err(USAGE); return 2; }
+    else rest.push(arg);
   }
-  const [commit, ...tokens] = rest;
-  const runIds = tokens.filter((token) => /^\d+$/.test(token));
-  const names = [...new Set(tokens.filter((token) => !/^\d+$/.test(token)))];
-  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || !REF_NAME.test(ref ?? "") || runIds.length === 0 || names.length === 0) {
+  const [commit, ...requested] = rest;
+  const names = [...new Set(requested)];
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || names.length === 0) {
     err(USAGE);
     return 2;
   }
@@ -122,13 +147,31 @@ export async function main(args, { root = ROOT, gh = defaultGh, now = () => Date
     const units = readNpmAt(root, sha);
     const unknown = names.filter((name) => !units.has(name));
     if (unknown.length) throw new Error(`not a package of this workspace at ${sha}: ${unknown.join(", ")}`);
-    const plan = orderPackages(units, names);
-    out(`order: ${plan.join(" ") || "none"}\n`);
+    const order = orderPackages(units, names);
+    const passed = passedNpmChecks(sha, order.map((name) => units.get(name).dir), gh);
+    const systems = new Map(order.map((name) => [name, npmSystemsFor(path.basename(units.get(name).dir), root)]));
+    const proofRuns = (name) => [...new Set(systems.get(name).map((system) => passed.get(`${units.get(name).dir}|${system}`)).filter((id) => id !== undefined))];
+
+    // Before anything starts: a package without a passed check on each of its systems is held, and so is every package that needs it.
+    const held = new Map();
+    const plan = [];
+    for (const name of order) {
+      const unit = units.get(name);
+      const missing = systems.get(name).filter((system) => !passed.has(`${unit.dir}|${system}`));
+      const blocker = unit.deps.map((dep) => dep.name).find((dep) => names.includes(dep) && held.has(dep));
+      if (missing.length) held.set(name, `no passed check on ${missing.join(", ")}`);
+      else if (blocker) held.set(name, `needs ${blocker}, which is held`);
+      else plan.push(name);
+    }
+    out(`order: ${order.join(" ") || "none"}\n`);
+    const heldBeforeStart = new Set(held.keys());
+    for (const [name, reason] of held) out(`held before start ${name}: ${reason}\n`);
+    for (const name of plan) out(`${dryRun ? "would publish" : "publish"} ${name} with proof_runs ${proofRuns(name).join(" ")}\n`);
     if (dryRun) {
       out("dry run: starts nothing\n");
-      return 0;
+      return held.size ? 1 : 0;
     }
-    const held = new Map();
+
     const published = [];
     for (const name of plan) {
       const unit = units.get(name);
@@ -136,7 +179,7 @@ export async function main(args, { root = ROOT, gh = defaultGh, now = () => Date
       if (blocker) { held.set(name, `needs ${blocker}, which is held`); continue; }
       let outcome;
       try {
-        outcome = await publishOne({ unit, commit, runIds, ref, gh, now, sleep, pollMs, pollLimit });
+        outcome = await publishOne({ unit, commit: sha, runIds: proofRuns(name), gh, now, sleep, pollMs, pollLimit });
       } catch (error) {
         held.set(name, error.message);
         for (const later of plan.slice(plan.indexOf(name) + 1)) held.set(later, `not started: ${name} could not be followed`);
@@ -145,7 +188,7 @@ export async function main(args, { root = ROOT, gh = defaultGh, now = () => Date
       if (outcome.conclusion === "success") published.push(name);
       else held.set(name, `run ${outcome.id} ended ${outcome.conclusion}`);
     }
-    for (const [name, reason] of held) out(`held ${name}: ${reason}\n`);
+    for (const [name, reason] of held) if (!heldBeforeStart.has(name)) out(`held ${name}: ${reason}\n`);
     out(`published: ${published.join(" ") || "none"}\n`);
     return held.size ? 1 : 0;
   } catch (error) {

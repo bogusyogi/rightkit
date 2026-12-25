@@ -39,7 +39,9 @@ test("each job is at or below the 60-minute limit, and every job runs bash", () 
 
 test("the inputs are the ones asked for, with their choices", () => {
   const inputs = workflow.on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(inputs), ["commit", "crates", "system", "profile", "parallel"]);
+  assert.deepEqual(Object.keys(inputs), ["commit", "mode", "crates", "system", "profile", "parallel"]);
+  assert.deepEqual(inputs.mode.options, ["crate", "together"]);
+  assert.equal(inputs.mode.default, "crate");
   assert.equal(inputs.commit.required, "true");
   assert.deepEqual(inputs.system.options, ["linux", "macos", "windows"]);
   assert.equal(inputs.system.default, "linux");
@@ -61,6 +63,26 @@ test("the measurement runs the script for one crate, one profile, one system, an
   const upload = jobs.measure.steps.find((s) => s.uses && s.uses.startsWith("actions/upload-artifact@"));
   assert.match(upload.with.path, /measure-build\.json$/);
   assert.equal(upload.with["if-no-files-found"], "error");
+});
+
+test("the together mode is one job for the named crates: one measuring step gated by each mode, and the plan's matrix holds one entry", () => {
+  const steps = jobs.measure.steps;
+  const crate = steps.find((s) => s.run && s.run.includes("measure-build.mjs run --crate"));
+  const together = steps.find((s) => s.run && s.run.includes("measure-build.mjs together --crates"));
+  assert.ok(crate && together, "both measuring steps exist");
+  assert.equal(crate.if, "${{ inputs.mode == 'crate' }}");
+  assert.equal(together.if, "${{ inputs.mode == 'together' }}");
+  assert.equal(jobs.measure.env.CRATES, "${{ inputs.crates }}");
+  const matrix = jobs.plan.steps.find((s) => s.id === "crates");
+  assert.match(matrix.run, /measure-build\.mjs matrix "\$CRATES" "\$MODE"/);
+  assert.equal(matrix.env.MODE, "${{ inputs.mode }}");
+});
+
+test("the together job gets the Vulkan SDK and the Windows Search switch its builds need, as the per-crate job does", () => {
+  const vulkan = jobs.measure.steps.find((s) => s.name && s.name.startsWith("Provision the pinned Vulkan SDK"));
+  const search = jobs.measure.steps.find((s) => s.name && s.name.startsWith("Switch Windows Search"));
+  assert.match(vulkan.if, /inputs\.mode == 'together'/);
+  assert.match(search.if, /inputs\.mode == 'together'/);
 });
 
 test("the plan refuses a commit that is not a full SHA and a parallel count that is not 1 to 99, before any job", () => {

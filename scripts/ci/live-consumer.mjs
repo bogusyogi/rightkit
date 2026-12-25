@@ -361,9 +361,23 @@ export async function main(env = process.env, out = (text) => process.stdout.wri
   };
   const rows = await runLive(inputs, deps);
   const table = renderTable(rows);
-  out(table);
-  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `## Live consumer check (${inputs.system})\n\n${table}`);
-  return rows.every((r) => r.result === "pass" || r.result === "left out");
+  const result = verdict(rows);
+  const text = `${table}\n${result.line}\n${result.allLeft.length ? `red: every row of ${result.allLeft.join(", ")} is left out\n` : ""}`;
+  out(text);
+  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `## Live consumer check (${inputs.system})\n\n${text}`);
+  return result.ok;
+}
+
+/**
+ * The verdict of the rows: a fail is red; a crate whose every row is left out is red, since nothing of it was checked. The line counts
+ * pass, left out and fail apart, so a left-out row is never counted as a pass.
+ */
+export function verdict(rows) {
+  const count = (result) => rows.filter((r) => r.result === result).length;
+  const names = [...new Set(rows.filter((r) => r.kind === "crate").map((r) => r.name))];
+  const allLeft = names.filter((name) => rows.filter((r) => r.kind === "crate" && r.name === name).every((r) => r.result === "left out"));
+  const line = `${count("pass")} pass, ${count("left out")} left out, ${count("fail")} fail`;
+  return { ok: count("fail") === 0 && allLeft.length === 0, line, allLeft };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

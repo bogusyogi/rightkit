@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  DEFAULT_CRATES, crateList, measureCrate, parseTimeReport, profilesOf, redOnlyTogether, summaryTable, waitingShare, widthOf,
+  DEFAULT_CRATES, crateList, differingFeatures, fitSize, measureCrate, measureTogether, parseFeatureTree, parseTimeReport, profilesOf,
+  redOnlyTogether, sizesOf, summaryTable, togetherSummary, waitingShare, widthOf,
 } from "./measure-build.mjs";
 
 test("the default crates are the twenty of plan part 3, each rightkit-<name>", () => {
@@ -115,5 +116,75 @@ if (process.platform !== "win32") {
     assert.equal(sinceEnd.filter((line) => line.startsWith("start ")).length, 2, `both must start before one ends: ${events.join(" | ")}`);
     assert.equal(result.linking, "not measured");
     assert.equal(JSON.parse(fs.readFileSync(path.join(out, "measure-build.json"), "utf8")).schema, "rightkit.measure-build/1");
+  });
+}
+
+test("together: the sizes are 5, 10 and 20 that fit the list, and the whole list when it is under 5", () => {
+  assert.deepEqual(sizesOf(20), [5, 10, 20]);
+  assert.deepEqual(sizesOf(12), [5, 10]);
+  assert.deepEqual(sizesOf(7), [5]);
+  assert.deepEqual(sizesOf(3), [3]);
+});
+
+test("together: a size is left out when its predicted time, from the one before, ends past the limit", () => {
+  assert.deepEqual(fitSize({ prevTotal: 100, prevSize: 5, size: 10, elapsed: 1000, limit: 3600 }), { fits: true, predicted: 200, end: 1200 });
+  assert.equal(fitSize({ prevTotal: 100, prevSize: 5, size: 20, elapsed: 3300, limit: 3600 }).fits, false);
+});
+
+test("together: the features of a cargo tree answer are read per package, with the union of its features", () => {
+  const map = parseFeatureTree("rightkit-a v0.1.0 (/x) default,std\nshared v1.0.0 f1\nshared v1.0.0 f2\n\n");
+  assert.deepEqual([...map.keys()], ["rightkit-a v0.1.0", "shared v1.0.0"]);
+  assert.deepEqual([...map.get("shared v1.0.0")], ["f1", "f2"]);
+  assert.deepEqual([...map.get("rightkit-a v0.1.0")], ["default", "std"]);
+});
+
+test("together: a package whose features differ between a crate alone and the set is named with that crate", () => {
+  const alone = [{ crate: "rightkit-a", map: parseFeatureTree("shared v1.0.0 f1\n") }];
+  const together = parseFeatureTree("shared v1.0.0 f1,f2\n");
+  assert.deepEqual(differingFeatures(alone, together), [{ crate: "rightkit-a", package: "shared v1.0.0", alone: "f1", together: "f1,f2" }]);
+  assert.deepEqual(differingFeatures(alone, parseFeatureTree("shared v1.0.0 f1\n")), []);
+});
+
+// Stand-in cargo, POSIX only: the builds print one compiling line for each package they are asked for, and a tree of the set
+// has one more feature on the shared package than a tree of one crate.
+if (process.platform !== "win32") {
+  test("together: one by one and one call build the same units, and the feature question names the shared package", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "measure-together-"));
+    const cargo = path.join(dir, "cargo");
+    fs.writeFileSync(cargo, [
+      "#!/bin/sh",
+      'if [ "$1" = tree ]; then',
+      '  n=0; names=""; prev=""',
+      '  for a in "$@"; do',
+      '    if [ "$prev" = "-p" ]; then n=$((n+1)); names="$names $a"; fi',
+      '    prev="$a"',
+      "  done",
+      '  for c in $names; do echo "$c v0.1.0 (/x) default"; done',
+      '  if [ "$n" -gt 1 ]; then echo "shared v1.0.0 f1,f2"; else echo "shared v1.0.0 f1"; fi',
+      "  exit 0",
+      "fi",
+      'prev=""',
+      'for a in "$@"; do',
+      '  if [ "$prev" = "-p" ]; then echo "   Compiling $a v0.1.0 (/x)" >&2; fi',
+      '  prev="$a"',
+      "done",
+      "exit 0",
+      "",
+    ].join("\n"));
+    fs.chmodSync(cargo, 0o755);
+    const out = path.join(dir, "out");
+    fs.mkdirSync(out);
+    const crates = ["rightkit-a", "rightkit-b", "rightkit-c", "rightkit-d", "rightkit-e"];
+    const result = await measureTogether({ crates, system: "linux", commit: "a".repeat(40), root: dir, out, cargo });
+    assert.deepEqual(result.sizes, [5]);
+    assert.deepEqual(result.left_out, []);
+    const compiled = (variant) => result.rows.filter((r) => r.variant === variant).reduce((sum, r) => sum + r.compiler_processes, 0);
+    assert.equal(compiled("one-by-one"), 15, "five crates, three steps each");
+    assert.equal(compiled("one-cargo-call"), 15, "the same units in one call per step");
+    assert.ok(result.rows.every((r) => r.status === "pass"));
+    assert.deepEqual(result.features[0].differing_packages, ["shared v1.0.0"]);
+    assert.equal(result.features[0].differing.length, 5, "one entry for each crate that has the package");
+    assert.match(togetherSummary(result), /Packages whose features differ: shared v1.0.0/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(out, "measure-build.json"), "utf8")).mode, "together");
   });
 }

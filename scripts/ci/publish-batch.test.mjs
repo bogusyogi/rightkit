@@ -404,3 +404,76 @@ test("the command with a commit and no crate is refused as usage, exit 2", async
   const io = { root: dir, rate: false, indexBase: NO_REGISTRY, out: () => {}, err: () => {} };
   assert.equal(await main([sha], io), 2);
 });
+
+// One run (--one-run): a publication is one batch. Only a crate that needs another crate of the run which is not live yet, and more than
+// five new names, are refused.
+test("one run: twelve open names (listed, this version not yet) are one batch", async () => {
+  const names = Array.from({ length: 12 }, (_, i) => `o${String(i + 1).padStart(2, "0")}`);
+  const files = { ...base };
+  for (const name of names) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  const rows = Object.fromEntries(names.map((name) => [name, [{ vers: "0.1.0" }]]));
+  await registry(rows, async (indexBase) => {
+    assert.deepEqual(await planBatches({ root: dir, commit: sha, names, indexBase, oneRun: true }), { batches: [[...names].sort()] });
+  });
+});
+
+test("one run: five live names and seven open names are one batch", async () => {
+  const live = ["l1", "l2", "l3", "l4", "l5"];
+  const open = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+  const files = { ...base };
+  for (const name of [...live, ...open]) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  const rows = { ...Object.fromEntries(live.map((name) => [name, [{ vers: "0.2.0" }]])), ...Object.fromEntries(open.map((name) => [name, [{ vers: "0.1.0" }]])) };
+  await registry(rows, async (indexBase) => {
+    assert.deepEqual(await planBatches({ root: dir, commit: sha, names: [...live, ...open], indexBase, oneRun: true }), { batches: [[...live, ...open].sort()] });
+  });
+});
+
+test("one run: two live names and three new names are one batch", async () => {
+  const live = ["q1", "q2"];
+  const fresh = ["r1", "r2", "r3"];
+  const files = { ...base };
+  for (const name of [...live, ...fresh]) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  const rows = Object.fromEntries(live.map((name) => [name, [{ vers: "0.2.0" }]]));
+  await registry(rows, async (indexBase) => {
+    assert.deepEqual(await planBatches({ root: dir, commit: sha, names: [...live, ...fresh], indexBase, oneRun: true }), { batches: [[...live, ...fresh].sort()] });
+  });
+});
+
+test("one run: six new names are refused, naming the limit of five", async () => {
+  const names = ["s1", "s2", "s3", "s4", "s5", "s6"];
+  const files = { ...base };
+  for (const name of names) Object.assign(files, crateFiles(name));
+  const { dir, sha } = repo(files);
+  await registry({}, async (indexBase) => {
+    await assert.rejects(planBatches({ root: dir, commit: sha, names, indexBase, oneRun: true }), (error) => /6 new crate names/.test(error.message) && /at most 5/.test(error.message));
+  });
+});
+
+test("one run: two crates that need each other are refused, and both are named with their pair", async () => {
+  const { dir, sha } = repo({
+    ...base,
+    ...crateFiles("t1", { deps: dep("t2", "0.2.0") }),
+    ...crateFiles("t2", { deps: dep("t1", "0.2.0") }),
+  });
+  await registry({}, async (indexBase) => {
+    await assert.rejects(planBatches({ root: dir, commit: sha, names: ["t1", "t2"], indexBase, oneRun: true }), (error) =>
+      /t1 needs t2, which is not live yet/.test(error.message) && /t2 needs t1, which is not live yet/.test(error.message));
+  });
+});
+
+test("one run: a crate that needs a new crate of the same run is refused, and a need on a live crate of the run is not", async () => {
+  const { dir, sha } = repo({
+    ...base,
+    ...crateFiles("u1", { deps: dep("u2", "0.2.0") }),
+    ...crateFiles("u2"),
+    ...crateFiles("u3", { deps: dep("u4", "0.2.0") }),
+    ...crateFiles("u4"),
+  });
+  await registry({ u4: [{ vers: "0.2.0" }] }, async (indexBase) => {
+    await assert.rejects(planBatches({ root: dir, commit: sha, names: ["u1", "u2"], indexBase, oneRun: true }), (error) => /u1 needs u2, which is not live yet/.test(error.message));
+    assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["u3", "u4"], indexBase, oneRun: true }), { batches: [["u3", "u4"]] });
+  });
+});

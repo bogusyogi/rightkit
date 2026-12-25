@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as checkSystems from "./check-systems.mjs";
 import { knownRed } from "./publish-batch.mjs";
+import { githubGet } from "./github-read.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WORKFLOW = ".github/workflows/publish-npm-owner.yml";
@@ -144,14 +145,7 @@ export function countingDifference(root, from, to, packageDir) {
   return hit.length ? `these changed between ${from.slice(0, 12)} and ${to.slice(0, 12)}: ${hit.join(", ")}` : null;
 }
 
-async function github(api, token, route, fetchImpl) {
-  const response = await fetchImpl(`${api}${route}`, {
-    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`GitHub ${route.split("?")[0]} answered HTTP ${response.status}`);
-  return response.json();
-}
+const github = (api, token, route, fetchImpl) => githubGet(api, token, route, fetchImpl);
 
 /** The jobs of a run's latest attempt, all pages. */
 async function allJobs(api, token, repo, runId, fetchImpl) {

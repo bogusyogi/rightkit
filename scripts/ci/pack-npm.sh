@@ -7,7 +7,16 @@ name=$(node -p "require('./$package/package.json').name")
 mkdir -p "$out"
 if [ "${PINS_CHECK:-}" = true ]; then
   # A check runs before the sibling it pins is released: publish-pins names each pin that npm does not hold, and the check goes on.
-  node scripts/ci/publish-pins.mjs "$name" || echo "pins of $name: a pinned sibling is not published yet (named above); a publication of $name refuses it"
+  pins=0
+  out=$(node scripts/ci/publish-pins.mjs "$name" 2>&1) || pins=$?
+  printf '%s\n' "$out" >&2
+  if [ "$pins" != 0 ]; then
+    # Only the answer "not published yet" goes on; every other pin problem, or a failure with no named problem, is red.
+    total=$(grep -c '::error::' <<< "$out" || true)
+    other=$(grep '::error::' <<< "$out" | grep -v 'which npm does not hold' || true)
+    if [ "$total" = 0 ] || [ -n "$other" ]; then echo "::error::pins of $name: a pin problem other than not published yet, named above" >&2; exit 1; fi
+    echo "pins of $name: a pinned sibling is not published yet (named above); a publication of $name refuses it" >&2
+  fi
 else
   node scripts/ci/publish-pins.mjs "$name"
 fi
