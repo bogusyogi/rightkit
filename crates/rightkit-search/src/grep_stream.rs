@@ -1021,13 +1021,12 @@ impl Run<'_> {
             let line_no = st.line + 1;
             let line_start = st.offset;
             if read.oversized {
-                if !read.terminated {
-                    return Err(Stop::none(
-                        StreamStatus::Truncated,
-                        "oversized_line_scan_ceiling",
-                    ));
-                }
                 self.note_truncated("oversized_line_skipped");
+                if !read.terminated {
+                    // Where the next line starts is unknown: the rest of this file is left, the
+                    // search goes on.
+                    return Ok(());
+                }
                 st.offset += read.consumed;
                 st.line = line_no;
                 st.before.clear();

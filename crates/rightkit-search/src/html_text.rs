@@ -44,9 +44,10 @@ pub fn html_to_text(html: &str) -> String {
             && SKIPPED_BLOCKS.contains(&name.as_str())
             && !(tag_end >= 2 && b[tag_end - 2] == b'/')
         {
-            let close = format!("</{name}");
-            i = match find_ci(b, close.as_bytes(), tag_end) {
+            i = match find_tag(b, &format!("</{name}"), tag_end) {
                 Some(p) => tag_end_from(b, p),
+                // `</head>` is optional: the body ends the head. Without either, go on reading.
+                None if name == "head" => find_tag(b, "<body", tag_end).unwrap_or(tag_end),
                 None => b.len(),
             };
         }
@@ -84,6 +85,17 @@ fn opens_value(b: &[u8], k: usize) -> bool {
 
 fn tag_end_from(b: &[u8], at: usize) -> usize {
     tag_end(b, at + 2)
+}
+
+/// [`find_ci`] for a tag opening (`<body`, `</head`): a longer name (`</header`) is not it.
+fn find_tag(hay: &[u8], tag: &str, mut from: usize) -> Option<usize> {
+    loop {
+        let at = find_ci(hay, tag.as_bytes(), from)?;
+        if !hay.get(at + tag.len()).is_some_and(u8::is_ascii_alphanumeric) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
 }
 
 fn find_ci(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
