@@ -1116,6 +1116,8 @@ mod reply_address_tests {
 
     /// One open comment on one bound account, with one rule that matches it.
     struct OneComment;
+    /// Set once the one claim of the one test is finished.
+    static FINISHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     impl ChannelLookup for OneComment {
         fn channel_known(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, Fail> {
@@ -1196,7 +1198,16 @@ mod reply_address_tests {
             }))
         }
         fn prev_by_event(&self, _: &str) -> Result<Option<DmPrev>, Fail> {
-            Ok(None)
+            // No row before the claim is finished, the finished one after.
+            Ok(FINISHED
+                .load(std::sync::atomic::Ordering::SeqCst)
+                .then(|| DmPrev {
+                    outcome: "sent".to_string(),
+                    reason: None,
+                    rule_id: Some("r".to_string()),
+                    link_id: None,
+                    remote_id: Some("m1".to_string()),
+                }))
         }
         fn prev_by_key(
             &self,
@@ -1214,6 +1225,7 @@ mod reply_address_tests {
             Ok(())
         }
         fn finish_claim(&self, _: &Finish<'_>) -> Result<(), Fail> {
+            FINISHED.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
         fn insert_draft(&self, _: &NewDraft<'_>) -> Result<(), Fail> {
