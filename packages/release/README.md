@@ -151,7 +151,7 @@ The rules (`right-release check --list` prints their ids and gaps; `scripts/pref
 
 | Rule | Gap | Finds |
 |---|---|---|
-| `journey-enforcement` | EN1–EN7 | a journey or QA runner manifest (and the files under its folder) that the enforcement scan refuses or cannot read; with a release config and no manifest, only EN4 in native source and Tauri configs; RightKit's own checkout is not judged |
+| `journey-enforcement` | EN2–EN7 | a journey or QA runner manifest (and the files under its folder) that the enforcement scan refuses or cannot read; with a release config and no manifest, only EN4 in native source and Tauri configs; RightKit's own checkout is not judged |
 | `lint-waiver-added` | G30 | a lint waiver this commit adds over the trunk, or a commit whose added waivers cannot be told |
 | `sidecar-config` | G33 | a `sidecars` block in a `right-release.config.json` that `stage-sidecar` would refuse at compile |
 | `eol-policy` | G04 | a committed blob with CRLF where `.gitattributes` says `eol=lf` |

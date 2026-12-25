@@ -293,7 +293,7 @@ test("seeded ownership-repositories.json validates; the default policy carries n
     ["https://github.com/orthic-labs/cockpit", "public"],
     ["https://github.com/orthic-labs/legion", "public"],
     ["https://github.com/bogusyogi/workright", "private"],
-    ["https://github.com/orthic-labs/playright", "public"],
+    ["https://github.com/orthic-labs/stream", "public"],
     ["https://github.com/orthic-labs/sellright", "public"],
     ["https://github.com/bogusyogi/prana", "private"],
     ["https://github.com/bogusyogi/rightpass", "public"],

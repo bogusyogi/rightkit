@@ -1,4 +1,4 @@
-import { scanSnapshotEnforcement } from "./enforcement.mjs";
+import { EN_RULES, scanSnapshotEnforcement } from "./enforcement.mjs";
 import { validateSidecarManifest } from "./stage-sidecar.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -1391,8 +1391,8 @@ function journeyEnforcement({ root, files, repo }) {
   const scan = scanSnapshotEnforcement({ root, files: selected, mode: "blocking", appOwned: true });
   if (!manifests.length) scan.findings = scan.findings.filter((finding) => finding.id === "EN4");
   return [
-    ...scan.findings.map(({ id, path: file, detail }) => ({ file, problem: id + " " + file + ": " + detail })),
-    ...scan.unreadable.map((file) => ({ file, problem: "EN1–EN7 could not read " + file })),
+    ...scan.findings.map(({ id, path: file, detail }) => ({ file, problem: id + " " + file + ": " + detail, fix: EN_RULES.find((rule) => rule.id === id).fix })),
+    ...scan.unreadable.map((file) => ({ file, problem: "EN2–EN7 could not read " + file, fix: "make the listed file readable in the selected commit" })),
   ];
 }
 
@@ -1417,7 +1417,7 @@ function cargoProfileExtra({ root, files }) {
 }
 
 export const RULES = Object.freeze([
-  { id: "journey-enforcement", gap: "EN1–EN7", run: journeyEnforcement },
+  { id: "journey-enforcement", gap: "EN2–EN7", run: journeyEnforcement },
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
   { id: "sidecar-config", gap: "G33", run: sidecarConfig },
   { id: "eol-policy", gap: "G04", run: eolPolicy },
