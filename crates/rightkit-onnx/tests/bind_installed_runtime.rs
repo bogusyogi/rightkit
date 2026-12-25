@@ -117,7 +117,11 @@ fn bind_installed_runtime_binds_only_a_verified_bundled_runtime() {
         let first_on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .next()
             .unwrap();
-        assert_eq!(first_on_path, path.parent().unwrap());
+        // `PATH` holds the plain spelling of the folder, without the `\\?\` of the canonical one.
+        assert_eq!(
+            first_on_path.canonicalize().unwrap(),
+            path.parent().unwrap()
+        );
     }
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -605,9 +605,12 @@ fn materialize() -> Result<&'static ort::environment::Environment, String> {
 /// session may be built: a failed earlier initialisation, a runtime that is refused (on Windows,
 /// nothing selected and `ORT_DYLIB_PATH` unset) or does not load, or an
 /// environment built outside this crate (ORT allows one per process, so build none directly).
-pub fn ort_environment() -> ort::Result<&'static ort::environment::Environment> {
-    ensure_environment().map_err(ort::Error::new)?;
-    materialize().map_err(ort::Error::new)
+///
+/// The error is text, not an [`ort::Error`]: making one of those calls into the runtime, which
+/// loads whatever the system loader finds, and that is the copy a refusal exists to keep out.
+pub fn ort_environment() -> Result<&'static ort::environment::Environment, String> {
+    ensure_environment()?;
+    materialize()
 }
 
 impl EnvironmentBackend for OrtBackend {
