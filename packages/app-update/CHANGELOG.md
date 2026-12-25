@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.14
+## Unreleased
 
 - `createUpdateFlow({ everyReleaseIsFree: true })` for an app that sells nothing: no `license-required` state, and a newer feature release is offered as the manual download like a patch. Additive. Written, not compiled.
 
