@@ -43,16 +43,9 @@ pub(super) fn daemon_client_with_idle(
     total: Option<Duration>,
     idle: Option<Duration>,
 ) -> Result<AsyncClient, HttpError> {
-    let host = base_url
-        .split("://")
-        .nth(1)
-        .and_then(|rest| rest.split(['/', '?', '#']).next())
-        .map(|authority| authority.rsplit('@').next().unwrap_or(authority))
-        .map(|authority| match authority.strip_prefix('[') {
-            Some(v6) => v6.split(']').next().unwrap_or(v6).to_owned(),
-            None => authority.split(':').next().unwrap_or(authority).to_owned(),
-        })
-        .filter(|host| !host.is_empty());
+    let host = url::Url::parse(base_url)
+        .ok()
+        .and_then(|url| Some(url.host_str()?.trim_matches(['[', ']']).to_owned()));
     let mut policy = AddressPolicy::public_web();
     if let Some(host) = host {
         policy = policy.allow_if(vec![host], |_| true);
@@ -311,5 +304,53 @@ pub async fn attach_presence(
         }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    use rightkit_http::{HttpError, Request};
+
+    use super::daemon_http_client;
+
+    /// The one private host a daemon client may reach is the one the HTTP client would call for
+    /// `base_url`: a backslash ends the host, so the text after a later `@` is only path.
+    #[test]
+    fn the_private_host_is_the_one_the_client_would_call() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let get = |base_url: String| {
+            let client = daemon_http_client(
+                "test",
+                &base_url,
+                Duration::from_secs(5),
+                Some(Duration::from_secs(5)),
+            )
+            .unwrap();
+            runtime.block_on(client.send(&Request::get(url.as_str())))
+        };
+
+        let own = get(format!("http://127.0.0.1:{port}\\@daemon.example/"));
+        assert!(own.is_ok_and(|response| response.status == 200));
+
+        let other = get(format!("http://daemon.example\\@127.0.0.1:{port}/"));
+        assert!(matches!(other, Err(HttpError::AddressDenied { .. })));
     }
 }

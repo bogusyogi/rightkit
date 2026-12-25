@@ -14,7 +14,9 @@ use crate::redirect;
 use crate::retry::{parse_retry_after, AttemptBudgets, RetryPolicy};
 use crate::sse::SseReader;
 use crate::url_target::{self, EntryUrl};
-use crate::urlredact::{redact_url, redact_urls_in_text, url_secret_parts};
+use crate::urlredact::{
+    redact_proxy_url, redact_url, redact_urls_in_text, url_secret_parts, url_spellings,
+};
 
 pub(crate) const REDACTED: &str = "[redacted]";
 
@@ -238,9 +240,13 @@ impl fmt::Debug for ProxyMode {
         match self {
             ProxyMode::None => f.write_str("None"),
             ProxyMode::Environment => f.write_str("Environment"),
-            ProxyMode::Explicit(url) => write!(f, "Explicit({})", redact_url(url)),
+            ProxyMode::Explicit(url) => write!(f, "Explicit({})", redact_proxy_url(url)),
             ProxyMode::System => f.write_str("System"),
-            ProxyMode::SystemForUrl(url) => write!(f, "SystemForUrl({})", redact_url(url)),
+            // A request URL, unless it was written without a scheme.
+            ProxyMode::SystemForUrl(url) if url.contains("://") => {
+                write!(f, "SystemForUrl({})", redact_url(url))
+            }
+            ProxyMode::SystemForUrl(url) => write!(f, "SystemForUrl({})", redact_proxy_url(url)),
         }
     }
 }
@@ -963,7 +969,7 @@ impl fmt::Debug for Request {
                 let shown = if redirect::is_secret_header_name(k) {
                     REDACTED.to_string()
                 } else {
-                    redact_str(&redact_urls_in_text(v), &sorted_values(&self.secret_values))
+                    redact_text(v, &sorted_values(&self.secret_values))
                 };
                 (k.clone(), shown)
             })
@@ -1997,7 +2003,7 @@ impl Client {
                 obs(&RetryEvent {
                     url: redact_request_url(&req.url, values),
                     retry: attempt,
-                    reason: redact_str(&redact_urls_in_text(&reason), values),
+                    reason: redact_text(&reason, values),
                     delay,
                 });
             }
@@ -2172,6 +2178,7 @@ impl Client {
         total: Option<Duration>,
         redirect_hop: bool,
     ) -> Result<Raw, HttpError> {
+        redirect::require_same_host(headers, &target.url)?;
         // ureq is given this object's serialization, so it connects to the host judged.
         let mut sent = target.url.clone();
         let authorization = take_basic_auth(&mut sent);
@@ -2382,7 +2389,12 @@ pub(crate) fn redact_headers_with(
     headers: &[(String, String)],
     values: &[String],
 ) -> Vec<(String, String)> {
-    redact_headers_for_debug(headers)
+    // Before the URL headers are rewritten, which would percent-encode a secret.
+    let scrubbed: Vec<(String, String)> = headers
+        .iter()
+        .map(|(k, v)| (k.clone(), redact_str(v, values)))
+        .collect();
+    redact_headers_for_debug(&scrubbed)
         .into_iter()
         .map(|(k, v)| (k, redact_str(&v, values)))
         .collect()
@@ -2446,7 +2458,7 @@ pub(crate) fn observe_attempt_outcome(
             .unwrap_or_default(),
         error_class: error.map(HttpError::class),
         error_phase: error.and_then(HttpError::phase),
-        error: error.map(|e| redact_str(&redact_urls_in_text(&e.to_string()), values)),
+        error: error.map(|e| redact_text(&e.to_string(), values)),
         delivery: match error {
             // A redirect hop's own phase (read before the chain's error is relabelled) wins
             // over the relabelled error, which can only say "may have been delivered".
@@ -2483,7 +2495,7 @@ impl Read for GuardReader {
                 return e;
             }
             let text = e.to_string();
-            let scrubbed = redact_str(&redact_urls_in_text(&text), &self.values);
+            let scrubbed = redact_text(&text, &self.values);
             if scrubbed == text {
                 e
             } else {
@@ -2559,15 +2571,24 @@ pub(crate) fn status_error(
     }
 }
 
-/// Replace every occurrence of each secret value with `[redacted]`.
+/// Replace every occurrence of each secret value with `[redacted]`, also as a URL writes it:
+/// the parser percent-encodes braces, spaces and non-ASCII.
 pub(crate) fn redact_str(text: &str, values: &[String]) -> String {
     let mut out = text.to_string();
-    for value in values {
-        if !value.is_empty() && out.contains(value.as_str()) {
-            out = out.replace(value.as_str(), REDACTED);
+    for value in values.iter().filter(|v| !v.is_empty()) {
+        for written in std::iter::once(value.clone()).chain(url_spellings(value)) {
+            if out.contains(written.as_str()) {
+                out = out.replace(written.as_str(), REDACTED);
+            }
         }
     }
     out
+}
+
+/// Free text made safe: secrets go first, while they still read as configured, then every URL
+/// is rewritten, then whatever the rewrite brought out goes too.
+pub(crate) fn redact_text(text: &str, values: &[String]) -> String {
+    redact_str(&redact_urls_in_text(&redact_str(text, values)), values)
 }
 
 /// A request URL for an event. Secrets are replaced before the URL is rewritten, because the
@@ -2580,7 +2601,7 @@ pub(crate) fn redact_request_url(url: &str, values: &[String]) -> String {
 pub(crate) fn scrub_error(err: HttpError, values: &[String]) -> HttpError {
     // Free-text messages lose secret values and any URL query or userinfo. A `Status`
     // body is the server's response and only loses secret values.
-    let r = |s: String| redact_str(&redact_urls_in_text(&s), values);
+    let r = |s: String| redact_text(&s, values);
     match err {
         HttpError::InvalidRequest(m) => HttpError::InvalidRequest(r(m)),
         HttpError::Transport {
@@ -2774,6 +2795,54 @@ mod tests {
         assert_eq!(
             redact_str("bad secret-token-123 and secret", &values),
             "bad [redacted] and [redacted]"
+        );
+    }
+
+    #[test]
+    fn a_secret_the_url_parser_would_encode_is_still_scrubbed() {
+        for secret in ["a{b}c d", "clé-secrète", "p<w>\"x\"", "k|e^y`{z}"] {
+            let values = vec![secret.to_string()];
+            let url = format!("https://h.example/v1/{secret}/x?q=1");
+            // As configured, and as `url::Url` has already rewritten it.
+            let parsed = url::Url::parse(&url).unwrap().to_string();
+            let headers = [("Location".to_string(), url.clone())];
+            for shown in [
+                redact_request_url(&url, &values),
+                redact_request_url(&parsed, &values),
+                redact_text(&format!("error sending {url}: refused"), &values),
+                redact_text(&format!("error sending {parsed}: refused"), &values),
+                format!("{:?}", redact_headers_with(&headers, &values)),
+            ] {
+                assert!(shown.contains("/v1/[redacted]/x"), "{secret}: {shown}");
+            }
+        }
+        // The marker that ends a URL in free text stays whole.
+        assert_eq!(
+            redact_text("at https://h.example/tok-9.", &["tok-9".to_string()]),
+            "at https://h.example/[redacted]."
+        );
+    }
+
+    #[test]
+    fn a_proxy_without_a_scheme_hides_its_credentials() {
+        for (setting, want) in [
+            ("user:pw-9@proxy:3128", "proxy:3128"),
+            ("user:p@pw-9@proxy:3128", "proxy:3128"),
+            ("user:pw/pw-9@proxy:3128", "proxy:3128"),
+            ("user:p://pw-9@proxy:3128", "proxy:3128"),
+            ("http://user:pw/pw-9@proxy:3128", "http://proxy:3128"),
+            ("http://user:12/pw-9@proxy:3128", "http://proxy:3128"),
+            ("proxy:3128", "proxy:3128"),
+        ] {
+            assert_eq!(
+                format!("{:?}", ProxyMode::Explicit(setting.into())),
+                format!("Explicit({want})"),
+                "{setting}"
+            );
+        }
+        assert_eq!(
+            format!("{:?}", ProxyMode::SystemForUrl("user:pw-9@host:80".into())),
+            "SystemForUrl(host:80)"
         );
     }
 

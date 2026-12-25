@@ -5,7 +5,9 @@
 //!
 //! 1. On a device that holds the current key, [`issue_revoke_notice`] makes an opaque notice for
 //!    the revoked device's id. Issue it **before** [`crate::KeyManager::rotate`]: the revoked
-//!    device holds only the old versions and must be able to read the notice.
+//!    device holds only the old versions and must be able to read the notice. A device revoked
+//!    after another one may not have been approved again yet and still holds an older version, so
+//!    [`revoke_device`] issues one notice under every version the issuer holds.
 //! 2. Rotate, and approve every remaining device again (`transfer`). The revoked device cannot
 //!    read anything written under the new key.
 //! 3. Carry the notice to the revoked device over any channel, and keep carrying it at every
@@ -38,12 +40,14 @@
 //!   notice under the old one. A device not yet re-approved still holds the old key as current and
 //!   could be wiped by a forgery that also names its device id. That costs the owner a re-approval,
 //!   not any data, and is why the notice should travel over the authenticated device link.
-//! * The notice names a device id. Give each enrolment of a device a fresh id, or a notice kept
-//!   from an earlier enrolment could name the new one while an old key is still held.
+//! * The notice names a device id, which may stay the same when the device is approved again. A device
+//!   remembers the revokes it wiped for and ignores their notices afterwards.
+//! * A device approved after a rotation never got the older versions, so it cannot make a notice for a
+//!   device that still holds one of them. [`RevokeReport::older_keys_missing`] says so.
 
 use crate::error::{Error, Result};
 use crate::key::{check_component, DataKey, KEY_LEN};
-use crate::manager::KeyManager;
+use crate::manager::{first_version, KeyManager};
 use crate::util::{push_lp, random_array};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -102,15 +106,7 @@ fn notice_aad(key: &DataKey, account_id: &str) -> Vec<u8> {
     aad
 }
 
-/// Make the notice that tells `target_device_id` to wipe. Uses the current key, so call it
-/// before `rotate`. `issued_at` is a Unix time in seconds, for the record only. The notice is
-/// opaque bytes for any channel.
-pub fn issue_revoke_notice(
-    manager: &KeyManager,
-    issuer_device_id: &str,
-    target_device_id: &str,
-    issued_at: i64,
-) -> Result<Vec<u8>> {
+fn check_devices(issuer_device_id: &str, target_device_id: &str) -> Result<()> {
     check_component("issuer device id", issuer_device_id)?;
     check_component("target device id", target_device_id)?;
     if issuer_device_id == target_device_id {
@@ -119,12 +115,40 @@ pub fn issue_revoke_notice(
             reason: "a device cannot issue a wipe notice for itself".into(),
         });
     }
-    let key = manager.require_current()?;
+    Ok(())
+}
+
+/// Make the notice that tells `target_device_id` to wipe. Uses the current key, so call it
+/// before `rotate`. `issued_at` is a Unix time in seconds; with the issuer it names the revoke. The notice is
+/// opaque bytes for any channel.
+pub fn issue_revoke_notice(
+    manager: &KeyManager,
+    issuer_device_id: &str,
+    target_device_id: &str,
+    issued_at: i64,
+) -> Result<Vec<u8>> {
+    check_devices(issuer_device_id, target_device_id)?;
+    issue_under(
+        &manager.require_current()?,
+        manager.account_id(),
+        issuer_device_id,
+        target_device_id,
+        issued_at,
+    )
+}
+
+fn issue_under(
+    key: &DataKey,
+    account_id: &str,
+    issuer_device_id: &str,
+    target_device_id: &str,
+    issued_at: i64,
+) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     push_lp(&mut body, issuer_device_id.as_bytes());
     push_lp(&mut body, target_device_id.as_bytes());
     body.extend_from_slice(&issued_at.to_be_bytes());
-    let subkey = notice_key(&key, manager.account_id())?;
+    let subkey = notice_key(key, account_id)?;
     let cipher =
         XChaCha20Poly1305::new_from_slice(&subkey[..]).map_err(|_| Error::Authentication)?;
     let nonce = random_array::<NONCE_LEN>()?;
@@ -133,7 +157,7 @@ pub fn issue_revoke_notice(
             &XNonce::from(nonce),
             Payload {
                 msg: &body,
-                aad: &notice_aad(&key, manager.account_id()),
+                aad: &notice_aad(key, account_id),
             },
         )
         .map_err(|_| Error::Authentication)?;
@@ -145,58 +169,99 @@ pub fn issue_revoke_notice(
     Ok(out)
 }
 
+/// What the revoked device answered to one notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// It erased its copies and its keys.
+    Wiped,
+    /// It is there, and the notice is not under the key it holds.
+    NotAccepted,
+    /// It did not answer, or could not finish.
+    Unreached,
+}
+
 /// What [`revoke_device`] did besides rotating the key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RevokeReport {
-    /// The notice was published for a device that is off (the host's `publish` said so).
+    /// A notice under every key version the device may hold was published, for a device that is off.
     pub published: bool,
-    /// The notice was carried over the live channel (the host's `notify` said so).
+    /// This device cannot read every older key version, so a device that still holds one of them learns nothing. Revoke it again from
+    /// a computer that was approved earlier.
+    pub older_keys_missing: bool,
+    /// The device answered that it erased everything.
     pub notified: bool,
 }
 
-/// Revokes `target_device_id`: issues the wipe notice under the current key, hands it to the host twice (`publish`, for a record a
-/// device that is off reads the next time it starts, and `notify`, over the live authenticated channel; each returns whether it
-/// arrived), then rotates the key. The rotation follows whether or not either arrived, because a device that is off must not keep
-/// reading new data either. Every remaining device must be approved again for the new key.
+/// Revokes `target_device_id`: issues a wipe notice under every key version this device holds, newest first (the target accepts only
+/// the one under its own version), hands each to the host twice (`publish`, with the version, for a record a device that is off reads
+/// the next time it starts, and `notify`, over the live authenticated channel until one is accepted or the device does not answer),
+/// then rotates the key. The rotation follows whether or not any arrived, because a device that is off must not keep reading new data
+/// either. Every remaining device must be approved again for the new key. Revoking a device again repeats the notices.
 pub fn revoke_device(
     manager: &KeyManager,
     issuer_device_id: &str,
     target_device_id: &str,
     issued_at: i64,
-    publish: impl FnOnce(&[u8]) -> bool,
-    notify: impl FnOnce(&[u8]) -> bool,
+    mut publish: impl FnMut(u32, &[u8]) -> bool,
+    mut notify: impl FnMut(&[u8]) -> Delivery,
 ) -> Result<RevokeReport> {
-    let notice = issue_revoke_notice(manager, issuer_device_id, target_device_id, issued_at)?;
-    let published = publish(&notice);
-    let notified = notify(&notice);
+    check_devices(issuer_device_id, target_device_id)?;
+    let mut notices = Vec::new();
+    for key in manager.held()? {
+        let notice = issue_under(
+            &key,
+            manager.account_id(),
+            issuer_device_id,
+            target_device_id,
+            issued_at,
+        )?;
+        notices.push((key.version(), notice));
+    }
+    // Counted from where this line of keys starts: a replacement's line does not start at 1.
+    let older_keys_missing = notices.first().is_some_and(|(newest, _)| {
+        let first = first_version(*newest);
+        let held = notices.iter().filter(|(version, _)| *version >= first);
+        held.count() < (*newest - first + 1) as usize
+    });
+    let mut published = !older_keys_missing;
+    for (version, notice) in &notices {
+        published &= publish(*version, notice);
+    }
+    let notified = notices
+        .iter()
+        .map(|(_, notice)| notify(notice))
+        .find(|answer| *answer != Delivery::NotAccepted)
+        == Some(Delivery::Wiped);
     manager.rotate()?;
     Ok(RevokeReport {
         published,
+        older_keys_missing,
         notified,
     })
 }
 
-/// The zone of the revocation records: one per revoked device, sealed with the key in force when the owner revoked it, so the
-/// revoked device (which still holds that key) can read its own and nobody else can write one.
+/// The zone of the revocation records: one per revoked device and key version, sealed with the key of that version, so the revoked
+/// device can read the one under the key it holds.
 #[cfg(feature = "sync")]
 pub const REVOKED_ZONE: &str = "rk-revoked";
 
 #[cfg(feature = "sync")]
-fn revocation_name(device_id: &str) -> String {
-    rightkit_sync::families::item_id(&["revoked", device_id])
+fn revocation_name(device_id: &str, key_version: u32) -> String {
+    rightkit_sync::families::item_id(&["revoked", device_id, &key_version.to_string()])
 }
 
-/// Writes the revocation record for `device_id` into `backend` (the revocation zone, sealed under the current, about to be rotated,
-/// key): the sealed wipe `notice`, so a device that is off reads it the next time it starts.
+/// Writes the revocation record for `device_id` into `backend` (the revocation zone, which must seal under `key_version`, the version
+/// of `notice`): the sealed wipe `notice`, so a device that is off reads it the next time it starts.
 #[cfg(feature = "sync")]
 pub fn publish_revocation(
     backend: &dyn rightkit_sync::Backend,
     device_id: &str,
+    key_version: u32,
     notice: &[u8],
 ) -> std::result::Result<(), String> {
     use rightkit_sync::{field, FieldValue, RawRecord, SavePolicy};
     backend.prepare().map_err(|e| e.to_string())?;
-    let name = revocation_name(device_id);
+    let name = revocation_name(device_id, key_version);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -224,29 +289,49 @@ pub fn publish_revocation(
     }
 }
 
-/// Whether the revocation zone holds a record for `device_id`, and if so whether it is a wipe notice the device's key accepts (it is
-/// sealed with the key the owner revoked under, which only a device that held it can open). `wipe` builds the device's
-/// [`RevokeWipe`] and is asked for only once a record is found. `true` when the wipe ran.
+/// What the revocation zone says about this device.
+#[cfg(feature = "sync")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Revocation {
+    /// The zone could not be asked.
+    Unreached,
+    /// The zone was reached and holds no notice this device accepts.
+    NotRevoked,
+    /// This device was revoked and erased its copies and keys.
+    Wiped,
+    /// This device was revoked and could not finish. It must not sync until [`RevokeWipe::resume`] does.
+    Unfinished(Error),
+}
+
+/// Asks the revocation zone for a wipe notice under `key_version`, the version this device holds as current, and obeys it. `wipe`
+/// builds the device's [`RevokeWipe`] and is asked for only once a record is found.
 #[cfg(feature = "sync")]
 pub fn learned_of_revocation(
     backend: &dyn rightkit_sync::Backend,
     device_id: &str,
+    key_version: u32,
     wipe: impl FnOnce() -> Option<RevokeWipe>,
-) -> bool {
+) -> Revocation {
     use rightkit_sync::FieldValue;
     if backend.prepare().is_err() {
-        return false;
+        return Revocation::Unreached;
     }
-    let Ok(Some(record)) = backend.fetch_record(&revocation_name(device_id)) else {
-        return false;
+    let record = match backend.fetch_record(&revocation_name(device_id, key_version)) {
+        Ok(Some(record)) => record,
+        Ok(None) => return Revocation::NotRevoked,
+        Err(_) => return Revocation::Unreached,
     };
     let Some(FieldValue::Bytes(notice)) = record.get("notice") else {
-        return false;
+        return Revocation::NotRevoked;
     };
     let Some(wipe) = wipe() else {
-        return false;
+        return Revocation::Unreached;
     };
-    matches!(wipe.handle_notice(notice), Ok(NoticeOutcome::Wiped))
+    match wipe.handle_notice(notice) {
+        Ok(NoticeOutcome::Wiped) => Revocation::Wiped,
+        Ok(_) | Err(Error::Authentication | Error::Protocol(_)) => Revocation::NotRevoked,
+        Err(error) => Revocation::Unfinished(error),
+    }
 }
 
 /// The wipe handler of one device. Build it at start with every local copy registered.
@@ -299,6 +384,17 @@ impl RevokeWipe {
     /// replayed to the target device would wipe it again. Do not relay notices through the sync
     /// server, a push payload or any unauthenticated path.
     pub fn handle_notice(&self, notice: &[u8]) -> Result<NoticeOutcome> {
+        self.handle_notice_with(notice, || ())
+    }
+
+    /// [`RevokeWipe::handle_notice`] for a host that syncs on another thread. `quiet` runs once the notice is accepted and marked,
+    /// before anything is erased: it must stop the sync and wait for a pass in progress, which would take the erased rows for the
+    /// owner's deletions and carry them to every other device. What it returns is kept until the wipe ends.
+    pub fn handle_notice_with<G>(
+        &self,
+        notice: &[u8],
+        quiet: impl FnOnce() -> G,
+    ) -> Result<NoticeOutcome> {
         if notice.len() < HEADER_LEN + TAG_LEN || notice.len() > MAX_NOTICE_LEN {
             return Err(Error::Protocol("revoke notice has a bad length"));
         }
@@ -306,16 +402,34 @@ impl RevokeWipe {
             return Err(Error::Protocol("unknown revoke notice format"));
         }
         if self.manager.wipe_pending()? {
-            // A wipe is already under way; finish it first. The notice adds nothing.
+            // A wipe is already under way; finish it first. It answers this notice too.
+            if let Ok(Ok(revoke)) = self.accepts(notice) {
+                self.manager.record_obeyed(&revoke)?;
+            }
+            let _quiet = quiet();
             self.finish()?;
             return Ok(NoticeOutcome::Wiped);
         }
+        let revoke = match self.accepts(notice)? {
+            Ok(revoke) if self.manager.has_obeyed(&revoke)? => return Ok(NoticeOutcome::Ignored),
+            Ok(revoke) => revoke,
+            Err(outcome) => return Ok(outcome),
+        };
+        // Durable intent first, so a crash from here on is finished by `resume`.
+        self.manager.mark_wipe_pending(&revoke)?;
+        let _quiet = quiet();
+        self.finish()?;
+        Ok(NoticeOutcome::Wiped)
+    }
+
+    /// The name of the revoke `notice` carries for this device, or why it does not apply. `notice` has a good length.
+    fn accepts(&self, notice: &[u8]) -> Result<std::result::Result<String, NoticeOutcome>> {
         let version = u32::from_be_bytes([notice[1], notice[2], notice[3], notice[4]]);
         let Some(current) = self.manager.current()? else {
-            return Ok(NoticeOutcome::Ignored);
+            return Ok(Err(NoticeOutcome::Ignored));
         };
         if current.version() != version {
-            return Ok(NoticeOutcome::Ignored);
+            return Ok(Err(NoticeOutcome::Ignored));
         }
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&notice[5..HEADER_LEN]);
@@ -332,17 +446,14 @@ impl RevokeWipe {
             )
             .map(Zeroizing::new)
             .map_err(|_| Error::Authentication)?;
-        let (target, issued_at) = parse_body(&body)?;
+        let (issuer, target, issued_at) = parse_body(&body)?;
         if target != self.device_id {
-            return Ok(NoticeOutcome::NotForThisDevice);
+            return Ok(Err(NoticeOutcome::NotForThisDevice));
         }
-        // Durable intent first, so a crash from here on is finished by `resume`.
-        self.manager.mark_wipe_pending(issued_at)?;
-        self.finish()?;
-        Ok(NoticeOutcome::Wiped)
+        Ok(Ok(format!("{issued_at} {issuer}")))
     }
 
-    /// Erase every copy, then destroy the keys, then clear the mark. Data goes before keys so a
+    /// Erase every copy, note the revoke as obeyed, then destroy the keys, then clear the mark. Data goes before keys so a
     /// failure leaves the keys in place for the retry; every step is safe to repeat.
     fn finish(&self) -> Result<()> {
         for copy in &self.copies {
@@ -350,13 +461,17 @@ impl RevokeWipe {
                 copy: copy.name().to_string(),
             })?;
         }
+        if let Some(revoke) = self.manager.pending_revoke()? {
+            self.manager.record_obeyed(&revoke)?;
+        }
         self.manager.forget_all()?;
         self.manager.clear_wipe_pending()?;
         Ok(())
     }
 }
 
-fn parse_body(body: &[u8]) -> Result<(String, i64)> {
+/// The issuer, the target and the time of a notice.
+fn parse_body(body: &[u8]) -> Result<(String, String, i64)> {
     fn take<'a>(buf: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
         if buf.len() < n {
             return Err(Error::Protocol("revoke notice is truncated"));
@@ -371,16 +486,18 @@ fn parse_body(body: &[u8]) -> Result<(String, i64)> {
         take(buf, n)
     }
     let mut rest = body;
-    let _issuer = lp(&mut rest)?;
+    let issuer = lp(&mut rest)?;
     let target = lp(&mut rest)?;
     let at = take(&mut rest, 8)?;
     if !rest.is_empty() {
         return Err(Error::Protocol("revoke notice has trailing bytes"));
     }
-    let target = std::str::from_utf8(target)
-        .map_err(|_| Error::Protocol("revoke notice names a bad device id"))?
-        .to_string();
+    let id = |raw: &[u8]| match std::str::from_utf8(raw) {
+        Ok(id) => Ok(id.to_string()),
+        Err(_) => Err(Error::Protocol("revoke notice names a bad device id")),
+    };
+    let (issuer, target) = (id(issuer)?, id(target)?);
     let mut raw = [0u8; 8];
     raw.copy_from_slice(at);
-    Ok((target, i64::from_be_bytes(raw)))
+    Ok((issuer, target, i64::from_be_bytes(raw)))
 }

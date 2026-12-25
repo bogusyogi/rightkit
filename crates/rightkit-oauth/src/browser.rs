@@ -140,15 +140,19 @@ pub fn check_authorization_url(url: &str) -> Result<(), OAuthError> {
     {
         return refuse("contains whitespace, control or quote characters");
     }
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("https://") {
+    // The host and scheme as the url crate reads them, which is how the browser does.
+    let Ok(target) = rightkit_http::parse_url_target(url) else {
+        return refuse("not an https URL");
+    };
+    if target.scheme() == "https" {
         return Ok(());
     }
-    if let Some(rest) = lower.strip_prefix("http://") {
-        let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("");
-        if matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
-            return Ok(());
-        }
+    // With user data the host is what follows `@`, not what the text starts with.
+    if target.scheme() == "http"
+        && !target.has_userinfo()
+        && matches!(target.host(), "127.0.0.1" | "localhost" | "::1")
+    {
+        return Ok(());
     }
     refuse("not an https URL")
 }
@@ -163,7 +167,37 @@ mod tests {
             check_authorization_url("https://accounts.google.com/o/oauth2/v2/auth?a=b").is_ok()
         );
         assert!(check_authorization_url("http://127.0.0.1:8080/authorize").is_ok());
+        assert!(check_authorization_url("http://localhost:80@evil.example/").is_err());
         assert!(check_authorization_url("http://localhost/authorize").is_ok());
+    }
+
+    #[test]
+    fn the_host_is_the_one_the_browser_opens() {
+        for good in [
+            "http://[::1]:8080/authorize",
+            "http://LOCALHOST:80/a",
+            "http://localhost./a",
+            "https://xn--bcher-kva.example/a",
+        ] {
+            assert!(check_authorization_url(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://localhost@evil.example/",
+            "http://user@localhost/",
+            "http://evil%2Eexample/",
+            "http://localhost%2Eevil.example/",
+            "http://ｌｏｃａｌｈｏｓｔ/",
+            "http:\\\\localhost\\a",
+            "http://evil.example\\@localhost/",
+            "http:localhost",
+            "https:evil.example",
+            "http://127.1/",
+            "http://localhost:99999/",
+            "ws://localhost/",
+            "wss://evil.example/",
+        ] {
+            assert!(check_authorization_url(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

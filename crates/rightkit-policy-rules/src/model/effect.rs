@@ -35,6 +35,23 @@ impl EffectClass {
         Self::Publish,
         Self::ExternalSideEffect,
     ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FileWrite => "FILE_WRITE",
+            Self::FileDelete => "FILE_DELETE",
+            Self::FileMove => "FILE_MOVE",
+            Self::CommandExec => "COMMAND_EXEC",
+            Self::NetworkEgress => "NETWORK_EGRESS",
+            Self::ProcessSpawn => "PROCESS_SPAWN",
+            Self::CredentialAccess => "CREDENTIAL_ACCESS",
+            Self::DependencyInstall => "DEPENDENCY_INSTALL",
+            Self::VcsCommit => "VCS_COMMIT",
+            Self::VcsPush => "VCS_PUSH",
+            Self::Publish => "PUBLISH",
+            Self::ExternalSideEffect => "EXTERNAL_SIDE_EFFECT",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -107,4 +124,33 @@ pub enum Operation {
     Commit,
     Push,
     Publish,
+}
+
+impl Operation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Delete => "delete",
+            Self::Move => "move",
+            Self::Execute => "execute",
+            Self::Connect => "connect",
+            Self::Spawn => "spawn",
+            Self::Commit => "commit",
+            Self::Push => "push",
+            Self::Publish => "publish",
+        }
+    }
+}
+
+#[cfg(test)]
+mod as_str_tests {
+    use super::EffectClass;
+
+    #[test]
+    fn as_str_is_the_serialized_name() {
+        for class in EffectClass::ALL {
+            assert_eq!(serde_json::to_value(class).unwrap(), class.as_str());
+        }
+    }
 }

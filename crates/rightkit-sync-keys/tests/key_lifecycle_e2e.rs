@@ -21,9 +21,9 @@ use rightkit_credentials::{
     Store,
 };
 use rightkit_sync_keys::{
-    issue_revoke_notice, revoke_device, DataKey, Deadman, DeviceSessions, Error, InstallOutcome,
-    KeyId, KeyManager, KeyProvider, LocalCopy, NoticeOutcome, RevokeWipe, TransferContext,
-    ZoneKeys, KEY_LEN,
+    issue_revoke_notice, revoke_device, DataKey, Deadman, Delivery, DeviceSessions, Error,
+    InstallOutcome, KeyId, KeyManager, KeyProvider, LocalCopy, NoticeOutcome, RevokeWipe,
+    TransferContext, ZoneKeys, KEY_LEN,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -41,8 +41,12 @@ impl Scratch {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
+        // The clock is coarser than the tests starting together, and a shared folder is deleted
+        // by whichever of them ends first.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "rightkit-sync-keys-e2e-{}-{nonce}",
+            "rightkit-sync-keys-e2e-{}-{nonce}-{n}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root).expect("create scratch");
@@ -526,13 +530,13 @@ fn revoke_notice_wipes_only_its_target_and_the_revoked_device_loses_everything()
         "dev-a",
         "dev-b",
         1_700_000_000,
-        |n| {
+        |_, n| {
             published = n.to_vec();
             true
         },
         |n| {
             notified = n.to_vec();
-            false
+            Delivery::Unreached
         },
     )
     .expect("revoke");

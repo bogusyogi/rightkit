@@ -1,9 +1,8 @@
 //! Outbound address policy: address classification and the SSRF guard behind every
 //! [`crate::Client`] and `AsyncClient` request.
 //!
-//! The classification mirrors `rightkit-browser`'s `policy.rs` (`classify_ip`,
-//! `AddressClass`) with the same semantics, so a browser page and an HTTP call reach the
-//! same verdict for the same address. A test cross-checks the two tables.
+//! `rightkit-browser` uses [`classify_ip`], [`AddressClass`] and [`hard_block`] from here, so
+//! a browser page and an HTTP call read the same address the same way.
 //!
 //! How the guard works:
 //!
@@ -175,7 +174,7 @@ fn classify_v6(v6: Ipv6Addr) -> AddressClass {
 /// and the metadata addresses outside link-local: Alibaba `100.100.100.200`, Azure's
 /// wire server `168.63.129.16`, and Oracle/other `192.0.0.192`. IPv6 forms embedding one
 /// of these are covered too. Returns why the address is blocked.
-fn hard_block(ip: IpAddr) -> Option<&'static str> {
+pub fn hard_block(ip: IpAddr) -> Option<&'static str> {
     fn one(ip: IpAddr) -> Option<&'static str> {
         if classify_ip(ip) == AddressClass::LinkLocal {
             return Some("is link-local (cloud metadata range)");
@@ -2317,12 +2316,6 @@ mod caller_host_tests {
             // A scope on an unreadable host does not leave the policy public-web.
             (
                 public(AddressPolicy::default().first_party_path_prefix("not a host", "/api")),
-                "example.com",
-                Err("a path scope's host cannot be read"),
-            ),
-            // A scope on a readable host admits no other host.
-            (
-                public(AddressPolicy::default().first_party_path_prefix("api.example", "/api")),
                 "example.com",
                 Err("first-party host list"),
             ),

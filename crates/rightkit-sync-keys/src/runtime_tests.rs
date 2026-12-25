@@ -1,0 +1,740 @@
+//! The sync host's wipes and revocations over real files, with keys in memory and no sign-in, so nothing reaches the network, the
+//! computer's credential store or an account.
+
+use super::*;
+use crate::test_backend::MemoryBackend;
+use rightkit_credentials::{Config, Namespace, Store};
+use rightkit_sync::cipher::ENC_FIELD;
+use rightkit_sync::{ChangePage, FieldValue, RawRecord, RecordOutcome, SavePolicy};
+use std::collections::HashMap;
+use std::sync::atomic::AtomicU32;
+
+const DAY_MS: i64 = 86_400_000;
+
+/// One store for all tests; each computer in them has a namespace of its own.
+fn store(namespace: Namespace) -> Result<Store, String> {
+    static BACKEND: OnceLock<Arc<MemoryBackend>> = OnceLock::new();
+    let backend = BACKEND.get_or_init(Default::default).clone();
+    Ok(Store::open(Config::new(namespace).backend(backend)))
+}
+
+struct Computer {
+    device: &'static str,
+    keys: &'static HostKeys,
+    dir: PathBuf,
+    sync: AtomicBool,
+    /// The erase fails while this is set.
+    blocked: Arc<AtomicBool>,
+    rounds: Arc<AtomicU32>,
+    /// A round waits while this is set.
+    hold: Arc<AtomicBool>,
+    in_round: Arc<AtomicBool>,
+    erased_in_a_round: Arc<AtomicBool>,
+    peer: Mutex<Option<&'static SyncRuntime>>,
+}
+
+struct Data {
+    path: PathBuf,
+    blocked: Arc<AtomicBool>,
+    in_round: Arc<AtomicBool>,
+    erased_in_a_round: Arc<AtomicBool>,
+}
+
+impl LocalCopy for Data {
+    fn name(&self) -> &str {
+        "data"
+    }
+
+    fn erase(&self) -> std::io::Result<()> {
+        if self.in_round.load(Ordering::SeqCst) {
+            self.erased_in_a_round.store(true, Ordering::SeqCst);
+        }
+        if self.blocked.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("in use"));
+        }
+        DirCopy::new("data", self.path.clone()).erase()
+    }
+}
+
+struct Carrier {
+    rounds: Arc<AtomicU32>,
+    hold: Arc<AtomicBool>,
+    in_round: Arc<AtomicBool>,
+}
+
+impl JournalCarrier for Carrier {
+    fn round(&mut self) -> Result<JournalRound, SyncError> {
+        self.in_round.store(true, Ordering::SeqCst);
+        self.rounds.fetch_add(1, Ordering::SeqCst);
+        while self.hold.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.in_round.store(false, Ordering::SeqCst);
+        Err(SyncError::Unavailable("no network".into()))
+    }
+}
+
+impl SyncHost for Computer {
+    fn switches(&self) -> Switches {
+        Switches {
+            sync: self.sync.load(Ordering::SeqCst),
+            deadman: true,
+            profile: true,
+        }
+    }
+    fn words(&self) -> HostWords {
+        HostWords {
+            journal_zone: "journal",
+            deadman_days: 30,
+            drive_scope_needed: "",
+            sync_off: "",
+        }
+    }
+    fn keys(&self) -> &'static HostKeys {
+        self.keys
+    }
+    fn access_token(&self) -> Result<(String, String), Failure> {
+        Err(fail(SIGN_IN_AGAIN, "signed out"))
+    }
+    fn device_id(&self) -> Option<String> {
+        Some(self.device.to_string())
+    }
+    fn state_dir(&self) -> PathBuf {
+        self.dir.join("state")
+    }
+    fn wipe_marker(&self) -> PathBuf {
+        self.dir.join("wipe-pending")
+    }
+    fn copies(&self) -> Vec<Box<dyn LocalCopy>> {
+        vec![Box::new(Data {
+            path: self.dir.join("data"),
+            blocked: self.blocked.clone(),
+            in_round: self.in_round.clone(),
+            erased_in_a_round: self.erased_in_a_round.clone(),
+        })]
+    }
+    fn families(&self) -> &'static [Family] {
+        &[]
+    }
+    fn store(&self, _: Family, _: &str) -> Arc<dyn LocalStore<FamilyItem>> {
+        unreachable!("no family syncs in these tests")
+    }
+    fn memory_synced(&self) {
+        MEMORY_SYNCED.fetch_add(1, Ordering::SeqCst);
+    }
+    fn journal_carrier(
+        &self,
+        _: Arc<dyn Backend>,
+        _: &str,
+        _: PathBuf,
+    ) -> Option<Box<dyn JournalCarrier>> {
+        Some(Box::new(Carrier {
+            rounds: self.rounds.clone(),
+            hold: self.hold.clone(),
+            in_round: self.in_round.clone(),
+        }))
+    }
+    fn built(&self) -> Value {
+        Value::Null
+    }
+    fn held_back(&self) -> Value {
+        Value::Null
+    }
+    fn on_direct_local_path(&self, _: &str) -> bool {
+        true
+    }
+    fn peer_json(&self, _: &str, method: &str, params: &Value) -> Result<Value, (String, String)> {
+        match *self.peer.lock().unwrap() {
+            Some(peer) => peer.on_peer(self.device, method, params),
+            None => Err(("offline".into(), String::new())),
+        }
+    }
+    fn step_failed(&self, _: &str, _: &str) {}
+}
+
+/// A computer with synced data, for as long as the test process lives. `device` is a name no other test uses.
+fn computer(device: &'static str) -> (&'static Computer, &'static SyncRuntime) {
+    computer_in(device, store)
+}
+
+fn computer_in(
+    device: &'static str,
+    open: fn(Namespace) -> Result<Store, String>,
+) -> (&'static Computer, &'static SyncRuntime) {
+    let dir = std::env::temp_dir().join(format!(
+        "rightkit-sync-keys-{device}-{}-{}",
+        std::process::id(),
+        rightkit_time::unix_millis_now()
+    ));
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(dir.join("data").join("rows"), b"synced").unwrap();
+    let host: &'static Computer = Box::leak(Box::new(Computer {
+        device,
+        keys: Box::leak(Box::new(HostKeys::in_store(device, "one-account", open))),
+        dir,
+        sync: AtomicBool::new(true),
+        blocked: Arc::default(),
+        rounds: Arc::default(),
+        hold: Arc::default(),
+        in_round: Arc::default(),
+        erased_in_a_round: Arc::default(),
+        peer: Mutex::new(None),
+    }));
+    (host, Box::leak(Box::new(SyncRuntime::new(host))))
+}
+
+/// Removes the folders of the computers of a finished test.
+fn clean(computers: &[&Computer]) {
+    for computer in computers {
+        let _ = std::fs::remove_dir_all(&computer.dir);
+    }
+}
+
+fn has_data(host: &Computer) -> bool {
+    host.dir.join("data").join("rows").exists()
+}
+
+fn error(runtime: &SyncRuntime) -> Option<String> {
+    runtime.status.lock().last_error.clone()
+}
+
+/// Gives `to` the current key of `from`.
+fn share_key(from: &Computer, to: &Computer) {
+    from.keys.create().unwrap();
+    let key = from.keys.manager().unwrap().require_current().unwrap();
+    to.keys.manager().unwrap().install(&key, false).unwrap();
+}
+
+fn wipe_notice(from: &Computer, to: &Computer) -> Value {
+    let manager = from.keys.manager().unwrap();
+    let notice = crate::issue_revoke_notice(&manager, from.device, to.device, 1).unwrap();
+    json!({ "notice": b64(&notice) })
+}
+
+fn wait_until(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !what() {
+        assert!(Instant::now() < end, "timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_wipe_waits_for_the_round_in_progress_and_no_round_follows() {
+    let ((owner, _), (target, runtime)) = (computer("wipe-owner"), computer("wipe-target"));
+    share_key(owner, target);
+    let notice = wipe_notice(owner, target);
+    target.hold.store(true, Ordering::SeqCst);
+    let round = std::thread::spawn(move || runtime.run_once());
+    wait_until(|| target.in_round.load(Ordering::SeqCst));
+
+    let wipe = std::thread::spawn(move || runtime.on_peer("wipe-owner", "sync.wipe", &notice));
+    let manager = target.keys.manager().unwrap();
+    wait_until(|| manager.wipe_pending().unwrap() && runtime.wiping().load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(has_data(target), "nothing is erased under a running round");
+
+    target.hold.store(false, Ordering::SeqCst);
+    round.join().unwrap();
+    assert_eq!(wipe.join().unwrap().unwrap()["outcome"], "wiped");
+    assert!(!target.erased_in_a_round.load(Ordering::SeqCst));
+    assert!(!has_data(target) && !target.keys.enrolled());
+    runtime.run_once();
+    assert_eq!(target.rounds.load(Ordering::SeqCst), 1);
+    assert_eq!(error(runtime).as_deref(), Some("sync_no_key"));
+    clean(&[owner, target]);
+}
+
+#[test]
+fn no_round_runs_over_a_half_erased_copy_and_the_wipe_is_tried_again() {
+    let ((owner, _), (target, runtime)) = (computer("half-owner"), computer("half-target"));
+    share_key(owner, target);
+    let notice = wipe_notice(owner, target);
+    runtime.run_once();
+    assert_eq!(target.rounds.load(Ordering::SeqCst), 1);
+
+    target.blocked.store(true, Ordering::SeqCst);
+    assert!(runtime.on_peer("half-owner", "sync.wipe", &notice).is_err());
+    runtime.run_once();
+    // A restart of the application knows it too, and so does one with sync turned off meanwhile.
+    let restarted: &'static SyncRuntime = Box::leak(Box::new(SyncRuntime::new(target)));
+    restarted.run_once();
+    target.sync.store(false, Ordering::SeqCst);
+    restarted.run_once();
+    assert_eq!(target.rounds.load(Ordering::SeqCst), 1);
+    assert_eq!(error(restarted).as_deref(), Some("wipe_unfinished"));
+    assert!(has_data(target) && target.keys.enrolled());
+
+    target.blocked.store(false, Ordering::SeqCst);
+    restarted.run_once();
+    assert!(!has_data(target) && !target.keys.enrolled());
+    assert_eq!(error(restarted), None);
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_computer_revoked_after_another_one_is_wiped_and_only_then_called_told() {
+    let ((owner, revoking), (target, runtime)) = (computer("two-owner"), computer("two-target"));
+    share_key(owner, target);
+    let revoke = |device: &str| {
+        revoking
+            .call("sync.revoke", &json!({ "device": device }))
+            .unwrap()
+    };
+    assert_eq!(revoke("two-first")["notified"], false);
+
+    // The key was rotated for the first one, and the second has not been approved again. It is off at first.
+    assert_eq!(revoke("two-target")["notified"], false);
+    assert!(has_data(target));
+    *owner.peer.lock().unwrap() = Some(runtime);
+    assert_eq!(revoke("two-target")["notified"], true);
+    assert!(!has_data(target) && !target.keys.enrolled());
+    // It has nothing left, so it does not say that it wiped once more.
+    assert_eq!(revoke("two-target")["notified"], false);
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_computer_with_sync_off_obeys_a_wipe_and_refuses_everything_else() {
+    let ((owner, _), (target, runtime)) = (computer("asleep-owner"), computer("asleep-target"));
+    share_key(owner, target);
+    target.sync.store(false, Ordering::SeqCst);
+    let asked = runtime.on_peer("asleep-owner", "sync.key.transfer", &json!({}));
+    assert_eq!(asked.unwrap_err().0, "sync_off");
+    let notice = wipe_notice(owner, target);
+    let told = runtime.on_peer("asleep-owner", "sync.wipe", &notice);
+    assert_eq!(told.unwrap()["outcome"], "wiped");
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+/// The credential store of one computer, which fails to open while it is locked.
+static LOCKED: AtomicBool = AtomicBool::new(false);
+
+fn lockable_store(namespace: Namespace) -> Result<Store, String> {
+    if LOCKED.load(Ordering::SeqCst) {
+        return Err("locked".into());
+    }
+    store(namespace)
+}
+
+#[test]
+fn a_wipe_mark_unreadable_at_start_is_read_again_with_sync_off() {
+    let ((owner, _), (target, runtime)) = (
+        computer("locked-owner"),
+        computer_in("locked-target", lockable_store),
+    );
+    share_key(owner, target);
+    let notice = wipe_notice(owner, target);
+    target.blocked.store(true, Ordering::SeqCst);
+    assert!(runtime
+        .on_peer("locked-owner", "sync.wipe", &notice)
+        .is_err());
+    target.blocked.store(false, Ordering::SeqCst);
+    target.sync.store(false, Ordering::SeqCst);
+
+    // The application starts again while the store is locked.
+    let restarted: &'static SyncRuntime = Box::leak(Box::new(SyncRuntime::new(target)));
+    LOCKED.store(true, Ordering::SeqCst);
+    assert!(!restarted.finish_wipe());
+    restarted.run_once();
+    assert_eq!(error(restarted), None);
+    assert!(has_data(target));
+
+    LOCKED.store(false, Ordering::SeqCst);
+    restarted.run_once();
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_mistyped_code_can_be_typed_again() {
+    let ((owner, approving), (target, runtime)) = (computer("typo-owner"), computer("typo-target"));
+    owner.keys.create().unwrap();
+    *target.peer.lock().unwrap() = Some(approving);
+    let asked = runtime
+        .call("sync.key.request", &json!({ "device": "typo-owner" }))
+        .unwrap();
+    // The approving computer shows its code while the request is pending; approving spends that session.
+    let shown = approving.call("sync.key.show", &json!({})).unwrap();
+    let typed = json!({ "typedCode": asked["code"] });
+    approving.call("sync.key.approve", &typed).unwrap();
+    let right = json!({ "typedCode": shown["code"] });
+
+    let digits = shown["code"].as_str().unwrap().replace(' ', "");
+    let wrong = (digits.parse::<u32>().unwrap() + 1) % 1_000_000;
+    let wrong = json!({ "typedCode": format!("{wrong:06}") });
+    assert_eq!(
+        runtime.call("sync.key.accept", &wrong).unwrap_err().0,
+        "sync_code_refused"
+    );
+    assert_eq!(
+        runtime.call("sync.key.accept", &right).unwrap()["installed"],
+        true
+    );
+    assert!(target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+/// A zone's first listing: missing, empty, or one record behind an empty page.
+struct Listing(Option<usize>);
+
+impl Backend for Listing {
+    fn prepare(&self) -> SyncResult<()> {
+        Ok(())
+    }
+    fn fetch_changes(&self, since: Option<&[u8]>) -> SyncResult<ChangePage> {
+        let Some(records) = self.0 else {
+            return Err(SyncError::ZoneMissing);
+        };
+        let first = since.is_none();
+        let record = (!first && records > 0).then(|| RawRecord {
+            record_type: "item".into(),
+            record_name: "one".into(),
+            fields: Default::default(),
+            modified_ms: None,
+            created_ms: None,
+            change_tag: None,
+        });
+        Ok(ChangePage {
+            records: record.into_iter().collect(),
+            deleted_record_names: Vec::new(),
+            new_token: Some(b"next".to_vec()),
+            more_coming: first,
+        })
+    }
+    fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+        unreachable!("only the listing is read")
+    }
+    fn save_records(&self, _: &[RawRecord], _: SavePolicy) -> SyncResult<Vec<RecordOutcome>> {
+        unreachable!("only the listing is read")
+    }
+}
+
+#[test]
+fn a_record_in_any_zone_means_the_account_has_a_key() {
+    let holds = |zones: &[Option<usize>]| {
+        let zones = zones
+            .iter()
+            .map(|z| Arc::new(Listing(*z)) as Arc<dyn Backend>);
+        holds_records(zones).unwrap()
+    };
+    assert!(!holds(&[None, Some(0)]));
+    assert!(holds(&[None, Some(0), Some(1)]));
+}
+
+/// A zone of one page, a record headed as each version seals; `None` is a zone that cannot be read.
+struct Headed(Option<Vec<u32>>);
+
+impl Backend for Headed {
+    fn prepare(&self) -> SyncResult<()> {
+        Ok(())
+    }
+    fn fetch_changes(&self, _: Option<&[u8]>) -> SyncResult<ChangePage> {
+        let Some(versions) = &self.0 else {
+            return Err(SyncError::Unavailable("not reached".into()));
+        };
+        let records = versions.iter().map(|version| {
+            let mut sealed = match u8::try_from(*version) {
+                Ok(short) => vec![1, short],
+                Err(_) => [&[2][..], &version.to_be_bytes(), &[0]].concat(),
+            };
+            sealed.resize(64, 0);
+            RawRecord {
+                record_type: "item".into(),
+                record_name: version.to_string(),
+                fields: [(ENC_FIELD.to_string(), FieldValue::Bytes(sealed))].into(),
+                modified_ms: None,
+                created_ms: None,
+                change_tag: None,
+            }
+        });
+        Ok(ChangePage {
+            records: records.collect(),
+            deleted_record_names: Vec::new(),
+            new_token: None,
+            more_coming: false,
+        })
+    }
+    fn fetch_record(&self, _: &str) -> SyncResult<Option<RawRecord>> {
+        unreachable!("only the listing is read")
+    }
+    fn save_records(&self, _: &[RawRecord], _: SavePolicy) -> SyncResult<Vec<RecordOutcome>> {
+        unreachable!("only the listing is read")
+    }
+}
+
+#[test]
+fn a_replacement_starts_above_every_version_the_zones_name() {
+    let zone = |versions| Arc::new(Headed(versions)) as Arc<dyn Backend>;
+    let highest = |zones: Vec<Arc<dyn Backend>>| highest_sealed_version(zones.into_iter());
+    let zones = vec![
+        Arc::new(Listing(None)) as Arc<dyn Backend>,
+        zone(Some(vec![130, 1])),
+        zone(Some(vec![300, 2])),
+    ];
+    assert_eq!(highest(zones).unwrap(), 300);
+    assert!(highest(vec![zone(Some(vec![3])), zone(None)]).is_err());
+}
+
+#[test]
+fn no_key_is_made_while_drive_cannot_say_whether_one_exists() {
+    let (host, runtime) = computer("second-key");
+    assert_eq!(
+        runtime.call("sync.key.create", &json!({})).unwrap_err().0,
+        SIGN_IN_AGAIN
+    );
+    assert!(!host.keys.enrolled());
+    clean(&[host]);
+}
+
+#[test]
+fn the_owner_can_replace_a_lost_key() {
+    let (host, runtime) = computer("lost-key");
+    let create = |replace: Value| runtime.call("sync.key.create", &json!({ "replace": replace }));
+    assert_eq!(create(json!("true")).unwrap_err().0, "invalid_request");
+    assert_eq!(create(json!(false)).unwrap_err().0, SIGN_IN_AGAIN);
+    // The new key has to start above what Drive holds, so a signed-out computer makes none.
+    assert_eq!(create(json!(true)).unwrap_err().0, SIGN_IN_AGAIN);
+    assert!(!host.keys.enrolled());
+
+    // A key already held is kept, and Drive is not asked about it.
+    host.keys.create_replacement(0).unwrap();
+    let key = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(create(json!(true)).unwrap()["created"], false);
+    let kept = host.keys.manager().unwrap().require_current().unwrap();
+    assert_eq!(kept.key_id(), key.key_id());
+    clean(&[host]);
+}
+
+#[test]
+fn the_deadman_does_not_count_the_time_sync_was_off() {
+    let (host, runtime) = computer("off");
+    host.keys.create().unwrap();
+    let now = rightkit_time::unix_millis_now();
+    runtime.deadman().record_heard(now - 40 * DAY_MS);
+    host.sync.store(false, Ordering::SeqCst);
+    runtime.run_once();
+    host.sync.store(true, Ordering::SeqCst);
+    for _ in 0..=crate::FAILED_ROUNDS {
+        runtime.run_once();
+    }
+    assert!(has_data(host) && host.keys.enrolled());
+    clean(&[host]);
+}
+
+#[test]
+fn the_deadman_wipes_after_hours_of_failed_rounds_and_not_in_the_first() {
+    let (host, runtime) = computer("cut-off");
+    host.keys.create().unwrap();
+    let now = rightkit_time::unix_millis_now();
+    runtime.deadman().record_heard(now - 40 * DAY_MS);
+    for _ in 1..crate::FAILED_ROUNDS {
+        runtime.run_once();
+    }
+    assert!(has_data(host) && host.keys.enrolled());
+    runtime.run_once();
+    assert!(!has_data(host) && !host.keys.enrolled());
+
+    // Approved again, it starts anew.
+    std::fs::create_dir_all(host.dir.join("data")).unwrap();
+    std::fs::write(host.dir.join("data").join("rows"), b"synced again").unwrap();
+    host.keys.create().unwrap();
+    runtime.run_once();
+    assert!(has_data(host) && host.keys.enrolled());
+    clean(&[host]);
+}
+
+/// The revocation zone of an account, in memory.
+#[derive(Default)]
+struct Zone(Mutex<HashMap<String, RawRecord>>);
+
+impl Backend for Zone {
+    fn prepare(&self) -> SyncResult<()> {
+        Ok(())
+    }
+    fn fetch_changes(&self, _: Option<&[u8]>) -> SyncResult<ChangePage> {
+        unreachable!("the zone is read by record")
+    }
+    fn fetch_record(&self, name: &str) -> SyncResult<Option<RawRecord>> {
+        Ok(self.0.lock().unwrap().get(name).cloned())
+    }
+    fn save_records(&self, records: &[RawRecord], _: SavePolicy) -> SyncResult<Vec<RecordOutcome>> {
+        Ok(records
+            .iter()
+            .map(|record| {
+                let name = record.record_name.clone();
+                self.0.lock().unwrap().insert(name.clone(), record.clone());
+                RecordOutcome {
+                    record_name: name,
+                    result: Ok(()),
+                    server_record: None,
+                }
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_computer_that_was_off_reads_the_notice_under_the_key_it_still_holds() {
+    let ((owner, _), (target, _)) = (computer("zone-owner"), computer("zone-target"));
+    share_key(owner, target);
+    let manager = owner.keys.manager().unwrap();
+    manager.rotate().unwrap();
+    let account = Arc::new(Zone::default());
+    let sealed_under = |of: &Computer, version| {
+        let keys = ZoneKeys::new(of.keys.manager().unwrap(), "test.rightkit", REVOKED_ZONE);
+        let keys = KeysAt {
+            keys: keys.unwrap(),
+            version,
+        };
+        EncryptingBackend::new_versioned(
+            account.clone(),
+            REVOKED_ZONE,
+            Arc::new(SyncKeys::new(Arc::new(keys))),
+        )
+    };
+    let ask = || {
+        crate::learned_of_revocation(&sealed_under(target, 1), target.device, 1, || {
+            let manager = target.keys.manager().unwrap();
+            RevokeWipe::new(manager, target.device, target.copies()).ok()
+        })
+    };
+    assert_eq!(ask(), Revocation::NotRevoked);
+    let report = crate::revoke_device(
+        &manager,
+        owner.device,
+        target.device,
+        1,
+        |version, notice| {
+            let zone = sealed_under(owner, version);
+            crate::publish_revocation(&zone, target.device, version, notice).is_ok()
+        },
+        |_| Delivery::Unreached,
+    )
+    .unwrap();
+    assert!(report.published && !report.notified);
+    assert_eq!(ask(), Revocation::Wiped);
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_computer_approved_again_does_not_obey_the_revoke_it_wiped_for() {
+    let ((owner, _), (target, runtime)) = (computer("again-owner"), computer("again-target"));
+    share_key(owner, target);
+    let notice = wipe_notice(owner, target);
+    let tell = |notice: &Value| runtime.on_peer("again-owner", "sync.wipe", notice).unwrap();
+    assert_eq!(tell(&notice)["outcome"], "wiped");
+
+    share_key(owner, target);
+    std::fs::create_dir_all(target.dir.join("data")).unwrap();
+    std::fs::write(target.dir.join("data").join("rows"), b"new").unwrap();
+    assert_eq!(tell(&notice)["outcome"], "ignored");
+    assert!(has_data(target) && target.keys.enrolled());
+
+    // A later revoke is another one.
+    let manager = owner.keys.manager().unwrap();
+    let later = crate::issue_revoke_notice(&manager, owner.device, target.device, 2).unwrap();
+    assert_eq!(tell(&json!({ "notice": b64(&later) }))["outcome"], "wiped");
+    assert!(!has_data(target) && !target.keys.enrolled());
+    clean(&[owner, target]);
+}
+
+#[test]
+fn a_paired_computer_gets_the_replacement_version_and_misses_no_older_key() {
+    let ((owner, _), (paired, _)) = (computer("new-line-owner"), computer("new-line"));
+    owner.keys.create_replacement(0).unwrap();
+    share_key(owner, paired);
+    let manager = paired.keys.manager().unwrap();
+    assert_eq!(manager.require_current().unwrap().version(), 129);
+    let report = crate::revoke_device(
+        &manager,
+        paired.device,
+        "gone",
+        1,
+        |_, _| true,
+        |_| Delivery::Unreached,
+    )
+    .unwrap();
+    assert!(report.published && !report.older_keys_missing);
+    clean(&[owner, paired]);
+}
+
+#[test]
+fn a_revoke_without_the_older_keys_says_so_and_tries_every_notice() {
+    let ((owner, _), (late, _)) = (computer("late-owner"), computer("late"));
+    owner.keys.create().unwrap();
+    owner.keys.manager().unwrap().rotate().unwrap();
+    share_key(owner, late);
+    let revoke = |from: &Computer, works: bool| {
+        let mut tried = Vec::new();
+        let manager = from.keys.manager().unwrap();
+        let publish = |version, _: &[u8]| {
+            tried.push(version);
+            works
+        };
+        let report = crate::revoke_device(&manager, from.device, "late-other", 1, publish, |_| {
+            Delivery::Unreached
+        })
+        .unwrap();
+        (report.published, report.older_keys_missing, tried)
+    };
+    assert_eq!(revoke(late, true), (false, true, vec![2]));
+    assert_eq!(revoke(owner, false), (false, false, vec![2, 1]));
+    assert_eq!(revoke(owner, true), (true, false, vec![3, 2, 1]));
+    clean(&[owner, late]);
+}
+
+#[test]
+fn a_record_sealed_with_a_newer_key_marks_this_computer_out_of_date() {
+    let held =
+        crate::StaticKeys::new(vec![crate::DataKey::generate(2).unwrap()], "app", "zone").unwrap();
+    let keys = NewerKeys {
+        keys: SyncKeys::new(Arc::new(held)),
+        seen: Arc::default(),
+    };
+    assert!(keys.key_for_version(1).unwrap().is_none());
+    assert!(!keys.seen.load(Ordering::SeqCst));
+    assert!(keys.key_for_version(3).unwrap().is_none());
+    assert!(keys.seen.load(Ordering::SeqCst));
+}
+
+static MEMORY_SYNCED: AtomicU32 = AtomicU32::new(0);
+
+#[test]
+fn only_a_memory_pass_is_told_to_confirm() {
+    let (host, _) = computer("confirm-memory");
+    host.family_synced(Family::Profile);
+    assert_eq!(MEMORY_SYNCED.load(Ordering::SeqCst), 0);
+    host.family_synced(Family::Memory);
+    assert_eq!(MEMORY_SYNCED.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_profile_family_is_left_out_while_its_switch_is_off() {
+    let switches = |profile| Switches {
+        sync: true,
+        deadman: true,
+        profile,
+    };
+    assert!(!switches(false).includes(Family::Profile));
+    assert!(switches(true).includes(Family::Profile));
+    assert!(switches(false).includes(Family::Memory));
+}
+
+#[test]
+fn a_store_not_open_yet_fails_its_erase_until_it_opens() {
+    let open = Arc::new(AtomicBool::new(false));
+    let seen = open.clone();
+    let copy = LateCopy::new("late", "the store is not open", move || {
+        seen.load(Ordering::SeqCst).then_some(Ok(()))
+    });
+    assert_eq!(copy.name(), "late");
+    assert_eq!(
+        copy.erase().unwrap_err().to_string(),
+        "the store is not open"
+    );
+    open.store(true, Ordering::SeqCst);
+    assert!(copy.erase().is_ok());
+}

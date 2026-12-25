@@ -4,6 +4,8 @@ use rightkit_agent_task_contract::TaskEnvelope;
 use rightkit_job_queue::{JobError, JobResult};
 use serde_json::Value;
 
+use crate::Journal;
+
 /// Severity of a [`JournalHost::log`] line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogLevel {
@@ -47,6 +49,52 @@ pub struct KindFacts {
     pub lane: Lane,
     /// The route word the kind's lifecycle events carry, if it has one. A word, never content.
     pub route: Option<&'static str>,
+    /// Background work: a queued task of this kind lets the others of its lane go first until it is this many seconds old.
+    pub background_wait_secs: Option<i64>,
+}
+
+impl KindFacts {
+    /// A kind of the general lane with none of the properties above.
+    pub const fn new(name: &'static str) -> KindFacts {
+        KindFacts {
+            name,
+            read_only: false,
+            effect_free: false,
+            audited: false,
+            beats: false,
+            needs_device: false,
+            lane: Lane::General,
+            route: None,
+            background_wait_secs: None,
+        }
+    }
+
+    /// A lost run is settled `failed` (`interrupted`) instead of left `uncertain`: effect-free and not retried.
+    pub fn settles_when_lost(&self) -> bool {
+        self.effect_free && !self.read_only
+    }
+
+    /// The answer to [`JournalHost::lost_run_is_clean`]. An audited kind is asked for effects still open, which rule a
+    /// clean run out, and then for a receipt that shows none.
+    pub fn lost_run_is_clean(
+        &self,
+        effects_unsettled: impl FnOnce() -> bool,
+        receipt_shows_no_effect: impl FnOnce() -> bool,
+    ) -> bool {
+        if self.audited && effects_unsettled() {
+            return false;
+        }
+        self.settles_when_lost() || (self.audited && receipt_shows_no_effect())
+    }
+
+    /// Whether a task created at `created_at` (RFC 3339) still waits behind the others of its lane at `now_ms`.
+    pub fn yields(&self, created_at: &str, now_ms: i64) -> bool {
+        self.background_wait_secs.is_some_and(|wait| {
+            rightkit_time::DateTime::parse_rfc3339(created_at).is_some_and(|created| {
+                (now_ms / 1000).saturating_sub(created.unix_seconds()) < wait
+            })
+        })
+    }
 }
 
 /// A task that just ended `succeeded` or `failed` (a cancelled or `uncertain` one never reaches the host).
@@ -58,6 +106,8 @@ pub struct FinishedTask<'a> {
     pub envelope: Option<&'a TaskEnvelope>,
     /// `true`: `succeeded`; `false`: `failed`.
     pub succeeded: bool,
+    /// The journal the task ran in, to read what it stored.
+    pub journal: &'a Journal,
 }
 
 /// What a finished task chose, for the tool-pick row the journal writes for it: the request, the closed
@@ -73,7 +123,7 @@ pub struct ToolChoice {
 
 /// The product behind the journal. Methods are called from the workers and the callers' threads, some
 /// while no journal lock is held (`task_finished`) and some under the journal's gate (`kind`, `kinds`,
-/// `check_submit`, `lost_run_is_clean`, `device_task_expired`, `device_ready`): none may call back into the journal.
+/// `check_submit`, `lost_run_is_clean`, `device_task_expired`, `device_ready`, `yields`): none of the latter may call back into the journal.
 pub trait JournalHost: Send + Sync {
     /// One log line (the product's hub log).
     fn log(&self, level: LogLevel, event: &str, fields: Value);
@@ -134,9 +184,10 @@ pub trait JournalHost: Send + Sync {
 
     /// Whether a queued task waits behind every task of its lane that does not: background work
     /// yields to what a person is waiting for. `created_at` is the job's UTC creation time, so a
-    /// host can stop yielding once a task has waited long enough.
-    fn yields(&self, _kind: &str, _created_at: &str) -> bool {
-        false
+    /// host can stop yielding once a task has waited long enough. By default the kind's facts decide.
+    fn yields(&self, kind: &str, created_at: &str) -> bool {
+        self.kind(kind)
+            .is_some_and(|facts| facts.yields(created_at, crate::now_ms()))
     }
 
     /// A running task of a kind that `beats` whose last heartbeat is older than this is ended by the reaper.
@@ -152,5 +203,46 @@ pub trait JournalHost: Send + Sync {
     /// Prefix of the worker thread names (`<prefix>-worker`, `<prefix>-agent-worker`, ...).
     fn thread_prefix(&self) -> &str {
         "journal"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KindFacts;
+
+    #[test]
+    fn an_audited_run_is_clean_only_with_nothing_open_and_a_receipt_of_no_effect() {
+        let acting = KindFacts {
+            audited: true,
+            ..KindFacts::new("acting")
+        };
+        assert!(!acting.lost_run_is_clean(|| true, || true));
+        assert!(!acting.lost_run_is_clean(|| false, || false));
+        assert!(acting.lost_run_is_clean(|| false, || true));
+        assert!(!KindFacts::new("unknown").lost_run_is_clean(|| false, || true));
+        let asking = KindFacts {
+            effect_free: true,
+            ..KindFacts::new("asking")
+        };
+        assert!(asking.lost_run_is_clean(|| true, || false));
+        let reading = KindFacts {
+            read_only: true,
+            ..asking
+        };
+        assert!(!reading.lost_run_is_clean(|| false, || true));
+    }
+
+    #[test]
+    fn background_work_stops_yielding_once_it_has_waited() {
+        let background = KindFacts {
+            background_wait_secs: Some(600),
+            ..KindFacts::new("background")
+        };
+        let created = "2026-01-01T00:00:00Z";
+        let at = 1_767_225_600_000;
+        assert!(background.yields(created, at + 599_000));
+        assert!(!background.yields(created, at + 600_000));
+        assert!(!background.yields("not a time", at));
+        assert!(!KindFacts::new("asked").yields(created, at));
     }
 }

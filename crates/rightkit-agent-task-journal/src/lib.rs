@@ -4,15 +4,17 @@
 //! [`JournalHost`]; the task types are `rightkit-agent-task-contract`'s.
 //!
 //! Modules
+//! * `answer_run`: a question answered with every tool off, over the host's two model routes (feature `cli-run`).
 //! * `breaker`: the circuit breaker over run starts.
 //! * `work_store`: work links and durable waits in one file.
+//! * `owner_question`: a question typed at this computer as a task, and the answers kept in the thread.
 //! * `owner_thread`: the owner's thread over the journal database, and the paged task list.
 //! * `routes`: one request over the primary and fallback model routes.
 //! * `claude_cli`: where the Claude Code CLI is, whether a preset still turns tools off, the widened
 //!   `PATH`, the stale-scratch sweep.
 //! * `host`: [`JournalHost`], [`KindFacts`], [`Lane`], [`FinishedTask`], [`LogLevel`].
 //! * `journal`: [`Journal`], [`RunCtl`], [`RunState`], the task types ([`TaskInput`], [`TaskError`], [`Executor`]),
-//!   and `worker` ([`JournalService`]).
+//!   `worker` ([`JournalService`]) and `resume` ([`ResumeHost`]), the loop that continues tasks whose owner answered.
 //! * `link`: the device-link replay row types and SQL.
 //! * `schema`: the storage shape, the transition hook, the metadata table and the version check; and,
 //!   from schema 3, the shared records (thread, message, task links, claim, effect and the other
@@ -21,6 +23,8 @@
 
 #[cfg(feature = "cli-run")]
 pub mod agent_cli;
+#[cfg(feature = "cli-run")]
+pub mod answer_run;
 pub mod breaker;
 #[cfg(feature = "tool-broker")]
 pub mod broker;
@@ -31,6 +35,7 @@ pub mod effect_ledger;
 mod host;
 mod journal;
 mod link;
+pub mod owner_question;
 pub mod owner_thread;
 pub mod parked;
 pub mod receipts;
@@ -45,6 +50,9 @@ pub mod routes;
 #[cfg(feature = "tool-broker")]
 pub mod run_gate;
 mod schema;
+pub mod suite;
+#[cfg(feature = "engine-methods")]
+pub mod task_methods;
 pub mod tool_result;
 mod work_store;
 
@@ -52,7 +60,8 @@ mod work_store;
 pub use carrier::{Carrier, CarrierReport};
 pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};
 pub use journal::{
-    Executor, Journal, JournalService, RunCtl, RunState, TaskError, TaskInput, MAX_ATTEMPTS, TOPICS,
+    job_error, AnsweredWait, Executor, Journal, JournalService, ResumeHost, RunCtl, RunState,
+    TaskError, TaskInput, MAX_ATTEMPTS, TOPICS,
 };
 pub use link::{
     LinkEntry, LinkOutcome, LinkRecord, LinkSubmit, DEFAULT_LINK_PRUNE_MARGIN_MS, UNAVAILABLE_CODE,
@@ -62,8 +71,13 @@ pub use record_store::{JournalRecordStore, RecordSeal};
 pub use records::{
     ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
-pub use relay::run_relay;
-pub use request::{check_request, parse_request_params, request_result, RequestParams};
+pub use relay::{relay_body, relay_expired, run_relay, run_relay_task, verify_relay, RelayRequest};
+pub use request::{
+    ask_queue_full, check_request, parse_request_params, request_result, require_on, text_result,
+    with_routing, RequestParams,
+};
+#[cfg(feature = "link-replay")]
+pub use request::{check_ask, verify_ask_origin};
 pub use schema::{
     apply_remote, automation_stop, begin_task, changes_since, check_effect_retry, claim_key,
     confirm_claim, effects_for_task, get_claim, get_effect, get_record, get_reservation,
@@ -79,4 +93,4 @@ pub use schema::{
     COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION, MAX_RECORD_BODY_BYTES,
     MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
 };
-pub use work_store::{WaitRecord, WorkJournal, WorkStore};
+pub use work_store::{SwitchedWork, WaitRecord, WorkJournal, WorkStore};

@@ -14,8 +14,9 @@ use rightkit_job_queue::{JobError, JobResult};
 use serde_json::{json, Value};
 
 use crate::{
-    begin_task, changes_since, get_task_links, get_thread, link_message_task, now_ms, post_message,
-    read_messages, Journal, NewMessage, PostedMessage, COLLECTION_TASK,
+    automation_stop, begin_task, changes_since, get_task_links, get_thread, link_message_task,
+    now_ms, post_message, read_messages, Journal, NewMessage, PostedMessage, TaskError,
+    COLLECTION_TASK,
 };
 
 pub const OWNER_PERSON: &str = "owner";
@@ -77,28 +78,9 @@ pub fn derived_message_id(seed: &str) -> String {
     )
 }
 
-/// Whether `id` has the form of a UUID.
-pub fn is_uuid(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
-
 /// `text` cut at a character boundary to what one message may hold.
 pub fn cap_message(text: &str) -> &str {
-    if text.len() <= MAX_MESSAGE_BODY_BYTES {
-        return text;
-    }
-    let mut end = MAX_MESSAGE_BODY_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(MAX_MESSAGE_BODY_BYTES)]
 }
 
 /// The `after` and `limit` of a paged read.
@@ -186,6 +168,85 @@ impl OwnerThread {
         }
         self.post(author, message_id, device, cap_message(text), task_id)
             .map(|_| ())
+    }
+
+    /// Keeps the answer of a finished task; the id follows from the task's.
+    pub fn keep_reply(
+        &self,
+        agent_id: &str,
+        task_id: &str,
+        device: &str,
+        text: &str,
+    ) -> JobResult<()> {
+        let reply_id = format!("reply-{task_id}");
+        self.keep(agent(agent_id), &reply_id, device, text, Some(task_id))
+    }
+
+    /// Keeps the question a phone asked, not yet linked to its task.
+    pub fn keep_phone_question(
+        &self,
+        task_id: &str,
+        device: &str,
+        question: &str,
+    ) -> JobResult<()> {
+        self.keep(
+            person(),
+            &format!("phone-{task_id}"),
+            device,
+            question,
+            None,
+        )
+    }
+
+    /// Keeps a question and its answer that no task ran for. Each is kept even when the other fails; `failed` hears it.
+    pub fn keep_exchange(
+        &self,
+        agent_id: &str,
+        message_id: &str,
+        device: &str,
+        question: &str,
+        answer: &str,
+        failed: impl Fn(JobError),
+    ) {
+        if let Err(error) = self.keep(person(), message_id, device, question, None) {
+            failed(error);
+        }
+        let reply_id = format!("{message_id}-reply");
+        if let Err(error) = self.keep(agent(agent_id), &reply_id, device, answer, None) {
+            failed(error);
+        }
+    }
+
+    /// [`keep_exchange`](Self::keep_exchange) under a fresh message id, for a question answered
+    /// while agent requests are on, on a computer that has a device id. `on` is the switch.
+    pub fn keep_fresh_exchange(
+        &self,
+        agent_id: &str,
+        on: bool,
+        device: impl FnOnce() -> Option<String>,
+        question: &str,
+        answer: &str,
+        failed: impl Fn(JobError),
+    ) {
+        if !on {
+            return;
+        }
+        let Some(device) = device() else {
+            return;
+        };
+        match fresh_message_id() {
+            Ok(id) => self.keep_exchange(agent_id, &id, &device, question, answer, failed),
+            Err(error) => failed(error),
+        }
+    }
+
+    /// Refuses with `stopped` while the owner has stopped all automation, and when that cannot be read.
+    pub fn require_not_stopped(&self, stopped: &str) -> Result<(), TaskError> {
+        match self.with(automation_stop) {
+            Ok(stop) if !stop.stopped => Ok(()),
+            Ok(_) => Err(TaskError::new("automation_stopped", stopped)),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Links `message` to the task it opened and, the first time, records the task's links and

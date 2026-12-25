@@ -16,14 +16,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::act_params::{AcceptError, AcceptResult, Mode};
-use crate::device::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
-use crate::intent::{INTENT_SCHEMA_VERSION, Intent};
-use crate::principal::{PRINCIPAL_SCHEMA_VERSION, Principal};
-use crate::task::{
-    TASK_ENVELOPE_SCHEMA_VERSION, TaskEnvelope, TaskStatus, UTTERANCE_REF_SCHEMA_VERSION,
-    UtteranceRef,
-};
-use crate::{EngineTrigger, IntentSource, PrincipalKind};
+use crate::device::{DevicePlatform, DeviceRef};
+use crate::principal::{PRINCIPAL_SCHEMA_VERSION, Principal, PrincipalKind};
+use crate::task::{NewTask, TaskEnvelope};
+use crate::{EngineTrigger, IntentSource};
 
 /// The `policy_ref` of an engine-started task.
 pub const POLICY_REF: &str = "agent-engine/v1";
@@ -162,6 +158,46 @@ pub fn local_platform() -> DevicePlatform {
     }
 }
 
+/// A record of something that already happened in a host surface (kind `kind`), as an accepted
+/// task of this computer. `payload` names it by `session` or `request`.
+pub fn build_host_event_envelope(
+    kind: &str,
+    payload: &Value,
+    device_id: Option<String>,
+    subject: &str,
+    policy_ref: &str,
+    fallback: &str,
+) -> TaskEnvelope {
+    let about = payload
+        .get("session")
+        .or_else(|| payload.get("request"))
+        .and_then(Value::as_str)
+        .unwrap_or(fallback);
+    let key = format!("{kind}:{about}");
+    let device = device_id.unwrap_or_else(|| fallback.to_string());
+    NewTask {
+        kind: kind.to_string(),
+        conversation_id: key.clone(),
+        utterance_id: key.clone(),
+        origin: Principal {
+            schema_version: PRINCIPAL_SCHEMA_VERSION,
+            kind: PrincipalKind::LocalClient,
+            subject: subject.to_string(),
+            connection: None,
+        },
+        source: IntentSource::Direct {
+            chat: payload["chat"].as_str().unwrap_or("").to_string(),
+            device: device.clone(),
+            message_id: key.clone(),
+            quote: String::new(),
+        },
+        target_device: DeviceRef::unnamed(device, local_platform()),
+        idempotency_key: key,
+        policy_ref: policy_ref.to_string(),
+    }
+    .envelope()
+}
+
 /// The task envelope the engine submits for one occurrence: the engine source, the engine's own principal, this computer as the
 /// target. The idempotency key is `engine:<occurrence>` and the utterance id is its digest, so one occurrence is one task.
 #[must_use]
@@ -183,47 +219,22 @@ pub fn build_envelope(
         &digest[16..20],
         &digest[20..32]
     );
-    TaskEnvelope {
-        schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
-        task_id: String::new(),
+    NewTask {
         kind: crate::act_params::ENGINE_KIND.to_string(),
         conversation_id: utterance_id.clone(),
-        utterance: UtteranceRef {
-            schema_version: UTTERANCE_REF_SCHEMA_VERSION,
-            utterance_id,
-            generation: 1,
+        utterance_id,
+        origin: Principal::local_client(ENGINE_SUBJECT, device_id.clone()),
+        source: IntentSource::Engine {
+            trigger,
+            rule_id: rule_id.to_string(),
+            rule_revision: revision,
+            occurrence_key: occurrence.to_string(),
         },
-        origin: Principal {
-            schema_version: PRINCIPAL_SCHEMA_VERSION,
-            kind: PrincipalKind::LocalClient,
-            subject: ENGINE_SUBJECT.to_string(),
-            connection: Some(device_id.clone()),
-        },
-        context_refs: Vec::new(),
-        authority: None,
-        intent: Intent {
-            schema_version: INTENT_SCHEMA_VERSION,
-            source: IntentSource::Engine {
-                trigger,
-                rule_id: rule_id.to_string(),
-                rule_revision: revision,
-                occurrence_key: occurrence.to_string(),
-            },
-        },
-        target_device: DeviceRef {
-            schema_version: DEVICE_REF_SCHEMA_VERSION,
-            device_id,
-            platform,
-            display_name: None,
-        },
+        target_device: DeviceRef::unnamed(device_id, platform),
         idempotency_key,
-        deadline_ms: None,
         policy_ref: POLICY_REF.to_string(),
-        owner_epoch: 0,
-        status: TaskStatus::Accepted,
-        checkpoint_ref: None,
-        output_refs: Vec::new(),
     }
+    .envelope()
 }
 
 /// The task body: the envelope as JSON with `params` set to the recipe and the host-made `seal` (of [`seal_text`]).
@@ -237,6 +248,30 @@ pub fn build_params(envelope: &TaskEnvelope, recipe: &str, seal: &str) -> Accept
         );
     }
     Ok(body)
+}
+
+/// [`build_envelope`] for this computer, sealed by the host (`seal` answers its MAC over [`seal_text`]).
+/// A computer with no device id is refused `no_device_id` with the host's wording in `device_id`.
+pub fn sealed_body(
+    trigger: EngineTrigger,
+    rule_id: &str,
+    revision: u64,
+    occurrence: &str,
+    recipe: &str,
+    device_id: Result<String, &str>,
+    seal: impl FnOnce(&str) -> AcceptResult<String>,
+) -> AcceptResult<Value> {
+    let device_id = device_id.map_err(|message| AcceptError::new("no_device_id", message))?;
+    let envelope = build_envelope(
+        trigger,
+        rule_id,
+        revision,
+        occurrence,
+        device_id,
+        local_platform(),
+    );
+    let seal = seal(&seal_text(&envelope, recipe)?)?;
+    build_params(&envelope, recipe, &seal)
 }
 
 /// One card of a brief, cleaned and capped.
@@ -300,4 +335,25 @@ pub fn parse_brief_cards(text: &str) -> Result<Vec<BriefCard>, ()> {
         cards.push(BriefCard { index, finding });
     }
     Ok(cards)
+}
+
+#[cfg(test)]
+mod sealed_body_tests {
+    use super::*;
+
+    #[test]
+    fn no_device_id_is_refused_before_anything_is_sealed() {
+        let error = sealed_body(
+            EngineTrigger::Schedule,
+            "rule",
+            1,
+            "occurrence",
+            "brief",
+            Err("no id here"),
+            |_| panic!("sealed"),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "no_device_id");
+        assert_eq!(error.message, "no id here");
+    }
 }

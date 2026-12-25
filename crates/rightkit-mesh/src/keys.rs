@@ -82,7 +82,7 @@ impl KeyExchange {
         send: &mut iroh::endpoint::SendStream,
         recv: &mut iroh::endpoint::RecvStream,
     ) -> Result<(), MeshError> {
-        if self.trust.peer(&peer).is_none() {
+        if self.trust.peer(&peer)?.is_none() {
             return Err(MeshError::NotPaired);
         }
         let (offer, _): (Offer, _) = read_frame(recv, 0).await?;
@@ -126,7 +126,7 @@ impl KeyExchange {
     /// keys. If the other side's offer wins a simultaneous dial, wait briefly for it to arrive.
     pub async fn exchange(&self, connection: &Connection) -> Result<PairKeys, MeshError> {
         let peer = *connection.remote_id().as_bytes();
-        if self.trust.peer(&peer).is_none() {
+        if self.trust.peer(&peer)?.is_none() {
             return Err(MeshError::NotPaired);
         }
         let before = self.newest_epoch(&peer);

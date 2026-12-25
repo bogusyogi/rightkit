@@ -1,7 +1,17 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from a host, not compiled: `admin_cli::change_admin_right` (revoke, then change) and `device_params::{role_set_params, phone_access_params}`.
 
+- Additive, moved from an app, not compiled: `tunnel::MeshCommand`. **Breaking:** `pair_cli::Stopped` gains `Unknown`; a join answered without a pairing id now stops as that, with `Why::NoPairingId`, not as `Stopped::Refused`. The host still words it.
+- Additive, moved from an app, not compiled: `pair_cli::{DeviceCommand, BadDevice, JoinState, join_state, DEVICE_METHODS, UNSEEN_AFTER, JOIN_WAIT}` and `admin_cli::{AdminCommand, BadAdmin, RunRequest, route, take_askpass_nonce}`; `admin_cli::ServiceVerb` is on every platform.
+- Additive, moved from an app (bogusyogi/prana#774): `admin_cli::bundled_cli` and `admin_cli::revoke_before_admin_change`. Not compiled.
+- Additive, written, not compiled: owner phone rules in `policy` (`owner_phone`, `owner_phone_gate`, `trim_owner_phone_hello`, `owner_phone_listed`); the one-at-a-time answer check comes from `rightkit-owner-approvals`.
+- `admin_cli`, `pair_cli`, `tunnel::connect` and `OwnerKeyService` for `WindowsService`, from the app; written, not compiled.
+- **Behaviour:** a device registry that was kept and is gone is an error in `RegistryStore::load` and `update`, no longer an empty registry. A marker file (`<registry>.present`) is written with the registry; a registry without one loads and is marked. New `RegistryStore::reset` forgets every device on purpose. `relay_admit_host::AdmitFile::publish` changes neither file and returns the error when the registry cannot be read. Not compiled, not tested.
+- Additive. `host_support::active_device_rows`, from the app; written, not compiled.
+- Additive. `join_admission::{PreparedSecrets, PendingAdmissions, redeem_prepared}`: the single-use join secrets and waiting signed admissions of a host, from the app; written, not compiled.
+- Additive. `host_support::{admitted_relay, mailbox_id, learned_relay, keep_learned_relay, host_label}` and `policy::{is_phone_platform, is_phone, is_own_computer, is_owner_role}`, from the app; written, not compiled.
 - **Breaking:** `DeviceLink::complete_pairing_with_grant` refuses a grant whose relay differs from the relay it is given, including a grant without one; 0.1.4 accepted it. `PairEnrol` gains the public field `relay`.
 - `pair_hooks::{PairHooks, PairHost}`: what a host does at each step of a pairing it offers (record the joiner, admit it, refuse an unsigned guest, confirm or revoke at the end), from the app.
 - `pair_session::{PairingSlot, OfferPlan, open_offer}`, `join_request::{status_answer, pending_answer, publishable}`, `join_token::redeem_relay`, `relay_repair`, `revoke::revoke_and_tell`, `link_inbound::outgoing_request` and `linux_install::guest_offer`, from the app. Not compiled.

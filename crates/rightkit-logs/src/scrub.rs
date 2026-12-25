@@ -6,6 +6,7 @@
 //! that can carry home directories, e-mail addresses, credentials or quoted
 //! user content.
 
+use crate::secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -574,6 +575,13 @@ fn scrub_report_inner(
         }
     }
     out.push_str(&scrub_word(&word, options, truncated, &mut counts));
+    // Last, so the markers above stand: the shared table takes what spans words (a key block, a
+    // quoted value) and the shapes and names the rules above do not know.
+    let found = secrets::find(out.as_bytes(), |value, _| {
+        value.len() >= 8 && !value.starts_with(b"tok_")
+    });
+    counts.credential += found.len() as u64;
+    let out = secrets::replace(&out, &found, false, |_| "[redacted:credential]");
     (out, counts)
 }
 
@@ -714,7 +722,7 @@ fn scrub_word(
         return "[redacted:email]".into();
     }
     if looks_like_credential(word) {
-        if looks_like_telegram_token(word) {
+        if secrets::is_telegram_token(word) {
             counts.telegram_token += 1;
         } else {
             counts.credential += 1;
@@ -857,7 +865,7 @@ fn looks_like_credential(word: &str) -> bool {
     if word.len() >= 20 && word.starts_with("or-") && word.chars().any(|c| c.is_ascii_digit()) {
         return true;
     }
-    if looks_like_telegram_token(word) {
+    if secrets::is_telegram_token(word) {
         return true;
     }
     // Long opaque blobs: hex or base64-ish runs of 32+ characters.
@@ -867,19 +875,6 @@ fn looks_like_credential(word: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_' | '='))
         && word.chars().any(|c| c.is_ascii_digit())
         && word.chars().any(|c| c.is_ascii_alphabetic())
-}
-
-/// Bot token shape `<numeric id>:<secret>`, as issued for Telegram bots.
-fn looks_like_telegram_token(word: &str) -> bool {
-    let Some((id, secret)) = word.split_once(':') else {
-        return false;
-    };
-    id.len() >= 6
-        && id.chars().all(|c| c.is_ascii_digit())
-        && secret.len() >= 20
-        && secret
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn looks_like_ipv4(word: &str) -> bool {

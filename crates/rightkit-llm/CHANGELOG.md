@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 (unpublished)
+
+- The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths). Not compiled.
+
 ## 0.9.0
 - Fixed: a chat-completions reply that the provider ended with an error (an `error` object or `finish_reason: "error"`) was accepted as a finished answer. It is now an error; streamed text stays with the caller, and an unstreamed reply returns it in `IncompleteOutput`. Not compiled.
 - Fixed: with a thinking-block binding set, the Anthropic client removed the thinking of the same model's earlier replies from every request, because it compared the reply's host with the word "anthropic". It now compares hosts, so only another model's or another host's thinking is removed. New `history_transform::origin_provider`. Not compiled.

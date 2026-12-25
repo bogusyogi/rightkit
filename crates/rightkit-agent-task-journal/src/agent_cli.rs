@@ -165,18 +165,6 @@ pub fn tool_server_spec<'a>(
     Some(spec)
 }
 
-fn remove_whole(path: &Path) -> std::io::Result<()> {
-    let report = rightkit_fs::remove_tree(path, &rightkit_fs::RemoveOptions::new())
-        .map_err(std::io::Error::from)?;
-    if report.retained > 0 {
-        return Err(std::io::Error::other(format!(
-            "{} entries could not be removed",
-            report.retained
-        )));
-    }
-    Ok(())
-}
-
 /// A private folder for one run under `root`, removed on drop. Folders a dead run left are swept
 /// first. `removed` hears how the removal went.
 pub struct RunScratch {
@@ -203,7 +191,7 @@ impl RunScratch {
 
 impl Drop for RunScratch {
     fn drop(&mut self) {
-        (self.removed)(remove_whole(&self.dir));
+        (self.removed)(rightkit_fs::remove_tree_fully(&self.dir));
     }
 }
 

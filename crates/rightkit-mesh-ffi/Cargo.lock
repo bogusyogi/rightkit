@@ -1989,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-approvals"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-fs",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-child-process"
-version = "0.5.20"
+version = "0.5.21"
 dependencies = [
  "libc",
  "windows",
@@ -2038,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-logs"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -2046,6 +2046,7 @@ dependencies = [
  "rightkit-fs",
  "serde",
  "serde_json",
+ "url",
  "windows-sys 0.61.2",
 ]
 

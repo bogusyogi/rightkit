@@ -419,6 +419,41 @@ impl WindowsService {
     }
 }
 
+/// The service as the one that holds the owner-approval keys.
+impl rightkit_owner_approvals::OwnerKeyService for WindowsService {
+    fn owner_keys(
+        &self,
+    ) -> std::result::Result<Option<Vec<rightkit_owner_approvals::OwnerKeyEntry>>, String> {
+        self.owner_keys().map_err(|e| e.message)
+    }
+
+    fn service_installed(&self) -> bool {
+        self.service_image().is_file()
+    }
+
+    fn change_owner_keys(&self, args: &str) -> std::result::Result<(), String> {
+        self.owner_keys_change(args).map_err(|e| e.message)
+    }
+
+    fn phone_keys(
+        &self,
+    ) -> std::result::Result<Vec<(String, String, bool)>, rightkit_owner_approvals::PhoneError>
+    {
+        self.enrolled_keys()
+    }
+
+    fn verify_phone_signature(
+        &self,
+        phone_id: &str,
+        computer_id: &str,
+        key_id: &str,
+        message: &[u8],
+        signature_hex: &str,
+    ) -> std::result::Result<(), rightkit_owner_approvals::PhoneError> {
+        self.verify_signature(phone_id, computer_id, key_id, message, signature_hex)
+    }
+}
+
 impl Elevator for WinElevator {
     fn mode(&self) -> &'static str {
         "service"

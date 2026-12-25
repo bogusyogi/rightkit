@@ -191,11 +191,7 @@ fn settings_out_of_reach(folder: &Path, timeout: Duration) -> io::Result<Vec<u8>
     )?;
     // Status 1: none is set.
     if output.timed_out || output.stdout.truncated || !matches!(output.status.code(), Some(0 | 1)) {
-        let said = String::from_utf8_lossy(&output.stderr.bytes);
-        return Err(io::Error::other(format!(
-            "git could not list its config: {}",
-            said.trim()
-        )));
+        return Err(listing_failed("its config", &output.stderr.bytes));
     }
     Ok(output.stdout.bytes)
 }
@@ -365,10 +361,25 @@ fn filtered(filter: &str) -> io::Error {
 }
 
 fn unlisted(said: &[u8]) -> io::Error {
-    io::Error::other(format!(
-        "git could not list the files a filter may cover: {}",
-        String::from_utf8_lossy(said).trim()
-    ))
+    listing_failed("the files a filter may cover", said)
+}
+
+fn listing_failed(what: &str, said: &[u8]) -> io::Error {
+    io::Error::other(listing_message(what, said))
+}
+
+/// git's own words, except where they mislead: inside the sandbox the drive a folder is on can
+/// refuse to name itself, and git reports that as a working folder it cannot read.
+fn listing_message(what: &str, said: &[u8]) -> String {
+    let said = String::from_utf8_lossy(said);
+    let why = said.trim();
+    if cfg!(windows) && why.contains("Unable to read current working directory") {
+        return format!(
+            "git could not list {what}: Windows did not let the sandboxed git resolve the drive \
+             this folder is on ({why})"
+        );
+    }
+    format!("git could not list {what}: {why}")
 }
 
 /// The filters `listed` gives a command to: each setting as the key, a line feed and the value, ended
@@ -466,11 +477,7 @@ fn users_config(folder: &Path, timeout: Duration) -> io::Result<Vec<PathBuf>> {
     let output = run_git_read(folder, asked, &options)?;
     // Status 1: nothing is set.
     if output.timed_out || output.stdout.truncated || !matches!(output.status.code(), Some(0 | 1)) {
-        let said = String::from_utf8_lossy(&output.stderr.bytes);
-        return Err(io::Error::other(format!(
-            "git could not list its config: {}",
-            said.trim()
-        )));
+        return Err(listing_failed("its config", &output.stderr.bytes));
     }
     Ok(users_files(&output.stdout.bytes))
 }
@@ -912,5 +919,22 @@ mod tests {
             .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
         assert!(error.to_string().contains("git cannot change"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod listing_message_tests {
+    use super::listing_message;
+
+    #[test]
+    fn git_s_words_are_kept_and_the_drive_is_named_on_windows() {
+        let said = b"fatal: Unable to read current working directory: Permission denied\n";
+        let message = listing_message("its config", said);
+        assert!(message.contains("Permission denied"), "{message}");
+        assert_eq!(
+            message.contains("resolve the drive"),
+            cfg!(windows),
+            "{message}"
+        );
     }
 }

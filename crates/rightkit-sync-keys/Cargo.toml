@@ -24,16 +24,19 @@ runtime = [
     "dep:rightkit-time",
     "dep:serde_json",
 ]
+# `report` module: the `sync.status` and `sync.drive.check` answers read back, for a command line.
+report = ["dep:serde_json", "dep:rightkit-app-cli"]
 
 [dependencies]
 rightkit-credentials = { version = "0.5.0", path = "../rightkit-credentials" }
 rightkit-identity = { version = "0.1.1", path = "../rightkit-identity" }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
 serde_json = { version = "1.0.154", optional = true }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli", optional = true }
 thiserror = "2"
 getrandom = "0.4"
 zeroize = "1.9"

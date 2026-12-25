@@ -15,6 +15,7 @@ use crate::chat_confirm::{APPROVAL_ID_PREFIX, ChatConfirms, ConfirmConfig, Submi
 use crate::phone_admin::{Admin, AdminState, Elevator};
 use crate::phone_attachment::HeldAttachment;
 use crate::phone_typing;
+use crate::policy::is_phone_platform;
 
 pub use crate::phone_policy::{
     ASK_WAIT, Access, Answer, AskCard, Asks, Caller, Change, FILES_CHUNK_BYTES, FILES_MAX_BYTES,
@@ -433,7 +434,7 @@ impl Phone {
         if !admin_sig::enrolled_for(&self.admin_root, &caller.device_id)? {
             return Err(self.not_enrolled());
         }
-        let phone = matches!(caller.platform.as_str(), "ios" | "android");
+        let phone = is_phone_platform(&caller.platform);
         self.host.browser(
             &BrowserCall {
                 device_id: &caller.device_id,
@@ -785,7 +786,8 @@ impl Phone {
         self.need_admin(caller)?;
         let id = str_param(params, "id")?;
         Self::kind_ok(id, approval)?;
-        if approval && held_grant(params)? == "deny" {
+        if approval && rightkit_owner_approvals::phone_challenge::one_time_answer(params)? == "deny"
+        {
             self.confirms.deny(&caller.device_id, id)?;
             return Ok(json!({ "state": "denied" }));
         }
@@ -936,32 +938,4 @@ pub(crate) fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
-}
-
-fn held_grant(params: &Value) -> Result<&str, PhoneError> {
-    let word = params
-        .get("answer")
-        .or_else(|| params.get("grant"))
-        .and_then(Value::as_str)
-        .map(|word| {
-            if word == "always_here" {
-                "always"
-            } else {
-                word
-            }
-        })
-        .unwrap_or("once");
-    if !["once", "conversation", "always", "deny"].contains(&word) {
-        return Err(PhoneError::new(
-            "bad_answer",
-            "answer must be once, conversation, always or deny",
-        ));
-    }
-    if word != "once" && word != "deny" {
-        return Err(PhoneError::new(
-            "scope_wide_refused",
-            "sending and running are approved one at a time; a whole-conversation or always answer is not accepted for them",
-        ));
-    }
-    Ok(word)
 }

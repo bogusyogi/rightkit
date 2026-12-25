@@ -271,20 +271,32 @@ impl CommandChannel {
             Some(command) if self.policy.is_owner_command(&command.name) => {
                 Outcome::Rejected("owner_channel_required")
             }
-            Some(command) => match host.text_command(&command, text) {
-                Some(outcome) => outcome,
-                None => self.gated(&command, false, host),
+            Some(command) => match self.policy.refusal(&command, false) {
+                Some(reason) => Outcome::Rejected(reason),
+                None => host
+                    .text_command(&command, text)
+                    .unwrap_or_else(|| host.apply(&command)),
             },
         }
+    }
+
+    /// A command file's bytes; `None` for one that cannot be read or is far above what a command may be, its owner
+    /// wrapping included.
+    fn read_command(&self, file: &Path) -> Option<Vec<u8>> {
+        let cap = self.limits.max_bytes.saturating_mul(4).max(64 * 1024);
+        let size = fs::metadata(file).ok()?.len();
+        (size <= u64::try_from(cap).unwrap_or(u64::MAX)).then(|| fs::read(file).ok())?
     }
 
     fn run_owner_command(&self, text: &str, host: &impl CommandHost) -> Option<Outcome> {
         let command = self
             .parse(text)
             .filter(|command| self.policy.is_owner_command(&command.name))?;
-        Some(match host.owner_text_command(&command, text) {
-            Some(outcome) => outcome,
-            None => self.gated(&command, true, host),
+        Some(match self.policy.refusal(&command, true) {
+            Some(reason) => Outcome::Rejected(reason),
+            None => host
+                .owner_text_command(&command, text)
+                .unwrap_or_else(|| host.apply(&command)),
         })
     }
 
@@ -293,7 +305,13 @@ impl CommandChannel {
         let pending = folder.pending(self.max_pending);
         let handled = !pending.is_empty();
         for PendingCommand { path: file, stem } in pending {
-            let outcome = match fs::read(&file).ok() {
+            let bytes = self.read_command(&file);
+            // Taken before it runs: a result that cannot be written must not make the command run again.
+            if let Err(error) = fs::remove_file(&file) {
+                (self.fault)(ChannelFault::RequestRemove, &error.to_string());
+                continue;
+            }
+            let outcome = match bytes {
                 None => Outcome::Rejected("unreadable"),
                 Some(bytes) => match host.owner_text(&bytes) {
                     Some(text) => self
@@ -302,11 +320,7 @@ impl CommandChannel {
                     None => Outcome::Rejected("owner_channel_required"),
                 },
             };
-            if self.write_result(&folder, &stem, &outcome) {
-                if let Err(error) = fs::remove_file(&file) {
-                    (self.fault)(ChannelFault::RequestRemove, &error.to_string());
-                }
-            }
+            self.write_result(&folder, &stem, &outcome);
         }
         handled
     }
@@ -439,5 +453,75 @@ mod tests {
         };
         assert_eq!(POLICY.refusal(&quit, false), Some("owner_channel_required"));
         assert_eq!(POLICY.refusal(&quit, true), None);
+    }
+
+    /// Counts what it is asked to run; a command file is taken as written.
+    #[derive(Default)]
+    struct Counting(std::cell::Cell<u32>);
+
+    impl CommandHost for Counting {
+        fn owner_text(&self, bytes: &[u8]) -> Option<String> {
+            String::from_utf8(bytes.to_vec()).ok()
+        }
+        fn text_command(&self, _: &HubCommand, _: &str) -> Option<Outcome> {
+            None
+        }
+        fn owner_text_command(&self, _: &HubCommand, _: &str) -> Option<Outcome> {
+            None
+        }
+        fn apply(&self, _: &HubCommand) -> Outcome {
+            self.0.set(self.0.get() + 1);
+            Outcome::Rejected("counted")
+        }
+        fn engine_running(&self) -> bool {
+            false
+        }
+        fn engine_take(&self) -> Option<Value> {
+            None
+        }
+        fn engine_done(&self, _: Value) -> Result<(), String> {
+            Ok(())
+        }
+        fn state_json(&self) -> String {
+            String::new()
+        }
+        fn question(&self, _: &str, _: &Value, _: &Value) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn a_command_runs_once_when_its_result_cannot_be_written() {
+        let folder = tempfile::tempdir().expect("folder");
+        let channel = CommandChannel {
+            policy: POLICY,
+            limits: CommandLimits {
+                max_bytes: 1024,
+                max_elements: 8,
+                max_depth: 4,
+                max_list_items: 8,
+                max_item_bytes: 64,
+            },
+            max_pending: 4,
+            result_kept: Duration::from_secs(60),
+            stamped_prefix: "stamp.",
+            fresh_within: Duration::from_secs(60),
+            confirm_thread: "confirm",
+            confirm: |_| Ok(()),
+            wake: || {},
+            fault: |_, _| {},
+            queues: CommandQueues::new(),
+        };
+        // A file where the results folder should be.
+        std::fs::write(folder.path().join("results"), "").expect("block");
+        std::fs::write(
+            folder.path().join("1.json"),
+            r#"{"command":"set","key":"colour","value":"red"}"#,
+        )
+        .expect("command");
+        let host = Counting::default();
+        channel.drain_files(folder.path(), &host);
+        channel.drain_files(folder.path(), &host);
+        assert_eq!(host.0.get(), 1);
     }
 }

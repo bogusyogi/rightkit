@@ -103,6 +103,12 @@ pub trait SettingsBackend: Send + Sync {
         self.patch(&mut |current| edit(current).map(|(decision, _)| decision))
     }
 
+    /// Whether a document is stored but nothing can be read from it or its backup. [`SettingsBackend::load`] then
+    /// answers `None`, the same as for no document. The default: never.
+    fn damaged(&self) -> bool {
+        false
+    }
+
     /// Whether the stored document is over a size limit this backend enforces, without reading it.
     /// [`crate::Store`] asks before `load` so an oversized document can be refused read-only (see
     /// [`crate::StoreOptions::on_refused`]). The default: no limit.
@@ -459,6 +465,13 @@ impl SettingsBackend for FileBackend {
             Doc::Corrupt => self.refuse_if_strict().and_then(|()| self.backup()),
             Doc::Missing => self.backup(),
         }
+    }
+
+    fn damaged(&self) -> bool {
+        matches!(
+            read_file(&self.path, self.format, self.utf8_bom, self.max_bytes),
+            Ok(Doc::Corrupt)
+        ) && !matches!(self.backup(), Ok(Some(_)))
     }
 
     fn stamp(&self) -> Result<Option<String>, Error> {

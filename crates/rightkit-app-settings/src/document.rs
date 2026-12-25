@@ -130,6 +130,11 @@ impl Document {
         Ok(self.backend.load()?.map(state_of))
     }
 
+    /// Whether a document is stored but unreadable, which [`Document::get`] answers as `None`.
+    pub(crate) fn damaged(&self) -> bool {
+        self.backend.damaged()
+    }
+
     /// Replace the whole document with `value` (a JSON object), stored under `version`.
     ///
     /// With `expected_revision` the write fails with [`Error::Conflict`] unless the committed

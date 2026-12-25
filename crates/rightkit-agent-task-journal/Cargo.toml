@@ -17,7 +17,7 @@ path = "src/lib.rs"
 [features]
 default = []
 mesh-sync = ["dep:rightkit-mesh"]
-drive-sync = ["mesh-sync", "dep:rightkit-sync", "dep:rightkit-time"]
+drive-sync = ["mesh-sync", "dep:rightkit-sync"]
 # `broker`: the per-run tool service of an agent run, its MCP server process and the stop of what the run started.
 tool-broker = [
     "dep:rightkit-child-process",
@@ -29,6 +29,8 @@ tool-broker = [
 ]
 # `agent_cli`: one bounded run of the person's command-line agent, with its launch presets and scratch folder.
 cli-run = ["dep:rightkit-llm"]
+# `task_methods`: the task, agent and thread methods as an engine serves them.
+engine-methods = ["dep:rightkit-engine-host"]
 # `replay`: the journal as the device link's replay store.
 link-replay = ["dep:rightkit-device-link-core"]
 
@@ -37,13 +39,16 @@ rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-ta
 rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, features = ["store"] }
 # The journal's schema migrations and version check (`schema.rs`); the same crate and features the job store links, so one SQLite.
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
+# The params and refusals of an engine's method table (`task_methods.rs`, feature `engine-methods`).
+rightkit-engine-host = { version = "0.2.3", path = "../rightkit-engine-host", optional = true }
 # `digest::hex` / `digest::unhex` for the stored request hash (`link.rs`); private atomic writes for `breaker.rs`.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"] }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # The record store for device sync (`record_store.rs`, feature `mesh-sync`): `rightkit_mesh::RecordStore`. Optional, so the default journal does not link the network stack.
 rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, optional = true }
-# The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`) and its clock.
+# The sync backend the journal carrier drives (`carrier.rs`, feature `drive-sync`).
 rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, optional = true }
-rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
+# The age of a queued task (`host.rs`) and the carrier's clock.
+rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
 # The pause between polls of a relayed run (`relay.rs`).
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 # Message ids (`owner_thread.rs`).
@@ -62,3 +67,7 @@ rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", default-features =
 rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.154"
+
+[dev-dependencies]
+# A real device registry file under the carrier's tests (`carrier.rs`).
+rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, features = ["devicelink"] }

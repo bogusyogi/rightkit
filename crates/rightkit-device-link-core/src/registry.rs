@@ -5,9 +5,13 @@
 //! read-modify-write under an exclusive file lock (`registry.lock` beside the file), so two
 //! processes writing at once keep both updates. Every authorization re-reads the file, so a
 //! revocation made by another process (the CLI, a UI) takes effect on the next request.
+//!
+//! A small marker file beside the registry (`<file>.present`) says that a registry was kept here. With
+//! it, a missing registry is a loss and an error; without it, a first start. Forgetting every device
+//! on purpose goes through [`RegistryStore::reset`], which removes both.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use rightkit_device_link_types::registry::{
@@ -36,13 +40,30 @@ impl RegistryStore {
         Self { path }
     }
 
-    /// A missing file is an empty registry. An unreadable or unknown-version file is an
-    /// error: guessing could drop a revocation.
+    /// Where no registry was ever kept, this is an empty registry. A registry that was kept and is
+    /// gone, an unreadable file and an unknown version are errors: guessing could drop a revocation.
     pub fn load(&self) -> Result<Registry, LinkError> {
-        let bytes = match std::fs::read(&self.path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Registry::default()),
-            Err(e) => return Err(LinkError::Store(e.to_string())),
+        let Some(registry) = self.read()? else {
+            return Ok(Registry::default());
+        };
+        self.adopt();
+        Ok(registry)
+    }
+
+    /// The stored registry; `None` where none was ever kept.
+    fn read(&self) -> Result<Option<Registry>, LinkError> {
+        let mut found = read_file(&self.path)?;
+        if found.is_none() && self.is_marked()? {
+            // Another process may have written the first registry between the two looks.
+            found = read_file(&self.path)?;
+            if found.is_none() {
+                return Err(LinkError::Store(
+                    "the device registry was kept here and is gone".to_string(),
+                ));
+            }
+        }
+        let Some(bytes) = found else {
+            return Ok(None);
         };
         let registry: Registry =
             serde_json::from_slice(&bytes).map_err(|e| LinkError::Store(e.to_string()))?;
@@ -56,7 +77,67 @@ impl RegistryStore {
         {
             return Err(LinkError::Store("unknown record version".to_string()));
         }
-        Ok(registry)
+        Ok(Some(registry))
+    }
+
+    fn marker(&self) -> PathBuf {
+        let mut name = self.path.clone().into_os_string();
+        name.push(".present");
+        PathBuf::from(name)
+    }
+
+    fn is_marked(&self) -> Result<bool, LinkError> {
+        self.marker()
+            .try_exists()
+            .map_err(|e| LinkError::Store(e.to_string()))
+    }
+
+    fn mark(&self) -> Result<(), LinkError> {
+        if self.is_marked()? {
+            return Ok(());
+        }
+        write_file(&self.marker(), b"1\n")
+    }
+
+    /// Mark a registry written before the marker existed. Best effort and under the write lock, so it
+    /// cannot put a marker back behind a reset; when it cannot, the next load or update does it.
+    fn adopt(&self) {
+        if self.is_marked().unwrap_or(true) {
+            return;
+        }
+        if let Ok(_lock) = self.lock(Duration::ZERO)
+            && self.path.exists()
+        {
+            let _ = self.mark();
+        }
+    }
+
+    /// Forget every device on purpose: the next load is an empty registry, not a lost one. The marker
+    /// goes first, so a crash in between leaves the registry whole; call it again then.
+    pub fn reset(&self) -> Result<(), LinkError> {
+        let _lock = self.lock(LOCK_WAIT)?;
+        for path in [&self.marker(), &self.path] {
+            match std::fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    return Err(LinkError::Store(e.to_string()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn lock(&self, timeout: Duration) -> Result<rightkit_fs::FileLock, LinkError> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| LinkError::Store(e.to_string()))?;
+        }
+        let options = rightkit_fs::LockOptions {
+            timeout,
+            poll: Duration::from_millis(20),
+            label: "device-registry".into(),
+        };
+        rightkit_fs::FileLock::acquire(&self.path.with_extension("lock"), &options)
+            .map_err(|_| LinkError::Store("the registry is busy in another process".to_string()))
     }
 
     /// A guest's successful call: renews its idle window and "last seen" in the host app > Guests.
@@ -98,37 +179,131 @@ impl RegistryStore {
         &self,
         change: impl FnOnce(&mut Registry) -> Result<R, LinkError>,
     ) -> Result<R, LinkError> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| LinkError::Store(e.to_string()))?;
-        }
-        let options = rightkit_fs::LockOptions {
-            timeout: Duration::from_secs(3),
-            poll: Duration::from_millis(20),
-            label: "device-registry".into(),
-        };
-        let _lock = rightkit_fs::FileLock::acquire(&self.path.with_extension("lock"), &options)
-            .map_err(|_| LinkError::Store("the registry is busy in another process".to_string()))?;
-        let mut registry = self.load()?;
+        let _lock = self.lock(LOCK_WAIT)?;
+        let stored = self.read()?;
+        let first = stored.is_none();
+        let mut registry = stored.unwrap_or_default();
         let out = change(&mut registry)?;
         registry.revision += 1;
-        self.save(&registry)?;
+        self.save(&registry, first)?;
         Ok(out)
     }
 
-    fn save(&self, registry: &Registry) -> Result<(), LinkError> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| LinkError::Store(e.to_string()))?;
-        }
+    /// A marker without a registry reads as a loss, so the first registry is written before its marker.
+    /// If that marker then fails, the change still stands and the next load marks it.
+    fn save(&self, registry: &Registry, first: bool) -> Result<(), LinkError> {
         let bytes =
             serde_json::to_vec_pretty(registry).map_err(|e| LinkError::Store(e.to_string()))?;
-        rightkit_fs::atomic_write_with_options(
-            &self.path,
-            rightkit_fs::AtomicWriteOptions {
-                privacy: rightkit_fs::Privacy::OwnerOnlyUnixInheritWindows,
-                ..Default::default()
-            },
-            |file| std::io::Write::write_all(file, &bytes),
-        )
-        .map_err(|e| LinkError::Store(e.to_string()))
+        if first {
+            write_file(&self.path, &bytes)?;
+            let _ = self.mark();
+            return Ok(());
+        }
+        self.mark()?;
+        write_file(&self.path, &bytes)
+    }
+}
+
+const LOCK_WAIT: Duration = Duration::from_secs(3);
+
+fn read_file(path: &Path) -> Result<Option<Vec<u8>>, LinkError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(LinkError::Store(e.to_string())),
+    }
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), LinkError> {
+    rightkit_fs::atomic_write_with_options(
+        path,
+        rightkit_fs::AtomicWriteOptions {
+            privacy: rightkit_fs::Privacy::OwnerOnlyUnixInheritWindows,
+            ..Default::default()
+        },
+        |file| std::io::Write::write_all(file, bytes),
+    )
+    .map_err(|e| LinkError::Store(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_support::{identity, parsed, record, temp_dir};
+
+    fn paired() -> RegistryStore {
+        let store = RegistryStore::new(temp_dir().join("registry.json"));
+        store
+            .update(|registry| {
+                registry
+                    .devices
+                    .push(parsed(&record(&identity(1), json!({}))));
+                Ok(())
+            })
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn a_first_start_is_empty_and_stays_so() {
+        let store = RegistryStore::new(temp_dir().join("registry.json"));
+        assert!(store.load().unwrap().devices.is_empty());
+        assert!(store.load().unwrap().devices.is_empty());
+    }
+
+    #[test]
+    fn a_registry_that_is_gone_is_an_error_and_is_not_written_over() {
+        let store = paired();
+        std::fs::remove_file(&store.path).unwrap();
+        assert!(store.load().is_err());
+        assert!(store.update(|_| Ok(())).is_err());
+        assert!(!store.path.exists());
+    }
+
+    #[test]
+    fn a_broken_or_half_written_registry_is_an_error_and_is_not_written_over() {
+        let store = paired();
+        let whole = std::fs::read(&store.path).unwrap();
+        for bytes in [&b"not a registry"[..], &whole[..whole.len() / 2], &b""[..]] {
+            std::fs::write(&store.path, bytes).unwrap();
+            assert!(store.load().is_err());
+            assert!(store.update(|_| Ok(())).is_err());
+            assert_eq!(std::fs::read(&store.path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn a_registry_from_before_the_marker_loads_and_is_marked() {
+        let store = paired();
+        std::fs::remove_file(store.marker()).unwrap();
+        assert_eq!(store.load().unwrap().devices.len(), 1);
+        assert!(store.marker().exists());
+        std::fs::remove_file(&store.path).unwrap();
+        assert!(store.load().is_err());
+    }
+
+    #[test]
+    fn an_update_keeps_and_marks_a_registry_from_before_the_marker() {
+        let store = paired();
+        std::fs::remove_file(store.marker()).unwrap();
+        store.update(|_| Ok(())).unwrap();
+        assert!(store.marker().exists());
+        assert_eq!(store.load().unwrap().devices.len(), 1);
+    }
+
+    #[test]
+    fn a_reset_is_a_first_start_even_after_a_loss() {
+        for lost in [false, true] {
+            let store = paired();
+            if lost {
+                std::fs::remove_file(&store.path).unwrap();
+            }
+            store.reset().unwrap();
+            assert!(store.load().unwrap().devices.is_empty());
+            store.update(|_| Ok(())).unwrap();
+            assert_eq!(store.load().unwrap().revision, 1);
+        }
     }
 }

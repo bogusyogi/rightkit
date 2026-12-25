@@ -1,7 +1,20 @@
 # Changelog
 
 ## 0.1.6
+- Additive, moved from a host: `pending::{Asker, Heading, heading}`, who a card of waiting requests names and when it counts them. Tests for the grants of a narrow approval. Not compiled or run.
+- Changed before its first release, not compiled: `phone_held::ApprovalLists::ready` has no default. A host that left it out listed schedules and rules while switched off; now it does not compile.
+- Additive, moved from a host, not compiled: `phone_held::ApprovalLists::ready`, the host's switch, asked before every read of the schedule and rule lists.
+- Additive, moved from a host, not compiled: `inbox_queue::{Grant, approval_grants}`, `browser_queue::Offer` and `BrowserCard::{offers, closable}`.
+- Additive, moved from a host: `pending::{Payment::rows, PaymentRow, PaymentLimit}`, what a payment card discloses. Not compiled.
+- Additive, moved from an app, not compiled: `owner_proof::send_change` (ask this computer's key, then send the change) and `owner_proof::approval_answer_params` (the `approval.answer` parameters, with the `os` method signed here).
+- Additive, written, not compiled: `phone_held::route`, the method router over the held, schedule and rule calls.
+- Additive, moved from an app (bogusyogi/prana#774): `OwnerProof::asks_this_computer`, `owner_proof::pin_asks_this_computer` and `HelloOwnerKey::pin_recovery_params`. Not compiled.
+- `HelloOwnerKey` no longer replaces the enrolled key when its status or the local public key cannot be read; it returns the error. Written, not compiled.
 
+- New modules `worker`, `owner_queue`, `browser_queue`, `phone_queue`, `pairing_queue` and `inbox_queue`, moved from a host: the threads that poll the waiting lists, choose the card and carry the owner's answer. `CallFailure` carries the failure text and tells "never reached" from "unknown"; `Engine::poll`; `PinStep`, `Why::text`, `pending::dollars`, `Payment::card_text`; `CardQueue::dismiss_shown` returns the ids it took down. Not compiled or run.
+- Fix (audit rightkit-033-2): `AskQueue::present` answers `Show` again when the number of asks waiting behind the shown one changes; it answered `Keep`, so the card kept a stale count. Not compiled or run.
+- Additive, written, not compiled: `phone_held` (signed phone approvals over a host trait) and the answer words in `phone_challenge`.
+- Additive, moved from an app, written, not compiled: `owner_proof` (the parameters of an owner's change) and, on Windows, `hello_owner_key::HelloOwnerKey` (enrol, bind and sign with the Windows Hello owner-check key through the engine). Written, not compiled.
 - New module `key_file_write` (Unix): the root-owned phone key file change through `sudo`, with the read-back and restore, taken over from the app. Not compiled.
 - New module `pending_queue`, moved from a host: `CardQueue` and `AskQueue` (which waiting request the approval card shows), `UnlockWays`. New module `unlock`: the deny, signed and PIN approval, settings repair and PIN reset calls, confirmed by the engine's reply. Not compiled or run.
 - New module `pending`: the open approval requests (with the ten-minute expiry), payment claims, waiting privileged commands, phone message asks and the decision confirmation check, moved from Pulse's Windows shell.

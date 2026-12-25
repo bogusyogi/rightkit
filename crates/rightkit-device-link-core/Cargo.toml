@@ -24,20 +24,27 @@ rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 # Bounded newline-delimited JSON frames for the pairing channel.
 rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
 # Atomic registry writes, hex, and the cross-process lock.
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest", "lock", "json", "app-dirs"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # The suite folder name the circle state root sits under.
 rightkit-roots = { version = "0.3.0", path = "../rightkit-roots" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.17"
+# Engine failures, receipts and the option rules of the command flows (`admin_cli`, `pair_cli`, `tunnel::connect`).
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 # Bounded waits for the sudo child and the admin pipe.
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The askpass nonce is read and removed from the environment (`admin_cli::take_askpass_nonce`).
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys" }
 
 [target.'cfg(windows)'.dependencies]
 rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
+# The asking account's SID, for the service install.
+rightkit-daemon = { version = "0.9.9", default-features = false, path = "../rightkit-daemon" }
 rightkit-sys = { version = "0.1.0", path = "../rightkit-sys", features = ["windows-api"] }

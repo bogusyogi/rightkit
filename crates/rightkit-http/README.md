@@ -142,7 +142,7 @@ let client = Client::new(ClientConfig::default().address_policy(policy));
 ```
 
 - `deny_ranges` and `deny_if` always win over `allow_if`. Link-local and metadata destinations cannot be allowed by any hook.
-- `allow_if(hosts, pred)` applies only to the exactly listed hosts (compared as the URL parser reads them: case, IDNA, IP spellings and trailing dots folded; an unreadable entry is dropped) and only to addresses for which `pred` is true.
+- `allow_if(hosts, pred)` applies only to the exactly listed hosts (ASCII case-insensitive, one trailing dot ignored) and only to addresses for which `pred` is true.
 - `Client::first_party(hosts)` / `ClientConfig::first_party(hosts)` pin the allowed host set: exact host match, HTTPS only, on every redirect hop. The resolved addresses of those hosts are classified with the public-web classes too, so a listed name that resolves to a private address is refused. An on-premises server opts in per host with `AddressPolicy::allow_private_resolution(host)`; link-local and metadata destinations, `deny_ranges` and `deny_if` still apply. Use it for license checks and model downloads.
 - `AddressPolicy::with_resolver` replaces the system resolver (offline tests, pinned DNS).
 - Proxies: see [Proxies](#proxies). The default is no proxy, and environment variables are ignored. Through a proxy only literals and names can be checked.

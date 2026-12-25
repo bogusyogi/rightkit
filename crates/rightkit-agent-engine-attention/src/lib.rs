@@ -44,8 +44,16 @@ pub mod inbox_api;
 pub mod model_request;
 
 pub mod act_plan;
+pub mod cli;
 pub mod duty;
+#[cfg(feature = "host")]
+pub mod duty_host;
+pub mod host;
+#[cfg(feature = "host")]
+pub mod phone_act;
 pub mod phone_ask;
+#[cfg(feature = "host")]
+pub mod phone_door;
 pub mod phone_relay;
 #[cfg(feature = "server")]
 mod server;

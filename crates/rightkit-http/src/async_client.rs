@@ -23,7 +23,7 @@ use tokio::time::{sleep, timeout, Sleep};
 
 use crate::cancel::CancelToken;
 use crate::client::{
-    attempt_delivery, header_of, observe_attempt_outcome, redact_request_url, redact_str,
+    attempt_delivery, header_of, observe_attempt_outcome, redact_request_url, redact_text,
     redaction_values_for, scrub_error, status_error, AttemptDelivery, AttemptEvent, AttemptOutcome,
     AttemptOutcomeObserver, ClientConfig, Method, Request, Response, RetryEvent,
 };
@@ -33,7 +33,6 @@ use crate::redirect;
 use crate::retry::{parse_retry_after, AttemptBudgets};
 use crate::sse::{EofPolicy, SseDecoder, SseEvent};
 use crate::url_target::{enter, url_host, EntryUrl};
-use crate::urlredact::redact_urls_in_text;
 
 /// Default per-line bound for [`AsyncStreamResponse::sse`].
 pub const DEFAULT_SSE_MAX_LINE_BYTES: usize = 1024 * 1024;
@@ -565,7 +564,7 @@ impl AsyncClient {
                 obs(&RetryEvent {
                     url: redact_request_url(&req.url, values),
                     retry: attempt,
-                    reason: redact_str(&redact_urls_in_text(&reason), values),
+                    reason: redact_text(&reason, values),
                     delay,
                 });
             }
@@ -792,6 +791,7 @@ impl AsyncClient {
         };
         let via_proxy = self.precheck(target, redirect_hop)?;
         let url = &target.url;
+        redirect::require_same_host(headers, url)?;
         // The transport follows the decision the policy was applied for.
         let client = match (&self.routes, &self.http_proxy, via_proxy) {
             (Some(r), _, true) => {

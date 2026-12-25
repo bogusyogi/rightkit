@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.13
+
+- Fixed, not compiled: a bounded engine call's wait for the answer is shortened by what the connection took.
+- Fixed, not compiled: a bounded engine call no longer waits for the connection beyond its total; `read_record` refuses an oversized file before reading it.
+- `daemon_http_client` reads the daemon's host with the `url` crate. Not compiled. (audit 022-1)
+
 ## 0.9.12
 - Additive, moved from an app, not compiled: `resident_run::always_on_switch`.
 - Changed, moved from a host, not compiled: `host_link::HostLink::new` no longer takes the unready codes (starting and shutting down are built in), and `HostLink::poll` polls with a 10 s deadline.

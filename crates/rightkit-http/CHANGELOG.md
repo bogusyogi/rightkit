@@ -18,6 +18,8 @@ Security. Not compiled.
 - `ProxyMode::SystemForUrl` reads its URL with the same parser.
 - `validate_public_https_url` reports a backslash before `@` as `Malformed` (was `Credentials`), and refuses malformed numeric hosts (`1.2.3.4.5`), percent-encoded IPv4 with a port, and spellings that only fold to an address or a local name (`１２７.０.０.１`, `printer。local`).
 - `ensure_public_http_url` refuses `localhost..`, a host the `url` crate cannot read (bad punycode) and non-ASCII symbols in userinfo.
+- Additive (not compiled): `netpolicy::hard_block` is public, for `rightkit-browser`.
+- Security (not compiled): both clients refuse, as `AddressDenied`, a caller's `Host` header naming another host or port than the URL of that hop (a redirect elsewhere included); secrets are scrubbed before a URL is rewritten and also as it percent-encodes them; `ProxyMode` `Debug` hides `user:pw@` with or without a scheme.
 
 ## 0.4.3
 

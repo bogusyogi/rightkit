@@ -2,9 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use rightkit_agent_task_contract::responsibility::{
+    CancelCondition, CheckRef, DurableWait, WorkRef, DURABLE_WAIT_SCHEMA_VERSION,
+};
 use serde_json::{json, Value};
 
 use crate::receipts::finished_calls;
+use crate::Journal;
 
 const PARTS: [&str; 4] = ["asked", "said", "answer", "sealed"];
 const SAID_MAX_CHARS: usize = 4000;
@@ -74,5 +78,97 @@ impl ParkedStore {
             "callsAlreadyMade": finished_calls(receipts, task_id),
             "ownerAnswer": answer,
         }))
+    }
+
+    /// Whether the host's seal holds for a parked task. A live seal (`live`) is kept; after a resume, the kept proof
+    /// of the same text and MAC stands in for one the running process can no longer check.
+    pub fn seal_holds(
+        &self,
+        task_id: &str,
+        text: &str,
+        mac: &str,
+        live: impl FnOnce(&str, &str) -> bool,
+    ) -> bool {
+        let proof = json!({ "text": text, "mac": mac });
+        if live(text, mac) {
+            self.write(task_id, "sealed", &proof);
+            return true;
+        }
+        self.resumed(task_id) && self.read(task_id, "sealed") == Some(proof)
+    }
+
+    /// Hands the owner's `answer` to a task parked on a question and puts it back in the queue. `false`: not a task
+    /// of this store, or the answer was not delivered. A cancelled task drops what was kept and counts as handled.
+    /// `answered` runs after the task left the park; a failed unpark takes the answer back.
+    pub fn resume(
+        &self,
+        journal: &Journal,
+        task: &str,
+        answer: &Value,
+        answered: impl FnOnce(),
+        unpark_failed: impl FnOnce(&str),
+    ) -> bool {
+        if !self.path(task, "asked").exists() {
+            return false;
+        }
+        let status = match journal.status(task) {
+            Ok(view) => view["status"].as_str().unwrap_or_default().to_string(),
+            Err(_) => return false,
+        };
+        if status == "cancelled" {
+            self.forget(task);
+            return true;
+        }
+        if status != "waiting-user" || !self.write(task, "answer", answer) {
+            return false;
+        }
+        match journal.unpark(task) {
+            Ok(true) => {
+                answered();
+                true
+            }
+            Ok(false) => {
+                self.remove(task, "answer");
+                false
+            }
+            Err(error) => {
+                self.remove(task, "answer");
+                unpark_failed(&error.code);
+                false
+            }
+        }
+    }
+}
+
+/// Drops what was parked for `task` when a run ends, unless `keep` was set.
+pub struct Leftovers<'a> {
+    pub store: ParkedStore,
+    pub task: &'a str,
+    pub keep: bool,
+}
+
+impl Drop for Leftovers<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            self.store.forget(self.task);
+        }
+    }
+}
+
+/// The durable wait of a task parked on the question `request_id`; only the owner cancels it.
+pub fn answer_wait(task_id: &str, request_id: &str) -> DurableWait {
+    DurableWait {
+        schema_version: DURABLE_WAIT_SCHEMA_VERSION,
+        work: WorkRef::Task(task_id.to_string()),
+        earliest_ms: None,
+        latest_ms: None,
+        cancel_when: vec![CancelCondition::Owner],
+        satisfied_by: CheckRef {
+            check_id: "needs.answered".to_string(),
+            args: serde_json::Map::new(),
+            target: Some(request_id.to_string()),
+        },
+        last_event_id: None,
+        next_check_ms: None,
     }
 }

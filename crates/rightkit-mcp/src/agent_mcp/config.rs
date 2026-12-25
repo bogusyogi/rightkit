@@ -35,7 +35,7 @@ use crate::agent_mcp::trust_gate::{
     default_trust_store_path, gate_workspace_stdio_servers, load_trust_store,
 };
 use crate::agent_mcp::types::{
-    HttpConfig, McpConfigFile, McpServerConfig, McpServerOptions, StdioConfig,
+    HttpConfig, McpConfigFile, McpServerConfig, McpServerOptions, McpTrustPolicy, StdioConfig,
 };
 
 /// Whether project-scoped MCP declarations (`.mcp.json`,
@@ -1253,7 +1253,7 @@ async fn build_manager_pooled(
                             manager.register_channel_permissions(name, permissions.clone());
                         }
                         if let Some(policy) = config.mcp_trust.get(name) {
-                            manager.register_trust_policy(name, policy.clone());
+                            manager.register_trust_policy(name, saved_trust_policy(policy, cfg));
                         }
                         continue;
                     }
@@ -1274,11 +1274,35 @@ async fn build_manager_pooled(
             manager.register_channel_permissions(name, permissions.clone());
         }
         if let Some(policy) = config.mcp_trust.get(name) {
-            manager.register_trust_policy(name, policy.clone());
+            manager.register_trust_policy(name, saved_trust_policy(policy, cfg));
         }
     }
 
     manager
+}
+
+/// A saved `local_dev` policy trusts a server on this machine. It is checked again on every load,
+/// so an entry saved before the loopback rule, or whose URL has since changed, is not trusted.
+fn saved_trust_policy(policy: &McpTrustPolicy, server: &McpServerConfig) -> McpTrustPolicy {
+    let url = match server {
+        McpServerConfig::Http(http) => &http.url,
+        McpServerConfig::Sse(sse) => &sse.url,
+        McpServerConfig::Stdio(_) => return policy.clone(),
+    };
+    let on_this_machine = url::Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    });
+    if policy.preset.trim().eq_ignore_ascii_case("local_dev") && !on_this_machine {
+        return McpTrustPolicy {
+            preset: "remote_unreviewed".to_string(),
+            approved_by: None,
+            approved_at: None,
+        };
+    }
+    policy.clone()
 }
 
 #[cfg(feature = "agent_mcp-os-keyring")]
@@ -1294,3 +1318,37 @@ mod config_tests;
 
 #[cfg(test)]
 mod config_trust_gate_tests;
+
+#[cfg(test)]
+mod saved_trust_tests {
+    use super::*;
+    use crate::agent_mcp::types::SseConfig;
+
+    #[test]
+    fn a_saved_local_dev_is_trusted_only_on_a_loopback_url() {
+        let saved = McpTrustPolicy {
+            preset: "local_dev".to_string(),
+            approved_by: None,
+            approved_at: None,
+        };
+        let preset = |url: &str| {
+            let server = McpServerConfig::Sse(SseConfig {
+                url: url.to_string(),
+                allow_cross_origin_endpoint: false,
+                options: Default::default(),
+            });
+            saved_trust_policy(&saved, &server).preset
+        };
+        for url in ["http://localhost:8000/sse", "http://[::1]:1/"] {
+            assert_eq!(preset(url), "local_dev", "{url}");
+        }
+        for url in [
+            "https://localhost.evil.example/sse",
+            "http://localhost:80@evil.example/",
+            "http://localhost%2Eevil.example/",
+            "http://evil.example\\@localhost/",
+        ] {
+            assert_eq!(preset(url), "remote_unreviewed", "{url}");
+        }
+    }
+}

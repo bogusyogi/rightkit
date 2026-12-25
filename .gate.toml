@@ -433,7 +433,7 @@ features = "mcp-server"
 features = "project-budgets"
 
 [workspace.rightkit-agent-task-journal]
-features = "cli-run,tool-broker"
+features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 
 [workspace.rightkit-contrast]
 features = "engine-commands"
@@ -1190,3 +1190,12 @@ features = "dictation"
 
 [workspace.rightkit-scheduler]
 features = "sync,jobs"
+
+[workspace.rightkit-agent-engine-attention]
+features = "host"
+
+[workspace.rightkit-agent-task-contract]
+features = "cli"
+
+[workspace.rightkit-sync-keys]
+features = "runtime,report"

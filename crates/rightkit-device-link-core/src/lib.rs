@@ -39,6 +39,7 @@
 //! Owner approvals (`rightkit-owner-approvals`) and the record types (`rightkit-device-link-types`) are
 //! separate crates.
 
+pub mod admin_cli;
 pub mod admin_keys;
 #[cfg(windows)]
 pub mod admin_win;
@@ -47,15 +48,18 @@ pub mod circle;
 pub mod circle_inbound;
 pub mod circle_outbox;
 pub mod circle_place;
+pub mod device_params;
 pub mod guest_duty;
 pub mod host;
 pub mod host_support;
 pub mod identity;
+pub mod join_admission;
 pub mod join_request;
 pub mod join_token;
 pub mod link;
 pub mod link_inbound;
 pub mod linux_install;
+pub mod pair_cli;
 pub mod pair_hooks;
 pub mod pair_session;
 pub mod pairing;

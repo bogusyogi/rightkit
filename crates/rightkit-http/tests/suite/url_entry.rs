@@ -143,6 +143,71 @@ fn check_legacy(server: &MockServer, seen: &Seen) {
     );
 }
 
+/// `(URL, caller's Host, requests the server gets)`: a `Host` that names another host or
+/// port than the URL is refused, on the first request and on a redirect hop.
+fn host_rows(port: u16) -> Vec<(String, String, usize)> {
+    [
+        ("http://name.test:PORT/x", "name.test:PORT", 1),
+        ("http://name.test:PORT/x", "NAME.test.:PORT", 1),
+        ("http://name.test:PORT/x", "name.test", 0),
+        ("http://name.test:PORT/x", "name.test:1", 0),
+        ("http://name.test:PORT/x", "other.test:PORT", 0),
+        ("http://name.test:PORT/x", "name%2Etest:PORT", 0),
+        ("http://name.test:PORT/x", "other.test@name.test:PORT", 0),
+        // Right for the first hop, wrong for the one it redirects to.
+        ("http://first.test:PORT/go", "first.test:PORT", 1),
+    ]
+    .into_iter()
+    .map(|(url, host, sent)| {
+        let port = port.to_string();
+        (
+            url.replace("PORT", &port),
+            host.replace("PORT", &port),
+            sent,
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn the_blocking_client_refuses_another_host_header() {
+    let (server, seen) = (server(), Seen::default());
+    for (url, host, sent) in host_rows(server.port()) {
+        let before = server.request_count();
+        let result = Client::new(config(recording(&seen)))
+            .send(&Request::get(url.as_str()).header("Host", host.as_str()));
+        match result {
+            Ok(_) => assert!(!url.ends_with("/go") && sent == 1, "{url} {host}"),
+            Err(e) => assert!(
+                matches!(e, HttpError::AddressDenied { .. }),
+                "{host}: {e:?}"
+            ),
+        }
+        assert_eq!(server.request_count() - before, sent, "{url} {host}");
+    }
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn the_async_client_refuses_another_host_header() {
+    let (server, seen) = (server(), Seen::default());
+    for (url, host, sent) in host_rows(server.port()) {
+        let before = server.request_count();
+        let result = AsyncClient::new(config(recording(&seen)))
+            .unwrap()
+            .send(&Request::get(url.as_str()).header("Host", host.as_str()))
+            .await;
+        match result {
+            Ok(_) => assert!(!url.ends_with("/go") && sent == 1, "{url} {host}"),
+            Err(e) => assert!(
+                matches!(e, HttpError::AddressDenied { .. }),
+                "{host}: {e:?}"
+            ),
+        }
+        assert_eq!(server.request_count() - before, sent, "{url} {host}");
+    }
+}
+
 #[test]
 fn the_blocking_client_sends_to_the_host_the_policy_judged() {
     let (server, seen) = (server(), Seen::default());
