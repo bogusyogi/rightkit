@@ -164,7 +164,6 @@ mod loopback_adapter;
 mod main_runtime;
 mod mcp_server;
 mod membrane_binding;
-mod memory_save_tool;
 mod model_policy;
 mod native_transcript_exporter;
 mod observation;
