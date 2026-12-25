@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- Add `TimelineStore::rewind` and `TimelineStore::squash`, to drop revisions or fold them into one undo step. Not compiled.
 - Add `MIN_TRIM` (16 ms), the shortest source range an editor's typed trim leaves. Timeline validation is unchanged.
 
 ## 0.1.2
