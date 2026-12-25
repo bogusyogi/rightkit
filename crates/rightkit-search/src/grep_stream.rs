@@ -1291,3 +1291,30 @@ pub fn stream_page(
         bytes_scanned: run.bytes_scanned,
     })
 }
+
+#[cfg(test)]
+mod long_line_tests {
+    use super::*;
+
+    struct NeverCancelled;
+    impl StreamHooks for NeverCancelled {
+        fn cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_line_over_the_scan_ceiling_skips_its_file_and_not_the_search() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), vec![b'x'; 3 << 19]).unwrap();
+        std::fs::write(dir.path().join("zzz.txt"), "needle\n").unwrap();
+        let root = dir.path().to_path_buf();
+        let request = StreamRequest::new(root.clone(), root, "needle".into());
+        let page = stream_page(&request, &NeverCancelled).unwrap();
+        let found = page.items.iter().any(
+            |item| matches!(item, StreamItem::Match { path, .. } if path.ends_with("zzz.txt")),
+        );
+        assert!(found, "{page:?}");
+        assert_eq!(page.reason, Some("oversized_line_skipped"));
+    }
+}

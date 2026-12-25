@@ -160,6 +160,14 @@ mod tests {
     }
 
     #[test]
+    fn a_head_without_its_end_tag_does_not_hide_the_body() {
+        let html = "<html><head><title>T</title><body><p>Hello world</p></body></html>";
+        assert_eq!(html_to_text(html), "Hello world");
+        let html = "<head><meta charset=utf-8><body><header>Top</header><p>Rest</p>";
+        assert_eq!(html_to_text(html), "Top Rest");
+    }
+
+    #[test]
     fn tolerates_unterminated_markup() {
         assert_eq!(html_to_text("a <b"), "a");
         assert_eq!(html_to_text("x <script>never closed"), "x");
