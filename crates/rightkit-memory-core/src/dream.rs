@@ -229,3 +229,18 @@ fn parse_date(s: &str) -> Option<rightkit_time::Date> {
 fn format_date(date: rightkit_time::Date) -> String {
     format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
 }
+
+#[cfg(test)]
+mod replace_tests {
+    use super::replace_case_insensitive;
+
+    #[test]
+    fn a_letter_whose_lower_case_is_longer_does_not_move_the_match() {
+        // "İ" is two bytes and its lower case three.
+        let replacements = [("today", "2026-12-26".to_string())];
+        assert_eq!(
+            replace_case_insensitive("İ Today", &replacements),
+            "İ 2026-12-26"
+        );
+    }
+}
