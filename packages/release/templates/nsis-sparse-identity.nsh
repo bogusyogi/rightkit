@@ -11,6 +11,15 @@
 ;   4. Only with no healthy registration (fresh or broken) Remove then Add [identity_reregistered].
 ; Windows before build 19041 is skipped without a message.
 
+!macro RK_RUN_SPARSE_IDENTITY ACTION PACKAGE
+  !insertmacro RK_PS_HOST
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\rk-identity.ps1" "${RK_TEMPLATES}\nsis-sparse-identity.ps1"
+  !insertmacro RK_ENV "RK_IDENTITY_NAME" "${PACKAGE}"
+  nsExec::Exec '"$RkPs" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\rk-identity.ps1" ${ACTION}'
+  Pop $0
+!macroend
+
 ; Insert in NSIS_HOOK_POSTINSTALL. APP prefixes the logo files under $INSTDIR\Assets and names the app in the log;
 ; MSIX is the package file in $INSTDIR; PACKAGE its identity name; PROCESSES comma-separated process names.
 ; The registration resolves logos from $INSTDIR\Assets, not from the MSIX: without them it succeeds with a placeholder
@@ -26,8 +35,10 @@ rk_identity_present:
   IfFileExists "$INSTDIR\Assets\${APP}Square150x150Logo.png" 0 rk_identity_assets_absent
   IfFileExists "$INSTDIR\Assets\${APP}Square44x44Logo.png" 0 rk_identity_assets_absent
   IfFileExists "$INSTDIR\Assets\${APP}Square44x44Logo.targetsize-48_altform-unplated.png" 0 rk_identity_assets_absent
-  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "$$build = [System.Environment]::OSVersion.Version.Build; if ($$build -lt 19041) { Write-Output identity_skipped_pre_19041; exit 0 } $$inst = \"$INSTDIR\"; $$msix = \"$INSTDIR\${MSIX}\"; $$deadline = (Get-Date).AddSeconds(10); do { $$live = @(Get-Process -Name ${PROCESSES} -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$inst, [System.StringComparison]::OrdinalIgnoreCase) }); if ($$live.Count -eq 0) { break }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $$deadline); $$ok = $$false; $$retried = $$false; $$code = 0; for ($$i = 0; $$i -lt 6; $$i++) { try { Add-AppxPackage -Path $$msix -ExternalLocation $$inst -ForceUpdateFromAnyVersion -ErrorAction Stop; $$ok = $$true; break } catch { $$code = [int]$$_.Exception.HResult; $$busy = ($$_.Exception.Message -match \"0x80073D02\") -or ((\"{0:X8}\" -f $$code) -eq \"80073D02\"); if ($$busy -and $$i -lt 5) { $$retried = $$true; Start-Sleep -Seconds 1 } else { break } } } if ($$retried) { Write-Output identity_update_retried } if ($$ok) { Write-Output identity_updated_in_place; exit 0 } $$healthy = @(Get-AppxPackage -Name ${PACKAGE} -ErrorAction SilentlyContinue | Where-Object { $$_.Status -eq \"Ok\" }); if ($$healthy.Count -gt 0) { Write-Output identity_failed_0x$$code; exit $$code } try { Get-AppxPackage -Name ${PACKAGE} -ErrorAction SilentlyContinue | Remove-AppxPackage -ErrorAction SilentlyContinue | Out-Null; Add-AppxPackage -Path $$msix -ExternalLocation $$inst -ErrorAction Stop; Write-Output identity_reregistered } catch { $$code = [int]$$_.Exception.HResult; Write-Output identity_failed_0x$$code; exit $$code }"'
-  Pop $0
+  !insertmacro RK_ENV "RK_IDENTITY_ROOT" "$INSTDIR"
+  !insertmacro RK_ENV "RK_IDENTITY_FILE" "${MSIX}"
+  !insertmacro RK_ENV "RK_IDENTITY_PROCESSES" "${PROCESSES}"
+  !insertmacro RK_RUN_SPARSE_IDENTITY register "${PACKAGE}"
   ${If} $0 != 0
     DetailPrint "${FAILURE_DETAIL}"
     IfSilent rk_identity_notice_done 0
@@ -52,8 +63,7 @@ rk_identity_done:
   !if "${PACKAGE}" == ""
     !error "RK_REMOVE_SPARSE_IDENTITY needs the package identity name"
   !endif
-  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Get-AppxPackage -Name ${PACKAGE} -ErrorAction SilentlyContinue | Remove-AppxPackage"'
-  Pop $0
+  !insertmacro RK_RUN_SPARSE_IDENTITY remove "${PACKAGE}"
   ${If} $0 != 0
     DetailPrint "${APP} identity package removal skipped (code 0x$0). Continuing."
   ${EndIf}
