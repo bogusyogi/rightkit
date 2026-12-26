@@ -231,11 +231,153 @@ function codeDifference(root, from, to, crate) {
   return null;
 }
 
-/** What differs between the branch and the wanted commit in the check itself, or null: its workflow and its scripts. */
+// The check job's lines in the workflow: the top-level env and defaults it reads, then the job from its line to the next job or
+// top-level key. null when the workflow has no check job at that commit.
+export function checkJobLines(text) {
+  if (text === null) return null;
+  const lines = text.split("\n");
+  const jobs = lines.indexOf("jobs:");
+  const at = jobs < 0 ? -1 : lines.findIndex((line, i) => i > jobs && line === "  check:");
+  if (at < 0) return null;
+  let end = at + 1;
+  while (end < lines.length && !/^(?: {2}\S|\S)/.test(lines[end])) end += 1;
+  const top = [];
+  for (const key of ["env:", "defaults:"]) {
+    const start = lines.indexOf(key);
+    if (start < 0) continue;
+    let stop = start + 1;
+    while (stop < lines.length && !/^\S/.test(lines[stop])) stop += 1;
+    top.push(...lines.slice(start, stop));
+  }
+  return [...top, ...lines.slice(at, end)];
+}
+
+/** The check job as compared: trailing spaces, blank lines and whole-line comments dropped. null when there is no check job. */
+export function normalisedCheckJob(text) {
+  const lines = checkJobLines(text);
+  return lines === null ? null : lines.map((line) => line.replace(/\s+$/, "")).filter((line) => line !== "" && !line.trimStart().startsWith("#")).join("\n");
+}
+
+const SCRIPT_NAME = /scripts\/ci\/([A-Za-z0-9_./-]*)/g;
+// A join of "scripts", "ci" and literal parts, as path.join(root, "scripts", "ci", "x.mjs") writes it: group 1 holds the literal
+// parts after "ci", group 2 the character that follows them (")" when nothing is built at run time).
+const SCRIPT_JOIN = /["'`]scripts["'`]\s*,\s*["'`]ci["'`]((?:\s*,\s*["'`][^"'`\n]*["'`])*)\s*(.)?/g;
+const SCRIPT_FOLDER = /["'`]scripts\/ci["'`]/;
+const ONE_LITERAL = /^\s*(["'])[^"'\n]*\1\s*$/;
+const NAMES_SCRIPT = /["'`]scripts\/ci\/[A-Za-z0-9._/-]+\.(?:mjs|js|cjs)["'`]/;
+
+/** Whether a text imports a file whose name is built at run time: an import( that is neither one string literal nor names its script in full. */
+function importsUnknown(text) {
+  for (const match of text.matchAll(/\bimport\s*\(/g)) {
+    const start = match.index + match[0].length;
+    let depth = 1;
+    let end = start;
+    while (end < text.length && depth > 0) {
+      if (text[end] === "(") depth += 1;
+      else if (text[end] === ")") depth -= 1;
+      end += 1;
+    }
+    const argument = text.slice(start, end - 1);
+    if (!ONE_LITERAL.test(argument) && !NAMES_SCRIPT.test(argument)) return true;
+  }
+  return false;
+}
+const RELATIVE_IMPORT = /\b(?:from|import)\s*\(?\s*(["'])(\.\.?\/[^"'\n]*)\1/g;
+const TEST_FILE = /\.test\.mjs$/;
+
+/** The scripts/ci files a text names, as repository paths; null when a name is built at run time or names a folder. */
+function scriptsNamed(text, inCode = false) {
+  const named = new Set();
+  for (const match of text.matchAll(SCRIPT_JOIN)) {
+    const parts = [...match[1].matchAll(/["'`]([^"'`\n]*)["'`]/g)].map((part) => part[1]);
+    const name = parts.join("/");
+    if (match[2] !== ")" || parts.length === 0 || name.endsWith("/")) return null;
+    named.add(`scripts/ci/${name}`);
+  }
+  if (SCRIPT_FOLDER.test(text)) return null;
+  if (inCode) {
+    // In a script only a name that is a whole string is a path it uses; a sentence that mentions a script is a message.
+    for (const match of text.matchAll(/(["'`])scripts\/ci\/([A-Za-z0-9_./-]+)\1/g)) {
+      if (match[2].endsWith("/")) return null;
+      named.add(`scripts/ci/${match[2]}`);
+    }
+    return /`scripts\/ci\/[^`]*\$\{/.test(text) ? null : named;
+  }
+  for (const match of text.matchAll(SCRIPT_NAME)) {
+    const next = text.charAt(match.index + match[0].length);
+    const name = match[1].replace(/\.+$/, "");
+    if (next === "$" || next === "{" || name === "" || name.endsWith("/")) return null;
+    named.add(`scripts/ci/${name}`);
+  }
+  return named;
+}
+
+/** A script's text without its comments: a script that a comment mentions is not read by it. Other files stay as they are. */
+function withoutComments(file, text) {
+  if (!/\.(?:mjs|js|cjs)$/.test(file)) return text;
+  return text.split("\n").filter((line) => !/^\s*(?:\/\/|\/?\*)/.test(line)).map((line) => line.replace(/\s\/\/\s.*$/, "")).join("\n");
+}
+
+/** The files a script imports by a relative path, as repository paths. Only JavaScript imports; other files name no import. */
+function relativeImports(file, text) {
+  if (!/\.(?:mjs|js|cjs)$/.test(file)) return [];
+  return [...text.matchAll(RELATIVE_IMPORT)].map((match) => path.posix.normalize(path.posix.join(path.posix.dirname(file), match[2])));
+}
+
+/**
+ * The files of scripts/ci the check job reads, at any of the commits: the scripts its text names, every file they import (followed
+ * through every import, by relative path) and every file a text names as "scripts/ci/...". Null when that cannot be worked out: the
+ * job is missing at a commit, or a file names or imports something whose name is built at run time, or names a folder.
+ */
+function checkClosure(root, commits) {
+  // Each entry: a file and how near it is to a script the job runs: 0 is run, 1 is loaded by one that is run, 2 is loaded further in.
+  const queue = [];
+  for (const commit of commits) {
+    const lines = checkJobLines(gitFile(root, commit, WORKFLOW));
+    const named = lines === null ? null : scriptsNamed(lines.join("\n"));
+    if (named === null) return null;
+    for (const file of named) queue.push([file, 0]);
+  }
+  const files = new Map();
+  while (queue.length) {
+    const [file, depth] = queue.shift();
+    if (files.has(file) && files.get(file) <= depth) continue;
+    files.set(file, depth);
+    if (TEST_FILE.test(file)) continue;
+    for (const commit of commits) {
+      const text = gitFile(root, commit, file);
+      if (text === null) continue;
+      const code = withoutComments(file, text);
+      for (const next of relativeImports(file, code)) queue.push([next, Math.min(depth + 1, 2)]);
+      // Names of other scripts count in what the job runs and in what that loads directly. Further in, a module is shared with commands no
+      // check runs, and the scripts it names are theirs. The release package counts whole (TESTED_INPUT_DIRS), so nothing in it is unknown.
+      if (depth > 1 || TESTED_INPUT_DIRS.some((dir) => file.startsWith(dir))) continue;
+      if (importsUnknown(code)) return null;
+      const named = scriptsNamed(code, /\.(?:mjs|js|cjs)$/.test(file));
+      if (named === null) return null;
+      for (const next of named) queue.push([next, 0]);
+    }
+  }
+  return new Set(files.keys());
+}
+
+/**
+ * What differs between the branch and the wanted commit in the check itself, or null. Of the workflow only the check job (with the
+ * top-level env and defaults) counts, so a change in another job keeps the proof. Of scripts/ci a script counts when the check job reads
+ * it (checkClosure), never its own *.test.mjs. When the reads cannot be worked out, every script of scripts/ci counts, as before.
+ */
 function checkDifference(root, from, to) {
-  for (const file of changedFiles(root, from, to)) {
-    if (file === WORKFLOW) return `${file} is the check's workflow`;
-    if (file.startsWith("scripts/ci/")) return `${file} is the check's own script`;
+  const changed = changedFiles(root, from, to);
+  const jobFrom = normalisedCheckJob(gitFile(root, from, WORKFLOW));
+  if (changed.includes(WORKFLOW)) {
+    if (jobFrom === null) return `${WORKFLOW} is the check's workflow, and it has no check job to compare`;
+    if (jobFrom !== normalisedCheckJob(gitFile(root, to, WORKFLOW))) return `${WORKFLOW}: the check job changes (its block and the top-level env and defaults)`;
+  }
+  const closure = checkClosure(root, [from, to]);
+  for (const file of changed) {
+    if (!file.startsWith("scripts/ci/")) continue;
+    if (closure === null) return `${file} is the check's own script, and the scripts the check reads cannot be worked out`;
+    if (closure.has(file) && !TEST_FILE.test(file)) return `${file} is a script the check job reads`;
   }
   return null;
 }

@@ -25,6 +25,7 @@ const JSON_HEADERS = { "content-type": "application/json" };
 const OK_BODY = JSON.stringify({ warnings: { invalid_categories: [], invalid_badges: [], other: [] } });
 const LOST_CHECKS = 6;
 const LOST_PAUSE_MS = 10_000;
+const READBACK_LOOKS = 8;
 
 // The module must import without running its command line and must export ownerUpload.
 async function load() {
@@ -66,10 +67,11 @@ const readMetadata = (inner) => {
 };
 
 // The registry. `onPut(attempt, state)` answers each publish with overrides of the default plan: store (true), cut (false: the
-// connection closes after the store), status (200), body (OK_BODY), headers, indexSum (a checksum the index serves instead).
-// `versions` holds what the version API knows, `index` what the index lists, `api` overrides the version API's answer.
+// connection closes after the store), status (200), body (OK_BODY), headers, indexSum (a checksum the index serves instead),
+// apiSum (a checksum the version API serves instead). `versions` holds what the version API knows, `index` what the index
+// lists, `api` overrides the version API's answer, `apiHook(n)` answers the n-th version API call (1-based) when it returns one.
 async function registry(onPut = () => ({})) {
-  const state = { versions: new Map(), index: new Map(), yanked: new Set(), uploads: [], puts: 0, apiGets: 0, indexGets: 0, api: null, violations: [] };
+  const state = { versions: new Map(), index: new Map(), yanked: new Set(), uploads: [], puts: 0, apiGets: 0, indexGets: 0, api: null, apiHook: null, violations: [] };
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -100,7 +102,7 @@ async function registry(onPut = () => ({})) {
       if (plan.store) {
         const checksum = sha("sha256", crate);
         state.uploads.push(checksum);
-        state.versions.set(key, checksum);
+        state.versions.set(key, plan.apiSum ?? checksum);
         state.index.set(key, plan.indexSum ?? checksum);
       }
       if (plan.cut) { req.socket.destroy(); return; }
@@ -113,6 +115,8 @@ async function registry(onPut = () => ({})) {
       state.apiGets += 1;
       if (auth !== undefined) state.violations.push("the version API got an authorization header");
       if (agent !== OWNER_AGENT || req.headers.accept !== "application/json") state.violations.push(`version API headers: agent ${agent}`);
+      const hooked = state.apiHook?.(state.apiGets);
+      if (hooked) { res.writeHead(hooked.status, JSON_HEADERS); res.end(hooked.body); return; }
       if (state.api) { res.writeHead(state.api.status, JSON_HEADERS); res.end(state.api.body); return; }
       const checksum = state.versions.get(`${api[1]}@${api[2]}`);
       if (checksum === undefined) { res.writeHead(404, JSON_HEADERS); res.end(JSON.stringify({ errors: [{ detail: "Not Found" }] })); return; }
@@ -143,7 +147,7 @@ function publishedAt(reg, checksum, { api = true, index = true } = {}) {
 // Runs the upload against `reg` with no real pauses; `extra` overrides any of its values.
 async function upload(reg, outDir, extra = {}) {
   const { ownerUpload } = await load();
-  return ownerUpload({ outDir, crates: [NAME], token: TOKEN, registry: reg.url, readMetadata, indexPause: 0, wait: async () => {}, log() {}, ...extra });
+  return ownerUpload({ outDir, crates: [NAME], token: TOKEN, registry: reg.url, readMetadata, readbackPause: 0, wait: async () => {}, log() {}, ...extra });
 }
 
 const clean = (reg) => assert.deepEqual(reg.state.violations, [], "every request carried what crates.io's routes need");
@@ -159,30 +163,34 @@ test("(a) a version the API and the index report live with the same checksum is 
   assert.equal(row.outcome, "already-live");
   assert.equal(reg.state.puts, 0, "no upload is sent");
   assert.ok(reg.state.apiGets >= 1, "the registry's own version API is asked");
-  assert.ok(reg.state.indexGets >= 1, "the index is read back, as after a first upload");
+  assert.equal(reg.state.indexGets, 0, "a version the API shows live is done without the index");
   assert.match(lines.join("\n"), /already live with the same checksum .*nothing sent/);
   clean(reg);
 });
 
-test("(a2) already live in the API but not in the index is refused, and nothing is sent", async (t) => {
+test("(a2) already live in the API but not yet in the index is done: the index is a CDN copy and is not waited for", async (t) => {
   const packed = pack();
   const reg = await registry();
   t.after(reg.close);
   publishedAt(reg, packed.sha256, { index: false });
-  await assert.rejects(upload(reg, packed.out), (error) => /not in the crates\.io index after publishing/.test(error.message));
+  const [row] = await upload(reg, packed.out);
+  assert.equal(row.outcome, "already-live");
   assert.equal(reg.state.puts, 0, "no upload is sent");
-  assert.ok(reg.state.indexGets >= 1, "the index was read");
+  assert.equal(reg.state.indexGets, 0, "the index was not read");
+  clean(reg);
 });
 
-test("(a3) already live, and the index serves another checksum for it, is refused", async (t) => {
+test("(a3) already live, and the index serves another checksum for it, is done on the API's answer: nothing is sent", async (t) => {
   const packed = pack();
   const reg = await registry();
   t.after(reg.close);
   const other = sha("sha256", Buffer.from("other bytes"));
   publishedAt(reg, packed.sha256);
   reg.state.index.set(KEY, other);
-  await assert.rejects(upload(reg, packed.out), (error) => error.message.includes(other) && error.message.includes(packed.sha256));
+  const [row] = await upload(reg, packed.out);
+  assert.equal(row.outcome, "already-live");
   assert.equal(reg.state.puts, 0, "no upload is sent");
+  assert.equal(reg.state.indexGets, 0, "the index was not read");
 });
 
 test("(b) a version live with another checksum is refused, and both checksums are named", async (t) => {
@@ -241,7 +249,7 @@ test("(d) an upload whose answer was lost is confirmed by the API and never sent
   assert.equal(row.outcome, "published-after-lost-answer");
   assert.equal(accepted.state.puts, 1, "the upload was sent once");
   assert.equal(accepted.state.apiGets, 2, "one check before the upload, one after the lost answer");
-  assert.ok(accepted.state.indexGets >= 1, "the index is read back");
+  assert.equal(accepted.state.indexGets, 1, "the index is asked once, before the upload; the lost answer is asked of the version API");
   clean(accepted);
 
   const lost = await registry(() => ({ cut: true, store: false }));
@@ -274,23 +282,76 @@ test("(d2) a version that shows live at a later check after a lost answer is pub
   assert.doesNotMatch(lines.join("\n"), /Error: /, "the reason is the message of the lost answer");
 });
 
-test("(d6) a lost answer, then live with the same checksum while the index serves another, is refused: the index is read back before it counts", async (t) => {
+test("(d6) a lost answer, then live with the same checksum in the API while the index serves another: the version API decides, so it is counted", async (t) => {
   const packed = pack();
   const other = sha("sha256", Buffer.from("index bytes"));
   const reg = await registry(() => ({ cut: true, store: false }));
   t.after(reg.close);
   let pauses = 0;
-  await assert.rejects(upload(reg, packed.out, {
+  const [row] = await upload(reg, packed.out, {
     wait: async () => {
       pauses += 1;
       if (pauses === 1) {
         publishedAt(reg, packed.sha256, { index: false });
-        publishedAt(reg, other, { api: false });
+        reg.state.index.set(KEY, other);
       }
     },
-  }));
-  assert.ok(reg.state.indexGets >= 2, "the index was read after the lost answer, not only before the upload");
+  });
+  assert.equal(row.outcome, "published-after-lost-answer");
+  assert.equal(reg.state.indexGets, 1, "the index was not read after the lost answer");
   assert.equal(reg.state.puts, 1, "no second upload");
+});
+
+test("(d8) an accepted upload the version API does not show is red after READBACK_LOOKS looks, and names what to check", async (t) => {
+  const packed = pack();
+  const reg = await registry(() => ({ store: false }));
+  t.after(reg.close);
+  const waits = [];
+  await assert.rejects(
+    upload(reg, packed.out, { wait: async (ms) => { waits.push(ms); } }),
+    (error) => /demo-crate@1\.0\.0 is not on crates\.io after publishing: the version API did not show it in 8 looks/.test(error.message) && /crates\.io\/crates\/demo-crate\/1\.0\.0/.test(error.message),
+  );
+  assert.equal(reg.state.puts, 1, "the upload was sent once");
+  assert.equal(reg.state.apiGets, 1 + READBACK_LOOKS, "one check before the upload, then one look per readback look");
+  assert.equal(waits.length, READBACK_LOOKS - 1, "a pause between the looks, none after the last");
+  clean(reg);
+});
+
+test("(d9) a readback look that gets a 5xx or a 404 is waited out; a 429 is waited for the time it names; a readback of another version or yanked is refused", async (t) => {
+  const packed = pack();
+  const flaky = await registry();
+  t.after(flaky.close);
+  flaky.state.apiHook = (n) => (n === 2 ? { status: 503, body: "busy" } : n === 3 ? { status: 404, body: "{}" } : null);
+  const waits = [];
+  const [row] = await upload(flaky, packed.out, { wait: async (ms) => { waits.push(ms); } });
+  assert.equal(row.outcome, "published");
+  assert.equal(flaky.state.apiGets, 4, "the 5xx and the 404 were each looked past");
+  assert.equal(waits.length, 2, "one pause after each of the two looks that got no version");
+  clean(flaky);
+
+  const limited = await registry();
+  t.after(limited.close);
+  limited.state.apiHook = (n) => (n === 2 ? { status: 429, body: JSON.stringify({ errors: [{ detail: `try again after ${inWhen(60_000)}` }] }) } : null);
+  const limitWaits = [];
+  const [limitedRow] = await upload(limited, packed.out, { wait: async (ms) => { limitWaits.push(ms); } });
+  assert.equal(limitedRow.outcome, "published");
+  assert.equal(limitWaits.length, 1, "the readback waited once for the time the 429 named");
+  assert.ok(limitWaits[0] >= 63_000 && limitWaits[0] <= 65_000, `waited ${limitWaits[0]} ms`);
+  clean(limited);
+
+  const otherNum = await registry();
+  t.after(otherNum.close);
+  otherNum.state.apiHook = (n) => (n === 2 ? { status: 200, body: JSON.stringify({ version: { crate: NAME, num: "9.9.9", checksum: packed.sha256, yanked: false } }) } : null);
+  await assert.rejects(upload(otherNum, packed.out), (error) => /names 9\.9\.9 for demo-crate@1\.0\.0/.test(error.message));
+  assert.equal(otherNum.state.puts, 1, "no second upload");
+  clean(otherNum);
+
+  const yankedAtReadback = await registry();
+  t.after(yankedAtReadback.close);
+  yankedAtReadback.state.apiHook = (n) => (n === 2 ? { status: 200, body: JSON.stringify({ version: { crate: NAME, num: VERSION, checksum: packed.sha256, yanked: true } }) } : null);
+  await assert.rejects(upload(yankedAtReadback, packed.out), (error) => /live but yanked/.test(error.message));
+  assert.equal(yankedAtReadback.state.puts, 1, "no second upload");
+  clean(yankedAtReadback);
 });
 
 test("(d7) the version lookup does not follow a redirect: a redirect is refused, and nothing is sent", async (t) => {
@@ -335,6 +396,7 @@ test("(d4) an accepted upload whose 200 answer cannot be read is a lost answer, 
   assert.equal(row.outcome, "published-after-lost-answer");
   assert.equal(garbled.state.puts, 1, "the upload was sent once");
   assert.match(lines.join("\n"), /could not be read; the registry shows it live/);
+  assert.equal(garbled.state.apiGets, 2, "one check before the upload, one after the lost answer");
   clean(garbled);
 
   const silent = await registry(() => ({ status: 200, body: "<html>gateway</html>", store: false, headers: { "content-type": "text/html" } }));
@@ -343,14 +405,14 @@ test("(d4) an accepted upload whose 200 answer cannot be read is a lost answer, 
   assert.equal(silent.state.puts, 1, "no second upload");
 });
 
-test("(d5) the upload's 200 answer is read back for the index: a wrong checksum there is red", async (t) => {
+test("(d5) the upload's 200 answer is read back from the version API: a wrong checksum there is red", async (t) => {
   const packed = pack();
   const other = sha("sha256", Buffer.from("other bytes"));
-  const reg = await registry(() => ({ indexSum: other }));
+  const reg = await registry(() => ({ apiSum: other }));
   t.after(reg.close);
   await assert.rejects(upload(reg, packed.out), (error) => error.message.includes(other) && error.message.includes(packed.sha256));
   assert.equal(reg.state.puts, 1);
-  assert.ok(reg.state.indexGets >= 1, "the index was read back");
+  assert.equal(reg.state.apiGets, 2, "the version API was read back after the upload");
 });
 
 test("(e) a registry address on the command line or in the environment is refused; the publishing command sets none", () => {
@@ -494,8 +556,9 @@ test("(l) a successful run reads the index back: the checksum it serves is check
   const [row] = await upload(reg, packed.out, { log: (l) => lines.push(l) });
   assert.equal(row.outcome, "published");
   assert.deepEqual(reg.state.uploads, [packed.sha256], "the uploaded bytes are the packed archive");
-  assert.ok(reg.state.indexGets >= 1, "the index is read back");
-  assert.match(lines.join("\n"), /demo-crate@1\.0\.0 published; index checksum equals the checked archive/);
+  assert.equal(reg.state.apiGets, 2, "the version API is asked before the upload and read back after it");
+  assert.equal(reg.state.indexGets, 1, "the index is asked once, before the upload");
+  assert.match(lines.join("\n"), /demo-crate@1\.0\.0 published; the version API serves the checked archive's checksum/);
   clean(reg);
 });
 
@@ -507,7 +570,7 @@ test("(m) two crates of which the second is refused: the first is reported publi
   t.after(reg.close);
   const lines = [];
   await assert.rejects(upload(reg, out, { crates: ["demo-first", "demo-second"], log: (l) => lines.push(l) }), (error) => /crates\.io refused demo-second@1\.0\.0: HTTP 403 forbidden/.test(error.message));
-  assert.match(lines.join("\n"), /demo-first@1\.0\.0 published; index checksum equals the checked archive/);
+  assert.match(lines.join("\n"), /demo-first@1\.0\.0 published; the version API serves the checked archive's checksum/);
   assert.equal(reg.state.puts, 2);
 });
 

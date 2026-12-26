@@ -86,7 +86,8 @@ export async function measureCrate({ crate, profile, system, commit, root, out, 
   const cores = os.cpus().length;
   const threads = cores;
   const lanes = width ?? widthOf(cores);
-  const meta = JSON.parse((await execFileP(cargo, ["metadata", "--no-deps", "--format-version", "1"], { cwd: root })).stdout);
+  // cargo metadata's answer is over 1 MB for a workspace of this size: execFile's default buffer would refuse it.
+  const meta = JSON.parse((await execFileP(cargo, ["metadata", "--no-deps", "--format-version", "1"], { cwd: root, maxBuffer: 256 * 1024 * 1024 })).stdout);
   const manifest = meta.packages.find((pkg) => pkg.name === crate)?.manifest_path;
   if (!manifest) throw new Error(`${crate} is not a package of this commit`);
   const crateDir = path.dirname(manifest);

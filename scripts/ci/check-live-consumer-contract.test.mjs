@@ -12,9 +12,9 @@ import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseYaml } from "./workflow-yaml.mjs";
 import {
-  FIVE_MINUTES, THIRTY_SECONDS, cargoManifest, classifyFailure, featureRow, featureSetsOf, findVersion, importCheckSource,
-  judgeSurface, main, npmSurface, optionalPeers, parseInputs, preflightProblems, realExec, realFetchText, renderTable, runLive,
-  sparseIndexPath, surfaceSummary, verdict, waitFor,
+  FIVE_MINUTES, THIRTY_SECONDS, assetsOf, cargoManifest, classifyFailure, featureRow, featureSetsOf, findVersion, importCheckSource,
+  judgeSurface, main, npmSurface, optionalPeers, parseInputs, preflightProblems, realExec, realFetchText, registerAssetHook, renderTable,
+  runLive, sizeOf, sparseIndexPath, surfaceSummary, verdict, waitFor,
 } from "./live-consumer.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -489,12 +489,87 @@ test("the import check: a spec that imports prints ok, and a spec that does not 
   const dir = tmp("rk-live-import-");
   fs.writeFileSync(path.join(dir, "check.mjs"), importCheckSource(["node:path", "rightkit-no-such-package-zz"]));
   const run = spawnSync(process.execPath, [path.join(dir, "check.mjs")], { encoding: "utf8" });
-  const [ok, broken] = run.stdout.trim().split("\n").map((line) => JSON.parse(line));
+  const [ok, broken] = run.stdout.trim().split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
   assert.deepEqual(ok, { spec: "node:path", ok: true });
   assert.equal(broken.spec, "rightkit-no-such-package-zz");
   assert.equal(broken.ok, false);
   assert.match(broken.error, /^Cannot find (?:package|module)/);
   assert.doesNotMatch(broken.error, /^Error/, "the message, not the error's string");
+});
+
+// A package whose module imports its own style sheet, as the markdown editor and the document workspace do.
+function assetPackage({ block = 'import "./ProtectedBlock.css";\nexport const block = "ok";\n', css = "p { color: red; }\n" } = {}) {
+  const dir = tmp("rk-live-assets-");
+  const pkg = path.join(dir, "node_modules", "@rightkit", "md");
+  fs.mkdirSync(path.join(pkg, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "@rightkit/md", version: "1.0.0", type: "module", exports: { ".": "./dist/index.js" } }));
+  fs.writeFileSync(path.join(pkg, "dist", "index.js"), 'export { block } from "./ProtectedBlock.js";\n');
+  fs.writeFileSync(path.join(pkg, "dist", "ProtectedBlock.js"), block);
+  if (css !== null) fs.writeFileSync(path.join(pkg, "dist", "ProtectedBlock.css"), css);
+  return { dir, pkg, manifest: JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8")) };
+}
+
+/** The import check written and run by node in the package's folder, as the check runs it: the process, the surface and the problems. */
+function runImportCheck({ dir, pkg, manifest }) {
+  const file = path.join(dir, "check.mjs");
+  fs.writeFileSync(file, importCheckSource([manifest.name]));
+  const run = spawnSync(process.execPath, [file], { cwd: dir, encoding: "utf8" });
+  const surface = npmSurface(manifest, (rel) => sizeOf(path.join(pkg, rel)));
+  return { run, surface, problems: judgeSurface(surface, run.stdout, []) };
+}
+
+test("the import check takes a style sheet a package imports from its own module as a bundler does: an empty module, counted in the summary", () => {
+  const { run, surface, problems } = runImportCheck(assetPackage());
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.trim().split("\n"), ['{"spec":"@rightkit/md","ok":true}', "assets: 1"]);
+  assert.deepEqual(problems, []);
+  assert.equal(assetsOf(run.stdout), 1);
+  assert.equal(surfaceSummary(surface, assetsOf(run.stdout)), "1 export(s) imported, 0 file(s) only looked at, 0 program(s) only read, 1 style sheet or asset file(s) taken as assets");
+});
+
+test("the import check: a style sheet a package imports that is missing is red, and the error names it", () => {
+  const { run, problems } = runImportCheck(assetPackage({ css: null }));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^import of @rightkit\/md failed: .*ProtectedBlock\.css/);
+});
+
+test("the import check: a style sheet a package imports that is empty is red, and the error names it", () => {
+  const { problems } = runImportCheck(assetPackage({ css: "" }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^import of @rightkit\/md failed: asset ProtectedBlock\.css is empty$/);
+});
+
+test("the import check: a wrong export of a style sheet and a syntax error in a module stay red, each with its message", () => {
+  const wrong = runImportCheck(assetPackage({ block: 'import { nope } from "./ProtectedBlock.css";\nexport const block = nope;\n' }));
+  assert.match(wrong.problems.join("\n"), /does not provide an export named 'nope'/);
+  const broken = runImportCheck(assetPackage({ block: "export const block = ;\n" }));
+  assert.match(broken.problems.join("\n"), /Unexpected token/);
+});
+
+test("the asset hook: a missing or empty style sheet throws and names it; a present one is answered as an empty module and counted; any other module goes to Node", () => {
+  let hook = null;
+  const taken = registerAssetHook((hooks) => { hook = hooks; });
+  const dir = tmp("rk-live-hook-");
+  const url = (name) => pathToFileURL(path.join(dir, name)).href;
+  fs.writeFileSync(path.join(dir, "site.css"), "p {}\n");
+  fs.writeFileSync(path.join(dir, "empty.svg"), "");
+  fs.writeFileSync(path.join(dir, "index.js"), "export {};\n");
+  const refused = () => { throw new Error("nextLoad must not run for an asset"); };
+  assert.deepEqual(hook.load(url("site.css"), {}, refused), { format: "module", source: 'export default "";\n', shortCircuit: true });
+  assert.throws(() => hook.load(url("gone.woff2"), {}, refused), /asset gone\.woff2 is missing/);
+  assert.throws(() => hook.load(url("empty.svg"), {}, refused), /asset empty\.svg is empty/);
+  const passed = [];
+  const next = (u) => { passed.push(u); return { format: "module", source: "", shortCircuit: true }; };
+  hook.load(url("index.js"), {}, next);
+  hook.load("node:path", {}, next);
+  assert.deepEqual(passed, [url("index.js"), "node:path"]);
+  assert.deepEqual(taken, { count: 1, files: ["site.css"] });
+});
+
+test("the asset count is read from the assets line; a check that printed none gives null", () => {
+  assert.equal(assetsOf('{"spec":"x","ok":true}\nassets: 3\n'), 3);
+  assert.equal(assetsOf('{"spec":"x","ok":true}\n'), null);
 });
 
 test("the crates.io index: an answer other than 200 or 404 is red at once, with its status", async () => {

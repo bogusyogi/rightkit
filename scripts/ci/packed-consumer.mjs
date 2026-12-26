@@ -10,7 +10,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { npmCliCommand } from "./consume.mjs";
-import { npmSurface, importCheckSource, installMore, judgeSurface, optionalPeers, preflightProblems, realExec, sizeOf, surfaceSummary } from "./live-consumer.mjs";
+import { assetsOf, npmSurface, importCheckSource, installMore, judgeSurface, optionalPeers, preflightProblems, realExec, sizeOf, surfaceSummary } from "./live-consumer.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tail = (text, n = 400) => String(text ?? "").trim().slice(-n);
@@ -101,18 +101,41 @@ export async function consumePacked({ mode, archive, scratch, deps }) {
   });
   const problems = judgeSurface(surface, run.output, programRuns);
   if (problems.length) throw new Error(problems.join("; "));
-  return `${manifest.name}@${manifest.version}: ${surfaceSummary(surface)}, from the installed archive`;
+  return `${manifest.name}@${manifest.version}: ${surfaceSummary(surface, assetsOf(run.output))}, from the installed archive`;
+}
+
+/**
+ * The tar arguments that unpack an archive into a folder: tar runs in the archive's folder and is given the file's name and the folder
+ * relative to it, both with forward slashes. A drive letter is what GNU tar reads as a machine name, so a folder on another drive is refused.
+ */
+export function unpackArgs(archive, dir, pathModule = path) {
+  const from = pathModule.dirname(pathModule.resolve(archive));
+  const rel = pathModule.relative(from, pathModule.resolve(dir));
+  if (pathModule.isAbsolute(rel)) throw new Error(`could not unpack ${archive}: the folder ${dir} is not on the archive's drive`);
+  return { cwd: from, name: pathModule.basename(archive), to: rel === "" ? "." : rel.split(pathModule.sep).join("/") };
+}
+
+/**
+ * The arguments of pack-npm.sh for a folder of the checkout and an output folder: both with forward slashes, which bash and Node's
+ * require take on Windows as on Unix; the folder relative to the checkout. A folder on another drive is refused.
+ */
+export function packArgs(folder, out, root = ROOT, pathModule = path) {
+  const rel = pathModule.relative(root, folder);
+  if (pathModule.isAbsolute(rel)) throw new Error(`could not pack ${folder}: it is not on the checkout's drive`);
+  return { folder: rel.split(pathModule.sep).join("/"), out: out.split(pathModule.sep).join("/") };
 }
 
 export function defaultUnpack(archive, dir) {
   fs.mkdirSync(dir, { recursive: true });
-  const result = spawnSync("tar", ["-xzf", path.basename(archive), "-C", path.relative(path.dirname(path.resolve(archive)), path.resolve(dir)).split(path.sep).join("/")], { cwd: path.dirname(path.resolve(archive)), encoding: "utf8" });
+  const args = unpackArgs(archive, dir);
+  const result = spawnSync("tar", ["-xzf", args.name, "-C", args.to], { cwd: args.cwd, encoding: "utf8" });
   if (result.status !== 0) throw new Error(`could not unpack ${archive}: ${tail(result.stderr)}`);
 }
 
 export function defaultPack(folder, out, exec = realExec) {
   // A neighbour is packed for a check only: what it pins in turn may not be published yet either.
-  const result = exec("bash", ["scripts/ci/pack-npm.sh", path.relative(ROOT, folder), out], { cwd: ROOT, env: { ...process.env, PINS_CHECK: "true" } });
+  const args = packArgs(folder, out);
+  const result = exec("bash", ["scripts/ci/pack-npm.sh", args.folder, args.out], { cwd: ROOT, env: { ...process.env, PINS_CHECK: "true" } });
   if (result.status !== 0) throw new Error(`could not pack ${path.relative(ROOT, folder)}: ${tail(result.output)}`);
   return path.join(out, "package.tgz");
 }
