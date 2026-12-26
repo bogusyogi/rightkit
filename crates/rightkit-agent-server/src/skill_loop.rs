@@ -60,30 +60,31 @@ pub fn build_skill_synthesis_loop(config: &EngineConfig) -> SkillSynthesisLoop {
                 .map(|t| t.text)
                 .map_err(|e| e.to_string())?;
 
-            // Strip optional markdown fences then parse.
-            let json_str = strip_json_fence(text.trim());
-            let parsed: serde_json::Value =
-                serde_json::from_str(json_str).unwrap_or(serde_json::Value::Null);
-
-            let score = parsed
-                .get("score")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.3)
-                .clamp(0.0, 1.0);
-
-            let feedback = parsed
-                .get("feedback")
-                .and_then(|v| v.as_str())
-                .unwrap_or("no feedback")
-                .to_string();
-
-            Ok((score, feedback))
+            parse_verdict(&text)
         })
     });
 
     SkillSynthesisLoop::new(SynthesisConfig::default())
         .with_synthesizer(synthesize_fn)
         .with_verifier(verify_fn)
+}
+
+/// The verifier's verdict. A reply that is not JSON is an error, never an invented score.
+fn parse_verdict(text: &str) -> Result<(f64, String), String> {
+    // Strip optional markdown fences then parse.
+    let parsed: serde_json::Value = serde_json::from_str(strip_json_fence(text.trim()))
+        .map_err(|_| "verifier reply is not JSON".to_string())?;
+    let score = parsed
+        .get("score")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.3)
+        .clamp(0.0, 1.0);
+    let feedback = parsed
+        .get("feedback")
+        .and_then(|v| v.as_str())
+        .unwrap_or("no feedback")
+        .to_string();
+    Ok((score, feedback))
 }
 
 fn strip_json_fence(s: &str) -> &str {
@@ -95,4 +96,17 @@ fn strip_json_fence(s: &str) -> &str {
         return inner.trim();
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_verdict;
+
+    #[test]
+    fn a_verifier_reply_that_is_not_json_is_an_error_not_a_score() {
+        assert!(parse_verdict("looks good").is_err());
+        let (score, feedback) =
+            parse_verdict("```json\n{\"score\": 0.8, \"feedback\": \"ok\"}\n```").unwrap();
+        assert_eq!((score, feedback.as_str()), (0.8, "ok"));
+    }
 }

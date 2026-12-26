@@ -642,7 +642,11 @@ async fn serve(
                     &recovery_live_generations,
                     &live_epoch,
                 )
-                .await;
+                .await
+                .unwrap_or_else(|error| {
+                    eprintln!("[serve] recovery walk failed: {error}");
+                    Vec::new()
+                });
                 for outcome in outcomes {
                     match outcome.decision {
                         rightkit_agents::driver_host::cli_runtime::ResumeDecision::Resume {

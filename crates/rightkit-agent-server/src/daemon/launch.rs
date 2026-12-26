@@ -6,6 +6,7 @@
 //! readiness probe and the discovery record this module once sat beside had no caller and are
 //! gone; the live launch path is `lifecycle_backend` / `reload`.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -26,8 +27,13 @@ pub struct DaemonLaunchSpec {
 /// retries. Ports `ensurePromises` / `ensureInteractiveDaemonRunning`
 /// (`daemon-launch.ts:458-479`).
 pub struct DaemonLaunchCoordinator {
-    inflight: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    inflight: Mutex<HashMap<String, InflightSlot>>,
 }
+
+/// One in-flight attempt. Its owner stores a successful result here before it releases the slot,
+/// so a caller that queued behind it takes that result instead of running its own attempt.
+type InflightSlot =
+    std::sync::Arc<tokio::sync::Mutex<Option<std::sync::Arc<dyn Any + Send + Sync>>>>;
 
 impl Default for DaemonLaunchCoordinator {
     fn default() -> Self {
@@ -51,17 +57,61 @@ impl DaemonLaunchCoordinator {
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<T, E>>,
+        T: Clone + Send + Sync + 'static,
+        E: Clone + Send + Sync + 'static,
     {
-        let lock = {
+        let slot = {
             let mut guard = self.inflight.lock().unwrap();
             guard
                 .entry(socket_path.to_string())
-                .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+                .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(None)))
                 .clone()
         };
-        let _permit = lock.lock().await;
+        let mut settled = slot.lock().await;
+        if let Some(done) = settled
+            .as_deref()
+            .and_then(|done| done.downcast_ref::<Result<T, E>>())
+            .cloned()
+        {
+            return done;
+        }
         let result = attempt().await;
-        self.inflight.lock().unwrap().remove(socket_path);
+        if result.is_ok() {
+            let shared: std::sync::Arc<dyn Any + Send + Sync> = std::sync::Arc::new(result.clone());
+            *settled = Some(shared);
+        }
+        drop(settled);
+        let mut guard = self.inflight.lock().unwrap();
+        if guard
+            .get(socket_path)
+            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &slot))
+        {
+            guard.remove(socket_path);
+        }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DaemonLaunchCoordinator;
+    use std::cell::Cell;
+
+    #[tokio::test]
+    async fn a_caller_queued_behind_a_success_shares_it_instead_of_attempting_again() {
+        let coordinator = DaemonLaunchCoordinator::default();
+        let counter = Cell::new(0u32);
+        let calls = &counter;
+        let attempt = || async move {
+            calls.set(calls.get() + 1);
+            tokio::task::yield_now().await;
+            Ok::<u32, ()>(7)
+        };
+        let (first, second) = tokio::join!(
+            coordinator.ensure("daemon.port", attempt),
+            coordinator.ensure("daemon.port", attempt),
+        );
+        assert_eq!((first, second), (Ok(7), Ok(7)));
+        assert_eq!(counter.get(), 1);
     }
 }

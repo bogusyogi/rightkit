@@ -25,24 +25,24 @@ pub(super) const PIN_TOLERANCE: Duration = Duration::from_millis(2_000);
 
 /// [`terminate_pid`] with an exact-identity re-check against `boot_epoch_ms`
 /// immediately before signaling, so a pid recycled between pin and signal is
-/// never touched. Used by `takeover.rs`'s stale-owner escalation.
+/// never touched. Returns `false` when no process with that identity exists,
+/// so nothing was signalled. Used by `takeover.rs`'s stale-owner escalation.
 pub(crate) fn terminate_pid_pinned(
     pid: u32,
     boot_epoch_ms: u128,
     forceful: bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     use rightkit_child_process::AdoptedIdentity;
 
     let recorded_ms = u64::try_from(boot_epoch_ms).unwrap_or(u64::MAX);
     let Some(target) = std::num::NonZeroU32::new(pid) else {
-        return Ok(());
+        return Ok(false);
     };
-    match AdoptedIdentity::from_recorded_unix_ms(target, recorded_ms, PIN_TOLERANCE) {
+    match AdoptedIdentity::from_recorded_unix_ms(target, recorded_ms, PIN_TOLERANCE)? {
         // Every later signal is pinned to this identity (pid plus start time).
-        Ok(Some(root)) => terminate_identity(&root, forceful),
-        // Identity no longer matches (or process already gone, or the host reports no
-        // start time): treat as already-terminated rather than signal a possibly-reused pid.
-        Ok(None) | Err(_) => Ok(()),
+        Some(root) => terminate_identity(&root, forceful).map(|()| true),
+        // A recycled pid or a finished process: never signal it.
+        None => Ok(false),
     }
 }
 
@@ -130,3 +130,14 @@ pub(crate) static SELF_CONTAINED: std::sync::atomic::AtomicBool =
 /// and macOS, with `PR_SET_PDEATHSIG` on the direct child as well on Linux.
 #[cfg(not(windows))]
 pub(crate) fn contain_descendants_in_job() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recorded_start_that_does_not_match_the_live_pid_signals_nothing() {
+        // The test process itself: a mismatched identity must return false and never be signalled.
+        assert!(!terminate_pid_pinned(std::process::id(), 1, false).unwrap());
+    }
+}

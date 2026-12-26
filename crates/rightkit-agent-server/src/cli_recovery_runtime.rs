@@ -212,20 +212,20 @@ pub async fn walk_active_bindings_at_startup(
     storage: &SharedStorage,
     live_generations: &LiveGenerationTable,
     live_epoch: &LiveContextEpoch,
-) -> Vec<ResumeWalkOutcome> {
+) -> Result<Vec<ResumeWalkOutcome>, String> {
     let rows = {
         let guard = storage.lock().await;
-        match guard.list_active_driver_bindings() {
-            Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("[serve] recovery walk failed: {error}");
-                return Vec::new();
-            }
-        }
+        guard
+            .list_active_driver_bindings()
+            .map_err(|error| error.to_string())?
     };
     let snapshots: Vec<BindingSnapshot> = rows
         .into_iter()
         .map(IntoRecoverySnapshot::into_recovery_snapshot)
         .collect();
-    walk_active_bindings_for_resume(&snapshots, &live_generations.snapshot(), live_epoch)
+    Ok(walk_active_bindings_for_resume(
+        &snapshots,
+        &live_generations.snapshot(),
+        live_epoch,
+    ))
 }

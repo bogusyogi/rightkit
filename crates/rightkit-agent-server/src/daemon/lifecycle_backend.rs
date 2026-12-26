@@ -316,7 +316,7 @@ async fn run_reload(artifact: Option<&str>) -> Result<BackendOutcome, String> {
     };
     let request = ReloadRequest {
         request_id: format!("lifecycle-{}", std::process::id()),
-        hash: artifact.unwrap_or("restart").to_string(),
+        hash: reload_hash(artifact.map(std::path::Path::new))?,
         endpoint: launch.socket_path.clone(),
     };
     let dir = crate::daemon::reload::marker_dir()
@@ -338,7 +338,8 @@ async fn run_reload(artifact: Option<&str>) -> Result<BackendOutcome, String> {
     .map_err(|e| format!("reload task: {e}"))?
     .map_err(|e| e.to_string())?;
     Ok(BackendOutcome {
-        detail: format!("reload {request_id} completed"),
+        // The mutation fence is not wired into this host, so nothing was drained.
+        detail: format!("reload {request_id} completed; in-flight mutations were not drained"),
         ..Default::default()
     })
 }
@@ -381,6 +382,10 @@ impl crate::daemon::reload::ReloadHost for LifecycleReloadHost {
     }
     fn launch_replacement(&self, request: &ReloadRequest) -> Result<u32, String> {
         if let Some((staged, target)) = &self.activation {
+            // Only the artifact hashed for this request may be activated.
+            if reload_hash(Some(staged.as_path()))? != request.hash {
+                return Err("staged artifact changed after it was hashed; not activated".into());
+            }
             let fence =
                 crate::daemon::migrate::activate_staged_path(staged, target, &request.request_id)?;
             *self.fence.lock().unwrap_or_else(|p| p.into_inner()) = Some(fence);
@@ -522,8 +527,20 @@ async fn stop_daemon_from(
         }
     }
 
-    super::kill_tree::terminate_pid_pinned(info.pid, info.boot_epoch_ms, force)
+    let signalled = super::kill_tree::terminate_pid_pinned(info.pid, info.boot_epoch_ms, force)
         .map_err(|e| format!("stop daemon pid {}: {e}", info.pid))?;
+    if !signalled {
+        if crate::daemon::reload::process_alive(info.pid) {
+            return Err(format!(
+                "stop daemon pid {}: identity could not be confirmed; nothing was signalled",
+                info.pid
+            ));
+        }
+        return Ok(BackendOutcome {
+            detail: format!("daemon pid {} is not running", info.pid),
+            ..Default::default()
+        });
+    }
     Ok(BackendOutcome {
         detail: format!(
             "daemon pid {} terminated ({})",
@@ -532,6 +549,16 @@ async fn stop_daemon_from(
         ),
         ..Default::default()
     })
+}
+
+/// The identity a reload is recorded under: the SHA-256 of the staged artifact, or "restart".
+fn reload_hash(artifact: Option<&std::path::Path>) -> Result<String, String> {
+    match artifact {
+        None => Ok("restart".to_string()),
+        Some(path) => rightkit_fs::digest::sha256_file(path)
+            .map(|digest| format!("sha256:{digest}"))
+            .map_err(|e| format!("hash staged artifact: {e}")),
+    }
 }
 
 /// One buffered, bearer-authenticated GET to the daemon with a short budget.
@@ -642,4 +669,21 @@ fn path_segment(value: &str) -> String {
         }
     }
     encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reload_hash;
+
+    #[test]
+    fn a_staged_artifact_is_recorded_under_its_content_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("staged");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            reload_hash(Some(path.as_path())).unwrap(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(reload_hash(None).unwrap(), "restart");
+    }
 }

@@ -3,13 +3,20 @@
 async fn export_finetuning(
     State(state): State<DaemonState>,
     Query(q): Query<FinetuneExportQuery>,
-) -> impl axum::response::IntoResponse {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let min_gds = q.min_gds.unwrap_or(0.90);
-    let body = state.trajectories.export_jsonl(min_gds);
-    (
-        [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
-        body,
-    )
+    match state.trajectories.export_jsonl(min_gds) {
+        Ok(body) => (
+            [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+            body,
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::warn!(%error, "fine-tuning export failed");
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 async fn get_audit(State(state): State<DaemonState>) -> Json<serde_json::Value> {

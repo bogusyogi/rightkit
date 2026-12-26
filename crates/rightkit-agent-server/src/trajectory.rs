@@ -35,11 +35,13 @@ impl TrajectoryStore {
     }
 
     /// Record one run's trajectory. Empty outputs are skipped (nothing to learn).
-    pub fn record(&self, t: &Trajectory) {
+    pub fn record(&self, t: &Trajectory) -> Result<(), String> {
         if t.output.trim().is_empty() {
-            return;
+            return Ok(());
         }
-        let _ = self.db.lock().execute(
+        self.db
+            .lock()
+            .execute(
             "INSERT INTO trajectories (role, model, prompt, output, gds, agent_version, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rightkit_db::rusqlite::params![
@@ -51,12 +53,14 @@ impl TrajectoryStore {
                 &t.agent_version,
                 crate::api::now_iso(),
             ],
-        );
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
     }
 
     /// Export qualifying trajectories (gds ≥ `min_gds`) as OpenAI chat
-    /// fine-tuning JSONL — one object per line.
-    pub fn export_jsonl(&self, min_gds: f64) -> String {
+    /// fine-tuning JSONL — one object per line. A failed read is an error, not an empty export.
+    pub fn export_jsonl(&self, min_gds: f64) -> Result<String, String> {
         let conn = self.db.lock();
         let rows: Vec<(String, String, String, String)> = conn
             .prepare(
@@ -64,21 +68,22 @@ impl TrajectoryStore {
                  WHERE gds >= ?1 ORDER BY id",
             )
             .and_then(|mut stmt| {
-                stmt.query_map([min_gds], |r| {
+                let mapped = stmt.query_map([min_gds], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
                     ))
-                })
-                .map(|rows| rows.flatten().collect())
+                })?;
+                mapped.collect::<rightkit_db::rusqlite::Result<Vec<_>>>()
             })
-            .unwrap_or_default();
-        rows.iter()
+            .map_err(|error| error.to_string())?;
+        Ok(rows
+            .iter()
             .map(|(role, model, prompt, output)| jsonl_line(role, model, prompt, output))
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n"))
     }
 }
 
@@ -99,4 +104,34 @@ fn jsonl_line(role: &str, model: &str, prompt: &str, output: &str) -> String {
         "metadata": { "role": role, "model": model }
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Trajectory, TrajectoryStore};
+
+    fn run(output: &str) -> Trajectory {
+        Trajectory {
+            role: "worker".into(),
+            model: "model-a".into(),
+            prompt: "goal".into(),
+            output: output.into(),
+            gds: 0.95,
+            agent_version: None,
+        }
+    }
+
+    #[test]
+    fn a_lost_table_is_an_error_not_an_empty_export() {
+        let store = TrajectoryStore::new();
+        store.record(&run("answer")).unwrap();
+        assert!(store.export_jsonl(0.9).unwrap().contains("answer"));
+        store
+            .db
+            .lock()
+            .execute_batch("DROP TABLE trajectories")
+            .unwrap();
+        assert!(store.record(&run("answer")).is_err());
+        assert!(store.export_jsonl(0.9).is_err());
+    }
 }

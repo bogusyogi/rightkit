@@ -110,6 +110,16 @@
 - A failing OS random source during a request (provider check, agent runtime, capability lease, driver start, CLI delegation) fails that request instead of ending the daemon.
 - Security: an answer still open when its guest link or web credential ends, by revocation or at the deadline, ends with it. Before, a guest with an open event stream went on reading the live session after the owner revoked the link. A guest link also ends at its `expiresAt` when the computer slept in between; before, the time a Mac or Linux computer was asleep did not count. An answer cut this way fails instead of looking complete, except an event stream, which just ends. The page client stops following on a 401 and calls the optional `sink.ended(error)`.
 - A command that ends on a closed pipe writes its journal line and closes its browsers first.
+- A CLI sub-agent waiting for approval is recorded as waiting, not completed, and a failed status write is logged. Not compiled.
+- A git call that hangs refuses a sub-agent's worktree after 60 seconds instead of blocking the parent turn. Not compiled.
+- A codex client version lookup that fails is not retried for 10 minutes. Not compiled.
+- A command's `allowed-tools` narrows the session's tools and never widens them, and a command with an empty body no longer changes unrelated turns. Not compiled.
+- Stopping a daemon whose identity no longer matches reports it not running; an identity check that errors is an error. Not compiled.
+- Concurrent daemon launches share one successful attempt instead of each spawning one. Not compiled.
+- A reload is recorded under the SHA-256 of its staged update and refuses an update that changed after hashing; the reload reports that in-flight mutations were not drained. Not compiled.
+- A self-review whose provider call takes more than 5 minutes is dropped, and its log line no longer carries the provider's error text. Not compiled.
+- A skill verifier reply that is not JSON fails the verification instead of scoring 0.3. Not compiled.
+- Fine-tuning trajectories: a failed write is logged, and the export returns 500 on a database error instead of an empty file. Not compiled.
 
 ## 0.4.0
 
