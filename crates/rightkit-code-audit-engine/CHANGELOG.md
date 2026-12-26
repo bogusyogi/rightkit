@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.2
+- Changed (not compiled): on Windows the refusal says issuer enrollment is not available there; authenticated artifact evidence is still refused, fail-closed.
 - **Fixed** (not compiled): an imported evidence record or obligation evidence read from JSON never reports `authenticated: true`; only the importer's verification sets it. Not compiled.
 - **Fixed** (not compiled): an out-of-scope `--out` path with `..` parts after a folder name is refused. Not compiled.
 - **Fixed** (not compiled): candidates with numeric ids are no longer merged into one. Not compiled.
