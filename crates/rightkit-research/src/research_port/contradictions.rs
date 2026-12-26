@@ -72,6 +72,16 @@ fn string_field<'a>(claim: &'a Value, key: &str) -> &'a str {
     claim.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+/// Orders decision relevance by weight; a plain string maximum puts `low` above `high`.
+fn relevance_rank(value: &str) -> u8 {
+    match value {
+        "high" => 3,
+        "medium" => 2,
+        "low" => 1,
+        _ => 0,
+    }
+}
+
 /// Derive unresolved contradictions and corroborated consensus groups.
 pub fn derive(claims: &[Value], evidence: &[Value]) -> Value {
     let evidence_by_id: BTreeMap<String, &Value> = evidence
@@ -113,7 +123,7 @@ pub fn derive(claims: &[Value], evidence: &[Value]) -> Value {
             let relevance = rows
                 .iter()
                 .map(|row| string_field(row, "decision_relevance"))
-                .max()
+                .max_by_key(|value| relevance_rank(value))
                 .filter(|value| !value.is_empty())
                 .unwrap_or("medium");
             contradictions.push(json!({
@@ -195,6 +205,16 @@ mod tests {
             json!([["20%"], ["30%"]])
         );
         assert!(view["consensus"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_high_relevance_row_outranks_a_low_one() {
+        let claims = vec![
+            json!({"id":"yes", "stance_target":"policy", "stance":"supports", "decision_relevance":"high", "text":"Policy works 20%"}),
+            json!({"id":"no", "stance_target":"policy", "stance":"refutes", "decision_relevance":"low", "text":"Policy fails 30%"}),
+        ];
+        let view = derive(&claims, &[]);
+        assert_eq!(view["contradictions"][0]["decision_relevance"], "high");
     }
 
     #[test]

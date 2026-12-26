@@ -137,10 +137,11 @@ pub fn classify(stage: &str, payload: &serde_json::Value) -> Vec<String> {
         }
     }
     if stage == "citecheck" {
-        if bool_or_false(get("unbound")) {
+        // citecheck reports these as arrays, so they read with Python truthiness.
+        if super::pyval::truthy(get("unbound")) {
             out.insert("citation_unbound".into());
         }
-        if bool_or_false(get("unsupported")) || bool_or_false(get("dangling")) {
+        if super::pyval::truthy(get("unsupported")) || super::pyval::truthy(get("dangling")) {
             out.insert("citation_unsupported".into());
         }
     }
@@ -167,6 +168,14 @@ mod tests {
             got,
             vec!["approval_pending", "gate_block", "route_unresolved"]
         );
+    }
+
+    #[test]
+    fn citecheck_arrays_classify_as_unbound_and_unsupported() {
+        let got = classify("citecheck", &json!({"unbound": [{"index": 0}]}));
+        assert!(got.contains(&"citation_unbound".to_string()));
+        let got = classify("citecheck", &json!({"unsupported": [{"index": 1}]}));
+        assert!(got.contains(&"citation_unsupported".to_string()));
     }
 
     #[test]

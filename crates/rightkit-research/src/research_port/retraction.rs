@@ -543,16 +543,7 @@ pub fn sweep(
     fixture: Option<&Map<String, Value>>,
     fetch: &dyn Fn(Verifier, &str) -> Result<FetchResponse, FetchError>,
 ) -> Value {
-    let disclosed_set: BTreeSet<String> = disclosed
-        .iter()
-        .map(|raw| {
-            let lowered = raw.to_lowercase();
-            lowered
-                .strip_prefix("https://doi.org/")
-                .unwrap_or(lowered.as_str())
-                .to_string()
-        })
-        .collect();
+    let disclosed_set: BTreeSet<String> = disclosed.iter().map(|raw| normalize_doi(raw)).collect();
 
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut ordered: Vec<String> = Vec::new();
@@ -671,6 +662,23 @@ mod tests {
         assert!(has_unavailable_gap(&result));
         let allowed = sweep(&["10.1/x".to_string()], &[], false, None, &no_network);
         assert_eq!(allowed["block_brief"], false);
+    }
+
+    #[test]
+    fn a_doi_prefixed_disclosure_matches_the_retraction() {
+        let fixture: Map<String, Value> = serde_json::from_value(json!({
+            "10.1/x": {"retracted": true},
+        }))
+        .unwrap();
+        let dois = vec!["10.1/x".to_string()];
+        let answer = sweep(
+            &dois,
+            &["doi:10.1/x".to_string()],
+            true,
+            Some(&fixture),
+            &no_network,
+        );
+        assert_eq!(answer["block_brief"], false);
     }
 
     #[test]

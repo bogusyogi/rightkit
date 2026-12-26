@@ -198,14 +198,7 @@ impl SourceRecord {
             }
             if let Some(retrieved_at) = self.retrieved_at.as_deref() {
                 let date = retrieved_at.get(..10).unwrap_or_default();
-                let valid_date = date.len() == 10
-                    && date.as_bytes()[4] == b'-'
-                    && date.as_bytes()[7] == b'-'
-                    && date
-                        .bytes()
-                        .enumerate()
-                        .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit());
-                if !valid_date {
+                if !crate::research_port::ledger::is_iso_date(date) {
                     return Err(ResearchError::InvalidSource(
                         "external source retrieved_at must begin with an ISO date".into(),
                     ));
@@ -473,6 +466,13 @@ mod tests {
         record.provider = provider.into();
         record.uri = uri.into();
         record
+    }
+
+    #[test]
+    fn an_impossible_retrieved_date_is_refused() {
+        let mut record = source();
+        record.retrieved_at = Some("2026-13-45".into());
+        assert!(record.validate().is_err());
     }
 
     #[test]

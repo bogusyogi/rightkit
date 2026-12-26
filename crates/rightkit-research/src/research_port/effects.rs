@@ -79,7 +79,7 @@ fn is_network_command(command: &str) -> bool {
     // from its start (after leading whitespace), case-insensitively.
     for segment in split_command_segments(command) {
         let lower = segment.to_lowercase();
-        let trimmed = lower.trim_start();
+        let trimmed = strip_wrappers(lower.trim_start());
         for prefix in NETWORK_PREFIXES {
             if segment_starts_with_tokens(trimmed, prefix) {
                 return true;
@@ -89,12 +89,28 @@ fn is_network_command(command: &str) -> bool {
     false
 }
 
+/// Words that run the command after them, so the network command is the next word.
+const WRAPPER_WORDS: &[&str] = &[
+    "sudo", "doas", "env", "xargs", "nohup", "time", "exec", "command", "nice",
+];
+
+fn strip_wrappers(mut text: &str) -> &str {
+    loop {
+        let trimmed = text.trim_start();
+        let word_end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+        if !WRAPPER_WORDS.contains(&&trimmed[..word_end]) {
+            return trimmed;
+        }
+        text = &trimmed[word_end..];
+    }
+}
+
 fn split_command_segments(command: &str) -> Vec<&str> {
     let mut segments = Vec::new();
     let mut start = 0;
     let bytes = command.as_bytes();
     for (i, b) in bytes.iter().enumerate() {
-        if *b == b';' || *b == b'&' || *b == b'|' {
+        if matches!(*b, b';' | b'&' | b'|' | b'\n' | b'\r' | b'(' | b')' | b'`') {
             segments.push(&command[start..i]);
             start = i + 1;
         }
@@ -164,6 +180,16 @@ mod tests {
         ));
         assert!(is_external("bash", Some("pip install requests")));
         assert!(is_external("bash", Some("python -m pip install requests")));
+    }
+
+    #[test]
+    fn a_network_command_after_a_newline_or_wrapper_is_external() {
+        assert!(is_external("bash", Some("ls\ncurl https://example.test")));
+        assert!(is_external("bash", Some("sudo curl https://example.test")));
+        assert!(is_external(
+            "bash",
+            Some("echo $(curl https://example.test)")
+        ));
     }
 
     #[test]

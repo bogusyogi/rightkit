@@ -436,6 +436,11 @@ pub fn cluster(evidence: &[Value], near_duplicate_threshold: f64) -> Result<Clus
             if merger.uf.find(&left) == merger.uf.find(&right) || right_len < 8 {
                 continue;
             }
+            // Jaccard is at most the smaller size over the larger: such a pair cannot match.
+            let (smaller, larger) = (left_len.min(right_len), left_len.max(right_len));
+            if (smaller as f64) / (larger as f64) < near_duplicate_threshold {
+                continue;
+            }
             let score = jaccard(
                 shingle_map.get(&left).map_or(&BTreeSet::new(), |set| set),
                 shingle_map.get(&right).map_or(&BTreeSet::new(), |set| set),
