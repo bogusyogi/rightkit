@@ -91,23 +91,28 @@ fn run_error(err: RunError) -> ColorError {
 }
 
 /// Run a probe or sample to completion and capture its output. A non-zero exit is not an
-/// error here; the caller decides, as with `Command::output`. No deadline and no cancel flag
-/// (the old spawn had neither); kill grace zero.
+/// error here; the caller decides, as with `Command::output`. A deadline (30 s for ffprobe,
+/// 10 min for ffmpeg) and no cancel flag; kill grace zero.
 pub(crate) fn run_media_capture(
     exe: &std::path::Path,
     cmd: &FfmpegCommand,
 ) -> Result<Captured, ColorError> {
-    let opts = RunOptions::unbounded(CancellationToken::new()).with_kill_grace(Duration::ZERO);
     use rightkit_ffmpeg as rk;
-    let timeout = Duration::from_secs(30);
+    let verify = Duration::from_secs(30);
     if exe.file_stem().is_some_and(|stem| stem == "ffprobe") {
-        let binary = rk::verify_ffprobe_handle(exe, rk::DECODE_VARIANT, timeout)
+        let binary = rk::verify_ffprobe_handle(exe, rk::DECODE_VARIANT, verify)
             .map_err(|e| ColorError::Process(e.to_string()))?;
+        let probe_limit = Duration::from_secs(30);
+        let opts =
+            RunOptions::new(probe_limit, CancellationToken::new()).with_kill_grace(Duration::ZERO);
         run_capture_with(&binary, cmd, opts).map_err(run_error)
     } else {
-        let binary = rk::verify_ffmpeg_handle(exe, rk::EXPORT_ASS_ZIMG_VARIANT, timeout)
-            .or_else(|_| rk::verify_ffmpeg_handle(exe, rk::EXPORT_ASS_VARIANT, timeout))
+        let binary = rk::verify_ffmpeg_handle(exe, rk::EXPORT_ASS_ZIMG_VARIANT, verify)
+            .or_else(|_| rk::verify_ffmpeg_handle(exe, rk::EXPORT_ASS_VARIANT, verify))
             .map_err(|e| ColorError::Process(e.to_string()))?;
+        let run_limit = Duration::from_secs(600);
+        let opts =
+            RunOptions::new(run_limit, CancellationToken::new()).with_kill_grace(Duration::ZERO);
         run_capture_with(&binary, cmd, opts).map_err(run_error)
     }
 }
