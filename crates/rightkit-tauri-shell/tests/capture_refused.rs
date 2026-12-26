@@ -51,7 +51,7 @@ mod mac {
         window
             .with_webview(move |platform| {
                 // SAFETY: `inner` is the window's live WKWebView and this runs on its main thread.
-                // The private preference is set only where the object answers to it.
+                // Each private setting is set only where the object answers to it.
                 unsafe {
                     let webview = &*platform.inner().cast::<AnyObject>();
                     let configuration: Retained<AnyObject> = msg_send![webview, configuration];
@@ -60,6 +60,14 @@ mod mac {
                     assert!(knows, "this WebKit has no mock capture devices");
                     let () = msg_send![&*preferences, _setMockCaptureDevicesEnabled: true];
                     let () = msg_send![&*preferences, setJavaScriptCanOpenWindowsAutomatically: true];
+                    // WebKit holds a capture request until its page is visible, and macOS calls a window
+                    // that another one covers hidden: without this the page answers only when uncovered.
+                    let knows: bool = msg_send![webview, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+                    assert!(knows, "this WebKit cannot ignore a covering window");
+                    let () = msg_send![webview, _setWindowOcclusionDetectionEnabled: false];
+                    // It looks again only when the view itself is hidden or shown.
+                    let () = msg_send![webview, setHidden: true];
+                    let () = msg_send![webview, setHidden: false];
                     let base = NSURL::URLWithString(&NSString::from_str(origin)).expect("base url");
                     let page = NSString::from_str(&page);
                     let _: Option<Retained<AnyObject>> =
