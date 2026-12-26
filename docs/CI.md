@@ -353,7 +353,8 @@ check of the same code by the same scripts on every system the package is writte
    `node scripts/ci/check-systems.mjs --why <crate>` says which systems a crate needs and why.
    Small crates share a machine, each as a step with its own result; `--solo` gives every crate its own machine.
 2. List the passed runs, and the names that still lack one: `node scripts/ci/start-checks.mjs --runs <commit>`.
-3. Publish crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>"
+3. Publish crates: `node scripts/ci/publish-crate-batch.mjs [--dry-run] <commit> [crate...]` starts the runs in order, as many crates
+   at once as their needs and crates.io's limits allow, and goes on from what is live when started again. One run by hand: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>"
    -f commit=<sha> -f proof_runs="<run> <run>"`, dependencies first. The plan proves every crate before the first upload and names
    those without proof. The publishing job tests nothing again: it packs once, compiles the packed file against the registry on each
    Linux feature row, uploads it and reads the version back from the registry. The same line continues a run that stopped.
