@@ -231,7 +231,7 @@ impl PtyCommand {
             .command
             .command_mut()
             .get_envs()
-            .any(|(key, _)| key == "TERM");
+            .any(|(key, value)| key == "TERM" && value.is_some());
         if !has_term {
             self.command.command_mut().env("TERM", "xterm-256color");
         }
