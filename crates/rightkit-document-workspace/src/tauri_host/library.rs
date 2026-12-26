@@ -49,10 +49,8 @@ pub async fn is_pinned_path(path: String, app: AppHandle) -> Result<bool, Worksp
 pub async fn toggle_pin(
     path: String,
     display_name: String,
-    format: String,
     app: AppHandle,
 ) -> Result<bool, WorkspaceError> {
-    let _ = format;
     blocking(move || {
         library::toggle_pin(
             app.state::<Db>().inner(),
@@ -95,7 +93,6 @@ pub async fn toggle_pin_dir(
 pub async fn record_recent(
     path: String,
     display_name: String,
-    _format: String,
     app: AppHandle,
 ) -> Result<(), WorkspaceError> {
     blocking(move || {

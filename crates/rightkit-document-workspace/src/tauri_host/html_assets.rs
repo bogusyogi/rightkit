@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use rightkit_tauri_shell::site::{self, SitePolicy};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use super::path_broker::{self, PathBroker};
-use super::DocumentHost;
+use super::{blocking, DocumentHost};
 use crate::inline_assets::{self, InlineAsset};
 use crate::{broker_error, WorkspaceError};
 use rightkit_docs::files as documents;
@@ -67,21 +67,27 @@ pub(crate) fn infer_site_root(policy: &SitePolicy, doc_path: &Path) -> Option<(P
 /// Infer and grant this tab's site root, returning an opaque token plus the granted directory for
 /// display. Called once when an HTML tab opens; the token backs both site-scheme URLs and
 /// the widened containment used by the relative-read commands below.
+/// Runs off the IPC thread: the grant walks the disk for a marker file.
 #[tauri::command]
-pub fn grant_site_root(
+pub async fn grant_site_root(
     doc_path: String,
-    broker: State<PathBroker>,
-    host: State<DocumentHost>,
+    app: AppHandle,
 ) -> Result<SiteRootGrant, WorkspaceError> {
-    let html = granted_document(&broker, &doc_path)?;
-    let (root, marker_found) = infer_site_root(&host.site_policy, &html)
-        .ok_or_else(|| WorkspaceError::FileNotFound("document has no parent directory".into()))?;
-    let token = broker.grant_site_root(&root).map_err(broker_error)?;
-    Ok(SiteRootGrant {
-        token,
-        root: path_broker::path_to_string(&root),
-        marker_found,
+    blocking(move || {
+        let broker = app.state::<PathBroker>();
+        let host = app.state::<DocumentHost>();
+        let html = granted_document(&broker, &doc_path)?;
+        let (root, marker_found) = infer_site_root(&host.site_policy, &html).ok_or_else(|| {
+            WorkspaceError::FileNotFound("document has no parent directory".into())
+        })?;
+        let token = broker.grant_site_root(&root).map_err(broker_error)?;
+        Ok(SiteRootGrant {
+            token,
+            root: path_broker::path_to_string(&root),
+            marker_found,
+        })
     })
+    .await
 }
 
 /// Grant a user-chosen directory as this document's site root. Shared by `choose_site_root` after
@@ -126,31 +132,36 @@ pub(crate) fn is_safe_relative_document_link(policy: &SitePolicy, path: &std::pa
     site::is_safe_document_link(path, policy, documents::is_openable_format)
 }
 
+/// Runs off the IPC thread: the link is resolved and canonicalized on disk before it is granted.
 #[tauri::command]
-pub fn grant_relative_file(
+pub async fn grant_relative_file(
     doc_path: String,
     rel: String,
     root_path: Option<String>,
     site_token: Option<String>,
-    broker: State<PathBroker>,
-    host: State<DocumentHost>,
+    app: AppHandle,
 ) -> Result<String, WorkspaceError> {
-    let (base_dir, root_dir) = authorize_relative_doc(
-        &doc_path,
-        root_path.as_deref(),
-        site_token.as_deref(),
-        &broker,
-        host.app_name,
-    )?;
-    let target = site::resolve_link_in_root(&root_dir, &base_dir, &rel, asset_policy())
-        .map_err(|e| broker_error(e.message().to_string()))?;
-    if !is_safe_relative_document_link(asset_policy(), &target) {
-        return Err(WorkspaceError::UnsupportedFormat(format!(
-            "linked file type is not openable in {}",
-            host.app_name
-        )));
-    }
-    broker.grant_normalized(target).map_err(broker_error)
+    blocking(move || {
+        let broker = app.state::<PathBroker>();
+        let host = app.state::<DocumentHost>();
+        let (base_dir, root_dir) = authorize_relative_doc(
+            &doc_path,
+            root_path.as_deref(),
+            site_token.as_deref(),
+            &broker,
+            host.app_name,
+        )?;
+        let target = site::resolve_link_in_root(&root_dir, &base_dir, &rel, asset_policy())
+            .map_err(|e| broker_error(e.message().to_string()))?;
+        if !is_safe_relative_document_link(asset_policy(), &target) {
+            return Err(WorkspaceError::UnsupportedFormat(format!(
+                "linked file type is not openable in {}",
+                host.app_name
+            )));
+        }
+        broker.grant_normalized(target).map_err(broker_error)
+    })
+    .await
 }
 
 #[tauri::command]
