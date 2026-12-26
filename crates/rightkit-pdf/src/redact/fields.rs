@@ -335,3 +335,46 @@ pub(super) fn repeating(
     }
     Ok(None)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::build_one_page_pdf;
+    use lopdf::dictionary;
+
+    const MARKED: &str = "Jane Doe <jane@example.com>";
+
+    #[test]
+    fn a_plain_value_keeps_what_it_holds_between_angle_brackets() {
+        assert_eq!(plain(MARKED), MARKED);
+        assert_eq!(plain("<jane@example.com>"), "<jane@example.com>");
+        let rich = "<?xml version=\"1.0\"?><body><p>Jane &amp; Co</p></body>";
+        assert_eq!(plain(rich), "Jane & Co");
+    }
+
+    #[test]
+    fn a_field_repeating_the_address_of_a_removed_value_is_reported() {
+        let mut doc = build_one_page_pdf(b"");
+        let page = *doc.get_pages().get(&1).unwrap();
+        let widget = |name: &str, value: &str| {
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+                "T" => Object::string_literal(name), "V" => Object::string_literal(value),
+                "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            }
+        };
+        let a = doc.add_object(widget("A", MARKED));
+        let b = doc.add_object(widget("B", "jane@example.com"));
+        doc.get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![a.into(), b.into()]);
+        let mut removed = Vec::new();
+        clear(&mut doc, &[(a, 1)], &mut removed);
+        assert_eq!(
+            repeating(&doc, &removed).unwrap(),
+            Some((1, "B".to_string()))
+        );
+    }
+}
