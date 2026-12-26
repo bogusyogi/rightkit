@@ -595,8 +595,8 @@ fn decode_image(
         // A JPEG is painted as gray or RGB; a CMYK or palette JPEG is refused, not converted.
         if let Ok(cs_obj) = dict.get(b"ColorSpace") {
             if matches!(
-                parse_cs(doc, cs_obj, resources, 0)?,
-                Cs::Cmyk | Cs::Indexed { .. }
+                parse_cs(doc, cs_obj, resources, 0),
+                Ok(Cs::Cmyk | Cs::Indexed { .. })
             ) {
                 return Err(unsupported("JPEG in a CMYK or indexed colour space"));
             }
