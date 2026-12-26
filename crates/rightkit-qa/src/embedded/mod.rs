@@ -1,7 +1,7 @@
 //! In-app control server (Tauri plugin, feature `control`).
 //!
 //! QA ONLY, NEVER SHIPPED. This module is compiled only with the explicit `control` cargo feature.
-//! A binary that contains it carries [`QA_CONTROL_MARKER`] and `right-release` refuses to seal or upload
+//! A binary that contains it carries [`QA_CONTROL_MARKER`](crate::embedded::QA_CONTROL_MARKER) and `right-release` refuses to seal or upload
 //! a release or update build that does; a compiled-in server still serves nothing unless the launcher
 //! sets `RIGHTKIT_CONTROL_SERVICE`, and then logs one loud line to stderr.
 //!
