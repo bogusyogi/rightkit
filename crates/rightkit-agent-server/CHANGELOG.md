@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- **Fixed**: on Windows a sub-agent or an isolated session got no worktree of its own when its workspace was named by a `\\?\` path, because git refuses such a path.
 - The browser workspace counts console errors without copying every session's console. Not compiled.
 - Deleting a session drops its browser pause, host policy, navigation trust, viewport, zoom, action log and annotations, which were kept for the life of the daemon. Not compiled.
 - A reload request names the daemon's published listener (`127.0.0.1:<port>`) instead of the lock file path. Not compiled.

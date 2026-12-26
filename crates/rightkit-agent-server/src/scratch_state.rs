@@ -12,6 +12,8 @@ pub(crate) fn use_scratch_state() {
         assert!(rightkit_agent_config::set_state_parent(
             &parent.canonicalize().unwrap()
         ));
+        // As a host does before it runs the daemon; the trust readers here look keys up this way.
+        assert!(rightkit_agent_config::set_nearest_ancestor_trust());
         // A session starts no process without it, and tests run in no particular order.
         use rightkit_agent_coding_tools::process_resource_authority as authority;
         let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);

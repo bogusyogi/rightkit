@@ -720,10 +720,10 @@ impl DaemonState {
                 // An isolated workspace must contain the repository: an empty
                 // directory would hide every project file from a bypass-mode
                 // agent. Materialize a real detached git worktree at HEAD.
-                let target = candidate.to_string_lossy();
+                let target = crate::api_permissions::strip_verbatim_prefix(&candidate.to_string_lossy());
                 let added = crate::git_workspace::write(
                     std::path::Path::new(base),
-                    &["worktree", "add", "--detach", "--force", target.as_ref(), "HEAD"],
+                    &["worktree", "add", "--detach", "--force", target.as_str(), "HEAD"],
                     None,
                 );
                 match added {
