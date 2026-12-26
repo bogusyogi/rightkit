@@ -372,7 +372,15 @@ features = "diagnostics,window-errors"
 features = "execution"
 
 [workspace.rightkit-daemon]
-features = "app-client,engine-cli,remote-loopback"
+features = "app-client,engine-cli,lan-discovery,remote-loopback"
+
+# The retriever and the benchmark reports, with their tests, are behind features that are off by default.
+
+[workspace.rightkit-memory-core]
+features = "embed"
+
+[workspace.rightkit-agent-server]
+features = "benchmarks"
 
 [workspace.rightkit-agent-task-contract]
 features = "cli"
