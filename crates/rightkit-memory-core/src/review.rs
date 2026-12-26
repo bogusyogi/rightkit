@@ -1168,12 +1168,18 @@ pub fn extract_bounded_memory_candidate(
     }
     let mut lines = Vec::new();
     let mut scope_id = None;
+    let mut scopes = BTreeSet::new();
     for event_id in &window.event_ids {
         let Some(event) = by_id.get(event_id.as_str()) else {
             // The window must be built from these very events; a missing one
             // means the caller mismatched its inputs.
             return None;
         };
+        // A window that spans scopes has no single scope to claim; adapt refuses it too.
+        scopes.insert(event.scope_id.as_str());
+        if scopes.len() > 1 {
+            return None;
+        }
         if scope_id.is_none() && !event.scope_id.trim().is_empty() {
             scope_id = Some(event.scope_id.clone());
         }

@@ -42,3 +42,29 @@ fn only_the_closed_relation_vocabulary_is_traversable_and_derived_is_never_an_ob
     assert!(is_observation_relation("supports"));
     assert!(!is_observation_relation("derived_from"));
 }
+
+#[test]
+fn a_window_spanning_two_scopes_yields_no_candidate() {
+    use rightkit_memory_core::review::{
+        extract_bounded_memory_candidate, DeterministicReviewEventV1, ExtractionWindowV1,
+    };
+    let event = |id: &str, seq: u64, scope: &str| DeterministicReviewEventV1 {
+        event_id: id.into(),
+        seq,
+        scope_id: scope.into(),
+        content_hash: format!("hash-{seq}"),
+        text: format!("text {seq}"),
+    };
+    let window = ExtractionWindowV1 {
+        session_id: "session".into(),
+        from_seq: 1,
+        to_seq: 2,
+        event_ids: vec!["e1".into(), "e2".into()],
+        source_content_hashes: vec!["hash-1".into(), "hash-2".into()],
+        estimated_input_tokens: 4,
+    };
+    let mixed = [event("e1", 1, "alpha"), event("e2", 2, "beta")];
+    assert!(extract_bounded_memory_candidate(&window, &mixed).is_none());
+    let single = [event("e1", 1, "alpha"), event("e2", 2, "alpha")];
+    assert!(extract_bounded_memory_candidate(&window, &single).is_some());
+}

@@ -14,6 +14,8 @@
 - **Breaking:** `PlannerInput::overlay_identity_unreadable` and `PlannerOutput::overlay_identity_diagnostic` are new public fields. Not compiled.
 - **Breaking:** the planner's contract types are `rightkit-context-protocol`'s, re-exported at the same paths. Counts are `u64`; packet shapes refuse unknown keys and keep `deliveryMode`, `lane` and `reconciliation`. Not compiled. (RightKit audit.)
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+- A memory candidate is no longer built from a window whose events span more than one scope. Not compiled.
+- Rewards given to the memory routing policy now change which tier later queries use; an unrewarded policy routes as before. Not compiled.
 
 ## 0.2.2
 
