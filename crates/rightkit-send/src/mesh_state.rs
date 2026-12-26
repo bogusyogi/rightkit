@@ -408,4 +408,48 @@ mod tests {
         trust.forget_trust("dev_a");
         assert_eq!(std::fs::read(&file).expect("still there"), b"{");
     }
+
+    #[test]
+    fn a_paired_device_the_service_lists_keeps_its_one_row() {
+        let (trust, _, _) = store("one-row");
+        let devices = ["dev_a", "dev_b"].map(|id| StateDevice {
+            device_id: id.into(),
+            name: id.into(),
+            platform_label: "Mac".into(),
+        });
+        let mut state = serde_json::Map::new();
+        state.insert(
+            "trust".into(),
+            json!({"defaultState": "ask", "devices": [
+                {"fingerprint": "DEV_A", "verified": false, "lastSeenMs": 7},
+            ]}),
+        );
+        trust.append_state(
+            &mut state,
+            false,
+            &StateSources {
+                devices: &devices,
+                path_of: &|_| None,
+                peer_ip: &|_| None,
+                legacy_sender: &|_| false,
+                incoming: &Vec::<Value>::new,
+                transfers: &Vec::<Value>::new,
+            },
+        );
+        let rows = state["trust"]["devices"].as_array().unwrap();
+        let of = |id: &str| -> Vec<&Value> {
+            rows.iter()
+                .filter(|r| {
+                    r["fingerprint"]
+                        .as_str()
+                        .is_some_and(|f| f.eq_ignore_ascii_case(id))
+                })
+                .collect()
+        };
+        assert_eq!(of("dev_a").len(), 1);
+        assert_eq!(of("dev_a")[0]["lastSeenMs"], 7);
+        assert_eq!(of("dev_a")[0]["verified"], false);
+        assert_eq!(of("dev_b").len(), 1);
+        assert_eq!(of("dev_b")[0]["lastSeenMs"], 0);
+    }
 }
