@@ -1,7 +1,7 @@
 //! A few line icons as SVG path data on a 24-unit grid, plus the helper that places one. They are
 //! the glyph set the HeardRight pill used, kept generic: draw them with
-//! [`PaintCtx::stroke_path`](crate::PaintCtx::stroke_path) at [`STROKE_WIDTH`] units scaled by the
-//! icon size (or [`PaintCtx::fill_path`](crate::PaintCtx::fill_path) for solid shapes such as
+//! `PaintCtx::stroke_path` at [`STROKE_WIDTH`] units scaled by the
+//! icon size (or `PaintCtx::fill_path` for solid shapes such as
 //! [`PLAY`] and [`STOP`]).
 
 use crate::path::{parse_svg_path, transform, PathCmd};

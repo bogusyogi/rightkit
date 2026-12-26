@@ -19,7 +19,7 @@ pub struct ProcessCli<'a> {
     pub product: &'a str,
     /// Windows: processes whose names start with this (lower case) are the app's own.
     pub own_prefix: &'a str,
-    /// Windows: the running processes. Unix reads them through [`crate::process_control`].
+    /// Windows: the running processes. Unix reads them through `crate::process_control`.
     #[cfg(windows)]
     pub processes: &'a dyn Fn() -> Vec<ProcessInfo>,
     pub emit: &'a dyn Fn(Value),

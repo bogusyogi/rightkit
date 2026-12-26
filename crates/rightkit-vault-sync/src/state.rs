@@ -1,6 +1,6 @@
 //! Merge: the item state derived from the operation log.
 //!
-//! State is **derived**, never patched: from the stored operations, the roster and a sequence limit, [`derive`]
+//! State is **derived**, never patched: from the stored operations, the roster and a sequence limit, `derive`
 //! recomputes every item's heads. That makes the result independent of the order operations were received in, lets
 //! a refused operation be re-judged when the roster or its missing parent arrives, and lets a checkpoint be checked
 //! at any earlier position.

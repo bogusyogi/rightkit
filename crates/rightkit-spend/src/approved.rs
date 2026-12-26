@@ -14,7 +14,7 @@
 //! through [`Ledger::reserve_approved`] re-verifies the seal in constant time first, and
 //! refuses a budget whose seal fails ([`SpendError::SealInvalid`]) or whose allowance limit was
 //! raised above the approved limit. The key is held by the app: from the OS credential store
-//! with [`SealKey::from_keychain`] (feature `keychain`, [`rightkit_credentials`]), or any other
+//! with `SealKey::from_keychain` (feature `keychain`, [`rightkit_credentials`]), or any other
 //! secure source through [`SealKey::from_bytes`]. A key that is lost orphans the seals (the
 //! budgets then read as sealed-invalid and the owner re-approves); the ledger never stores,
 //! logs or formats it.

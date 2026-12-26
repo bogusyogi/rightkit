@@ -3,7 +3,7 @@
 //! [`ProcessQuery`] describes which processes are wanted: the exact executable path, exact
 //! argument tokens, substrings of single arguments, or any combination (all criteria must hold).
 //! [`find_processes`] lists the matches without touching them; [`sweep_matching`] lists and then
-//! stops them through [`sweep`](super::sweep), so every signal is gated by the pid-plus-start-time
+//! stops them through [`sweep`], so every signal is gated by the pid-plus-start-time
 //! identity of [`AdoptedIdentity`].
 //!
 //! # Safety rules
@@ -216,7 +216,7 @@ impl MatchedProcess {
         self.identity.pid()
     }
 
-    /// The pid with the start time it had when matched: pass it to [`sweep`](super::sweep) or
+    /// The pid with the start time it had when matched: pass it to [`sweep`] or
     /// record it.
     pub fn identity(&self) -> &AdoptedIdentity {
         &self.identity

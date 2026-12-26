@@ -813,7 +813,7 @@ pub struct ClientConfig {
     /// behaviour (plain `http` allowed; an HTTPS to HTTP redirect is still refused by the
     /// address policy unless it opts in).
     pub https_only: bool,
-    /// Offer HTTP/2 as well as HTTP/1.1 (default `false`). [`crate::AsyncClient`] only; it
+    /// Offer HTTP/2 as well as HTTP/1.1 (default `false`). `crate::AsyncClient` only; it
     /// needs the `http2` feature, and building such a client without it is an error.
     pub http2: bool,
 }

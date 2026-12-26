@@ -2,7 +2,7 @@
 //! Only release-authorized hosts may inspect explicitly registered, IPC-isolated opened content.
 //! Product authorization & original owner wording live in release policy documentation.
 //!
-//! Two values exist, [`DevToolsPolicy::Denied`] (the default) and [`DevToolsPolicy::ContentOnly`]
+//! Two values exist, `DevToolsPolicy::Denied` (the default) and [`DevToolsPolicy::ContentOnly`]
 //! (a named allowance an app must request explicitly). Under both, every webview the shell sees is
 //! made non-inspectable unless the app registered it as a content webview
 //! ([`ContentWebview`]) and the policy is `ContentOnly`.

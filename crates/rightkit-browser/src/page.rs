@@ -555,7 +555,7 @@ impl BrowserPage {
     }
 
     /// Uncaught exceptions and unhandled rejections seen so far (`Runtime.exceptionThrown`),
-    /// oldest first, at most [`MAX_EXCEPTIONS`](crate::MAX_EXCEPTIONS). Collected from the moment
+    /// oldest first, at most [`MAX_EXCEPTIONS`]. Collected from the moment
     /// the page exists, so nothing from its first navigation is missed.
     pub fn exceptions(&self) -> Vec<PageException> {
         self.exceptions.lock().unwrap().clone()

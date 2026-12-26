@@ -801,7 +801,7 @@ pub(crate) fn event_payload(
 ///
 /// `input` is the mutable payload (tool arguments for `PreToolUse`); it is
 /// exposed to each hook as `RIGHTKIT_HOOK_ARGS_JSON` after earlier mutations, and as
-/// `tool_input` of the event JSON on standard input ([`event_payload`]). Arguments too large for
+/// `tool_input` of the event JSON on standard input (`event_payload`). Arguments too large for
 /// the environment reach only a hook that declares `"stdin": true`, without the variable; any
 /// other hook cannot inspect them. `fields` (a JSON object, or null) is merged into the event JSON.
 #[allow(clippy::too_many_arguments)]

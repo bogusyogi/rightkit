@@ -813,7 +813,7 @@ impl Daemon {
 
     /// Retained lifecycle events after a cursor, the live-update primitive for an operator
     /// screen: keep the `next` of the last page and ask again with it. See
-    /// [`EventLog::since`](crate::remote::EventLog::since) for the cursor rules (a cursor from
+    /// [`EventLog::since`] for the cursor rules (a cursor from
     /// another run comes back with `reset: true`).
     pub fn events_since(&self, epoch: Option<&str>, after: u64, limit: usize) -> EventsPage {
         self.events.since(epoch, after, limit)

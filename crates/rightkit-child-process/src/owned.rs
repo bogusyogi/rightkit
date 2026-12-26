@@ -246,7 +246,7 @@ impl OwnedCommand {
     }
     /// Crate-private: the one place that decides the stdio of a bounded run. It records the
     /// request instead of editing `Command` now, and `spawn` applies it to the std `Command`
-    /// and, for an allowlisted Windows spawn, to the native [`WindowsSpawnConfig`] (explicit or
+    /// and, for an allowlisted Windows spawn, to the native `WindowsSpawnConfig` (explicit or
     /// auto) in one step. It deliberately does not call [`command_mut`](Self::command_mut), which
     /// would clear an auto config. Environment, working directory, raw arguments and every
     /// security setting are left as the caller configured them.
@@ -1369,7 +1369,7 @@ impl OwnedChild {
     }
     /// Waits, for at most `grace`, until the leader has exited and every other member of its
     /// group has too. The leader is observed without reaping it; then the group is listed
-    /// every [`POLL_INTERVAL`](crate::exit_watch::POLL_INTERVAL) (the published 0.3.3 interval)
+    /// every `POLL_INTERVAL` (the published 0.3.3 interval)
     /// until nothing but the leader is left. A group that cannot be listed is waited out for
     /// the rest of the grace in one timed sleep. Each listing takes the child lock briefly and
     /// releases it before the thread sleeps. Bounded by `grace` in every case.

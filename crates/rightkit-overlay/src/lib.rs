@@ -124,7 +124,7 @@ pub struct OverlayStyle {
     /// The window is excluded from screen capture (`SetWindowDisplayAffinity` with
     /// `WDA_EXCLUDEFROMCAPTURE`), so screenshots and recordings do not show it. `false` leaves the
     /// window's current affinity alone; clear an exclusion with
-    /// [`windows::set_capture_excluded`]`(hwnd, false)`.
+    /// `windows::set_capture_excluded``(hwnd, false)`.
     pub exclude_from_capture: bool,
 }
 
@@ -171,7 +171,7 @@ impl OverlayStyle {
     }
 
     /// Like [`OverlayStyle::ex_style`], without `WS_EX_LAYERED`. Used by
-    /// [`windows::create_overlay_window`], so a new overlay is a plain topmost tool window that
+    /// `windows::create_overlay_window`, so a new overlay is a plain topmost tool window that
     /// paints without `SetLayeredWindowAttributes`. Click-through needs a layered window, so the
     /// creator refuses that style rather than creating a window that ignores it.
     pub fn unlayered_ex_style(self, current: u32) -> u32 {
@@ -212,7 +212,7 @@ impl FullScreenPolicy {
     }
 }
 
-/// Why a full-screen verdict may have changed, from [`windows::run_foreground_event_pump`].
+/// Why a full-screen verdict may have changed, from `windows::run_foreground_event_pump`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForegroundEvent {
     /// A different window became foreground, or one was minimised or restored. A burst of these
@@ -222,7 +222,7 @@ pub enum ForegroundEvent {
     Geometry,
 }
 
-/// Stops a running [`windows::run_foreground_event_pump`]. Cheap to copy and send.
+/// Stops a running `windows::run_foreground_event_pump`. Cheap to copy and send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ForegroundPumpStop {
     thread_id: u32,
@@ -1042,7 +1042,7 @@ pub mod windows {
 
     /// True when the foreground window covers the whole of its monitor (a full-screen game,
     /// video or presentation). The desktop and the shell do not count. Feed the result to
-    /// [`FullScreenPolicy::shows`](crate::FullScreenPolicy::shows).
+    /// [`FullScreenPolicy::shows`].
     pub fn foreground_fills_monitor() -> bool {
         unsafe {
             let foreground = GetForegroundWindow();

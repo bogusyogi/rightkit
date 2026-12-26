@@ -303,7 +303,7 @@ pub fn http_router(
 #[derive(Debug, Clone, Copy)]
 pub struct PreviewMenu<'a> {
     /// The scheme the app's editable previews are served on
-    /// ([`crate::ShellBuilder::preview_protocol`]).
+    /// (`crate::ShellBuilder::preview_protocol`).
     pub scheme: &'a str,
     /// Every event this menu sends is `<event_prefix>:<name>`.
     pub event_prefix: &'a str,

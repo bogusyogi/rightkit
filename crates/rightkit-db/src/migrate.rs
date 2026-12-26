@@ -825,7 +825,7 @@ impl DbOptions {
     /// is left untouched. Either way, if the store still cannot be opened, the connection is a
     /// private in-memory store that is migrated the same way only when
     /// `policy.allow_in_memory_fallback` explicitly acknowledges it (default refuse: the
-    /// original error is returned). When acknowledged, [`OpenOrDegrade::degraded`] says so
+    /// original error is returned). When acknowledged, `OpenOrDegrade::degraded` says so
     /// with `in_memory: true`, and the configured key remains applied.
     ///
     /// Any other failure (busy, permission, I/O, a newer database, an invalid migration list) is

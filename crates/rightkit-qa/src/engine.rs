@@ -1577,7 +1577,7 @@ impl EngineSession {
         })
     }
 
-    /// One `cli` call. [`Route::Session`] goes to the sidecar for the call's env set, and goes cold
+    /// One `cli` call. `Route::Session` goes to the sidecar for the call's env set, and goes cold
     /// (undeclared) only when it cannot be a sidecar call at all (see `session_ineligible`) or when the
     /// dispatcher's exact unknown-method refusal came back. [`Route::Cold`] is a declared cold launch.
     pub fn cli(&mut self, host: &dyn EngineHost, call: &CliCall, route: Route) -> Result<Served> {

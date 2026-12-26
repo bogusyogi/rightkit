@@ -1,7 +1,7 @@
 //! Typed, human-readable sandbox denial reports and the grants that could lift them (ported from
 //! CodeRight `sandbox/denial_report.rs`).
 //!
-//! [`classify_denial`](crate::classify_denial) says *what kind* of denial raw output shows. A
+//! [`classify_denial`] says *what kind* of denial raw output shows. A
 //! caller that wants to tell the operator what was blocked, and ask for the narrowest extra grant
 //! that would let a re-run succeed, needs more: the denied path, whether it is a protected
 //! secret, and the grant to request. [`report_denial`] builds that from the command's output, the

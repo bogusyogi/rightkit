@@ -96,7 +96,7 @@ impl CallContext {
     /// (`SecRequirementCreateWithString` against the process) and on Windows the Authenticode
     /// subject (`WinVerifyTrust` on [`HostProcess::executable`]) go in
     /// [`HostExpectation::with_verifier`], which runs after the executable matched. On macOS
-    /// [`HostProcess::audit_token`] is the token the kernel captured when the client connected,
+    /// `HostProcess::audit_token` is the token the kernel captured when the client connected,
     /// the race-free handle for `SecCodeCopyGuestWithAttributes`.
     ///
     /// The process is pinned by pid plus its start time (Windows: an open process handle), and

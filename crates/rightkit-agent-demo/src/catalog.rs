@@ -57,7 +57,7 @@ pub const CATALOG: &[CatalogEntry] = &[
 ];
 
 /// Suite apps the demo can never drive, whatever the catalog says. The host product itself
-/// ([`crate::DemoIdentity::own_ids`]) is denied as well. These go into `Policy::deny`, which is checked
+/// (`crate::DemoIdentity::own_ids`) is denied as well. These go into `Policy::deny`, which is checked
 /// before the allow list. The host process is also protected by pid.
 const DENIED: &[(&str, &str)] = &[("dev.orthic.pulse.hub", "pulse-hub.exe")];
 

@@ -2179,7 +2179,7 @@ impl CallerBudget {
         Self::from_request(request)
     }
 
-    /// [`Self::from_stored`] over a stored request's JSON text.
+    /// `Self::from_stored` over a stored request's JSON text.
     pub fn from_request_json(text: &str) -> GenResult<Option<Self>> {
         Self::from_stored(&serde_json::from_str(text).unwrap_or(Value::Null))
     }

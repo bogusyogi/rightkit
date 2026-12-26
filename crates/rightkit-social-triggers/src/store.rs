@@ -83,7 +83,7 @@ pub struct Outcome<'a> {
     pub stamp: &'a str,
 }
 
-/// The host's trigger tables. Every method runs inside [`WriteTxn::write_txn`] when the crate calls it from
+/// The host's trigger tables. Every method runs inside `WriteTxn::write_txn` when the crate calls it from
 /// `in_txn`, so the host must route them through that transaction. Scope checks are the crate's, through
 /// [`rightkit_social_publish::util::require_channel`] (the [`WriteTxn`] supertrait).
 pub trait TriggerStore: WriteTxn {

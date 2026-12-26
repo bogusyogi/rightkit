@@ -1027,13 +1027,13 @@ pub(crate) fn now_ms() -> i64 {
 /// A process-global appender for records written before the runtime exists: the panic hook and
 /// startup errors, which have no `AppHandle` to reach a [`LogsRuntime`] through.
 ///
-/// [`configure`](early::configure) it first thing in `main` with the same file and size limit as the
-/// [`LogsConfig`] the app will install; [`append`](early::append) then writes each record
+/// `configure` it first thing in `main` with the same file and size limit as the
+/// [`LogsConfig`] the app will install; `append` then writes each record
 /// synchronously to that file (so a record written just before an abort is not lost) while the
-/// gate set by [`set_recording`](early::set_recording) is on. It writes nothing until the app has
+/// gate set by `set_recording` is on. It writes nothing until the app has
 /// switched recording on, so an app whose diagnostics choice is "off" stays silent. When
 /// [`install`] runs, the runtime takes over the same file and adopts the switch; the app can keep
-/// calling [`append`](early::append) for records with no runtime in reach. Records are appended
+/// calling `append` for records with no runtime in reach. Records are appended
 /// as given, with no redaction: keep them to event names, levels and non-sensitive details.
 pub mod early {
     use std::path::PathBuf;

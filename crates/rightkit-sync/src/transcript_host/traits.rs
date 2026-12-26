@@ -6,7 +6,7 @@
 //!   UI notification.
 //! * [`HistorySession`] (4 methods): one open view of the host's history store, read in windows.
 //! * [`SyncTransport`] (9 methods) with [`NativeObserver`] (3 methods): the backend behind its
-//!   own seam. [`super::cloudkit::CloudKitTransport`] is the macOS implementation; another
+//!   own seam. `super::cloudkit::CloudKitTransport` is the macOS implementation; another
 //!   backend implements the same trait.
 //!
 //! Threading words used below: "worker" is a thread from the host runtime's blocking pool (or any

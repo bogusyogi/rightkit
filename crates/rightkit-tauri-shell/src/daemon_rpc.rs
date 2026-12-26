@@ -198,7 +198,7 @@ impl<E: Send + 'static> DaemonRpc<E> {
 
 /// Define, in the calling module, the five paired-device commands. Each passes [`DaemonRpc::gate`]
 /// before it calls the daemon. `error` is the failure type, `rpc` the host's [`DaemonRpc`], `table`
-/// its [`CommandTable`](crate::command_policy::CommandTable), `switched_off` the failure of a
+/// its `CommandTable`, `switched_off` the failure of a
 /// feature that is off and `enabled` whether this one is on.
 #[macro_export]
 macro_rules! device_link_commands {

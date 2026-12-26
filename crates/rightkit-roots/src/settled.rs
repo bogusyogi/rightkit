@@ -29,7 +29,7 @@ impl SettledAppRoot {
 
     /// The root, resolved once per process. The first call makes the run-mode decision
     /// ([`mode::init_or_exit`]), so a refused launch exits before any store exists. An error is the
-    /// text of the [`SuiteError`](crate::SuiteError) or [`AppRootError`](crate::AppRootError).
+    /// text of the `SuiteError` or [`AppRootError`](crate::AppRootError).
     pub fn root(&self) -> Result<&AppRoot, String> {
         self.root_with(|| settle(&self.app, mode::init_or_exit(&self.app), &ProcessInput))
     }

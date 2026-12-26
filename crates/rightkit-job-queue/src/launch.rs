@@ -1,4 +1,4 @@
-//! Engine side of [`SupervisorConfig::with_launch_frame`](crate::SupervisorConfig): read the
+//! Engine side of `SupervisorConfig::with_launch_frame`: read the
 //! launch frame the supervisor writes as the engine's first stdin line. Store-free: compiled
 //! with the `protocol` feature.
 

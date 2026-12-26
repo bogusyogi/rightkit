@@ -6,7 +6,7 @@
 //! step for a new host that is entitled to replace it: the caller's own `ask` (for a loopback HTTP
 //! daemon, `POST /internal/takeover`), a bounded wait, a graceful signal, a bounded wait and only
 //! then a forced stop of the tree. Every signal goes through
-//! [`AdoptedIdentity`](rightkit_child_process::AdoptedIdentity), which refuses a pid whose start
+//! [`AdoptedIdentity`], which refuses a pid whose start
 //! time differs from the one recorded, so a foreign or recycled pid is never signalled. A record
 //! without a process start time ([`ServiceRecord::process_started_ms`]) cannot name one process:
 //! the incumbent is asked and waited for, and never signalled.

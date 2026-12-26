@@ -117,7 +117,7 @@ pub enum ServiceEvent {
     },
     /// A handler's result (`kind` "response") or an emitted event (`kind` "event") was larger
     /// than the frame limit and was not sent. For a response the client received the typed
-    /// [`ERROR_RESPONSE_TOO_LARGE`](crate::ERROR_RESPONSE_TOO_LARGE) error instead.
+    /// [`ERROR_RESPONSE_TOO_LARGE`] error instead.
     FrameTooLarge {
         conn: u64,
         method: String,

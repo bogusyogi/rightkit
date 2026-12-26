@@ -384,7 +384,7 @@ impl Mesh {
     ///
     /// Waits for a direct path first, applies the D7 caps, reserves relayed bytes against the
     /// monthly budget, and returns only after the receiver confirmed it stored the bytes (the
-    /// recipient's word, not the relay's). A refusal comes back as [`MeshError::Refused`] with the
+    /// recipient's word, not the relay's). A refusal comes back as `MeshError::Refused` with the
     /// sentence to show; nothing was sent and no budget was spent.
     pub async fn send_bulk(
         &self,

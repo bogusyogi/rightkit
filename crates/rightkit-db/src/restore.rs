@@ -11,7 +11,7 @@
 //! 3. writes a journal `<db>.restore-journal` naming where the previous store will be kept, then
 //!    moves the live file and its `-wal`, `-shm`, `-journal` sidecars to
 //!    `<db><previous_infix><unix-ms>` (claimed exclusively, never overwriting, never deleted);
-//! 4. places the replacement with [`replace_database_locked`](crate::replace_database_locked);
+//! 4. places the replacement with [`replace_database_locked`];
 //! 5. runs [`RestoreOptions::verify`] on the placed store;
 //! 6. removes the journal and returns a [`RestoreReceipt`] naming the kept path.
 //!

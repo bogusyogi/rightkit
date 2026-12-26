@@ -1,6 +1,6 @@
 //! One call that runs a program to completion with a deadline, bounded output capture, and no
 //! console window on Windows: the shape of the hand-rolled timeout loops that apps wrote around
-//! [`OwnedCommand`](crate::OwnedCommand) and [`NativeOutputCapture`](crate::NativeOutputCapture).
+//! [`OwnedCommand`] and [`NativeOutputCapture`].
 //!
 //! The child is owned: it runs in its own process group (or session on Unix) inside a Job
 //! Object on Windows, and when the deadline passes its whole tree is terminated, not only the

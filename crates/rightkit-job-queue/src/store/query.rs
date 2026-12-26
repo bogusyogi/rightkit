@@ -2,7 +2,7 @@
 //! [`JobTable::count`].
 //!
 //! A [`JobQuery`] is a closed vocabulary, not SQL. Every identifier that reaches the statement is
-//! a column name the [`StoreConfig`](crate::StoreConfig) declared (validated when it was built)
+//! a column name the `StoreConfig` declared (validated when it was built)
 //! or a fixed crate column; every value is a bound parameter. The filters are in the `WHERE`
 //! clause, so they apply before the `LIMIT`: a page holds the first `limit` rows that match,
 //! never the first `limit` rows of the table that happen to match.
@@ -54,7 +54,7 @@ pub enum JobOrder {
     CreatedAsc,
     /// Newest first by `created_at` (the default).
     CreatedDesc,
-    /// Oldest due first by the store's [`StoreConfig::due_column`](crate::StoreConfig::due_column).
+    /// Oldest due first by the store's `StoreConfig::due_column`.
     /// Rows whose due column is NULL are not in the result (as in [`JobTable::due`]); the count
     /// leaves them out too, so the pages add up to the count.
     DueAsc,
@@ -93,7 +93,7 @@ enum Filter {
 
 /// A typed read of the job table: filters, an order, a page size and optionally the cursor of
 /// the previous page. Build it with the methods below; everything is checked against the
-/// table's [`StoreConfig`](crate::StoreConfig) when it runs. All filters combine with AND.
+/// table's `StoreConfig` when it runs. All filters combine with AND.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct JobQuery {

@@ -12,8 +12,8 @@
 //! (the vault's own dispatch, `on_lock`) ever waits for the actor.
 //!
 //! Where the pieces come from:
-//! * The vault: the `VaultHandle` the vault command set gives its installed hook, passed on by [`SyncHook`].
-//! * Writes: [`SyncCommands`] wraps the window's command set. After `vault.save`, `vault.delete` and
+//! * The vault: the `VaultHandle` the vault command set gives its installed hook, passed on by `SyncHook`.
+//! * Writes: `SyncCommands` wraps the window's command set. After `vault.save`, `vault.delete` and
 //!   `vault.resolve` succeed it exports the revision that was just written (only a head keeps sealed content) and
 //!   sends it to the actor. A full reconcile against the vault (at start, on `vault.sync.now` and every tenth pass)
 //!   catches any write that did not pass through here.

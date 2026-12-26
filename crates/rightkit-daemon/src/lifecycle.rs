@@ -2,7 +2,7 @@
 //!
 //! Two supported lifecycles for a service host that outlives one window of one app:
 //!
-//! * **[`Provenance::Owned`]**: this process launched the host (through the [`Launcher`] the app
+//! * **`Provenance::Owned`**: this process launched the host (through the [`Launcher`] the app
 //!   supplied), recorded the launched process's [`AdoptedIdentity`] (pid plus start time), and
 //!   waited for that same pid to publish itself. Only an owned host may be stopped by this
 //!   lifecycle ([`DaemonLifecycle::shutdown_owned`]), and only while the recorded identity still
@@ -112,7 +112,7 @@ impl Provenance {
         }
     }
 
-    /// Whether this lifecycle may signal the host. True only for [`Provenance::Owned`].
+    /// Whether this lifecycle may signal the host. True only for `Provenance::Owned`.
     pub fn may_stop_host(self) -> bool {
         matches!(self, Provenance::Owned)
     }

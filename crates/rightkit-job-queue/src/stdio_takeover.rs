@@ -3,7 +3,7 @@
 //! [`take_frame_io`] moves the process's real stdin and stdout into private reader and writer
 //! objects and puts harmless handles in their place, so a child process the engine starts (a
 //! shell, `open`, `ssh`, an uninstaller) or a stray `println!` can neither read the requests nor
-//! write into the frames. Hand the pair to [`crate::serve`] / [`crate::serve_report`].
+//! write into the frames. Hand the pair to `crate::serve` / `crate::serve_report`.
 //!
 //! Unix: the real descriptors are duplicated (close-on-exec) and fd 0 becomes `/dev/null`, fd 1
 //! the stderr descriptor. Windows: the real handles are duplicated as non-inheritable handles and

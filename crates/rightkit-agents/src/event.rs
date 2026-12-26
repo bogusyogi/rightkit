@@ -74,7 +74,7 @@ pub struct ResultSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_error_status: Option<u16>,
     /// The `error` of the turn's last main-thread assistant message. Only a parser that saw
-    /// that message (one [`StreamParser`](crate::claude) kept across lines) can set it.
+    /// that message (one `StreamParser` kept across lines) can set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant_error: Option<AssistantError>,
     /// `structured_output` of the result: the answer to the launch's JSON schema.

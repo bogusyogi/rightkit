@@ -1,8 +1,8 @@
-//! The [`NativeObserver`](crate::transcript_host::NativeObserver) of a Swift library that exports the
+//! The `NativeObserver` of a Swift library that exports the
 //! CloudKit wake observer's C symbols.
 
 /// Declares a unit struct that implements
-/// [`NativeObserver`](crate::transcript_host::NativeObserver) over `<prefix>_set_observer`,
+/// `NativeObserver` over `<prefix>_set_observer`,
 /// `<prefix>_set_enabled` and `<prefix>_invalidate_subscription`.
 #[macro_export]
 #[cfg(feature = "transcript-host")]

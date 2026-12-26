@@ -5,7 +5,7 @@
 //! [`EVENT_SETTINGS_CHANGED`] delivery, and the mapping of a [`SettingsError`] to a [`HostError`].
 //!
 //! The renderer supplies a patch and a revision, never a namespace, path or document: those are
-//! fixed when the app builds the [`Document`].
+//! fixed when the app builds the `Document`.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};

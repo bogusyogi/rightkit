@@ -22,7 +22,7 @@
 //!    never mutate the manifest, never log secret values, and never
 //!    persist raw transcript content.
 //! 2. **Honor the budget.** If the adapter exhausts
-//!    [`ContextBudget::deadline_unix_ms`](crate::control_plane::context::ContextBudget::deadline_unix_ms)
+//!    `ContextBudget::deadline_unix_ms`
 //!    or any of the cost / token / retry ceilings, it must return
 //!    [`NodeOutput::Timeout`] or [`NodeOutput::Failure`] with the matching
 //!    [`FailureClass`]. An adapter that *ignores* the budget is a contract
@@ -32,7 +32,7 @@
 //!    [`FailureClass`] (in WP-01's vocabulary) — there is no "free-form
 //!    string error" escape hatch.
 //! 4. **Capability gating.** The adapter is responsible for checking that
-//!    the manifest's [`CapabilitySet`](crate::control_plane::domain::CapabilitySet)
+//!    the manifest's `CapabilitySet`
 //!    contains the capability it needs (e.g. `network.fetch`,
 //!    `effect.publish`). Adapters that cannot enforce their own capability
 //!    check must return [`ExecutorError::CapabilityDenied`].
@@ -174,7 +174,7 @@ impl NodeOutput {
     /// True when this output represents a *retryable* failure. Adapters
     /// that know a transient condition caused the failure set
     /// [`NodeOutput::Failure`] with `retryable: true`; the reducer then
-    /// consults the node's [`RetryPolicy`](crate::control_plane::domain::RetryPolicy) to
+    /// consults the node's `RetryPolicy` to
     /// decide whether to schedule another attempt.
     pub fn is_retryable_failure(&self) -> bool {
         matches!(
@@ -279,7 +279,7 @@ pub trait ExecutorAdapter: Send + Sync {
     }
 
     /// Run one node attempt against `manifest`. The adapter MUST honor
-    /// the manifest's [`ContextBudget`](crate::control_plane::context::ContextBudget) and
+    /// the manifest's `ContextBudget` and
     /// MUST return a typed [`NodeOutput`] (or a typed [`ExecutorError`])
     /// for every code path. There is no panic / unwrap escape hatch in
     /// production adapters.
