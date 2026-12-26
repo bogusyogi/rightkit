@@ -2,6 +2,15 @@
 
 ## 0.2.0 (unpublished)
 
+- **Fixed:** a new project is refused once 100 names are taken, instead of being written into an occupied folder. Not compiled.
+- **Fixed:** `storage.status` still lists the cache folders when no absolute home is resolved, and `storage.clear` of a folder with no project.json, or a relative folder, is refused. Not compiled.
+- **Fixed:** a relative project font is read from the project folder, not the engine's working directory; `..` in it is refused. Not compiled.
+- **Fixed:** a project whose copied source names a path outside its folder fails to open as corrupt. Not compiled.
+- **Fixed:** an in-place source under `media/` that is a link is refused, and a name containing `..` is accepted. Not compiled.
+- **Fixed:** cover art is no longer taken for the video in the VFR check, or encoded into the intermediate. Not compiled.
+- **Fixed:** a caption cue outside the transcript words fails the render instead of being dropped silently. Not compiled.
+- **Changed:** the verified-source memo is capped at 4096 entries. Not compiled.
+
 - Security (not compiled): a network or device path named by a project is judged by its text and never stat'ed or opened by `bundle.export` (listed as an external `network_path`), the project font, or caption placement; on Windows looking at one sends that server the person's sign-in.
 - **Fixed (not compiled):** a render that misses the loudness tolerance no longer replaces the older delivery first; the file is checked where it was written.
 

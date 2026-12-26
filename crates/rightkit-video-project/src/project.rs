@@ -166,6 +166,18 @@ fn load_meta(dir: &Path) -> Result<Option<ProjectMeta>, ProjectError> {
             meta.schema_version, meta.kind
         )));
     }
+    // A copied source lives under the project folder; an absolute or `..` path would leave it.
+    if let Some(s) = meta.sources.iter().find(|s| {
+        s.mode == SourceMode::Copy
+            && !Path::new(&s.path)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+    }) {
+        return Err(ProjectError::Corrupt(format!(
+            "{PROJECT_FILE}: source {} is copied to a path outside the project",
+            s.id
+        )));
+    }
     Ok(Some(meta))
 }
 
@@ -531,6 +543,35 @@ mod tests {
                 source_out: Ticks::from_millis(1000),
             },
         }
+    }
+
+    #[test]
+    fn a_copied_source_outside_the_project_folder_is_corrupt() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut meta = ProjectMeta {
+            schema_version: PROJECT_SCHEMA_VERSION,
+            kind: PROJECT_KIND.into(),
+            id: "p".into(),
+            name: "p".into(),
+            fps: FPS30,
+            created: "2026-01-01T00:00:00Z".into(),
+            sources: vec![SourceRecord {
+                id: sid("a"),
+                name: "a.mov".into(),
+                mode: SourceMode::Copy,
+                path: "../outside.mov".into(),
+                size: 1,
+                added: "2026-01-01T00:00:00Z".into(),
+            }],
+        };
+        std::fs::write(temp.path().join(PROJECT_FILE), meta_bytes(&meta)).unwrap();
+        assert!(matches!(
+            load_meta(temp.path()),
+            Err(ProjectError::Corrupt(_))
+        ));
+        meta.sources[0].path = "media/a.mov".into();
+        std::fs::write(temp.path().join(PROJECT_FILE), meta_bytes(&meta)).unwrap();
+        assert!(matches!(load_meta(temp.path()), Ok(Some(_))));
     }
 
     #[test]

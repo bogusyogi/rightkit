@@ -581,8 +581,12 @@ fn prepare_inner(
             // the start of the next.
             let mut cues = Vec::new();
             for base in &base_captions {
+                // A cue outside the words would drop its burned-in caption without a sign.
                 let Some(words) = base_words.get(base.first_word..=base.last_word) else {
-                    continue;
+                    return Err(ProjectError::BadInput(format!(
+                        "caption words {}..={} are outside the transcript",
+                        base.first_word, base.last_word
+                    )));
                 };
                 let offset = base.first_word;
                 let mut styled = rightkit_captions::styled::build_styled_cues_with_font(

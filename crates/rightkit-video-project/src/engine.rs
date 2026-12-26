@@ -401,7 +401,18 @@ pub fn project_font(env: &Env, dir: &Path) -> Result<Option<PathBuf>, ProjectErr
             "project font {raw} is on a network path, which is not opened"
         )));
     }
-    let path = PathBuf::from(&raw);
+    // A relative font is read from the project folder, never the engine's working directory.
+    let raw_path = PathBuf::from(&raw);
+    if !raw_path.is_absolute()
+        && raw_path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(bad(format!(
+            "project font {raw} must stay inside the project folder"
+        )));
+    }
+    let path = dir.join(&raw_path);
     let is_font_file = path
         .extension()
         .and_then(|e| e.to_str())
@@ -539,6 +550,23 @@ mod tests {
         let env = Env::new("linux", None, suite.app_root("app").unwrap(), None);
         let error = project_font(&env, temp.path()).unwrap_err();
         assert!(error.to_string().contains("network path"), "{error}");
+    }
+
+    #[test]
+    fn a_relative_project_font_is_read_from_the_project_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let bytes = b"not a real face";
+        std::fs::write(temp.path().join("font.ttf"), bytes).unwrap();
+        let hash = rightkit_fs::digest::blake3_bytes(bytes);
+        std::fs::write(
+            temp.path().join("settings.json"),
+            json!({"font": "font.ttf", "font_blake3": hash}).to_string(),
+        )
+        .unwrap();
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-font-rel").unwrap();
+        let env = Env::new("linux", None, suite.app_root("app").unwrap(), None);
+        let found = project_font(&env, temp.path()).unwrap();
+        assert_eq!(found, Some(temp.path().join("font.ttf")));
     }
 
     #[test]
