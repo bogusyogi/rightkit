@@ -368,6 +368,15 @@ pub(crate) struct ManagedCommandSpec {
 }
 
 pub(crate) async fn run_managed_command(spec: ManagedCommandSpec) -> Result<(i32, String), String> {
+    run_managed_command_bounded(spec, None).await
+}
+
+/// Runs `spec` and returns its status and stdout. A command still running after `limit` is
+/// cancelled and reaped before the error returns, so it cannot outlive its caller.
+pub(crate) async fn run_managed_command_bounded(
+    spec: ManagedCommandSpec,
+    limit: Option<std::time::Duration>,
+) -> Result<(i32, String), String> {
     let adapter = rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter;
     let context = rightkit_sandbox::execution::ProcessLaunchContext {
         workspace_root: spec.cwd.display().to_string(),
@@ -395,22 +404,35 @@ pub(crate) async fn run_managed_command(spec: ManagedCommandSpec) -> Result<(i32
     let mut stderr = child
         .take_stderr()
         .ok_or_else(|| "managed command stderr unavailable".to_string())?;
-    let (stdout_result, stderr_result) = tokio::join!(
-        async {
-            let mut bytes = Vec::new();
-            tokio::io::AsyncReadExt::read_to_end(&mut stdout, &mut bytes)
-                .await
-                .map(|_| bytes)
-        },
-        async {
-            let mut bytes = Vec::new();
-            tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut bytes).await
+    let collect = async {
+        let (stdout_result, stderr_result) = tokio::join!(
+            async {
+                let mut bytes = Vec::new();
+                tokio::io::AsyncReadExt::read_to_end(&mut stdout, &mut bytes)
+                    .await
+                    .map(|_| bytes)
+            },
+            async {
+                let mut bytes = Vec::new();
+                tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut bytes).await
+            }
+        );
+        let bytes = stdout_result.map_err(|e| e.to_string())?;
+        stderr_result.map_err(|e| e.to_string())?;
+        let status = child.wait().await.map_err(|e| format!("{e:?}"))?;
+        Ok::<(i32, String), String>((status, String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    let collected = match limit {
+        Some(limit) => tokio::time::timeout(limit, collect).await.ok(),
+        None => Some(collect.await),
+    };
+    match collected {
+        Some(result) => result,
+        None => {
+            let _ = child.cancel().await;
+            Err("managed command timed out".to_string())
         }
-    );
-    let bytes = stdout_result.map_err(|e| e.to_string())?;
-    stderr_result.map_err(|e| e.to_string())?;
-    let status = child.wait().await.map_err(|e| format!("{e:?}"))?;
-    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    }
 }
 
 #[cfg(test)]

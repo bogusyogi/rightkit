@@ -161,6 +161,14 @@ pub(crate) fn session_state_note(
     user_seq: i64,
 ) -> Option<String> {
     let note = session_state_text(live)?;
+    // The git snapshot runs a subprocess, so it is taken outside the lock every session shares.
+    let first_turn = !told_session_states()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(session_id)
+        .is_some_and(|told| told.last.is_some());
+    let snapshot =
+        first_turn.then(|| session_git_snapshot_text(std::path::Path::new(&live.workspace_root)));
     let told_text;
     {
         let mut all = told_session_states()
@@ -171,10 +179,10 @@ pub(crate) fn session_state_note(
             return None;
         }
         told_text = if told.last.is_none() {
-            format!(
-                "{note}\n\n<session_start_git>\n{}\n</session_start_git>",
+            let snapshot = snapshot.unwrap_or_else(|| {
                 session_git_snapshot_text(std::path::Path::new(&live.workspace_root))
-            )
+            });
+            format!("{note}\n\n<session_start_git>\n{snapshot}\n</session_start_git>")
         } else {
             note.clone()
         };

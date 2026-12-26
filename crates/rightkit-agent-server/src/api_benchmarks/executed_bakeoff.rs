@@ -1432,19 +1432,18 @@ async fn execution_artifacts(
         .command
         .split_first()
         .ok_or_else(|| "coding verifier command is empty".to_string())?;
-    let passed = match tokio::time::timeout(
-        Duration::from_secs(VERIFIER_TIMEOUT_SECONDS),
-        super::run_managed_command(super::ManagedCommandSpec {
+    let passed = match super::run_managed_command_bounded(
+        super::ManagedCommandSpec {
             program: program.to_string(),
             argv: args.iter().map(|arg| (*arg).to_string()).collect(),
             cwd: workspace.to_path_buf(),
             env: Vec::new(),
-        }),
+        },
+        Some(Duration::from_secs(VERIFIER_TIMEOUT_SECONDS)),
     )
     .await
     {
-        Ok(Ok((status, _))) => status == 0,
-        Ok(Err(_)) => false,
+        Ok((status, _)) => status == 0,
         Err(_) => false,
     };
     let mut artifacts = vec![ExecutionArtifact {

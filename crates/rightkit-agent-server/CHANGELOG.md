@@ -135,6 +135,8 @@
 - A failed import that cannot read its sequence removes the row it created, so a retry is not refused with 409. Not compiled.
 - Session list, patch, kill and delete no longer block the async worker on SQLite or the seen file; a kill whose status write fails answers 500 and stays live. Not compiled.
 - A fork reports `skippedEvents` for parent events it could not copy. Not compiled.
+- The soak benchmark route now refuses a lower-trust source, and a real-worker drive must name an existing local folder. Not compiled.
+- The fine-tuning export and audit routes now refuse a lower-trust source. Not compiled.
 
 ## 0.4.0
 

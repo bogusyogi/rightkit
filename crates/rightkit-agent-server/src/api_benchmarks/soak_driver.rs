@@ -19,7 +19,7 @@
 //! root the driver already tore down.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rightkit_agent_engine_protocol::uuid_v7;
 
@@ -99,13 +99,7 @@ pub(crate) async fn drive_soak(state: &DaemonState, config: &SoakDriveConfig) ->
     // Bounded observation window: the driver holds the real worker tree live
     // for the caller-parameterized duration rather than tearing it down
     // immediately, so a long soak run genuinely keeps workers resident.
-    let deadline = Instant::now() + config.duration;
-    while Instant::now() < deadline {
-        tokio::time::sleep(
-            Duration::from_millis(20).min(deadline.saturating_duration_since(Instant::now())),
-        )
-        .await;
-    }
+    tokio::time::sleep(config.duration).await;
 
     let mut outcome = SoakDriveOutcome::default();
 

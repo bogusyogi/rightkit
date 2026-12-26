@@ -2,9 +2,13 @@
 /// JSONL (one record per line). `?min_gds=` filters by quality (default 0.90).
 async fn export_finetuning(
     State(state): State<DaemonState>,
+    headers: HeaderMap,
     Query(q): Query<FinetuneExportQuery>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
+    if let Err(status) = enforce_trusted_source_authority(&headers) {
+        return status.into_response();
+    }
     let min_gds = q.min_gds.unwrap_or(0.90);
     match state.trajectories.export_jsonl(min_gds) {
         Ok(body) => (
@@ -19,13 +23,17 @@ async fn export_finetuning(
     }
 }
 
-async fn get_audit(State(state): State<DaemonState>) -> Json<serde_json::Value> {
+async fn get_audit(
+    State(state): State<DaemonState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    enforce_trusted_source_authority(&headers)?;
     let entries = state.audit.entries();
     let verified = crate::audit::AuditLog::verify(&entries);
-    Json(serde_json::json!({
+    Ok(Json(serde_json::json!({
         "verified": verified,
         "entries": entries,
-    }))
+    })))
 }
 
 async fn get_runtime_middleware(State(state): State<DaemonState>) -> Json<serde_json::Value> {

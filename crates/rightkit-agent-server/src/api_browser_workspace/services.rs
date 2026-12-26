@@ -45,9 +45,8 @@ use super::types::{
     StoredAnnotation, ViewportInfo, BROWSER_SESSION_NOT_FOUND,
 };
 
-/// Re-exported for callers that want the canonical browser-store type without
-/// depending on `rightkit_agent_coding_tools` directly. Matches HEAD `pub type BrowserStore`
-/// in `engine/crates/tools/src/browser.rs`.
+/// Re-exported for callers that want the browser session type without
+/// depending on `rightkit_agent_coding_tools` directly.
 pub use rightkit_agent_coding_tools::browser::BrowserSession;
 
 /// Injection seam the route handlers call. Agent 4 implements this against

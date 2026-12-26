@@ -436,7 +436,6 @@ async fn add_api_key_account(
     let keys = os_keys();
     let ctx = Ctx::live(&keys)?;
     let entry = ctx.add_api_key(&body.label, &body.provider, &body.api_key)?;
-    invalidate_snapshot();
     let account = ctx.find(&entry.id)?;
     Ok((StatusCode::CREATED, Json(json!({ "account": account }))))
 }
@@ -447,7 +446,6 @@ async fn remove_api_key_account(
     let keys = os_keys();
     let id = rightkit_agent_config::accounts::api_key_account_id(&provider, &slug);
     Ctx::live(&keys)?.remove_api_key(&id)?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -464,7 +462,6 @@ async fn link_profile_folder(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let keys = os_keys();
     let account = Ctx::live(&keys)?.link_folder(&body.provider, &body.label, &body.path)?;
-    invalidate_snapshot();
     Ok((StatusCode::CREATED, Json(json!({ "account": account }))))
 }
 
@@ -474,7 +471,6 @@ async fn unlink_profile_folder(
 ) -> Result<Json<Value>, ApiError> {
     let links = LinkedProfileStore::default_location().map_err(accounts_err)?;
     links.unlink(&provider, &label).map_err(accounts_err)?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -550,7 +546,6 @@ async fn put_session_account(
     };
     let keys = os_keys();
     Ctx::live(&keys)?.set_session(&session_id, body.account_id.as_deref(), thread_started)?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -566,7 +561,6 @@ async fn put_project_default(
 ) -> Result<Json<Value>, ApiError> {
     let keys = os_keys();
     Ctx::live(&keys)?.set_project(&body.project, body.account_id.as_deref())?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -608,7 +602,6 @@ pub(crate) struct NewSessionAccount {
 impl NewSessionAccount {
     pub(crate) fn keep(mut self) {
         self.kept = true;
-        invalidate_snapshot();
     }
 }
 
@@ -620,7 +613,6 @@ impl Drop for NewSessionAccount {
                     tracing::warn!(%error, session_id = %self.session_id, "could not release the account recorded for an unstarted session");
                 }
             }
-            invalidate_snapshot();
         }
     }
 }
@@ -646,16 +638,6 @@ pub(crate) struct AccountsSnapshot {
     /// False when the account list could not be read, so a missing row is unknown, not gone.
     views_known: bool,
     selections: AccountSelections,
-}
-
-static SNAPSHOT: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<AccountsSnapshot>)>> =
-    std::sync::Mutex::new(None);
-
-/// Drop the cached snapshot (every route that changes accounts or selections calls this).
-pub(crate) fn invalidate_snapshot() {
-    if let Ok(mut cache) = SNAPSHOT.lock() {
-        *cache = None;
-    }
 }
 
 fn load_snapshot() -> AccountsSnapshot {
