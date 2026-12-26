@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.14
+
+- Fixed: `exportImageEdit` falls back to pixel-level adjustment filtering when `CanvasRenderingContext2D.filter` is unsupported or ignored (such as macOS WKWebView), so saved images retain brightness, contrast, saturation, hue, grayscale, sepia and blur edits.
+
 ## 0.3.13
 
 - Toolbar buttons that show their name carry the class `rk-iv-btn-named`, so a host can lay them out in a row.
