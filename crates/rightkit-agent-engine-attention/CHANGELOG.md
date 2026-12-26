@@ -2,6 +2,8 @@
 
 ## 0.2.7
 
+- Fixed: a repeat of any finding a merged inbox item holds is recognised by its facts, so it is not a second item. Not compiled.
+- Fixed: a human request revision whose locator cannot be minted is refused before the request changes. Not compiled.
 - Fixed, not compiled: the default source-trust header is the daemon's, `x-rightkit-agent-source-trust`; under the other name a lowered trust was not seen.
 - **Fixed** (not compiled): a revised human request drops the earlier proof, so a new one can satisfy it.
 - **Fixed** (not compiled): a snooze (and a wake or reopening) reaches the other synced computer; items carry `changedAt`.
