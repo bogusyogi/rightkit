@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- When a selection changes during a transform, macOS now copies the result to the clipboard like Windows. Neither platform requests Enter on this fallback. (K-064-1)
+
 ## 0.4.1
 
 - **Fixed:** a non-UTF-8 command-line argument no longer panics the engine. Not compiled.
