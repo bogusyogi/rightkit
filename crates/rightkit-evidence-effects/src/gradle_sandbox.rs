@@ -257,7 +257,7 @@ fn authenticate_inner(
     project: &Path,
     profile_dir: &Path,
 ) -> Result<SandboxAuthentication, SandboxGap> {
-    use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
+    use std::fs;
     if !Path::new("/usr/bin/sandbox-exec").is_file() {
         return Err(SandboxGap::ToolMissing);
     }
@@ -268,20 +268,7 @@ fn authenticate_inner(
     fs::create_dir_all(profile_dir).map_err(gap)?;
     super::sandbox::canonical_owned_path(profile_dir)?;
     let path = profile_dir.join(format!("audit-gradle-{}.sb", &sha[7..]));
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-    {
-        Ok(mut file) => file.write_all(text.as_bytes()).map_err(gap)?,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if path.is_symlink() || fs::read(&path).map_err(gap)? != text.as_bytes() {
-                return Err(gap("profile drift"));
-            }
-        }
-        Err(e) => return Err(gap(e)),
-    }
+    crate::sandbox::write_profile_once(&path, &text).map_err(gap)?;
     let mut wrapped_args = vec![
         "-f".into(),
         path.to_string_lossy().into_owned(),

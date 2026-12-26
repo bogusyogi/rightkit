@@ -1,6 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -66,8 +66,14 @@ impl ArtifactSink for ArtifactWriter {
 }
 
 fn validate_path(path: &str) -> Result<(), EffectError> {
-    if path.is_empty() || Path::new(path).is_absolute() || path.split('/').any(|part| part == "..")
-    {
+    // Components, not text: on Windows `\` separates and `C:` is a prefix.
+    let escapes = Path::new(path).components().any(|part| {
+        matches!(
+            part,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    });
+    if path.is_empty() || escapes {
         return Err(EffectError::ArtifactFailed(
             "artifact path escapes sink".into(),
         ));
@@ -80,4 +86,30 @@ fn io_message(error: io::Error) -> EffectError {
 }
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_relative_paths_are_accepted() {
+        assert!(validate_path("request-1/stdout").is_ok());
+    }
+
+    #[test]
+    fn parent_and_absolute_paths_are_refused() {
+        assert!(validate_path("../x").is_err());
+        assert!(validate_path("a/../../x").is_err());
+        assert!(validate_path("/etc/x").is_err());
+        assert!(validate_path("").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_path_forms_are_refused() {
+        assert!(validate_path("..\\x").is_err());
+        assert!(validate_path("C:x").is_err());
+        assert!(validate_path("\\\\server\\share\\x").is_err());
+    }
 }

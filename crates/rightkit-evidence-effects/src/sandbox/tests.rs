@@ -242,3 +242,16 @@ fn no_profile_lets_another_process_act() {
         }
     }
 }
+
+#[test]
+fn a_planted_link_at_the_profile_path_is_not_followed() {
+    let dir = std::env::temp_dir().join(format!("rightkit-profile-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let outside = dir.join("outside.txt");
+    std::fs::write(&outside, b"keep").unwrap();
+    let link = dir.join("profile.sb");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert!(write_profile_once(&link, "(version 1)\n").is_err());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

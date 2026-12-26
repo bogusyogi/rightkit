@@ -249,7 +249,7 @@ pub fn authenticate(
     fs::create_dir_all(profile_dir).map_err(|error| {
         SandboxGap::ProfileWriteFailed(format!("create_dir_all failed: {error}"))
     })?;
-    fs::write(&profile_path, &profile)
+    write_profile_once(&profile_path, &profile)
         .map_err(|error| SandboxGap::ProfileWriteFailed(format!("write failed: {error}")))?;
 
     let mut wrapped_args: Vec<String> = vec![
@@ -289,6 +289,55 @@ fn render_profile(mode: SandboxMode, cwd: &str) -> String {
         SandboxMode::AllowNetworkDenyProjectWrite => format!(
             "(version 1)\n(allow default)\n{NO_DELEGATION}(allow network*)\n(allow file-read* (subpath \"{escaped}\"))\n(deny file-write* (subpath \"{escaped}\"))\n"
         ),
+    }
+}
+
+/// Writes a profile only as a new owner-only file, or accepts the same text already there when it
+/// is not a link. Shared with the Gradle profile so a planted link is never followed. The text is
+/// written beside it and linked into place, so a stopped write or a parallel run never leaves a
+/// partial profile under the final name.
+#[cfg(target_os = "macos")]
+pub(crate) fn write_profile_once(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::{
+        io::Write,
+        os::unix::fs::OpenOptionsExt,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(
+        ".{}-{nanos}-{}.tmp",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temporary = std::path::PathBuf::from(name);
+    let linked = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| {
+            let written = file
+                .write_all(text.as_bytes())
+                .and_then(|()| std::fs::hard_link(&temporary, path));
+            let _ = std::fs::remove_file(&temporary);
+            written
+        });
+    match linked {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if path.is_symlink() || std::fs::read(path)? != text.as_bytes() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "profile drift",
+                ));
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }
 

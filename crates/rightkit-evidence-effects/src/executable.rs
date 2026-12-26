@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -50,9 +51,11 @@ impl ExecutableIdentity {
         }
         let canonical = fs::canonicalize(path)
             .map_err(|error| EffectError::MissingExecutable(error.to_string()))?;
-        let bytes = fs::read(&canonical)
-            .map_err(|error| EffectError::MissingExecutable(error.to_string()))?;
-        let digest = format!("sha256:{}", hex_digest(&bytes));
+        let digest = format!(
+            "sha256:{}",
+            file_digest(&canonical)
+                .map_err(|error| EffectError::MissingExecutable(error.to_string()))?
+        );
         let state = match expected_digest {
             Some(expected) if expected != digest => DigestState::Mismatch,
             Some(_) => DigestState::Sealed,
@@ -190,8 +193,19 @@ fn utc_build_timestamp(timestamp: &str) -> bool {
         && number(17, 19) < 60
 }
 
-fn hex_digest(bytes: &[u8]) -> String {
-    hex_encode(&Sha256::digest(bytes))
+/// SHA-256 of the file, read in chunks so a large toolchain binary is never held in memory.
+fn file_digest(path: &Path) -> std::io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&chunk[..read]);
+    }
+    Ok(hex_encode(&hasher.finalize()))
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -299,5 +313,17 @@ mod tests {
         ] {
             assert!(!identity(OSV_BANNER).version_qualified(Some(requirement)));
         }
+    }
+
+    #[test]
+    fn file_digest_matches_the_whole_file_digest() {
+        let path = std::env::temp_dir().join(format!("evidence-digest-{}", std::process::id()));
+        fs::write(&path, b"abc").unwrap();
+        let digest = file_digest(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            digest,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }
