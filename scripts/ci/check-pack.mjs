@@ -107,9 +107,11 @@ async function main(crate, system) {
   const pinned = patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : [];
   if (pinned.length) cargo(["update", ...patches, "--manifest-path", extracted, ...pinned.flatMap((name) => ["-p", name])]);
   const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate, system], { encoding: "utf8" }).trim().split("\n");
+  // The extracted manifest is its own workspace. Keep its lock and feature rows, but let Cargo reuse
+  // matching dependencies from this job instead of starting a new target under each extracted archive.
   for (const row of rows) {
     const [, ...set] = row.split(" ");
-    cargo(["check", ...(patched.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, ...set]);
+    cargo(["check", ...(patched.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, "--target-dir", target, ...set]);
   }
 }
 
