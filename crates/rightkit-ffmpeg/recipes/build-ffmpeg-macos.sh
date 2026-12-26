@@ -14,6 +14,8 @@
 #
 # Variants
 #   decode           The approved catalog build (BUILD-NOTES-macos-*.txt): native codecs only.
+#   decode-av1       decode + libdav1d (BUILD-NOTES-ffmpeg-dav1d-macos.txt); needs meson and ninja.
+#   decode-apple     decode + VideoToolbox/AudioToolbox (BUILD-NOTES-ffprobe-apple-macos.txt).
 #   export-ass       decode + libass (`subtitles`/`ass` burn-in) + FreeType/HarfBuzz
 #                    (`drawtext` captions) + zlib (PNG) + VideoToolbox/AudioToolbox
 #                    (h264_videotoolbox).
@@ -52,7 +54,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
-case "$variant" in decode|export-ass|export-ass-zimg) ;; *) echo "--variant decode|export-ass|export-ass-zimg" >&2; exit 2 ;; esac
+case "$variant" in decode|decode-av1|decode-apple|export-ass|export-ass-zimg) ;; *) echo "--variant decode|decode-av1|decode-apple|export-ass|export-ass-zimg" >&2; exit 2 ;; esac
 test -n "$sources" || { echo "--sources <dir> is required" >&2; exit 2; }
 
 field() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))["sources"][sys.argv[2]].get(sys.argv[3]); print("" if v is None else v)' "$manifest" "$1" "$2"; }
@@ -115,7 +117,12 @@ if [ "$arch" = x86_64 ]; then
 fi
 
 notices=()
-if [ "$variant" != decode ]; then
+if [ "$variant" = decode-apple ]; then
+  ffmpeg_flags+=(--enable-videotoolbox --enable-audiotoolbox)
+fi
+needs_meson=""
+case "$variant" in decode-av1|export-ass*) needs_meson=1 ;; esac
+if [ -n "$needs_meson" ]; then
   # MESON/NINJA may name a specific meson/ninja (for example from a throwaway venv).
   meson="${MESON:-meson}" ninja="${NINJA:-ninja}"
   command -v "$meson" >/dev/null || { echo "meson is required (harfbuzz, fribidi); set MESON" >&2; exit 1; }
@@ -147,6 +154,13 @@ EOF
     env -u CC -u CXX -u CFLAGS -u CXXFLAGS "$NINJA" -C "$1" -j"$jobs" install
   }
   export CC="$cc" CFLAGS="-O2" CXX="clang++ -arch $arch"
+
+  if [ "$variant" = decode-av1 ]; then
+    src="$(unpack dav1d)"
+    mesonbuild "$root/dav1d-build" "$src" -Denable_tools=false -Denable_tests=false
+    notices+=("dav1d:$src/$(field dav1d noticeFile)")
+    ffmpeg_flags+=(--enable-libdav1d --pkg-config-flags=--static)
+  else
 
   src="$(unpack freetype)"
   (cd "$src" && ./configure "${autotools[@]}" --without-zlib --without-bzip2 --without-png \
@@ -263,6 +277,7 @@ PY
     notices+=("zimg:$src/$(field zimg noticeFile)")
     ffmpeg_flags+=(--enable-libzimg)
   fi
+  fi
   # Include and library paths come only from the prefix's .pc files, so the embedded
   # configuration string (and therefore the binary) does not depend on the work directory.
   unset CC CFLAGS CXX
@@ -292,7 +307,7 @@ grep -q 'License: LGPL version 2.1 or later' "$src/ffbuild/config.log" 2>/dev/nu
 version_output=""
 if [ "$arch" = "$(uname -m)" ]; then version_output="$("$artifact" -hide_banner -version)"; fi
 tools="clang: $(clang --version | head -1)"
-if [ "$variant" != decode ]; then
+if [ -n "$needs_meson" ]; then
   tools="$tools; meson $("$meson" --version); ninja $("$NINJA" --version); pkg-config $(pkg-config --version)"
 fi
 if [ "$arch" = x86_64 ]; then tools="$tools; $(nasm -v)"; fi
