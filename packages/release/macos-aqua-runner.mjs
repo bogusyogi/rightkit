@@ -54,6 +54,14 @@ export function aquaQaPlist({
 `;
 }
 
+/** launchd starts a job only when it can open the job's files, and it cannot on an external volume, where a login shell's
+ *  TMPDIR may point. The user's own system temp folder always works. */
+export function macSessionTmp({ run = backgroundSpawnSync, platform = process.platform } = {}) {
+  if (platform !== "darwin") return os.tmpdir();
+  const folder = run("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" })?.stdout?.trim();
+  return folder?.startsWith("/") ? folder : os.tmpdir();
+}
+
 export function runInMacAquaSession({
   command,
   args = [],
@@ -66,7 +74,7 @@ export function runInMacAquaSession({
   pollMs = 150,
   run = backgroundSpawnSync,
   io = fs,
-  tmpRoot = os.tmpdir(),
+  tmpRoot = macSessionTmp({ run }),
   now = Date.now,
   sleep = sleepMs,
   runnerScript = fileURLToPath(import.meta.url),
