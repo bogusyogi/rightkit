@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- When a selection changes during a transform, macOS now copies the result to the clipboard like Windows. Neither platform requests Enter on this fallback. (K-064-1)
+
 ## 0.4.1
 
 - **Changed:** `windows_audio_lifecycle` is now a re-export of `rightkit_audio::lifecycle`, which had the same code. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C4)

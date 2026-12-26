@@ -419,30 +419,50 @@ pub(crate) fn finalize_unlocked_typed(
     Ok(rt.finalize_phase3_commit(session_id, generation, commit))
 }
 
-/// Phase 2 (UNLOCKED) of finalize — see module doc comment. A free function,
-/// not a method: it must not be able to borrow `EngineRuntime`, since the
-/// whole point is that no runtime lock is held while this runs. Everything
-/// it needs comes from `capture`; everything it calls is a free function
-/// (text_polish / l3_cleanup / command_classify / command_dispatch / focus /
-/// delivery) or a method on the separately-locked `FocusTracker`.
-/// Build the copy-fallback commit for a selected-transform delivery whose
-/// live selection no longer matches what was captured at stop. Pulled out
-/// of `finalize_phase2_process` (shared by both platforms' stale-selection
-/// checks) so it can be exercised directly without a live AX/UIA probe.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-pub(crate) fn stale_selection_fallback_commit(
-    transcript: &str,
-    raw_text: Option<String>,
-    recording_ms: Option<u64>,
-    target: rightkit_transcript_library::delivery::TargetSnapshot,
-    send_enter: bool,
+fn finalize_selected_transform(
+    focus: &Mutex<FocusTracker>,
+    expected: Option<&crate::focus::FocusedFieldContext>,
+    outcome: FinalizeOutcome,
+    stop_started_at: Option<Instant>,
 ) -> FinalizeCommit {
-    let record = copy_fallback_record(transcript, CopyFallbackReason::FocusChanged, target)
-        .with_raw(raw_text, recording_ms);
+    let FinalizeOutcome::Transcript {
+        ref text,
+        ref raw_text,
+        recording_ms,
+        cancelled: false,
+        ..
+    } = outcome
+    else {
+        return FinalizeCommit::outcome_only(outcome);
+    };
+    #[cfg(target_os = "macos")]
+    let live = expected.is_some_and(|field| focus.lock().captured_selection_matches_live(field));
+    #[cfg(target_os = "windows")]
+    let live = expected
+        .zip(focus.lock().focused_field_context_for_captured_target())
+        .is_some_and(|(field, current)| {
+            selected_text_matches_live(
+                field.selected_text.as_deref(),
+                current.selected_text.as_deref(),
+            )
+        });
+    if live {
+        trace_stop_to_engine_outcome(stop_started_at, "shell_delivery");
+        return FinalizeCommit::outcome_only(outcome);
+    }
+    tracing::warn!("selected_text_stale_falling_back_to_copy");
+    let target = focus
+        .lock()
+        .captured_target()
+        .unwrap_or_else(snapshot_target);
+    trace_stop_to_engine_outcome(stop_started_at, "stale_selection_copy_fallback");
+    let record = copy_fallback_record(text, CopyFallbackReason::FocusChanged, target)
+        .with_raw(raw_text.clone(), recording_ms);
     FinalizeCommit::with_record(
         FinalizeOutcome::Delivery {
             record: record.clone(),
-            send_enter,
+            send_enter: false,
         },
         record,
         false,
@@ -857,23 +877,6 @@ pub(crate) fn finalize_phase2_process(
     let selected_transform_bound_to_source = false;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let mut selected_transform_source = selected_transform_from_ax;
-    #[cfg(target_os = "macos")]
-    if selected_transform_from_ax {
-        let live = captured_field
-            .as_ref()
-            .is_some_and(|expected| focus.lock().captured_selection_matches_live(expected));
-        if !live {
-            // Never fall through to ordinary delivery: that pasted the literal
-            // command word over the user's selection (observed 2026-09-19).
-            tracing::warn!("selected_text_changed_before_transform");
-            trace_stop_to_engine_outcome(stop_started_at, "selected_transform_selection_changed");
-            return Ok(FinalizeCommit::outcome_only(
-                FinalizeOutcome::CommandFailed {
-                    message: "selection_changed".to_string(),
-                },
-            ));
-        }
-    }
     // Addressed (wake-started) recording that matched no command, no AI-transform tail and is not the bare
     // summarize trigger: it is a request to the agent, not dictation. It goes to Pulse and is never typed
     // (decision 5, `docs/contracts/voice.md`). The classifier above is the one that decides "no command".
@@ -1162,68 +1165,7 @@ pub(crate) fn finalize_phase2_process(
     if discard_if_superseded(is_current, &session_id, "before_shell_handoff") {
         return Ok(FinalizeCommit::discard());
     }
-    // Selected-text safety (locked 2026-07-14): standalone "prompt" /
-    // "summarize" only makes sense when the user had selected text and
-    // that selection is still present at delivery. Re-read the focused
-    // field right before handoff; if the live selection is empty, fall
-    // back to copy instead of letting the shell type the transformed
-    // result into a field the user changed.
-    //
-    // `!local_only_stop`: `copy_fallback_record` performs a REAL OS
-    // clipboard write and returns `FinalizeOutcome::Delivery`, which the
-    // shell routes to `accept_sidecar_delivery` — a path that does not
-    // know about `cancel_to_history_session` at all. A cancel-to-history
-    // finalize must never touch the clipboard or bypass the shell's
-    // cancel-aware routing, so this safety-net branch is skipped entirely
-    // for that stop; the plain `Transcript` outcome below already carries
-    // the local-only text with no clipboard/paste side effect.
-    // Stale-selection safety net (Adrian, 2026-07-16; ported to macOS
-    // 2026-09-14): if the live selection no longer matches what was
-    // captured at stop, the transform result must not be pasted into a
-    // field the user has since changed. Both platforms fall back to
-    // `copy_fallback_record` so the dictation lands on the clipboard
-    // instead of being silently dropped.
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if selected_transform_from_ax && ai_transform.is_some() && !local_only_stop {
-        #[cfg(target_os = "macos")]
-        let selection_still_live = captured_field
-            .as_ref()
-            .is_some_and(|expected| focus.lock().captured_selection_matches_live(expected));
-        #[cfg(target_os = "windows")]
-        let selection_still_live = captured_field
-            .as_ref()
-            .zip(focus.lock().focused_field_context_for_captured_target())
-            .is_some_and(|(expected, live)| {
-                selected_text_matches_live(
-                    expected.selected_text.as_deref(),
-                    live.selected_text.as_deref(),
-                )
-            });
-        if !selection_still_live {
-            tracing::warn!(
-                intent = ?ai_transform,
-                "selected_text_stale_falling_back_to_copy"
-            );
-            let target = focus
-                .lock()
-                .captured_target()
-                .unwrap_or_else(snapshot_target);
-            trace_stop_to_engine_outcome(stop_started_at, "stale_selection_copy_fallback");
-            return Ok(stale_selection_fallback_commit(
-                &transcript,
-                raw_text,
-                recording_ms,
-                target,
-                send_enter,
-            ));
-        }
-    }
-    // Both platforms hand the finished transcript to the shell for delivery
-    // (clipboard + paste + optional Enter). The shell owns focus validation,
-    // paste-settle timing, session generation, pill state, and history —
-    // the engine's job ends at producing the final text.
-    trace_stop_to_engine_outcome(stop_started_at, "shell_delivery");
-    Ok(FinalizeCommit::outcome_only(FinalizeOutcome::Transcript {
+    let outcome = FinalizeOutcome::Transcript {
         text: transcript,
         send_enter,
         raw_text,
@@ -1242,7 +1184,18 @@ pub(crate) fn finalize_phase2_process(
                     && selected_transform_bound_to_source
                     && context_request_attempted.load(std::sync::atomic::Ordering::Acquire)),
         ),
-    }))
+    };
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    if selected_transform_from_ax && ai_transform.is_some() && !local_only_stop {
+        return Ok(finalize_selected_transform(
+            &focus,
+            captured_field.as_ref(),
+            outcome,
+            stop_started_at,
+        ));
+    }
+    trace_stop_to_engine_outcome(stop_started_at, "shell_delivery");
+    Ok(FinalizeCommit::outcome_only(outcome))
 }
 
 #[cfg(test)]
