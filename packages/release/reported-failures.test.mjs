@@ -192,18 +192,19 @@ test("L266: npm publish says published only when an install can resolve the vers
   assert.equal(installable(list({ "1.0.1-rc.1": {} }, { rc: "1.0.0" }), "@rightkit/x", "1.0.1-rc.1", "rc"), false, "its tag still points at the older one");
   assert.equal(installable(list({ "1.0.1-rc.1": {} }, { rc: "1.0.1-rc.1" }), "@rightkit/x", "1.0.1-rc.1", "rc"), true);
   const manifest = { name: "@rightkit/ci", version: "9.9.9" };
-  const archive = path.join(folder({ "rightkit-ci-9.9.9.tgz": "packed bytes" }), "rightkit-ci-9.9.9.tgz");
   const shasum = createHash("sha1").update("packed bytes").digest("hex");
   let published = false;
   const said = [];
   const run = (command, args) => {
     if (command === "git") return { status: 0, stdout: args[0] === "rev-parse" ? `${"a".repeat(40)}\n` : args[0] !== "show" ? "" : args[1].endsWith(".gate.toml") ? "" : JSON.stringify(manifest) };
     if (/(^|\\)tar(\.exe)?$/.test(command)) return { status: 0, stdout: JSON.stringify(manifest) };
+    const to = args.indexOf("--pack-destination");
+    if (to >= 0) { fs.writeFileSync(path.join(args[to + 1], "rightkit-ci-9.9.9.tgz"), "packed bytes"); return { status: 0, stdout: "" }; }
     if (command === "curl") return !published ? { status: 0, stdout: "{}\n404" } : args.at(-1).endsWith("/9.9.9") ? { status: 0, stdout: `${JSON.stringify({ version: "9.9.9", dist: { shasum } })}\n200` } : { status: 0, stdout: JSON.stringify({ versions: {}, "dist-tags": {} }) };
     if (args.includes("publish") || command === "npm") published = true;
     return { status: 0, stdout: "" };
   };
-  assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", "a".repeat(40), "--archive", archive], { run, log: (l) => said.push(l), platform: "win32", npmrc: () => "x", exists: () => true, verifyTries: 2, verifyDelaySeconds: 0 }), /is on npm, but installs still cannot resolve it/);
+  assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", "a".repeat(40), "--repo", folder({ "node_modules/.modules.yaml": '{ "storeDir": "/x/store/v10" }' })], { run, log: (l) => said.push(l), platform: "win32", npmrc: () => "x", exists: () => true, verifyTries: 2, verifyDelaySeconds: 0 }), /is on npm, but installs still cannot resolve it/);
   assert.ok(!said.some((l) => /9\.9\.9 published/.test(l)), said.join("\n"));
 });
 

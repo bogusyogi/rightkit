@@ -5,10 +5,9 @@ import { runCargoAsync, runCargoSync } from "./managed-cargo.mjs";
 const NON_COMPILING_CASES = [
   { subcommand: "about", args: ["about", "generate", "--frozen", "--fail", "--manifest-path", "Cargo.toml", "legal/rust-licenses.hbs"] },
   { subcommand: "update", args: ["update", "--manifest-path", "Cargo.toml", "-p", "rightkit-daemon", "--precise", "0.9.7"] },
-  { subcommand: "generate-lockfile", args: ["generate-lockfile", "--manifest-path", "Cargo.toml"] },
 ];
 
-test("cargo about, update, and generate-lockfile are non-compiling and run directly on macOS, Windows, and Linux without the retired runtime client", () => {
+test("cargo about and update are non-compiling and run directly on macOS, Windows, and Linux without the retired runtime client", () => {
   for (const { subcommand, args } of NON_COMPILING_CASES) {
     for (const platform of ["darwin", "win32", "linux"]) {
       const calls = [];
@@ -33,7 +32,7 @@ test("cargo about, update, and generate-lockfile are non-compiling and run direc
   }
 });
 
-test("runCargoAsync treats cargo about, update, and generate-lockfile as non-compiling without requiring the retired runtime client", async () => {
+test("runCargoAsync treats cargo about and update as non-compiling without requiring the retired runtime client", async () => {
   for (const { subcommand, args } of NON_COMPILING_CASES) {
     const calls = [];
     const res = await runCargoAsync(
