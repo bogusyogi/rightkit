@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import RightKitSystem
 import RightKitWatch
@@ -172,3 +173,4 @@ public final class RightKitClaudeSessionRemember {
         streams = []
     }
 }
+#endif

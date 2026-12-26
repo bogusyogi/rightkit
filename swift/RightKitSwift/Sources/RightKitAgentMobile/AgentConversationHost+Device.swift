@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // The conversation host of a phone or tablet: idle timer, app state, haptics and local notifications.
 import RightKitDiagnostics
 import RightKitNotifications
@@ -55,4 +56,5 @@ extension AgentConversationHost {
         )
     }
 }
+#endif
 #endif

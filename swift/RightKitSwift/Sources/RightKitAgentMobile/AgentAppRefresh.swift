@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // What an app refreshes when it launches, comes to the front and goes to the background, and in what order.
 #if os(iOS) || os(macOS)
 import RightKitCredentials
@@ -54,4 +55,5 @@ public struct AgentAppRefresh {
         lockGate.didEnterBackground()
     }
 }
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // A session's transcript as a Live Activity. The host supplies the bot, the wording and the coordinator.
 import RightKitLiveActivity
 
@@ -49,4 +50,5 @@ extension SessionViewModel {
         }
     }
 }
+#endif
 #endif

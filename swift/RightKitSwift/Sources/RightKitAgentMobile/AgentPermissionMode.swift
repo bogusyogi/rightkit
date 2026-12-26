@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// How much an agent may do without asking, by the names the engine uses.
@@ -22,3 +23,4 @@ public enum AgentPermissionMode: String, CaseIterable, Identifiable, Sendable {
         return AgentPermissionMode(rawValue: name) ?? .ask
     }
 }
+#endif

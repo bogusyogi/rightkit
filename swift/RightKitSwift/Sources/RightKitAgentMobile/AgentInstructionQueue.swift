@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -135,3 +136,4 @@ public final class AgentInstructionQueue<Message: AgentSessionMessage, Totals: A
         return succeeded
     }
 }
+#endif

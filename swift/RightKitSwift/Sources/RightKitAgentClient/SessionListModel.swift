@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitStore
@@ -175,3 +176,4 @@ extension SessionListModel {
     /// The failure that replaces the list. With sessions on screen they stay.
     public var blockingErrorMessage: String? { sessions.isEmpty ? errorMessage : nil }
 }
+#endif

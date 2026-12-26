@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Ties the device's background task owners to the agent's turn and Git sync rules.
 #if os(iOS) && canImport(BackgroundTasks)
 import Foundation
@@ -44,4 +45,5 @@ extension LocalBackgroundGitSyncHost {
         )
     }
 }
+#endif
 #endif

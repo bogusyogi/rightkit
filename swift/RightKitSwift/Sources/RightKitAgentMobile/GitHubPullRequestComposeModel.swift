@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitGitHub
@@ -156,3 +157,4 @@ public final class GitHubPullRequestComposeModel {
         return true
     }
 }
+#endif

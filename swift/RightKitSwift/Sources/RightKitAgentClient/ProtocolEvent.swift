@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct ApprovalFact: Decodable, Sendable {
@@ -191,3 +192,4 @@ public struct ProtocolEvent: Decodable, Sendable {
         provider = try? c.decodeIfPresent(String.self, forKey: .provider)
     }
 }
+#endif

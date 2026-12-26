@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -35,3 +36,4 @@ public final class LocalAuditLogModel {
         didLoad = true
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -228,3 +229,4 @@ public final class LocalGitSourceModel {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }
+#endif

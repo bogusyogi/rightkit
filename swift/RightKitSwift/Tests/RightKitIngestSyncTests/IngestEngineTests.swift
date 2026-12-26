@@ -39,6 +39,8 @@ private func configuration() -> IngestConfiguration {
     }
 }
 
+// QueueStore is the phone's queue.
+#if canImport(UIKit) && !os(watchOS)
 @Test @MainActor func aSharedFileWithALongNameIsStoredAndReportedSo() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -68,3 +70,4 @@ private func configuration() -> IngestConfiguration {
     #expect(try FileManager.default.contentsOfDirectory(atPath: store.importsDirectory.path).isEmpty)
     #expect(FileManager.default.fileExists(atPath: source.path))
 }
+#endif

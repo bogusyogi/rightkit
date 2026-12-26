@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitStore
 
@@ -179,3 +180,4 @@ extension ApprovalInteractionState {
     /// A typed answer is dropped once the request is no longer waiting for one.
     public var keepsAnswerDraft: Bool { status == .pending }
 }
+#endif

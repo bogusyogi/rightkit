@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 
@@ -130,3 +131,4 @@ public struct UsageLedger {
         perSession.reduce(0) { $0 + $1.totalTokens }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct LocalSessionSearchResult: Identifiable, Equatable, Sendable {
@@ -96,3 +97,4 @@ public struct LocalSessionSearchIndex {
         }
     }
 }
+#endif

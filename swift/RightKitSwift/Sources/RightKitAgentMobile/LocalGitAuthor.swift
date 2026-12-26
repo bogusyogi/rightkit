@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum LocalGitAuthor {
@@ -34,3 +35,4 @@ extension LocalGitHistoryModel {
     public var showsNoStashes: Bool { stashes.isEmpty && !isBusy }
     public var showsNoTags: Bool { tags.isEmpty && !isBusy }
 }
+#endif

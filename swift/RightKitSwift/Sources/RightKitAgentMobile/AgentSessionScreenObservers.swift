@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // What a session screen does when its conversation, composer or dictation changes.
 #if os(iOS)
 import RightKitAgentClient
@@ -87,4 +88,5 @@ extension View {
         ))
     }
 }
+#endif
 #endif

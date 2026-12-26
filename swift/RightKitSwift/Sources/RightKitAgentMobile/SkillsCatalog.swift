@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitAgentClient
@@ -190,3 +191,4 @@ extension SkillsCatalogStore {
 
     public func canInstall(_ entry: SkillCatalogEntry) -> Bool { !isInstalling(entry) && !isInstalled(entry) }
 }
+#endif

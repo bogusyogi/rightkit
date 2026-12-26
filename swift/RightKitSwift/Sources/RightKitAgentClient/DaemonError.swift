@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum DaemonError: Error, Sendable, Equatable {
@@ -7,3 +8,4 @@ public enum DaemonError: Error, Sendable, Equatable {
     case decoding(String)
     case cancelled
 }
+#endif

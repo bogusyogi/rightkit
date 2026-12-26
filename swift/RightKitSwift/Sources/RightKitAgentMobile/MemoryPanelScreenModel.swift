@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // State of a memory screen: which project's store is shown and the fact being added.
 import Foundation
 import Observation
@@ -60,3 +61,4 @@ public final class MemoryPanelScreenModel {
         draft = ""
     }
 }
+#endif

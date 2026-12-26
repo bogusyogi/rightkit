@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum ConnectionLifecycleState: Equatable, Sendable {
@@ -40,3 +41,4 @@ public enum ConnectionBackgroundLinger {
         min(max(0, requested), maximumDuration)
     }
 }
+#endif

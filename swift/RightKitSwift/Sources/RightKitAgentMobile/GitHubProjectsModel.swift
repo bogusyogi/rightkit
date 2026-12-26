@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // The repository screen's rules: when the list loads, how signing in goes and one clone at a time.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -110,4 +111,5 @@ public final class GitHubProjectsModel {
         }
     }
 }
+#endif
 #endif

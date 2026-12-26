@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 import RightKitFS
@@ -140,3 +141,4 @@ public enum AgentPaletteSelection {
         return pendingAction
     }
 }
+#endif

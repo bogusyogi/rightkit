@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct LinkPeer: Sendable, Hashable, Identifiable {
@@ -124,3 +125,4 @@ public struct UnavailableLinkTransport: LinkTransport {
         }
     }
 }
+#endif

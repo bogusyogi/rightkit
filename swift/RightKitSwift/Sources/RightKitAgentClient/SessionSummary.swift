@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct SessionSummary: Codable, Identifiable, Equatable, Sendable {
@@ -95,3 +96,4 @@ public struct UsageState: Equatable, Sendable, Codable {
         self.costUsd = costUsd
     }
 }
+#endif

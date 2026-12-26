@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// A sequenced session event. A `kind` of `streamResyncRequired` makes the coordinator reload history.
@@ -126,3 +127,4 @@ public enum SessionLifecycleFailure {
         return false
     }
 }
+#endif

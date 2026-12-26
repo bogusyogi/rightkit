@@ -1,3 +1,4 @@
+#if os(iOS) || os(macOS)
 import Foundation
 import Observation
 
@@ -83,3 +84,4 @@ extension GitHubForgeActivityModel {
     public var showsNoIssues: Bool { issues.isEmpty && !isLoading && error == nil }
     public var showsNoReleases: Bool { releases.isEmpty && !isLoading && error == nil }
 }
+#endif

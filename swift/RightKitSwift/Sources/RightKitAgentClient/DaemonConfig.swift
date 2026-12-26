@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct DaemonConfig: Codable, Equatable, Sendable, Identifiable {
@@ -109,3 +110,4 @@ public struct DaemonConfig: Codable, Equatable, Sendable, Identifiable {
         )
     }
 }
+#endif

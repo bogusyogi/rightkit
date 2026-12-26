@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Links, callbacks, model selection and diff walkthrough loading of a session screen.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -313,4 +314,5 @@ extension AgentSessionScreenModel {
         }
     }
 }
+#endif
 #endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 extension LocalPendingCard {
     /// A question card's first header, or else its first question; nil for a plan or an empty card.
     public var headline: String? {
@@ -6,3 +7,4 @@ extension LocalPendingCard {
         return first.question
     }
 }
+#endif

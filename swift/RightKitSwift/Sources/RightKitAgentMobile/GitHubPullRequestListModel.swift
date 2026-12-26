@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitGitHub
@@ -68,3 +69,4 @@ extension GitHubPullRequestListModel {
 
     public var showsEmptyState: Bool { pullRequests.isEmpty && !isLoading }
 }
+#endif

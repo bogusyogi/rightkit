@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // The push wake host of a phone or tablet, and the routing of a remote notification.
 #if os(iOS)
 import Foundation
@@ -49,4 +50,5 @@ extension PushWakeCoordinator {
         }
     }
 }
+#endif
 #endif

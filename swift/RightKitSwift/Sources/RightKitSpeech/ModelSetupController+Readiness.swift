@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public extension ModelSetupController {
@@ -11,3 +12,4 @@ public extension ModelSetupController {
         (phase == .downloading || phase == .validating) ? progress : nil
     }
 }
+#endif

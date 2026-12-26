@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct LocalGitHunk: Identifiable, Equatable {
@@ -55,3 +56,4 @@ extension Array where Element == LocalGitStatus.Entry {
     /// Files with changes not yet staged; only these offer hunk staging.
     public var withUnstagedChanges: [Element] { filter { $0.worktree != nil } }
 }
+#endif

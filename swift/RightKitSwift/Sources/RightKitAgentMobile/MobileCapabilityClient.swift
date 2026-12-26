@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// The capability catalog and probe calls of a host's mobile engine C ABI. Each call takes a JSON
@@ -107,3 +108,4 @@ public struct MobileCapabilityClient: Sendable {
         return try JSONDecoder().decode(Envelope<Value>.self, from: data)
     }
 }
+#endif

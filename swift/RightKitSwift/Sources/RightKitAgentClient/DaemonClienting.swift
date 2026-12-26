@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct MessageDeliveryReceipt: Codable, Equatable, Sendable {
@@ -74,3 +75,4 @@ public enum DaemonClientFactory {
         make?(config)
     }
 }
+#endif

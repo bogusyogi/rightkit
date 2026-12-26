@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// What running a chat on one execution target shares, costs and keeps, as the engine reports it.
@@ -38,3 +39,4 @@ public struct LocalExecutionTargetInfo: Decodable, Sendable, Equatable, Identifi
         return (try? JSONDecoder().decode([LocalExecutionTargetInfo].self, from: data)) ?? []
     }
 }
+#endif

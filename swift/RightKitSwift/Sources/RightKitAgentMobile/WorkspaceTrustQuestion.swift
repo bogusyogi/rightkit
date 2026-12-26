@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Ask when undecided: a project's first session waits for the person's trust decision.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -43,4 +44,5 @@ public final class WorkspaceTrustQuestion {
         continuations.forEach { $0.resume() }
     }
 }
+#endif
 #endif

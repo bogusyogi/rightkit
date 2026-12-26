@@ -1,3 +1,4 @@
+#if !os(watchOS)
 /// The host's words for an audit log entry.
 public struct LocalAuditWording: Sendable {
     public var sessionStarted: String
@@ -80,3 +81,4 @@ extension LocalAuditEvent {
         return rule
     }
 }
+#endif

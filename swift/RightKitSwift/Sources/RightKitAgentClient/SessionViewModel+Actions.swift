@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitJobQueue
 import RightKitStore
@@ -224,3 +225,4 @@ extension SessionViewModel {
         }
     }
 }
+#endif

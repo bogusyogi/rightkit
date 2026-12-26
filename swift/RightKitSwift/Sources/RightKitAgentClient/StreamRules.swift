@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import os
 
@@ -142,3 +143,4 @@ struct NotLiveBody: Decodable {
         return body.error == "session_not_live"
     }
 }
+#endif

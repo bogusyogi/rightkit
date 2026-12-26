@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// Words for transcript rows projected from protocol events.
@@ -283,3 +284,4 @@ extension ProtocolEvent {
         }
     }
 }
+#endif

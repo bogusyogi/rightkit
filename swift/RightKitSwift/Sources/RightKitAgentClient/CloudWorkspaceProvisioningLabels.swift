@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct CloudWorkspaceProvisioningLabels: Sendable {
@@ -51,3 +52,4 @@ public struct CloudWorkspaceProvisioningLabels: Sendable {
         self.httpError = httpError
     }
 }
+#endif

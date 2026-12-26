@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitAgentClient
@@ -142,3 +143,4 @@ public final class DaemonStore {
 extension DaemonStore {
     public func isActive(_ config: DaemonConfig) -> Bool { active?.base == config.base }
 }
+#endif

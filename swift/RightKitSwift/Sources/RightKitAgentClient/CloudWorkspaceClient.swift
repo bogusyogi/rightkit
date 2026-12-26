@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct CloudRepository: Codable, Sendable, Equatable, Identifiable {
@@ -201,3 +202,4 @@ public struct CloudWorkspaceClient: Sendable {
         return String(data: data.prefix(512), encoding: .utf8) ?? ""
     }
 }
+#endif

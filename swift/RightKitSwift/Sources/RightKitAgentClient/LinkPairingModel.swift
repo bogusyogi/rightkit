@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitStore
 import Observation
@@ -170,3 +171,4 @@ extension LinkPairingModel {
 
     public func canComplete(number: String) -> Bool { number.count == Self.numberLength && !isPairing }
 }
+#endif

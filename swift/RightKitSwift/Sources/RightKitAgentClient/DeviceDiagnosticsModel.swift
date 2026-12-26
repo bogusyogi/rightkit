@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -128,3 +129,4 @@ extension Array where Element == DiagnosticCheck {
     /// What a shared report holds: one line per check, without recovery hints.
     public var exportText: String { map { "\($0.title): \($0.detail)" }.joined(separator: "\n") }
 }
+#endif

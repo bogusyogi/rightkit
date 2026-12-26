@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 extension LocalGitService {
@@ -272,3 +273,4 @@ extension LocalGitService {
         )
     }
 }
+#endif

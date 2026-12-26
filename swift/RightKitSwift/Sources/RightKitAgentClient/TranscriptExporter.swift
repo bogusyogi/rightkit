@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum TranscriptExportFormat: String, Codable, Sendable, CaseIterable {
@@ -314,3 +315,4 @@ extension TranscriptMessage: Codable {
         try container.encodeIfPresent(interaction, forKey: .interaction)
     }
 }
+#endif

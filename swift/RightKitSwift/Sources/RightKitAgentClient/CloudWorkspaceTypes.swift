@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum DaemonForgeState: String, Codable, Sendable {
@@ -129,3 +130,4 @@ public protocol DaemonCloudClienting: Sendable {
     func workspaceEvents(id: String, after seq: Int) async throws -> [DaemonCloudWorkspaceEvent]
     func createSession(workspaceId: String, title: String?) async throws -> DaemonCloudBoundSession
 }
+#endif

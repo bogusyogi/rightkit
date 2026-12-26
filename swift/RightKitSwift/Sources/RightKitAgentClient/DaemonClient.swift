@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitDaemonClient
 
@@ -403,3 +404,4 @@ public final class DaemonClient: DaemonClienting {
         _ = try await perform(path: path, method: method, body: body)
     }
 }
+#endif

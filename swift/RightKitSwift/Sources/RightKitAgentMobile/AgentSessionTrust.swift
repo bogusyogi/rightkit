@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Trust rules of a session: undecided is untrusted, a revoke closes a trusted engine at once, and a grant
 // waits for the next turn.
 #if os(iOS) || os(macOS)
@@ -30,4 +31,5 @@ enum AgentSessionTrust {
         try await engine(prepared, current(for: workspaceID, decisions))
     }
 }
+#endif
 #endif

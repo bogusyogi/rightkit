@@ -1,3 +1,4 @@
+#if canImport(UIKit) && !os(watchOS)
 import Combine
 import Foundation
 import RightKitIngest
@@ -91,3 +92,4 @@ public final class IngestStoreSyncHost: IngestSyncHost {
         queue.macCancelHandler = cancel
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -140,3 +141,4 @@ public final class CloudWorkspaceListModel {
         if let refreshed = try? await client.workspace(workspaceID) { replace(refreshed) }
     }
 }
+#endif

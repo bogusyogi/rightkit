@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -127,3 +128,4 @@ public final class CloudPairingModel {
 extension CloudPairingModel {
     public var canCheckConnectivity: Bool { canPair && connectivity != .checking }
 }
+#endif

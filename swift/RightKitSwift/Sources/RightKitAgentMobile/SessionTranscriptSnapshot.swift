@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import RightKitAgentClient
 import RightKitTranscriptContent
 
@@ -26,3 +27,4 @@ public struct SessionTranscriptSnapshot: RightKitTranscriptExportInput {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import RightKitStore
 
 extension SessionViewModel {
@@ -16,3 +17,4 @@ extension SessionViewModel {
         return await sendReportingFailure(text: text) ? .sent : .failed(message: failedMessage)
     }
 }
+#endif

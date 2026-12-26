@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitCredentials
@@ -180,3 +181,4 @@ public final class LocalMCPConnectorStore {
         return decoded
     }
 }
+#endif

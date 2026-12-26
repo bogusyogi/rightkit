@@ -1,3 +1,4 @@
+#if !os(watchOS)
 extension RoleModelRoutingStore {
     /// The account and model a new chat starts with: the current choice, else the orchestrator, else
     /// the first account. The excluded account is never kept, and its model is not carried over.
@@ -23,3 +24,4 @@ extension RoleModelRoutingStore {
         return (accountID, modelID)
     }
 }
+#endif

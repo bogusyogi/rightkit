@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public extension ToolInteractions {
@@ -282,3 +283,4 @@ public extension ToolInteractions {
         }
     }
 }
+#endif

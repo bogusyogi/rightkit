@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitApprovals
 
@@ -386,3 +387,4 @@ extension ApprovalRefusal {
         .transport(errorDescription ?? "Nothing was approved.")
     }
 }
+#endif
