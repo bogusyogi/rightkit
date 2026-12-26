@@ -108,6 +108,45 @@ fn read(path: &Path) -> Result<Vec<u8>, PdfEditError> {
     std::fs::read(path).map_err(|error| PdfEditError::read_failure(&error))
 }
 
+/// Stages a tool's candidate under the source's token. `base` is the source for a page-by-page
+/// check; `None` when the pages are renumbered and cannot be compared with it.
+fn stage_tool_save(
+    store: &PdfSaveTokenStore,
+    source: SourceFile<'_>,
+    actual: &str,
+    base: Option<&[u8]>,
+    candidate: (Vec<u8>, Vec<u32>),
+    expected_text: Vec<crate::save::ExpectedTextCheck>,
+    restrict: bool,
+) -> Result<PreparedPdfSaveMeta, ToolFailure> {
+    let (bytes, pages) = candidate;
+    let meta = match base {
+        Some(base) => stage_prepared_save_against_base(
+            store,
+            source.path,
+            source.expected_sha256,
+            actual,
+            base,
+            bytes,
+            pages,
+            expected_text,
+        )?,
+        None => crate::save::stage_prepared_save(
+            store,
+            source.path,
+            source.expected_sha256,
+            actual,
+            bytes,
+            pages,
+            expected_text,
+        )?,
+    };
+    if restrict && !store.restrict_to_new_file(&meta.token) {
+        return Err(PdfEditError::WriteConflict.into());
+    }
+    Ok(meta)
+}
+
 fn record(log: Log<'_>, event: &str, detail: serde_json::Value) {
     log(event, &detail.to_string());
 }
@@ -394,15 +433,15 @@ pub fn prepare_layout_save(
     let (bytes, actual) = source.read_current()?;
     let other = merge_path.map(read).transpose()?;
     let candidate = super::pages::prepare_layout(&bytes, layout, other.as_deref())?;
-    Ok(crate::save::stage_prepared_save(
+    stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        candidate.bytes,
-        candidate.affected_pages,
+        None,
+        (candidate.bytes, candidate.affected_pages),
         Vec::new(),
-    )?)
+        false,
+    )
 }
 
 /// Builds a new document from the selected pages and stages it. The token is restricted to a new
@@ -415,19 +454,15 @@ pub fn prepare_split_save(
 ) -> Result<PreparedPdfSaveMeta, ToolFailure> {
     let (bytes, actual) = source.read_current()?;
     let candidate = super::pages::split_pages(&bytes, pages)?;
-    let meta = crate::save::stage_prepared_save(
+    stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        candidate.bytes,
-        candidate.affected_pages,
+        None,
+        (candidate.bytes, candidate.affected_pages),
         Vec::new(),
-    )?;
-    if !store.restrict_to_new_file(&meta.token) {
-        return Err(PdfEditError::WriteConflict.into());
-    }
-    Ok(meta)
+        true,
+    )
 }
 
 /// Lists the fields of the form in the file at `read_path`. Read-only.
@@ -446,15 +481,14 @@ pub fn prepare_form_save(
     let (bytes, actual) = source.read_current()?;
     let outcome = super::forms_fill::fill(&bytes, inputs, &crate::forms::FormOptions::default())?;
     let report = super::forms_fill::FormFillReport::from(&outcome);
-    let meta = stage_prepared_save_against_base(
+    let meta = stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        &bytes,
-        outcome.bytes,
+        Some(bytes.as_slice()),
+        (outcome.bytes, Vec::new()),
         Vec::new(),
-        Vec::new(),
+        false,
     )?;
     Ok(StagedToolSave::new(meta, report))
 }
@@ -472,19 +506,15 @@ pub fn prepare_redact_save(
     super::redact_apply::verify_saved_against(&outcome.bytes, areas, &outcome.removed_text)?;
     super::redact_apply::remember(&outcome.bytes, outcome.removed_text);
     let report = outcome.report;
-    let meta = stage_prepared_save_against_base(
+    let meta = stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        &bytes,
-        outcome.bytes,
-        report.pages.clone(),
+        Some(bytes.as_slice()),
+        (outcome.bytes, report.pages.clone()),
         Vec::new(),
+        true,
     )?;
-    if !store.restrict_to_new_file(&meta.token) {
-        return Err(PdfEditError::WriteConflict.into());
-    }
     Ok(StagedToolSave::new(meta, report))
 }
 
@@ -517,15 +547,14 @@ pub fn prepare_searchable_save(
     let (bytes, actual) = source.read_current()?;
     let outcome = super::searchable_layer::add_text_layer(&bytes, pages)?;
     let report = outcome.report;
-    let meta = stage_prepared_save_against_base(
+    let meta = stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        &bytes,
-        outcome.bytes,
-        report.pages.clone(),
+        Some(bytes.as_slice()),
+        (outcome.bytes, report.pages.clone()),
         Vec::new(),
+        false,
     )?;
     Ok(StagedToolSave::new(meta, report))
 }
