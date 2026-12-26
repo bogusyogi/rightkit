@@ -59,7 +59,7 @@ pub struct Sender {
     pub device_id: String,
 }
 
-/// One of the user's own turns in the sender's chat, copied by the sending the host app from that
+/// One of the user's own turns in the sender's chat, copied by the sending host app from that
 /// chat's transcript. the host app fills it; no send command, flag or message text can.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserWords {
@@ -93,7 +93,7 @@ pub struct Envelope {
     /// The host app (`Envelope::stamped`), never from the body. Left out of the JSON when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<UserWords>,
-    /// Set by the sending the host app when it proved the sending chat from the calling process
+    /// Set by the sending host app when it proved the sending chat from the calling process
     /// (`Caller::detected`), never from a flag or the environment. The receiver believes it
     /// only on an envelope from this computer or one whose signature verifies.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -135,7 +135,7 @@ pub struct Envelope {
 }
 
 /// A reference to files sent ahead of a message through the host app Send. `reference` is 32
-/// lowercase hex characters made by the sending the host app for that send; the receiver looks it up in
+/// lowercase hex characters made by the sending host app for that send; the receiver looks it up in
 /// its own `agent-files` records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -167,7 +167,7 @@ fn is_default_mesh_role(role: &String) -> bool {
 /// Longest `sig`: an Ed25519 signature is 64 bytes, 128 hex characters.
 const MAX_SIG_HEX: usize = 128;
 
-// What a chat envelope signature is over, so it cannot be taken for any other the host app signature.
+// What a chat envelope signature is over, so it cannot be taken for any other host app signature.
 
 /// `bytes` with its length in front, so no two field lists encode the same.
 fn put_field(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -222,10 +222,10 @@ pub fn plain_label(text: &str, max: usize) -> String {
         .collect()
 }
 
-/// The the host app command as a chat must type it: the installed CLI's full path, because `cli_path` is
+/// The host app command as a chat must type it: the installed CLI's full path, because `cli_path` is
 /// not on an agent shell's PATH (only inside the app, #430). Found from this program's own
 /// place: the CLI itself, `Helpers/cli_path` beside it, or `Contents/Helpers/cli_path` above it in the
-/// app bundle (Windows `Helpers\cli_path.exe` beside `the host app.exe`). Quoted when the path has a space;
+/// app bundle (Windows `Helpers\cli_path.exe` beside the app's `.exe`). Quoted when the path has a space;
 /// plain `cli_path` when nothing is found (a development build run from elsewhere).
 pub fn cli() -> String {
     let stem = super::brand::brand().cli.as_str();
@@ -335,10 +335,10 @@ pub struct Origin {
     /// The sender's role from this computer's registry (`server` or `guest`), stamped by the
     /// mesh (`Envelope::mesh_role`); empty for a `computer` or a message not from the mesh.
     pub role: String,
-    /// The user's words the sending the host app stamped into the envelope (`Envelope::said`).
+    /// The user's words the sending host app stamped into the envelope (`Envelope::said`).
     pub said: Vec<UserWords>,
     /// Where this computer saved the files sent ahead of the message, as header lines
-    /// this computer's the host app wrote from its own record (`chat::attachment_note`); empty when the
+    /// this computer's host app wrote from its own record (`chat::attachment_note`); empty when the
     /// message names none.
     pub attachment: String,
 }
@@ -495,7 +495,7 @@ pub fn wake_line_from(who: &str, id: &str) -> String {
     )
 }
 
-/// The introduction a chat gets with its first the host app Chat message: what the host app Chat is, who
+/// The introduction a chat gets with its first host app Chat message: what the host app Chat is, who
 /// sent this one, how to reply, how a relayed request is handled, and what the receipt states
 /// mean. Shown once per chat (`Store::chat_met`).
 fn first_contact_block(origin: &Origin, id: &str) -> String {
@@ -552,7 +552,7 @@ pub fn message_header_visible(origin: &Origin, id: &str, first: bool) -> String 
 }
 
 /// The text that goes in front of a message's body for a chat: the header line, and before
-/// it the full introduction when `first` is set (the chat's first the host app Chat message).
+/// it the full introduction when `first` is set (the chat's first host app Chat message).
 pub fn message_header(origin: &Origin, id: &str, first: bool) -> String {
     let said = said_block(origin);
     let attached = &origin.attachment;
@@ -654,7 +654,7 @@ impl Envelope {
         out
     }
 
-    /// This envelope with `turns` stamped in: the sending the host app's copy of the user's latest
+    /// This envelope with `turns` stamped in: the sending host app's copy of the user's latest
     /// turns in the sender's chat (`said::stamp_for`), cut to the limits (at most
     /// `MAX_STAMP_TURNS`, the newest, each at most `MAX_STAMP_TURN_BYTES`, all within
     /// `MAX_STAMP_BYTES`). Only the host app code calls this; the text of a message never reaches it.

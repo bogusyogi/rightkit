@@ -41,9 +41,9 @@ pub const RECEIPT_CAP: usize = 500;
 pub const RECEIPT_FILES_CAP: usize = 500;
 /// A receipt list not written for this long is removed.
 pub const RECEIPT_FILE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-/// Refused held message ids kept per chat.
 /// The chats that have been handed a host app Chat message (a JSON set of chat ids).
 const CHATS_MET_FILE: &str = "chats-met.json";
+/// Refused held message ids kept per chat.
 const REFUSED_CAP: usize = 1_000;
 /// At most this many undelivered replies wait in the outbound queue.
 const OUTBOUND_CAP: usize = 1_000;
@@ -258,7 +258,13 @@ struct DeliveryRecord {
 
 /// Whether a process with this pid runs.
 fn process_alive(pid: u32) -> bool {
-    let Ok(mut system) = sysinfo::System::new() else {
+    // One handle for the process: each call refreshes only its own pid.
+    static SYSTEM: std::sync::Mutex<Option<sysinfo::System>> = std::sync::Mutex::new(None);
+    let mut guard = SYSTEM.lock().unwrap_or_else(|p| p.into_inner());
+    if guard.is_none() {
+        *guard = sysinfo::System::new().ok();
+    }
+    let Some(system) = guard.as_mut() else {
         return false;
     };
     let target = sysinfo::Pid::from_u32(pid);
@@ -1081,7 +1087,7 @@ impl Store {
         let _guard = self.lock(&path)?;
         // Idempotent on the message id (checked under this inbox lock): an id already in the
         // inbox, or with a delivery record, is not written again. Returns 0 when skipped.
-        // Unreadable lines or cursor are an error: the file is rewritten from them at the cap.
+        // An unreadable file or cursor is an error; lines that do not parse are dropped at the cap.
         let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
         if entries.iter().any(|e| e.env.id == env.id) || self.has_delivery_record(session, &env.id)
         {
@@ -1496,14 +1502,16 @@ impl Store {
     }
 
     pub fn links(&self) -> Vec<Link> {
-        read_bytes(&self.links_path())
-            .ok()
-            .and_then(|bytes| {
-                serde_json::from_slice(&bytes)
-                    .map_err(|_| log_bad_links())
-                    .ok()
-            })
-            .unwrap_or_default()
+        let read = match read_bytes(&self.links_path()) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+            Err(_) => None,
+        };
+        // A file that is there but gives no list is logged, never taken for "no computers linked".
+        read.unwrap_or_else(|| {
+            log_bad_links();
+            Vec::new()
+        })
     }
 
     pub fn save_links(&self, links: &[Link]) -> io::Result<()> {
@@ -2095,34 +2103,47 @@ impl Store {
     /// `remove_outbound`. A file that cannot be read is left for the next pass; one that reads
     /// but is no envelope is renamed to `.unreadable`, which the queue neither counts nor reads.
     pub fn outbound(&self) -> Vec<Envelope> {
-        let mut out: Vec<Envelope> = Vec::new();
-        for file in json_files(&self.outbound_dir()) {
-            let Ok(bytes) = read_bytes(&file) else {
-                static LOGGED: std::sync::Once = std::sync::Once::new();
-                LOGGED.call_once(|| {
-                    super::sendlog::event(
-                        rightkit_logs::Level::Warn,
-                        "chat.reply.unreadable",
-                        serde_json::json!({}),
-                    );
-                });
-                continue;
-            };
-            match serde_json::from_slice::<Envelope>(&bytes) {
-                Ok(env) => out.push(env),
-                Err(_) => {
-                    if fs::rename(&file, file.with_extension("unreadable")).is_ok() {
-                        super::sendlog::event(
-                            rightkit_logs::Level::Warn,
-                            "chat.reply.set_aside",
-                            serde_json::json!({}),
-                        );
-                    }
-                }
-            }
-        }
+        let mut out: Vec<Envelope> = self
+            .outbound_paths()
+            .iter()
+            .filter_map(|file| self.outbound_at(file))
+            .collect();
         out.sort_by_key(|e| e.ts);
         out
+    }
+
+    /// The queued reply files, by path; none is read.
+    pub fn outbound_paths(&self) -> Vec<PathBuf> {
+        json_files(&self.outbound_dir())
+    }
+
+    /// One queued envelope, read from its file. `None` when the file cannot be read (it is left
+    /// for the next pass) or is no envelope (it is set aside).
+    pub fn outbound_at(&self, file: &Path) -> Option<Envelope> {
+        let Ok(bytes) = read_bytes(file) else {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                super::sendlog::event(
+                    rightkit_logs::Level::Warn,
+                    "chat.reply.unreadable",
+                    serde_json::json!({}),
+                );
+            });
+            return None;
+        };
+        match serde_json::from_slice::<Envelope>(&bytes) {
+            Ok(env) => Some(env),
+            Err(_) => {
+                if fs::rename(file, file.with_extension("unreadable")).is_ok() {
+                    super::sendlog::event(
+                        rightkit_logs::Level::Warn,
+                        "chat.reply.set_aside",
+                        serde_json::json!({}),
+                    );
+                }
+                None
+            }
+        }
     }
 
     /// Take one envelope out of the queue (it was sent, or is no longer wanted).

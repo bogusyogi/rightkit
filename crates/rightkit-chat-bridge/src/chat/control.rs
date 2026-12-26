@@ -1,7 +1,7 @@
 //! A tiny local control channel from the `<cli> chat` CLI to the running
 //! The host app hub.
 //!
-//! Files in the user's own the host app state folder, so only that user can use it:
+//! Files in the user's own host app state folder, so only that user can use it:
 //! the CLI drops `control/requests/<id>.json` (`{id, op, args, ts}`), the hub
 //! claims it by renaming it into `control/claimed/` (it is not deleted until
 //! the work is answered) and writes `control/replies/<id>.json` atomically,

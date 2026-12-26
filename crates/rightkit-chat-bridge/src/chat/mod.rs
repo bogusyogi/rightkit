@@ -1404,7 +1404,7 @@ fn forged_by(
 /// the machine is marked unverified. The harness and chat are the sender's own labels and
 /// are shown as such. A message from this computer has no machine (its device is left out;
 /// `receive` refuses a post that claims this computer). The sender counts as verified only
-/// when its the host app proved the sending chat from its process (`Envelope::verified`) and that
+/// when its host app proved the sending chat from its process (`Envelope::verified`) and that
 /// The host app is this computer's or verified; only then are the user's stamped words shown.
 pub fn origin_of(env: &Envelope) -> envelope::Origin {
     let store = Store::open_default().ok();
@@ -4023,7 +4023,7 @@ pub struct FileSendFailure {
 /// Send files and then `text` to a chat on another of the owner's computers. The files go
 /// first, through the host app Send over the device link (`transfer` hands them to this computer's
 /// engine and waits for them to arrive), tagged with the receiving chat's id from the chat route
-/// and a fresh reference; the message then carries that reference, and the receiving the host app puts
+/// and a fresh reference; the message then carries that reference, and the receiving host app puts
 /// where it saved them in the message's header. A chat on this computer, a computer linked only
 /// over ssh, or files that did not arrive are refused and no message is sent.
 pub fn send_with_files(

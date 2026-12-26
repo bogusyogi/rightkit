@@ -61,6 +61,10 @@
 - Fix (bogusyogi/rightkit#2469): the "no chat matches" error no longer quotes the name twice.
 - Fix (bogusyogi/rightkit#2469): a restarted named chat is matched by its listed title, profile label included, not the raw registry name. An unnamed chat is still refused: its title is only the folder name, which any other unnamed chat there shares.
 - Fix: `Store::reply_routes_since` returns nothing, instead of panicking, for a time the system cannot represent.
+- A burst of more than 64 chat requests at once gets a busy answer from the hub instead of each starting a thread. Not compiled.
+- Plugin folder discovery now agrees with plugin health: a plugin installed only from a marketplace folder is found, and a linked plugin list is ignored. Not compiled.
+- Linking a computer gives up after one 60-second wait across all its command candidates, not one wait per candidate. Not compiled.
+- A linked-computers list that cannot be read is logged instead of silently counting as no linked computers. Not compiled.
 
 ## 0.2.17
 

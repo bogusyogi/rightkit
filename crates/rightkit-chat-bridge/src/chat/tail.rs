@@ -24,7 +24,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 /// A read stops after this many bytes from the end of the file (see `said`).
@@ -87,7 +87,52 @@ pub(super) fn is_zstd(path: &Path) -> bool {
 
 /// The whole of a `.jsonl.zst` file, decompressed in memory; longer than `SCAN_CAP` is an error.
 pub(super) fn read_zstd(path: &Path) -> io::Result<Vec<u8>> {
-    let file = io::BufReader::new(File::open(path)?);
+    decode_zstd(File::open(path)?)
+}
+
+/// The decompressed rollout last read, kept while its file is unchanged. One rollout only, and
+/// only one no longer than `ENTRY_BYTES`, the budget the plain index keeps per path.
+struct ZstCached {
+    path: PathBuf,
+    id: FileId,
+    len: u64,
+    mtime: Option<SystemTime>,
+    bytes: Arc<Vec<u8>>,
+}
+
+static ZST_CACHE: Mutex<Option<ZstCached>> = Mutex::new(None);
+
+/// `read_zstd` for a scan, reusing the last decompression of the same unchanged file.
+fn zstd_bytes(path: &Path) -> io::Result<Arc<Vec<u8>>> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    let id = file_id(&meta);
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    let cached = ZST_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|c| c.path.as_path() == path && c.id == id && c.len == len && c.mtime == mtime)
+        .map(|c| Arc::clone(&c.bytes));
+    if let Some(bytes) = cached {
+        return Ok(bytes);
+    }
+    let bytes = Arc::new(decode_zstd(file)?);
+    if bytes.len() <= ENTRY_BYTES {
+        *ZST_CACHE.lock().unwrap_or_else(|p| p.into_inner()) = Some(ZstCached {
+            path: path.to_path_buf(),
+            id,
+            len,
+            mtime,
+            bytes: Arc::clone(&bytes),
+        });
+    }
+    Ok(bytes)
+}
+
+fn decode_zstd(file: File) -> io::Result<Vec<u8>> {
+    let file = io::BufReader::new(file);
     let mut decoder = ruzstd::decoding::StreamingDecoder::new(file)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     let mut out = Vec::new();
@@ -106,7 +151,8 @@ fn scan_zstd<T>(
     parse: &dyn Fn(&[u8]) -> Option<T>,
     each: &mut dyn FnMut(&T) -> bool,
 ) -> io::Result<bool> {
-    let bytes = read_zstd(path)?;
+    let shared = zstd_bytes(path)?;
+    let bytes: &[u8] = &shared;
     let mut end = bytes.len();
     loop {
         let start = bytes[..end]

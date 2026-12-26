@@ -557,8 +557,6 @@ fn stamp(env: &mut Envelope, caller: &Caller) {
     }
 }
 
-/// What `<cli> chat peers --local --json` prints: this computer's chats as a linked computer
-/// reads them (`links::RemoteListing` plus its device id and chat key).
 /// How long a `chat.peers` answer built from one snapshot is served again (issue #560). The
 /// answer comes from the hub's scan lane snapshot (`hub::local_chats`, swept every few seconds),
 /// so a chat started moments ago can be missing for one sweep plus this long. Delivery looks a
@@ -657,6 +655,8 @@ fn peers_listing(store: &Store, me: &Identity) -> Result<Value, Refusal> {
     Ok(value)
 }
 
+/// What `<cli> chat peers --local --json` prints: this computer's chats as a linked computer
+/// reads them (`links::RemoteListing` plus its device id and chat key).
 pub fn listing_json(store: &Store, me: &Identity, list: &[Peer]) -> Value {
     listing_json_from(store, me, list, &roster::local_sessions(store))
 }

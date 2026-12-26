@@ -59,7 +59,7 @@ pub struct Link {
     pub device_id: Option<String>,
     /// The peer's chat public key (Ed25519, hex), learned from its chat listing and pinned
     /// like `device_id`. Envelopes posted here in that computer's name are believed only when
-    /// signed with it (`chat::origin_of`). `None` for a peer whose the host app reports no key.
+    /// signed with it (`chat::origin_of`). `None` for a peer the host app reports no key for.
     #[serde(default, rename = "chatKey", skip_serializing_if = "Option::is_none")]
     pub chat_key: Option<String>,
 }
@@ -628,6 +628,8 @@ pub fn add(store: &Store, mut link: Link) -> Result<RemoteListing, String> {
     let known = cli_candidates();
     let mut found = None;
     let mut first_error = None;
+    // One bound for every candidate, as `status` and `peers` have.
+    let deadline = Instant::now() + REMOTE_TIMEOUT;
     'search: for shell in shells {
         link.shell = shell.to_string();
         let candidates: Vec<&str> = if explicit {
@@ -639,7 +641,7 @@ pub fn add(store: &Store, mut link: Link) -> Result<RemoteListing, String> {
         };
         for candidate in candidates {
             link.cli = candidate.to_string();
-            match list_chats_identified(&link, None) {
+            match list_chats_identified(&link, Some(deadline)) {
                 Ok(answer) => {
                     found = Some(answer);
                     break 'search;
@@ -844,7 +846,6 @@ fn record_status(store: &Store, device: &str, error: Option<&str>) {
     });
 }
 
-/// Poll one link: list its chats, pin or check its device id, record how it went.
 /// Whether a remote answer means the command reached the wrong shell family: PowerShell
 /// choking on POSIX quoting, or a POSIX shell / cmd on PowerShell syntax.
 fn wrong_shell(error: &str) -> bool {
@@ -1055,6 +1056,7 @@ fn poll(store: &Store, link: Link, twin: Option<Link>, deadline: Option<Instant>
     }
 }
 
+/// Poll one link: list its chats, pin or check its device id, record how it went.
 fn poll_link(store: &Store, mut link: Link, deadline: Option<Instant>) -> RemoteChats {
     let pinned = link.device_id.clone();
     let pinned_key = link.chat_key.clone();

@@ -797,10 +797,6 @@ fn queued_id(stdout: &str) -> Option<&str> {
         .next()
 }
 
-/// What Codex's thread sees: the message header (who sent it, that it is another agent chat
-/// and not the user, how to reply), with the full the host app Chat introduction on the thread's
-/// first message, then the body. The sender's labels are its own claims; the machine is
-/// stamped by this computer, and the reply route is the opaque message id.
 /// How recently any Codex chat on this computer must have run the host app's hook for messages to go
 /// hidden: the hooks are installed and the running Codex loaded them.
 const HOOKS_RUNNING_WITHIN: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -816,6 +812,10 @@ fn hooks_running() -> bool {
     })
 }
 
+/// What Codex's thread sees: the message header (who sent it, that it is another agent chat
+/// and not the user, how to reply), with the full host app Chat introduction on the thread's
+/// first message, then the body. The sender's labels are its own claims; the machine is
+/// stamped by this computer, and the reply route is the opaque message id.
 pub(super) fn thread_text(env: &Envelope) -> String {
     thread_text_as(env, false)
 }
@@ -1184,7 +1184,6 @@ pub(super) fn prime_rollout_paths(ids: &[&str]) {
     }
 }
 
-/// Whether Codex's queue still holds this message: `None` when that can't be read.
 /// Whether Codex's queue still holds the row for `message_id` (None when the queue cannot be read).
 pub fn queue_row_pending(message_id: &str) -> Option<bool> {
     let db = highest_db("queue")?;
@@ -1215,7 +1214,7 @@ fn consumed_soon(message_id: &str) -> bool {
 /// The receipt for a message `codex queue` accepted, judged by the thread's run state.
 fn queued_receipt(thread: &str, message_id: &str) -> Receipt {
     let state = thread_run_state(thread);
-    // Without `[features] hooks = true` Codex runs no the host app hooks, so hidden delivery is off.
+    // Without `[features] hooks = true` Codex runs none of the host app's hooks, so hidden delivery is off.
     let place = if super::install::hooks_feature_on() {
         "Queued in the Codex thread"
     } else {

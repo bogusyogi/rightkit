@@ -282,7 +282,8 @@ pub fn reopen(file: &Path, root: &Path, now_ms: u64, open: bool) -> ReopenResult
 fn wait_running(id: &str, within: Duration) -> bool {
     let until = Instant::now() + within;
     while Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(500));
+        // Each poll scans the whole sessions folder, so the interval is kept long.
+        std::thread::sleep(Duration::from_secs(2));
         if running_now().iter().any(|c| c.host_session_id == id) {
             return true;
         }
