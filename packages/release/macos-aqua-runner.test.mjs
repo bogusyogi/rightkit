@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { aquaQaPlist, runInMacAquaSession, shouldUseAquaQaRunner } from "./macos-aqua-runner.mjs";
+import { aquaQaPlist, macSessionTmp, runInMacAquaSession, shouldUseAquaQaRunner } from "./macos-aqua-runner.mjs";
 
 const cleanup = [];
 after(() => { for (const d of cleanup) fs.rmSync(d, { recursive: true, force: true }); });
@@ -89,4 +89,11 @@ test("runInMacAquaSession bootstraps into gui/<uid>, captures exit/stdout/stderr
   assert.equal(failRes.status, 1);
   assert.match(failRes.stderr, /permission denied/);
   assert.deepEqual(fs.readdirSync(tmpRoot), [], "no leftover temp directories on bootstrap failure");
+});
+
+test("the session's files go to the user's system temp folder, whatever TMPDIR says", () => {
+  const run = (command, args) => { assert.deepEqual([command, args], ["/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"]]); return { stdout: "/var/folders/fake/T/\n" }; };
+  assert.equal(macSessionTmp({ run, platform: "darwin" }), "/var/folders/fake/T/");
+  assert.equal(macSessionTmp({ run: () => ({ stdout: "" }), platform: "darwin" }), os.tmpdir());
+  assert.equal(macSessionTmp({ run: () => assert.fail("no command off macOS"), platform: "linux" }), os.tmpdir());
 });

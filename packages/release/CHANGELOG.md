@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.51
+- Fix: a run moved into the Mac's desktop session keeps its files in the user's system temp folder, not in `TMPDIR`. With `TMPDIR` on an external volume, as the owner's login shell sets it, launchd never started the run and it timed out.
+
 ## 0.6.120-rc.50
 - Fix: on a Mac the Cloudflare token is also read from the keychain entry `CLOUDFLARE_API_TOKEN`, which the owner's shells load it from, when `rightkit-cloudflare-api-token` is missing or blank. An upload relayed from SSH has no token in its environment and failed on the blank entry.
 
