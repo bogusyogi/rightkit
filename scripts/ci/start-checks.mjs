@@ -138,7 +138,7 @@ function parseArgs(args) {
 /** The commit that a branch names: origin/<branch> when this checkout has it, else the local branch. */
 function branchHead(root, ref) {
   for (const candidate of [`origin/${ref}`, ref]) {
-    const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], { encoding: "utf8" });
+    const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], { encoding: "utf8", windowsHide: true });
     if (result.status === 0) return result.stdout.trim();
   }
   throw new Error(`no branch named ${ref} (looked for origin/${ref} and ${ref})`);
@@ -146,7 +146,7 @@ function branchHead(root, ref) {
 
 /** The files that make a check at `head` differ from `commit` in what decides proof: scripts/ci and the check's own workflow. */
 export function proofDifferences(root, head, commit, workflowPath) {
-  const result = spawnSync("git", ["-C", root, "diff", "--name-only", "--no-renames", head, commit, "--", "scripts/ci", workflowPath], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync("git", ["-C", root, "diff", "--name-only", "--no-renames", head, commit, "--", "scripts/ci", workflowPath], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (result.status !== 0) throw new Error(`git diff ${head} ${commit} failed: ${String(result.stderr).trim().slice(0, 300)}`);
   return result.stdout.split("\n").filter(Boolean);
 }
@@ -273,7 +273,7 @@ async function runsReport({ root, commitArg, exec, out, acceptOlder }) {
 }
 
 /** The command: prints each gh command (--dry-run) or starts it and prints its answer, or lists the passed runs. Returns the exit code. */
-export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   const { dryRun, ref, notAProof, runs, rest, acceptOlder, macRunner, solo } = parseArgs(args);
   if (!REF_NAME.test(ref ?? "")) { err(USAGE); return 2; }
   if (macRunner !== undefined && !MAC_RUNNERS.includes(macRunner)) { err(`${USAGE}--mac-runner takes ${MAC_RUNNERS.join(" or ")}\n`); return 2; }

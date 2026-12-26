@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
@@ -145,4 +146,20 @@ test("a checkout whose crates or gate settings are not the commit's is refused b
   const elsewhere = world({ a: [] });
   fs.writeFileSync(path.join(elsewhere.dir, "README.md"), "x");
   assert.equal(await elsewhere.run(elsewhere.sha), 0, elsewhere.text());
+});
+
+test("every program the command starts, in the scripts it imports too, is started hidden", async (t) => {
+  const w = world({ a: [], b: ["a"] });
+  const calls = [];
+  for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]) {
+    const real = childProcess[name];
+    t.mock.method(childProcess, name, (...args) => {
+      calls.push({ command: args.flat().filter((arg) => typeof arg === "string").join(" "), hidden: args.some((arg) => arg?.windowsHide === true) });
+      return real(...args);
+    });
+  }
+  syncBuiltinESMExports();
+  try { assert.equal(await w.run(w.sha), 0, w.text()); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  for (const wanted of ["rev-parse", "ls-tree", " show ", "--no-renames"]) assert.ok(calls.some((call) => call.command.includes(wanted)), `no ${wanted} among ${calls.length} calls`);
+  assert.deepEqual(calls.filter((call) => !call.hidden), []);
 });
