@@ -130,9 +130,20 @@ pub fn collect_open_obligations(messages: &[TranscriptMessage]) -> Vec<Obligatio
 /// pretending to validate semantic equivalence the summarizer never
 /// promised.
 fn summary_retains_all_obligations(summary: &str, obligations: &[ObligationRecord]) -> bool {
-    obligations
-        .iter()
-        .all(|obligation| summary.contains(&obligation.id) || summary.contains(&obligation.content))
+    // `tool-1` is not named by `tool-10`, and an obligation without text is kept by its id alone.
+    let names = |id: &str| {
+        let part =
+            |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        !id.is_empty()
+            && summary.match_indices(id).any(|(at, _)| {
+                !part(summary[..at].chars().next_back())
+                    && !part(summary[at + id.len()..].chars().next())
+            })
+    };
+    obligations.iter().all(|obligation| {
+        names(&obligation.id)
+            || (!obligation.content.is_empty() && summary.contains(&obligation.content))
+    })
 }
 
 /// Mechanism 8 (lenient parsing) applied at the authoritative hot path: a

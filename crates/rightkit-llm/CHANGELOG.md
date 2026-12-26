@@ -2,6 +2,7 @@
 
 ## 0.9.1 (unpublished)
 
+- Security (not compiled): a plugin endpoint must use https unless it is on this computer, and more spellings of a secret header are refused.
 - The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths). Not compiled.
 
 ## 0.9.0

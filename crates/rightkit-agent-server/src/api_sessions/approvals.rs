@@ -481,7 +481,11 @@ pub(crate) async fn resolve_tool_approval(
         (Some(RememberScope::Project), true) => match project_rule {
             Some(rule) => persist_project_rule(&state, &headers, &live.workspace_root, rule)
                 .await
-                .map_err(|reason| not_remembered = Some(reason))
+                .map_err(|reason| {
+                    // The live rule above stays: say so, or the next call passes unasked by surprise.
+                    not_remembered =
+                        Some(format!("{reason} It stays allowed in this session only."));
+                })
                 .ok(),
             None => None,
         },

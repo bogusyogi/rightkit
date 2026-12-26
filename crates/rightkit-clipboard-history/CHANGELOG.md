@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- Security (not compiled): with excluded apps set, a copy whose source app cannot be identified is not kept.
 - **Fixed** (not compiled): a `boards.json` that is locked or does not parse gives `Status::Unreadable` and is not written; it counted as no boards and was overwritten, so their items lost protection.
 
 - **Fixed** (not compiled), Windows: the content stream of a dragged image is handed out at its start; it was at its end, so a receiver reading from there got nothing.

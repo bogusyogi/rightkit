@@ -897,7 +897,11 @@ fn ask_restart(
                 for target in targets.iter().rev() {
                     signal(*target, None);
                 }
-                wait_gone(&targets, KILL_WAIT);
+                if !wait_gone(&targets, KILL_WAIT) {
+                    return Err(
+                        "the old engine did not end; no second one was started beside it".into(),
+                    );
+                }
             }
             start_resident(app, guest, &engine)?;
             Ok("nohup")

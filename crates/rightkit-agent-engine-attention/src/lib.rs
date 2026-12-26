@@ -101,7 +101,7 @@ impl Default for AttentionConfig {
     fn default() -> Self {
         Self {
             state_dir: ".rightkit".to_string(),
-            source_trust_header: "x-rightkit-source-trust".to_string(),
+            source_trust_header: "x-rightkit-agent-source-trust".to_string(),
             default_source: "agent".to_string(),
         }
     }

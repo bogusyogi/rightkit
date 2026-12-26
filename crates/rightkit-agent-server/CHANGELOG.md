@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- Fixed, not compiled: when a project rule cannot be saved, the answer says that it stays allowed in this session.
 - Fixed, not compiled: a shared store that cannot be read or merged is an error and left as it is, where other processes' changes were lost; an ACP session id cannot name another daemon address.
 - Fixed (not compiled): a pause also stops the agent's own tool from opening a browser.
 - Fixed (not compiled): the rule that keeps a chat on the home of its account no longer takes the client's `threadStarted: false` over a turn the daemon holds, stored or being accepted.
