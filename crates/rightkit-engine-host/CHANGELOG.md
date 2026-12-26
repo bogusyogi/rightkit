@@ -19,6 +19,7 @@
 - Additive: `methods` (`MethodSpec`, `Exposure`, `human`, `internal`, `model`, `methods_are_sound`, `method_table`), a host's published method table. Not compiled here.
 
 - Additive: `params` (`Failure`, `Reply`, `req`, `opt`, `coded`, `out`, `plain`), param reading and reply shaping for a method table. Not compiled here.
+- Fixed: a `--caller` given with no value is refused as a usage error instead of being ignored with its environment fallback. Not compiled.
 
 ## 0.2.2
 
