@@ -1115,7 +1115,7 @@ fn await_callback(
         if cancel.is_some() {
             remaining = remaining.min(Duration::from_secs(2));
         }
-        match read_callback(stream, remaining) {
+        match read_callback(stream, remaining, path) {
             Ok(cb) if cb.path == path => return Ok(cb),
             Ok(_) if started.elapsed() < timeout => continue,
             Ok(_) => {
@@ -1237,7 +1237,27 @@ fn read_request_line(
     }
 }
 
-fn read_callback(mut stream: TcpStream, read_budget: Duration) -> Result<Callback, OAuthError> {
+/// The reply to one loopback request: the success page on the redirect path, not found elsewhere.
+fn callback_reply(on_path: bool) -> String {
+    let (status, body) = if on_path {
+        (
+            "200 OK",
+            "Authorization complete. You may close this window.",
+        )
+    } else {
+        ("404 Not Found", "Not found.")
+    };
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn read_callback(
+    mut stream: TcpStream,
+    read_budget: Duration,
+    redirect_path: &str,
+) -> Result<Callback, OAuthError> {
     stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
     stream.set_nonblocking(false).ok();
     let first = read_request_line(&mut stream, std::time::Instant::now() + read_budget)?;
@@ -1265,13 +1285,9 @@ fn read_callback(mut stream: TcpStream, read_budget: Duration) -> Result<Callbac
             _ => {}
         }
     }
-    let body = b"Authorization complete. You may close this window.";
-    let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
     // The reply is a courtesy page: a browser (or client) that already closed its end must not turn
     // a received callback into a failure. Windows reports that as a reset on write; Unix usually doesn't.
-    let _ = stream
-        .write_all(response.as_bytes())
-        .and_then(|()| stream.write_all(body));
+    let _ = stream.write_all(callback_reply(callback.path == redirect_path).as_bytes());
     Ok(callback)
 }
 
@@ -1329,6 +1345,18 @@ fn base64_encode(bytes: &[u8], table: &[u8; 64], pad: bool) -> String {
 // The mock server of the unit tests in `google` and `server::presets`, which need both features.
 #[cfg(all(test, feature = "server", feature = "google"))]
 mod testing;
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn a_stray_path_gets_not_found_and_the_redirect_gets_the_page() {
+        assert!(callback_reply(false).starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(callback_reply(true).starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(callback_reply(true).ends_with("You may close this window."));
+    }
+}
 
 #[cfg(test)]
 mod base64_tests {
