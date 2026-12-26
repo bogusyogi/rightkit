@@ -192,6 +192,13 @@ impl Default for RealEsrgan {
     }
 }
 
+/// The usage block the ncnn tools print for `-h`, on either stream.
+fn prints_usage(out: &rightkit_child_process::RunOutput) -> bool {
+    [&out.stdout.bytes, &out.stderr.bytes]
+        .iter()
+        .any(|b| String::from_utf8_lossy(b).contains("Usage:"))
+}
+
 fn scale_of(req: &GenRequest) -> Result<u32, ProviderError> {
     let Some(v) = req.params.get("scale") else {
         return Ok(4);
@@ -397,8 +404,22 @@ impl Provider for RealEsrgan {
                 ),
                 false,
             )),
-            // ncnn tools answer -h with a nonzero exit but they did run.
-            Ok(_) => Ok(()),
+            // ncnn tools print usage for -h and exit nonzero; a loader failure prints none.
+            Ok(out)
+                if prints_usage(&out)
+                    && out.status.code().is_some_and(|c| c != 126 && c != 127) =>
+            {
+                Ok(())
+            }
+            Ok(out) => Err(ProviderError::new(
+                "not_installed",
+                format!(
+                    "{} did not print its usage text (exit {})",
+                    inst.binary.display(),
+                    out.status
+                ),
+                false,
+            )),
             Err(e) => Err(ProviderError::new(
                 "not_installed",
                 format!("{} did not execute: {e}", inst.binary.display()),
@@ -508,6 +529,30 @@ mod tests {
                 "",
             )
             .unwrap_err();
+        assert_eq!(e.code, "not_installed");
+    }
+
+    #[cfg(unix)]
+    fn write_stub(home: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = home.join("bin").join(binary_name());
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_key_accepts_only_a_binary_that_prints_usage() {
+        let (root, home) = install_dir();
+        write_stub(
+            &home,
+            "#!/bin/sh\necho 'Usage: realesrgan-ncnn-vulkan' >&2\nexit 255\n",
+        );
+        let p = RealEsrgan::with_root(Some(root.0.clone()));
+        assert!(p.test_key("").is_ok());
+        write_stub(&home, "#!/bin/sh\nexit 127\n");
+        let e = p.test_key("").unwrap_err();
         assert_eq!(e.code, "not_installed");
     }
 

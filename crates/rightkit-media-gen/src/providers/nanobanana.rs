@@ -89,6 +89,7 @@ impl NanoBanana {
             ));
         }
         resolution(req)?;
+        aspect(req)?;
         let not_url = image_urls(req)?
             .into_iter()
             .find(|u| !u.starts_with("http://") && !u.starts_with("https://"));
@@ -112,7 +113,7 @@ impl NanoBanana {
             self.agent.send(
                 Request::get(format!("{}{}", self.base, path))
                     .secret_header("Authorization", format!("Bearer {key}"))
-                    .max_response_bytes(BODY_LIMIT as usize),
+                    .max_response_bytes(JSON_LIMIT as usize),
             ),
             key,
         )
@@ -157,17 +158,30 @@ const ASPECTS: [&str; 15] = [
     "8:1", "auto",
 ];
 
-fn aspect(req: &GenRequest) -> &'static str {
-    const OK: [&str; 15] = ASPECTS;
-    let a = req
+/// An absent aspect is 1:1; any other value must be in `ASPECTS`, never snapped to one.
+fn aspect(req: &GenRequest) -> Result<&'static str, ProviderError> {
+    let v = req
         .params
         .get("aspect")
-        .or_else(|| req.params.get("aspect_ratio"))
-        .and_then(Value::as_str);
-    match a {
-        Some("17:22") => "3:4",
-        Some(a) => OK.iter().find(|o| **o == a).copied().unwrap_or("1:1"),
-        None => "1:1",
+        .or_else(|| req.params.get("aspect_ratio"));
+    match v {
+        None | Some(Value::Null) => Ok("1:1"),
+        Some(Value::String(a)) => ASPECTS
+            .iter()
+            .find(|o| **o == a.as_str())
+            .copied()
+            .ok_or_else(|| {
+                ProviderError::new(
+                    "invalid_request",
+                    format!("unsupported aspect {a} (one of {})", ASPECTS.join(", ")),
+                    false,
+                )
+            }),
+        Some(_) => Err(ProviderError::new(
+            "invalid_request",
+            "aspect must be a string",
+            false,
+        )),
     }
 }
 
@@ -177,22 +191,29 @@ struct Resp {
     content_type: Option<String>,
 }
 
-const BODY_LIMIT: u64 = 1 << 30;
+/// Cap for JSON replies; downloads of generated media use `MEDIA_LIMIT`.
+const JSON_LIMIT: u64 = 1 << 20;
+const MEDIA_LIMIT: u64 = 1 << 30;
 
 fn redact(s: &str, key: &str) -> String {
     // The owner removes the key and its percent- and JSON-encoded forms (`rightkit_logs::KnownSecrets`); an empty key changes nothing.
     rightkit_logs::KnownSecrets::from_values([key]).redact(s)
 }
 
-/// Each request sets its own body cap with `max_response_bytes(BODY_LIMIT as usize)`.
-// Every send failure, including a failed body read, is a "transport" error; `http::retryable` sets the flag.
+/// Each request sets its own body cap. An over-cap body is a bad reply, not a retry.
+// Every other send failure, including a failed body read, is a "transport" error; `http::retryable` sets the flag.
 fn read(r: Result<Response, HttpError>, key: &str) -> Result<Resp, ProviderError> {
-    let resp = r.map_err(|e| {
-        ProviderError::new(
+    let resp = r.map_err(|e| match e {
+        HttpError::BodyTooLarge { .. } => ProviderError::new(
+            "bad_response",
+            format!("nanobanana reply exceeded its size limit: {e}"),
+            false,
+        ),
+        _ => ProviderError::new(
             "transport",
             redact(&format!("nanobanana transport error: {e}"), key),
             http::retryable(&e),
-        )
+        ),
     })?;
     let content_type = http::content_type(&resp);
     Ok(Resp {
@@ -216,7 +237,7 @@ fn error_text(body: &[u8], key: &str) -> String {
             other => other.to_string(),
         })
         .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
-    redact(&msg.chars().take(300).collect::<String>(), key)
+    redact(&msg, key).chars().take(300).collect()
 }
 
 fn map_code(code: u16, text: &str) -> ProviderError {
@@ -312,10 +333,11 @@ impl Provider for NanoBanana {
 
     fn submit(&self, req: &GenRequest, api_key: &str) -> Result<SubmitOutcome, ProviderError> {
         self.check(req)?;
+        let aspect_ratio = aspect(req)?;
         let mut body = json!({
             "prompt": req.prompt,
             "imageUrls": image_urls(req)?,
-            "aspectRatio": aspect(req),
+            "aspectRatio": aspect_ratio,
             "resolution": resolution(req)?,
             "googleSearch": req.params.get("google_search").and_then(Value::as_bool).unwrap_or(false),
             "outputFormat": match req.params.get("output_format").and_then(Value::as_str) {
@@ -326,7 +348,7 @@ impl Provider for NanoBanana {
         body["prompt"] = json!(req.prompt);
         let sent = Request::post(format!("{}{}", self.base, GENERATE_PATH))
             .secret_header("Authorization", format!("Bearer {api_key}"))
-            .max_response_bytes(BODY_LIMIT as usize)
+            .max_response_bytes(JSON_LIMIT as usize)
             .json(&body)
             .and_then(|req| self.agent.send(req));
         let reached = request_may_have_reached(&sent);
@@ -442,7 +464,7 @@ impl Provider for NanoBanana {
                 // No credentials: result URLs are on the provider's CDN, not the API host.
                 let r = read(
                     self.agent
-                        .send(Request::get(url.as_str()).max_response_bytes(BODY_LIMIT as usize)),
+                        .send(Request::get(url.as_str()).max_response_bytes(MEDIA_LIMIT as usize)),
                     "",
                 )?;
                 if !(200..300).contains(&r.status) {
@@ -723,6 +745,47 @@ mod tests {
             .submit(&req(json!({})), KEY)
             .unwrap_err();
         assert!(e.retryable && e.code == "transport" && !e.message.contains(KEY));
+    }
+
+    #[test]
+    fn unknown_aspect_is_refused_before_any_request() {
+        let (base, seen) = mock(|_, _, _, _| json_resp(json!({"code":200,"data":{"taskId":"t1"}})));
+        let nb = NanoBanana::new(&base);
+        let r = req(json!({"aspect": "16:10"}));
+        assert_eq!(nb.estimate_usd(&r).unwrap_err().code, "invalid_request");
+        assert_eq!(nb.submit(&r, KEY).unwrap_err().code, "invalid_request");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "no request reached the host"
+        );
+    }
+
+    #[test]
+    fn oversized_json_reply_is_a_bad_response() {
+        let pad = "a".repeat(2 << 20);
+        let body = format!(r#"{{"code":200,"data":{{"taskId":"t1"}},"pad":"{pad}"}}"#).into_bytes();
+        let (base, _) = mock(move |_, _, _, _| (200, "application/json", body.clone()));
+        let e = NanoBanana::new(&base)
+            .submit(&req(json!({})), KEY)
+            .unwrap_err();
+        assert_eq!((e.code.as_str(), e.retryable), ("bad_response", false));
+    }
+
+    #[test]
+    fn error_text_is_redacted_before_it_is_cut() {
+        // 290 filler characters push the key across the 300-character cut.
+        let msg = format!("{}{KEY}", "x".repeat(290));
+        let (base, _) = mock(move |_, _, _, _| {
+            (
+                500,
+                "application/json",
+                json!({ "msg": msg.clone() }).to_string().into_bytes(),
+            )
+        });
+        let e = NanoBanana::new(&base)
+            .submit(&req(json!({})), KEY)
+            .unwrap_err();
+        assert!(!e.message.contains("nb-secret"), "{}", e.message);
     }
 
     #[test]

@@ -377,8 +377,20 @@ pub fn nasa_asset_url(v: &Value) -> Option<String> {
     })
 }
 
-/// Internet Archive advancedsearch body → candidates. Only items that state a licence URL are
-/// `cleared`; the rest stay `unresolved`.
+/// Only a Creative Commons licence or public-domain dedication URL counts as an open licence.
+fn is_open_licence_url(u: &str) -> bool {
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .unwrap_or("");
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    (host.eq_ignore_ascii_case("creativecommons.org")
+        || host.eq_ignore_ascii_case("www.creativecommons.org"))
+        && (path.starts_with("licenses/") || path.starts_with("publicdomain/"))
+}
+
+/// Internet Archive advancedsearch body → candidates. Only items with an open licence URL are
+/// `cleared`; the rest stay `unresolved`, with the URL kept as evidence.
 pub fn parse_archive_search(v: &Value) -> Vec<Candidate> {
     v["response"]["docs"]
         .as_array()
@@ -390,13 +402,14 @@ pub fn parse_archive_search(v: &Value) -> Vec<Candidate> {
             let creator = first_str(&d["creator"]);
             let title = first_str(&d["title"]).unwrap_or_else(|| identifier.clone());
             let source_url = format!("https://archive.org/details/{identifier}");
-            let (rights, licence_evidence) = match &licence_url {
-                Some(u) => (
-                    RightsStatus::Cleared,
-                    vec![format!("archive.org item licenseurl {u}")],
-                ),
-                None => (RightsStatus::Unresolved, Vec::new()),
+            let rights = match &licence_url {
+                Some(u) if is_open_licence_url(u) => RightsStatus::Cleared,
+                _ => RightsStatus::Unresolved,
             };
+            let licence_evidence: Vec<String> = licence_url
+                .iter()
+                .map(|u| format!("archive.org item licenseurl {u}"))
+                .collect();
             Some(Candidate {
                 provider: "archive",
                 provider_id: identifier.clone(),
@@ -1036,6 +1049,18 @@ mod tests {
         json!({"photos": photos, "page": 1, "per_page": 20})
             .to_string()
             .into_bytes()
+    }
+
+    #[test]
+    fn archive_clears_only_open_licence_urls() {
+        let v = json!({"response": {"docs": [
+            {"identifier": "closed", "licenseurl": "https://example.test/all-rights-reserved"},
+            {"identifier": "open", "licenseurl": "https://creativecommons.org/licenses/by/4.0/"}
+        ]}});
+        let c = parse_archive_search(&v);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0].rights, RightsStatus::Unresolved);
+        assert_eq!(c[1].rights, RightsStatus::Cleared);
     }
 
     #[test]

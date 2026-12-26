@@ -757,7 +757,11 @@ fn load_json(ctx: &Context, key: &str) -> GenResult<Option<Value>> {
 }
 
 pub fn load_preferences(ctx: &Context) -> GenResult<Preferences> {
-    match load_json(ctx, PREFERENCES_KEY)? {
+    saved_preferences(load_json(ctx, PREFERENCES_KEY)?)
+}
+
+fn saved_preferences(stored: Option<Value>) -> GenResult<Preferences> {
+    match stored {
         None => Ok(Preferences::default()),
         // A stored value that no longer parses must not silently relax privacy: refuse.
         Some(v) => Preferences::merged(&Preferences::default(), &v).map_err(|e| {
@@ -941,25 +945,40 @@ pub fn route_command(
 /// `media.route_prefs` `{privacy?, spend?, quality?, time?}`: saves the given fields over the saved
 /// preferences and returns them; no field returns the saved preferences unchanged.
 pub fn prefs_command(ctx: &Context, input: &Value) -> GenResult<Value> {
-    let current = load_preferences(ctx)?;
     let given = input.as_object().is_some_and(|o| !o.is_empty());
     if !given {
+        let current = load_preferences(ctx)?;
         return Ok(json!({"preferences": current.to_value(), "saved_under": PREFERENCES_KEY}));
     }
-    let next = Preferences::merged(&current, input)?;
     let db = store::open(ctx)?;
-    crate::ledger::audit_setting(
-        &db,
-        "media.route_prefs",
-        &json!({"old": current.to_value(), "new": next.to_value()}),
-    )?;
-    let preferences = json!({"privacy": next.privacy, "spend": next.spend, "quality": next.quality, "time": next.time}).to_string();
-    db.write(|c| {
-        store::settings()
-            .set(c, PREFERENCES_KEY, &preferences)
-            .map_err(store::settings_err)
-    })
-    .map_err(store::je)?;
+    // Read, merge, audit and write in one transaction so a concurrent save is not lost.
+    let saved = db
+        .write(|c| {
+            let stored = store::settings()
+                .get(c, PREFERENCES_KEY)
+                .map_err(store::settings_err)?
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            let current = match saved_preferences(stored) {
+                Ok(p) => p,
+                Err(e) => return Ok(Err(e)),
+            };
+            let next = match Preferences::merged(&current, input) {
+                Ok(p) => p,
+                Err(e) => return Ok(Err(e)),
+            };
+            crate::ledger::audit_in(
+                c,
+                "media.route_prefs",
+                &json!({"old": current.to_value(), "new": next.to_value()}),
+            )?;
+            let preferences = json!({"privacy": next.privacy, "spend": next.spend, "quality": next.quality, "time": next.time}).to_string();
+            store::settings()
+                .set(c, PREFERENCES_KEY, &preferences)
+                .map_err(store::settings_err)?;
+            Ok(Ok(next))
+        })
+        .map_err(store::je)?;
+    let next = saved?;
     Ok(json!({"preferences": next.to_value(), "saved_under": PREFERENCES_KEY}))
 }
 

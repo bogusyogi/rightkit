@@ -846,6 +846,18 @@ pub fn asset_facts(
     })
 }
 
+/// The LIKE pattern that matches `asset_id` as a literal substring, with `%` and `_` escaped.
+fn like_pattern(asset_id: &str) -> String {
+    let mut escaped = String::with_capacity(asset_id.len() + 2);
+    for c in asset_id.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    format!("%{escaped}%")
+}
+
 pub fn get_asset(db: &Db, asset_id: &str) -> GenResult<Option<AssetRow>> {
     match db.get_artifact(asset_id) {
         Ok(a) => return Ok(Some(a.into())),
@@ -853,11 +865,12 @@ pub fn get_asset(db: &Db, asset_id: &str) -> GenResult<Option<AssetRow>> {
         Err(e) => return Err(je(e)),
     }
     // Jobs finished before the assets table existed: read the descriptor.
-    let like = format!("%{asset_id}%");
+    let like = like_pattern(asset_id);
     let rows: Vec<(String, String)> = db
         .read(|c| {
-            let mut st =
-                c.prepare("SELECT job_id, result_json FROM jobs WHERE result_json LIKE ?1")?;
+            let mut st = c.prepare(
+                "SELECT job_id, result_json FROM jobs WHERE result_json LIKE ?1 ESCAPE '\\'",
+            )?;
             let rows = st
                 .query_map([like], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -882,4 +895,16 @@ pub fn get_asset(db: &Db, asset_id: &str) -> GenResult<Option<AssetRow>> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::like_pattern;
+
+    #[test]
+    fn asset_id_wildcards_match_literally() {
+        assert_eq!(like_pattern("%"), "%\\%%");
+        assert_eq!(like_pattern("a_b\\c"), "%a\\_b\\\\c%");
+        assert_eq!(like_pattern("asset-1"), "%asset-1%");
+    }
 }

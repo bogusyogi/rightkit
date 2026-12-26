@@ -198,7 +198,11 @@ CREATE TABLE IF NOT EXISTS spend_setting_audit (
 );
 ";
 
-fn audit_in(conn: &Connection, command: &str, detail: &Value) -> rightkit_db::rusqlite::Result<()> {
+pub(crate) fn audit_in(
+    conn: &Connection,
+    command: &str,
+    detail: &Value,
+) -> rightkit_db::rusqlite::Result<()> {
     conn.execute_batch(SETTING_AUDIT_SCHEMA)?;
     conn.execute(
         "INSERT INTO spend_setting_audit(at, who, command, detail) VALUES (?1,?2,?3,?4)",
