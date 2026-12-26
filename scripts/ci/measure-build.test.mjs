@@ -117,6 +117,30 @@ if (process.platform !== "win32") {
     assert.equal(result.linking, "not measured");
     assert.equal(JSON.parse(fs.readFileSync(path.join(out, "measure-build.json"), "utf8")).schema, "rightkit.measure-build/1");
   });
+
+  // cargo metadata of a large workspace answers with more than execFile's default 1 MB buffer: the answer is read whole.
+  test("a cargo metadata answer of 2 MB is read whole, and the crate is measured from it", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "measure-build-"));
+    const crateDir = path.join(dir, "crate");
+    fs.mkdirSync(path.join(crateDir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(crateDir, "Cargo.toml"), "[package]\nname = \"rightkit-demo\"\n");
+    fs.writeFileSync(path.join(crateDir, "src", "lib.rs"), "\n");
+    const cargo = path.join(dir, "cargo");
+    const manifest = path.join(crateDir, "Cargo.toml");
+    fs.writeFileSync(cargo, [
+      "#!/bin/sh",
+      'case "$1" in',
+      `  metadata) printf '%s' '{"packages":[{"name":"rightkit-demo","manifest_path":"${manifest}","description":"'; head -c 2097152 /dev/zero | tr '\\0' x; printf '%s' '"}]}' ;;`,
+      "  *) exit 0 ;;",
+      "esac",
+      "",
+    ].join("\n"));
+    fs.chmodSync(cargo, 0o755);
+    const out = path.join(dir, "out");
+    fs.mkdirSync(out);
+    const result = await measureCrate({ crate: "rightkit-demo", profile: "dev", system: "linux", commit: "a".repeat(40), root: dir, out, cargo, width: 1 });
+    assert.ok(result.rows.some((r) => r.phase === "library-with-dependencies"), "the phases were measured after the metadata was read");
+  });
 }
 
 test("together: the sizes are 5, 10 and 20 that fit the list, and the whole list when it is under 5", () => {

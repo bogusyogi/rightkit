@@ -38,8 +38,8 @@ exit 0
   return { root, bin, log };
 }
 
-function pack(staged, env, out) {
-  return spawnSync("bash", ["scripts/ci/pack-npm.sh", "packages/fx", out], {
+function pack(staged, env, out, folder = "packages/fx") {
+  return spawnSync("bash", ["scripts/ci/pack-npm.sh", folder, out], {
     cwd: staged.root, encoding: "utf8",
     env: { ...process.env, PATH: `${staged.bin}:${process.env.PATH}`, REAL_NODE: process.execPath, PNPM_LOG: staged.log, PINS_CHECK: "true", ...env },
   });
@@ -49,6 +49,14 @@ test("pins check on, nothing unpublished: the archive is packed into the folder 
   const staged = stage();
   const out = tmp("rk-pack-npm-out-");
   const result = pack(staged, { PINS_REPLY: "", PINS_STATUS: "0" }, out);
+  assert.equal(result.status, 3, result.stderr);
+  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out}/package.tgz`);
+});
+
+test("a package folder given with backslashes (Node on Windows) is packed as the same folder with forward slashes", () => {
+  const staged = stage();
+  const out = tmp("rk-pack-npm-out-");
+  const result = pack(staged, { PINS_REPLY: "", PINS_STATUS: "0" }, out, "packages\\fx");
   assert.equal(result.status, 3, result.stderr);
   assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out}/package.tgz`);
 });

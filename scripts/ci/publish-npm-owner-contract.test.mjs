@@ -58,7 +58,7 @@ export function assertOwnerDoc(doc) {
   assert.equal(String(doc.on.workflow_dispatch.inputs.check_only.default), "false", "a run publishes unless asked only to check");
   assert.equal(doc.on.workflow_dispatch.inputs.check_only.type, "boolean");
   assert.deepEqual(doc.permissions, { contents: "read" });
-  assert.deepEqual(doc.concurrency, { group: "${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}", "cancel-in-progress": "false" }, "a run queues as a whole: a check by its run, a publication with the other npm publications");
+  assert.deepEqual(doc.concurrency, { group: "${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}", queue: "max", "cancel-in-progress": "false" }, "a run queues as a whole: a check by its run, a publication with the other npm publications, and queue max keeps every waiting run");
   assert.equal(publish.if, "${{ !inputs.check_only }}");
   assert.equal(check.if, "${{ inputs.check_only }}");
   assert.equal(publish.needs, "proof", "publish starts only after the proof, and holds no key before it");
@@ -187,6 +187,8 @@ const mutations = [
   ["the title leads with the package", (d) => { d["run-name"] = "publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}"; }],
   ["the publish queue is shared with the crates", (d) => { d.concurrency.group = "publish"; }],
   ["a check holds the publish queue", (d) => { d.concurrency.group = "publish-npm"; }],
+  ["the queue drops the waiting runs", (d) => { delete d.concurrency.queue; }],
+  ["the queue keeps fewer than every waiting run", (d) => { d.concurrency.queue = 1; }],
   ["a job queues on its own", (d) => { d.jobs.publish.concurrency = { group: "publish-npm", "cancel-in-progress": false }; }],
   ["publish has the old 15 minutes", (d) => { d.jobs.publish["timeout-minutes"] = 15; }],
   ["the archive is published from the repository root", (d) => { delete stepNamed(d.jobs.publish, PUBLISH)["working-directory"]; }],

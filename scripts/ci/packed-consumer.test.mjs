@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { consumePacked, defaultPack, defaultUnpack, liveVersion, workspaceFolderOf } from "./packed-consumer.mjs";
+import { consumePacked, defaultPack, defaultUnpack, liveVersion, packArgs, unpackArgs, workspaceFolderOf } from "./packed-consumer.mjs";
 
 const made = [];
 const archiveIn = (root) => { const file = path.join(root, "fx.tgz"); fs.writeFileSync(file, ""); return file; };
@@ -279,9 +279,31 @@ test("packing a neighbour runs pack-npm.sh with PINS_CHECK=true, and a failed pa
   assert.equal(defaultPack(folder, out, passing), path.join(out, "package.tgz"));
   assert.equal(calls[0].command, "bash");
   assert.equal(calls[0].args[0], "scripts/ci/pack-npm.sh");
-  assert.equal(calls[0].args[2], out);
+  assert.equal(calls[0].args[2], out.split(path.sep).join("/"));
   assert.equal(calls[0].options.env.PINS_CHECK, "true", "a neighbour is packed for a check only");
   assert.throws(() => defaultPack(folder, out, () => ({ status: 1, output: "pins missing" })), /could not pack/);
+});
+
+test("packing hands pack-npm.sh forward slashes: the folder relative to the checkout, and the output folder", () => {
+  const calls = [];
+  const passing = (command, args) => { calls.push({ command, args }); return { status: 0, output: "" }; };
+  const out = path.join(os.tmpdir(), "rk-packed-consumer-out");
+  assert.equal(defaultPack(path.join(fileURLToPath(new URL("../../packages/legal", import.meta.url))), out, passing), path.join(out, "package.tgz"));
+  assert.equal(calls[0].args[1], "packages/legal");
+  assert.equal(calls[0].args[2], out.split(path.sep).join("/"));
+});
+
+test("on Windows: a packed folder is forward-slashed and relative to the checkout; a folder on another drive is refused", () => {
+  const root = "D:\\claude\\rustright";
+  assert.deepEqual(packArgs("D:\\claude\\rustright\\packages\\legal", "D:\\scratch\\neighbour-0", root, path.win32), { folder: "packages/legal", out: "D:/scratch/neighbour-0" });
+  assert.throws(() => packArgs("E:\\elsewhere\\legal", "D:\\scratch\\neighbour-0", root, path.win32), /not on the checkout's drive/);
+});
+
+test("on Windows: tar runs in the archive's folder and is given the name and the folder relative to it, with no drive letter; another drive is refused", () => {
+  assert.deepEqual(unpackArgs("D:\\scratch\\a\\package.tgz", "D:\\scratch\\a\\unpacked", path.win32), { cwd: "D:\\scratch\\a", name: "package.tgz", to: "unpacked" });
+  assert.deepEqual(unpackArgs("D:\\scratch\\neighbour-0\\package.tgz", "D:\\scratch\\opened-0", path.win32), { cwd: "D:\\scratch\\neighbour-0", name: "package.tgz", to: "../opened-0" });
+  assert.deepEqual(unpackArgs("D:\\scratch\\a\\package.tgz", "D:\\scratch\\a", path.win32).to, ".");
+  assert.throws(() => unpackArgs("D:\\scratch\\a\\package.tgz", "E:\\unpacked", path.win32), /not on the archive's drive/);
 });
 
 test("the command exits 1 with the reason on stderr when its mode is unknown", () => {

@@ -55,7 +55,7 @@ export function assertCrateOwnerDoc(doc) {
   const { plan, publish, check } = doc.jobs;
   assert.deepEqual(Object.keys(doc.jobs), ["plan", "publish", "check"]);
   assert.deepEqual(doc.permissions, { contents: "read" }, "the workflow reads only");
-  assert.deepEqual(doc.concurrency, { group: "${{ inputs.check_only && format('publish-check-{0}', github.run_id) || inputs.new_names && 'publish-crates-new' || 'publish-crates' }}", "cancel-in-progress": "false" }, "a run queues as a whole: a check by its run, new names on their own, the others one queue");
+  assert.deepEqual(doc.concurrency, { group: "${{ inputs.check_only && format('publish-check-{0}', github.run_id) || inputs.new_names && 'publish-crates-new' || 'publish-crates' }}", queue: "max", "cancel-in-progress": "false" }, "a run queues as a whole: a check by its run, new names on their own, the others one queue, and queue max keeps every waiting run");
   const inputs = doc.on.workflow_dispatch.inputs;
   assert.equal(inputs.system.type, "choice");
   assert.deepEqual(inputs.system.options, ["linux", "macos", "windows"]);
@@ -251,6 +251,8 @@ const mutations = [
   ["a check takes the registry token", (d) => { d.jobs.check.env.CARGO_REGISTRY_TOKEN = "${{ secrets.CARGO_REGISTRY_TOKEN }}"; }],
   ["a check uploads", (d) => { stepNamed(d.jobs.check, CHECK_PACK).run += "\nnode scripts/ci/owner-upload.mjs x y"; }],
   ["a check holds the publish queue", (d) => { d.concurrency.group = "publish-crates"; }],
+  ["the queue drops the waiting runs", (d) => { delete d.concurrency.queue; }],
+  ["the queue keeps fewer than every waiting run", (d) => { d.concurrency.queue = 1; }],
   ["a job queues its own matrix entries", (d) => { d.jobs.publish.concurrency = { group: "${{ matrix.crate }}", "cancel-in-progress": false }; }],
   ["the proof runs before node is set up", (d) => { const [setup] = d.jobs.publish.steps.filter((s) => String(s.uses ?? "").startsWith("actions/setup-node@")); d.jobs.publish.steps = d.jobs.publish.steps.filter((s) => s !== setup); d.jobs.publish.steps.splice(2, 0, setup); }],
   ["a check also publishes", (d) => { delete d.jobs.publish.if; }],

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkJobName, main, outsideImports, parseCheckJobName, proveCrate, proveCrates, TESTED_ENTRIES, TESTED_INPUT_DIRS, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
+import { checkJobLines, checkJobName, main, normalisedCheckJob, outsideImports, parseCheckJobName, proveCrate, proveCrates, TESTED_ENTRIES, TESTED_INPUT_DIRS, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
 
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -535,4 +535,109 @@ test("a title in any other form is refused: the old form, a publish, or a run fo
   for (const title of [`publish-crate-owner x @ ${sha} (check only)`, `publish-crate-owner check @ ${sha} only: x`, `publish @ ${sha}: x`]) {
     await assert.rejects(attempt({ root: dir, commit: sha, runs: { 1: run(sha, { display_title: title }) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(title), title);
   }
+});
+
+// A check workflow with a top-level env, a plan, a publish and a check job. The check job reads the scripts of CLOSURE_SCRIPTS:
+// run-rows.mjs names them by import, by a literal join and by a path in a string; the publish and plan jobs name other scripts.
+const CHECK_WORKFLOW = [
+  "name: publish crate owner",
+  "env:",
+  "  RUST_LOG: warn",
+  "concurrency:",
+  "  group: publish-crates",
+  "jobs:",
+  "  plan:",
+  "    runs-on: ubuntu-24.04",
+  "    steps:",
+  "      - run: node scripts/ci/plan.mjs",
+  "  publish:",
+  "    needs: plan",
+  "    steps:",
+  "      - run: node scripts/ci/owner-upload.mjs out crate",
+  "  check:",
+  "    needs: plan",
+  "    steps:",
+  "      - run: node scripts/ci/run-rows.mjs \"$CRATE\" \"$SYSTEM\"",
+  "      - run: node scripts/ci/check-pack.mjs \"$CRATE\" \"$SYSTEM\"",
+  "      - run: node --input-type=module -e 'import { needsChrome } from \"./scripts/ci/provision-chrome.mjs\"'",
+  "",
+].join("\n");
+
+const CLOSURE_SCRIPTS = {
+  "scripts/ci/run-rows.mjs": 'import { rowsFor } from "./linux-feature-rows.mjs";\nimport { testCount } from "./test-count.mjs";\nexport const rows = rowsFor(testCount);\nexport const counted = [process.execPath, path.join(ROOT, "scripts", "ci", "test-count.mjs")];\n',
+  "scripts/ci/run-rows.test.mjs": 'import { rows } from "./run-rows.mjs";\n',
+  "scripts/ci/linux-feature-rows.mjs": "export function rowsFor(n) { return [n]; }\n",
+  "scripts/ci/test-count.mjs": "export const testCount = 1;\n",
+  "scripts/ci/check-pack.mjs": "export {};\n",
+  "scripts/ci/provision-chrome.mjs": "export const needsChrome = () => false;\n",
+  "scripts/ci/owner-upload.mjs": "export {};\n",
+  "scripts/ci/publish-batch.mjs": "export {};\n",
+  "scripts/ci/start-checks.mjs": "export {};\n",
+  "scripts/ci/plan.mjs": "export {};\n",
+};
+const closureFiles = (extra = {}) => ({ ...base, ...crateFiles("x", { deps: X_DEPS }), ...CLOSURE_SCRIPTS, [WORKFLOW]: CHECK_WORKFLOW, ...extra });
+
+/** A branch that started from the base commit, and a run that tested the commit made by `changes`: the check's verdict on it. */
+async function verdictAfter(changes, files = closureFiles()) {
+  const { dir, sha: first } = repo(files);
+  const second = commit(dir, changes);
+  return attempt({ root: dir, commit: second, runs: { 1: run(first, { title: second }) }, jobs: { 1: [job("check (x)")] } });
+}
+
+test("a change in a script the check job does not read keeps the proof: the publishing scripts, the plan and a test of the closure", async () => {
+  for (const file of ["scripts/ci/owner-upload.mjs", "scripts/ci/publish-batch.mjs", "scripts/ci/start-checks.mjs", "scripts/ci/plan.mjs", "scripts/ci/run-rows.test.mjs"]) {
+    assert.deepEqual((await verdictAfter({ [file]: "export const changed = 2;\n" })).proofs, { linux: "1" }, file);
+  }
+});
+
+test("a change in a script the check job reads breaks the proof, and the script is named", async () => {
+  for (const file of ["scripts/ci/run-rows.mjs", "scripts/ci/linux-feature-rows.mjs", "scripts/ci/test-count.mjs", "scripts/ci/check-pack.mjs", "scripts/ci/provision-chrome.mjs"]) {
+    await assert.rejects(verdictAfter({ [file]: "export const changed = 2;\n" }), (error) => error.message.includes(file), file);
+  }
+});
+
+test("a change in the check job breaks the proof, and the workflow is named: its steps, a newly named script, or its top-level env", async () => {
+  await assert.rejects(verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("    needs: plan\n    steps:\n      - run: node scripts/ci/run-rows", "    needs: plan\n    timeout-minutes: 5\n    steps:\n      - run: node scripts/ci/run-rows") }), (error) => error.message.includes(WORKFLOW));
+  await assert.rejects(verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("      - run: node scripts/ci/check-pack", "      - run: node scripts/ci/owner-upload.mjs x\n      - run: node scripts/ci/check-pack") }), (error) => error.message.includes(WORKFLOW));
+  await assert.rejects(verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("RUST_LOG: warn", "RUST_LOG: info") }), (error) => error.message.includes(WORKFLOW));
+});
+
+test("a change in the other jobs or the top-level concurrency keeps the proof; a comment in the check job does too", async () => {
+  assert.deepEqual((await verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("owner-upload.mjs out crate", "owner-upload.mjs out crate extra") })).proofs, { linux: "1" });
+  assert.deepEqual((await verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("group: publish-crates", "group: publish-crates-two") })).proofs, { linux: "1" });
+  assert.deepEqual((await verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("    steps:\n      - run: node scripts/ci/run-rows", "    steps:\n      # a note\n      - run: node scripts/ci/run-rows") })).proofs, { linux: "1" });
+});
+
+test("a script the check reads through another folder's import, or named in a string it reads, counts; one that nothing reads does not", async () => {
+  const files = closureFiles({
+    "scripts/ci/run-rows.mjs": 'import "../../packages/release/rows.mjs";\nexport const names = "scripts/ci/publish-batch.mjs";\n',
+    "packages/release/rows.mjs": 'import { deep } from "../../scripts/ci/deep.mjs";\nexport const r = deep;\n',
+    "scripts/ci/deep.mjs": "export const deep = 1;\n",
+  });
+  await assert.rejects(verdictAfter({ "scripts/ci/deep.mjs": "export const deep = 2;\n" }, files), (error) => error.message.includes("scripts/ci/deep.mjs"));
+  await assert.rejects(verdictAfter({ "scripts/ci/publish-batch.mjs": "export const changed = 2;\n" }, files), (error) => error.message.includes("scripts/ci/publish-batch.mjs"));
+  assert.deepEqual((await verdictAfter({ "scripts/ci/start-checks.mjs": "export const changed = 2;\n" }, files)).proofs, { linux: "1" });
+});
+
+test("a name built at run time in what the check reads makes every script count, as before; the publish job still keeps the proof", async () => {
+  const dynamicImport = closureFiles({ "scripts/ci/linux-feature-rows.mjs": "export const load = (name) => import(`./${name}.mjs`);\n" });
+  await assert.rejects(verdictAfter({ "scripts/ci/owner-upload.mjs": "export const changed = 2;\n" }, dynamicImport), (error) => error.message.includes("scripts/ci/owner-upload.mjs") && error.message.includes("cannot be worked out"));
+  assert.deepEqual((await verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("owner-upload.mjs out crate", "owner-upload.mjs out crate extra") }, dynamicImport)).proofs, { linux: "1" });
+
+  const joined = closureFiles({ "scripts/ci/linux-feature-rows.mjs": 'export const load = (file) => import(path.join(root, "scripts", "ci", file));\n' });
+  await assert.rejects(verdictAfter({ "scripts/ci/publish-batch.mjs": "export const changed = 2;\n" }, joined), (error) => error.message.includes("cannot be worked out"));
+
+  const built = closureFiles({ [WORKFLOW]: CHECK_WORKFLOW.replace("node scripts/ci/check-pack.mjs", "node scripts/ci/check-$ROW.mjs") });
+  await assert.rejects(verdictAfter({ "scripts/ci/owner-upload.mjs": "export const changed = 2;\n" }, built), (error) => error.message.includes("cannot be worked out"));
+});
+
+test("the check job is read with the top-level env, without comments; a workflow with no check job has none to read", () => {
+  const lines = checkJobLines(CHECK_WORKFLOW);
+  assert.deepEqual(lines.slice(0, 2), ["env:", "  RUST_LOG: warn"], "the top-level env comes first");
+  assert.equal(lines[2], "  check:", "then the check job");
+  assert.ok(lines.includes("      - run: node --input-type=module -e 'import { needsChrome } from \"./scripts/ci/provision-chrome.mjs\"'"), "the check's last step is read");
+  assert.ok(lines.every((line) => !line.includes("concurrency") && !line.includes("publish-crates")), "the top-level concurrency and the other jobs are not read");
+  assert.equal(checkJobLines("name: no check\njobs:\n  publish:\n    steps: []\n"), null);
+  assert.equal(normalisedCheckJob("name: no check\n"), null);
+  assert.doesNotMatch(normalisedCheckJob(CHECK_WORKFLOW.replace("      - run: node scripts/ci/check-pack", "      # note\n      - run: node scripts/ci/check-pack")), /note/);
 });

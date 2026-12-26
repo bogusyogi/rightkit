@@ -40,9 +40,11 @@ on:
         default: ""
 permissions:
   contents: read
-# Queues belong to the run: a group shared by matrix entries would cancel most of them. A check queues by its run id.
+# Queues belong to the run: a group shared by matrix entries would cancel most of them. A check queues by its run id. `queue: max`
+# keeps every waiting run of a group, as publish-reviewed.yml does, so none is dropped.
 concurrency:
   group: ${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}
+  queue: max
   cancel-in-progress: false
 jobs:
   proof:
