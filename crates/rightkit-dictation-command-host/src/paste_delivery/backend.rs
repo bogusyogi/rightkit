@@ -21,6 +21,75 @@ use crate::restore_gate;
 
 use std::time::Instant;
 
+static PLATFORM_CONFIRMATION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Select a clipboard receipt on Windows and a receipt plus editor readback on
+/// macOS. Call once during host setup, before the first delivery. Other hosts
+/// continue to accept the first supported evidence of a paste.
+pub fn use_platform_paste_confirmation() {
+    PLATFORM_CONFIRMATION.store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn platform_confirmation() -> bool {
+    PLATFORM_CONFIRMATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn needs_mac_readback(platform: bool, receipt: bool, key_seen: bool) -> bool {
+    if platform {
+        receipt
+    } else {
+        !receipt && key_seen
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_paste_result(
+    platform: bool,
+    receipt: bool,
+    key_seen: bool,
+    readback: bool,
+) -> Result<(), CopyFallbackReason> {
+    if !platform {
+        return paste_outcome(true, receipt, key_seen, readback);
+    }
+    if !receipt {
+        return Err(CopyFallbackReason::Other(
+            "paste_receipt_unconfirmed".into(),
+        ));
+    }
+    if !readback {
+        return Err(CopyFallbackReason::Other(
+            "paste_readback_unconfirmed".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_initial_wait(
+    platform: bool,
+    receipt_timeout_ms: u64,
+    poll_ms: u64,
+) -> std::time::Duration {
+    std::time::Duration::from_millis(if platform {
+        receipt_timeout_ms
+    } else {
+        poll_ms
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_paste_result(
+    platform: bool,
+    receipt: bool,
+    readback: bool,
+) -> Result<(), CopyFallbackReason> {
+    paste_outcome(true, receipt, true, !platform && readback)
+}
+
 /// Report what a fallback did to the clipboard (never any text).
 fn log_fallback_clipboard(host: &DeliveryHost, stage: &str, clipboard: FallbackClipboard) {
     host.log(
@@ -1107,58 +1176,58 @@ pub fn insert_transcript_tracked(
             elapsed_ms(receipt_started),
         ));
 
-        // Receipt-first success rule (see `paste_outcome`). Readback is never
-        // on the critical path when a receipt exists; it is only a second
-        // chance when the target saw the key event but never read the
-        // promised data.
+        // Platform confirmation checks the retained editor after a receipt.
+        // First-evidence hosts use readback only as a second chance.
+        let platform = platform_confirmation();
         let readback_started = Instant::now();
         let mut readback_attempts = 0_u32;
         let mut readback_confirmation_path = "skipped_receipt";
-        let readback_confirmed = if receipt.observed() || !target_event_confirmed {
-            false
-        } else if let (Some(pid), Some(proof)) = (
-            target
-                .process_id
-                .or_else(|| retained_pin.map(|pin| pin.pid() as u32)),
-            paste_proof.as_ref().filter(|proof| !proof.is_blind()),
-        ) {
-            readback_confirmation_path = "unconfirmed";
-            let deadline =
-                Instant::now() + Duration::from_millis(host.config.paste_readback_timeout_ms);
-            loop {
-                readback_attempts = readback_attempts.saturating_add(1);
-                let confirmed = if let Some(pin) = retained_pin {
-                    let confirmation =
-                        rightkit_automation::desktop::macos::insertion_confirmation_for_pin(
-                            pin, proof, transcript,
-                        );
-                    if confirmation.confirmed() {
-                        readback_confirmation_path = confirmation.label();
-                    }
-                    confirmation.confirmed()
-                } else {
-                    let confirmed =
-                        rightkit_automation::desktop::macos::insertion_confirmed_for_pid(
-                            pid as i32, proof, transcript,
-                        );
+        let readback_confirmed =
+            if !needs_mac_readback(platform, receipt.observed(), target_event_confirmed) {
+                false
+            } else if let (Some(pid), Some(proof)) = (
+                target
+                    .process_id
+                    .or_else(|| retained_pin.map(|pin| pin.pid() as u32)),
+                paste_proof.as_ref().filter(|proof| !proof.is_blind()),
+            ) {
+                readback_confirmation_path = "unconfirmed";
+                let deadline =
+                    Instant::now() + Duration::from_millis(host.config.paste_readback_timeout_ms);
+                loop {
+                    readback_attempts = readback_attempts.saturating_add(1);
+                    let confirmed = if let Some(pin) = retained_pin {
+                        let confirmation =
+                            rightkit_automation::desktop::macos::insertion_confirmation_for_pin(
+                                pin, proof, transcript,
+                            );
+                        if confirmation.confirmed() {
+                            readback_confirmation_path = confirmation.label();
+                        }
+                        confirmation.confirmed()
+                    } else {
+                        let confirmed =
+                            rightkit_automation::desktop::macos::insertion_confirmed_for_pid(
+                                pid as i32, proof, transcript,
+                            );
+                        if confirmed {
+                            readback_confirmation_path = "pid_retained_element";
+                        }
+                        confirmed
+                    };
                     if confirmed {
-                        readback_confirmation_path = "pid_retained_element";
+                        break true;
                     }
-                    confirmed
-                };
-                if confirmed {
-                    break true;
+                    if Instant::now() >= deadline {
+                        break false;
+                    }
+                    std::thread::sleep(Duration::from_millis(
+                        host.config.readback_retry_interval_ms,
+                    ));
                 }
-                if Instant::now() >= deadline {
-                    break false;
-                }
-                std::thread::sleep(Duration::from_millis(
-                    host.config.readback_retry_interval_ms,
-                ));
-            }
-        } else {
-            false
-        };
+            } else {
+                false
+            };
         let destination_current = retained_pin.is_some()
             && paste_proof
                 .as_ref()
@@ -1168,7 +1237,7 @@ pub fn insert_transcript_tracked(
             &format!(
                 "pid={:?} confirmed={} path={} attempts={} elapsed_ms={} target_event_seen={} receipt_observed={} destination_current={}",
                 target.process_id,
-                if receipt.observed() { "skipped_receipt".to_string() } else { readback_confirmed.to_string() },
+                if !platform && receipt.observed() { "skipped_receipt".to_string() } else { readback_confirmed.to_string() },
                 readback_confirmation_path,
                 readback_attempts,
                 readback_started.elapsed().as_millis(),
@@ -1177,13 +1246,13 @@ pub fn insert_transcript_tracked(
                 destination_current,
             ),
         );
-        if let Err(reason) = paste_outcome(
-            true,
+        if let Err(reason) = mac_paste_result(
+            platform,
             receipt.observed(),
             target_event_confirmed,
             readback_confirmed,
         ) {
-            if !receipt.observed() {
+            if !receipt.observed() || platform {
                 steps.push(DeliveryTimingStep::new(
                     if readback_required {
                         "paste_readback_unconfirmed"
@@ -1768,11 +1837,18 @@ pub fn insert_transcript_tracked(
         host.config.readback_poll_ms
     };
     let mut empty_read_stop: Option<Instant> = None;
-    let mut receipt = promised.wait_for_receipt(Duration::from_millis(host.config.receipt_poll_ms));
+    // In receipt mode wait once for the full receipt budget. A readback
+    // timeout or a missing terminal channel cannot shorten or satisfy it.
+    let platform = platform_confirmation();
+    let mut receipt = promised.wait_for_receipt(windows_initial_wait(
+        platform,
+        host.config.paste_receipt_timeout_ms,
+        host.config.receipt_poll_ms,
+    ));
     let mut readback_confirmed = false;
     let mut readback_polls = 0_u32;
     loop {
-        if receipt.observed() {
+        if platform || receipt.observed() {
             break;
         }
         let active_deadline = empty_read_stop.map_or(race_deadline, |stop| race_deadline.min(stop));
@@ -1854,10 +1930,10 @@ pub fn insert_transcript_tracked(
     // Windows has no key-event probe; the keystroke send itself is the
     // event evidence, so readback alone may confirm when no receipt came.
     let mut paste_unknown = false;
-    if let Err(reason) = paste_outcome(true, receipt.observed(), true, readback_confirmed) {
+    if let Err(reason) = windows_paste_result(platform, receipt.observed(), readback_confirmed) {
         let channel_lost =
             terminal_target && empty_read_stop.is_some_and(|stop| Instant::now() >= stop);
-        if no_confirm_channel || channel_lost {
+        if !platform && (no_confirm_channel || channel_lost) {
             // Terminal with neither a receipt nor a readback channel: the
             // keystroke went out, consumption is unknowable. Report Pasted at
             // once (no recovery card, no progress hold); Enter and the clipboard
@@ -2320,3 +2396,31 @@ pub fn write_clipboard_text(_text: &str) -> Result<(), CopyFallbackReason> {
 
 // The public paste and Enter keystroke helpers that used to live here were removed: a keystroke
 // can only be issued with a `WritePermit` from the evidence gate, through `gated_writes`.
+
+#[cfg(test)]
+mod confirmation_tests {
+    use super::*;
+
+    #[test]
+    fn platform_windows_waits_for_a_receipt_even_when_terminal_readback_is_missing() {
+        assert_eq!(windows_initial_wait(false, 1500, 5).as_millis(), 5);
+        assert_eq!(windows_initial_wait(true, 1500, 5).as_millis(), 1500);
+        assert!(windows_paste_result(false, false, true).is_ok());
+        assert!(windows_paste_result(true, false, true).is_err());
+        assert!(windows_paste_result(true, false, false).is_err());
+        assert!(windows_paste_result(true, true, false).is_ok());
+    }
+
+    #[test]
+    fn platform_mac_requires_receipt_and_readback_before_reporting_insertion() {
+        assert!(!needs_mac_readback(false, true, true));
+        assert!(needs_mac_readback(false, false, true));
+        assert!(needs_mac_readback(true, true, false));
+        assert!(!needs_mac_readback(true, false, true));
+        assert!(mac_paste_result(false, true, true, false).is_ok());
+        assert!(mac_paste_result(false, false, true, true).is_ok());
+        assert!(mac_paste_result(true, true, true, false).is_err());
+        assert!(mac_paste_result(true, false, true, true).is_err());
+        assert!(mac_paste_result(true, true, false, true).is_ok());
+    }
+}
