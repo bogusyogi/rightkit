@@ -1432,9 +1432,16 @@ fn media_action_for_attach(rec: &HistoryRecord) -> &'static str {
         return "both_video";
     }
     match rec.media_meta.as_deref() {
-        Some(meta) if meta.contains(r#""kind":"audio""#) => "both_audio",
+        Some(meta) if media_meta_is_audio(meta) => "both_audio",
         _ => "both_video",
     }
+}
+
+/// Whether the saved media's meta says `kind` is audio. Writers differ in spacing, so the
+/// spaces are ignored before the match.
+fn media_meta_is_audio(meta: &str) -> bool {
+    let compact: String = meta.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains(r#""kind":"audio""#)
 }
 
 /// WS-12: land a phone-published transcript in desktop history. `item_id` is
@@ -2666,5 +2673,49 @@ mod history_cursor_tests {
         assert_eq!(order_of(HistorySort::Oldest), HistoryOrder::Oldest);
         assert_eq!(order_of(HistorySort::Longest), HistoryOrder::Longest);
         assert_eq!(order_of(HistorySort::Shortest), HistoryOrder::Shortest);
+    }
+}
+
+#[cfg(test)]
+mod media_meta_kind_tests {
+    use super::{media_action_for_attach, media_meta_is_audio, HistoryRecord};
+
+    fn attach_record(meta: &str) -> HistoryRecord {
+        HistoryRecord {
+            id: "meta-kind".into(),
+            url: String::new(),
+            kind: "download".into(),
+            title: None,
+            lang: None,
+            duration_s: None,
+            created_at: String::new(),
+            txt_path: None,
+            md_path: None,
+            srt_path: None,
+            slide_dir: None,
+            tags: None,
+            snippet: None,
+            media_path: None,
+            media_meta: Some(meta.into()),
+            media_action: None,
+            srt_text: None,
+            truncated_at_s: None,
+        }
+    }
+
+    #[test]
+    fn spaced_and_compact_audio_kind_are_both_audio() {
+        assert!(media_meta_is_audio(r#"{"kind": "audio"}"#));
+        assert!(media_meta_is_audio(
+            "{\n  \"bytes\": 11,\n  \"kind\": \"audio\"\n}"
+        ));
+        assert!(media_meta_is_audio(r#"{"kind":"audio"}"#));
+        assert!(!media_meta_is_audio(r#"{"kind": "video"}"#));
+    }
+
+    #[test]
+    fn an_audio_attach_with_spaced_meta_is_both_audio() {
+        let rec = attach_record(r#"{"kind": "audio", "quality": "best"}"#);
+        assert_eq!(media_action_for_attach(&rec), "both_audio");
     }
 }

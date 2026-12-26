@@ -9,6 +9,7 @@
 - **Fixed**: a re-import of a transcript keeps its local media link, SRT and tags; only the imported text is replaced. Not compiled.
 - **Fixed**: the output folder itself is never accepted as an artifact to delete. Not compiled.
 - **Fixed**: a new `history.db` is created owner-only on Unix; an existing one keeps its permissions. Not compiled.
+- Fixed: an audio attach is recorded as audio when its saved media info has spaces in it. Not compiled. Not compiled.
 
 ## 0.3.1
 

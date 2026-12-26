@@ -299,9 +299,7 @@ impl Store {
     /// recent fact (the new-dir was the live library between switches).
     ///
     /// Returns the number of rows actually inserted. A row already present in
-    /// the destination is upserted in place (and counted as a no-op for the
-    /// "merged" tally because the source bytes never reached the destination
-    /// — caller-visible "merged" count is what was newly written).
+    /// the destination is skipped and not counted; its destination copy is kept.
     ///
     /// # Errors
     /// Returns the rusqlite error from opening or reading the source, or
@@ -328,20 +326,34 @@ impl Store {
         source: &Store,
         mut transform: impl FnMut(&mut HistoryRecord),
     ) -> Result<usize> {
-        let rows = source.page(None, usize::MAX)?;
+        const BATCH: usize = 500;
         let mut inserted = 0usize;
-        for row in &rows {
-            // Destination wins: if the row already exists in the
-            // destination, skip it entirely — do NOT upsert, because
-            // `upsert` uses `INSERT OR REPLACE` semantics and would
-            // clobber the destination row's fields with the source's.
-            if self.get(&row.id)?.is_some() {
-                continue;
+        let mut after: Option<(String, String)> = None;
+        loop {
+            let rows = source.page(
+                after
+                    .as_ref()
+                    .map(|(created_at, id)| (created_at.as_str(), id.as_str())),
+                BATCH,
+            )?;
+            let Some(last) = rows.last() else { break };
+            after = Some((last.created_at.clone(), last.id.clone()));
+            for row in &rows {
+                // Destination wins: if the row already exists in the
+                // destination, skip it entirely — do NOT upsert, because
+                // `upsert` uses `INSERT OR REPLACE` semantics and would
+                // clobber the destination row's fields with the source's.
+                if self.get(&row.id)?.is_some() {
+                    continue;
+                }
+                let mut row = row.clone();
+                transform(&mut row);
+                self.upsert(&row)?;
+                inserted += 1;
             }
-            let mut row = row.clone();
-            transform(&mut row);
-            self.upsert(&row)?;
-            inserted += 1;
+            if rows.len() < BATCH {
+                break;
+            }
         }
         Ok(inserted)
     }
