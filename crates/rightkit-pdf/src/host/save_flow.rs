@@ -104,7 +104,7 @@ impl SourceFile<'_> {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, PdfEditError> {
-    std::fs::read(path).map_err(|_| PdfEditError::MalformedContent)
+    std::fs::read(path).map_err(|error| PdfEditError::read_failure(&error))
 }
 
 fn record(log: Log<'_>, event: &str, detail: serde_json::Value) {
@@ -947,5 +947,16 @@ mod tests {
             std::fs::read(&fixture.source).expect("read back"),
             fixture.original
         );
+    }
+
+    #[test]
+    fn a_missing_source_is_named_as_not_found() {
+        let fixture = Fixture::new("missing");
+        let store = PdfSaveTokenStore::default();
+        let missing = fixture.host.root.join("absent.pdf");
+        match prepare_save(&store, &missing, &fixture.request("any"), &[0], &silent) {
+            Err(error) => assert_eq!(error.code(), "file_not_found"),
+            Ok(_) => panic!("a missing source must not stage a save"),
+        }
     }
 }

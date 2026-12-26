@@ -90,6 +90,12 @@ pub enum PdfEditError {
     /// `code` is `write_conflict`, the same as [`PdfEditError::WriteConflict`].
     #[error("the file was changed by another program")]
     ChangedElsewhere,
+    /// The source path names no file. Wire `code` is `file_not_found`.
+    #[error("the file was not found")]
+    FileNotFound,
+    /// The source exists but may not be read. Wire `code` is `file_not_readable`.
+    #[error("the file cannot be read")]
+    FileNotReadable,
 }
 
 /// Renders characters for [`PdfEditError::MissingGlyphs`]: quoted, `Debug`-escaped (so a control
@@ -111,6 +117,16 @@ impl PdfEditError {
         }
     }
 
+    /// The refusal for a source that could not be read: a missing or unreadable file is named as
+    /// such; every other I/O failure stays malformed content.
+    pub fn read_failure(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => PdfEditError::FileNotFound,
+            std::io::ErrorKind::PermissionDenied => PdfEditError::FileNotReadable,
+            _ => PdfEditError::MalformedContent,
+        }
+    }
+
     /// Stable snake_case wire code for this variant — the `code` half of the `{ code, message }`
     /// envelope below, matching `pdfEditModel.ts`'s `PdfEditErrorCode` union 1:1 by name.
     pub fn code(&self) -> &'static str {
@@ -128,6 +144,8 @@ impl PdfEditError {
             PdfEditError::AnnotationSerializationFailed => "annotation_serialization_failed",
             PdfEditError::VerificationFailed => "verification_failed",
             PdfEditError::WriteConflict | PdfEditError::ChangedElsewhere => "write_conflict",
+            PdfEditError::FileNotFound => "file_not_found",
+            PdfEditError::FileNotReadable => "file_not_readable",
         }
     }
 }

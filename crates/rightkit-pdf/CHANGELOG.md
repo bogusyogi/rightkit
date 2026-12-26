@@ -2,6 +2,7 @@
 
 ## 0.3.11
 
+- **Breaking:** `PdfEditError` has new variants `FileNotFound` and `FileNotReadable`; a source that is missing or may not be read is refused as `file_not_found` or `file_not_readable`, not as malformed content. Other read failures are unchanged. Not compiled.
 - Fixed: a commit whose target has a name that is not valid UTF-8 (a hard link) refuses a source another program changed after staging, instead of overwriting it. Not compiled.
 - Fixed: Add Text refuses an anchor, size or colour that cannot be stored as a PDF number, instead of writing an infinite operand. Not compiled.
 - Fixed: Add Text on a page with no content stream works; the page is blank, not malformed. Not compiled.
