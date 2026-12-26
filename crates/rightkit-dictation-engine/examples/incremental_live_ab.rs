@@ -158,6 +158,51 @@ mod live {
         committed_during_capture: usize,
     }
 
+    /// Speaks the prompt while capturing; a capture, say or timeout error ends the take.
+    fn record_say(
+        session: &mut rightkit_audio::capture::CaptureSession,
+        buf: &Mutex<Vec<f32>>,
+        prompt: &str,
+        voice: &str,
+    ) -> Result<(), String> {
+        let mut say = std::process::Command::new("/usr/bin/say")
+            .args(["-v", voice, "-r", "170", prompt])
+            .spawn()
+            .map_err(|e| format!("say: {e}"))?;
+        let deadline = Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            let chunk = session
+                .read_f32_blocking(SRU / 10, 200)
+                .map_err(|e| format!("capture read: {e}"))?;
+            buf.lock().unwrap().extend_from_slice(&chunk);
+            match say.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = say.kill();
+                    let _ = say.wait();
+                    return Err(format!("say wait: {e}"));
+                }
+            }
+            if Instant::now() >= deadline {
+                let _ = say.kill();
+                let _ = say.wait();
+                return Err("say did not finish within 120 s".to_string());
+            }
+        }
+        let until = Instant::now() + std::time::Duration::from_millis(700);
+        while Instant::now() < until {
+            let chunk = session
+                .read_f32_blocking(SRU / 10, 200)
+                .map_err(|e| format!("capture read: {e}"))?;
+            buf.lock().unwrap().extend_from_slice(&chunk);
+        }
+        if let Ok(rest) = session.read_f32(SRU * 2) {
+            buf.lock().unwrap().extend_from_slice(&rest);
+        }
+        Ok(())
+    }
+
     fn run_take(
         runtime: &Arc<Mutex<AsrRuntime>>,
         prompt: &str,
@@ -179,76 +224,56 @@ mod live {
         let w_buf = buf.clone();
         let w_done = done.clone();
         let w_rt = runtime.clone();
-        let worker = std::thread::spawn(move || {
-            let mut text = String::new();
-            let mut start = 0usize;
-            let mut windows = 0usize;
-            let mut background_ms = 0u128;
-            let mut committed = 0usize;
-            loop {
-                let available = { w_buf.lock().unwrap().len() };
-                if available >= start + WINDOW {
-                    let live_now = !w_done.load(Ordering::SeqCst);
-                    let slice: Vec<f32> = {
-                        let b = w_buf.lock().unwrap();
-                        b[start..start + WINDOW].to_vec()
-                    };
-                    let t0 = Instant::now();
-                    let c = rightkit_dictation_core::audio_conditioning::condition_for_asr(
-                        &slice, SR, "default",
-                    );
-                    let cut =
-                        WINDOW - PADDING + quiet_cut(&c[WINDOW - PADDING..]).unwrap_or(PADDING);
-                    let piece = {
-                        let mut r = w_rt.lock().unwrap();
-                        r.transcribe(&c[..cut]).unwrap_or_default()
-                    };
-                    append_overlap(&mut text, &piece);
-                    background_ms += t0.elapsed().as_millis();
-                    start += cut.max(1);
-                    windows += 1;
-                    if live_now {
-                        committed += 1;
+        let worker = std::thread::spawn(
+            move || -> Result<(String, usize, usize, u128, usize), String> {
+                let mut text = String::new();
+                let mut start = 0usize;
+                let mut windows = 0usize;
+                let mut background_ms = 0u128;
+                let mut committed = 0usize;
+                loop {
+                    let available = { w_buf.lock().unwrap().len() };
+                    if available >= start + WINDOW {
+                        let live_now = !w_done.load(Ordering::SeqCst);
+                        let slice: Vec<f32> = {
+                            let b = w_buf.lock().unwrap();
+                            b[start..start + WINDOW].to_vec()
+                        };
+                        let t0 = Instant::now();
+                        let c = rightkit_dictation_core::audio_conditioning::condition_for_asr(
+                            &slice, SR, "default",
+                        );
+                        let cut =
+                            WINDOW - PADDING + quiet_cut(&c[WINDOW - PADDING..]).unwrap_or(PADDING);
+                        let piece = {
+                            let mut r = w_rt.lock().unwrap();
+                            r.transcribe(&c[..cut])?
+                        };
+                        append_overlap(&mut text, &piece);
+                        background_ms += t0.elapsed().as_millis();
+                        start += cut.max(1);
+                        windows += 1;
+                        if live_now {
+                            committed += 1;
+                        }
+                        continue;
                     }
-                    continue;
+                    if w_done.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
                 }
-                if w_done.load(Ordering::SeqCst) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-            (text, start, windows, background_ms, committed)
-        });
+                Ok((text, start, windows, background_ms, committed))
+            },
+        );
 
-        let mut say = std::process::Command::new("/usr/bin/say")
-            .args(["-v", voice, "-r", "170", prompt])
-            .spawn()
-            .map_err(|e| format!("say: {e}"))?;
-
-        loop {
-            if let Ok(chunk) = session.read_f32_blocking(SRU / 10, 200) {
-                buf.lock().unwrap().extend_from_slice(&chunk);
-            }
-            match say.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) => {}
-                Err(e) => return Err(format!("say wait: {e}")),
-            }
-        }
-        let until = Instant::now() + std::time::Duration::from_millis(700);
-        while Instant::now() < until {
-            if let Ok(chunk) = session.read_f32_blocking(SRU / 10, 200) {
-                buf.lock().unwrap().extend_from_slice(&chunk);
-            }
-        }
-        if let Ok(rest) = session.read_f32(SRU * 2) {
-            buf.lock().unwrap().extend_from_slice(&rest);
-        }
+        // The worker is always stopped and joined, even when the take fails.
+        let said = record_say(&mut session, &buf, prompt, voice);
         session.stop();
         done.store(true, Ordering::SeqCst);
-
-        let (mut text, start, windows, background_ms, committed) =
-            worker.join().map_err(|_| "worker panicked".to_string())?;
+        let joined = worker.join().map_err(|_| "worker panicked".to_string());
+        said?;
+        let (mut text, start, windows, background_ms, committed) = joined??;
 
         let audio = buf.lock().unwrap().clone();
         let t0 = Instant::now();
@@ -259,7 +284,7 @@ mod live {
                 "default",
             );
             let mut r = runtime.lock().unwrap();
-            r.transcribe(&c).unwrap_or_default()
+            r.transcribe(&c)?
         } else {
             String::new()
         };

@@ -181,12 +181,22 @@ mod imp {
                 && n.is_char_boundary(k)
                 && b[b.len() - k..] == n[..k]
             {
-                buffer.push_str(&next[k..]);
-                return;
+                if let Some(cut) = original_cut(next, k) {
+                    buffer.push_str(&next[cut..]);
+                    return;
+                }
             }
         }
         buffer.push(' ');
         buffer.push_str(next);
+    }
+
+    /// Byte offset in `next` whose lowercase form is `lower_len` bytes long.
+    fn original_cut(next: &str, lower_len: usize) -> Option<usize> {
+        next.char_indices()
+            .map(|(i, _)| i)
+            .chain(std::iter::once(next.len()))
+            .find(|&i| next[..i].to_lowercase().len() == lower_len)
     }
 
     fn norm_word(w: &str) -> String {
@@ -291,8 +301,15 @@ mod imp {
     }
 
     fn decode_seg(model: &WhisperCoreMl, seg: &[f32], lang: i32) -> Result<String, String> {
-        let seg = &seg[..seg.len().min(WHISPER_WINDOW)];
+        within_window(seg.len())?;
         model.transcribe_lang(seg, lang)
+    }
+
+    fn within_window(len: usize) -> Result<(), String> {
+        if len > WHISPER_WINDOW {
+            return Err(format!("segment of {len} samples exceeds the 30 s window"));
+        }
+        Ok(())
     }
 
     /// Number of full 30 s encoder passes the shipped padded-window walk makes.
@@ -548,6 +565,31 @@ mod imp {
                 started.elapsed().as_secs_f64(),
                 out.display()
             );
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{append_with_overlap, within_window, WHISPER_WINDOW};
+
+        #[test]
+        fn overlap_across_a_lowercase_length_change_does_not_panic() {
+            let mut text = String::from("i");
+            append_with_overlap(&mut text, "\u{130}");
+            assert_eq!(text, "i \u{130}");
+        }
+
+        #[test]
+        fn overlap_is_cut_from_the_original_text() {
+            let mut text = String::from("hello wor");
+            append_with_overlap(&mut text, "world");
+            assert_eq!(text, "hello world");
+        }
+
+        #[test]
+        fn a_segment_longer_than_the_window_is_refused() {
+            assert!(within_window(WHISPER_WINDOW).is_ok());
+            assert!(within_window(WHISPER_WINDOW + 1).is_err());
         }
     }
 }

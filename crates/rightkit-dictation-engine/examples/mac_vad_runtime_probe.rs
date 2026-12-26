@@ -5,10 +5,10 @@
 //! verdict bits, and a short post-run idle CPU sample. No production defaults
 //! are changed unless a probe environment variable or `--arm` is supplied.
 //!
-//! Example (run through RightKit on macOS):
+//! Example (build the example through gate, never raw cargo, then run the binary on macOS):
 //!
 //!   RIGHTKIT_VAD_ORT_DYLIB=/path/to/libonnxruntime.dylib \
-//!     rustright cargo run --release --example mac_vad_runtime_probe -- \
+//!     <built mac_vad_runtime_probe binary> \
 //!     /path/to/silero_vad_16k_op15.onnx /path/to/clip.wav \
 //!     --arm threads2 --startup preinit --iterations 3
 //!

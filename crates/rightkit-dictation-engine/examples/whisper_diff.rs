@@ -1,5 +1,5 @@
 //! Run the bundled ANE-native whisper-multi CoreML model on stdin audio.
-//! Usage: <python dump_f32.py clip.wav> | cargo run --example whisper_diff -- <whisper-multi-dir>
+//! Usage: <raw f32 PCM on stdin> | cargo run --example whisper_diff -- <whisper-multi-dir>
 //! stdin = little-endian f32 mono 16 kHz samples. Prints the transcript.
 //! Uses the EXACT app code path (rightkit_dictation_engine::whisper_coreml::WhisperCoreMl).
 

@@ -57,6 +57,9 @@ mod mac {
             &std::fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())?;
+        if rows.is_empty() {
+            return Err("manifest has no rows".into());
+        }
         std::env::set_var("RIGHTKIT_ASR_BACKEND", "parakeet-tdt");
 
         for scheduled in [false, true]

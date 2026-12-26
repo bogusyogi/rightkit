@@ -82,6 +82,7 @@ fn main() -> Result<(), String> {
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    drop_torn_tail(&out)?;
     let file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -149,21 +150,55 @@ fn completed_ids(path: &Path) -> Result<HashSet<String>, String> {
     if !path.is_file() {
         return Ok(HashSet::new());
     }
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    BufReader::new(file)
-        .lines()
-        .filter(|line| line.as_ref().map(|v| !v.trim().is_empty()).unwrap_or(true))
-        .map(|line| {
-            let line = line.map_err(|e| e.to_string())?;
-            let value: serde_json::Value =
-                serde_json::from_str(&line).map_err(|e| e.to_string())?;
-            value
-                .get("id")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-                .ok_or_else(|| "output row missing id".to_string())
-        })
-        .collect()
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    completed_ids_from_text(&text)
+}
+
+/// Cuts an unterminated last line, so the next row starts on a line of its own.
+fn drop_torn_tail(path: &Path) -> Result<(), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let keep = bytes
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(0, |at| at + 1);
+    if keep == bytes.len() {
+        return Ok(());
+    }
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_len(keep as u64))
+        .map_err(|e| e.to_string())
+}
+
+// A kill mid-append leaves an unterminated last line; it is not a completed row, and is cut.
+fn completed_ids_from_text(text: &str) -> Result<HashSet<String>, String> {
+    let torn_tail = !text.is_empty() && !text.ends_with('\n');
+    let last = text.lines().count().saturating_sub(1);
+    let mut ids = HashSet::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if torn_tail && index == last {
+            continue;
+        }
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(value) => {
+                let id = value
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "output row missing id".to_string())?;
+                ids.insert(id.to_string());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(ids)
 }
 
 fn required_path(args: &[String], name: &str) -> Result<PathBuf, String> {
@@ -183,4 +218,21 @@ fn repeated_values(args: &[String], name: &str) -> Vec<String> {
         .filter(|pair| pair[0] == name)
         .map(|pair| pair[1].clone())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::completed_ids_from_text;
+
+    #[test]
+    fn resume_skips_a_torn_last_line() {
+        let ids = completed_ids_from_text("{\"id\":\"a\"}\n{\"id\":\"b\"}\n{\"id\":\"c\"").unwrap();
+        assert!(ids.contains("a") && ids.contains("b"));
+        assert!(!ids.contains("c"));
+    }
+
+    #[test]
+    fn resume_fails_on_a_bad_line_that_is_not_last() {
+        assert!(completed_ids_from_text("{\"id\":\"a\"\n{\"id\":\"b\"}\n").is_err());
+    }
 }

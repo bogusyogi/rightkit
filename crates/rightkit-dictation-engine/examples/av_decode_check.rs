@@ -40,11 +40,7 @@ fn main() {
             }
         };
 
-        // Force the ffmpeg path directly for comparison. `RIGHTKIT_FORCE_FFMPEG` makes
-        // decode_to_16k_mono skip AVFoundation; without a setter we call the
-        // private path through the public wrapper on a non-macos-cfg basis, so
-        // here we re-run ffmpeg via the same public API by temporarily asking for
-        // it. Simplest: compare against a fresh ffmpeg decode.
+        // Second opinion: decode the same file with ffmpeg (decode_via_ffmpeg).
         let ff = match decode_via_ffmpeg(path) {
             Ok(s) => s,
             Err(e) => {

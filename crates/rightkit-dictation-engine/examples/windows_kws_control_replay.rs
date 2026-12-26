@@ -74,17 +74,20 @@ fn main() -> Result<(), String> {
         Err(error) => return Err(error.to_string()),
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/resources");
-    rightkit_onnx::configure_runtime_with_options(
-        [rightkit_onnx::RuntimeCandidate::new(
-            root.join("runtime/onnxruntime.dll"),
-            rightkit_onnx::CandidateSource::Explicit,
-        )],
-        &rightkit_onnx::RuntimeBindingOptions {
-            force_replace: true,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    let runtime = root.join("runtime/onnxruntime.dll");
+    if runtime.is_file() {
+        rightkit_onnx::configure_runtime_with_options(
+            [rightkit_onnx::RuntimeCandidate::new(
+                runtime,
+                rightkit_onnx::CandidateSource::Explicit,
+            )],
+            &rightkit_onnx::RuntimeBindingOptions {
+                force_replace: true,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    }
     if asr_only {
         std::env::set_var("RIGHTKIT_ASR_BACKEND", "parakeet-tdt");
         let mut asr = AsrRuntime::load(&models_dir, AsrEp::Dml)?;
@@ -258,7 +261,6 @@ fn main() -> Result<(), String> {
                     &result,
                 );
             if pending_prefix && pending_since.is_none() {
-                pending_prefix = true;
                 pending_since = Some(live);
             } else if !pending_prefix {
                 pending_since = None;
@@ -337,8 +339,6 @@ fn main() -> Result<(), String> {
                 "full_lane":full_lane_text,"full_lane_onset_sample":full_lane_onset,
                 "stream_wake_onset_sample":onset,
                 "full_wake_onset_sample":full_lane_onset,
-                "stream_confirmation_sample":null,
-                "full_confirmation_sample":null,
                 "fresh_attempts":fresh_attempts_row,
                 "fallback_attempts":fallback_attempts_row,
                 "final":full_lane_text,"final_onset_sample":full_lane_onset,
