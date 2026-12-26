@@ -21,7 +21,7 @@
 //! * [`bridge`]: the one table between the vault's revision ids and the sync log's revisions and operation ids.
 //! * [`client`]: [`SyncClient`], the offline queue, the sync pass and the snapshot a host persists.
 //!
-//! * [`driver`] (feature `driver`): the host an engine process runs between its vault and the sync worker.
+//! * `driver` (feature `driver`): the host an engine process runs between its vault and the sync worker.
 //!
 //! Without `driver` the crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its
 //! own tick. It has not had an independent cryptographic review; see the README before storing anything real.

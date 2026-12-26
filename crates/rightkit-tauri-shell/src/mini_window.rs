@@ -118,9 +118,9 @@ impl MiniWindow {
     ///
     /// Call it off the main thread (an async command, or `spawn_blocking`): it waits for the window to be out of full
     /// screen and maximised, which takes a while on macOS, and on the main thread that cannot finish while it waits. A
-    /// call from the main thread is refused with [`MiniError::MainThread`].
+    /// call from the main thread is refused with `MiniError::MainThread`.
     ///
-    /// [`MiniError::Busy`] and [`MiniError::NotReleased`] leave everything as it was. After any other failure on the
+    /// `MiniError::Busy` and [`MiniError::NotReleased`] leave everything as it was. After any other failure on the
     /// way in, mini mode counts as on: turning it off restores the window.
     pub fn set<R: Runtime>(&self, window: &Window<R>, on: bool) -> Result<bool, MiniError> {
         // Rust names the process's first thread "main", which is where the event loop runs.

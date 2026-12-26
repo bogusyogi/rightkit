@@ -550,7 +550,7 @@ impl Default for HealthCheck {
 /// Called on the supervisor's reader or restart thread with no supervisor lock held, so a slow
 /// observer delays only that thread. Keep it quick and never call back into the supervisor.
 pub trait ExitObserver: Send + Sync {
-    /// `helper` is [`SupervisorConfig::name`]; `exit` is a short description of the exit (reason,
+    /// `helper` is `SupervisorConfig::name`; `exit` is a short description of the exit (reason,
     /// exit code and the restart decision, never the stderr tail); `restart_count` is how many
     /// restarts the supervisor has scheduled before this exit.
     fn engine_exited(&self, helper: &str, exit: &str, restart_count: u32);

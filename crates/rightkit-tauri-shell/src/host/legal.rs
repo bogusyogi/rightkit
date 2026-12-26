@@ -12,7 +12,7 @@
 //!   `YYYY-MM-DDTHH:MM:SS.mmmZ` form the renderer checks). A declaration that carries a time, or any
 //!   field this module does not know, is refused outright (`invalid`): the request type is closed;
 //! * stores the record in the app's own settings document (a `rightkit-app-settings`
-//!   [`Document`], so it gets the atomic write, backup and cross-process lock of every PK04 store),
+//!   `Document`, so it gets the atomic write, backup and cross-process lock of every PK04 store),
 //!   and returns the stored record.
 //!
 //! Every command checks the caller first, under [`ServiceId::LEGAL`]: a registered content webview,
@@ -449,7 +449,7 @@ fn store_failed(_: StoreError) -> HostError {
     )
 }
 
-/// The receipt in an app-settings [`Document`] of its own: the document IS the record, and a reset
+/// The receipt in an app-settings `Document` of its own: the document IS the record, and a reset
 /// leaves an empty document (so a legacy receipt is never imported twice).
 pub struct DocumentReceiptStore {
     document: Document,

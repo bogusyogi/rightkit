@@ -1,7 +1,7 @@
 //! Server-side peer code-signature check for hosts that accept only signed peers
 //! (rightkit#1319, and the peer-identity half of rightkit#1501).
 //!
-//! [`Listener::accept`](crate::Listener::accept) proves the peer runs as the current user, and
+//! `Listener::accept` proves the peer runs as the current user, and
 //! nothing more. [`verify_peer`] takes the [`PeerIdentity`] of an accepted connection and a
 //! [`PeerPolicy`] and answers whether the process behind it is code-signed by one of the
 //! identities the policy names, so a raw-`Listener` host (the shared speech service) and a

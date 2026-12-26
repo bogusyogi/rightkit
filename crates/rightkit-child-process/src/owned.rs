@@ -246,7 +246,7 @@ impl OwnedCommand {
     }
     /// Crate-private: the one place that decides the stdio of a bounded run. It records the
     /// request instead of editing `Command` now, and `spawn` applies it to the std `Command`
-    /// and, for an allowlisted Windows spawn, to the native [`WindowsSpawnConfig`] (explicit or
+    /// and, for an allowlisted Windows spawn, to the native `WindowsSpawnConfig` (explicit or
     /// auto) in one step. It deliberately does not call [`command_mut`](Self::command_mut), which
     /// would clear an auto config. Environment, working directory, raw arguments and every
     /// security setting are left as the caller configured them.

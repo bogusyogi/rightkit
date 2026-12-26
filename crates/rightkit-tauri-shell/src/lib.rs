@@ -602,7 +602,7 @@ impl ShellBuilder {
         self.policy_main_only = true;
         self
     }
-    /// Who may use DevTools. The default, [`DevToolsPolicy::Denied`], makes no webview of the app
+    /// Who may use DevTools. The default, `DevToolsPolicy::Denied`, makes no webview of the app
     /// inspectable. [`DevToolsPolicy::ContentOnly`] is a named allowance for an app that renders
     /// opened content (host) and must also register that content with
     /// [`ShellBuilder::content_webview`]. The policy applies whichever modules are installed.

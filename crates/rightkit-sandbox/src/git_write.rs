@@ -602,7 +602,7 @@ mod tests {
         };
         let system = std::env::var_os("SystemDrive").unwrap_or_else(|| "C:".into());
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        if drive(here) == drive(&PathBuf::from(system).join("\\")) {
+        if drive(here) == drive(&PathBuf::from(system)) {
             eprintln!(
                 "not run: this checkout is on the system drive, so there is no other drive to try"
             );

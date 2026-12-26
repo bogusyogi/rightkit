@@ -52,7 +52,7 @@
 //! State: a challenge is a request in the `rightkit-approvals` core's [`FileStore`] under
 //! `<data>/approvals/<kind>/`, one file per nonce, bound to the draft id and its input hash with
 //! the challenge's expiry; it is consumed by the core's single-use rule
-//! ([`rightkit_approvals::rules::take`] with the launch-secret token as its [`Proof`]), which
+//! (`rightkit_approvals::rules::take` with the launch-secret token as its [`Proof`]), which
 //! creates a `.used` marker with `create_new` (atomic, so two racing approvals cannot both win).
 //! Flat challenges issued before the core migration remain usable until their original expiry.
 
@@ -607,7 +607,7 @@ fn consume_legacy(
 }
 
 /// Verify the presented token against its challenge and the draft as it is now, then consume the
-/// challenge (the core's single-use rule, [`rightkit_approvals::rules::take`]). Call after the
+/// challenge (the core's single-use rule, `rightkit_approvals::rules::take`). Call after the
 /// draft's own integrity checks. Returns the approval record to store.
 pub fn consume(
     ctx: &Context,

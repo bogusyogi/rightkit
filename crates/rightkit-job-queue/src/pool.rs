@@ -77,7 +77,7 @@ pub trait StagedHandler: Send + Sync + 'static {
     ) -> JobResult<Value>;
     /// What the lane calls: `compute` whose result may be a [`HandlerOutcome`] when the handler
     /// settles its own jobs. The default is `compute` with `Ok(value)` read as
-    /// [`HandlerOutcome::Done`], so a handler that implements only `compute` is unchanged.
+    /// `HandlerOutcome::Done`, so a handler that implements only `compute` is unchanged.
     fn compute_outcome(
         &self,
         lane: &mut Self::Lane,

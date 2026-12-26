@@ -865,7 +865,7 @@ fn request_id(answer: &Value) -> String {
     answer["id"].as_str().unwrap_or_default().to_string()
 }
 
-/// The state of the request `id` ([`Outcome::state`]).
+/// The state of the request `id` (`Outcome::state`).
 pub fn outcome_state(id: &str) -> Result<String> {
     outcome(id).map(|outcome| outcome.state)
 }

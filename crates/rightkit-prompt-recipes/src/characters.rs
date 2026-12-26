@@ -14,7 +14,7 @@
 //! - `_references/` shared reference images, `_uploads.json` upload cache
 //!   (written by `rightkit_media_gen::fal_storage`, the only upload code; images go to the
 //!   user's own fal storage and only when `lock` with `upload:true` brings the app's one-time
-//!   token for exactly these images, kind [`UPLOAD_KIND`]),
+//!   token for exactly these images, kind `UPLOAD_KIND`),
 //!   `_trainings/<training_id>.json` training jobs, `_locks/` one submit lock per character.
 //!
 //! Training spends real money on fal. `train` runs only with an app-minted

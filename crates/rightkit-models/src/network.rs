@@ -3,7 +3,7 @@
 /// `Some(true)` when the operating system says traffic on the current connection costs the user:
 /// macOS and iOS "expensive" (a phone hotspot, cellular) or Low Data Mode; Windows a metered or
 /// roaming connection, or a plan over its limit. `None` when there is no connection, the system does not say, or the
-/// platform has no such answer. Asks the system on every call (macOS: up to [`ANSWER_LIMIT`]), so do
+/// platform has no such answer. Asks the system on every call (macOS: up to `ANSWER_LIMIT`), so do
 /// not call it from a tight loop.
 pub fn is_metered() -> Option<bool> {
     system_answer()

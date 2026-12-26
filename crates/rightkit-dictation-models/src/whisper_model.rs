@@ -459,7 +459,7 @@ struct Slot {
 ///   with that run and gets its result; a caller that entered later treats it as `Idle`, so a
 ///   failed run is retried only by a new call after it has fully ended, never by a waiter.
 /// - `Spawning`: the runner's spawn of the engine is in flight on the module's spawn thread
-///   ([`spawn_bounded`]). Set from the moment the spawn starts until its outcome is known and,
+///   (`spawn_bounded`). Set from the moment the spawn starts until its outcome is known and,
 ///   when a child exists, until that child is under the module's custody. Callers wait on the
 ///   run's slot exactly as for `Running`; nothing else may start or install.
 /// - `Unreaped`: a run left an engine process (or a spawn that has not returned, or a spawn

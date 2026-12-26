@@ -1,6 +1,6 @@
 //! Saving the current webview as a PDF file, with no print panel.
 //!
-//! The page is laid out by its print CSS, exactly as [`crate::print`] prints it. On macOS the
+//! The page is laid out by its print CSS, exactly as `crate::print` prints it. On macOS the
 //! webview's own print operation runs with the "save" disposition; on Windows WebView2's
 //! `PrintToPdf` writes the file. Other platforms answer `Unsupported`.
 //!

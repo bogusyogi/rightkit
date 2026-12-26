@@ -200,7 +200,7 @@ pub struct WatchdogConfig {
     /// deadlock in the app can stop the watchdog thread too, at the moment its report matters most.
     /// Set `false` for callback-only mode: the poll thread then touches only `std` atomics and
     /// `on_stall` (it is not even given an `AppHandle`). A failed emit never ends the loop in either
-    /// mode; it is counted in [`WatchdogStatus::emit_failures`].
+    /// mode; it is counted in `WatchdogStatus::emit_failures`.
     pub emit_event: bool,
     /// When the watchdog thread wakes later than it asked by more than this, the stall test is
     /// skipped until the next fresh beat (the machine slept or the process was suspended).
@@ -1078,7 +1078,7 @@ pub struct CrashCaptureOptions {
 }
 
 /// The crash adapter (feature `crash`): on a stall record a redacted report of kind `kind`
-/// (`rightkit_crash::record_report`), and with [`CrashCaptureOptions::native`] also a native capture
+/// (`rightkit_crash::record_report`), and with `CrashCaptureOptions::native` also a native capture
 /// of this process (`capture_native_for_pid`), both pruned under `config.retention`. A failure to
 /// record anything is [`CaptureOutcome::Failed`], so it reaches [`WatchdogEvent::CaptureFailed`] and
 /// [`WatchdogStatus::capture_failures`]. The report text is fixed and holds only the numbers.

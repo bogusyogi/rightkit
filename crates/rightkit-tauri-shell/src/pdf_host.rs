@@ -45,7 +45,7 @@
 //!
 //! Commands: `rightkit_pdf_open`, `_update`, `_state`, `_find`, `_print`, `_suspend`, `_close`
 //! (automatically registered by the shared `handler!`). Events to the owning window only:
-//! `rightkit://pdf-state` ([`rightkit_pdf::host::HostState`]), `rightkit://pdf-resource`
+//! `rightkit://pdf-state` (`rightkit_pdf::host::HostState`), `rightkit://pdf-resource`
 //! ([`rightkit_pdf::host::HostResourceEvent`]) and `rightkit://pdf-key` for the keys the app claimed
 //! while the PDF view has focus.
 
@@ -69,7 +69,7 @@ use crate::ShellState;
 
 /// The host service the PDF commands are registered under.
 pub const PDF_SERVICE: ServiceId = ServiceId::new("pdf");
-/// Sent to the owning window after `open` and `update`: the view's [`HostState`].
+/// Sent to the owning window after `open` and `update`: the view's `HostState`.
 pub const EVENT_STATE: &str = "rightkit://pdf-state";
 /// Sent to the owning window on every lifecycle change: a `HostResourceEvent`.
 pub const EVENT_RESOURCE: &str = "rightkit://pdf-resource";

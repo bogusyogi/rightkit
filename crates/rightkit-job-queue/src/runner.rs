@@ -431,7 +431,7 @@ pub trait JobHandler: Send + Sync {
 
     /// What [`Runner`] actually calls: an attempt that may end with a [`HandlerOutcome`].
     /// The default is [`JobHandler::run_shared`] with `Ok(value)` read as
-    /// [`HandlerOutcome::Done`], so a handler that implements only `run` behaves exactly as
+    /// `HandlerOutcome::Done`, so a handler that implements only `run` behaves exactly as
     /// before. Override it when the handler settles its own jobs; `run` must still be
     /// implemented (return the same result or an error, it is not called by the runner then).
     fn run_outcome(&self, job: &Job, ctl: &Arc<JobControl>) -> JobResult<HandlerOutcome> {

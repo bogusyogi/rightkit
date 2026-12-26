@@ -28,7 +28,7 @@ pub(crate) fn require(state: &ShellState, module: Module) -> Result<(), ShellErr
 }
 
 /// The first call of every `rk_shell_*` command: ask the host caller policy whether the invoking
-/// webview may run `command` ([`crate::host::guard_shell_command`], feature `host-services`).
+/// webview may run `command` (`crate::host::guard_shell_command`, feature `host-services`).
 ///
 /// The caller is the `Webview` Tauri injects into the command (its label and current URL), never an
 /// argument. The guard is off until the app enables it with

@@ -662,7 +662,7 @@ pub fn settle_exit(
 }
 
 /// Clean up whatever the owned child `pid` left behind. Unix kills the process group led by
-/// the leader. Windows asks the child's Job Object (see [`settle_group`]), which needs no helper
+/// the leader. Windows asks the child's Job Object (see `settle_group`), which needs no helper
 /// process when the job is empty; `taskkill` is the fallback.
 fn kill_group(
     pid: u32,

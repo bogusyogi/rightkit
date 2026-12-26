@@ -373,7 +373,7 @@ impl HostExpectation {
     ///
     /// This is the hook for a stronger identity than a path. This crate links no code-signing API,
     /// so the macOS team-identifier check is the caller's: link Security.framework in the app,
-    /// build a `SecCode` for the host from [`HostProcess::audit_token`] with
+    /// build a `SecCode` for the host from `HostProcess::audit_token` with
     /// `SecCodeCopyGuestWithAttributes` and `kSecGuestAttributeAudit` (never from the pid alone,
     /// which can be reused), read `kSecCodeInfoTeamIdentifier` with `SecCodeCopySigningInformation`
     /// and compare it with your own (`SecCodeCopySelf`). On Windows the same hook carries an
