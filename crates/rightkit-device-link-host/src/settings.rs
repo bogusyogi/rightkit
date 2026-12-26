@@ -82,16 +82,33 @@ pub(crate) fn mailbox_setting(p: &Ports) -> Option<String> {
     }
 }
 
+/// A published flag: unset is `None`; a value that is not a flag is off, not the default.
+fn flag_or_off(value: Option<Value>) -> Option<bool> {
+    value.map(|v| v.as_bool().unwrap_or(false))
+}
+
+/// A published read mode: unset is `None`; anything but `allow` is `deny`, never the default.
+fn read_word(value: Option<Value>) -> Option<String> {
+    value.map(|v| {
+        let mode = if v.as_str() == Some("allow") {
+            "allow"
+        } else {
+            "deny"
+        };
+        mode.to_string()
+    })
+}
+
 pub(crate) fn phone_settings(p: &Ports) -> Settings {
     Settings::from_words(
-        on(p, HostSetting::PhoneChats),
-        word(p, HostSetting::PhoneRead).as_deref(),
+        flag_or_off(p.app.setting(HostSetting::PhoneChats)),
+        read_word(p.app.setting(HostSetting::PhoneRead)).as_deref(),
         word(p, HostSetting::PhoneSend).as_deref(),
     )
 }
 
 pub(crate) fn phone_receive_enabled(p: &Ports) -> bool {
-    on(p, HostSetting::PhoneReceive).unwrap_or(true)
+    flag_or_off(p.app.setting(HostSetting::PhoneReceive)).unwrap_or(true)
 }
 
 pub(crate) fn chat_over_link(p: &Ports) -> bool {
@@ -100,4 +117,20 @@ pub(crate) fn chat_over_link(p: &Ports) -> bool {
 
 pub(crate) fn circle_sync_on(p: &Ports) -> bool {
     on(p, HostSetting::CircleSync).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unset_phone_setting_keeps_its_default_and_an_unreadable_one_is_strict() {
+        assert_eq!(flag_or_off(None), None);
+        assert_eq!(flag_or_off(Some(json!(true))), Some(true));
+        assert_eq!(flag_or_off(Some(json!("yes"))), Some(false));
+        assert_eq!(read_word(None), None);
+        assert_eq!(read_word(Some(json!("allow"))).as_deref(), Some("allow"));
+        assert_eq!(read_word(Some(json!("deny"))).as_deref(), Some("deny"));
+        assert_eq!(read_word(Some(json!(5))).as_deref(), Some("deny"));
+    }
 }
