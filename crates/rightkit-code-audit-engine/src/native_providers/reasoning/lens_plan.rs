@@ -233,15 +233,19 @@ pub fn bundle_for_lens(lens: &str) -> Option<BundleInfo> {
     })
 }
 
+/// The lens a `reasoning.<lens>` or `legacy.security.<lens>` provider plans.
+fn lens_of(provider_id: &str) -> Option<&str> {
+    provider_id
+        .strip_prefix("reasoning.")
+        .or_else(|| provider_id.strip_prefix("legacy.security."))
+}
+
 /// Bundle of a reasoning provider; the adjudicator maps to `ADJ`.
 pub fn bundle_for_provider(provider_id: &str) -> Option<BundleInfo> {
     if provider_id == "legacy.security.adjudication" {
         return Some(BUNDLE_ADJUDICATION);
     }
-    let lens = provider_id
-        .strip_prefix("reasoning.")
-        .or_else(|| provider_id.strip_prefix("legacy.security."))?;
-    bundle_for_lens(lens)
+    bundle_for_lens(lens_of(provider_id)?)
 }
 
 /// True for the `reasoning.<lens>` providers the coverage plan samples
@@ -547,10 +551,7 @@ fn lens_plan_for(lens: &str) -> Option<LensPlan> {
 /// Resolves the lens id this provider plans for, or `None` for providers not
 /// owned by this planner (currently only `legacy.security.adjudication`).
 pub fn lens_id_for_provider(provider_id: &str) -> Option<&'static str> {
-    let lens = provider_id
-        .strip_prefix("reasoning.")
-        .or_else(|| provider_id.strip_prefix("legacy.security."))?;
-    lens_plan_for(lens).map(|plan| plan.lens)
+    lens_plan_for(lens_of(provider_id)?).map(|plan| plan.lens)
 }
 
 /// Whether `provider_id` plans a conditional lens (one that runs only when
@@ -559,10 +560,7 @@ pub fn lens_id_for_provider(provider_id: &str) -> Option<&'static str> {
 /// a trigger check before inclusion; providers this planner does not cover,
 /// and `Always`-applicable lens providers, both return `false`.
 pub fn is_conditional_lens_provider(provider_id: &str) -> bool {
-    let Some(lens) = provider_id
-        .strip_prefix("reasoning.")
-        .or_else(|| provider_id.strip_prefix("legacy.security."))
-    else {
+    let Some(lens) = lens_of(provider_id) else {
         return false;
     };
     matches!(
@@ -575,20 +573,14 @@ pub fn is_conditional_lens_provider(provider_id: &str) -> bool {
 /// `provider_id`, or `None` when this provider is not one this planner
 /// covers (the adjudication provider is planned by `security_adjudication.rs`).
 pub fn lens_plan_packet_value(provider_id: &str) -> Option<Value> {
-    let lens = provider_id
-        .strip_prefix("reasoning.")
-        .or_else(|| provider_id.strip_prefix("legacy.security."))?;
-    lens_plan_for(lens).map(|plan| plan.to_packet_value())
+    lens_plan_for(lens_of(provider_id)?).map(|plan| plan.to_packet_value())
 }
 
 /// Resolves the excerpt mode (`Raw`/`Skeleton`) a provider's lens requires,
 /// for callers (`build_invocation`) that need to build the actual scoped
 /// excerpts rather than only the packet's planning metadata.
 pub fn lens_plan_excerpt_mode(provider_id: &str) -> Option<ExcerptMode> {
-    let lens = provider_id
-        .strip_prefix("reasoning.")
-        .or_else(|| provider_id.strip_prefix("legacy.security."))?;
-    lens_plan_for(lens).map(|plan| plan.excerpt_mode)
+    lens_plan_for(lens_of(provider_id)?).map(|plan| plan.excerpt_mode)
 }
 
 /// Contract instructions for semantic axes. These are part of the signed

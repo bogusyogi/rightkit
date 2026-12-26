@@ -3139,7 +3139,6 @@ fn ensure_ids_unique_across_parts(
     Ok(())
 }
 
-/// Reads `result_file` and ingests it. See `ingest_lens_result`.
 /// Merges several result documents of the adjudicator into one result. The
 /// adjudication evaluator needs the cumulative verdict set, so staged results
 /// (batch stage, confirmation stage, ...) are ingested as one: verdict rows
@@ -3318,6 +3317,7 @@ pub fn ingest_adjudication_result_files(
     ingest_lens_result(run_dir, ADJUDICATOR_PROVIDER_ID, &merged)
 }
 
+/// Reads `result_file` and ingests it. See `ingest_lens_result`.
 pub fn ingest_lens_result_file(
     run_dir: &Path,
     provider_id: &str,
