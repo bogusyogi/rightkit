@@ -2152,16 +2152,14 @@ fn execution_from_receipt(
         } else if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
             parsed = parse_external_value(input, &value, &mut output);
         }
-        if !parsed {
-            if json_document_required(input.check.as_str()) {
-                // The tool always prints a JSON document and this was not
-                // one (empty or free text): not proven, never a clean pass.
-                output
-                    .coverage_gaps
-                    .push(format!("legacy-tool-output-unparseable:{}", input.check));
-                output.details.insert("findingsCount".into(), Value::Null);
-                parsed = true;
-            }
+        if !parsed && json_document_required(input.check.as_str()) {
+            // The tool always prints a JSON document and this was not
+            // one (empty or free text): not proven, never a clean pass.
+            output
+                .coverage_gaps
+                .push(format!("legacy-tool-output-unparseable:{}", input.check));
+            output.details.insert("findingsCount".into(), Value::Null);
+            parsed = true;
         }
         if !parsed {
             parsed = parse_text_output(input, bytes, &mut output);

@@ -283,7 +283,7 @@ pub fn tf(key: &str, args: &[&str]) -> String {
     let template = t(key);
     let mut out = String::with_capacity(template.len() + 16);
     let mut next = 0;
-    let mut rest = template;
+    let mut rest = template.as_str();
     while let Some(open) = rest.find("{}") {
         out.push_str(&rest[..open]);
         match args.get(next) {

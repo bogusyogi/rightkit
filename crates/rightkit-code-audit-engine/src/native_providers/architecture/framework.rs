@@ -71,6 +71,7 @@ pub fn analyze_backend_framework(
     if normalized.iter().any(|row| row["auth"] == "unknown") {
         gaps.push(gap("route-auth-unknown"));
     }
+    // Caller-supplied values are validated, not examined: `protocolValidation` counts them.
     let mut result = Analysis::new(
         if gaps.is_empty() {
             "measured"
@@ -78,7 +79,7 @@ pub fn analyze_backend_framework(
             "unproven"
         },
         gaps.is_empty(),
-        serde_json::json!({"kind":format!("{name}-routes"),"expected":routes.len(),"examined":qualified}),
+        serde_json::json!({"kind":format!("{name}-routes"),"expected":routes.len(),"examined":0}),
     );
     result
         .extras

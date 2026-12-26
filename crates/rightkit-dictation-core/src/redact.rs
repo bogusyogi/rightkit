@@ -342,7 +342,7 @@ fn secret_shaped(value: &str) -> bool {
                 )
         })
         .any(|token| {
-            let token = token.trim_matches(|character: char| matches!(character, ':' | '='));
+            let token = token.trim_matches([':', '=']);
             secret_token(token, DIAGNOSTIC_FLOOR_PREFIXES, 12)
         })
 }

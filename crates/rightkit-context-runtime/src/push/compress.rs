@@ -696,8 +696,7 @@ fn markdown_link_at(line: &str, start: usize) -> Option<(usize, &str)> {
 }
 
 fn is_source_span(token: &str) -> bool {
-    let token =
-        token.trim_matches(|ch: char| matches!(ch, ',' | ';' | '.' | ')' | '(' | '"' | '\'' | ']'));
+    let token = token.trim_matches([',', ';', '.', ')', '(', '"', '\'', ']']);
     let lower = token.to_ascii_lowercase();
     if has_path_line_suffix(&lower) {
         return true;

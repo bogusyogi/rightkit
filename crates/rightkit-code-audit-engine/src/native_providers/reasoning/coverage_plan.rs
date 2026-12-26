@@ -809,8 +809,9 @@ pub fn plan_coverage_with_witnesses(
         .sum();
     let output_reserve = super::ingest::dispatch_output_tokens(request.seat_token_budget)
         .saturating_mul(present.len() as u64);
-    // Seat tokens are sized as bytes (x4) in seat_part_cap_bytes, so compare bytes.
-    if request.seat_token_budget.saturating_mul(4) <= SEAT_PACKET_RESERVE_BYTES as u64
+    // The reserve's byte count is used as a token count on purpose: a seat that cannot hold the
+    // reserve four times over leaves too little room for whole files, so its plan is bounded.
+    if request.seat_token_budget <= SEAT_PACKET_RESERVE_BYTES as u64
         || present.len() as u64 + 1 > request.max_total_seats
         || mandatory_tokens.saturating_add(output_reserve) > initial_budget
     {

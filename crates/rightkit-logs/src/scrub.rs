@@ -788,7 +788,7 @@ fn looks_like_absolute_path(word: &str) -> bool {
 }
 
 fn looks_like_email(word: &str) -> bool {
-    let trimmed = word.trim_matches(|c: char| matches!(c, '.' | ':'));
+    let trimmed = word.trim_matches(['.', ':']);
     let Some((local, domain)) = trimmed.split_once('@') else {
         return false;
     };

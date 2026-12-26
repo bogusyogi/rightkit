@@ -40,17 +40,12 @@ pub fn plugin_manifests_with_roots(
         .unwrap_or_default()
 }
 
+/// A plugin's manifest and its folder.
+type FoundPlugin = (rightkit_agent_plugins::PluginManifest, PathBuf);
+
 /// The one walk both entry points use: hidden folders are skipped, the first folder in name
 /// order keeps each plugin id, and a folder whose manifest does not parse is reported.
-fn scan_plugins(
-    dir: &Path,
-) -> Result<
-    (
-        Vec<(rightkit_agent_plugins::PluginManifest, PathBuf)>,
-        Vec<BrokenPlugin>,
-    ),
-    String,
-> {
+fn scan_plugins(dir: &Path) -> Result<(Vec<FoundPlugin>, Vec<BrokenPlugin>), String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -60,7 +55,7 @@ fn scan_plugins(
     };
     let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
     entries.sort_by_key(|entry| entry.path());
-    let mut found: Vec<(rightkit_agent_plugins::PluginManifest, PathBuf)> = Vec::new();
+    let mut found: Vec<FoundPlugin> = Vec::new();
     let mut broken: Vec<BrokenPlugin> = Vec::new();
     for entry in entries {
         let root = entry.path();
