@@ -56,7 +56,10 @@ pub fn non_empty(value: &str, name: &str) -> Result<(), Fail> {
 
 /// A platform account id becomes a URL path segment, so it is limited to plain characters.
 pub fn path_safe(value: &str, name: &str) -> Result<(), Fail> {
+    // "." and ".." are plain characters but name the parent or the folder itself as a segment.
     if value.is_empty()
+        || value == "."
+        || value == ".."
         || !value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
