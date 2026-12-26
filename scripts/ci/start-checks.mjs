@@ -206,7 +206,7 @@ async function npmStart({ root, commitArg, names, dryRun, ref, notAProof, macRun
  * { newest: { id, conclusion } (the newest run with that job), passed: the newest run id whose job passed, or null }. A run counts only
  * when its scripts/ci and check workflow equal the commit's; a run that cannot be compared (its head is not in this checkout) does not count.
  */
-export function checkedRuns(root, commit, exec) {
+function checkedRuns(root, commit, exec) {
   const found = new Map();
   for (const [workflow, workflowPath, kind] of [[CRATE_WORKFLOW, CRATE_WORKFLOW_PATH, "crate"], [NPM_WORKFLOW, NPM_WORKFLOW_PATH, "npm"]]) {
     const listed = JSON.parse(exec("gh", ["run", "list", "-R", REPOSITORY, "--workflow", workflow, "--limit", String(RUN_LIST_LIMIT), "--json", "databaseId,displayTitle,createdAt,headSha,status,conclusion"]));
@@ -239,7 +239,7 @@ export function checkedRuns(root, commit, exec) {
 }
 
 /** The verdict for one crate or package and system: { id } when it counts, else { reason } (empty when nothing ran). */
-export function verdict(slot, acceptOlder) {
+function verdict(slot, acceptOlder) {
   if (!slot || !slot.newest) return { reason: "" };
   if (slot.newest.conclusion === "success") return { id: slot.newest.id };
   if (slot.passed !== null && acceptOlder) return { id: slot.passed };
