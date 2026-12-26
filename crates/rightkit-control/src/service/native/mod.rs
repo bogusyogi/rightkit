@@ -12,8 +12,8 @@ pub use linux_view::{
 };
 #[cfg(target_os = "macos")]
 pub use mac_view::{
-    apply_viewport, dispatch_batch, eval, eval_with_timeout, focus_window, keys, read_viewport,
-    requires_exact_size, screenshot_masked, wait_slice, wheel,
+    apply_viewport, dispatch_batch, eval, eval_with_timeout, focus_window, keys, keys_within,
+    read_viewport, requires_exact_size, screenshot_masked, wait_slice, wheel,
 };
 #[cfg(windows)]
 pub use win_view::drop_file;
