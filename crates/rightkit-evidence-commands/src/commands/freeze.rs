@@ -5,7 +5,7 @@ use super::{
     freeze_consumer::{self, AdapterConfig, ConsumeOperation, PendingConsume},
     freeze_git::{self, GitRepository, Selector, Snapshot},
     freeze_review::{self, CapturedReview, ReviewerConfig},
-    freeze_store::ProtectedStore,
+    freeze_store::{ProtectedStore, STATE_LIMIT},
 };
 use rightkit_policy_rules::rules::frozen_scope::{
     self as policy, AmendmentBinding, DecisionKind, EffectRequest, FreezeBinding, FreezeStatus,
@@ -308,7 +308,7 @@ fn prepare(id: &str, base: &str, patch: String, reason: String) -> Result<Value,
     let _lock = s.lock()?;
     let mut state: State = s.load_state()?;
     if state.revoked || state.pending_push.is_some() || state.pending_consume.is_some() {
-        return Err("freeze revoked or delivery requires reconciliation".into());
+        return Err("freeze revoked or a delivery is unresolved: blocked, and no command here clears it; see pending_push and pending_consume in the freeze store state.json".into());
     }
     // Charge preparation before scratch effects, including unsuccessful patches.
     // Invalid candidates cannot accumulate unbounded protected scratch storage.
@@ -408,7 +408,7 @@ fn review(id: &str, key: &str) -> Result<Value, String> {
         let _lock = s.lock()?;
         let mut state: State = s.load_state()?;
         if state.revoked || state.pending_push.is_some() || state.pending_consume.is_some() {
-            return Err("freeze revoked or delivery requires reconciliation".into());
+            return Err("freeze revoked or a delivery is unresolved: blocked, and no command here clears it; see pending_push and pending_consume in the freeze store state.json".into());
         }
         if state
             .review_launches
@@ -483,6 +483,48 @@ fn review(id: &str, key: &str) -> Result<Value, String> {
     finish_reviews(&s, &c, key, revision, sage, Some(f?), Some(a?))
 }
 
+/// Review output kept in state once the state would pass the store limit.
+const REVIEW_TAIL_BYTES: usize = 64 * 1024;
+
+/// The last bytes of one review stream, with a line saying how much was cut.
+fn review_tail(text: &str) -> String {
+    if text.len() <= REVIEW_TAIL_BYTES {
+        return text.to_string();
+    }
+    let mut start = text.len() - REVIEW_TAIL_BYTES;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    format!(
+        "[review output truncated: kept the last {} of {} bytes]\n{}",
+        text.len() - start,
+        text.len(),
+        &text[start..]
+    )
+}
+
+/// Cuts stored review output to its tail when the state would pass the store limit.
+fn fit_review_output(state: &mut State) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&*state).map_err(|e| e.to_string())?;
+    if bytes.len() <= STATE_LIMIT {
+        return Ok(());
+    }
+    for candidate in state.candidates.values_mut() {
+        for review in [
+            &mut candidate.sage,
+            &mut candidate.fable,
+            &mut candidate.astra,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            review.stdout = review_tail(&review.stdout);
+            review.stderr = review_tail(&review.stderr);
+        }
+    }
+    Ok(())
+}
+
 fn finish_reviews(
     s: &ProtectedStore,
     c: &Enrollment,
@@ -513,6 +555,7 @@ fn finish_reviews(
     candidate.fable_sequence = next(n)?;
     candidate.astra_sequence = next(next(n)?)?;
     state.sequence = candidate.astra_sequence;
+    fit_review_output(&mut state)?;
     s.write_state(&state)?;
     let candidate = &state.candidates[key];
     let effect = effect(
@@ -659,7 +702,7 @@ fn check_or_push(
     let mut state: State = s.load_state()?;
     if state.pending_push.is_some() || state.pending_consume.is_some() {
         return Err(
-            "previous effect requires protected reconciliation; automatic retry denied".into(),
+            "a previous delivery is unresolved: automatic retry blocked, and no command here clears it; see pending_push and pending_consume in the freeze store state.json".into(),
         );
     }
     if !c.allowed_operations.contains(&operation) {
@@ -817,7 +860,7 @@ fn consume(id: &str, operation: ConsumeOperation, record: &str) -> Result<Value,
 fn consume_ready(state: &State) -> Result<(), String> {
     if state.revoked || state.pending_push.is_some() || state.pending_consume.is_some() {
         return Err(
-            "native_consumer_held: revoked or pending effect requires protected reconciliation"
+            "native_consumer_held: revoked or a delivery is unresolved: blocked, and no command here clears it; see pending_push and pending_consume in the freeze store state.json"
                 .into(),
         );
     }
@@ -827,6 +870,14 @@ fn consume_ready(state: &State) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_output_keeps_only_its_tail_and_says_so() {
+        let long = "a".repeat(REVIEW_TAIL_BYTES + 10);
+        let kept = review_tail(&long);
+        assert!(kept.starts_with("[review output truncated"));
+        assert!(kept.ends_with(&"a".repeat(REVIEW_TAIL_BYTES)));
+        assert_eq!(review_tail("short"), "short");
+    }
     #[test]
     fn rejects_approval_import_and_unbounded_unknown_routes() {
         assert!(serde_json::from_value::<Request>(

@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Changed: a freeze blocked by an unresolved push or consume names what is blocked and the state file that holds it; no command in this crate clears it. Not compiled.
+- Fixed: captured review output is cut to its last 64 KiB per stream before a state write that would pass the 8 MiB store limit, so reserved review launches are not stranded. Not compiled.
 - **Fixed:** an unreadable contract seal or binding or host-event file reports `ARC_STORE_CORRUPT` (a missing seal still reports the version mismatch), and the amendment lookup no longer hides one unreadable event. Not compiled.
 - **Fixed:** a contract whose budget binding or task budgets are invalid is refused before it is sealed. Not compiled.
 - **Fixed:** the review scratch folders, the per-push delivery repository and a trigger's lock are removed or released when their call ends; two triggers can no longer drop each other. Not compiled.

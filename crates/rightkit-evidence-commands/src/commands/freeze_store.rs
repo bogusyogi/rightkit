@@ -2,6 +2,9 @@
 //! Root-owned storage is the trust boundary, not serialized role/model claims.
 //! Host administrators remain trusted. Callers hold `lock()` across read/modify/write.
 
+/// Largest state the store reads or writes, in bytes.
+pub const STATE_LIMIT: usize = 8 * 1024 * 1024;
+
 #[cfg(unix)]
 mod platform {
     use serde::{de::DeserializeOwned, Serialize};
@@ -17,7 +20,7 @@ mod platform {
         },
     };
 
-    const LIMIT: usize = 8 * 1024 * 1024;
+    use super::STATE_LIMIT as LIMIT;
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     pub struct ProtectedStore {
