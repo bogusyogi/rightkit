@@ -254,6 +254,13 @@ impl SourceRegistry {
                 Ok(_) => return Err(PlaybackError::NotAllowed),
                 Err(_) => return Err(PlaybackError::Missing),
             }
+        } else {
+            // An explicit path was canonical at registration; a symlink swapped in since is refused.
+            match entry.path.canonicalize() {
+                Ok(now) if now == entry.path => {}
+                Ok(_) => return Err(PlaybackError::NotAllowed),
+                Err(_) => return Err(PlaybackError::Missing),
+            }
         }
         let current = stamp(&entry.path)?;
         if current != entry.stamp {
@@ -309,5 +316,37 @@ impl SourceRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn an_explicit_source_whose_path_became_a_symlink_is_refused() {
+        let dir = std::env::temp_dir().join(format!("playback-source-swap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target.mp4");
+        let link = dir.join("clip.mp4");
+        fs::write(&link, b"first bytes").unwrap();
+        let mut registry = SourceRegistry::new();
+        let id = registry.register(&link).unwrap();
+        let modified = fs::metadata(&link).unwrap().modified().unwrap();
+        fs::write(&target, b"other bytes").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        fs::remove_file(&link).unwrap();
+        symlink(&target, &link).unwrap();
+        let refused = registry.resolve(&id).map(|_| ());
+        let _ = fs::remove_dir_all(&dir);
+        assert!(matches!(refused, Err(PlaybackError::NotAllowed)));
     }
 }
