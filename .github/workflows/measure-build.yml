@@ -1,12 +1,12 @@
 name: measure-build
-run-name: "trial: confined Chrome on macOS"
+run-name: "trial: what diskutil says of a mounted image"
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   trial:
-    name: "confined Chrome ${{ matrix.os }}"
+    name: "disk image ${{ matrix.os }}"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -14,19 +14,13 @@ jobs:
       matrix:
         os: [macos-15, macos-26]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: "26.15.0"
-      - name: Chrome for Testing, as the checks provision it, then five starts
+      - name: Mount an image and ask twice
         run: |
-          set -euo pipefail
-          sw_vers
-          root=$(node --input-type=module -e 'import { managedRoot } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(managedRoot())')
-          export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$root"
-          node scripts/ci/provision-chrome.mjs
-          program=$(node --input-type=module -e 'import { executable, platformKey } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(executable(process.argv[1], platformKey()))' "$root/current")
-          echo "program: $program"
-          CFT_APP="${program%/Contents/MacOS/*}" python3 -I scripts/ci/confined-chrome-trial.py
+          set -uo pipefail
+          sw_vers -productVersion
+          T=$(mktemp -d); mkdir "$T/m"
+          hdiutil create -size 1m -fs HFS+ -volname rk "$T/i.dmg"
+          hdiutil attach -nobrowse -mountpoint "$T/m" "$T/i.dmg"
+          for i in 1 2 3; do /usr/bin/time -p diskutil info -plist "$T/m" > "$T/out" ; grep -A1 -E "BusProtocol|VirtualOrPhysical|MediaName|Ejectable" "$T/out" | tr -d '\n\t'; echo; done
+          echo "startup disk:"; diskutil info -plist / | grep -A1 -E "BusProtocol|VirtualOrPhysical" | tr -d '\n\t'; echo
+          hdiutil detach -force "$T/m"
