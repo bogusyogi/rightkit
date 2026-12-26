@@ -919,12 +919,19 @@ impl MobileRuntime {
                 // Events first: what is waiting is mirrored before the turn publishes more.
                 biased;
                 received = live.recv() => {
-                    unmirrored += match received {
-                        ConduitReceive::Event(_) => 1,
-                        ConduitReceive::Lagged { missed } => missed,
+                    let outcome_published = match received {
+                        ConduitReceive::Event(event) => {
+                            unmirrored += 1;
+                            matches!(event, ProtocolEvent::ToolResultAdded { .. })
+                        }
+                        ConduitReceive::Lagged { missed } => {
+                            unmirrored += missed;
+                            false
+                        }
                         ConduitReceive::Closed => break,
                     };
-                    if unmirrored >= BATCH {
+                    // A tool outcome is an applied effect: it is mirrored now, not at the next batch.
+                    if outcome_published || unmirrored >= BATCH {
                         self.journal_new_events();
                         unmirrored = 0;
                     }
@@ -2186,5 +2193,39 @@ mod long_turn_journal_tests {
             })
             .count();
         assert_eq!(mirrored, 600);
+    }
+
+    #[tokio::test]
+    async fn a_tool_outcome_is_journalled_before_the_turn_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = MobileRuntime::new(tests::config(dir.path().to_path_buf())).unwrap();
+        let turn = async {
+            runtime.conduit.emit(|seq| ProtocolEvent::ToolResultAdded {
+                session_id: "s".into(),
+                seq,
+                created_at: String::new(),
+                result: rightkit_agent_engine_protocol::TranscriptMessage::Tool {
+                    id: "result".into(),
+                    created_at: String::new(),
+                    tool_call_id: "call-1".into(),
+                    summary: "ok".into(),
+                    output: None,
+                    trust: None,
+                    is_error: false,
+                    pinned: false,
+                    process_id: None,
+                },
+            });
+            tokio::task::yield_now().await;
+            let events = runtime.journal.lock().unwrap().replay(0).unwrap();
+            assert!(
+                events.iter().any(|event| matches!(
+                    event.kind,
+                    crate::journal::JournalEventKind::EffectApplied { .. }
+                )),
+                "the applied effect waited for the turn to end"
+            );
+        };
+        runtime.mirroring(turn).await;
     }
 }

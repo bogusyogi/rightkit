@@ -32,6 +32,8 @@
 - Requires `rightkit-agent-orchestration` 0.2.0.
 - Requires `rightkit-llm` 0.9.0.
 - Requires `rightkit-memory-client` 0.3.0.
+- A successful tool result is journalled as soon as it is published, not at the next batch of events. Not compiled.
+- An absolute storageDir outside the app's private folder is no longer described as an app-private path in the error. Not compiled.
 
 ## 0.1.3
 
