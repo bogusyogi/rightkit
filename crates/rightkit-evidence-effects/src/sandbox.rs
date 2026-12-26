@@ -42,6 +42,8 @@ pub enum SandboxMode {
 pub struct SandboxAuthentication {
     pub id: String,
     pub network: bool,
+    /// True only when the profile allows network access.
+    pub network_enabled: bool,
     pub filesystem_scope: Option<String>,
     pub wrapped_executable: String,
     pub wrapped_args: Vec<String>,
@@ -263,6 +265,7 @@ pub fn authenticate(
     Ok(SandboxAuthentication {
         id: format!("sandbox:macos:{digest}"),
         network: true,
+        network_enabled: mode == SandboxMode::AllowNetworkDenyProjectWrite,
         filesystem_scope: Some(filesystem_scope),
         wrapped_executable: sandbox_exec.to_string_lossy().into_owned(),
         wrapped_args,

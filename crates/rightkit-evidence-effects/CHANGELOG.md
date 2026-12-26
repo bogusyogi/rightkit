@@ -10,6 +10,7 @@
 - Fixed (not compiled), Unix: a descendant in a session of its own that keeps a pipe open no longer keeps `run` from returning.
 - Security (not compiled), Windows: arguments of a `.cmd` or `.bat` are quoted by `cmd.exe`'s rules; one holding a line break or NUL is refused.
 - `tokio` and `windows-sys` are the workspace's requirements. No code change. Not compiled.
+- Evidence no longer reports network enabled for runs whose sandbox denies network; it now reports only the runs that allow it. Not compiled.
 
 ## 0.1.4
 

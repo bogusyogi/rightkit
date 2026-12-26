@@ -16,6 +16,28 @@ fn deny_network_profile_wraps_command_and_authenticates() {
     assert!(auth.wrapped_executable.ends_with("sandbox-exec"));
     assert!(auth.wrapped_args.contains(&"/bin/echo".to_string()));
     assert!(auth.network);
+    assert!(!auth.network_enabled);
+}
+
+#[test]
+fn only_the_allow_network_profile_reports_network_enabled() {
+    let root = std::env::temp_dir().join(format!(
+        "rightkit-effects-sandbox-network-enabled-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let cwd = root.to_string_lossy().into_owned();
+    for (mode, enabled) in [
+        (SandboxMode::DenyNetwork, false),
+        (SandboxMode::DenyNetworkDenyProjectWrite, false),
+        (SandboxMode::AllowNetworkDenyProjectWrite, true),
+    ] {
+        let auth = authenticate("/bin/echo", &[], &cwd, mode, &root.join("profiles"))
+            .expect("sandbox-exec is present on macOS CI/dev hosts");
+        assert!(auth.network, "{mode:?} must stay authenticated");
+        assert_eq!(auth.network_enabled, enabled, "{mode:?}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

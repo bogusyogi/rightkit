@@ -135,7 +135,7 @@ impl ExecutionReceipt {
                 network_enabled: request
                     .sandbox
                     .as_ref()
-                    .map(|item| item.network)
+                    .map(|item| item.network_enabled)
                     .unwrap_or(false),
             },
             process_tree: ProcessTreeEvidence {

@@ -23,7 +23,10 @@ pub enum Sensitivity {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SandboxReceipt {
     pub id: String,
+    /// Network policy is enforced for this run (the executor's gate).
     pub network: bool,
+    /// Network access is allowed for this run (reported as evidence).
+    pub network_enabled: bool,
     pub filesystem_scope: Option<String>,
 }
 

@@ -279,6 +279,7 @@ fn authenticate_inner(
     Ok(SandboxAuthentication {
         id: format!("sandbox:macos:gradle-bind-only:{}", &sha[7..]),
         network: true,
+        network_enabled: false,
         filesystem_scope: Some(project.into()),
         wrapped_executable: "/usr/bin/sandbox-exec".into(),
         wrapped_args,
