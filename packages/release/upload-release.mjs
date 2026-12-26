@@ -9,6 +9,7 @@ import { recordPublishedVersion } from "./artifact-storage.mjs";
 import { reportInstalledQa } from "./release-qa-audit.mjs";
 import { retainAfterPublish } from "./publish-retention.mjs";
 import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
+import { needsMacDesktopSession, relayUpload } from "./mac-upload-session.mjs";
 
 const args = process.argv.slice(2);
 let platform = process.platform === "win32" ? "win" : process.platform === "darwin" ? "mac" : process.platform;
@@ -49,6 +50,7 @@ if (platform === "ios") {
   process.exit(await main({ releaseId, configName, apply, dryRun, ...iosBuild }));
 }
 if (apply) fail("--apply is Android and iOS only; win and mac preview with --dry-run");
+if (needsMacDesktopSession()) process.exit(relayUpload({ script: process.argv[1], args }));
 
 let authority;
 try {

@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.49
+- Fix: `upload` for win and mac started over SSH on a Mac runs in the user's logged-in desktop session, where the login keychain holding the upload credentials opens. No secret is handed over, and a run that brings its own token (`CLOUDFLARE_API_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) is not moved.
+- Fix: `publish-local cargo` packages a crate that inherits from the workspace.
+
 ## 0.6.120-rc.48
 - Register `https://github.com/Orthic-Labs/viewright` as public in `ownership-repositories.json` and `ownership-dependency-allowlist.json` after ViewRight's transfer to Orthic-Labs.
 
