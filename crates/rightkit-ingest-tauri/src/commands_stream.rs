@@ -253,10 +253,10 @@ pub async fn subscribe(
             )
         })
         .map_err(|e| format!("spawn engine stream: {e}"))?;
-    crate::commands::run_blocking(&queue, move |queue| {
+    crate::commands::run_blocking(&queue, move |queue| -> Result<SubscribeSnapshot, String> {
         let engine_state = queue.supervisor().lifecycle_state();
         Ok(SubscribeSnapshot {
-            jobs: queue.snapshot(),
+            jobs: queue.snapshot()?,
             engine_state,
         })
     })

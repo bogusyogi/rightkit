@@ -251,24 +251,17 @@ impl Queue {
         result
     }
 
-    pub fn snapshot(&self) -> Vec<JobInfo> {
-        match self
-            .supervisor
+    /// Errors are returned, never an empty list: callers keep their last list instead.
+    pub fn snapshot(&self) -> Result<Vec<JobInfo>, String> {
+        self.supervisor
             .call::<Vec<JobInfo>>(EngineRequest::GetSnapshot)
-        {
-            Ok(v) => v,
-            Err(e) => {
-                // S-7 will migrate this eprintln to structured logging; we
-                // intentionally keep the same line so the migration lands in
-                // one place. Snapshot failures are recoverable — the next
-                // call will see whatever the engine has at that point.
+            .map_err(|e| {
                 eprintln!(
                     "[{}] Queue::snapshot failed: {e:?}",
                     crate::shell_config::config().log_family
                 );
-                Vec::new()
-            }
-        }
+                format!("{e:?}")
+            })
     }
 
     pub fn get_history_page(

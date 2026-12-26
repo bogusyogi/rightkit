@@ -152,7 +152,7 @@ pub async fn cancel_job(id: String, queue: tauri::State<'_, Queue>) -> Result<()
 
 #[tauri::command]
 pub async fn get_jobs(queue: tauri::State<'_, Queue>) -> Result<Vec<JobInfo>, String> {
-    run_blocking(&queue, |queue| Ok(queue.snapshot())).await
+    run_blocking(&queue, |queue| queue.snapshot()).await
 }
 
 /// Cursor-paged history in `sort` order (newest first by default). Pass the
@@ -420,28 +420,5 @@ fn doctor_report(queue: &Queue) -> DoctorReport {
 pub async fn whisper_runtime_status(
     queue: tauri::State<'_, Queue>,
 ) -> Result<WhisperRuntimeStatus, String> {
-    run_blocking(&queue, |queue| Ok(whisper_status_or_fallback(queue))).await
-}
-
-fn whisper_status_or_fallback(queue: &Queue) -> WhisperRuntimeStatus {
-    queue.whisper_runtime_status().unwrap_or_else(|e| {
-        eprintln!(
-            "[{}] whisper runtime status fallback: {e}",
-            crate::shell_config::config().log_family
-        );
-        WhisperRuntimeStatus {
-            os: std::env::consts::OS.to_string(),
-            arch: std::env::consts::ARCH.to_string(),
-            gpu_names: Vec::new(),
-            preferred_backends: Vec::new(),
-            installed_backend: None,
-            cli_path: None,
-            runtime_root: String::new(),
-            model_ok: false,
-            model_path: String::new(),
-            tdt_model_ok: false,
-            tdt_model_path: None,
-            tdt_has_timing: false,
-        }
-    })
+    run_blocking(&queue, |queue| queue.whisper_runtime_status()).await
 }

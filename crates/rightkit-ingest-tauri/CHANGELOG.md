@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+- **Breaking:** `Queue::snapshot` returns `Result<Vec<JobInfo>, String>`; `get_jobs` and `subscribe` return the error instead of an empty job list. Not compiled.
+- Fixed: `whisper_runtime_status` returns an error when the engine probe fails, instead of a status with no backend and no model. Not compiled.
 - Fixed: on Linux the sign-in and cookie-import browsers are found on PATH; before, none was ever found. Not compiled.
 - Fixed: when the sync thread cannot start, sync reports Unavailable and cannot be switched on. Not compiled.
 - Fixed: the yt-dlp cookie import gives up after 60 s and reports a failed import. Not compiled.

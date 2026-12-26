@@ -105,7 +105,7 @@ fn transcribe_saved_media_blocking(id: String, queue: &Queue) -> Result<JobInfo,
             .to_string());
     }
     let row = transcript_row(&id, queue)?;
-    let job = attach_attempt_from_row(&id, &row, &queue.snapshot())?;
+    let job = attach_attempt_from_row(&id, &row, &queue.snapshot()?)?;
     queue.submit(job.clone())?;
     Ok(job)
 }
