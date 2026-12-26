@@ -489,7 +489,7 @@ mod tests {
             .unwrap();
         g.recompute_states();
         assert_eq!(g.get("parent").unwrap().state, TaskState::Split);
-        // Child should not be blocked by Split parent (Split is terminal).
+        // Child stays Blocked: Split is terminal but not Done, so the dependency is unmet.
         assert_eq!(g.get("child").unwrap().state, TaskState::Blocked);
     }
 
