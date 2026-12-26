@@ -202,6 +202,22 @@ fn flag_value<'a>(args: &[&'a str], flag: &str) -> Option<&'a str> {
         .map(|pair| pair[1])
 }
 
+/// Every value of each occurrence of `flag`, up to the next flag, so a second value is seen.
+fn flag_values<'a>(args: &[&'a str], flag: &str) -> Vec<&'a str> {
+    let mut values = Vec::new();
+    let mut inside = false;
+    for arg in args {
+        if *arg == flag {
+            inside = true;
+        } else if arg.starts_with("--") {
+            inside = false;
+        } else if inside {
+            values.push(*arg);
+        }
+    }
+    values
+}
+
 fn has_flag(args: &[&str], flag: &str) -> bool {
     args.iter().any(|arg| *arg == flag)
 }
@@ -219,31 +235,31 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
             spec.argv.iter().map(String::as_str).collect()
         };
 
-    match flag_value(&args, "--tools") {
-        Some("") => {}
-        Some(other) => {
-            return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
-                found: other.to_string(),
-            });
-        }
-        None => {
+    match flag_values(&args, "--tools").as_slice() {
+        [""] => {}
+        [] => {
             return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
                 found: "<missing --tools flag>".to_string(),
+            });
+        }
+        other => {
+            return Err(LaunchPolicyViolation::NativeToolSurfaceEnabled {
+                found: other.join(" "),
             });
         }
     }
 
     let scope = host_names::mcp_tool_scope();
-    match flag_value(&args, "--allowedTools") {
-        Some(found) if found == scope => {}
-        Some(other) => {
-            return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
-                found: other.to_string(),
-            });
-        }
-        None => {
+    match flag_values(&args, "--allowedTools").as_slice() {
+        [found] if *found == scope => {}
+        [] => {
             return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
                 found: "<missing --allowedTools flag>".to_string(),
+            });
+        }
+        other => {
+            return Err(LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
+                found: other.join(" "),
             });
         }
     }
@@ -621,6 +637,25 @@ mod policy_tests {
         let mut launch = claude_launch_for_workspace(dir.path());
         mutate(&mut launch);
         launch
+    }
+
+    #[test]
+    fn a_second_allowed_tool_value_violates_the_delegation_launch_policy() {
+        let launch = tampered_launch(|launch| {
+            let index = launch
+                .argv
+                .iter()
+                .position(|arg| arg == "--allowedTools")
+                .expect("baseline must carry --allowedTools");
+            launch.argv.insert(index + 2, "Bash".to_string());
+        });
+        let violation = enforce_delegation_launch_policy(&launch).unwrap_err();
+        assert_eq!(
+            violation,
+            LaunchPolicyViolation::AllowedToolsNotPinnedToCoderight {
+                found: "mcp__rightkit Bash".to_string()
+            }
+        );
     }
 
     #[test]

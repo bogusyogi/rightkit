@@ -844,9 +844,7 @@ pub fn parse_claude_assistant_tool_uses(line: &str) -> Result<Vec<ClaudeToolUse>
     if value.get("type").and_then(Value::as_str) != Some("assistant") {
         return Ok(Vec::new());
     }
-    let events = rk::StreamParser::new()
-        .parse_line(line)
-        .map_err(map_parse_error)?;
+    let (_, _, events) = parse_events(line)?;
     tool_uses_of(&events)
 }
 

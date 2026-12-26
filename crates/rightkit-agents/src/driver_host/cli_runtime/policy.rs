@@ -277,8 +277,8 @@ impl From<&[CliProviderId]> for RegisteredProviders {
 ///    - default-deny: a child may only spawn another child when
 ///      `policy.max_depth > 1` (the default already permits root →
 ///      child at depth 1, but blocks root → child → grandchild). When
-///      `max_depth <= 1` and `requested.is_some()` is `Some`,
-///      return `PolicyRejection::DepthExceeded`.
+///      `max_depth <= 1` every child request, native fallback included, is
+///      refused with `PolicyRejection`.
 ///    - explicit user instruction cannot override the depth cap; the
 ///      depth cap is the structural safety.
 ///

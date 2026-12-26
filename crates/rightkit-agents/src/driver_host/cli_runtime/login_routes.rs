@@ -217,11 +217,29 @@ fn config_dir_variable(provider: &CliProviderId) -> Option<&'static str> {
 /// error; `None` means the text is safe to log or surface.
 fn find_credential_match(text: &str) -> Option<&'static str> {
     for prefix in CREDENTIAL_DENY_PREFIXES.iter() {
-        if text.contains(prefix) {
+        if occurs_at_token_start(text, *prefix) {
             return Some(*prefix);
         }
     }
     None
+}
+
+/// Whether `prefix` occurs in `text` as a credential: at the start of a token, or inside one (such
+/// as after an escaped line break) when a long body with a digit follows. `risk-based` is neither.
+fn occurs_at_token_start(text: &str, prefix: &str) -> bool {
+    text.match_indices(prefix).any(|(idx, _)| {
+        text[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_alphanumeric())
+            || {
+                let after = &text[idx + prefix.len()..];
+                let end = after
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                    .unwrap_or(after.len());
+                end >= 16 && after[..end].contains(|c: char| c.is_ascii_digit())
+            }
+    })
 }
 
 /// The deny-list of credential prefixes. Membership in this list is
@@ -256,7 +274,16 @@ const CREDENTIAL_DENY_PREFIXES: &[&str] = &[
 /// returned string is safe to log. Returns `Some(redacted)` if any
 /// prefix matched, `None` otherwise.
 pub fn redact_credential_bytes(text: &str) -> Option<String> {
-    let matched = find_credential_match(text)?;
+    find_credential_match(text)?;
+    let mut current = text.to_string();
+    for prefix in CREDENTIAL_DENY_PREFIXES.iter() {
+        current = redact_prefix(&current, prefix);
+    }
+    Some(current)
+}
+
+/// Replace every occurrence of `matched` in `text` and the token body after it.
+fn redact_prefix(text: &str, matched: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(idx) = rest.find(matched) {
@@ -276,7 +303,7 @@ pub fn redact_credential_bytes(text: &str) -> Option<String> {
         rest = &rest[idx + matched.len() + drop..];
     }
     out.push_str(rest);
-    Some(out)
+    out
 }
 
 /// Inspect the ambient environment for any entry in
@@ -564,5 +591,20 @@ mod tests {
         let out = truncate(&long, 10);
         assert!(out.ends_with('\u{2026}'));
         assert!(out.chars().count() <= 11);
+    }
+
+    #[test]
+    fn a_prefix_inside_a_word_is_not_a_credential() {
+        assert_eq!(find_credential_match("risk-based login saved"), None);
+        assert_eq!(find_credential_match("token sk-abc"), Some("sk-"));
+        let escaped = "failed\\nsk-abcdefghij0123456789";
+        assert_eq!(find_credential_match(escaped), Some("sk-"));
+    }
+
+    #[test]
+    fn every_credential_prefix_is_redacted() {
+        let redacted = redact_credential_bytes("sk-abcdefghijklmnop ghp_abcdefghijklmnop").unwrap();
+        assert!(!redacted.contains("sk-"));
+        assert!(!redacted.contains("ghp_"));
     }
 }

@@ -407,9 +407,11 @@ impl AgentRuntimeExecutor for HostNativeExecutor {
         })
     }
 
-    async fn interrupt(&self, handle: &AgentRuntimeHandle) -> Result<(), AgentRuntimeError> {
-        let _ = handle;
-        Ok(())
+    async fn interrupt(&self, _handle: &AgentRuntimeHandle) -> Result<(), AgentRuntimeError> {
+        Err(AgentRuntimeError::new(
+            "not_supported",
+            "a native child agent cannot be interrupted yet",
+        ))
     }
 
     async fn resume(

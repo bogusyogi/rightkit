@@ -10,6 +10,19 @@
 - Security: the approval pipe's name and key come from the system's random source, not the time-based id generator. Not compiled.
 - `vendor_mcp_pipe` also works on macOS and Linux (a Unix socket in a folder only this user can enter), and reads its variable names from the host's prefix (default `RIGHTKIT`, as before). `VendorMcpHandler::pipe_app` names the Windows pipe (default `coderight`, as before). Moved from `rightkit-agent-server`, which now uses it. Not compiled.
 
+- Fixed (not compiled): a session title with a line break or control character is refused by `session_control_frame` as it is by `rename_session`; both use one title check. Not compiled.
+- Changed (not compiled): forking a Claude session streams the copy to the new file, and listing sessions re-reads only the transcripts that changed. Not compiled.
+- Changed (not compiled): an Antigravity turn registers the host's MCP server once per process instead of probing `agy mcp list` on every turn. Not compiled.
+- Changed (not compiled): a probe's stdout is kept up to 4 MiB and the rest is drained, as stderr already was. Not compiled.
+- Fixed (not compiled): a damaged or old-schema Claude harness binding record is skipped, so the other bindings still list. Not compiled.
+- Fixed (not compiled): a locked Claude launch refuses any extra value after `--allowedTools` or `--tools`, not only the first. Not compiled.
+- Fixed (not compiled): a Claude assistant line's tool calls are read with the same fail-closed parser as the stream. Not compiled.
+- Changed (not compiled): a vendor stdout frame is capped at 64 MiB; a longer line is a `cli_process_frame_too_large` error. Not compiled.
+- Fixed (not compiled): a transcript line that is not UTF-8 is counted in `skipped_lines`, and the rest of the file still counts. Not compiled.
+- Fixed (not compiled): interrupting a child native agent returns `not_supported` instead of reporting success. Not compiled.
+- Fixed (not compiled): the login credential check matches a prefix only at the start of a token, and redaction removes every prefix. Not compiled.
+- Fixed (not compiled): the commandcode `models` probe is bounded by the same budget as the other probes. Not compiled.
+
 ## 0.4.0
 
 - rk#2407: a Claude reply's `redacted_thinking` and server tool blocks were dropped, and a line holding only one reached the host as an empty reply. Redacted thinking is now a thinking event with no text, and server or MCP connector calls and their results are tool calls and tool results (the encrypted fields left out). Not compiled.

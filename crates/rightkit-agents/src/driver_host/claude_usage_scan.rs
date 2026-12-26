@@ -76,11 +76,23 @@ pub fn scan_claude_account_usage(accounts: &[ClaudeAccountHome]) -> Vec<ClaudeAc
                 continue;
             }
             row.transcript_files += 1;
-            let Ok(text) = std::fs::read_to_string(&real) else {
+            let Ok(file) = std::fs::File::open(&real) else {
                 continue;
             };
-            for line in text.lines().filter(|line| !line.trim().is_empty()) {
-                match serde_json::from_str::<Value>(line) {
+            // Line by line, so one non-UTF-8 line is counted and the rest still counts.
+            for line in std::io::BufRead::lines(std::io::BufReader::new(file)) {
+                let line = match line {
+                    Ok(line) => line,
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        row.skipped_lines += 1;
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                match serde_json::from_str::<Value>(&line) {
                     Ok(value) => add_line(&mut row, &mut message_keys, &value),
                     Err(_) => row.skipped_lines += 1,
                 }
@@ -146,4 +158,30 @@ fn add_line(
     row.output_tokens += count("output_tokens");
     row.cache_read_input_tokens += count("cache_read_input_tokens");
     row.cache_creation_input_tokens += count("cache_creation_input_tokens");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_non_utf8_line_is_counted_and_the_rest_of_the_file_still_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("projects").join("p");
+        std::fs::create_dir_all(&project).unwrap();
+        let mut bytes = b"\xff\xfe not text\n".to_vec();
+        bytes.extend_from_slice(
+            br#"{"type":"assistant","requestId":"r1","message":{"id":"m1","usage":{"input_tokens":3,"output_tokens":4}}}"#,
+        );
+        bytes.push(b'\n');
+        std::fs::write(project.join("s.jsonl"), bytes).unwrap();
+
+        let rows = scan_claude_account_usage(&[ClaudeAccountHome {
+            account_id: "a".into(),
+            home: dir.path().to_path_buf(),
+        }]);
+        assert_eq!(rows[0].messages, 1);
+        assert_eq!(rows[0].skipped_lines, 1);
+        assert_eq!(rows[0].input_tokens, 3);
+    }
 }

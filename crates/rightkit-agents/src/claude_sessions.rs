@@ -6,14 +6,22 @@
 //! Unverified: the transcript field names, including the `custom-title` line a rename appends,
 //! follow the Agent SDK, not a recorded session.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use serde_json::{json, Value};
 
 const MAX_TITLE_BYTES: usize = 256;
+
+/// A listed summary, keyed by path, modification time and length: a changed file is re-read.
+type SummaryKey = (PathBuf, Option<SystemTime>, u64);
+
+/// The summaries of the last listing only, so a deleted session leaves nothing behind.
+static SUMMARIES: Mutex<BTreeMap<SummaryKey, SavedSession>> = Mutex::new(BTreeMap::new());
 
 /// One saved session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +55,8 @@ pub struct SavedMessage {
 /// recorded that working directory. A missing folder lists nothing; an unreadable transcript
 /// is left out.
 pub fn list_sessions(config_dir: &Path, cwd: Option<&Path>) -> io::Result<Vec<SavedSession>> {
+    let previous = std::mem::take(&mut *summaries());
+    let mut cache = BTreeMap::new();
     let mut sessions = Vec::new();
     for project in project_dirs(config_dir)? {
         let Ok(entries) = fs::read_dir(&project) else {
@@ -63,9 +73,20 @@ pub fn list_sessions(config_dir: &Path, cwd: Option<&Path>) -> io::Result<Vec<Sa
             if check_session_id(id).is_err() {
                 continue;
             }
-            let Ok(session) = summarize(id, &path) else {
+            let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
+            let key = (path.clone(), meta.modified().ok(), meta.len());
+            let session = match previous.get(&key) {
+                Some(hit) => hit.clone(),
+                None => {
+                    let Ok(session) = summarize(id, &path) else {
+                        continue;
+                    };
+                    session
+                }
+            };
+            cache.insert(key, session.clone());
             if cwd.is_some_and(|wanted| {
                 session
                     .cwd
@@ -77,12 +98,17 @@ pub fn list_sessions(config_dir: &Path, cwd: Option<&Path>) -> io::Result<Vec<Sa
             sessions.push(session);
         }
     }
+    *summaries() = cache;
     sessions.sort_by(|a, b| {
         b.modified
             .cmp(&a.modified)
             .then_with(|| a.session_id.cmp(&b.session_id))
     });
     Ok(sessions)
+}
+
+fn summaries() -> MutexGuard<'static, BTreeMap<SummaryKey, SavedSession>> {
+    SUMMARIES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The listing entry of one session.
@@ -117,12 +143,19 @@ pub fn read_session(config_dir: &Path, session_id: &str) -> io::Result<Vec<Saved
     Ok(messages)
 }
 
+/// The title without surrounding spaces, if it is 1 to 256 bytes on one line.
+pub(crate) fn session_title(title: &str) -> Option<&str> {
+    let title = title.trim();
+    let ok =
+        !title.is_empty() && title.len() <= MAX_TITLE_BYTES && !title.chars().any(char::is_control);
+    ok.then_some(title)
+}
+
 /// Give a session a title by appending a `custom-title` line.
 pub fn rename_session(config_dir: &Path, session_id: &str, title: &str) -> io::Result<()> {
-    let title = title.trim();
-    if title.is_empty() || title.len() > MAX_TITLE_BYTES || title.chars().any(char::is_control) {
+    let Some(title) = session_title(title) else {
         return Err(invalid("title must be 1 to 256 bytes on one line"));
-    }
+    };
     let path = find_session(config_dir, session_id)?;
     if !fs::symlink_metadata(&path)?.is_file() {
         return Err(invalid("session transcript is not a regular file"));
@@ -149,21 +182,29 @@ pub fn rename_session(config_dir: &Path, session_id: &str, title: &str) -> io::R
 pub fn fork_session(config_dir: &Path, session_id: &str) -> io::Result<String> {
     let source = find_session(config_dir, session_id)?;
     let new_id = rightkit_agent_engine_protocol::uuid_v7();
-    let mut copy = String::new();
-    for_each_line(&source, |mut line| {
-        if let Some(id) = line.get_mut("sessionId") {
-            *id = Value::String(new_id.clone());
-        }
-        copy.push_str(&line.to_string());
-        copy.push('\n');
-    })?;
     let target = source.with_file_name(format!("{new_id}.jsonl"));
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&target)?;
-    if let Err(error) = file.write_all(copy.as_bytes()) {
-        drop(file);
+    let mut out = io::BufWriter::new(file);
+    let mut failure: Option<io::Error> = None;
+    let read = for_each_line(&source, |mut line| {
+        if let Some(id) = line.get_mut("sessionId") {
+            *id = Value::String(new_id.clone());
+        }
+        if failure.is_none() {
+            if let Err(error) = writeln!(out, "{line}") {
+                failure = Some(error);
+            }
+        }
+    });
+    let written = match failure {
+        Some(error) => Err(error),
+        None => out.flush(),
+    };
+    if let Err(error) = read.and(written) {
+        drop(out);
         let _ = fs::remove_file(&target);
         return Err(error);
     }

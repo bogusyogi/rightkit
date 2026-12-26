@@ -644,20 +644,12 @@ async fn probe_models(
             ),
         ],
     };
-    let adapter = rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter;
-    let mut child = rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(&adapter, spec)
-        .await
-        .map_err(|e| format!("sandboxed model probe failed: {e:?}"))?;
-    let mut bytes = Vec::new();
-    if let Some(mut stdout) = child.take_stdout() {
-        tokio::io::AsyncReadExt::read_to_end(&mut stdout, &mut bytes)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("model probe wait failed: {e:?}"))?;
+    let (status, bytes) = crate::driver_host::binary_lookup::run_bounded_probe(
+        spec,
+        crate::driver_host::binary_lookup::VERSION_PROBE_TIMEOUT,
+        "commandcode models probe",
+    )
+    .await?;
     if status != 0 {
         return Err(format!("models exited with {status}"));
     }

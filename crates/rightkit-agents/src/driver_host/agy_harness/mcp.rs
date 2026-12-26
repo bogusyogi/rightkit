@@ -20,7 +20,9 @@
 //! `agy` invoked outside the host app will also see the host's server, and
 //! the server's workspace follows whatever cwd that `agy` runs in.
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::driver_host::host_names;
@@ -32,6 +34,9 @@ pub const HOST_MCP_SERVER_NAME: &str = "rightkit-agent";
 
 const MCP_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The (agy, host exe) pairs this process has registered, so a turn does not probe agy again.
+static REGISTERED: Mutex<BTreeSet<(PathBuf, PathBuf)>> = Mutex::new(BTreeSet::new());
+
 /// Ensure `agy`'s user-level MCP config contains a stdio server named
 /// [`host_names::mcp_server_name`] launching `host_exe mcp-server`.
 ///
@@ -40,6 +45,20 @@ const MCP_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// failure — binary missing, timeout, nonzero exit, add rejection — is a
 /// typed error; the caller decides whether MCP-less operation is acceptable.
 pub fn ensure_host_mcp_registered(agy_path: &Path, host_exe: &Path) -> Result<(), String> {
+    let key = (agy_path.to_path_buf(), host_exe.to_path_buf());
+    if registered().contains(&key) {
+        return Ok(());
+    }
+    register_once(agy_path, host_exe)?;
+    registered().insert(key);
+    Ok(())
+}
+
+fn registered() -> MutexGuard<'static, BTreeSet<(PathBuf, PathBuf)>> {
+    REGISTERED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn register_once(agy_path: &Path, host_exe: &Path) -> Result<(), String> {
     if host_mcp_is_registered(agy_path)? {
         return Ok(());
     }
