@@ -35,7 +35,8 @@ impl ServiceKey {
         }
     }
 
-    /// A deterministic non-secret diagnostic id for logs and snapshots.
+    /// A non-secret diagnostic id for logs and snapshots, stable within one
+    /// build only: std does not fix the DefaultHasher algorithm across releases.
     pub fn diagnostic_id(&self) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.hash(&mut hasher);
@@ -181,7 +182,7 @@ impl<T> SharedServiceRegistry<T> {
     }
 
     /// Bump `key`'s lease epoch (generation) in place, WITHOUT touching the
-    /// entry's `value` or lease count. San-pattern lease-epoch retention: a
+    /// entry's `value` or lease count. Lease-epoch retention: a
     /// config reload must be observable to callers that revalidate against
     /// `current_epoch` (e.g. the MCP shared single-flight pool) while the
     /// already-dialed connection stays retained rather than being torn down

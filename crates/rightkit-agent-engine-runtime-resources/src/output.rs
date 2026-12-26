@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ static TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Default)]
 pub struct BoundedOutput {
     head: Vec<u8>,
-    tail: Vec<u8>,
+    tail: VecDeque<u8>,
     total_bytes: u64,
 }
 
@@ -23,7 +24,7 @@ impl BoundedOutput {
         let head_remaining = HEAD_BYTES.saturating_sub(self.head.len());
         self.head
             .extend_from_slice(&chunk[..chunk.len().min(head_remaining)]);
-        self.tail.extend_from_slice(chunk);
+        self.tail.extend(chunk);
         if self.tail.len() > TAIL_BYTES {
             let excess = self.tail.len() - TAIL_BYTES;
             self.tail.drain(..excess);
@@ -49,12 +50,12 @@ impl BoundedOutput {
             let tail_start = total.saturating_sub(self.tail.len());
             let mut full = Vec::with_capacity(total);
             full.extend_from_slice(&self.head[..self.head.len().min(tail_start)]);
-            full.extend_from_slice(&self.tail);
+            full.extend(self.tail.iter());
             return full;
         }
         let mut preview = self.head.clone();
         preview.extend_from_slice(b"\n\n[output truncated; tail follows]\n\n");
-        preview.extend_from_slice(&self.tail);
+        preview.extend(self.tail.iter());
         preview
     }
 }
@@ -119,14 +120,20 @@ impl OutputSpool {
     pub fn finish(mut self, truncated_preview: bool) -> io::Result<SpoolRef> {
         let id = std::mem::take(&mut self.hasher).finalize();
         let mut segments = Vec::with_capacity(self.segments.len());
-        for (index, mut segment) in self.segments.drain(..).enumerate() {
-            segment.file.flush()?;
-            segment.file.sync_all()?;
+        // Unpublished segments stay in `self.segments` so Drop removes their temps.
+        while !self.segments.is_empty() {
+            let index = segments.len();
+            let mut segment = self.segments.remove(0);
+            let synced = segment.file.flush().and_then(|()| segment.file.sync_all());
+            if let Err(error) = synced {
+                let _ = fs::remove_file(&segment.temp);
+                return Err(error);
+            }
             drop(segment.file);
             let published = self.root.join(format!("{id}.{index}"));
             // Content-addressed, exclusive publish (durable: syncs the file and
             // the directory). An existing identical segment wins.
-            match rightkit_fs::publish_file_with(
+            let outcome: io::Result<()> = match rightkit_fs::publish_file_with(
                 &segment.temp,
                 &published,
                 rightkit_fs::AtomicWriteOptions {
@@ -134,9 +141,13 @@ impl OutputSpool {
                     ..rightkit_fs::AtomicOptions::default().into()
                 },
             ) {
-                Ok(()) => {}
-                Err(rightkit_fs::FsError::AlreadyExists(_)) => fs::remove_file(&segment.temp)?,
-                Err(error) => return Err(error.into()),
+                Ok(()) => Ok(()),
+                Err(rightkit_fs::FsError::AlreadyExists(_)) => fs::remove_file(&segment.temp),
+                Err(error) => Err(error.into()),
+            };
+            if let Err(error) = outcome {
+                let _ = fs::remove_file(&segment.temp);
+                return Err(error);
             }
             segments.push(published);
         }
@@ -179,6 +190,8 @@ impl Drop for OutputSpool {
     }
 }
 
+/// The path a spool's segments share: segment `n` is this path with `.n` appended. No file has the
+/// bare path itself.
 pub fn spool_path(root: &Path, reference: &SpoolRef) -> PathBuf {
     root.join(&reference.id)
 }
