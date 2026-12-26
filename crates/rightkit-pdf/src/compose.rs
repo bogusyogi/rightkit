@@ -2365,7 +2365,7 @@ mod tests {
             Ok(ResolvedPdfFont {
                 id: self.id.to_string(),
                 family: "Test Font".to_string(),
-                bytes: self.bytes.clone(),
+                bytes: std::sync::Arc::from(self.bytes.clone()),
                 face_index: 0,
                 embeddable: true,
                 subsettable: true,

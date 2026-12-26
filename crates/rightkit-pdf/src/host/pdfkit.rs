@@ -985,16 +985,16 @@ impl HostBackend for PdfKitBackend {
         Ok(())
     }
 
-    fn release(&self, view: ViewId, restore_focus: bool) {
+    fn release(&self, view: ViewId, restore_focus: bool) -> bool {
         if main_thread().is_err() {
-            // Objects must be released on the main thread. The host's callers dispatch there; a
-            // call from elsewhere leaves the record in place for a later release rather than
-            // touching AppKit off-thread.
-            return;
+            // Objects must be released on the main thread. A call from elsewhere leaves the record
+            // in place and reports it, rather than touching AppKit off-thread.
+            return false;
         }
         let removed = lock(&self.inner).remove(&view.0);
         if let Some(record) = removed {
             unsafe { release_record(record, restore_focus) };
         }
+        true
     }
 }

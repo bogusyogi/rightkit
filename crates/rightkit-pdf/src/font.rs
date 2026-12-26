@@ -28,7 +28,7 @@
 //! repository paths or separately packaged native resources.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::model::{
     GlyphId, PdfEditError, PdfFontCatalogEntry, PdfFontResolver, PdfFontSource, ResolvedPdfFont,
@@ -46,7 +46,7 @@ struct BundledFontEntry {
     family: String,
     postscript_name: Option<String>,
     style: String,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     face_index: u32,
 }
 
@@ -58,6 +58,8 @@ pub struct FontCatalog {
     bundled: Vec<BundledFontEntry>,
     // System rows are read from the font files once; the database never changes after this.
     system_rows: OnceLock<Vec<PdfFontCatalogEntry>>,
+    // Each system face's font program, read once and shared by every later resolve of it.
+    system_bytes: Mutex<BTreeMap<fontdb::ID, Arc<[u8]>>>,
 }
 
 impl FontCatalog {
@@ -71,6 +73,7 @@ impl FontCatalog {
             db,
             bundled,
             system_rows: OnceLock::new(),
+            system_bytes: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -177,6 +180,24 @@ impl FontCatalog {
     }
 }
 
+impl FontCatalog {
+    /// The face's font program, read once per face so every later resolve shares the buffer.
+    fn shared_face_bytes(&self, id: fontdb::ID) -> Option<Arc<[u8]>> {
+        let mut cache = self
+            .system_bytes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(bytes) = cache.get(&id) {
+            return Some(Arc::clone(bytes));
+        }
+        let bytes = self
+            .db
+            .with_face_data(id, |data, _| Arc::<[u8]>::from(data))?;
+        cache.insert(id, Arc::clone(&bytes));
+        Some(bytes)
+    }
+}
+
 impl PdfFontResolver for FontCatalog {
     fn resolve(&self, id: &str) -> Result<ResolvedPdfFont, PdfEditError> {
         if let Some(bundled) = self.bundled.iter().find(|entry| entry.id == id) {
@@ -186,7 +207,7 @@ impl PdfFontResolver for FontCatalog {
             return Ok(ResolvedPdfFont {
                 id: bundled.id.clone(),
                 family: bundled.family.clone(),
-                bytes: bundled.bytes.clone(),
+                bytes: Arc::clone(&bundled.bytes),
                 face_index: bundled.face_index,
                 embeddable,
                 subsettable,
@@ -195,29 +216,35 @@ impl PdfFontResolver for FontCatalog {
 
         // System lookup mirrors `list_entries`' id scheme (`system_font_id(family)`), so a catalog
         // id round-trips back to the first face fontdb reports for that family.
-        for face in self.db.faces() {
-            let Some(family) = display_family(face) else {
-                continue;
-            };
-            if system_font_id(&family) != id {
-                continue;
-            }
-            let resolved = self.db.with_face_data(face.id, |bytes, face_index| {
-                let (embeddable, subsettable) = ttf_parser::Face::parse(bytes, face_index)
+        // Ids saved before non-Latin families got their hex suffix still resolve through the old slug.
+        for legacy in [false, true] {
+            for face in self.db.faces() {
+                let Some(family) = display_family(face) else {
+                    continue;
+                };
+                let face_id = if legacy {
+                    legacy_system_font_id(&family)
+                } else {
+                    system_font_id(&family)
+                };
+                if face_id != id {
+                    continue;
+                }
+                let Some(bytes) = self.shared_face_bytes(face.id) else {
+                    continue;
+                };
+                let (embeddable, subsettable) = ttf_parser::Face::parse(&bytes, face.index)
                     .ok()
                     .map(|f| face_embedding_permissions(&f))
                     .unwrap_or((false, false));
-                ResolvedPdfFont {
+                return Ok(ResolvedPdfFont {
                     id: id.to_string(),
-                    family: family.clone(),
-                    bytes: bytes.to_vec(),
-                    face_index,
+                    family,
+                    bytes,
+                    face_index: face.index,
                     embeddable,
                     subsettable,
-                }
-            });
-            if let Some(resolved) = resolved {
-                return Ok(resolved);
+                });
             }
         }
 
@@ -300,9 +327,18 @@ fn display_family(face: &fontdb::FaceInfo) -> Option<String> {
 }
 
 /// Stable catalog id for a system family. Deliberately not the raw family string (§7.2: "Font ID,
-/// not family label, crosses Save boundary") — this keeps ids filesystem/JSON-key friendly and
-/// collision-free-in-practice for typical family names.
+/// not family label, crosses Save boundary"). A non-ASCII family also carries its UTF-8 bytes in
+/// hex, so two different non-Latin names never share an id.
 fn system_font_id(family: &str) -> String {
+    if family.is_ascii() {
+        return legacy_system_font_id(family);
+    }
+    let hex: String = family.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("{}-{hex}", legacy_system_font_id(family))
+}
+
+/// The id every family had before [`system_font_id`]'s hex suffix; non-ASCII letters all became `-`.
+fn legacy_system_font_id(family: &str) -> String {
     let slug: String = family
         .chars()
         .map(|c| {
@@ -367,7 +403,7 @@ fn discover_bundled_fonts() -> Vec<BundledFontEntry> {
         family,
         postscript_name,
         style,
-        bytes,
+        bytes: Arc::from(bytes),
         face_index: 0,
     }]
 }
@@ -649,7 +685,7 @@ mod tests {
         let resolved = ResolvedPdfFont {
             id: "test-font".to_string(),
             family: "Test Font".to_string(),
-            bytes: bytes.clone(),
+            bytes: Arc::from(bytes.clone()),
             face_index: 0,
             embeddable: true,
             subsettable: true,
@@ -714,7 +750,7 @@ mod tests {
             family: "Test Serif".to_string(),
             postscript_name: Some("TestSerif-Regular".to_string()),
             style: "Regular".to_string(),
-            bytes: installable_font(),
+            bytes: Arc::from(installable_font()),
             face_index: 0,
         };
         let catalog = FontCatalog::from_parts(fontdb::Database::new(), vec![bundled]);
@@ -735,14 +771,14 @@ mod tests {
             family: "Test Serif".to_string(),
             postscript_name: None,
             style: "Regular".to_string(),
-            bytes: bytes.clone(),
+            bytes: Arc::from(bytes.clone()),
             face_index: 0,
         };
         let catalog = FontCatalog::from_parts(fontdb::Database::new(), vec![bundled]);
         let resolved = catalog
             .resolve("test-serif")
             .expect("bundled font resolves");
-        assert_eq!(resolved.bytes, bytes);
+        assert_eq!(&*resolved.bytes, bytes.as_slice());
         assert!(resolved.embeddable);
     }
 
@@ -816,6 +852,48 @@ mod tests {
         assert_eq!(system_font_id("Arial"), "system-arial");
         assert_eq!(system_font_id("Source Serif 4"), "system-source-serif-4");
         assert_eq!(system_font_id("Arial"), system_font_id("Arial"));
+    }
+
+    fn system_face(family: &str) -> fontdb::FaceInfo {
+        fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::Binary(Arc::new(vec![0u8; 16])),
+            index: 0,
+            families: vec![(family.to_string(), fontdb::Language::English_UnitedStates)],
+            post_script_name: family.to_string(),
+            style: fontdb::Style::Normal,
+            weight: fontdb::Weight::NORMAL,
+            stretch: fontdb::Stretch::Normal,
+            monospaced: false,
+        }
+    }
+
+    #[test]
+    fn distinct_non_latin_families_get_distinct_ids_and_faces() {
+        let mut db = fontdb::Database::new();
+        db.push_face_info(system_face("甲乙"));
+        db.push_face_info(system_face("丙丁"));
+        let catalog = FontCatalog::from_parts(db, Vec::new());
+        let first = catalog
+            .resolve(&system_font_id("甲乙"))
+            .expect("first family resolves");
+        let second = catalog
+            .resolve(&system_font_id("丙丁"))
+            .expect("second family resolves");
+        assert_ne!(first.id, second.id);
+        assert_eq!(first.family, "甲乙");
+        assert_eq!(second.family, "丙丁");
+    }
+
+    #[test]
+    fn repeated_resolves_of_a_system_face_share_one_buffer() {
+        let mut db = fontdb::Database::new();
+        db.push_face_info(system_face("Shared Serif"));
+        let catalog = FontCatalog::from_parts(db, Vec::new());
+        let id = system_font_id("Shared Serif");
+        let first = catalog.resolve(&id).expect("first resolve");
+        let second = catalog.resolve(&id).expect("second resolve");
+        assert!(Arc::ptr_eq(&first.bytes, &second.bytes));
     }
 
     #[test]

@@ -84,8 +84,9 @@ pub(crate) trait HostBackend: Send + Sync {
     /// webview when the view had it, clear the selection.
     fn park(&self, view: ViewId) -> Result<(), HostError>;
 
-    /// Release a view, parked or active. Never fails; an unknown id is ignored.
-    fn release(&self, view: ViewId, restore_focus: bool);
+    /// Release a view, parked or active. `false` when it cannot be released now (off the main
+    /// thread), and the host then keeps the view. An unknown id is already released: `true`.
+    fn release(&self, view: ViewId, restore_focus: bool) -> bool;
 }
 
 /// The backend of a platform with no native PDF view.
@@ -138,5 +139,7 @@ impl HostBackend for UnsupportedBackend {
         Err(HostError::Unsupported)
     }
 
-    fn release(&self, _view: ViewId, _restore_focus: bool) {}
+    fn release(&self, _view: ViewId, _restore_focus: bool) -> bool {
+        true
+    }
 }

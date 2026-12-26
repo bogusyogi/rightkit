@@ -817,9 +817,17 @@ impl PdfHost {
         outbox.push_back(event);
     }
 
-    /// Release one view natively, count it, and record why. Never call it with the table locked.
+    /// Release one view natively, count it, and record why. A view the backend refuses stays
+    /// tracked as parked, for a later sweep, and is not counted. Never call it with the table locked.
     fn release_slot(&self, slot: &Slot, restore_focus: bool, reason: &str) {
-        self.backend.release(slot.view, restore_focus);
+        if !self.backend.release(slot.view, restore_focus) {
+            let parked_at = self.now();
+            self.table().parked.push(Parked {
+                slot: slot.clone(),
+                parked_at,
+            });
+            return;
+        }
         self.released.fetch_add(1, Ordering::Relaxed);
         self.emit(slot, ResourcePhase::Released, reason);
     }
@@ -1288,5 +1296,76 @@ impl std::fmt::Debug for PdfHost {
             .field("supported", &self.supported())
             .field("counts", &self.counts())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A backend that refuses every release, as a call from off the main thread does.
+    struct RefusingBackend;
+
+    impl HostBackend for RefusingBackend {
+        fn supported(&self) -> bool {
+            true
+        }
+        fn open(&self, _request: &BackendOpen<'_>) -> Result<(ViewId, ViewState), HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn update(
+            &self,
+            _view: ViewId,
+            _parent: &NativeParent,
+            _request: &UpdateRequest,
+        ) -> Result<ViewState, HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn state(&self, _view: ViewId) -> Result<ViewState, HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn find(
+            &self,
+            _view: ViewId,
+            _query: &FindQuery<'_>,
+            _pick: &dyn Fn(usize) -> usize,
+        ) -> Result<(usize, Option<usize>), HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn clear_find(&self, _view: ViewId) -> Result<(), HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn print(&self, _view: ViewId) -> Result<bool, HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn is_encrypted(&self, _view: ViewId) -> bool {
+            false
+        }
+        fn park(&self, _view: ViewId) -> Result<(), HostError> {
+            Err(HostError::Unsupported)
+        }
+        fn release(&self, _view: ViewId, _restore_focus: bool) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_view_the_backend_refuses_to_release_stays_tracked_and_uncounted() {
+        let host = PdfHost::with_backend(Box::new(RefusingBackend), HostConfig::default());
+        let slot = Slot {
+            window: "main".to_string(),
+            owner: "owner".to_string(),
+            path: "a.pdf".to_string(),
+            identity: None,
+            generation: 1,
+            view: ViewId(7),
+        };
+        host.table()
+            .active
+            .insert("main".to_string(), Active { slot, find: None });
+        host.release_window("main");
+        let counts = host.counts();
+        assert_eq!(counts.released, 0);
+        assert_eq!(counts.active + counts.parked, 1);
     }
 }

@@ -27,6 +27,7 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -940,8 +941,8 @@ pub struct ResolvedPdfFont {
     #[allow(dead_code)] // documented identity per §7.2; current callers key off `family` instead.
     pub id: String,
     pub family: String,
-    /// Raw font-program bytes (TrueType/OpenType), suitable for `ttf_parser::Face::parse`.
-    pub bytes: Vec<u8>,
+    /// Raw font-program bytes (TrueType/OpenType), suitable for `ttf_parser::Face::parse`. Shared, not copied.
+    pub bytes: Arc<[u8]>,
     /// Face index within `bytes`, for font collections (`.ttc`); `0` for a single-face file.
     pub face_index: u32,
     #[allow(dead_code)] // callers re-derive this via `face_embedding_permissions` before use.

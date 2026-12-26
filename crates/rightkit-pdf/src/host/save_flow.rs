@@ -538,11 +538,10 @@ pub trait SaveHost {
     /// Replaces the file at `path` atomically. `false` when nothing was saved.
     fn write(&self, path: &str, bytes: &[u8]) -> bool;
     /// A save over the source: [`write`](Self::write), refused when the file at `path` no longer
-    /// has `expected_sha256`. A host that can compare at the moment of replacing overrides this;
-    /// by default only the check made before the write applies.
-    fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
-        let _ = expected_sha256;
-        self.write(path, bytes)
+    /// has `expected_sha256`. A host must override this to save over its source; by default the
+    /// save is refused, since a plain `write` cannot check the file at the moment of replacement.
+    fn write_over(&self, _path: &str, _bytes: &[u8], _expected_sha256: &str) -> bool {
+        false
     }
     /// Called after a successful write.
     fn written(&self, path: &Path);
@@ -860,6 +859,45 @@ mod tests {
         assert_eq!(
             std::fs::read(&fixture.source).expect("read back"),
             b"theirs"
+        );
+    }
+
+    /// A host that implements only `write`, so it has no checked replacement of its own.
+    struct WriteOnlyHost {
+        root: PathBuf,
+        writes: RefCell<usize>,
+    }
+
+    impl SaveHost for WriteOnlyHost {
+        fn authorize_write(&self, target: &str) -> Option<String> {
+            Path::new(target)
+                .starts_with(&self.root)
+                .then(|| target.to_string())
+        }
+        fn read_source(&self, source_path: &str) -> Result<Vec<u8>, PdfEditError> {
+            read(Path::new(source_path))
+        }
+        fn write(&self, path: &str, bytes: &[u8]) -> bool {
+            *self.writes.borrow_mut() += 1;
+            std::fs::write(path, bytes).is_ok()
+        }
+        fn written(&self, _path: &Path) {}
+    }
+
+    #[test]
+    fn a_host_without_a_checked_write_over_cannot_save_over_its_source() {
+        let fixture = Fixture::new("write-only");
+        let store = PdfSaveTokenStore::default();
+        let staged = fixture.stage(&store);
+        let host = WriteOnlyHost {
+            root: fixture.host.root.clone(),
+            writes: RefCell::new(0),
+        };
+        assert!(commit_save(&store, &staged.token, None, &host, &silent).is_err());
+        assert_eq!(*host.writes.borrow(), 0);
+        assert_eq!(
+            std::fs::read(&fixture.source).expect("read back"),
+            fixture.original
         );
     }
 

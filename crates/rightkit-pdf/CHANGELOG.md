@@ -58,6 +58,11 @@
 - A file is checked only with the removed text: `verify_redacted_against` and `host::redact_apply::verify_saved_against`. `verify_redacted` and `verify_saved` keep their signatures, are deprecated and return `NeedsRemovedText`. `host::save_flow::verify_redacted_file` checks only a candidate prepared by the same process and refuses any other file.
 - New: `RedactOutcome::removed_text`, `RemovedText`, `RedactReport::signatures_invalidated`; `RedactError` has `UnreadableStream`, `UnsupportedFont`, `UnsupportedImage`, `ImageBudget`, `FieldRepeats`, `NeedsRemovedText`, `ClipInUse` and `HiddenContent`. The `redact` feature now needs `subsetter`, `ttf-parser` and `image`.
 - **Redact again, from the original, any file made with an earlier version.**
+- Fixed: a PDF text extraction that runs past 60 seconds returns a timeout instead of holding its caller; the parser thread is not stopped. **Breaking:** `ExtractError` has a new `TimedOut` variant. Not compiled.
+- Fixed: each system font face is read once and every resolve shares its bytes. **Breaking:** `ResolvedPdfFont::bytes` is `Arc<[u8]>`, not `Vec<u8>`. Not compiled.
+- Fixed: two non-Latin system families get different catalog ids and resolve to their own faces; ids saved before this still resolve. Non-Latin family ids change in the list. Not compiled.
+- Fixed: a `SaveHost` that implements only `write` refuses a save over its source instead of overwriting a file another program changed. **Breaking:** such a host must override `write_over`. Not compiled.
+- Fixed: a view the backend cannot release off the main thread stays tracked as parked and is not counted as released. Not compiled.
 
 ## 0.3.10
 
