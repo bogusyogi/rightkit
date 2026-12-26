@@ -28,6 +28,13 @@
 - Security (not compiled): the file tool never deletes, trashes or moves the workspace folder itself, approved or not.
 - **Breaking:** the `github` tool takes its API address from `ToolContext::github_api_base` (https only, default github.com), no longer from a `base_url` argument.
 - What the candidate holds on top of the published 0.3.1.
+- Dev tunnel stop and status now find a tunnel started by another tool instance in the same session. Not compiled.
+- A write or edit is refused, not recorded over an earlier unknown receipt, when the session's receipts cannot be read. Not compiled.
+- GitHub tool: owner and repo must be plain names, and path, branch, ref and state values are encoded so they cannot reach another endpoint. Not compiled.
+- Cloud endpoint check reports reachable only when the credential is accepted; a 401 or 403 is not reachable. Not compiled.
+- Computer tool results no longer repeat the screenshot as base64 text; the image is attached once. Not compiled.
+- git_diff reports files over 1 MiB as binary instead of loading them into the diff. Not compiled.
+- LFS object IDs must be lowercase hex, as the LFS spec requires; uppercase IDs are refused. Not compiled.
 
 ## 0.3.1
 - Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.

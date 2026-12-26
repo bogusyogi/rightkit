@@ -1027,10 +1027,6 @@ impl FileService {
         self.finish_intent(intent, snapshot)
     }
 
-    fn batch_failure_injected(&self, _committed: usize) -> bool {
-        false
-    }
-
     /// EFF-006 qualification fault hook: die for real after N committed
     /// mutations, with the journal still recording `prepared`.
     ///
@@ -1169,23 +1165,6 @@ impl FileService {
             // EFF-006: real process death between a durable `prepared` journal
             // and its partial/complete settlement.
             Self::eff006_qualification_fault(committed);
-            if self.batch_failure_injected(committed) {
-                let failure = format!(
-                    "injected batch failure after {committed} of {} commit(s)",
-                    entries.len()
-                );
-                let receipt =
-                    self.finish_partial_batch_receipt(journal_id, receipts, lock_paths, failure);
-                let _ = self.persist_batch_journal(
-                    workspace_root,
-                    journal_id,
-                    "partial",
-                    entries,
-                    Some(&receipt),
-                );
-                return Err(BatchMutationFailure { receipt });
-            }
-
             match self.commit_batch_entry_locked(entry, workspace_root) {
                 Ok(mutation) => {
                     receipts[index].outcome = BatchEntryOutcome::Committed;
@@ -1791,7 +1770,7 @@ struct FileStat {
     /// text, `None` for non-file entries (directories/symlinks) where the
     /// question does not apply.
     is_binary: Option<bool>,
-    /// ENG-19: `true` when the file is larger than [`LARGE_FILE_BYTES`] â€”
+    /// ENG-19: `true` when the file is larger than [`LARGE_FILE_BYTES`] —
     /// callers should treat full-content reads/diffs as unsupported for
     /// this entry and fall back to a capped preview instead.
     oversized: bool,
@@ -1809,12 +1788,6 @@ const BINARY_SNIFF_SAMPLE_BYTES: usize = 8192;
 /// route to a capped preview instead of a full diff.
 pub const LARGE_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
-/// Sniff whether `bytes` looks binary: a NUL byte anywhere in the sample, or
-/// a high proportion of non-printable, non-whitespace control bytes, is
-/// treated as binary. This is the same class of heuristic Git and most
-/// editors use (NUL-byte presence is the primary signal); it deliberately
-/// stays conservative rather than fully decoding as UTF-8, since tools call
-/// this on a small head sample, not the whole file.
 /// EFF-006: what an orphaned journal entry's path looks like NOW.
 ///
 /// A `prepared` journal proves only that the batch was about to start. It is
@@ -1995,6 +1968,12 @@ pub fn recover_mutation_journals(
     Ok(reconciliations)
 }
 
+/// Sniff whether `bytes` looks binary: a NUL byte anywhere in the sample, or
+/// a high proportion of non-printable, non-whitespace control bytes, is
+/// treated as binary. This is the same class of heuristic Git and most
+/// editors use (NUL-byte presence is the primary signal); it deliberately
+/// stays conservative rather than fully decoding as UTF-8, since tools call
+/// this on a small head sample, not the whole file.
 pub fn sniff_binary(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -2013,7 +1992,7 @@ pub fn sniff_binary(bytes: &[u8]) -> bool {
 
 /// Read up to [`BINARY_SNIFF_SAMPLE_BYTES`] from the start of `path` and
 /// classify it via [`sniff_binary`]. Returns `Ok(None)` for anything that
-/// isn't a plain, readable file (directories, unreadable entries) â€” callers
+/// isn't a plain, readable file (directories, unreadable entries) — callers
 /// should treat that as "not applicable", not "confirmed text".
 fn sniff_binary_file(path: &Path) -> Option<bool> {
     let mut file = File::open(path).ok()?;

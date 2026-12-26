@@ -19,12 +19,6 @@
 //! file allowlist. `ToolContext::session_id` (already a public field every
 //! tool receives) is enough to key into this registry.
 //!
-//! NOTE (integration): this module must be declared with `pub mod
-//! effect_receipt_store;` in `engine/crates/tools/src/lib.rs` before
-//! `write_file.rs`, `edit_file.rs`, `multi_edit.rs`, and `undo_edit.rs` can
-//! reference `crate::effect_receipt_store::*`. That line is outside this
-//! lane's exclusive file allowlist; see the dispatch report for this lane.
-//!
 //! Crash safety (EFX-2, rightkit#2106). A mutating tool calls [`begin_effect`] before it touches
 //! the file and [`finish_effect`] after. `begin_effect` stores the receipt with
 //! [`EffectResult::Unknown`]; with a durable sink installed it is on disk before the effect is
@@ -134,6 +128,11 @@ struct SessionLedger {
 }
 
 impl SessionLedger {
+    /// A new id is only safe once the durable receipts are known, or a stored id is reused.
+    fn may_allocate(&self, durable: bool) -> bool {
+        !durable || self.hydrated
+    }
+
     /// Put the durable receipts under the ones recorded in memory before the read.
     fn absorb(&mut self, loaded: Vec<EffectReceipt>) {
         let next = loaded.iter().map(|r| r.id + 1).max().unwrap_or(0);
@@ -215,6 +214,13 @@ pub async fn begin_effect(
     summary: impl Into<String>,
 ) -> Result<u64, String> {
     hydrate(session_id).await;
+    let durable = SINK.get().is_some();
+    if !with_ledger(session_id, |ledger| ledger.may_allocate(durable)) {
+        return Err(
+            "effect receipts could not be read from the session store; the effect is not attempted"
+                .to_string(),
+        );
+    }
     let receipt = with_ledger(session_id, |ledger| {
         let id = ledger.next_id;
         ledger.next_id += 1;
@@ -648,5 +654,14 @@ mod ledger_tests {
         assert_eq!(stored.id, id);
         assert!(stored.summary.len() <= MAX_SUMMARY_BYTES + 32);
         retire_session_effects(session).await;
+    }
+
+    #[test]
+    fn a_new_id_waits_until_the_stored_receipts_are_read() {
+        let mut ledger = SessionLedger::default();
+        assert!(!ledger.may_allocate(true));
+        assert!(ledger.may_allocate(false));
+        ledger.absorb(Vec::new());
+        assert!(ledger.may_allocate(true));
     }
 }

@@ -1076,7 +1076,7 @@ mod tests {
         )
         .await;
         assert!(d.calls.lock().unwrap().is_empty());
-        assert!(r.is_error || r.content == r#""blocked""#, "{}", r.content);
+        assert_eq!(r.content, r#""blocked""#);
     }
 
     #[test]

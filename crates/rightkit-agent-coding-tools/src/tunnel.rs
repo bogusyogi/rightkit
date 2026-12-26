@@ -540,7 +540,7 @@ pub(crate) fn take_exposure(session_id: &str, provider: &str) -> Option<TunnelHa
         .map(|e| e.handle)
 }
 
-fn peek_exposure(session_id: &str, provider: &str) -> Option<TunnelHandle> {
+pub(crate) fn peek_exposure(session_id: &str, provider: &str) -> Option<TunnelHandle> {
     let registry = SESSION_EXPOSURES.lock().expect("tunnel exposure lock");
     registry
         .get(session_id)?

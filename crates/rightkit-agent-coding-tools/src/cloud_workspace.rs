@@ -452,21 +452,8 @@ pub fn disclosure_for(target: ExecutionTarget) -> ExecutionTargetDisclosure {
 }
 
 // ---------------------------------------------------------------------
-// Integration gaps (out of this lane's file allowlist):
-//
-// - This module is not declared in `engine/crates/tools/src/lib.rs`
-//   (`pub mod cloud_workspace;`), so nothing outside this file can `use` it
-//   yet.
-// - No tool wraps these functions for registration in
-//   `engine/crates/tools/src/registry/registry_impl.rs`, so the agent loop
-//   cannot call "provision a cloud workspace" / "start a cloud run" /
-//   "get target disclosure" as a tool today.
-// - `engine_tool_dispatch_concurrent.rs` dispatches *local* tool-call
-//   futures only; it has no SSE/long-poll client for a *remote* cloud
-//   endpoint's event stream to reconnect. `resume_events_since` is the
-//   resumption primitive such a client would call with its last-seen
-//   cursor — wiring an actual transport onto it is a follow-up once one
-//   exists.
+// Not registered as an agent tool: the agent loop cannot call these functions.
+// The server crate exposes them over HTTP.
 // ---------------------------------------------------------------------
 
 #[cfg(test)]

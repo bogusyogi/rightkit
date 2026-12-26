@@ -373,17 +373,6 @@ pub(crate) fn preferred_line_ending(lines: &[(&str, Option<LineEnding>)]) -> Lin
         .unwrap_or(LineEnding::Lf)
 }
 
-/// Find a bounded near-match for an unsuccessful edit without changing content.
-///
-/// This mirrors aider's diagnostic-only sliding-window suggestion: a candidate
-/// must reach a 0.6 similarity threshold, then returns nearby real file lines
-/// so callers can retry with exact text. It is deliberately not part of any
-/// matching rung, so it can never widen an edit's mutation authority.
-#[allow(dead_code)]
-pub(crate) fn nearest_content_suggestion(content: &str, old_string: &str) -> Option<String> {
-    nearest_content_match(content, old_string).map(|candidate| candidate.suggestion)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NearestContentMatch {
     pub start_line: usize,
@@ -392,6 +381,12 @@ pub(crate) struct NearestContentMatch {
     pub suggestion: String,
 }
 
+/// Find a bounded near-match for an unsuccessful edit without changing content.
+///
+/// This mirrors aider's diagnostic-only sliding-window suggestion: a candidate
+/// must reach a 0.6 similarity threshold, then returns nearby real file lines
+/// so callers can retry with exact text. It is deliberately not part of any
+/// matching rung, so it can never widen an edit's mutation authority.
 pub(crate) fn nearest_content_diagnostic(content: &str, old_string: &str) -> Option<String> {
     nearest_content_match(content, old_string).map(|candidate| {
         format!(

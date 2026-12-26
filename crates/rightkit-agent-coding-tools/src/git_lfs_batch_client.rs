@@ -220,7 +220,7 @@ async fn request_batch(
 /// path construction below safe against a malformed/hostile server
 /// response.
 fn is_valid_sha256_oid(oid: &str) -> bool {
-    oid.len() == 64 && oid.chars().all(|c| c.is_ascii_hexdigit())
+    oid.len() == 64 && oid.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
 /// The download address, which must be HTTPS: the request carries server-supplied headers.
@@ -502,5 +502,6 @@ mod tests {
         assert!(!is_valid_sha256_oid("short"));
         assert!(!is_valid_sha256_oid(&"g".repeat(64)));
         assert!(is_valid_sha256_oid(VALID_OID));
+        assert!(!is_valid_sha256_oid(&VALID_OID.to_ascii_uppercase()));
     }
 }

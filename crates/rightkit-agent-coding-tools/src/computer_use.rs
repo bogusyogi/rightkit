@@ -97,11 +97,28 @@ async fn screenshot_block() -> Result<(String, String), String> {
         "data:image/png;base64,{}",
         rightkit_crypto::base64_encode(&png)
     );
-    let block = format!(
-        "[image-block]\npath: screen\nsize: {} bytes\nmime: image/png\ndimensions: {geometry}\ndata_url: {data_url}",
-        png.len(),
-    );
-    Ok((block, data_url))
+    Ok((screenshot_text(png.len(), &geometry), data_url))
+}
+
+/// The screenshot's description; the image itself travels as an attached image, not as text.
+fn screenshot_text(size: usize, geometry: &str) -> String {
+    format!(
+        "[image-block]\npath: screen\nsize: {size} bytes\nmime: image/png\ndimensions: {geometry}"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screenshot_text;
+
+    #[test]
+    fn the_screenshot_text_does_not_repeat_the_image() {
+        let text = screenshot_text(12, "1920x1080");
+        assert!(!text.contains("data_url"));
+        assert!(!text.contains("base64"));
+        assert!(text.contains("size: 12 bytes"));
+        assert!(text.contains("dimensions: 1920x1080"));
+    }
 }
 
 #[async_trait::async_trait]

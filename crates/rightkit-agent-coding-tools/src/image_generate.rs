@@ -136,7 +136,7 @@ impl Tool for ImageGenerateTool {
                 ))
             }
         };
-        // The prompt goes to a third party as it is.
+        // The prompt is redacted for secrets before it leaves the host.
         let prompt = rightkit_agent_engine_protocol::secret_scan::redact_irreversible(prompt);
         let request = ImageRequest::new(route.model.clone(), prompt).with_size(size);
         // rightkit-llm's image client is blocking and returns one image per call.

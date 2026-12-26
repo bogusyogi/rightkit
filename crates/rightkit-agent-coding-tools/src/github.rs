@@ -103,6 +103,11 @@ impl Tool for GitHubTool {
             Some(r) => r,
             None => return ToolResult::error("Missing required argument: repo"),
         };
+        if !is_github_name(owner) || !is_github_name(repo) {
+            return ToolResult::error(
+                "owner and repo must be GitHub names: letters, digits, '-', '_' or '.'",
+            );
+        }
 
         let base_url = match resolve_github_base_url(&args, ctx.github_api_base.as_deref()) {
             Ok(url) => url,
@@ -131,7 +136,14 @@ impl Tool for GitHubTool {
                     Some(p) => p,
                     None => return ToolResult::error("Missing argument: path"),
                 };
-                let ref_ = args["ref_"].as_str().unwrap_or("HEAD");
+                let ref_ = match encode_segment(args["ref_"].as_str().unwrap_or("HEAD")) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
+                let path = match encode_path(path) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
                 let url = format!(
                     "{}/repos/{}/{}/contents/{}?ref={}",
                     base_url, owner, repo, path, ref_
@@ -208,6 +220,10 @@ impl Tool for GitHubTool {
                     Some(b) => b,
                     None => return ToolResult::error("Missing argument: branch (or ref_)"),
                 };
+                let branch = match encode_path(branch) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
                 let url = format!("{}/repos/{}/{}/branches/{}", base_url, owner, repo, branch);
                 github_get(&client, &url, &token).await
             }
@@ -220,12 +236,20 @@ impl Tool for GitHubTool {
                     Some(s) => s,
                     None => return ToolResult::error("Missing argument: sha (or ref_)"),
                 };
+                let sha = match encode_path(sha) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
                 let url = format!("{}/repos/{}/{}/commits/{}", base_url, owner, repo, sha);
                 github_get(&client, &url, &token).await
             }
             "list_commits" => {
                 let sha = args["sha"].as_str().or(args["ref_"].as_str());
                 let url = if let Some(s) = sha {
+                    let s = match encode_segment(s) {
+                        Ok(value) => value,
+                        Err(error) => return ToolResult::error(error),
+                    };
                     format!(
                         "{}/repos/{}/{}/commits?sha={}&per_page=20",
                         base_url, owner, repo, s
@@ -281,7 +305,14 @@ impl Tool for GitHubTool {
                     Some(b) => b,
                     None => return ToolResult::error("Missing argument: branch"),
                 };
-                let state = args["state"].as_str().unwrap_or("open");
+                let state = match encode_segment(args["state"].as_str().unwrap_or("open")) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
+                let branch = match encode_segment(branch) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
                 let url = format!(
                     "{}/repos/{}/{}/pulls?state={}&head={}:{}&per_page=1",
                     base_url, owner, repo, state, owner, branch
@@ -328,9 +359,13 @@ impl Tool for GitHubTool {
                 let draft = args["draft"].as_bool().unwrap_or(false);
 
                 // Detect + reuse an existing open PR for this branch before creating a new one.
+                let head_query = match encode_segment(head) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
                 let existing_url = format!(
                     "{}/repos/{}/{}/pulls?state=open&head={}:{}&per_page=1",
-                    base_url, owner, repo, owner, head
+                    base_url, owner, repo, owner, head_query
                 );
                 let existing = github_get(&client, &existing_url, &token).await;
                 if !existing.is_error {
@@ -549,6 +584,10 @@ impl Tool for GitHubTool {
                     Some(r) => r,
                     None => return ToolResult::error("Missing argument: ref_"),
                 };
+                let ref_ = match encode_path(ref_) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
+                };
                 let url = format!(
                     "{}/repos/{}/{}/commits/{}/status",
                     base_url, owner, repo, ref_
@@ -559,6 +598,10 @@ impl Tool for GitHubTool {
                 let ref_ = match args["ref_"].as_str() {
                     Some(r) => r,
                     None => return ToolResult::error("Missing argument: ref_"),
+                };
+                let ref_ = match encode_path(ref_) {
+                    Ok(value) => value,
+                    Err(error) => return ToolResult::error(error),
                 };
                 let url = format!(
                     "{}/repos/{}/{}/commits/{}/check-runs",
@@ -631,6 +674,41 @@ fn graphql_base_url(rest_base_url: &str) -> String {
     } else {
         rest_base_url.trim_end_matches('/').to_string()
     }
+}
+
+/// A GitHub owner or repository name: no separator, query, fragment or dot segment.
+fn is_github_name(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Percent-encodes one URL path segment or query value; a dot segment is refused.
+fn encode_segment(value: &str) -> Result<String, String> {
+    if value == "." || value == ".." {
+        return Err(format!("'{value}' is not a valid GitHub path value"));
+    }
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(encoded)
+}
+
+/// Encodes a path such as `src/lib.rs` segment by segment, keeping its separators.
+fn encode_path(path: &str) -> Result<String, String> {
+    let segments = path
+        .split('/')
+        .map(encode_segment)
+        .collect::<Result<Vec<String>, String>>()?;
+    Ok(segments.join("/"))
 }
 
 fn github_pr_comments_url(base_url: &str, owner: &str, repo: &str, pr_number: u64) -> String {
@@ -1116,5 +1194,19 @@ mod tests {
         assert!(has_scoped_permission(
             &json!({"has_scoped_permission": true})
         ));
+    }
+
+    #[test]
+    fn a_value_cannot_add_a_segment_or_a_query_parameter() {
+        assert!(encode_path("../../user").is_err());
+        assert!(encode_path("src/../../user").is_err());
+        assert_eq!(encode_path("src/lib.rs"), Ok("src/lib.rs".to_string()));
+        assert_eq!(
+            encode_segment("main?x#y&z"),
+            Ok("main%3Fx%23y%26z".to_string())
+        );
+        assert!(!is_github_name("o/r"));
+        assert!(!is_github_name(".."));
+        assert!(is_github_name("octo-cat.rs_1"));
     }
 }
