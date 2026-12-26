@@ -84,6 +84,8 @@ pub fn confidence_for_provenance(
 
 /// Mirrors `withFactProvenance`: returns a new object with `provenance` set
 /// and `confidence` normalized through [`confidence_for_provenance`].
+/// Precondition: `evaluate_evidence` refuses an out-of-range confidence first, so
+/// an invalid one never reaches here; if it did, it would be stored as null.
 fn with_fact_provenance(fact: &Value, provenance: &str, confidence: Option<&Value>) -> Value {
     assert_known_provenance(provenance);
     let mut out = fact.as_object().cloned().unwrap_or_default();

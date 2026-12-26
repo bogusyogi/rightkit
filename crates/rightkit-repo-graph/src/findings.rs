@@ -172,7 +172,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 ));
                 continue;
             };
-            let Some(surface) = surfaces.get(target) else {
+            if !surfaces.contains_key(target) {
                 let reason = unscanned_reasons
                     .get(target.as_str())
                     .copied()
@@ -185,7 +185,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                     Some(line),
                 ));
                 continue;
-            };
+            }
             let mut walk = ExportWalk {
                 surfaces: &surfaces,
                 scanned: &scanned,
@@ -236,7 +236,6 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 &msg,
                 ordinal,
             ));
-            let _ = surface;
         }
     }
     findings.sort_by_key(key);

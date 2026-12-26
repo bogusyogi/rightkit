@@ -803,7 +803,8 @@ pub fn upsert_parsed_node(
 
     tx.prepare_cached("INSERT OR REPLACE INTO fact_owner(fact_id, fact_kind, source_path, source_digest, provider_id, provider_version, freshness_domain, fact_kind_detail, generation_id)
          VALUES (?1, 'node', ?2, ?3, ?4, ?5, 'structural', ?6, ?7)").map_err(|e| e.to_string())?.execute(params![id, object.get("path").and_then(Value::as_str).unwrap_or(""), source_digest, provider_id, provider_version, kind, generation_id]).map_err(|e| e.to_string())?;
-    let _ = repo_root; // repo_root is carried by callers for reseal only; fact_owner here has no repo_root column in this schema version.
+    // repo_root is unused: fact_owner has no repo_root column in this schema version.
+    let _ = repo_root;
     Ok(())
 }
 

@@ -16,7 +16,7 @@ use crate::watch::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -454,6 +454,8 @@ impl ServiceInner {
 /// its own request id.  Entries are invalidated by any other operation.
 struct DedupState {
     completed: BTreeMap<String, BlueprintResponse>,
+    // Insertion order of `completed`, so the oldest result is evicted first.
+    order: VecDeque<String>,
     inflight: BTreeSet<String>,
 }
 
@@ -797,6 +799,7 @@ impl NativeService {
             watcher_operation: Mutex::new(()),
             dedup: Mutex::new(DedupState {
                 completed: BTreeMap::new(),
+                order: VecDeque::new(),
                 inflight: BTreeSet::new(),
             }),
             dedup_ready: std::sync::Condvar::new(),
@@ -1468,6 +1471,7 @@ impl NativeService {
             // invalidates prior generation work cached for a later caller.
             if let Ok(mut state) = self.dedup.lock() {
                 state.completed.clear();
+                state.order.clear();
             }
         }
         let mut owner = false;
@@ -1565,11 +1569,17 @@ impl NativeService {
                 state.inflight.remove(&key);
                 if owner && response.ok && reusable {
                     if state.completed.len() >= 32 {
-                        if let Some(oldest) = state.completed.keys().next().cloned() {
+                        if let Some(oldest) = state.order.pop_front() {
                             state.completed.remove(&oldest);
                         }
                     }
-                    state.completed.insert(key, response.clone());
+                    if state
+                        .completed
+                        .insert(key.clone(), response.clone())
+                        .is_none()
+                    {
+                        state.order.push_back(key);
+                    }
                 }
                 self.dedup_ready.notify_all();
             }

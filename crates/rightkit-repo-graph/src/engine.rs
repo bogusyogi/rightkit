@@ -199,7 +199,7 @@ impl NativeBlueprintOperation {
                     root,
                     generation.generation_id().unwrap_or(""),
                     generation.source_observation.as_ref(),
-                    Some(&indexed),
+                    Some(&|path: &str| indexed.contains(path)),
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
                 let mut request = request.clone();
@@ -358,7 +358,7 @@ impl NativeBlueprintOperation {
                     root,
                     &generation.generation_id,
                     source_observation.as_ref(),
-                    Some(&indexed_paths),
+                    Some(&|path: &str| indexed_paths.contains(path)),
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
                 crate::answer_label::note_coverage(crate::answer_label::CoverageNote {
@@ -5877,15 +5877,13 @@ fn architecture_changes(
             "generationId".into(),
             json!(generation.generation_id.clone()),
         );
-        let indexed_paths: HashSet<String> = {
-            let mut statement = connection
-                .prepare("SELECT path FROM files")
-                .map_err(|error| store_error(StoreError::Sqlite(error)))?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(|error| store_error(StoreError::Sqlite(error)))?;
-            rows.collect::<Result<_, _>>()
-                .map_err(|error| store_error(StoreError::Sqlite(error)))?
+        // One indexed lookup per stale candidate, not a load of every indexed path.
+        let is_indexed = |path: &str| {
+            // A failed read counts as indexed, so a stale file is never hidden by it.
+            !matches!(
+                connection.query_row("SELECT 1 FROM files WHERE path = ?1", [path], |_| Ok(())),
+                Err(rusqlite::Error::QueryReturnedNoRows)
+            )
         };
         object.insert(
             "freshnessReceipt".into(),
@@ -5893,7 +5891,7 @@ fn architecture_changes(
                 root,
                 &generation.generation_id,
                 source_observation.as_ref(),
-                Some(&indexed_paths),
+                Some(&is_indexed),
                 FreshnessObservation::LiveBounded(context.deadline.remaining()),
             ),
         );
@@ -5928,7 +5926,7 @@ pub(crate) fn generation_freshness_receipt(
     root: &Path,
     generation_id: &str,
     source_observation: Option<&Value>,
-    indexed_paths: Option<&HashSet<String>>,
+    indexed_paths: Option<&dyn Fn(&str) -> bool>,
     observation: FreshnessObservation,
 ) -> Value {
     let started = Instant::now();
@@ -5947,7 +5945,7 @@ fn generation_freshness_receipt_untimed(
     root: &Path,
     generation_id: &str,
     source_observation: Option<&Value>,
-    indexed_paths: Option<&HashSet<String>>,
+    indexed_paths: Option<&dyn Fn(&str) -> bool>,
     observation: FreshnessObservation,
 ) -> Value {
     let indexed_revision = source_observation
@@ -6003,7 +6001,7 @@ fn generation_freshness_receipt_untimed(
                 enumeration_budget,
             )
         },
-        |path| indexed_paths.is_none_or(|paths| paths.contains(path)),
+        |path| indexed_paths.is_none_or(|is_indexed| is_indexed(path)),
     );
     let mut value = serde_json::to_value(receipt).unwrap_or_else(|_| json!({"schema":"BlueprintFreshnessReceiptV1","generationId":generation_id,"freshness":"unavailable"}));
     if let Value::Object(object) = &mut value {

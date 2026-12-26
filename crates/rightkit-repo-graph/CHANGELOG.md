@@ -61,6 +61,11 @@
 - The candidate ceiling follows the contract's `u64`. Not compiled. (RightKit audit.)
 - **Security and disk, not compiled:** `text_verbs::grep` passes on only listed search flags (`-nO<cmd>`, `--open-files-in=<cmd>`, `-L`, `-z`, `-f`, `-r` are refused); set-aside `graph.db.corrupt-*` stores are deleted like `replaced-*` ones, also in `<repo>/.agent/graph`; retiring a legacy graph moves its named snapshots to the current store or keeps it; a graph nothing names is pruned after 90 idle days.
 - Fixed, not compiled: `generate-docs --write` never read the phase 2 understanding, so after `phase2 seal` the architecture document still said no components were synthesized and replaced an earlier file that had them. It now reads that understanding for the same source generation. Not compiled.
+- A dotted document claim no longer matches a longer qualified name that only ends in the same characters. Not compiled.
+- A one-file refresh looks up every distinct capitalised name, so inheritance edges from later names are kept. Not compiled.
+- Standard skeletonization stubs an impl block that the task text does not name, instead of keeping it whole. Not compiled.
+- Architecture changes views no longer load every indexed path into memory. Not compiled.
+- The graph request cache evicts its oldest result first. Not compiled.
 
 ## 0.5.0
 - Fixed: `changes --treeish` passed a value such as `--output=<file>` to git, which replaced that file; a base or head shaped like an option is refused. Not compiled.
