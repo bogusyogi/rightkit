@@ -275,6 +275,26 @@ fn a_second_process_cannot_build_a_repository_another_process_is_building() {
     );
 }
 
+/// A build killed before its schema is committed leaves a store file without tables.
+#[test]
+fn a_store_file_without_a_schema_is_built_again() {
+    let _serial = serial();
+    let root = scratch("no-schema");
+    fs::write(root.join("a.ts"), module(0)).expect("write module");
+    let store = rightkit_repo_graph::graph_dir::graph_db_path(&root);
+    fs::create_dir_all(store.parent().expect("store folder")).expect("create store folder");
+    fs::write(&store, b"").expect("leave an empty store");
+    let built = native_blueprint_operation().dispatch(
+        request(&root, "no-schema", Operation::Build),
+        CancellationToken::new(),
+    );
+    assert!(
+        built.ok,
+        "an empty store blocked the build: {:?}",
+        built.error
+    );
+}
+
 /// rightkit#2500: while a first build holds its lease, before it has published anything, `status`
 /// answers `building`; once that builder is killed it answers `missing` again.
 #[test]

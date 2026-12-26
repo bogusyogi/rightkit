@@ -2115,7 +2115,9 @@ mod tests {
         store.sweep_orphans();
         let payload = fs::read(items.join("0123abcd.txt"));
         store.save_index();
-        let saved = fs::read_to_string(dir.join("index.json")).unwrap_or_default();
+        // Windows seals the file, so it is read as the store reads it.
+        let saved = clip_seal::read(&dir.join("index.json")).unwrap_or_default();
+        let saved = String::from_utf8(saved).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(payload.unwrap(), b"payload");
         assert!(saved.contains("\"video\""));

@@ -3779,6 +3779,12 @@ pub(crate) fn verified_construction_reason(
         Err(StoreError::Sqlite(error)) if error.to_string().contains("file is not a database") => {
             Ok(Some(VerifiedConstructionReason::UnrecoverableCorruption))
         }
+        // A build killed between creating the file and committing its schema leaves this.
+        Err(StoreError::Migration(crate::migrations::MigrationError::Sqlite(error)))
+            if error.to_string().contains("no such table: meta") =>
+        {
+            Ok(Some(VerifiedConstructionReason::UnrecoverableCorruption))
+        }
         Err(error) => Err(store_error(error)),
     }
 }
