@@ -6,9 +6,26 @@ use crate::rules::{Context, Parameter, Rule, RuleError, Value};
 
 /// A set of rules that resolves effective editing parameters for a context.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawMatrix")]
 pub struct RuleMatrix {
+    rules: Vec<Rule>,
+}
+
+/// The stored shape. Deserialising a `RuleMatrix` validates it, as `add` does.
+#[derive(Deserialize)]
+struct RawMatrix {
     #[serde(default)]
     rules: Vec<Rule>,
+}
+
+impl TryFrom<RawMatrix> for RuleMatrix {
+    type Error = RuleError;
+
+    fn try_from(raw: RawMatrix) -> Result<Self, RuleError> {
+        let matrix = RuleMatrix { rules: raw.rules };
+        matrix.validate()?;
+        Ok(matrix)
+    }
 }
 
 /// The winning value for one parameter.
@@ -760,5 +777,29 @@ mod tests {
         assert_eq!(r.priority, 0);
         assert_eq!(r.provenance.note, None);
         assert!(matrix.validate().is_ok());
+    }
+
+    #[test]
+    fn a_deserialised_matrix_is_validated() {
+        let bad = RuleMatrix {
+            rules: vec![rule(
+                "",
+                Scope::Project("p1".into()),
+                Parameter::PadBeforeMs,
+                pad(1),
+            )],
+        };
+        let text = serde_json::to_string(&bad).unwrap();
+        assert!(serde_json::from_str::<RuleMatrix>(&text).is_err());
+
+        let good = RuleMatrix::from_rules(vec![rule(
+            "p",
+            Scope::Project("p1".into()),
+            Parameter::PadBeforeMs,
+            pad(1),
+        )])
+        .unwrap();
+        let text = serde_json::to_string(&good).unwrap();
+        assert_eq!(serde_json::from_str::<RuleMatrix>(&text).unwrap(), good);
     }
 }
