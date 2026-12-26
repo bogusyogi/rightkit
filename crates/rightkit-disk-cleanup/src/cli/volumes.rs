@@ -200,10 +200,22 @@ mod tests {
             "create", "-size", "1m", "-fs", "HFS+", "-volname", "rk", &image,
         ]);
         hdiutil(&["attach", "-nobrowse", "-mountpoint", &mount, &image]);
-        let found = has_no_drive(&mount);
+        // Longer than `has_no_drive` waits: what is under test is the answer, and a CI Mac's first
+        // `diskutil` can be slow. A wrong answer prints what `diskutil` said.
+        let found = is_disk_image_within(&mount, std::time::Duration::from_secs(60));
+        let told = (!found).then(|| {
+            let options =
+                rightkit_child_process::RunOptions::new(std::time::Duration::from_secs(60));
+            let args = ["info", "-plist", mount.as_str()];
+            rightkit_child_process::run("/usr/sbin/diskutil", args, &options)
+                .map(|done| String::from_utf8_lossy(&done.stdout.bytes).into_owned())
+        });
         hdiutil(&["detach", "-force", &mount]);
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(found);
+        assert!(
+            found,
+            "diskutil did not call {mount} a disk image: {told:?}"
+        );
     }
 }
 
