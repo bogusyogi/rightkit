@@ -1,0 +1,27 @@
+diff --git a/meson.build b/meson.build
+index b15f310..6ae571c 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1437,6 +1437,9 @@ features += {'d3d-hwaccel': d3d_hwaccel.allowed()}
+ if features['d3d-hwaccel']
+     sources += files('video/d3d.c',
+                      'video/filter/vf_d3d11vpp.c')
++    if not features['d3d11']
++        sources += files('video/out/gpu/d3d11_helpers.c')  # scratch: the filter needs it without d3d11 output
++    endif
+ endif
+ 
+ amf = cc.has_header('AMF/core/Factory.h', required:
+diff --git a/video/out/gpu/d3d11_helpers.h b/video/out/gpu/d3d11_helpers.h
+index bae7cc5..03c4ddb 100644
+--- a/video/out/gpu/d3d11_helpers.h
++++ b/video/out/gpu/d3d11_helpers.h
+@@ -27,7 +27,7 @@
+ 
+ #include "video/mp_image.h"
+ 
+-#if !HAVE_DXGI_DEBUG_D3D11
++#if 0  // scratch: this mingw-w64 dxgidebug.h already defines it
+ DEFINE_GUID(DXGI_DEBUG_D3D11, 0x4b99317b, 0xac39, 0x4aa6, 0xbb, 0xb, 0xba, 0xa0, 0x47, 0x84, 0x79, 0x8f);
+ #endif
+ 
