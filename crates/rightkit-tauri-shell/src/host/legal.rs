@@ -1003,21 +1003,10 @@ mod tests {
 
     #[test]
     fn a_failed_legacy_import_is_reported_and_tried_again() {
-        let declaration = json!({
-            "version": "1", "documentsHash": "new", "legacyHash": "old", "documents": [],
-        })
-        .to_string();
         let store = Arc::new(MemoryStore::default());
         store.fail_import.store(true, Ordering::SeqCst);
-        let service =
-            LegalReceiptService::from_declaration(&declaration, Arc::clone(&store), move || {
-                Some(json!({
-                    "version": "1", "documentsHash": "old",
-                    "acceptedAt": "2026-01-02T03:04:05.000Z",
-                    "eligibilityBasis": "individual",
-                }))
-            })
-            .unwrap();
+        let service = LegalReceiptService::new(manifest(), Arc::clone(&store))
+            .with_legacy_import(|| Some(legacy("2", "hash-2", "2024-06-01T10:00:00.000Z")));
         assert!(
             service.read_state().is_err(),
             "the failed import is reported"

@@ -223,6 +223,9 @@ mod edge_ceiling_tests {
         };
         let answer = recommend_tests_for_impact(&generation, "g", &["impacted".to_owned()], None);
         assert_eq!(answer["truncated"], json!(true));
-        assert_eq!(answer["omissions"][0]["reason"], json!("edge_ceiling"));
+        let omissions = answer["omissions"].as_array().unwrap();
+        assert!(omissions
+            .iter()
+            .any(|omission| *omission == json!({"reason": "edge_ceiling", "count": 1})));
     }
 }

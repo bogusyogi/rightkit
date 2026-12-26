@@ -209,7 +209,7 @@ pub fn stft(
     use realfft::RealFftPlanner;
 
     // Checked here because the sizes come from a model's config file.
-    if hop_length == 0 || n_fft == 0 || n_fft % 2 != 0 || win_length > n_fft {
+    if hop_length == 0 || n_fft == 0 || !n_fft.is_multiple_of(2) || win_length > n_fft {
         return Err(Error::Config(format!(
             "stft needs a non-zero hop, an even n_fft and win_length <= n_fft (got n_fft {n_fft}, hop {hop_length}, win {win_length})"
         )));

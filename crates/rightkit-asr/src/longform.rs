@@ -672,8 +672,8 @@ mod overlap_tests {
     fn the_overlap_limit_counts_characters_not_bytes() {
         let a = "abc \u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}";
         let b = "\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8} xyz";
-        // The six shared characters are 18 bytes, more than 16 bytes but within 16 characters.
-        assert_eq!(suffix_prefix_overlap(a, b, 16), 18);
+        // The seven shared characters are 21 bytes, more than 16 bytes but within 16 characters.
+        assert_eq!(suffix_prefix_overlap(a, b, 16), 21);
         assert_eq!(suffix_prefix_overlap(a, b, 0), 0);
     }
 }

@@ -2,7 +2,7 @@ use rightkit_onnx::ort;
 use std::path::PathBuf;
 use std::{fmt, rc::Rc};
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use rightkit_onnx::ort::session::builder::SessionBuilder;
 use rightkit_onnx::ort::session::builder::GraphOptimizationLevel;
 
@@ -237,7 +237,7 @@ impl ModelConfig {
                 if let Some(cache_dir) = &self.coreml_cache_dir {
                     // A lossy path would send compiled models to a different folder.
                     let dir = cache_dir.to_str().ok_or_else(|| {
-                        Error::Config("the CoreML cache directory is not valid UTF-8".into())
+                        crate::error::Error::Config("the CoreML cache directory is not valid UTF-8".into())
                     })?;
                     coreml = coreml.with_model_cache_dir(dir);
                 }

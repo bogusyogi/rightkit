@@ -1148,8 +1148,8 @@ mod tests {
     #[test]
     fn xml_space_is_set_once_whatever_the_quotes() {
         assert_eq!(
-            with_space_preserve("<w:t xml:space='preserve'>"),
-            "<w:t xml:space=\"preserve\">"
+            with_space_preserve("<w:t xml:space='default'>"),
+            "<w:t xml:space='preserve'>"
         );
         assert_eq!(with_space_preserve("<w:t>"), "<w:t xml:space=\"preserve\">");
         assert_eq!(
