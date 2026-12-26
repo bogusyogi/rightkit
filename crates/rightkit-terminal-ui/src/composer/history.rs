@@ -288,12 +288,12 @@ impl ChatComposerHistory {
 
         let start_offset = self.search_start_offset(total, direction, query_changed || restart);
         let Some(start_offset) = start_offset else {
-            return self.exhausted_search_result(direction, boundary_if_exhausted);
+            return self.exhausted_search_result(boundary_if_exhausted);
         };
 
         let result = self.advance_search_from(start_offset, direction);
         if matches!(result, HistorySearchResult::NotFound) {
-            self.exhausted_search_result(direction, boundary_if_exhausted)
+            self.exhausted_search_result(boundary_if_exhausted)
         } else {
             result
         }
@@ -403,12 +403,7 @@ impl ChatComposerHistory {
         Some(HistorySearchResult::Found(m.entry.clone()))
     }
 
-    fn exhausted_search_result(
-        &self,
-        direction: HistorySearchDirection,
-        boundary_if_exhausted: bool,
-    ) -> HistorySearchResult {
-        let _ = direction;
+    fn exhausted_search_result(&self, boundary_if_exhausted: bool) -> HistorySearchResult {
         if boundary_if_exhausted {
             HistorySearchResult::AtBoundary
         } else {

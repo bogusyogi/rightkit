@@ -30,7 +30,6 @@
 //! [`Composer::drain_file_search_requests`] for the parent's canonical file
 //! source; results come back via [`Composer::on_file_search_result`].
 
-pub(crate) mod clipboard_copy;
 pub(crate) mod command_popup;
 pub mod completion;
 pub(crate) mod completion_target;
@@ -397,7 +396,7 @@ impl Composer {
     // -- S:I10 completion popup --------------------------------------------
 
     /// Replace the popup's candidate catalog. The host calls this with the
-    /// shared command registry's projection plus the six command effects.
+    /// shared command registry's projection plus the five command effects.
     pub fn set_completion_catalog(&mut self, catalog: Vec<CompletionCandidate>) {
         self.completion_catalog = catalog.clone();
         if let ActivePopup::Command(popup) = &mut self.popups.active {
@@ -805,7 +804,7 @@ impl Composer {
 
     /// Enter on a non-popup composer: donor `handle_submission` reduced to
     /// the host app's intent boundary — pending pastes expand, the first line's
-    /// `/name` resolves through `CommandEffect` (the six truthful effects),
+    /// `/name` resolves through `CommandEffect` (the five truthful effects),
     /// and everything else becomes `Intent::Submit` for the host to route.
     ///
     /// `should_queue` mirrors the donor flag: queued submissions skip the
@@ -836,7 +835,7 @@ impl Composer {
         let original_text_elements = self.current_text_elements();
         let original_pending_pastes = self.draft.pending_pastes.clone();
 
-        // S:I5 — the six truthful effects resolve before submission, against
+        // S:I5 — the five truthful effects resolve before submission, against
         // the shared grammar.
         if let Some((name, rest, _)) = slash_input::parse_slash_name(&original_input)
             && let Some(effect) = CommandEffect::resolve(name)
@@ -2006,12 +2005,11 @@ impl Composer {
     fn insert_selected_path(&mut self, token_range: std::ops::Range<usize>, path: &str) {
         let started_vim_edit = self.begin_direct_vim_edit();
         let token_range = self.separate_completion_from_adjacent_element(token_range);
-        // If the path contains whitespace, wrap it in double quotes so the
-        // local prompt arg parser treats it as a single argument. Avoid
-        // adding quotes when the path already contains one.
+        // A path with whitespace is one argument only inside double quotes, and
+        // its own quotes are escaped as `\"` for the arg parser.
         let needs_quotes = path.chars().any(char::is_whitespace);
-        let inserted = if needs_quotes && !path.contains('"') {
-            format!("\"{path}\"")
+        let inserted = if needs_quotes {
+            format!("\"{}\"", path.replace('"', "\\\""))
         } else {
             path.to_string()
         };
@@ -2616,9 +2614,8 @@ mod tests {
     use super::*;
 
     /// A `Composer` with donor test defaults: fresh draft, paste-burst
-    /// detection on, no host attached. The receiver tuple position is
-    /// preserved from the donor's `(composer, app_event_rx)` shape so lifted
-    /// tests keep their `let (mut composer, _rx) = ...` bindings.
+    /// detection on, no host attached. The second tuple slot is unit, so
+    /// lifted tests keep their `let (mut composer, _) = ...` bindings.
     pub(crate) fn new_test_composer() -> (Composer, ()) {
         let mut composer = Composer::new();
         // The host adds its own catalog commands to the defaults; tests stand in for it with the
@@ -2634,6 +2631,14 @@ mod tests {
         }
         composer.set_completion_catalog(catalog);
         (composer, ())
+    }
+
+    #[test]
+    fn a_selected_path_with_a_space_and_a_quote_is_quoted_with_the_quote_escaped() {
+        let (mut composer, _) = new_test_composer();
+        composer.set_text("@");
+        composer.insert_selected_path(0..1, "my \"notes\".md");
+        assert_eq!(composer.current_text().trim_end(), r#""my \"notes\".md""#);
     }
 
     #[test]

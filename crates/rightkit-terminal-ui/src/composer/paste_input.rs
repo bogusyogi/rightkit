@@ -154,12 +154,12 @@ impl Composer {
         true
     }
 
+    const NEWLINES: [char; 2] = ['\n', '\r'];
+
     /// Enter arriving while a fast-typed `/command` is still held by the burst
     /// detector (terminals that deliver keystrokes in one read, e.g. ConPTY):
     /// release the held text into the draft first so the slash popup exists
     /// and Enter accepts it, instead of being swallowed as a pasted newline.
-    const NEWLINES: [char; 2] = ['\n', '\r'];
-
     pub(super) fn release_held_slash_command_before_enter(&mut self, key: KeyEvent) {
         // Enter submits and Tab completes the slash command held in the burst;
         // neither may be swallowed into the burst buffer as pasted whitespace.

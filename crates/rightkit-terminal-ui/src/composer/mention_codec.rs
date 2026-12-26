@@ -13,11 +13,6 @@ pub(crate) struct LinkedMention {
     pub(crate) path: String,
 }
 
-#[allow(dead_code)]
-pub(crate) fn encode_history_mentions(text: &str, mentions: &[LinkedMention]) -> String {
-    encode_history_mentions_at_elements(text, mentions, &[])
-}
-
 pub(crate) fn encode_history_mentions_at_elements(
     text: &str,
     mentions: &[LinkedMention],
@@ -198,10 +193,14 @@ pub(crate) fn is_common_env_var(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn encode(text: &str, mentions: &[LinkedMention]) -> String {
+        encode_history_mentions_at_elements(text, mentions, &[])
+    }
+
     #[test]
     fn encode_history_mentions_links_bound_mentions_in_order() {
         let text = "$figma then $sample then $figma then $other";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[
                 LinkedMention {
@@ -229,7 +228,7 @@ mod tests {
 
     #[test]
     fn encode_history_mentions_links_dollar_mentions_after_punctuation() {
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             "($figma)",
             &[LinkedMention {
                 sigil: '$',
@@ -249,15 +248,15 @@ mod tests {
         };
 
         assert_eq!(
-            encode_history_mentions("$figma/docs", std::slice::from_ref(&mention)),
+            encode("$figma/docs", std::slice::from_ref(&mention)),
             "[$figma](app://figma)/docs"
         );
         assert_eq!(
-            encode_history_mentions("$figma.suffix", std::slice::from_ref(&mention)),
+            encode("$figma.suffix", std::slice::from_ref(&mention)),
             "[$figma](app://figma).suffix"
         );
         assert_eq!(
-            encode_history_mentions("$figma\\docs", &[mention]),
+            encode("$figma\\docs", &[mention]),
             "[$figma](app://figma)\\docs"
         );
     }
@@ -265,7 +264,7 @@ mod tests {
     #[test]
     fn encode_history_mentions_preserves_at_sigils() {
         let text = "@figma then @sample then $other";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[
                 LinkedMention {
@@ -289,7 +288,7 @@ mod tests {
     #[test]
     fn encode_history_mentions_links_both_sigils_for_same_name() {
         let text = "@figma then $figma";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[
                 LinkedMention {
@@ -313,7 +312,7 @@ mod tests {
     #[test]
     fn encode_history_mentions_does_not_let_at_token_steal_later_tool_binding() {
         let text = "@figma then $figma";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[LinkedMention {
                 sigil: '$',
@@ -328,7 +327,7 @@ mod tests {
     fn encode_history_mentions_links_at_mentions_after_unicode_whitespace() {
         // Fix coverage: full-width space should remain a valid plaintext boundary for `@` links.
         let text = "foo　@sample";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[LinkedMention {
                 sigil: '@',
@@ -342,7 +341,7 @@ mod tests {
     #[test]
     fn encode_history_mentions_links_sentence_ending_at_mentions() {
         let text = "Please ask @figma.";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[LinkedMention {
                 sigil: '@',
@@ -356,7 +355,7 @@ mod tests {
     #[test]
     fn encode_history_mentions_links_parenthesized_at_mentions() {
         let text = "Please ask (@figma)";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[LinkedMention {
                 sigil: '@',
@@ -370,7 +369,7 @@ mod tests {
     #[test]
     fn encode_history_mentions_skips_embedded_at_substrings() {
         let text = "foo@sample.com npx @sample/pkg then @sample";
-        let encoded = encode_history_mentions(
+        let encoded = encode(
             text,
             &[LinkedMention {
                 sigil: '@',

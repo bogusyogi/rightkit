@@ -27,8 +27,8 @@ pub enum Intent {
     /// The host should attempt OSC52 first, wrapping for tmux when needed,
     /// and fall back to a native provider if the terminal does not support it.
     Copy(String),
-    /// S:I5 — the user typed one of the six truthfully-distinct command
-    /// effects (`/new`, `/clear`, `/reset`, `/rewind`, `/undo`, `/redo`).
+    /// S:I5 — the user typed one of the five truthfully-distinct command
+    /// effects (`/new` with its aliases `/clear` and `/cls`, `/reset`, `/rewind`, `/undo`, `/redo`).
     /// Resolution (name + alias, case/whitespace-insensitive) already
     /// happened in the composer against `command_effects::CommandEffect`;
     /// the host decides what each effect does to its own session state and

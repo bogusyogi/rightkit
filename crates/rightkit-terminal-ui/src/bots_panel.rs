@@ -122,7 +122,7 @@ impl LiveSubagentsPanel {
     }
 
     /// Rows the panel needs under the composer: none without subagents,
-    /// else a titled rule plus up to three agent rows.
+    /// else a titled rule plus up to eight agent rows.
     pub fn rows(&self) -> u16 {
         if self.is_empty() {
             0

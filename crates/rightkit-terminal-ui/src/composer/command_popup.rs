@@ -120,9 +120,6 @@ fn clip_cols(text: &str, cols: usize) -> String {
     out
 }
 
-/// Display-only shortening of a registry description: up to the first
-/// sentence end, comma or `DESCRIPTION_COLS` columns, whichever is first.
-/// The registry text itself is never changed (other surfaces read it).
 /// Short phrases for the commands people reach for most. The registry keeps
 /// its full sentences (help and other surfaces read those); the list shows a
 /// phrase so a row is read at a glance instead of ending in an ellipsis.
@@ -160,6 +157,9 @@ fn display_description(name: &str, description: &str) -> String {
     }
 }
 
+/// Display-only shortening of a registry description: up to the first
+/// sentence end, comma or `DESCRIPTION_COLS` columns, whichever is first.
+/// The registry text itself is never changed (other surfaces read it).
 fn short_description(description: &str) -> String {
     let text = description.trim();
     let chars: Vec<(usize, char)> = text.char_indices().collect();

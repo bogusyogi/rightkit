@@ -36,6 +36,8 @@ Breaking: `component::Role` has three new variants, so an exhaustive `match` ove
 - A pie chart with a title wider than the caller's width, or with a CJK label, could exceed the row width or misalign its bars. The title now counts toward the width limit (`TooWide`), labels follow the flowchart label rules, and columns are counted by display width. Not compiled. (audit viewright-007-4)
 - A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text, as was a label row such as `Raw HTML:`. Both now stay in their rows. Not compiled. (audit viewright-007-5)
 - Answer text that arrived after a thought, a tool cell or a notice could be dropped from the view. `Transcript::append_stream` now extends the open answer of the turn past them, so they reach scrollback after the whole answer. Not compiled. (audit viewright-007-2)
+- Submitting a prompt waits at most 100 ms for the history file's lock, not a second. Not compiled.
+- Inserting a file path that has a space and a double quote into the prompt quotes it, with the quote escaped, so it stays one argument. Not compiled.
 
 ## 0.2.1
 

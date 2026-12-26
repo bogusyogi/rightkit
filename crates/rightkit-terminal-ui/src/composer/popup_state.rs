@@ -111,7 +111,5 @@ pub(super) enum ActivePopup {
     File(FileSearchPopup),
 }
 
-impl ActivePopup {}
-
 #[cfg(test)]
 mod tests;
