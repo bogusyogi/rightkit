@@ -382,6 +382,6 @@ mod tests {
         );
         let well_formed = format!("\"r1b_{}\"", "0123456789abcdef".repeat(2));
         let id = serde_json::from_str::<StableTaskId>(&well_formed).unwrap();
-        assert_eq!(id.as_str().len(), 35);
+        assert_eq!(id.as_str().len(), 36);
     }
 }

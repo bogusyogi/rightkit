@@ -477,7 +477,8 @@ mod comparison_store_tests {
         keep_comparison(&mut map, "cmp-a".into(), comparison("cmp-a"));
         keep_comparison(&mut map, "cmp-b".into(), comparison("cmp-b"));
         assert!(map.contains_key("cmp-a") && map.contains_key("cmp-b"));
-        for n in 0..MAX_PENDING_COMPARISONS {
+        // One more than the free places, so only the oldest is dropped.
+        for n in 0..MAX_PENDING_COMPARISONS - 1 {
             let id = format!("cmp-z{n:03}");
             keep_comparison(&mut map, id.clone(), comparison(&id));
         }

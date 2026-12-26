@@ -586,9 +586,15 @@ fn loopback_sign_in_sends_pkce_and_nonce_and_checks_the_returned_id_token() {
 }
 
 #[test]
-fn loopback_sign_in_refuses_a_foreign_authorization_url_before_the_closure_runs() {
+fn loopback_sign_in_refuses_an_unsafe_authorization_url_before_the_closure_runs() {
     let mut cfg = OAuthConfig::google_signin("cid");
     cfg.authorization_url = "http://evil.example/authorize".to_string();
+    assert!(matches!(
+        OAuthClient::new(cfg.clone(), http()),
+        Err(OAuthError::InvalidConfig(_))
+    ));
+    // An address the client accepts and a browser must not be given.
+    cfg.authorization_url = "https://accounts.example/author'ize".to_string();
     let session = GoogleSession::new(
         OAuthClient::new(cfg, http()).unwrap(),
         GoogleIdVerifier::new(http(), [CLIENT]).unwrap(),

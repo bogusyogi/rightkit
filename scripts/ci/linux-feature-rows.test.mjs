@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gateFeatures } from "./gate-tables.mjs";
+import { rowsFor } from "./linux-feature-rows.mjs";
 
 const script = fileURLToPath(new URL("./linux-feature-rows.mjs", import.meta.url));
 const rows = (...args) => execFileSync(process.execPath, [script, ...args], { encoding: "utf8" }).trim().split("\n");
@@ -135,4 +137,20 @@ test("importing the module runs nothing: its command runs only when the module i
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the features .gate.toml names for a crate are tested too, unless a row already has them all", () => {
+  const featured = (crate) => rowsFor(crate, "linux").rows.filter((row) => row.kind === "test").map((row) => row.args.join(" ")).filter((args) => args.includes("--features"));
+  assert.equal(featured("rightkit-agent-server").length, 1);
+  assert.match(featured("rightkit-agent-server")[0], /^test .* --features benchmarks --no-fail-fast /);
+  assert.deepEqual(featured("rightkit-agents"), []);
+  assert.deepEqual(featured("rightkit-contracts"), []);
+});
+
+test("gateFeatures reads one crate's table only, and refuses a form it cannot read", () => {
+  const text = '[workspace.a]\nextra_reads = []\n\n[workspace.ab]\nfeatures = "x, y/z" # why\n[workspace.c]\nfeatures = [\n  "x",\n]\n';
+  assert.deepEqual(gateFeatures(text, "a"), []);
+  assert.deepEqual(gateFeatures(text, "ab"), ["x", "y/z"]);
+  assert.deepEqual(gateFeatures(text, "missing"), []);
+  assert.throws(() => gateFeatures(text, "c"), /comma-separated/);
 });

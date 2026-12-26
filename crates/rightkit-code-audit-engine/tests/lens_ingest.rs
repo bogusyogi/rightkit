@@ -60,7 +60,8 @@ fn isolate_state_root() {
         fs::create_dir_all(&dir).unwrap();
         std::env::set_var(
             rightkit_evidence_contracts::state_root::state_root_env(),
-            &dir,
+            // macOS keeps the temp folder behind a link, which the state folder refuses.
+            fs::canonicalize(&dir).unwrap(),
         );
     });
 }

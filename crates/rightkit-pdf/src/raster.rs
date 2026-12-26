@@ -949,8 +949,16 @@ mod tests {
             vec![255; 64],
         );
         let mut doc = scan_doc(FULL, image, vec![]);
-        // `scan_doc` adds the image first, so it is the first object of the document.
-        let image_id: ObjectId = (1, 0);
+        let image_id = doc
+            .objects
+            .iter()
+            .find(|(_, object)| {
+                object
+                    .as_stream()
+                    .is_ok_and(|stream| stream.dict.has(b"ColorSpace"))
+            })
+            .map(|(id, _)| *id)
+            .unwrap();
         let bad_mask = doc.add_object(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
@@ -959,9 +967,9 @@ mod tests {
             },
             vec![0; 64],
         ));
-        if let Ok(Object::Stream(stream)) = doc.get_object_mut(image_id) {
-            stream.dict.set("SMask", Object::Reference(bad_mask));
-        }
+        let image = doc.get_object_mut(image_id).unwrap();
+        let image = image.as_stream_mut().unwrap();
+        image.dict.set("SMask", Object::Reference(bad_mask));
         assert!(matches!(
             rasterize_page_doc(&doc, 1, &opts(72.0, PixelFormat::Gray8)),
             Err(RasterError::UnsupportedImage(_))
