@@ -3370,10 +3370,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let ctx = ctx(root.path());
         std::fs::write(root.path().join("source.txt"), "new").unwrap();
-        std::fs::write(root.path().join("dest.bin"), [0xff_u8, 0xfe, 0x00]).unwrap();
+        let destination = root.path().join("dest.bin");
+        std::fs::write(&destination, [0xff_u8, 0xfe, 0x00]).unwrap();
+        ctx.file_service.record_read(&destination, true).unwrap();
         let copy = FileLifecycleTool
             .execute(
-                json!({"operation":"copy", "path":"source.txt", "destination":"dest.bin"}),
+                json!({"operation":"copy", "path":"source.txt", "destination":"dest.bin", "overwrite":true}),
                 &ctx,
             )
             .await;

@@ -118,7 +118,7 @@ pub fn decode_pcm(
             stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
         });
     }
-    if stdout.len() % 4 != 0 {
+    if !stdout.len().is_multiple_of(4) {
         return Err(AudioError::Truncated { got: stdout.len() });
     }
     let samples = stdout

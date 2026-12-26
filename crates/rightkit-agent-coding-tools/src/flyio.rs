@@ -450,7 +450,9 @@ mod tests {
         );
         // A value from the model never adds a query.
         let args = json!({ "app_name": "x?force=true" });
-        assert!(!address("list_machines", args).contains('?'));
+        assert!(build_request("list_machines", &args, "my-org").is_err());
+        let url = request_url("list_machines", "apps/x?force=true/machines", "my-org");
+        assert_eq!(url.query(), None);
     }
 
     #[test]
