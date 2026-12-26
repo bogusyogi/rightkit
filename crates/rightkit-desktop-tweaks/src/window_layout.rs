@@ -507,7 +507,10 @@ fn display_target(here: HMONITOR, action: Action, current: Rect) -> Option<Rect>
 fn remember(key: isize, frame: Rect) {
     let mut memory = MEMORY.lock().unwrap_or_else(PoisonError::into_inner);
     if memory.len() >= MEMORY_LIMIT && !memory.contains_key(&key) {
-        memory.clear();
+        // One entry goes, not all; the map keeps no order, so the one dropped is arbitrary.
+        if let Some(old) = memory.keys().next().copied() {
+            memory.remove(&old);
+        }
     }
     memory.insert(key, frame);
 }
