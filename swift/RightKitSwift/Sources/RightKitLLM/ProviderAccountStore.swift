@@ -78,8 +78,14 @@ public final class ProviderAccountStore {
         persist()
     }
 
+    /// Keeps the account, with ``lastError`` set, when its key could not be deleted.
     public func remove(_ account: ProviderAccount) {
-        try? secrets.remove(kind: .providerAPIKey, id: account.id)
+        do {
+            try secrets.remove(kind: .providerAPIKey, id: account.id)
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return
+        }
         accounts.removeAll { $0.id == account.id }
         persist()
     }

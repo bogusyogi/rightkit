@@ -115,12 +115,19 @@ public final class CloudflareAccountStore {
         }
     }
 
+    /// Stays connected, with ``lastError`` set, when a token could not be deleted.
     public func disconnect() {
+        do {
+            try secrets.remove(kind: .toolAPIKey, id: Self.refreshTokenSecretId)
+            try secrets.remove(kind: .toolAPIKey, id: Self.accessTokenSecretId)
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return
+        }
+        lastError = nil
         if let credential {
             Task { await oauthClient.revoke(credential) }
         }
-        try? secrets.remove(kind: .toolAPIKey, id: Self.refreshTokenSecretId)
-        try? secrets.remove(kind: .toolAPIKey, id: Self.accessTokenSecretId)
         credential = nil
         isConnected = false
         accountID = nil

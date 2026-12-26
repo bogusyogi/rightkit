@@ -123,8 +123,15 @@ public final class LocalFlyioConnector {
         await loadMachineState(gate: gate)
     }
 
+    /// Stays connected, with ``lastError`` set, when the token could not be deleted.
     public func disconnect() {
-        try? secrets.remove(kind: .toolAPIKey, id: Self.tokenSecretId)
+        do {
+            try secrets.remove(kind: .toolAPIKey, id: Self.tokenSecretId)
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return
+        }
+        lastError = nil
         isConnected = false
         orgSlug = nil
         selectedAppName = nil

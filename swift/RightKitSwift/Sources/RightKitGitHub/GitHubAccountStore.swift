@@ -115,8 +115,15 @@ public final class GitHubAccountStore {
         connect(user: user)
     }
 
+    /// Stays connected, with ``lastError`` set, when the token could not be deleted.
     public func disconnect() {
-        try? secrets.remove(kind: .forgeToken, id: Self.secretId)
+        do {
+            try secrets.remove(kind: .forgeToken, id: Self.secretId)
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return
+        }
+        lastError = nil
         isConnected = false
         login = nil
         repositories = []
