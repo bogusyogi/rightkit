@@ -25,9 +25,15 @@ impl Layout {
     fn new() -> Self {
         use rightkit_agent_coding_tools::process_resource_authority as authority;
         let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
-        // Beside this test program: on macOS the sandbox lets git write to the temporary folders.
-        let program = std::env::current_exe().unwrap();
-        let scratch = tempfile::TempDir::new_in(program.parent().unwrap()).unwrap();
+        // On macOS the sandbox lets git write to the temporary folders, so there and on Linux this is
+        // beside the test program. On Windows git in the sandbox works on the system drive only
+        // (rightkit-sandbox 0.7.2, known limit), which the temporary folder is on.
+        let scratch = if cfg!(windows) {
+            tempfile::TempDir::new().unwrap()
+        } else {
+            let program = std::env::current_exe().unwrap();
+            tempfile::TempDir::new_in(program.parent().unwrap()).unwrap()
+        };
         let root = rightkit_fs::canonicalize_plain(scratch.path())
             .unwrap()
             .join("repo");
