@@ -483,6 +483,32 @@ async fn list_status_enumerates_every_registered_provider_sorted_by_id() {
 }
 
 #[tokio::test]
+async fn list_status_reports_a_command_source_without_running_it() {
+    struct CountingCommand(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl CommandCredentialResolver for CountingCommand {
+        fn resolve<'a>(&'a self, command: &'a str) -> BoxFuture<'a, Result<String, AuthError>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let command = command.to_string();
+            Box::pin(async move { Ok(format!("resolved:{command}")) })
+        }
+    }
+
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut credential_broker = broker(InMemoryKeyStore::new(), [])
+        .with_command_resolver(Arc::new(CountingCommand(runs.clone())));
+    credential_broker.register(ProviderCredentialConfig::new("custom").with_command("op read x"));
+
+    let records = credential_broker
+        .list_status(AuthSignal::default())
+        .await
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    assert!(records[0].configured);
+    assert_eq!(records[0].source, Some(CredentialSourceKind::Command));
+}
+
+#[tokio::test]
 async fn replace_secure_store_key_then_resolve_picks_up_the_new_value() {
     let mut credential_broker = broker(InMemoryKeyStore::new(), []);
     credential_broker

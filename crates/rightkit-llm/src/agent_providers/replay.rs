@@ -50,7 +50,6 @@ pub use crate::failover::FailoverEvent;
 use crate::agent_providers::transport::{CompletionDelta, ProviderError};
 use crate::agent_providers::CompletedTurn;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -495,20 +494,6 @@ pub fn load_header(scenario: &str) -> Result<CorpusHeader, CorpusError> {
     let header = parse_header_line(first, &ps, scenario)?;
     validate_header(&header, &ps, scenario)?;
     Ok(header)
-}
-
-#[allow(dead_code)]
-fn read_lines_after_header(path: &Path, ps: &str) -> Result<Vec<String>, CorpusError> {
-    let content = std::fs::read_to_string(path).map_err(|e| CorpusError::Io {
-        path: ps.to_string(),
-        source: e,
-    })?;
-    let mut lines = content.lines();
-    let _ = lines.next(); // header
-    Ok(lines
-        .filter(|l| !l.trim().is_empty())
-        .map(|s| s.to_string())
-        .collect())
 }
 
 pub fn load_deltas(scenario: &str) -> Result<Vec<CompletionDelta>, CorpusError> {
@@ -1206,7 +1191,7 @@ impl DeltaScript {
                     index: 0,
                     id: None,
                     role: None,
-                    content: Some("\0xff\u{fe}".into()),
+                    content: Some("\0\u{ff}\u{fe}".into()),
                     reasoning_content: None,
                     tool_call_name: None,
                     tool_call_arguments_fragment: None,
@@ -1367,18 +1352,14 @@ impl ReplayRecorder {
 /// transport; this harness just materializes a stable replay value from
 /// the script so tests can assert determinism.
 #[derive(Debug, Default)]
-pub struct ScriptedProducer {
-    states: Mutex<HashMap<String, usize>>,
-}
+pub struct ScriptedProducer;
 
 impl ScriptedProducer {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 
     pub fn produce(&self, script: &DeltaScript) -> CompletedTurn {
-        let mut states = self.states.lock().unwrap();
-        *states.entry(script.name.clone()).or_insert(0) += 1;
         CompletedTurn {
             text: script
                 .deltas

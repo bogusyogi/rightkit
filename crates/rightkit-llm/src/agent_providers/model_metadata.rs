@@ -3,8 +3,8 @@
 //! Replaces the previously compile-in-only `PRICES`/`WINDOWS` tables in
 //! [`crate::agent_providers::pricing`] with a bundled TOML data file
 //! (`assets/model-metadata.toml`), embedded via `include_str!` as the
-//! offline-safe compile-time default and overridable wholesale by a matching
-//! file at `<config-dir>/model-metadata.toml` if present.
+//! offline-safe compile-time default. The table is replaced wholesale only by a signed
+//! refresh at `<config-dir>/model-catalog.snapshot.json`, verified by the installed verifier.
 //!
 //! [`ModelCapability`] is the per-model row: pricing AND capability metadata
 //! live in one place so the (future) capability/cost router (ADR
@@ -12,7 +12,8 @@
 //! roster to consult. This module only loads and looks up the table; it does
 //! not make routing decisions.
 //!
-//! RIGHTKIT-SERIOUS: no RightKit model-capability catalog (tier, reasoning depth, compaction trigger/reserve/max-output, efforts, signed refresh with rollback); compaction and routing cannot run without it (report P-5)
+//! The rows carry tier, reasoning depth, compaction trigger, reserve and max output, and
+//! efforts. A signed refresh rolls back to the last-good snapshot when it is rejected.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -282,20 +283,13 @@ pub fn load_signed_catalog(
                 load
             }
             Err(last_good_error) => {
-                let models = load_embedded();
-                let payload = catalog_payload(&models, "embedded-v1", "compile-time");
-                CatalogLoad {
-                    models,
-                    source: CatalogSource::Embedded,
-                    version: "embedded-v1".into(),
-                    degraded: current.exists() || last_good.exists(),
-                    diagnostic: (current.exists() || last_good.exists()).then(|| {
-                        format!(
-                            "refresh rejected: {current_error}; last-good rejected: {last_good_error}"
-                        )
-                    }),
-                    payload_sha256: sha256_bytes(&payload),
-                }
+                let degraded = current.exists() || last_good.exists();
+                let diagnostic = degraded.then(|| {
+                    format!(
+                        "refresh rejected: {current_error}; last-good rejected: {last_good_error}"
+                    )
+                });
+                embedded_catalog(degraded, diagnostic)
             }
         },
     }
@@ -305,7 +299,8 @@ pub fn load_signed_catalog(
 /// `<config_dir>/model-metadata.toml` when present and valid; falling back to
 /// the embedded bundled table otherwise (missing file, unreadable file, or
 /// malformed TOML all fall back — a broken override must never crash the
-/// daemon, it should just not apply).
+/// daemon, it should just not apply). `catalog()` does not call this: an unsigned
+/// override must never reach the table.
 pub fn load_from_dir(config_dir: &Path) -> Vec<ModelCapability> {
     let override_path = config_dir.join("model-metadata.toml");
     if let Ok(content) = std::fs::read_to_string(&override_path) {
@@ -358,19 +353,22 @@ fn catalog() -> &'static CatalogLoad {
                 .map(|verifier| verifier.as_ref())
                 .unwrap_or(&RejectUnsignedRefresh),
         ),
-        None => {
-            let models = load_embedded();
-            let payload = catalog_payload(&models, "embedded-v1", "compile-time");
-            CatalogLoad {
-                models,
-                source: CatalogSource::Embedded,
-                version: "embedded-v1".into(),
-                degraded: false,
-                diagnostic: None,
-                payload_sha256: sha256_bytes(&payload),
-            }
-        }
+        None => embedded_catalog(false, None),
     })
+}
+
+/// The bundled table as the catalog load, with the caller's degraded state.
+fn embedded_catalog(degraded: bool, diagnostic: Option<String>) -> CatalogLoad {
+    let models = load_embedded();
+    let payload = catalog_payload(&models, "embedded-v1", "compile-time");
+    CatalogLoad {
+        models,
+        source: CatalogSource::Embedded,
+        version: "embedded-v1".into(),
+        degraded,
+        diagnostic,
+        payload_sha256: sha256_bytes(&payload),
+    }
 }
 
 /// Process-wide model metadata table: on-disk override if present and valid,

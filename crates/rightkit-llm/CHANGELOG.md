@@ -15,6 +15,10 @@
 - Fixed: an `http://[::1]` base URL reaches the egress guard instead of the https refusal. Not compiled.
 - Security (not compiled): a plugin endpoint must use https unless it is on this computer, and more spellings of a secret header are refused.
 - The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths). Not compiled.
+- **Breaking:** ProviderHostOptions::ALL no longer turns on forward_malformed_tool_calls or surface_cut_tool_calls; set them explicitly. Not compiled.
+- list_status reports a configured command credential source without running the command, and no longer fails when no command resolver is wired. Not compiled.
+- An error body of exactly 64 KiB is no longer shown as truncated. Not compiled.
+- The Command Code sign-in asks for its first answer, which can be an API key, through a secret prompt. Not compiled.
 
 ## 0.9.0
 - Fixed: a chat-completions reply that the provider ended with an error (an `error` object or `finish_reason: "error"`) was accepted as a finished answer. It is now an error; streamed text stays with the caller, and an unstreamed reply returns it in `IncompleteOutput`. Not compiled.

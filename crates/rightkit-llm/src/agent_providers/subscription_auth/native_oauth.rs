@@ -32,6 +32,7 @@ pub const COMMAND_CODE_STUDIO_BASE: &str = "https://commandcode.ai";
 pub const COMMAND_CODE_API_BASE: &str = "https://api.commandcode.ai";
 pub const COMMAND_CODE_PROVIDER_BASE: &str = "https://api.commandcode.ai/provider/v1";
 pub const COMMAND_CODE_AUTH_TIMEOUT_MS: u64 = 120_000;
+const OPENAI_AUTH_TIMEOUT_MS: u64 = 120_000;
 pub const COMMAND_CODE_KEY_LIFETIME_MS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
 
 /// RightKit OAuth configuration for the OpenAI / ChatGPT (Codex) sign-in, built from the
@@ -272,7 +273,7 @@ async fn redeem_openai_code(
 // `CallbackBind::custom_bind_address`. The registered redirect spelling stays
 // `localhost`. An unset or unparsable value keeps the loopback default.
 async fn openai_callback(state: &str, cancel: CancelToken) -> Option<String> {
-    let timeout = std::time::Duration::from_millis(COMMAND_CODE_AUTH_TIMEOUT_MS);
+    let timeout = std::time::Duration::from_millis(OPENAI_AUTH_TIMEOUT_MS);
     let bind = CallbackBind::new(CallbackOptions {
         host: LoopbackHost::V4,
         port: OPENAI_CALLBACK_PORT,
@@ -559,7 +560,7 @@ impl SubscriptionLogin for CommandCodeOAuth {
         interaction: &'a dyn AuthInteraction,
     ) -> BoxFuture<'a, Result<TokenSet, AuthError>> {
         Box::pin(async move {
-            let choice = sanitize_command_code_key(&interaction.prompt(AuthPrompt::Text {
+            let choice = sanitize_command_code_key(&interaction.prompt(AuthPrompt::Secret {
                 message: "Command Code login: press Enter for browser login, type 'key' to paste an API key, or paste the API key directly:".into(),
                 placeholder: None,
             }).await?);
@@ -879,5 +880,39 @@ mod tests {
     fn openai_to_auth_requires_the_account_routing_claim() {
         // Not a JWT: no account id, no auth.
         assert!(OpenAICodexOAuth::default().to_auth("not-a-jwt").is_err());
+    }
+
+    #[tokio::test]
+    async fn command_code_first_prompt_is_secret_because_it_can_take_a_key() {
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct PromptKinds(Mutex<Vec<&'static str>>);
+
+        impl AuthInteraction for PromptKinds {
+            fn signal(&self) -> AuthSignal {
+                AuthSignal::default()
+            }
+            fn prompt<'a>(
+                &'a self,
+                prompt: AuthPrompt,
+            ) -> BoxFuture<'a, Result<String, AuthError>> {
+                let kind = match prompt {
+                    AuthPrompt::Text { .. } => "text",
+                    AuthPrompt::Secret { .. } => "secret",
+                    _ => "other",
+                };
+                self.0.lock().expect("kinds").push(kind);
+                Box::pin(async { Err(AuthError::cancelled()) })
+            }
+            fn notify(&self, _event: AuthEvent) {}
+        }
+
+        let interaction = PromptKinds::default();
+        assert!(CommandCodeOAuth::default()
+            .login(&interaction)
+            .await
+            .is_err());
+        assert_eq!(*interaction.0.lock().expect("kinds"), vec!["secret"]);
     }
 }
