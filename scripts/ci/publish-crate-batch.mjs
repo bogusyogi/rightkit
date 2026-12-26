@@ -55,7 +55,7 @@ function requireSameCrates(root, commit) {
   if (files.length) throw new Error(`this checkout's crates are not those of ${commit} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}): run the command from a checkout of that commit`);
 }
 
-export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }), now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }), now = () => Date.now(), sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   const dryRun = args.includes("--dry-run");
   const [commitArg, ...names] = args.filter((arg) => arg !== "--dry-run");
   if (!commitArg || [commitArg, ...names].some((arg) => arg.startsWith("-"))) { err(USAGE); return 2; }

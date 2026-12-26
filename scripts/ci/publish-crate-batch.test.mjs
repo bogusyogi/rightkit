@@ -9,7 +9,7 @@ import { allowance, main } from "./publish-crate-batch.mjs";
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 const git = (cwd, ...args) => {
-  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 };
