@@ -31,7 +31,7 @@ import "@rightkit/legal-ui/legal-ui.css";
   theme={{
     bg: "#F7F3EC", surface: "#FFFFFF", border: "#E4DCDA", text: "#272322",
     muted: "#686160", accent: "#DF3400", accentContrast: "#FFFFFF",
-    fontDisplay: "Tanker, sans-serif", fontBody: "'Hanken Grotesk', sans-serif",
+    fontDisplay: "'Hanken Grotesk', sans-serif", fontBody: "'Hanken Grotesk', sans-serif",
   }}
   appName="Example App"
   trustLine="Example trust statement."
@@ -43,7 +43,7 @@ import "@rightkit/legal-ui/legal-ui.css";
 />
 ```
 
-Props: `appName`, `trustLine`, `documents`, `agreementStatement`, `variant`, `onAgree`, `onQuit`, and optional `layout`, `theme`, `version`, `manifestSha256`, `eligibilityLabels`, `lockup`, `dbaLine`, `tradingNameNotice`, `parentLogoSrc`, `wordmarkFontUrl`, `agreeLabel`, `showQuit`, `quitLabel`, `eyebrow`, `heading`, `renderError`, `onError`, `footer`.
+Props: `appName`, `trustLine`, `documents`, `agreementStatement`, `variant`, `onAgree`, `onQuit`, and optional `layout`, `theme`, `version`, `manifestSha256`, `eligibilityLabels`, `lockup`, `dbaLine`, `tradingNameNotice`, `parentLogoSrc`, `agreeLabel`, `showQuit`, `quitLabel`, `eyebrow`, `heading`, `renderError`, `onError`, `footer`.
 
 `layout` (0.4.1) is `"window"` by default: the gate fills the viewport with a 100vh minimum height. `layout="contained"` removes that minimum so a host that sizes the gate surface (for example inside `@rightkit/onboarding` with `layout="contained"`) controls the height; nothing else changes.
 

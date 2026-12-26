@@ -24,7 +24,7 @@ function readMermaidTheme(): MermaidTheme {
     text: cssToken(styles, "--paper", "#211c18"),
     border: cssToken(styles, "--line", "#e2dad1"),
     accent: cssToken(styles, "--copper", "#0c6aa5"),
-    fontFamily: cssToken(styles, "--doc-font", "Sentient, Georgia, serif"),
+    fontFamily: cssToken(styles, "--doc-font", "Georgia, serif"),
   };
   return { ...theme, key: JSON.stringify(theme) };
 }

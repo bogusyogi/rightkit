@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking:** `wordmark.css` and `fonts/` are gone. The file declared the family `"Tanker"` and drew Hanken Grotesk SemiBold, so an app that asked for Tanker got another face without an error. An import of `@rightkit/theme/wordmark.css` now fails the build. Draw the wordmark from the app's own outlines with `Wordmark` from `@rightkit/platform-ui/react`. `wordmarkFont` and `--rk-wordmark-font` are unchanged, for apps that set their name as text.
+
 ## 0.3.7
 
 - Fonts: the Tanker file (Fontshare, ITF Free Font License) is removed. `wordmark.css` keeps the family name `"Tanker"` and now draws Hanken Grotesk SemiBold (SIL OFL 1.1; licence in `fonts/OFL-HankenGrotesk.txt`). The wordmark looks different. A direct path to `fonts/Tanker-400.woff2` no longer resolves.

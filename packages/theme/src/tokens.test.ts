@@ -25,9 +25,9 @@ describe('presets and fonts', () => {
   });
 
   it('maps font stacks onto the suite font variables', () => {
-    assert.deepEqual(fontTokens({ mono: 'Menlo, monospace', wordmark: '"Tanker", sans-serif' }), {
+    assert.deepEqual(fontTokens({ mono: 'Menlo, monospace', wordmark: '"Hanken Grotesk", sans-serif' }), {
       '--rk-font-mono': 'Menlo, monospace',
-      '--rk-wordmark-font': '"Tanker", sans-serif',
+      '--rk-wordmark-font': '"Hanken Grotesk", sans-serif',
     });
     assert.deepEqual(fontTokens({ body: 'Inter, sans-serif' }), { '--rk-font-body': 'Inter, sans-serif' });
   });

@@ -15,7 +15,7 @@ const theme = {
   muted: "#686160",
   accent: "#FF5630",
   accentContrast: "#FFFFFF",
-  fontDisplay: "Tanker, sans-serif",
+  fontDisplay: "Fixture, sans-serif",
   fontBody: "sans-serif",
 };
 

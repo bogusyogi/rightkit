@@ -7,10 +7,8 @@ import type { LegalGateDocument, LegalGateProps, LegalGateTheme } from "../src/i
  * gate to light mode for every app (2026-07-17), regardless of the app's own
  * theme setting.
  *
- * Fonts: the wordmark family name stays "Tanker", an alias that index.html points
- * at `preview/fonts/HankenGrotesk-600.woff2` (SIL OFL 1.1). Body renders in
- * Hanken Grotesk (loaded from heardright's public fonts) as the fallback for
- * each app's own body face.
+ * Fonts: names and body render in Hanken Grotesk (SIL OFL 1.1, `preview/fonts/`).
+ * The apps draw their wordmarks from outlines, which are the apps' own.
  */
 
 export interface AppVariant {
@@ -21,7 +19,7 @@ export interface AppVariant {
   trustLine: string;
 }
 
-const DISPLAY = "Tanker, 'Arial Narrow', sans-serif";
+const DISPLAY = "'Hanken Grotesk', 'Arial Narrow', sans-serif";
 const bodyStack = (first?: string): string =>
   first ? `${first}, 'Hanken Grotesk', sans-serif` : "'Hanken Grotesk', sans-serif";
 
@@ -92,7 +90,7 @@ export const APPS: AppVariant[] = [
       accent: "#DF0022",
       accentContrast: "#FFFFFF",
       fontDisplay: DISPLAY,
-      fontBody: bodyStack("Sentient"),
+      fontBody: bodyStack(),
     },
   },
   {
@@ -109,7 +107,7 @@ export const APPS: AppVariant[] = [
       accent: "#C92642",
       accentContrast: "#FFFFFF",
       fontDisplay: DISPLAY,
-      fontBody: bodyStack("'General Sans'"),
+      fontBody: bodyStack(),
     },
   },
 ];

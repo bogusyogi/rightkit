@@ -63,7 +63,7 @@ try {
   await run('export-surface-exact-and-bin-declared', async () => {
     assert.deepEqual(Object.keys(theme).sort(), rootSurface);
     assert.deepEqual(Object.keys(node).sort(), nodeSurface);
-    assert.deepEqual(Object.keys(manifest.exports), ['.', './node', './wordmark.css', './porcelain.css']);
+    assert.deepEqual(Object.keys(manifest.exports), ['.', './node', './porcelain.css']);
     assert.deepEqual(manifest.bin, { 'rightkit-theme': 'bin/rightkit-theme.mjs' });
     assert.equal(manifest.sideEffects, false);
     assert.equal(manifest.peerDependencies, undefined);

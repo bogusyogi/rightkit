@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- **Breaking:** `wordmarkFontUrl` is gone. It loaded the app's file under the family name `"Tanker"`. An app that still passes it fails its type check: pass a drawn wordmark as `heading` (`Wordmark` from `@rightkit/platform-ui/react`), or declare the face in the app's own stylesheet and name it in `theme.fontDisplay`.
+
 ## 0.4.3
 - Docs and tests only: a drawn wordmark (`Wordmark` from `@rightkit/platform-ui/react` 0.4.9) goes in the existing `heading` prop; without it the app name is still drawn as text.
 
