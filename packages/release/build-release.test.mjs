@@ -228,18 +228,28 @@ test("general build dry-run is filesystem-pure, prints the admission rows and ne
   const root = path.dirname(config);
   const control = tempRoot("right-dry-run-control-");
   const env = { RUSTRIGHT_CONTROL_ROOT: control };
-  if (process.platform === "linux") {
-    // Linux has no managed Gate installation. For the positive case, use the
-    // same explicit hosted runner layout the production door validates.
-    const missing = buildOf(config, ["--dry-run"], { env: { ...env, RK_GATE: "" } });
-    assert.equal(missing.status, 1, missing.stderr);
-    assert.match(missing.stderr, /host-gate: the RustRight gate is not installed/);
-    assert.match(missing.stderr, /host-hardening-blocklist:/);
-    assert.doesNotMatch(missing.stdout, /build dry-run: fixture/);
+  if (process.platform !== "darwin") {
+    // Neither a Linux nor a Windows runner has a managed Gate installation. For the positive case,
+    // use the same explicit hosted runner layout the production door validates.
+    if (process.platform === "linux") {
+      const missing = buildOf(config, ["--dry-run"], { env: { ...env, RK_GATE: "" } });
+      assert.equal(missing.status, 1, missing.stderr);
+      assert.match(missing.stderr, /host-gate: the RustRight gate is not installed/);
+      assert.match(missing.stderr, /host-hardening-blocklist:/);
+      assert.doesNotMatch(missing.stdout, /build dry-run: fixture/);
+    }
     const gateDir = path.join(control, "gate-bin");
     fs.mkdirSync(gateDir);
-    const gate = path.join(gateDir, "gate");
-    writeFileSync(gate, '#!/bin/sh\n[ "$1" = version ] || exit 42\nprintf "simple-gate 99.0.0\\n"\n', { mode: 0o700 });
+    let gate = path.join(gateDir, "gate");
+    if (process.platform === "win32") {
+      // Windows starts only a program here: a copy of Node, which reads `gate version` as the
+      // script `version` of the folder the build runs in.
+      gate += ".exe";
+      fs.copyFileSync(process.execPath, gate);
+      writeFileSync(path.join(root, "version.js"), 'process.stdout.write("simple-gate 99.0.0\\n");\n');
+    } else {
+      writeFileSync(gate, '#!/bin/sh\n[ "$1" = version ] || exit 42\nprintf "simple-gate 99.0.0\\n"\n', { mode: 0o700 });
+    }
     Object.assign(env, { GITHUB_ACTIONS: "true", RUNNER_TEMP: control, GATE_HOME: path.join(control, "gate-home"), RK_GATE: gate });
   }
   writeFileSync(path.join(control, "hardening-blocklist.json"), JSON.stringify({
