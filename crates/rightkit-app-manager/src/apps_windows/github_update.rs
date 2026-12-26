@@ -2,7 +2,7 @@
 //! the feed, and downloading, verifying and starting the installer. These are the two steps an
 //! [`UpdateHost`](crate::apps::self_update::UpdateHost) does for
 //! [`SelfUpdater`](crate::apps::self_update::SelfUpdater). Failure reasons are the codes of
-//! [`release_feed`](crate::apps::release_feed) and [`pinned_update`](super::pinned_update).
+//! [`release_feed`](crate::apps::release_feed) and `pinned_update`.
 
 use super::pinned_update::{self, InstallerDownload};
 use crate::apps::release_feed::{self as feed, FeedRules, Release};

@@ -416,6 +416,8 @@ pub enum LookUp {
 
 impl LookUp {
     pub fn act(self) -> Result<Option<AsCaller>, Refusal> {
+        // Outside tests there is one variant, and the lint asks for a `let` the test build refuses.
+        #[allow(clippy::infallible_destructuring_match)]
         let pipe = match self {
             LookUp::Pipe(pipe) => pipe,
             #[cfg(test)]
