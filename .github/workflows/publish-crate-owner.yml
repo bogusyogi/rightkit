@@ -458,7 +458,7 @@ jobs:
     if: ${{ inputs.check_only && needs.plan.outputs.batches != '' }}
     runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && inputs.mac_runner || 'windows-2025' }}
     name: check-batch (${{ matrix.batch }}, ${{ inputs.system }})
-    timeout-minutes: 120
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash

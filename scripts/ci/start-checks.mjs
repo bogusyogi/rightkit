@@ -10,7 +10,8 @@
 //       the ids of the passed check runs of <commit>, in the form proof_runs takes, and the names that still lack a passed check. Only runs
 //       whose scripts and check workflow equal the commit's are read. For each crate or package and system the newest such run decides: a
 //       newer red or cancelled run hides an older pass, which then counts as missing (named with both ids) unless --accept-older is given.
-// Small crates share a machine (check-batches.mjs); --solo gives every crate its own.
+// Small crates share a machine (check-batches.mjs); --solo gives every crate its own, and is needed
+// with a --ref whose workflow has no batch input: GitHub refuses an input that the workflow does not declare.
 // --mac-runner chooses the runner of the macos checks (the workflows' default is macos-26); it is passed for the macos system only.
 // The checks are started from --ref (default main; the branch that IS the commit when it is a candidate). A check counts as proof only
 // when that branch's scripts/ci and check workflow equal the commit's: otherwise the start names the differing files and refuses, unless

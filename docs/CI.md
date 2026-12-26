@@ -351,7 +351,8 @@ check of the same code by the same scripts on every system the package is writte
 1. Check: `node scripts/ci/start-checks.mjs <linux|macos|windows> <commit> <width> [crate...]` and
    `node scripts/ci/start-checks.mjs npm <commit> [@rightkit/name...]`. Without names it takes every package whose version is not live.
    `node scripts/ci/check-systems.mjs --why <crate>` says which systems a crate needs and why.
-   Small crates share a machine, each as a step with its own result; `--solo` gives every crate its own machine.
+   Small crates share a machine, each as a step with its own result; `--solo` gives every crate its own machine; it is
+   needed with `--ref` on a branch whose publish-crate-owner.yml has no `batch` input, as GitHub refuses an input it does not know.
 2. List the passed runs, and the names that still lack one: `node scripts/ci/start-checks.mjs --runs <commit>`.
 3. Publish crates: `node scripts/ci/publish-crate-batch.mjs [--dry-run] <commit> [crate...]` starts the runs in order, as many crates
    at once as their needs and crates.io's limits allow, and goes on from what is live when started again. One run by hand: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>"
