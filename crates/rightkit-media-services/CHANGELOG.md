@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Additive: `Hub::navigation_policy` and `Hub::set_navigation_policy_override` for a per-run, non-persisted navigation policy override falling back to `registry.defaults.navigation_policy`.
+
 ## 0.3.0
 
 - **Breaking:** `warmSeconds` absent or `null` is no time limit (was 120 s), and `maxWarm` absent is no cap (was 1): parked services stay until the host sees memory running short and calls `Hub::release_oldest`. `Defaults::warm_seconds` and `Defaults::max_warm` are `Option`s, `Service::warm` returns one, and `closesInSeconds` is absent for an untimed view.

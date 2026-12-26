@@ -22,7 +22,9 @@
 //!    service view is closed, so "revoked" always means "gone".
 //! 5. Popups belong to their service and are closed with it (the host does that inside `close`).
 
-use crate::registry::{Backend, Background, ExclusiveAudio, Kind, Registry, Service};
+use crate::registry::{
+    Backend, Background, ExclusiveAudio, Kind, NavigationPolicy, Registry, Service,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
@@ -149,6 +151,8 @@ pub struct Hub {
     /// Overrides from settings: warm seconds and the warm cap.
     warm_override: Option<Duration>,
     max_warm_override: Option<usize>,
+    /// Per-run navigation policy override (`None` uses `registry.defaults.navigation_policy`; never persisted).
+    nav_policy_override: Option<NavigationPolicy>,
 }
 
 impl Hub {
@@ -165,11 +169,28 @@ impl Hub {
             native: false,
             warm_override: None,
             max_warm_override: None,
+            nav_policy_override: None,
         }
     }
 
     pub fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// Effective navigation policy for newly created views: the per-run override when set, else the registry default.
+    pub fn navigation_policy(&self) -> NavigationPolicy {
+        self.nav_policy_override
+            .unwrap_or(self.registry.defaults.navigation_policy)
+    }
+
+    /// Set or clear a per-run navigation policy override (for example `NavigationPolicy::Log` during qualification).
+    /// Returns the effective policy; never persisted across restarts.
+    pub fn set_navigation_policy_override(
+        &mut self,
+        policy: Option<NavigationPolicy>,
+    ) -> NavigationPolicy {
+        self.nav_policy_override = policy;
+        self.navigation_policy()
     }
 
     /// Apply user settings. `None` keeps the registry default.
@@ -1143,5 +1164,21 @@ mod tests {
         next.restore_off_list(saved);
         assert!(!next.note_off_list("netflix", &sign_in));
         assert!(!next.off_list().contains_key("gone"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn navigation_policy_override_defaults_to_registry_and_resets_cleanly() {
+        let mut h = hub();
+        let default_policy = h.registry().defaults.navigation_policy;
+        assert_eq!(h.navigation_policy(), default_policy);
+        let toggled = match default_policy {
+            NavigationPolicy::Enforce => NavigationPolicy::Log,
+            NavigationPolicy::Log => NavigationPolicy::Enforce,
+        };
+        assert_eq!(h.set_navigation_policy_override(Some(toggled)), toggled);
+        assert_eq!(h.navigation_policy(), toggled);
+        assert_eq!(h.set_navigation_policy_override(None), default_policy);
+        assert_eq!(h.navigation_policy(), default_policy);
     }
 }
