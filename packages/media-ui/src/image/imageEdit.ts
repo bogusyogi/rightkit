@@ -321,8 +321,11 @@ export async function exportImageEdit(
   if (!ctx) throw new Error("could not create image export canvas");
   await ensureTextFontsReady(edit.text, fonts, fontOptions);
 
+  const needsPixelFallback = hasAdjustmentEdits(edit.adjustments) && !canvasFilterSupported();
   ctx.save();
-  ctx.filter = cssFilterForAdjustments(edit.adjustments);
+  if (!needsPixelFallback) {
+    ctx.filter = cssFilterForAdjustments(edit.adjustments);
+  }
   ctx.translate(output.width / 2, output.height / 2);
   ctx.rotate((normalizeEditRotation(edit.rotation) * Math.PI) / 180);
   ctx.scale(edit.flipX ? -scale : scale, edit.flipY ? -scale : scale);
@@ -337,6 +340,14 @@ export async function exportImageEdit(
     crop.width,
     crop.height,
   );
+  if (needsPixelFallback) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const imgData = ctx.getImageData(0, 0, output.width, output.height);
+    applyAdjustmentsToImageData(imgData.data, output.width, output.height, edit.adjustments);
+    ctx.putImageData(imgData, 0, 0);
+    ctx.restore();
+  }
   for (const layer of edit.text) {
     const text = layer.text.trim();
     if (!text) continue;
@@ -414,4 +425,183 @@ function wrapText(
   }
   if (line) lines.push(line);
   return lines.length ? lines : [text];
+}
+
+let cachedCanvasFilterSupported: boolean | null = null;
+
+function canvasFilterSupported(): boolean {
+  if (cachedCanvasFilterSupported !== null) return cachedCanvasFilterSupported;
+  try {
+    const c = document.createElement("canvas");
+    c.width = 1;
+    c.height = 1;
+    const g = c.getContext("2d");
+    if (!g || !("filter" in g)) {
+      cachedCanvasFilterSupported = false;
+      return false;
+    }
+    g.filter = "brightness(200%)";
+    g.fillStyle = "rgb(64, 64, 64)";
+    g.fillRect(0, 0, 1, 1);
+    const pixel = g.getImageData(0, 0, 1, 1).data;
+    cachedCanvasFilterSupported = (pixel[0] ?? 0) > 100;
+    return cachedCanvasFilterSupported;
+  } catch {
+    cachedCanvasFilterSupported = false;
+    return false;
+  }
+}
+
+function clampByte(v: number): number {
+  return v <= 0 ? 0 : v >= 255 ? 255 : v;
+}
+
+function clampUnit(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+/**
+ * Software fallback for CSS Filter Effects Level 1 adjustments on WebViews where
+ * `CanvasRenderingContext2D.filter` is unsupported or ignored (e.g. macOS WKWebView).
+ */
+export function applyAdjustmentsToImageData(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  adjustments: ImageAdjustments,
+): void {
+  const bright = Math.max(0, adjustments.brightness) / 100;
+  const contrast = Math.max(0, adjustments.contrast) / 100;
+  const sat = Math.max(0, adjustments.saturation) / 100;
+  const hueRad = (adjustments.hue * Math.PI) / 180;
+  const hueCos = Math.cos(hueRad);
+  const hueSin = Math.sin(hueRad);
+  const gray = clampUnit(adjustments.grayscale / 100);
+  const sepia = clampUnit(adjustments.sepia / 100);
+
+  const doBright = adjustments.brightness !== 100;
+  const doContrast = adjustments.contrast !== 100;
+  const doSat = adjustments.saturation !== 100;
+  const doHue = adjustments.hue % 360 !== 0;
+  const doGray = gray > 0;
+  const doSepia = sepia > 0;
+
+  if (doBright || doContrast || doSat || doHue || doGray || doSepia) {
+    for (let i = 0; i < data.length; i += 4) {
+      let r = data[i] ?? 0;
+      let g = data[i + 1] ?? 0;
+      let b = data[i + 2] ?? 0;
+
+      if (doBright) {
+        r = clampByte(r * bright);
+        g = clampByte(g * bright);
+        b = clampByte(b * bright);
+      }
+      if (doContrast) {
+        r = clampByte((r - 127.5) * contrast + 127.5);
+        g = clampByte((g - 127.5) * contrast + 127.5);
+        b = clampByte((b - 127.5) * contrast + 127.5);
+      }
+      if (doSat) {
+        const nr = (0.213 + 0.787 * sat) * r + (0.715 - 0.715 * sat) * g + (0.072 - 0.072 * sat) * b;
+        const ng = (0.213 - 0.213 * sat) * r + (0.715 + 0.285 * sat) * g + (0.072 - 0.072 * sat) * b;
+        const nb = (0.213 - 0.213 * sat) * r + (0.715 - 0.715 * sat) * g + (0.072 + 0.928 * sat) * b;
+        r = clampByte(nr);
+        g = clampByte(ng);
+        b = clampByte(nb);
+      }
+      if (doHue) {
+        const nr =
+          (0.213 + hueCos * 0.787 - hueSin * 0.213) * r +
+          (0.715 - hueCos * 0.715 - hueSin * 0.715) * g +
+          (0.072 - hueCos * 0.072 + hueSin * 0.928) * b;
+        const ng =
+          (0.213 - hueCos * 0.213 + hueSin * 0.143) * r +
+          (0.715 + hueCos * 0.285 + hueSin * 0.14) * g +
+          (0.072 - hueCos * 0.072 - hueSin * 0.283) * b;
+        const nb =
+          (0.213 - hueCos * 0.213 - hueSin * 0.787) * r +
+          (0.715 - hueCos * 0.715 + hueSin * 0.715) * g +
+          (0.072 + hueCos * 0.928 + hueSin * 0.072) * b;
+        r = clampByte(nr);
+        g = clampByte(ng);
+        b = clampByte(nb);
+      }
+      if (doGray) {
+        const u = 1 - gray;
+        const nr = (0.2126 + 0.7874 * u) * r + (0.7152 - 0.7152 * u) * g + (0.0722 - 0.0722 * u) * b;
+        const ng = (0.2126 - 0.2126 * u) * r + (0.7152 + 0.2848 * u) * g + (0.0722 - 0.0722 * u) * b;
+        const nb = (0.2126 - 0.2126 * u) * r + (0.7152 - 0.7152 * u) * g + (0.0722 + 0.9278 * u) * b;
+        r = clampByte(nr);
+        g = clampByte(ng);
+        b = clampByte(nb);
+      }
+      if (doSepia) {
+        const u = 1 - sepia;
+        const nr = (0.393 + 0.607 * u) * r + (0.769 - 0.769 * u) * g + (0.189 - 0.189 * u) * b;
+        const ng = (0.349 - 0.349 * u) * r + (0.686 + 0.314 * u) * g + (0.168 - 0.168 * u) * b;
+        const nb = (0.272 - 0.272 * u) * r + (0.534 - 0.534 * u) * g + (0.131 + 0.869 * u) * b;
+        r = clampByte(nr);
+        g = clampByte(ng);
+        b = clampByte(nb);
+      }
+
+      data[i] = Math.round(r);
+      data[i + 1] = Math.round(g);
+      data[i + 2] = Math.round(b);
+    }
+  }
+
+  if (adjustments.blur > 0 && width > 1 && height > 1) {
+    boxBlurRgba(data, width, height, Math.max(1, Math.round(adjustments.blur)));
+  }
+}
+
+function boxBlurRgba(data: Uint8ClampedArray, width: number, height: number, radius: number): void {
+  const tmp = new Uint8ClampedArray(data.length);
+  const win = radius * 2 + 1;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sa = 0;
+        for (let dx = -radius; dx <= radius; dx++) {
+          const sx = x + dx < 0 ? 0 : x + dx >= width ? width - 1 : x + dx;
+          const idx = (y * width + sx) * 4;
+          sr += data[idx] ?? 0;
+          sg += data[idx + 1] ?? 0;
+          sb += data[idx + 2] ?? 0;
+          sa += data[idx + 3] ?? 0;
+        }
+        const out = (y * width + x) * 4;
+        tmp[out] = Math.round(sr / win);
+        tmp[out + 1] = Math.round(sg / win);
+        tmp[out + 2] = Math.round(sb / win);
+        tmp[out + 3] = Math.round(sa / win);
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      for (let y = 0; y < height; y++) {
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sa = 0;
+        for (let dy = -radius; dy <= radius; dy++) {
+          const sy = y + dy < 0 ? 0 : y + dy >= height ? height - 1 : y + dy;
+          const idx = (sy * width + x) * 4;
+          sr += tmp[idx] ?? 0;
+          sg += tmp[idx + 1] ?? 0;
+          sb += tmp[idx + 2] ?? 0;
+          sa += tmp[idx + 3] ?? 0;
+        }
+        const out = (y * width + x) * 4;
+        data[out] = Math.round(sr / win);
+        data[out + 1] = Math.round(sg / win);
+        data[out + 2] = Math.round(sb / win);
+        data[out + 3] = Math.round(sa / win);
+      }
+    }
+  }
 }
