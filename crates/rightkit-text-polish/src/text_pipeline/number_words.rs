@@ -251,21 +251,29 @@ pub(crate) fn parse_cardinal_run(s: &str) -> Option<i64> {
         if tok == "and" {
             continue;
         }
+        // Overflow leaves the run as words rather than writing a wrapped number.
         if let Some(v) = word_value(tok) {
-            current += v as i64;
+            current = current.checked_add(v as i64)?;
             saw = true;
         } else if tok == "hundred" {
-            current = if current == 0 { 100 } else { current * 100 };
+            current = if current == 0 {
+                100
+            } else {
+                current.checked_mul(100)?
+            };
             saw = true;
         } else {
             let scale = scale_value(tok)?;
             let chunk = if current == 0 { 1 } else { current };
-            total += chunk * scale;
+            total = total.checked_add(chunk.checked_mul(scale)?)?;
             current = 0;
             saw = true;
         }
     }
-    saw.then_some(total + current)
+    if !saw {
+        return None;
+    }
+    total.checked_add(current)
 }
 
 /// Comma-group an integer's digits ("2000000" -> "2,000,000"). Leaves <=3 digits as-is.

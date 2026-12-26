@@ -4,6 +4,9 @@
 
 - **Fixed** (not compiled): "at 9.30" is no longer read as an address, "config.json" keeps its dot unspaced, "at the rate" becomes @ only inside an address, and saved words with a sign at an edge ("C#", ".NET") match.
 - The vocabulary store takes the changes moved from a host app. Written, not compiled.
+- **Fixed**: a `\uD83D\uDE00`-style surrogate pair decodes to one character in the JSON-lines polish path, so emoji are kept. Not compiled.
+- **Fixed**: a run of number words that overflows stays as words instead of being written as a wrapped number. Not compiled.
+- **Fixed**: an edit whose length difference alone exceeds the 40% rewrite bound returns no suggestions before the alignment table is built. Not compiled.
 
 ## 0.1.4
 - Add `PersistedVocabulary::check_loaded`: whether the file could be read at load, without writing. Additive. Written, not compiled.

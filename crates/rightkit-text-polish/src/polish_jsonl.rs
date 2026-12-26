@@ -30,8 +30,24 @@ pub fn json_unescape(s: &str) -> String {
             Some('\\') => out.push('\\'),
             Some('u') => {
                 let hex: String = chars.by_ref().take(4).collect();
-                if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                    out.push(ch);
+                if let Ok(unit) = u32::from_str_radix(&hex, 16) {
+                    let mut code = unit;
+                    if (0xD800..0xDC00).contains(&unit) {
+                        // A high surrogate pairs with the low surrogate escape that follows.
+                        let mut ahead = chars.clone();
+                        let escape_follows =
+                            ahead.next() == Some('\\') && ahead.next() == Some('u');
+                        let low_hex: String = ahead.by_ref().take(4).collect();
+                        if let Ok(low) = u32::from_str_radix(&low_hex, 16) {
+                            if escape_follows && (0xDC00..0xE000).contains(&low) {
+                                code = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+                                chars = ahead;
+                            }
+                        }
+                    }
+                    if let Some(ch) = char::from_u32(code) {
+                        out.push(ch);
+                    }
                 }
             }
             Some(other) => out.push(other),
