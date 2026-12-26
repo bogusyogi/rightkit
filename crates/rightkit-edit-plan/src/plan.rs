@@ -523,7 +523,14 @@ pub fn apply_plan_faulted(
     }
 
     // Retry of a plan that already landed in full.
-    let state = plan_state(profile, &project.dir, &ledger, &plan_id, plan.ops.len())?;
+    let state = plan_state(
+        profile,
+        &project.dir,
+        &ledger,
+        &plan_id,
+        &plan.content_hash(),
+        plan.ops.len(),
+    )?;
     if let PlanState::Applied(prior) = state {
         return Ok(already_applied(
             profile,

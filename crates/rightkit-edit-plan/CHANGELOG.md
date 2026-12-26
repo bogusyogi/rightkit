@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- **Fixed:** a second document under a `plan_id` that had landed answered `already_applied` and applied nothing. It is refused as `plan_id_conflict` (`LedgerError::PlanIdConflict`). Not compiled.
 - **Fixed:** rolling back a plan could undo the user's own edits: only revision numbers were compared, and an undo followed by edits reuses them. Each revision's result hash is compared now. Not compiled. (RightKit audit r12 V3)
 
 ## 0.1.0

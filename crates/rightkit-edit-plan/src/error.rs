@@ -31,6 +31,9 @@ pub enum LedgerError {
     /// A plan application is unfinished or inconsistent and cannot be settled safely.
     #[error("edit plan {plan_id} needs recovery: {detail}")]
     PlanRecovery { plan_id: String, detail: String },
+    /// The id already landed with another document.
+    #[error("edit plan {0} was applied with other contents; submit the changed plan under a new plan_id")]
+    PlanIdConflict(String),
     #[error("{0}")]
     Project(#[from] ProjectError),
 }
@@ -51,6 +54,7 @@ impl LedgerError {
             LedgerError::Busy(_) => "ledger_busy",
             LedgerError::PlanRejected(_) => "plan_rejected",
             LedgerError::PlanRecovery { .. } => "plan_recovery_required",
+            LedgerError::PlanIdConflict(_) => "plan_id_conflict",
             LedgerError::Project(e) => e.code(),
         }
     }
