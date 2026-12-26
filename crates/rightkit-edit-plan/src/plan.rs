@@ -794,4 +794,38 @@ mod tests {
         assert!(undo_group(&mut p, &group).is_err());
         assert_eq!(p.store.head_hash(), head);
     }
+
+    #[test]
+    fn a_landed_plan_id_does_not_answer_for_another_document() {
+        let dir = tempfile::tempdir().unwrap();
+        Project::init(dir.path(), Some("p"), Fps::new(30, 1).unwrap()).unwrap();
+        let mut p = Project::open(dir.path(), Access::Write).unwrap();
+        let op = |id: &str| PlanOp {
+            kind: OpKind::Action {
+                action: Action::AddVideoTrack {
+                    track_id: id.into(),
+                },
+            },
+            rationale: None,
+            evidence: vec![],
+        };
+        let mut plan = EditPlan {
+            schema: PROFILE.plan_schema.into(),
+            plan_id: Some("p1".into()),
+            base_revision_hash: p.store.head_hash(),
+            rebase: RebasePolicy::Reject,
+            ops: vec![op("v1"), op("v2")],
+            rationale: "two tracks".into(),
+            actor: Actor::agent("test"),
+        };
+        apply_plan(&PROFILE, &mut p, &plan, false, Utc::now()).unwrap();
+        let head = p.store.head_hash();
+
+        plan.ops = vec![op("v3")];
+        let refused = apply_plan(&PROFILE, &mut p, &plan, false, Utc::now())
+            .err()
+            .expect("another document under a landed id");
+        assert_eq!(refused.code(), "plan_id_conflict");
+        assert_eq!(p.store.head_hash(), head);
+    }
 }
