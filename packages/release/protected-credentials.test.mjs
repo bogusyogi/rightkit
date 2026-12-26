@@ -278,3 +278,11 @@ test("large upload: dry runs need no token on unmanaged hosts; managed hosts sti
   await assert.rejects(() => runLargeUpload([file, "fixture/file", "public", "--evidence", evidence], { env: { ...dry, ...SOCKET_ENV, CLOUDFLARE_API_TOKEN: "fake-env-token" }, credentialStore: emptyDarwinStore() }), REFUSED);
   assert.equal(r2.requests.length, 0);
 });
+
+test("a missing or blank Cloudflare entry falls back to the one the owner's shells load, and a good entry wins", () => {
+  const token = (entries) => createCredentialStore({ env: { USER: "owner" }, platform: "darwin", readFile: () => undefined, readKeychain: ({ service }) => entries[service] }).read("cloudflare-api-token");
+  assert.equal(token({ "rightkit-cloudflare-api-token": "\n", CLOUDFLARE_API_TOKEN: "fake-shared\n" }), "fake-shared");
+  assert.equal(token({ CLOUDFLARE_API_TOKEN: "fake-shared\n" }), "fake-shared");
+  assert.equal(token({ "rightkit-cloudflare-api-token": "fake-own\n", CLOUDFLARE_API_TOKEN: "fake-shared\n" }), "fake-own");
+  assert.throws(() => token({ "rightkit-cloudflare-api-token": "\n" }), /blank/);
+});

@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.50
+- Fix: on a Mac the Cloudflare token is also read from the keychain entry `CLOUDFLARE_API_TOKEN`, which the owner's shells load it from, when `rightkit-cloudflare-api-token` is missing or blank. An upload relayed from SSH has no token in its environment and failed on the blank entry.
+
 ## 0.6.120-rc.49
 - Fix: `upload` for win and mac started over SSH on a Mac runs in the user's logged-in desktop session, where the login keychain holding the upload credentials opens. No secret is handed over, and a run that brings its own token (`CLOUDFLARE_API_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) is not moved.
 - Fix: `publish-local cargo` packages a crate that inherits from the workspace.

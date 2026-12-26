@@ -10,7 +10,7 @@ import { CREDENTIAL_PROVIDER_INSTALL, updaterCredentialProvider } from "./creden
 export const PROTECTED_SECRET_MISSING = "PROTECTED_SECRET_MISSING";
 
 export const PROTECTED_SECRETS = Object.freeze({
-  "cloudflare-api-token": { label: "Cloudflare API token", keychain: "rightkit-cloudflare-api-token", file: "cloudflare-api-token.token" },
+  "cloudflare-api-token": { label: "Cloudflare API token", keychain: "rightkit-cloudflare-api-token", sharedKeychain: "CLOUDFLARE_API_TOKEN", file: "cloudflare-api-token.token" },
   "rightapps-release-token": { label: "RightApps release token", keychain: "rightkit-rightapps-release-token", file: "rightapps-release.token" },
   "qa-receipt-key": { label: "RightKit QA receipt key", keychain: null, file: "qa-receipt-key.token", darwinFile: true },
   "updater-signing-key": { label: "RightKit updater signing key", keychain: "rightsuite-updater-key", providerExec: true },
@@ -81,6 +81,8 @@ export function createCredentialStore({
       if (platform === "darwin") {
         value = spec.darwinFile ? readFile(darwinKeyFile(env, spec)) : readKeychain({ service: spec.keychain, account: env.USER || os.userInfo().username });
         blank = typeof value === "string" && !value.trim();
+        // The entry the owner's own shells load the same token from.
+        if ((typeof value !== "string" || blank) && spec.sharedKeychain) value = readKeychain({ service: spec.sharedKeychain, account: env.USER || os.userInfo().username });
         // Over SSH the login keychain is locked to the session: the protected key file the same secret is kept in answers instead.
         if ((typeof value !== "string" || !value.trim()) && !spec.darwinFile && spec.file) value = readFile(darwinKeyFile(env, spec));
       } else if (platform === "win32") {
