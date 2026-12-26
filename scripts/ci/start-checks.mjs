@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Starts the checks that a publication needs, and lists the ids of the ones that passed.
-//   start-checks.mjs [--dry-run] [--ref <branch>] [--not-a-proof] [--mac-runner <macos-15|macos-26>] <linux|macos|windows> <commit> <width> [name...]
+//   start-checks.mjs [--dry-run] [--ref <branch>] [--not-a-proof] [--mac-runner <macos-15|macos-26>] [--solo] <linux|macos|windows> <commit> <width> [name...]
 //       the open crates of one system, most needed first, at most 250 crates per workflow run. Without names the open crates are the
 //       publishable crates whose version the registry does not list as live.
 //   start-checks.mjs [--dry-run] [--ref <branch>] [--not-a-proof] [--mac-runner <macos-15|macos-26>] npm <commit> [package...]
@@ -10,6 +10,8 @@
 //       the ids of the passed check runs of <commit>, in the form proof_runs takes, and the names that still lack a passed check. Only runs
 //       whose scripts and check workflow equal the commit's are read. For each crate or package and system the newest such run decides: a
 //       newer red or cancelled run hides an older pass, which then counts as missing (named with both ids) unless --accept-older is given.
+// Small crates share a machine (check-batches.mjs); --solo gives every crate its own, and is needed
+// with a --ref whose workflow has no batch input: GitHub refuses an input that the workflow does not declare.
 // --mac-runner chooses the runner of the macos checks (the workflows' default is macos-26); it is passed for the macos system only.
 // The checks are started from --ref (default main; the branch that IS the commit when it is a candidate). A check counts as proof only
 // when that branch's scripts/ci and check workflow equal the commit's: otherwise the start names the differing files and refuses, unless
@@ -19,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { npmSystemsFor, systemsFor } from "./check-systems.mjs";
 import { liveVersions, readWorkspace, resolveCommit } from "./publish-batch.mjs";
-import { parseCheckJobName } from "./publish-proof.mjs";
+import { checkResults } from "./publish-proof.mjs";
 import { npmRegistryVersions } from "./publish.mjs";
 import { readNpmAt } from "./publish-npm-batch.mjs";
 
@@ -38,7 +40,7 @@ const REF_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const NPM_JOB = /^check \((packages\/[^,)]+)(?:, (macos|windows))?\)$/;
 const RUN_LIST_LIMIT = 500;
 const USAGE = [
-  "usage: start-checks.mjs [--dry-run] [--ref <branch>] [--not-a-proof] [--mac-runner <macos-15|macos-26>] <linux|macos|windows> <commit> <width> [name...]",
+  "usage: start-checks.mjs [--dry-run] [--ref <branch>] [--not-a-proof] [--mac-runner <macos-15|macos-26>] [--solo] <linux|macos|windows> <commit> <width> [name...]",
   "       start-checks.mjs [--dry-run] [--ref <branch>] [--not-a-proof] [--mac-runner <macos-15|macos-26>] npm <commit> [package...]",
   "       start-checks.mjs [--accept-older] --runs <commit>",
   "",
@@ -107,8 +109,8 @@ function macRunnerArgs(system, macRunner) {
 }
 
 /** The arguments of the gh command that starts the check of `names` on one system. */
-export function startCommand({ system, commit, width, names, ref = DEFAULT_REF, macRunner }) {
-  return ["workflow", "run", CRATE_WORKFLOW, "-R", REPOSITORY, "--ref", ref, "-f", `crates=${names.join(" ")}`, "-f", `commit=${commit}`, "-f", `system=${system}`, "-f", `parallel=${width}`, "-f", "check_only=true", ...macRunnerArgs(system, macRunner)];
+export function startCommand({ system, commit, width, names, ref = DEFAULT_REF, macRunner, batch = true }) {
+  return ["workflow", "run", CRATE_WORKFLOW, "-R", REPOSITORY, "--ref", ref, "-f", `crates=${names.join(" ")}`, "-f", `commit=${commit}`, "-f", `system=${system}`, "-f", `parallel=${width}`, "-f", "check_only=true", ...(batch ? ["-f", "batch=true"] : []), ...macRunnerArgs(system, macRunner)];
 }
 
 /** The arguments of the gh command that starts one npm package's check on one system. */
@@ -117,13 +119,14 @@ export function npmStartCommand({ system, commit, dir, ref = DEFAULT_REF, macRun
 }
 
 function parseArgs(args) {
-  const options = { dryRun: false, ref: DEFAULT_REF, notAProof: false, runs: false, acceptOlder: false, macRunner: undefined };
+  const options = { dryRun: false, ref: DEFAULT_REF, notAProof: false, runs: false, acceptOlder: false, solo: false, macRunner: undefined };
   const rest = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--not-a-proof") options.notAProof = true;
     else if (arg === "--accept-older") options.acceptOlder = true;
+    else if (arg === "--solo") options.solo = true;
     else if (arg === "--runs") options.runs = true;
     else if (arg === "--ref") { options.ref = args[i + 1]; i += 1; }
     else if (arg === "--mac-runner") { options.macRunner = args[i + 1] ?? ""; i += 1; }
@@ -165,7 +168,7 @@ function emit(commands, { dryRun, exec, out }) {
   }
 }
 
-async function crateStart({ root, commitArg, width, names, system, dryRun, ref, notAProof, macRunner, indexBase, fetchImpl, exec, out, err }) {
+async function crateStart({ root, commitArg, width, names, system, dryRun, ref, notAProof, macRunner, solo, indexBase, fetchImpl, exec, out, err }) {
   const commit = resolveCommit(root, commitArg);
   const workspace = readWorkspace(root, commit);
   const requested = [...new Set(names.length ? names : await openCrates(workspace, indexBase, fetchImpl))];
@@ -176,7 +179,7 @@ async function crateStart({ root, commitArg, width, names, system, dryRun, ref, 
   const runs = [];
   for (let i = 0; i < ordered.length; i += RUN_LIMIT) runs.push(ordered.slice(i, i + RUN_LIMIT));
   out(`${system}: ${ordered.length} crates in ${runs.length} run(s)\n`);
-  emit(runs.map((batch) => startCommand({ system, commit, width, names: batch, ref, macRunner })), { dryRun, exec, out });
+  emit(runs.map((batch) => startCommand({ system, commit, width, names: batch, ref, macRunner, batch: !solo })), { dryRun, exec, out });
   return 0;
 }
 
@@ -218,20 +221,16 @@ function checkedRuns(root, commit, exec) {
       }
       if (!counts) continue;
       const jobs = JSON.parse(exec("gh", ["run", "view", String(run.databaseId), "-R", REPOSITORY, "--json", "jobs"])).jobs ?? [];
-      for (const job of jobs) {
-        let key = null;
-        let system = "linux";
-        if (kind === "crate") {
-          const parsed = parseCheckJobName(job.name);
-          if (parsed) { key = `crate:${parsed.crate}`; system = parsed.system; }
-        } else {
+      const results = kind === "crate"
+        ? jobs.flatMap(checkResults).map(({ crate, system, conclusion }) => ({ key: `crate:${crate}`, system, conclusion }))
+        : jobs.flatMap((job) => {
           const match = NPM_JOB.exec(job.name);
-          if (match) { key = `npm:${match[1]}`; system = match[2] ?? "linux"; }
-        }
-        if (!key) continue;
+          return match ? [{ key: `npm:${match[1]}`, system: match[2] ?? "linux", conclusion: job.conclusion }] : [];
+        });
+      for (const { key, system, conclusion } of results) {
         const slot = found.get(`${key}|${system}`) ?? { newest: null, passed: null };
-        slot.newest ??= { id: run.databaseId, conclusion: job.conclusion };
-        if (job.conclusion === "success" && slot.passed === null) slot.passed = run.databaseId;
+        slot.newest ??= { id: run.databaseId, conclusion };
+        if (conclusion === "success" && slot.passed === null) slot.passed = run.databaseId;
         found.set(`${key}|${system}`, slot);
       }
     }
@@ -275,7 +274,7 @@ async function runsReport({ root, commitArg, exec, out, acceptOlder }) {
 
 /** The command: prints each gh command (--dry-run) or starts it and prints its answer, or lists the passed runs. Returns the exit code. */
 export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
-  const { dryRun, ref, notAProof, runs, rest, acceptOlder, macRunner } = parseArgs(args);
+  const { dryRun, ref, notAProof, runs, rest, acceptOlder, macRunner, solo } = parseArgs(args);
   if (!REF_NAME.test(ref ?? "")) { err(USAGE); return 2; }
   if (macRunner !== undefined && !MAC_RUNNERS.includes(macRunner)) { err(`${USAGE}--mac-runner takes ${MAC_RUNNERS.join(" or ")}\n`); return 2; }
   // --mac-runner belongs to macos checks only: the npm mode passes it for its macos commands; a crate mode of another system, or --runs, refuses.
@@ -292,7 +291,7 @@ export async function main(args, { root = ROOT, indexBase = "https://index.crate
     }
     const [system, commitArg, width, ...names] = rest;
     if (!SYSTEMS.includes(system) || !commitArg || !/^[1-9]\d*$/.test(width ?? "")) { err(USAGE); return 2; }
-    return await crateStart({ root, commitArg, width, names, system, dryRun, ref, notAProof, macRunner, indexBase, fetchImpl, exec, out, err });
+    return await crateStart({ root, commitArg, width, names, system, dryRun, ref, notAProof, macRunner, solo, indexBase, fetchImpl, exec, out, err });
   } catch (error) {
     err(`start-checks: ${error.message}\n`);
     return 1;

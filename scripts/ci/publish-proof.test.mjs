@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkJobLines, checkJobName, main, normalisedCheckJob, outsideImports, parseCheckJobName, proveCrate, proveCrates, TESTED_ENTRIES, TESTED_INPUT_DIRS, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
+import { checkJobLines, checkJobName, checkResults, main, normalisedCheckJob, outsideImports, parseCheckJobName, proveCrate, proveCrates, TESTED_ENTRIES, TESTED_INPUT_DIRS, TESTED_INPUTS, untrackedImports, WORKFLOW } from "./publish-proof.mjs";
 
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -600,6 +600,51 @@ test("a change in the check job breaks the proof, and the workflow is named: its
   await assert.rejects(verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("    needs: plan\n    steps:\n      - run: node scripts/ci/run-rows", "    needs: plan\n    timeout-minutes: 5\n    steps:\n      - run: node scripts/ci/run-rows") }), (error) => error.message.includes(WORKFLOW));
   await assert.rejects(verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("      - run: node scripts/ci/check-pack", "      - run: node scripts/ci/owner-upload.mjs x\n      - run: node scripts/ci/check-pack") }), (error) => error.message.includes(WORKFLOW));
   await assert.rejects(verdictAfter({ [WORKFLOW]: CHECK_WORKFLOW.replace("RUST_LOG: warn", "RUST_LOG: info") }), (error) => error.message.includes(WORKFLOW));
+});
+
+/** A check-batch job as the API gives it: its set-up steps, then one step per slot; an unused slot has no crate in its name. */
+const batchJob = (system, crates, conclusion = "success") => ({
+  name: `check-batch (1, ${system})`, conclusion, status: "completed",
+  steps: [{ name: "The machine is ready", conclusion: "success" }, ...crates.map(([crate, result], i) => ({ name: `check slot ${i + 1}: ${crate}`, conclusion: result })), { name: `check slot ${crates.length + 1}:`, conclusion: "skipped" }],
+});
+
+test("a shared machine proves each crate by its own step: a red neighbour refuses only itself", async () => {
+  assert.deepEqual(checkResults(batchJob("macos", [["x", "success"], ["y", "failure"]])).map((r) => [r.name, r.conclusion]), [["check (x, macos)", "success"], ["check (y, macos)", "failure"]]);
+  assert.deepEqual(checkResults(job("publish (x)")), []);
+  const { dir, sha } = repo({ ...base, ...crateFiles("x"), ...crateFiles("y"), ...crateFiles("z") });
+  const runs = { 1: run(sha, { crates: "x y z" }) };
+  const jobs = { 1: [batchJob("linux", [["x", "success"], ["y", "failure"], ["z", "skipped"]], "failure")] };
+  assert.deepEqual((await attempt({ root: dir, commit: sha, runs, jobs })).proofs, { linux: "1" });
+  await assert.rejects(attempt({ root: dir, commit: sha, crate: "y", runs, jobs }), /job check \(y\) is failure/);
+  await assert.rejects(attempt({ root: dir, commit: sha, crate: "z", runs, jobs }), /job check \(z\) is skipped/);
+});
+
+test("a shared machine whose set-up failed, or that was cancelled, proves no crate", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("x") });
+  const runs = { 1: run(sha) };
+  for (const result of ["skipped", "cancelled", null]) await assert.rejects(attempt({ root: dir, commit: sha, runs, jobs: { 1: [batchJob("linux", [["x", result]], "failure")] } }), /job check \(x\) is/, String(result));
+});
+
+test("a result is compared with the job that gave it: a change to the shared job keeps the single job's passes, and the other way round", async () => {
+  const both = `${CHECK_WORKFLOW}  check-batch:\n    needs: plan\n    steps:\n      - run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"\n`;
+  const files = closureFiles({ [WORKFLOW]: both, "scripts/ci/check-one.sh": "node scripts/ci/run-rows.mjs\nnode scripts/ci/check-pack.mjs\n" });
+  const verdict = async (changes, jobs) => {
+    const { dir, sha: first } = repo(files);
+    const second = commit(dir, changes);
+    return attempt({ root: dir, commit: second, runs: { 1: run(first, { title: second }) }, jobs: { 1: jobs } });
+  };
+  const single = [job("check (x)")];
+  const shared = [batchJob("linux", [["x", "success"]])];
+  const sharedChanged = { [WORKFLOW]: both.replace("bash scripts/ci/check-one.sh", "bash -x scripts/ci/check-one.sh") };
+  const singleChanged = { [WORKFLOW]: both.replace("node scripts/ci/check-pack.mjs", "node --trace-warnings scripts/ci/check-pack.mjs") };
+  const added = { [WORKFLOW]: both, "scripts/ci/check-one.sh": "exit 0\n" };
+  assert.deepEqual((await verdict(sharedChanged, single)).proofs, { linux: "1" });
+  assert.deepEqual((await verdict(singleChanged, shared)).proofs, { linux: "1" });
+  assert.deepEqual((await verdict(added, single)).proofs, { linux: "1" }, "check-one.sh is read by the shared job alone");
+  await assert.rejects(verdict(sharedChanged, shared), (error) => error.message.includes(WORKFLOW));
+  await assert.rejects(verdict(singleChanged, single), (error) => error.message.includes(WORKFLOW));
+  await assert.rejects(verdict(added, shared), /check-one\.sh is a script the check job reads/);
+  await assert.rejects(verdict({ "scripts/ci/run-rows.mjs": "export {};\n" }, shared), /run-rows\.mjs/, "the scripts check-one.sh runs count too");
 });
 
 test("a change in the other jobs or the top-level concurrency keeps the proof; a comment in the check job does too", async () => {

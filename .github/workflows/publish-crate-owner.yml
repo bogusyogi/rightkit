@@ -54,6 +54,10 @@ on:
         description: A check only; test names separated by spaces. Clippy and packaging are left out and only these tests run; the title ends in only
         type: string
         default: ""
+      batch:
+        description: A check only; small crates share a machine, each as a step of its own
+        type: boolean
+        default: false
 permissions:
   contents: read
 # Queues belong to the run, not to a matrix job: a job-level group shared by the entries of a matrix would cancel most of them, so no
@@ -74,8 +78,10 @@ jobs:
       run:
         shell: bash
     outputs:
-      matrix: ${{ steps.proof.outputs.matrix }}
-      width: ${{ steps.crates.outputs.width }}
+      matrix: ${{ steps.share.outputs.matrix || steps.proof.outputs.matrix }}
+      batches: ${{ steps.share.outputs.batches }}
+      width: ${{ steps.share.outputs.width || steps.crates.outputs.width }}
+      batch_width: ${{ steps.share.outputs.batch_width }}
     steps:
       - name: Check the inputs
         env:
@@ -236,6 +242,26 @@ jobs:
           proof=$(node scripts/ci/publish-proof.mjs "$COMMIT" "${crates[@]}" -- "${runs[@]}")
           jq -r '.runs | to_entries[] | "proof \(.key): runs \(.value)"' <<< "$proof"
           echo "matrix=$(jq -c --argjson proof "$proof" '{include: [.include[] | . + {runs: $proof.runs[.crate]}]}' <<< "$MATRIX")" >> "$GITHUB_OUTPUT"
+      # Only a check that asks for it: a publication, and a commit older than check-batches.mjs, never reach the script.
+      - name: The crates that share a machine
+        id: share
+        env:
+          CHECK_ONLY: ${{ inputs.check_only }}
+          BATCH: ${{ inputs.batch }}
+          ONLY: ${{ inputs.only }}
+          SYSTEM: ${{ inputs.system }}
+          WIDTH: ${{ steps.crates.outputs.width }}
+          MATRIX: ${{ steps.crates.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          if [ "$CHECK_ONLY" != true ] || [ "$BATCH" != true ] || [ -n "$ONLY" ]; then exit 0; fi
+          shared=$(node scripts/ci/check-batches.mjs "$SYSTEM" "$WIDTH")
+          jq -r '"\(.matrix.include | length) crates on machines of their own", (.batches.include[] | "machine \(.batch): \([to_entries[] | select(.key != "batch") | .value] | join(" "))")' <<< "$shared"
+          jq -r '"at once: \(.width) of their own, \(.batchWidth) shared"' <<< "$shared"
+          echo "matrix=$(jq -c .matrix <<< "$shared")" >> "$GITHUB_OUTPUT"
+          echo "width=$(jq .width <<< "$shared")" >> "$GITHUB_OUTPUT"
+          echo "batch_width=$(jq .batchWidth <<< "$shared")" >> "$GITHUB_OUTPUT"
+          if [ "$(jq '.batches.include | length' <<< "$shared")" != 0 ]; then echo "batches=$(jq -c .batches <<< "$shared")" >> "$GITHUB_OUTPUT"; fi
   publish:
     needs: plan
     if: ${{ !inputs.check_only }}
@@ -429,3 +455,91 @@ jobs:
       - name: Package the crate with the siblings crates.io lacks and check the archive
         if: ${{ always() && steps.lint.outputs.reached == 'true' && inputs.only == '' }}
         run: node scripts/ci/check-pack.mjs "$CRATE" "$SYSTEM"
+  # The check of several crates on one machine. publish-proof.mjs reads each crate's result from the step that names it, so a red crate costs
+  # only itself. The check job above is left as it was: its passed runs stay proof.
+  check-batch:
+    needs: plan
+    if: ${{ inputs.check_only && needs.plan.outputs.batches != '' }}
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && inputs.mac_runner || 'windows-2025' }}
+    name: check-batch (${{ matrix.batch }}, ${{ inputs.system }})
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.batch_width) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.batches) }}
+    env:
+      SYSTEM: ${{ inputs.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tools are the branch's for a check
+        run: git fetch -q --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Install the Rust toolchain rust-toolchain.toml pins
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
+          rustc --version | grep -F "rustc $channel "
+      - name: Install the Linux system libraries RightKit crates build against
+        if: ${{ inputs.system == 'linux' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
+      - name: Give app containers the Windows 11 device permissions
+        if: ${{ inputs.system == 'windows' }}
+        run: pwsh -NoProfile -File scripts/ci/appcontainer-devices.ps1
+      - name: The machine is ready
+        id: ready
+        run: rustc --version
+      - name: "check slot 1: ${{ matrix.c1 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c1 != '' }}
+        env:
+          CRATE: ${{ matrix.c1 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 2: ${{ matrix.c2 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c2 != '' }}
+        env:
+          CRATE: ${{ matrix.c2 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 3: ${{ matrix.c3 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c3 != '' }}
+        env:
+          CRATE: ${{ matrix.c3 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 4: ${{ matrix.c4 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c4 != '' }}
+        env:
+          CRATE: ${{ matrix.c4 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 5: ${{ matrix.c5 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c5 != '' }}
+        env:
+          CRATE: ${{ matrix.c5 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 6: ${{ matrix.c6 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c6 != '' }}
+        env:
+          CRATE: ${{ matrix.c6 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 7: ${{ matrix.c7 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c7 != '' }}
+        env:
+          CRATE: ${{ matrix.c7 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
+      - name: "check slot 8: ${{ matrix.c8 }}"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.c8 != '' }}
+        env:
+          CRATE: ${{ matrix.c8 }}
+        run: bash scripts/ci/check-one.sh "$CRATE" "$SYSTEM"
