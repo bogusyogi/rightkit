@@ -5,11 +5,12 @@
 //! silent base, per-layer gain, and sample-exact duck/mute windows — the same
 //! semantics `audio_graph` compiles into the export filter chain.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::{MilliDb, SourceId, Ticks};
-use rightkit_video_project::worker::{spawn_ffmpeg, wait_with_output, StdioMode, StdioPolicy};
+use rightkit_video_project::worker::{spawn_ffmpeg, StdioMode, StdioPolicy};
 use thiserror::Error;
 
 use crate::native::audio::{AudioMixDescriptor, AudioSegment};
@@ -37,9 +38,38 @@ fn secs(t: Ticks) -> String {
     format!("{}.{:06}", micros / 1_000_000, micros.rem_euclid(1_000_000))
 }
 
+/// How long one decode may run before its ffmpeg child is killed.
+const DECODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+type PipeReader = std::thread::JoinHandle<std::io::Result<Vec<u8>>>;
+
+/// Drains a child pipe on its own thread, so neither pipe can fill and stall the child.
+fn drain_pipe(pipe: Option<impl std::io::Read + Send + 'static>) -> Option<PipeReader> {
+    pipe.map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.read_to_end(&mut bytes).map(|_| bytes)
+        })
+    })
+}
+
+fn join_pipe(reader: Option<PipeReader>) -> Result<Vec<u8>, AudioError> {
+    let Some(reader) = reader else {
+        return Ok(Vec::new());
+    };
+    let io_failed = |stderr: String| AudioError::Failed {
+        status: "io".into(),
+        stderr,
+    };
+    reader
+        .join()
+        .map_err(|_| io_failed("output reader panicked".into()))?
+        .map_err(|error| io_failed(error.to_string()))
+}
+
 /// Decodes `duration` of `path` starting at `source_in` to stereo f32 at
-/// `sample_rate`. Errors are typed; a source with no audio yields silence via
-/// [`Pcm::silence`].
+/// `sample_rate`. Errors are typed; a source with no audio stream is an error
+/// (`AudioError::Failed`), while a missing file yields silence via [`Pcm::silence`].
 pub fn decode_pcm(
     ffmpeg: &Path,
     path: &Path,
@@ -57,7 +87,7 @@ pub fn decode_pcm(
         .texts(["-map", "0:a:0", "-vn", "-f", "f32le", "-ac", "2", "-ar"])
         .text(sample_rate.to_string())
         .text("-");
-    let out = spawn_ffmpeg(
+    let mut child = spawn_ffmpeg(
         ffmpeg,
         &typed,
         StdioPolicy {
@@ -66,21 +96,32 @@ pub fn decode_pcm(
             stderr: StdioMode::Piped,
         },
     )
-    .and_then(wait_with_output)
     .map_err(|e| AudioError::Spawn(ffmpeg.to_path_buf(), e.to_string()))?;
-    if !out.status.success() {
+    let stdout_reader = drain_pipe(child.take_stdout());
+    let stderr_reader = drain_pipe(child.take_stderr());
+    let status = match child.wait_timeout(DECODE_TIMEOUT) {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            let _ = child.terminate_tree();
+            return Err(AudioError::Failed {
+                status: "timed out".into(),
+                stderr: String::new(),
+            });
+        }
+        Err(error) => return Err(AudioError::Spawn(ffmpeg.to_path_buf(), error.to_string())),
+    };
+    let stdout = join_pipe(stdout_reader)?;
+    let stderr = join_pipe(stderr_reader)?;
+    if !status.success() {
         return Err(AudioError::Failed {
-            status: out.status.to_string(),
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            status: status.to_string(),
+            stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
         });
     }
-    if out.stdout.len() % 4 != 0 {
-        return Err(AudioError::Truncated {
-            got: out.stdout.len(),
-        });
+    if stdout.len() % 4 != 0 {
+        return Err(AudioError::Truncated { got: stdout.len() });
     }
-    let samples = out
-        .stdout
+    let samples = stdout
         .as_chunks::<4>()
         .0
         .iter()

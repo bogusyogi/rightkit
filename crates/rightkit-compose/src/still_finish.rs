@@ -482,14 +482,17 @@ pub fn run(input: &Value, dry_run: bool) -> StillFinishResult<Value> {
                 format!("cannot create {}: {e}", out_dir.display()),
             )
         })?;
+        let mut written_now: Vec<PathBuf> = Vec::new();
         for (target, bytes, _) in &staged {
             // NoReplace: never replaces a file that appeared after planning.
             let options = rightkit_fs::AtomicWriteOptions {
                 replace: rightkit_fs::ReplaceMode::NoReplace,
                 ..Default::default()
             };
-            rightkit_fs::atomic_write_with_options(target, options, |file| file.write_all(bytes))
-                .map_err(|e| match e {
+            let result = rightkit_fs::atomic_write_with_options(target, options, |file| {
+                file.write_all(bytes)
+            })
+            .map_err(|e| match e {
                 rightkit_fs::FsError::AlreadyExists(_) => StillFinishError::new(
                     "output_exists",
                     format!("cannot create {}: {e}", target.display()),
@@ -498,7 +501,15 @@ pub fn run(input: &Value, dry_run: bool) -> StillFinishResult<Value> {
                     "io_failed",
                     format!("cannot write {}: {e}", target.display()),
                 ),
-            })?;
+            });
+            if let Err(error) = result {
+                // Roll back this run's files so a failed batch leaves no partial output.
+                for done in &written_now {
+                    let _ = fs::remove_file(done);
+                }
+                return Err(error);
+            }
+            written_now.push(target.clone());
         }
     }
 

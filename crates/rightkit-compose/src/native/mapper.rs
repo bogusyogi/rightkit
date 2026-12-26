@@ -483,8 +483,13 @@ fn clear_colour(snapshot: &ComposeSnapshot, frame_index: i64) -> Result<[f32; 4]
         .strip_prefix('#')
         .filter(|h| h.len() == 6 && h.is_ascii())
         .ok_or_else(invalid)?;
+    // from_str_radix takes a leading '+', so every digit is checked first.
     let channel = |i: usize| {
-        u8::from_str_radix(&hex[i..i + 2], 16)
+        let pair = &hex[i..i + 2];
+        if !pair.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid());
+        }
+        u8::from_str_radix(pair, 16)
             .map(|v| f32::from(v) / 255.0)
             .map_err(|_| invalid())
     };

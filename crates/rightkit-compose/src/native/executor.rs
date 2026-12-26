@@ -85,31 +85,35 @@ impl NativeCompositor {
         let t0 = std::time::Instant::now();
         let composed = compose_frame(snapshot, frame_index)?;
         let size = (composed.descriptor.width, composed.descriptor.height);
-        let mut uploaded = Vec::new();
+        let mut uploaded: Vec<String> = Vec::new();
         let mut provide_ms = 0u128;
-        for req in &composed.requirements {
-            let tp = std::time::Instant::now();
-            let texture = provider.provide(&self.context, req, size)?;
-            provide_ms += tp.elapsed().as_millis();
-            let id = req.texture_id().to_string();
-            self.compositor.upsert_texture(id.clone(), texture);
-            uploaded.push(id);
+        let rendered = (|| -> Result<wgpu::Texture, ExecuteError> {
+            for req in &composed.requirements {
+                let tp = std::time::Instant::now();
+                let texture = provider.provide(&self.context, req, size)?;
+                provide_ms += tp.elapsed().as_millis();
+                let id = req.texture_id().to_string();
+                self.compositor.upsert_texture(id.clone(), texture);
+                uploaded.push(id);
+            }
+            let t1 = std::time::Instant::now();
+            let texture = self
+                .compositor
+                .render_frame_to_texture(&self.context, &composed.descriptor)?;
+            eprintln!(
+                "render_frame {}: provide={provide_ms}ms compose+upload={:?} submit={:?}",
+                frame_index,
+                t1 - t0,
+                t1.elapsed()
+            );
+            Ok(texture)
+        })();
+        // Requirement textures are per-frame inputs; release them on every path, including
+        // a failed provide or render, so ids stay scoped to this snapshot/frame.
+        for id in &uploaded {
+            self.compositor.release_texture(id);
         }
-        let t1 = std::time::Instant::now();
-        let texture = self
-            .compositor
-            .render_frame_to_texture(&self.context, &composed.descriptor)?;
-        eprintln!(
-            "render_frame {}: provide={provide_ms}ms compose+upload={:?} submit={:?}",
-            frame_index,
-            t1 - t0,
-            t1.elapsed()
-        );
-        // Requirement textures are per-frame inputs; release them so ids stay
-        // scoped to this snapshot/frame rather than leaking across revisions.
-        for id in uploaded {
-            self.compositor.release_texture(&id);
-        }
+        let texture = rendered?;
         Ok((texture, composed))
     }
 

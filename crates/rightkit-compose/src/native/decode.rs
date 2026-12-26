@@ -179,7 +179,31 @@ fn crop_window_px(
 /// Ticks -> `ss.ssssss` seconds for ffmpeg args.
 fn secs(t: Ticks) -> String {
     let micros = t.to_units(1_000_000);
-    format!("{}.{:06}", micros / 1_000_000, micros.rem_euclid(1_000_000))
+    let sign = if micros < 0 { "-" } else { "" };
+    let abs = micros.unsigned_abs();
+    format!("{sign}{}.{:06}", abs / 1_000_000, abs % 1_000_000)
+}
+
+/// Last bytes of ffmpeg's stderr kept for a failed decode.
+const STDERR_TAIL_BYTES: usize = 4096;
+
+/// Reads a child's stderr to its end, keeping only the last `STDERR_TAIL_BYTES`.
+fn drain_stderr_tail(mut pipe: impl Read) -> Vec<u8> {
+    let mut tail: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match pipe.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                tail.extend_from_slice(&buf[..n]);
+                if tail.len() > STDERR_TAIL_BYTES {
+                    let excess = tail.len() - STDERR_TAIL_BYTES;
+                    tail.drain(..excess);
+                }
+            }
+        }
+    }
+    tail
 }
 
 /// Reads a child to EOF on stdout, honoring a deadline and the decoder's
@@ -192,6 +216,10 @@ fn read_frames(
 ) -> Result<Vec<u8>, DecodeError> {
     let mut out = Vec::new();
     let mut stdout = child.take_stdout().expect("stdout piped");
+    // Drained on its own thread so ffmpeg never blocks on a full stderr pipe.
+    let stderr_tail = child
+        .take_stderr()
+        .map(|pipe| std::thread::spawn(move || drain_stderr_tail(pipe)));
     loop {
         let mut buf = [0u8; 1 << 16];
         match stdout.read(&mut buf) {
@@ -220,9 +248,14 @@ fn read_frames(
         stderr: e.to_string(),
     })?;
     if !status.success() {
+        let stderr = stderr_tail
+            .and_then(|handle| handle.join().ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| "ffmpeg decode failed".into());
         return Err(DecodeError::Failed {
             status: status.to_string(),
-            stderr: "ffmpeg decode failed".into(),
+            stderr,
         });
     }
     Ok(out)
@@ -834,5 +867,21 @@ impl TextureProvider for FfmpegDecoder {
         output_size: (u32, u32),
     ) -> Result<wgpu::Texture, ComposeError> {
         self.provide_deadline(context, requirement, output_size, None)
+    }
+}
+
+#[cfg(test)]
+mod secs_format_tests {
+    use super::*;
+
+    #[test]
+    fn a_negative_fraction_keeps_its_sign() {
+        let half = rightkit_timeline::TICKS_PER_SECOND / 2;
+        assert_eq!(secs(Ticks(-half)), "-0.500000");
+        assert_eq!(secs(Ticks(half)), "0.500000");
+        assert_eq!(
+            secs(Ticks(-2 * rightkit_timeline::TICKS_PER_SECOND)),
+            "-2.000000"
+        );
     }
 }

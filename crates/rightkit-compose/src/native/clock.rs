@@ -70,15 +70,9 @@ impl TimelineClock {
     /// Maps a raw elapsed position through clamp + loop.
     fn normalize(&self, t: i64) -> Ticks {
         if let Some(l) = self.loop_range {
+            // One modulo, however far the playhead has run.
             let span = (l.end.0 - l.start.0).max(1);
-            let mut v = t;
-            while v >= l.end.0 {
-                v -= span;
-            }
-            while v < l.start.0 {
-                v += span;
-            }
-            return Ticks(v);
+            return Ticks(l.start.0 + (t - l.start.0).rem_euclid(span));
         }
         Ticks(t.clamp(0, self.total.0))
     }
@@ -229,5 +223,24 @@ impl AvSync {
         }
         let due = fps.ticks_to_frame(self.audio_ticks(audio_samples));
         SyncAction::Drop((due - frame).max(1))
+    }
+}
+
+#[cfg(test)]
+mod loop_wrap_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_run_on_a_short_loop_wraps_in_one_step() {
+        let clock = TimelineClock::new(Fps { num: 30, den: 1 }, 1000);
+        let one_tick = LoopRange {
+            start: Ticks(0),
+            end: Ticks(1),
+        };
+        let looped = TimelineClock {
+            loop_range: Some(one_tick),
+            ..clock
+        };
+        assert_eq!(looped.normalize(40_000_000_000), Ticks(0));
     }
 }

@@ -2,6 +2,15 @@
 
 ## 0.2.5
 
+- A clock on a one-tick loop wraps in one step, so a long run no longer hangs. Not compiled.
+- A time between minus one second and zero keeps its sign for ffmpeg. Not compiled.
+- A failed ffmpeg decode reports the end of its stderr. Not compiled.
+- A failed render releases the textures it uploaded. Not compiled.
+- Card colours reject a leading `+` in a channel. Not compiled.
+- An audio decode that runs over 5 minutes is killed and reported as failed. Not compiled.
+- `decode_pcm` is documented to fail for a source with no audio stream. Not compiled.
+- A failed still batch removes the outputs it already wrote. Not compiled.
+
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
 ## 0.2.4
