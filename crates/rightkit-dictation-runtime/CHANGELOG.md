@@ -2,6 +2,7 @@
 
 ## 0.4.1
 
+- **Fixed** (not compiled): on macOS, a dictated transform whose selection had moved lost the words; they are now copied to the clipboard, as on Windows.
 - **Changed:** `windows_audio_lifecycle` is now a re-export of `rightkit_audio::lifecycle`, which had the same code. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C4)
 
 ## 0.4.0
