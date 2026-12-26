@@ -22,6 +22,7 @@ const SETUP_NODE = "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020"
 const PNPM = "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413";
 const INPUTS = "Check the inputs";
 const FOLDER = "The package folder is a public @rightkit package";
+const CHECK_INPUTS = "Reject changed package inputs before building";
 const SCRIPTS = "The package is an npm unit with a name";
 const GATE = "Build the package's closure and run its tests, as the gate's npm unit does";
 const VERDICT = "Read the gate's verdict for the package";
@@ -57,6 +58,9 @@ export function assertOwnerDoc(doc) {
   assert.doesNotMatch(JSON.stringify(doc), /main-green/, "nothing in the workflow references main-green");
   assert.equal(String(doc.on.workflow_dispatch.inputs.check_only.default), "false", "a run publishes unless asked only to check");
   assert.equal(doc.on.workflow_dispatch.inputs.check_only.type, "boolean");
+  assert.equal(doc.on.workflow_dispatch.inputs.not_a_proof.type, "boolean");
+  assert.equal(String(doc.on.workflow_dispatch.inputs.not_a_proof.default), "false", "the early check is on by default");
+  assert.doesNotMatch(JSON.stringify([proof, publish]), /not_a_proof/, "diagnostics cannot change publication");
   assert.deepEqual(doc.permissions, { contents: "read" });
   assert.deepEqual(doc.concurrency, { group: "${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}", queue: "max", "cancel-in-progress": "false" }, "a run queues as a whole: a check by its run, a publication with the other npm publications, and queue max keeps every waiting run");
   assert.equal(publish.if, "${{ !inputs.check_only }}");
@@ -81,7 +85,8 @@ export function assertOwnerDoc(doc) {
       const reported = job === check && ["pack", "integrity", "consumer", "test", "typecheck", "tests-ran"].includes(step.id); // the report ends the job red; the integrity and consumer steps read the pack
       if (!reported) assert.equal(step["continue-on-error"], undefined);
       const condition = job === check && (step.name === REPORT || step.name === VERDICT) ? "${{ always() && steps.guard.outcome == 'success' }}" : job === check && step.name === INTEGRITY_STEP ? "${{ steps.pack.outcome == 'success' }}" : job === check && step.id === "consumer" ? "${{ steps.pack.outcome == 'success' }}" : job === check && step.id === "tests-ran" ? "${{ always() && steps.guard.outcome == 'success' }}" : undefined;
-      assert.equal(step.if, condition, "no step is skipped except by its own condition");
+      const early = job === check && step.name === CHECK_INPUTS;
+      assert.equal(step.if, early ? "${{ !inputs.not_a_proof && github.sha != inputs.commit }}" : condition, "no step is skipped except by its own condition");
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
     }
   }
@@ -99,6 +104,16 @@ export function assertOwnerDoc(doc) {
   assert.match(runOf(publish), /merge-base --is-ancestor "\$COMMIT" origin\/main/, "a publication is from main");
   // The check: admission, the package's own scripts, the build and pack, then lint, types and tests, with no key
   const checkRun = runOf(check);
+  const early = stepNamed(check, CHECK_INPUTS);
+  assert.deepEqual(early.env, { PACKAGE: "${{ inputs.package }}", COMMIT: "${{ inputs.commit }}" });
+  assert.match(early.run, /npmStartDifferences\("\.", GITHUB_SHA, COMMIT, \[PACKAGE\]\)/);
+  assert.match(early.run, /if \(changed\.length\) throw/);
+  const at = stepsOf(check).indexOf(early);
+  const setup = stepsOf(check).findIndex((step) => step.uses === SETUP_NODE);
+  assert.ok(setup >= 0 && setup < at, "the early check runs with the selected Node version");
+  for (const step of [stepsOf(check).find((s) => s.uses === PNPM), stepNamed(check, SCRIPTS), ...stepsOf(check).filter((s) => ["pack", "test", "typecheck"].includes(s.id))]) {
+    assert.ok(at < stepsOf(check).indexOf(step), "the early check precedes setup, packaging and tests");
+  }
   assert.match(checkRun, /\^\[0-9a-f\]\{40\}\$/, "the commit shape is checked for a check too");
   assert.match(checkRun, /bash scripts\/ci\/pack-npm\.sh "\$PACKAGE" "\$RUNNER_TEMP\/packed"/, "a check packs the package");
   assert.doesNotMatch(checkRun, /npm publish/, "a check publishes nothing");
@@ -150,6 +165,20 @@ test("the committed publish-npm-owner workflow holds its contract", () => {
 });
 
 const mutations = [
+  ["the early check is absent", (d) => { d.jobs.check.steps = d.jobs.check.steps.filter((s) => s.name !== CHECK_INPUTS); }],
+  ["the early check skips changed inputs", (d) => { stepNamed(d.jobs.check, CHECK_INPUTS).if = "${{ github.sha == inputs.commit }}"; }],
+  ["diagnostics are enabled by default", (d) => { d.on.workflow_dispatch.inputs.not_a_proof.default = "true"; }],
+  ["the early check ignores differences", (d) => { stepNamed(d.jobs.check, CHECK_INPUTS).run = "exit 0"; }],
+  ["pnpm is installed before the early check", (d) => {
+    const steps = d.jobs.check.steps;
+    const [pnpm] = steps.splice(steps.findIndex((s) => s.uses === PNPM), 1);
+    steps.splice(steps.indexOf(stepNamed(d.jobs.check, CHECK_INPUTS)), 0, pnpm);
+  }],
+  ["the early check runs after packing", (d) => {
+    const steps = d.jobs.check.steps;
+    const [early] = steps.splice(steps.indexOf(stepNamed(d.jobs.check, CHECK_INPUTS)), 1);
+    steps.splice(steps.findIndex((s) => s.id === "pack") + 1, 0, early);
+  }],
   ["a second job gates publish again", (d) => { d.jobs.gate = { "runs-on": "ubuntu-24.04", steps: [{ run: "true" }] }; d.jobs.publish.needs = "gate"; }],
   ["the publication no longer waits for its proof", (d) => { delete d.jobs.publish.needs; }],
   ["the proof holds the environment", (d) => { d.jobs.proof.environment = "release"; }],
