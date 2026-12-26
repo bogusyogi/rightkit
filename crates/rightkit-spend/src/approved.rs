@@ -310,6 +310,21 @@ fn require_sealed(conn: &Connection, key: &SealKey, id: &str) -> Result<Approved
             budget_id: id.to_owned(),
         });
     }
+    // The allowance counters must match the reservations they summarise, so an edited counter fails.
+    let (open, measured): (i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN state IN ('reserved', 'in_flight') \
+                              THEN estimated_micro ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN state = 'committed' \
+                              THEN committed_micro ELSE 0 END), 0) \
+         FROM spend_reservations WHERE scope = ?1 AND period = ?2",
+        params![budget.scope, budget.period],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if open != allowance.reserved_micro || measured != allowance.committed_micro {
+        return Err(SpendError::SealInvalid {
+            budget_id: id.to_owned(),
+        });
+    }
     Ok(budget)
 }
 
@@ -656,5 +671,50 @@ impl Ledger {
             })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> SealKey {
+        SealKey::from_bytes(&[7u8; 32]).unwrap()
+    }
+
+    #[test]
+    fn an_edited_allowance_counter_does_not_lift_an_approved_ceiling() {
+        let mut ledger = Ledger::attach(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+        let budget = ledger
+            .create_approved_budget("bud_1", "web", "2026-12", "USD", 100_000_000)
+            .unwrap();
+        ledger
+            .approve_budget(&key(), "bud_1", "owner", &budget.approval_bind())
+            .unwrap();
+        ledger
+            .reserve_approved(
+                &key(),
+                "bud_1",
+                "req_1",
+                "route",
+                "1",
+                100_000_000,
+                &ReserveOptions::default(),
+            )
+            .unwrap();
+        ledger
+            .connection()
+            .execute("UPDATE spend_allowances SET reserved_micro = 0", [])
+            .unwrap();
+        let refused = ledger.reserve_approved(
+            &key(),
+            "bud_1",
+            "req_2",
+            "route",
+            "1",
+            50_000_000,
+            &ReserveOptions::default(),
+        );
+        assert!(matches!(refused, Err(SpendError::SealInvalid { .. })));
     }
 }
