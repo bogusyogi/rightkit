@@ -113,7 +113,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
-          fetch-depth: 0
+          # Publication needs history for ancestry and proof comparisons. Checks use two exact commits.
+          fetch-depth: ${{ inputs.check_only && '1' || '0' }}
           persist-credentials: false
       # Node is set up before the plan's first script runs, so its version is the one named here, not the runner's.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -134,7 +135,7 @@ jobs:
           CHECK_ONLY: ${{ inputs.check_only }}
         run: |
           set -euo pipefail
-          if [ "$CHECK_ONLY" = true ]; then git fetch -q --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci; fi
+          if [ "$CHECK_ONLY" = true ]; then git fetch -q --depth=1 --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci; fi
       - name: Every crate is publishable and checked on this system
         id: crates
         env:
@@ -368,10 +369,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: The tools are the branch's for a check
-        run: git fetch -q --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci
+        run: git fetch -q --depth=1 --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci
       - name: Name the machine in the summary
         env:
           MAC_RUNNER: ${{ inputs.mac_runner }}
@@ -472,10 +473,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: The tools are the branch's for a check
-        run: git fetch -q --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci
+        run: git fetch -q --depth=1 --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26.15.0"

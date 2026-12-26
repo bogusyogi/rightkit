@@ -102,7 +102,8 @@ export function assertCrateOwnerDoc(doc) {
     assert.equal(checkouts[0].uses, CHECKOUT);
     assert.equal(checkouts[0].with.ref, "${{ inputs.commit }}");
     assert.equal(String(checkouts[0].with["persist-credentials"]), "false");
-    assert.equal(String(checkouts[0].with["fetch-depth"]), "0", "history: the tools of a branch and the commits of a proof are read from it");
+    const depth = job === plan ? "${{ inputs.check_only && '1' || '0' }}" : job === publish ? "0" : "1";
+    assert.equal(String(checkouts[0].with["fetch-depth"]), depth, "only publication reads the history for ancestry and proof");
     for (const step of stepsOf(job)) {
       assert.equal(step["continue-on-error"], undefined);
       assert.doesNotMatch(String(step.run ?? ""), /\$\{\{/, "inputs reach a script through env only");
@@ -134,7 +135,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.match(commit.run, /merge-base --is-ancestor "\$COMMIT" origin\/main/);
   assert.equal(indexOfStep(plan, COMMIT_ON_MAIN) > indexOfStep(plan, INPUTS), true);
   // d) the tools of the branch
-  for (const job of [plan, check]) assert.match(stepNamed(job, TOOLS).run, /git fetch -q --no-tags origin "\$GITHUB_SHA" && git checkout "\$GITHUB_SHA" -- scripts\/ci/);
+  for (const job of [plan, check]) assert.match(stepNamed(job, TOOLS).run, /git fetch -q --depth=1 --no-tags origin "\$GITHUB_SHA" && git checkout "\$GITHUB_SHA" -- scripts\/ci/);
   // c) and e) the crates, their systems, their live versions and the one batch
   const crates = stepsOf(plan).find((s) => s.id === "crates");
   assert.ok(crates, "a step with id crates");
@@ -342,6 +343,8 @@ const mutations = [
   ["a shared machine lacks a set-up step of the check job", (d) => { d.jobs["check-batch"].steps = stepsOf(d.jobs["check-batch"]).filter((s) => s.name !== APPCONTAINER); }],
   ["a publication shares machines", (d) => { d.jobs["check-batch"].if = "${{ needs.plan.outputs.batches != '' }}"; }],
   ["the plan does not set up node", (d) => { d.jobs.plan.steps = stepsOf(d.jobs.plan).filter((s) => !String(s.uses ?? "").startsWith("actions/setup-node@")); }],
+  ["a publishing plan lacks its history", (d) => { stepsOf(d.jobs.plan).find((s) => s.uses?.startsWith("actions/checkout@")).with["fetch-depth"] = "1"; }],
+  ["a check fetches all history a second time", (d) => { stepNamed(d.jobs.check, TOOLS).run = stepNamed(d.jobs.check, TOOLS).run.replace("--depth=1 ", ""); }],
 ];
 for (const [name, mutate] of mutations) {
   test(`mutation: ${name} fails the contract`, () => {
@@ -596,14 +599,23 @@ test("d) the tools: a check tests its commit with the scripts of the branch it s
   fs.writeFileSync(path.join(work, "scripts", "ci", "tool.txt"), "new");
   git(work, "commit", "-q", "-am", "new tools");
   const branch = git(work, "rev-parse", "HEAD");
-  git(work, "checkout", "-q", old);
+  // Like the check-only runner, start with the requested source but without the branch's tools commit.
+  const runner = tmp("rk-tools-worker-");
+  git(runner, "init", "-q", "-b", "main");
+  git(runner, "remote", "add", "origin", work);
+  git(runner, "fetch", "-q", "--depth=1", "origin", old);
+  git(runner, "checkout", "-q", old);
+  assert.equal(git(runner, "rev-parse", "--is-shallow-repository"), "true");
+  assert.equal(spawnSync("git", ["-C", runner, "cat-file", "-e", branch]).status, 1);
   const doc = load();
-  const tool = (check) => runStep(doc, "plan", TOOLS, { cwd: work, inputs: { check_only: check, commit: old }, github: { sha: branch } });
-  assert.equal((await tool("true")).status, 0);
-  assert.equal(fs.readFileSync(path.join(work, "scripts", "ci", "tool.txt"), "utf8"), "new", "a check runs the branch's tools");
-  git(work, "checkout", "-q", old, "--", "scripts/ci");
+  const tool = (check) => runStep(doc, "plan", TOOLS, { cwd: runner, inputs: { check_only: check, commit: old }, github: { sha: branch } });
+  const result = await tool("true");
+  assert.equal(result.status, 0, result.output);
+  assert.equal(git(runner, "rev-parse", "HEAD"), old);
+  assert.equal(fs.readFileSync(path.join(runner, "scripts", "ci", "tool.txt"), "utf8"), "new", "a check runs the branch's tools");
+  git(runner, "checkout", "-q", old, "--", "scripts/ci");
   assert.equal((await tool("false")).status, 0);
-  assert.equal(fs.readFileSync(path.join(work, "scripts", "ci", "tool.txt"), "utf8"), "old", "a publication keeps the commit's tools");
+  assert.equal(fs.readFileSync(path.join(runner, "scripts", "ci", "tool.txt"), "utf8"), "old", "a publication keeps the commit's tools");
 });
 
 test("c) the crates: a crate the system does not list is refused by name; a check names its job as publish-proof reads it", async () => {
