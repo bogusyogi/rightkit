@@ -15,14 +15,11 @@ pub fn eager_text_formats(text: &str) -> Option<[(u32, Vec<u8>); 4]> {
     const CF_LOCALE: u32 = 16;
 
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let end = wide.iter().position(|&unit| unit == 0)?;
     // SAFETY: reads the calling thread's locale without mutating it.
     let locale = unsafe { GetThreadLocale() };
-    let ansi = multibyte(
-        &wide[..=end],
-        code_page(locale, LOCALE_IDEFAULTANSICODEPAGE)?,
-    )?;
-    let oem = multibyte(&wide[..=end], code_page(locale, LOCALE_IDEFAULTCODEPAGE)?)?;
+    // The whole text, not the part before an interior NUL, so every format carries the same text.
+    let ansi = multibyte(&wide, code_page(locale, LOCALE_IDEFAULTANSICODEPAGE)?)?;
+    let oem = multibyte(&wide, code_page(locale, LOCALE_IDEFAULTCODEPAGE)?)?;
     let unicode = wide.into_iter().flat_map(u16::to_le_bytes).collect();
     Some([
         (CF_UNICODETEXT, unicode),
@@ -53,4 +50,19 @@ fn multibyte(wide: &[u16], codepage: u32) -> Option<Vec<u8>> {
     let written =
         unsafe { WideCharToMultiByte(codepage, 0, wide, Some(&mut bytes), PCSTR::null(), None) };
     (written == size).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interior_nul_keeps_the_text_formats_the_same_text() {
+        let formats = eager_text_formats("a\0b").unwrap();
+        let len_of = |format: u32| formats.iter().find(|(f, _)| *f == format).unwrap().1.len();
+        // "a", NUL, "b", terminator: four units in ANSI and OEM, eight bytes in UTF-16.
+        assert_eq!(len_of(1), 4);
+        assert_eq!(len_of(7), 4);
+        assert_eq!(len_of(13), 8);
+    }
 }

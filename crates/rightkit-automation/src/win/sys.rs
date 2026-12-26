@@ -358,6 +358,13 @@ pub(super) fn send(inputs: &[INPUT]) -> Result<()> {
 }
 
 fn kb(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    // SendInput does not derive wScan from wVk; scan-code mapping windows would get 0.
+    let scan = if scan == 0 && vk != 0 {
+        // SAFETY: a pure table lookup with no pointers.
+        (unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } & 0xFF) as u16
+    } else {
+        scan
+    };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -600,6 +607,9 @@ pub fn capture(window_id: u64, path: &std::path::Path) -> Result<()> {
     if w <= 0 || ht <= 0 {
         return Err(Error::Unsupported("empty window"));
     }
+    let Some(px_len) = pixel_bytes(w, ht) else {
+        return Err(Error::Invalid("window is too large to capture".into()));
+    };
     unsafe {
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
@@ -617,7 +627,7 @@ pub fn capture(window_id: u64, path: &std::path::Path) -> Result<()> {
             biCompression: BI_RGB.0,
             ..Default::default()
         };
-        let mut px = vec![0u8; (w * ht * 4) as usize];
+        let mut px = vec![0u8; px_len];
         let rows = GetDIBits(
             mem,
             bmp,
@@ -1051,9 +1061,35 @@ pub fn set_window_frame(h: isize, r: Rect) -> Result<()> {
     .map_err(|e| Error::Platform(i64::from(e.code().0), "SetWindowPos"))
 }
 
+/// Bytes of one 32-bit RGBA capture, or `None` when an edge is empty or past the cap.
+fn pixel_bytes(w: i32, h: i32) -> Option<usize> {
+    const MAX_EDGE: i64 = 16384;
+    let (w, h) = (i64::from(w), i64::from(h));
+    if w <= 0 || h <= 0 || w > MAX_EDGE || h > MAX_EDGE {
+        return None;
+    }
+    usize::try_from(w * h * 4).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pixel_buffer_size_is_capped_before_allocation() {
+        assert_eq!(pixel_bytes(16384, 16384), Some(16384 * 16384 * 4));
+        assert_eq!(pixel_bytes(23170, 23170), None);
+        assert_eq!(pixel_bytes(i32::MAX, 2), None);
+        assert_eq!(pixel_bytes(0, 5), None);
+    }
+
+    #[test]
+    fn keyboard_records_carry_a_scan_code_for_their_key() {
+        let input = kb(0x41, 0, KEYBD_EVENT_FLAGS(0));
+        // SAFETY: kb always fills the keyboard arm of the union.
+        let scan = unsafe { input.Anonymous.ki.wScan };
+        assert_ne!(scan, 0);
+    }
 
     #[test]
     fn a_window_of_another_process_is_not_addressed_under_this_one() {

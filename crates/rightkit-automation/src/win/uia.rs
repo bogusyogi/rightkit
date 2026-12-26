@@ -650,12 +650,51 @@ impl El {
         if read_only || !empty || deadline.is_some_and(|d| Instant::now() >= d) {
             return Some(false);
         }
-        Some(unsafe { v.SetValue(&BSTR::from(text)) }.is_ok())
+        let value = ZeroedBstr::new(text);
+        Some(unsafe { v.SetValue(value.bstr()) }.is_ok())
     }
 }
 
+/// A `BSTR` copy of text that may be a secret. The UTF-16 buffer is zeroed before the system
+/// frees it, and so is the temporary it was built from.
+pub(super) struct ZeroedBstr(BSTR);
+
+impl ZeroedBstr {
+    pub(super) fn new(text: &str) -> Self {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let bstr = BSTR::from_wide(&units);
+        wipe_units(&mut units);
+        Self(bstr)
+    }
+
+    pub(super) fn bstr(&self) -> &BSTR {
+        &self.0
+    }
+}
+
+impl Drop for ZeroedBstr {
+    fn drop(&mut self) {
+        // The buffer is this value's own allocation; the field is freed after these writes.
+        let units = self.0.len();
+        let raw = self.0.as_ptr() as *mut u16;
+        for i in 0..units {
+            // SAFETY: `i` is below the BSTR's length, so the write stays inside its buffer.
+            unsafe { std::ptr::write_volatile(raw.add(i), 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn wipe_units(units: &mut [u16]) {
+    for unit in units.iter_mut() {
+        // SAFETY: `unit` is a valid, exclusive reference; the volatile write is not elided.
+        unsafe { std::ptr::write_volatile(unit, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// An `i32` `VARIANT` (`VT_I4`), used for property conditions.
-fn variant_i32(v: i32) -> VARIANT {
+pub(super) fn variant_i32(v: i32) -> VARIANT {
     VARIANT {
         Anonymous: VARIANT_0 {
             Anonymous: ManuallyDrop::new(VARIANT_0_0 {
@@ -1084,7 +1123,9 @@ pub fn semantic(el: &El, action: &Action) -> Result<String> {
             if b(unsafe { p.CurrentIsReadOnly() }).unwrap_or(true) {
                 return Err(Error::Unsupported("value is read-only"));
             }
-            unsafe { p.SetValue(&BSTR::from(v.as_str())) }.map_err(|e| win_err(e, "SetValue"))?;
+            let value = ZeroedBstr::new(v.as_str());
+            let written = unsafe { p.SetValue(value.bstr()) };
+            written.map_err(|e| win_err(e, "SetValue"))?;
             Ok("ValuePattern".into())
         }
         Action::Scroll { dx, dy } => {
@@ -1168,7 +1209,12 @@ pub fn field_text(el: &El) -> Option<FieldText> {
 fn text_pattern_read(tp: &IUIAutomationTextPattern) -> Option<FieldText> {
     unsafe {
         let doc = tp.DocumentRange().ok()?;
-        let text = doc.GetText(MAX_PROOF_BYTES as i32).ok()?.to_string();
+        // One unit past the limit shows an oversized document; it is refused, never cut.
+        let units = doc.GetText(get_text_request_len(MAX_PROOF_BYTES)).ok()?;
+        let text = match classify_read(units.len(), MAX_PROOF_BYTES, || units.to_string()) {
+            TextRead::Text(text) => text,
+            TextRead::Absent | TextRead::TooLarge => return None,
+        };
         let mut selection = None;
         if let Ok(sels) = tp.GetSelection() {
             if sels.Length().unwrap_or(0) > 0 {
@@ -1270,14 +1316,22 @@ pub fn secret_write(el: &El, secret: &crate::secret::Secret) -> Result<()> {
     if b(unsafe { v.CurrentIsReadOnly() }).unwrap_or(true) {
         return Err(Error::Unsupported("value is read-only"));
     }
-    unsafe { v.SetValue(&BSTR::from(secret.expose())) }.map_err(|e| win_err(e, "SetValue"))
+    let value = ZeroedBstr::new(secret.expose());
+    let written = unsafe { v.SetValue(value.bstr()) };
+    written.map_err(|e| win_err(e, "SetValue"))
 }
 
+/// Writes only where [`El::set_value_if_empty`] writes: not a password, writable and empty.
 pub fn native_write(el: &El, text: &str) -> Result<()> {
-    let v: IUIAutomationValuePattern = el
-        .pattern(UIA_ValuePatternId)
-        .ok_or(Error::Unsupported("no ValuePattern"))?;
-    unsafe { v.SetValue(&BSTR::from(text)) }.map_err(|e| win_err(e, "SetValue"))
+    match el.set_value_if_empty(text) {
+        Some(true) => Ok(()),
+        Some(false) => Err(Error::Unsupported(
+            "value is read-only, not empty, or the write failed",
+        )),
+        None => Err(Error::Blocked(
+            "secure, unknown or unsupported field".into(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -1287,5 +1341,13 @@ mod secure_field_tests {
         assert!(super::is_secure(None));
         assert!(super::is_secure(Some(true)));
         assert!(!super::is_secure(Some(false)));
+    }
+
+    #[test]
+    fn the_temporary_units_of_a_secret_copy_are_wiped() {
+        let mut units: Vec<u16> = "hunter2".encode_utf16().collect();
+        super::wipe_units(&mut units);
+        assert!(units.iter().all(|u| *u == 0));
+        assert_eq!(units.len(), 7);
     }
 }

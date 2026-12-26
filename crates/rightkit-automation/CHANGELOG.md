@@ -1,6 +1,17 @@
 # Changelog
 
 ## 0.7.16
+- Fixed: a window too large to capture is refused before its pixel buffer is allocated, not wrapped. Not compiled.
+- Fixed: a malformed PNG with a short IHDR chunk returns no image instead of panicking. Not compiled.
+- Fixed: masking a screenshot no longer overwrites a file named like its temporary file. Not compiled.
+- Fixed: a console title that does not fit the buffer is left alone instead of being restored truncated. Not compiled.
+- Fixed: accept_drops refuses a window that belongs to another process. Not compiled.
+- Fixed: a chat record file that is not a regular file, or is over 1 MiB, is not read. Not compiled.
+- Fixed: native_write refuses password, read-only and non-empty fields, as set_value_if_empty does. Not compiled.
+- Fixed: a failed child listing in an active accessibility snapshot marks it truncated, not complete. Not compiled.
+- Fixed: clipboard text with an interior NUL gives the same text in every text format. Not compiled.
+- Fixed: document text over the proof limit is refused instead of cut short. Not compiled.
+- Changed: secret text copies are zeroed in their temporary and system buffers, and the tab search asks UI Automation for tab items only. Not compiled.
 
 - Fixed, not compiled: a message on Windows is sent only to a chat the window names by whole words (`Bob` was accepted in the window of `Bobby`); a failed screen capture no longer deletes the file that was at its path.
 - Security (not compiled), Windows: a requested window is addressed only when the requested process owns it.
