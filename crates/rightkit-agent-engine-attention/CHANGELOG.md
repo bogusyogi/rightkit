@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- **Security**: an act whose item id or action label holds a line break is refused when planned and when a signature is checked, so its digest cannot collide with another. Not compiled.
 
 - Fixed: a repeat of any finding a merged inbox item holds is recognised by its facts, so it is not a second item. Not compiled.
 - Fixed: a human request revision whose locator cannot be minted is refused before the request changes. Not compiled.

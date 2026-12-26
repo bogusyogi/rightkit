@@ -100,6 +100,15 @@ pub fn label_text(label: &str) -> String {
         .collect()
 }
 
+/// True when the item's id, the action's label or an evidence id has a line break, which would
+/// split the signed text across lines.
+fn breaks_signed_lines(item: &InboxItem, label: &str) -> bool {
+    [item.id.as_str(), label]
+        .into_iter()
+        .chain(item.evidence_ids.iter().map(String::as_str))
+        .any(|text| text.contains(['\n', '\r']))
+}
+
 /// The ids as one line, `none` when there are none.
 pub fn joined(ids: &[String]) -> String {
     if ids.is_empty() {
@@ -184,6 +193,12 @@ pub fn choose_act(item: &InboxItem, now: i64, params: &Value) -> Result<ActChoic
         return Err(ActRefusal::refuse(
             "action_unusable",
             "the action's id is not a plain id",
+        ));
+    }
+    if breaks_signed_lines(item, &action.label) {
+        return Err(ActRefusal::refuse(
+            "action_unusable",
+            "the item's id, an evidence id or the action's label holds a line break",
         ));
     }
     let label = label_text(&action.label);
@@ -271,6 +286,12 @@ pub fn act_digest(
         .ok_or_else(|| {
             ActRefusal::refuse("unknown_action", "the item proposes no action with that id")
         })?;
+    if breaks_signed_lines(item, &action.label) {
+        return Err(ActRefusal::refuse(
+            "action_unusable",
+            "the item's id, an evidence id or the action's label holds a line break",
+        ));
+    }
     let text = format!(
         "{scheme}\nitem:{}\naction:{}\nretry:{}\nfinding:{}\nlabel:{}\nevidence:{}",
         item.id,
@@ -427,6 +448,24 @@ pub fn plan_signed_act<S: InboxStore>(
 #[cfg(test)]
 mod submit_act_tests {
     use super::*;
+
+    #[test]
+    fn a_line_break_in_the_label_or_item_id_refuses_the_act_but_not_in_the_finding() {
+        let mut item: InboxItem = serde_json::from_value(json!({
+            "id": "item", "finding": "f\nlabel:A", "rule": "rule", "checkId": "check",
+            "factIds": [], "evidenceIds": ["e1"],
+            "proposedActions": [{ "id": "act", "label": "B\nlabel:A", "approval": "none" }],
+            "state": "open", "dedupeKey": "k", "createdAt": 1
+        }))
+        .unwrap();
+        assert!(act_digest("app.inbox-act.v1", &item, "act", 1).is_err());
+        assert!(choose_act(&item, 2, &json!({})).is_err());
+        item.proposed_actions[0].label = "B".to_string();
+        assert!(act_digest("app.inbox-act.v1", &item, "act", 1).is_ok());
+        assert!(choose_act(&item, 2, &json!({})).is_ok());
+        item.evidence_ids[0] = "e1\nlabel:A".to_string();
+        assert!(act_digest("app.inbox-act.v1", &item, "act", 1).is_err());
+    }
 
     #[test]
     fn the_submitted_task_is_stamped_and_names_the_item() {
