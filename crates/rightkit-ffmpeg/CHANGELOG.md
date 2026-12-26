@@ -7,6 +7,8 @@
 - Fixed: `FfmpegCommand::input` opens only local files and pipes, not `concat:` or URLs. Not compiled.
 - Fixed: `normalize_file` names its renders per call and keeps only the render it encodes from on disk. Not compiled.
 - Fixed: the macOS build's licence gate refuses `--enable-version3`, as the Windows gate does. Not compiled.
+- The build probe now rejects a banner whose version only starts with the approved one, such as 7.1.50 for 7.1.5. Not compiled.
+- A cancelled ffmpeg run now stops within 50 ms instead of waiting out the full poll interval. Not compiled.
 
 ## 0.3.6
 - Additive: module `mono16k` (`decode_16k_mono`, `mono16k_duration_ms`, `Mono16kError`): the first audio stream as 16 kHz mono `f32`, moved from CutRight's speech crate. `rightkit-autoedit` uses it. Not compiled.

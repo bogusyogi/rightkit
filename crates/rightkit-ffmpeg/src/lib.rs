@@ -726,7 +726,8 @@ impl MediaError {
     /// content": [`MediaError::DigestMismatch`] (the file's content digest is not the row's)
     /// and [`MediaError::NoApprovedArtifact`] (no approved row for the platform).
     ///
-    /// Only these two permit a development fallback, and only outside release builds.
+    /// Only these two permit a development fallback, and only when a caller sets
+    /// `ResolutionRequest::allow_development_path`; no build flag turns it on.
     /// Everything else is `false` on purpose: a missing file ([`MediaError::ArtifactNotFound`],
     /// [`MediaError::OverrideMissing`]), a pending or ambiguous row, a malformed binary, a
     /// failed probe and every I/O or catalog error describe a different problem that a
@@ -981,6 +982,14 @@ pub fn sha256_file(path: &Path) -> Result<String, MediaError> {
     Ok(rightkit_fs::digest::sha256_file(path)?)
 }
 
+/// Whether a lowercased banner line names exactly `expected` as its version: the version ends at
+/// whitespace or at a `-` build suffix, so `7.1.50` does not name `7.1.5`.
+fn banner_names_version(line: &str, expected: &str) -> bool {
+    line.strip_prefix(expected).is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with('-')
+    })
+}
+
 pub fn validate_build_probe(
     artifact: &Artifact,
     success: bool,
@@ -996,7 +1005,10 @@ pub fn validate_build_probe(
         artifact.tool.stem(),
         artifact.version.to_ascii_lowercase()
     );
-    if !lower.lines().any(|line| line.starts_with(&expected)) {
+    if !lower
+        .lines()
+        .any(|line| banner_names_version(line, &expected))
+    {
         return Err(MediaError::UnexpectedVersion {
             expected: artifact.version.clone(),
         });
@@ -1275,6 +1287,9 @@ pub fn run_ffmpeg(
     run_owned_process(ffmpeg.path(), args, policy, cancellation)
 }
 
+/// Longest sleep between checks, so a cancel is seen within this slice, not a whole poll interval.
+const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
 fn run_owned_process(
     program: &Path,
     args: &[OsString],
@@ -1300,7 +1315,9 @@ fn run_owned_process(
             return Ok(ProcessOutcome::Exited(status));
         }
         match lifecycle_decision(started.elapsed(), cancellation, policy) {
-            LifecycleDecision::Continue => thread::sleep(policy.poll_interval),
+            LifecycleDecision::Continue => {
+                thread::sleep(policy.poll_interval.min(CANCEL_CHECK_INTERVAL))
+            }
             LifecycleDecision::Cancel => {
                 let status = child.wait_or_kill(policy.kill_grace)?;
                 let status = match status {
@@ -1974,6 +1991,50 @@ mod tests {
                 "ffmpeg version 7.1.5\nconfiguration: --disable-gpl --disable-nonfree --disable-autodetect --enable-libx264"
             ),
             Err(MediaError::ForbiddenConfigureFlag(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_reaches_a_running_child_within_one_check_slice() {
+        let policy = LifecyclePolicy::new(
+            Duration::from_secs(60),
+            Duration::from_secs(10),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let token = CancellationToken::new();
+        let canceller = token.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            canceller.cancel();
+        });
+        let started = std::time::Instant::now();
+        let outcome = run_owned_process(
+            Path::new("/bin/sleep"),
+            &[OsString::from("30")],
+            &policy,
+            &token,
+        )
+        .unwrap();
+        assert!(matches!(outcome, ProcessOutcome::Cancelled { .. }));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn build_probe_version_must_match_the_whole_version_token() {
+        let artifact =
+            approved_artifact("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+        let flags = "configuration: --disable-gpl --disable-nonfree --disable-autodetect";
+        assert!(validate_build_probe(
+            &artifact,
+            true,
+            &format!("ffmpeg version 7.1.5-static\n{flags}")
+        )
+        .is_ok());
+        assert!(matches!(
+            validate_build_probe(&artifact, true, &format!("ffmpeg version 7.1.50\n{flags}")),
+            Err(MediaError::UnexpectedVersion { .. })
         ));
     }
 
