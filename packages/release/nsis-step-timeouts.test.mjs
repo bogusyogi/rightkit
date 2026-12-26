@@ -8,8 +8,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const template = readFileSync(path.join(here, "templates", "nsis-app-hooks.nsh"), "utf8").replace(/\r\n/g, "\n");
 const lines = template.split("\n");
 
-test("P195: the installer template names one step deadline", () => {
-  assert.match(template, /^!define RK_STEP_TIMEOUT_MS \d+$/m);
+test("P195: the installer template names one step deadline of 30 minutes", () => {
+  assert.match(template, /^!define RK_STEP_TIMEOUT_MS 1800000$/m);
+});
+
+test("P195: a step that reaches its deadline aborts the install by name, in every macro that runs a child", () => {
+  assert.match(template, /^!macro RK_ABORT_IF_TIMED_OUT WHAT$/m);
+  assert.match(template, /\$0 S== "timeout"/);
+  const checks = template.match(/!insertmacro RK_ABORT_IF_TIMED_OUT/g) ?? [];
+  assert.ok(checks.length >= 3, `expected a check after each step, found ${checks.length}`);
 });
 
 test("P195: every nsExec::Exec in the installer template carries a /TIMEOUT", () => {

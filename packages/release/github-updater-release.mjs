@@ -160,6 +160,17 @@ export function mergeLatestJson(existing, next) {
   return buildLatestJson({ version: next.version, notes: next.notes, pubDate: next.pub_date, platforms: { ...(existing.platforms ?? {}), ...next.platforms } });
 }
 
+// GitHub answers a draft's tag with "not found", so a draft is looked for in the list of releases: a second try goes on with it and
+// never makes a second one. A failed listing stops the publication rather than guessing that there is none.
+function existingRelease(run, repo, tag) {
+  const viewed = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName"], { allowFailure: true });
+  if (viewed.ok) return { exists: true, draft: false };
+  const listed = run("gh", ["release", "list", "--repo", repo, "--json", "tagName,isDraft", "--limit", "1000"], { allowFailure: true });
+  if (!listed.ok) throw new PublicationError("PUBLICATION_REMOTE_VERIFY_FAILED", `cannot list the releases of ${repo} to look for ${tag}: ${listed.error || listed.output}`);
+  const match = (JSON.parse(listed.output || "[]")).find((release) => release.tagName === tag);
+  return match ? { exists: true, draft: match.isDraft === true } : { exists: false, draft: false };
+}
+
 export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, latest, stateDir, commit, dryRun = false, run = runCommand }) {
   assertGitHubRepository(repo);
   const byName = new Map();
@@ -170,10 +181,10 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
   }
   assertNoPrivateDevEntry([...byName.values()].map((asset) => asset.file), "GitHub updater release upload");
   if (dryRun) return { status: "would-publish", tag, assets: [...byName.keys(), LATEST_JSON_NAME] };
-  const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName"], { allowFailure: true });
+  const existing = existingRelease(run, repo, tag);
 
   mkdirSync(stateDir, { recursive: true });
-  if (!existing.ok) {
+  if (!existing.exists) {
     const notesFile = path.join(stateDir, "release-notes.md");
     if (!COMMIT_RE.test(commit ?? "")) throw new PublicationError("PUBLICATION_COMMIT_INVALID", "updater release needs the full sealed commit to tag");
     writeFileSync(notesFile, `${notes}\n`);
@@ -196,6 +207,8 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
   rmSync(downloadDir, { recursive: true, force: true });
   const merged = mergeLatestJson(remote, latest);
   const bytes = Buffer.from(`${JSON.stringify(merged, null, 2)}\n`);
+  // Before the clobber: the bytes are parsed and merged, and every asset they name was verified above. GitHub cannot stage a
+  // latest.json beside the old one, so the read-back can only follow the replace; a failure below says what is then live.
   const manifestFile = path.join(stateDir, LATEST_JSON_NAME);
   writeFileSync(manifestFile, bytes);
   run("gh", ["release", "upload", tag, manifestFile, "--repo", repo, "--clobber"]);
@@ -205,10 +218,13 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
   try {
     run("gh", ["release", "download", tag, "--repo", repo, "--pattern", LATEST_JSON_NAME, "--dir", verifyDir]);
     verifyArtifactFile(path.join(verifyDir, LATEST_JSON_NAME), readVerifiedArtifact(manifestFile, { sha256: digestBytes(bytes) }));
+  } catch (error) {
+    const state = existing.draft ? "The release is still a draft, so no client is served it." : "The release was already public, so clients are served the new latest.json now.";
+    throw new PublicationError("PUBLICATION_REMOTE_VERIFY_FAILED", `latest.json of ${repo}/${tag} was replaced with the new manifest (sha256 ${digestBytes(bytes)}) and its read-back failed: ${error.message}. ${state}`);
   } finally {
     rmSync(verifyDir, { recursive: true, force: true });
   }
   // The release stayed a draft until its files and latest.json were verified: only now does it become public.
   run("gh", ["release", "edit", tag, "--repo", repo, "--draft=false"]);
-  return { status: existing.ok ? "updated" : "created", tag, assets: [...byName.keys(), LATEST_JSON_NAME], latestJsonUrl: githubLatestJsonUrl(repo), manifest: merged };
+  return { status: existing.exists ? "updated" : "created", tag, assets: [...byName.keys(), LATEST_JSON_NAME], latestJsonUrl: githubLatestJsonUrl(repo), manifest: merged };
 }

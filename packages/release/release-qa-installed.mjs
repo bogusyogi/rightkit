@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { realHostPaths } from "./managed-roots.mjs";
 import { RELEASE_CHILD_TIMEOUT_MS, releaseChildSync as defaultSpawnSync } from "./release-child.mjs";
 import { detachWithRetrySync } from "./hdiutil-detach.mjs";
-import { mountPointsFromAttach } from "./install-app.mjs";
+import { mountPointsFromAttach, parsePlist } from "./install-app.mjs";
 import { mainExecutableName } from "./mac-bundle-signing.mjs";
 import { preparePayloadCopy } from "./qa-payload-copy.mjs";
 
@@ -114,20 +114,37 @@ function macBinary(app) {
   return lstatSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : null;
 }
 
+// Where this image is mounted now, by hdiutil info: an attach that ran into its limit may have mounted it all the same.
+function mountsOfImage({ spawn, dmg }) {
+  const info = spawn("/usr/bin/hdiutil", ["info", "-plist"], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: RELEASE_CHILD_TIMEOUT_MS.quick });
+  if (info.status !== 0) return [];
+  const real = (file) => { try { return realpathSync(file); } catch { return file; } };
+  const wanted = real(dmg);
+  let images;
+  try { images = parsePlist(info.stdout)?.images; } catch { return []; }
+  if (!Array.isArray(images)) return [];
+  return images
+    .filter((image) => typeof image?.["image-path"] === "string" && real(image["image-path"]) === wanted)
+    .flatMap((image) => (image["system-entities"] ?? []).map((entity) => entity?.["mount-point"]))
+    .filter((mount) => typeof mount === "string" && mount.length > 0);
+}
+
 function prepareMac({ sealedDir, name, tmpdir, spawn, log }) {
   const dmg = path.join(sealedDir, name);
   const mountRoot = mkdtempSync(path.join(tmpdir, "right-qa-dmg-"));
   let mountPoint = null;
+  let attachFailed = false;
   const cleanup = () => {
-    if (mountPoint) {
-      const out = detachWithRetrySync({ mount: mountPoint, log, detach: (args) => spawn("/usr/bin/hdiutil", args, { encoding: "utf8", windowsHide: true, timeout: RELEASE_CHILD_TIMEOUT_MS.quick }) });
-      if (!out.ok) log({ event: "installed-qa-detach-failed", mount: mountPoint });
-      mountPoint = null;
+    const mounts = new Set([mountPoint, ...(attachFailed ? mountsOfImage({ spawn, dmg }) : [])].filter(Boolean));
+    for (const mount of mounts) {
+      const out = detachWithRetrySync({ mount, log, detach: (args) => spawn("/usr/bin/hdiutil", args, { encoding: "utf8", windowsHide: true, timeout: RELEASE_CHILD_TIMEOUT_MS.quick }) });
+      if (!out.ok) log({ event: "installed-qa-detach-failed", mount });
     }
+    mountPoint = null;
     try { rmSync(mountRoot, { recursive: true, force: true }); } catch {  }
   };
   const attached = spawn("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountrandom", mountRoot, "-plist", dmg], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: RELEASE_CHILD_TIMEOUT_MS.quick });
-  if (attached.status !== 0) { cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `hdiutil attach failed for ${name}: ${describe(attached)}`); }
+  if (attached.status !== 0) { attachFailed = true; cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `hdiutil attach failed for ${name}: ${describe(attached)}`); }
   let mounts;
   try { mounts = mountPointsFromAttach(attached.stdout); } catch (error) { cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `cannot read hdiutil attach output for ${name}: ${error.message}`); }
   if (!mounts.length) { cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `${name} attached but exposed no mount point`); }

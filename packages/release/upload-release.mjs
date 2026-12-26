@@ -5,9 +5,8 @@ import path from "node:path";
 import { prepareGitHubRelease, publishGitHubRelease } from "./github-release.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { authorizeGitHubUpload, desktopPublicationSource } from "./github-upload-gate.mjs";
-import { recordAfterPublishR } from "./after-publish.mjs";
+import { afterPublishR } from "./after-publish.mjs";
 import { reportInstalledQa } from "./release-qa-audit.mjs";
-import { retainAfterPublish } from "./publish-retention.mjs";
 import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
 
 const args = process.argv.slice(2);
@@ -84,14 +83,15 @@ if (!dryRun) writeJson(verifiedMarker, {
   tag: result.tag,
   verifiedAt: new Date().toISOString(),
 });
-if (!dryRun) {
-  try { recordAfterPublishR({ app: sealed.manifest.app, version: sealed.manifest.version, platform }); }
-  catch (error) { fail(error.message); }
-}
 console.log(`right-release upload: ${dryRun ? "dry-run " : ""}${result.status} ${releaseId} tier=${tier} repo=${repo}`);
 if (!dryRun) {
-  try { retainAfterPublish({ root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) }); }
-  catch (error) { console.error(`right-release upload: published, but ${error.message}`); process.exitCode = 1; }
+  try {
+    afterPublishR({
+      recordArgs: { app: sealed.manifest.app, version: sealed.manifest.version, platform },
+      retainArgs: { root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) },
+      warn: (line) => console.error(`right-release upload: ${line}`),
+    });
+  } catch (error) { console.error(`right-release upload: ${error.message}`); process.exitCode = 1; }
 }
 
 function writeJson(file, value) {

@@ -39,17 +39,27 @@ function acceptedRecordPath(receiptPath) {
   return `${path.resolve(receiptPath)}.accepted.json`;
 }
 
+// The record lists the checksums of the archive that the accepted submission covers: the one accepted, and once stapled the one after
+// (stapling changes a .dmg or .pkg). A record is used only for a file whose current checksum is one of them.
 function readAcceptedRecord(file, archive) {
   let record;
   try { record = JSON.parse(readFileSync(file, "utf8")); }
   catch { return null; }
-  if (record?.status !== "Accepted" || record.archive?.sha256 !== fileEvidence(archive).sha256) return null;
-  return { status: record.status, id: record.id ?? null };
+  const sha256 = fileEvidence(archive).sha256;
+  if (record?.status !== "Accepted" || !Array.isArray(record.checksums) || !record.checksums.includes(sha256)) return null;
+  return { status: record.status, id: record.id ?? null, checksums: record.checksums };
 }
 
-function writeAcceptedRecord(file, archive, result) {
+function writeAcceptedRecord(file, archive, result, previous = []) {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ status: result.status, id: result.id ?? result.submissionId ?? null, archive: fileEvidence(archive) }, null, 2)}\n`);
+  const checksums = [...new Set([...previous, fileEvidence(archive).sha256])];
+  writeFileSync(file, `${JSON.stringify({ status: result.status, id: result.id ?? result.submissionId ?? null, checksums }, null, 2)}\n`);
+}
+
+// A stapled ticket that validates for this exact file means Apple accepted it already; the stapler checks the ticket against the content.
+function stapledTicketValidates(file, run) {
+  const probe = run("xcrun", ["stapler", "validate", file], { encoding: "utf8", timeout: RELEASE_CHILD_TIMEOUT_MS.quick });
+  return !probe.error && probe.status === 0;
 }
 
 export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile, app, staple = true, run = releaseChildSync, env = process.env, ...agentOptions }) {
@@ -74,16 +84,22 @@ export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile,
     stapling = report.stapling.map((item) => ({ ...item, file: stapleTargets.find((file) => realpathSync.native(file) === item.file) ?? item.file }));
   } else {
     authArgs ??= notarytoolAuthArgs({ profile, env });
-    const saved = readAcceptedRecord(acceptedRecordPath(receiptPath), archive);
-    if (saved) result = saved;
+    const recordPath = acceptedRecordPath(receiptPath);
+    const known = readAcceptedRecord(recordPath, archive);
+    const stapleable = stapleTargets.includes(archive);
+    if (known) result = known;
+    else if (stapleable && stapledTicketValidates(archive, run)) result = { status: "Accepted", id: null };
     else {
       try { result = JSON.parse(checkedRun(["notarytool", "submit", archive, "--wait", "--output-format", "json", ...authArgs], run)); }
       catch (error) { throw new Error(`macOS notarization failed for ${archive}: ${error.message}`); }
       if (result.status !== "Accepted") throw new Error(`notarization was not accepted for ${archive}: ${result.status ?? "missing status"}`);
       // The accepted submission is kept before stapling, so a stopped release staples it instead of notarizing again.
-      writeAcceptedRecord(acceptedRecordPath(receiptPath), archive, result);
+      writeAcceptedRecord(recordPath, archive, result);
     }
+    const beforeStaple = fileEvidence(archive).sha256;
     stapling = [...new Set(stapleTargets)].map((file) => stapleMacosArtifact(file, { run, env }));
+    // Stapling changed a .dmg or .pkg: its checksum after stapling is recorded beside the one before, before the receipt is written.
+    if (stapleable) writeAcceptedRecord(recordPath, archive, result, [...(known?.checksums ?? []), beforeStaple]);
   }
   const receipt = {
     schema: 1,
