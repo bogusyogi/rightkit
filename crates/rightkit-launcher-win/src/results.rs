@@ -883,7 +883,7 @@ fn own_items<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
         .collect();
     if options.clipboard {
         for scope in ClearScope::ALL {
-            if score(text, scope.title()).is_some() {
+            if score(text, &scope.title()).is_some() {
                 out.push(clip_clear_item(host, scope));
             }
         }
@@ -1045,7 +1045,7 @@ fn clip_rows<H: ResultHost>(host: H, text: &str, options: &Options) -> Vec<Item>
 fn clip_clear_item<H: ResultHost>(host: H, scope: ClearScope) -> Item {
     Item::new(
         "clipboard",
-        scope.title().to_string(),
+        scope.title(),
         host.text(Text::ClearNote(scope)),
         Action::ClipAsk(scope),
     )
