@@ -1,5 +1,5 @@
-//! The order path of the owner door without the door, for `live_window` alone. It lies outside `src`, so no published
-//! copy of the crate holds it, and the feature that includes it cannot compile there.
+//! The order path of the owner door without the door, for `live_window` alone. It compiles only with the
+//! `live-window-test` feature, which no app turns on, and calls what a host holding the window can already call.
 use super::{
     native,
     orders::{self, Out, ViewportCtx},
