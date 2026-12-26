@@ -70,22 +70,31 @@ pub struct Formats {
 
 pub fn formats() -> &'static Formats {
     static FORMATS: OnceLock<Formats> = OnceLock::new();
-    FORMATS.get_or_init(|| {
-        let register = |name: &str| {
-            let name = wide(name);
-            // SAFETY: `name` is NUL-terminated and outlives the call.
-            unsafe { RegisterClipboardFormatW(name.as_ptr()) }
-        };
-        Formats {
-            png: register("PNG"),
-            html: register("HTML Format"),
-            rtf: register("Rich Text Format"),
-            own: register(&crate::host::own_write_format()),
-            exclude: register("ExcludeClipboardContentFromMonitorProcessing"),
-            no_history: register("CanIncludeInClipboardHistory"),
-            no_cloud: register("CanUploadToCloudClipboard"),
-        }
-    })
+    // Before a host is installed the own-write name is only the fallback: keep it apart.
+    static BEFORE_HOST: OnceLock<Formats> = OnceLock::new();
+    let cell = if crate::host::host_installed() {
+        &FORMATS
+    } else {
+        &BEFORE_HOST
+    };
+    cell.get_or_init(build_formats)
+}
+
+fn build_formats() -> Formats {
+    let register = |name: &str| {
+        let name = wide(name);
+        // SAFETY: `name` is NUL-terminated and outlives the call.
+        unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    };
+    Formats {
+        png: register("PNG"),
+        html: register("HTML Format"),
+        rtf: register("Rich Text Format"),
+        own: register(&crate::host::own_write_format()),
+        exclude: register("ExcludeClipboardContentFromMonitorProcessing"),
+        no_history: register("CanIncludeInClipboardHistory"),
+        no_cloud: register("CanUploadToCloudClipboard"),
+    }
 }
 
 /// Whether the clipboard offers `format` (told from its list of formats; nothing is opened).
@@ -501,7 +510,11 @@ pub fn replace_with_paths(
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("png")) =>
         {
-            std::fs::read(only).ok()
+            // The size is checked before the file is read.
+            std::fs::metadata(only)
+                .ok()
+                .filter(|meta| meta.len() <= max as u64)
+                .and_then(|_| std::fs::read(only).ok())
         }
         _ => None,
     };

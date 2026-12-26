@@ -68,10 +68,11 @@ pub fn colour(text: &str) -> Option<String> {
             _ => None,
         };
     }
-    // Bare hex is a colour only when it cannot be a number: six digits, one a letter.
+    // Bare hex is a colour only when it is not a word: it needs a digit and a letter.
     if text.len() == 6
         && text.chars().all(|c| c.is_ascii_hexdigit())
         && text.chars().any(|c| c.is_ascii_alphabetic())
+        && text.chars().any(|c| c.is_ascii_digit())
     {
         return Some(format!("#{}", text.to_ascii_uppercase()));
     }
@@ -366,4 +367,21 @@ pub fn is_secret(text: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hex_letter_word_is_text_and_bare_hex_with_a_digit_is_a_colour() {
+        assert_eq!(detect("decade"), Detected::Text);
+        assert_eq!(detect("facade"), Detected::Text);
+        assert_eq!(
+            detect("C0FFEE"),
+            Detected::Colour {
+                hex: "#C0FFEE".to_string()
+            }
+        );
+    }
 }

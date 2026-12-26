@@ -17,7 +17,7 @@
 use crate::detect::{self as clip_detect, Detected};
 use crate::json::{self, Value};
 use crate::seal as clip_seal;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -387,6 +387,8 @@ pub struct Store {
     boards: Vec<Board>,
     top_extra: Vec<(String, Value)>,
     boards_extra: Vec<(String, Value)>,
+    /// Index rows this build cannot read: kept as they are, with their payloads.
+    kept_rows: Vec<Value>,
     status: Status,
     /// The thumbnails' sizes, which count toward the size cap.
     thumbs: HashMap<String, u64>,
@@ -431,6 +433,17 @@ pub fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// The `id` text of an index row, when it has one.
+fn row_id(row: &Value) -> Option<&str> {
+    let Value::Object(members) = row else {
+        return None;
+    };
+    members
+        .iter()
+        .find(|(k, _)| k == "id")
+        .and_then(|(_, v)| v.as_str())
 }
 
 /// Ids name files, so only lower-case hex and dashes are accepted.
@@ -520,6 +533,7 @@ impl Store {
             boards: Vec::new(),
             top_extra: Vec::new(),
             boards_extra: Vec::new(),
+            kept_rows: Vec::new(),
             status: Status::Ready,
             thumbs: HashMap::new(),
             last_capture: None,
@@ -639,11 +653,13 @@ impl Store {
             self.status = Status::Unreadable;
             return;
         };
+        let mut ids: HashSet<String> = self.items.iter().map(|item| item.id.clone()).collect();
         for row in rows {
-            if let Some(item) = parse_item(row)
-                && self.payload_present(&item)
-                && !self.items.iter().any(|other| other.id == item.id)
-            {
+            let Some(item) = parse_item(row) else {
+                self.kept_rows.push(row.clone());
+                continue;
+            };
+            if self.payload_present(&item) && ids.insert(item.id.clone()) {
                 self.items.push(item);
             }
         }
@@ -731,8 +747,11 @@ impl Store {
         }
     }
 
-    /// Deletes files no index row names (a payload written before a crash).
+    /// Deletes files no index row names (a payload written before a crash). Rows this build
+    /// cannot read still name their payloads, so those are kept.
     fn sweep_orphans(&self) {
+        let mut named: HashSet<&str> = self.items.iter().map(|item| item.id.as_str()).collect();
+        named.extend(self.kept_rows.iter().filter_map(row_id));
         for folder in [self.items_dir(), self.thumbs_dir()] {
             let Ok(entries) = fs::read_dir(&folder) else {
                 continue;
@@ -740,7 +759,7 @@ impl Store {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let id = name.split('.').next().unwrap_or("");
-                if !self.items.iter().any(|item| item.id == id) {
+                if !named.contains(id) {
                     let _ = fs::remove_file(entry.path());
                 }
             }
@@ -766,6 +785,14 @@ impl Store {
                 out.push(',');
             }
             write_item(&mut out, item);
+        }
+        let mut first = self.items.is_empty();
+        for row in &self.kept_rows {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            write_value(&mut out, row);
         }
         out.push(']');
         for (key, value) in &self.top_extra {
@@ -1272,6 +1299,8 @@ impl Store {
             }
         }
         self.items.clear();
+        // Their files are gone too, so the rows of a newer version are not written back.
+        self.kept_rows.clear();
         self.thumbs.clear();
         for board in &mut self.boards {
             board.item_order.clear();
@@ -2060,6 +2089,37 @@ mod tests {
         assert_eq!((summary.name.as_str(), summary.count), ("b", 2));
         assert!(summary.missing);
     }
+
+    #[test]
+    fn a_row_this_build_cannot_read_keeps_its_payload() {
+        let dir = std::env::temp_dir().join(format!("rk-clip-kept-{}", std::process::id()));
+        let items = dir.join("items");
+        fs::create_dir_all(&items).unwrap();
+        let index = br#"{"version":1,"items":[{"id":"0123abcd","kind":"video"}]}"#;
+        fs::write(dir.join("index.json"), index).unwrap();
+        fs::write(items.join("0123abcd.txt"), b"payload").unwrap();
+        let mut store = Store {
+            dir: dir.clone(),
+            items: Vec::new(),
+            boards: Vec::new(),
+            top_extra: Vec::new(),
+            boards_extra: Vec::new(),
+            kept_rows: Vec::new(),
+            status: Status::Ready,
+            thumbs: HashMap::new(),
+            last_capture: None,
+            last_board: None,
+            _lock: None,
+        };
+        store.read_index();
+        store.sweep_orphans();
+        let payload = fs::read(items.join("0123abcd.txt"));
+        store.save_index();
+        let saved = fs::read_to_string(dir.join("index.json")).unwrap_or_default();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(payload.unwrap(), b"payload");
+        assert!(saved.contains("\"video\""));
+    }
 }
 
 #[cfg(test)]
@@ -2078,6 +2138,7 @@ mod unreadable_boards_tests {
             boards: Vec::new(),
             top_extra: Vec::new(),
             boards_extra: Vec::new(),
+            kept_rows: Vec::new(),
             status: Status::Ready,
             thumbs: HashMap::new(),
             last_capture: None,

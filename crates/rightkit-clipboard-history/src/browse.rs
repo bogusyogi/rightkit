@@ -245,6 +245,8 @@ pub struct Card {
 /// `grouping`, the screenshots of one stack share a card.
 pub fn cards(found: Vec<usize>, items: &[Item], open: Option<&str>, grouping: bool) -> Vec<Card> {
     let mut cards: Vec<Card> = Vec::with_capacity(found.len());
+    // The card index of each stack, so a long list of screenshots is not scanned per item.
+    let mut stacks: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for index in found {
         let item = &items[index];
         if let Some(open) = open {
@@ -257,17 +259,18 @@ pub fn cards(found: Vec<usize>, items: &[Item], open: Option<&str>, grouping: bo
             continue;
         }
         let stack = item.stack_id().filter(|_| item.screenshot && grouping);
-        let same = stack.and_then(|stack| {
-            cards.iter_mut().find(|card| {
-                items[card.item].screenshot && items[card.item].stack_id() == Some(stack)
-            })
-        });
+        let same = stack.and_then(|stack| stacks.get(stack).copied());
         match same {
-            Some(card) => card.stack += 1,
-            None => cards.push(Card {
-                item: index,
-                stack: 1,
-            }),
+            Some(at) => cards[at].stack += 1,
+            None => {
+                if let Some(stack) = stack {
+                    stacks.insert(stack, cards.len());
+                }
+                cards.push(Card {
+                    item: index,
+                    stack: 1,
+                });
+            }
         }
     }
     cards

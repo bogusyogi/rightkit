@@ -41,11 +41,20 @@ fn json_text(text: &str) -> String {
     out
 }
 
+/// The file's bytes, or `None` when it is missing or larger than the reader accepts. The size is
+/// checked first, so an oversized file is not read at all.
+fn read_bounded(path: &Path) -> Option<Vec<u8>> {
+    if std::fs::metadata(path).ok()?.len() > MAX_BYTES as u64 {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 fn read() -> Vec<Entry> {
     let Some(dir) = crate::host::data_dir() else {
         return Vec::new();
     };
-    let Ok(bytes) = std::fs::read(dir.join(FILE)) else {
+    let Some(bytes) = read_bounded(&dir.join(FILE)) else {
         return Vec::new();
     };
     let Some(root) = crate::json::parse(&bytes, MAX_BYTES) else {
@@ -89,12 +98,13 @@ fn read() -> Vec<Entry> {
     out
 }
 
-fn write(items: &mut Vec<Entry>) {
+/// Saves the shelf; `false` when it was not written.
+fn write(items: &mut Vec<Entry>) -> bool {
     let Some(dir) = crate::host::data_dir() else {
-        return;
+        return false;
     };
     if std::fs::create_dir_all(&dir).is_err() {
-        return;
+        return false;
     }
     // Count escaped JSON bytes, including separators and the closing suffix. A full
     // shelf of messages can exceed the reader's limit before reaching MAX_ITEMS.
@@ -121,7 +131,7 @@ fn write(items: &mut Vec<Entry>) {
     }
     items.truncate(kept);
     body.push_str("]}");
-    let _ = rightkit_fs::atomic_write(&dir.join(FILE), body.as_bytes());
+    rightkit_fs::atomic_write(&dir.join(FILE), body.as_bytes()).is_ok()
 }
 
 fn alive(items: Vec<Entry>) -> Vec<Entry> {
@@ -166,8 +176,12 @@ pub fn record(files: &[String], sender: &str) -> Vec<Entry> {
     }
     let mut kept = alive(items);
     kept.truncate(MAX_ITEMS);
-    write(&mut kept);
-    kept
+    if write(&mut kept) {
+        kept
+    } else {
+        // Not saved: the shelf as it is on disk, without the new files.
+        read()
+    }
 }
 
 /// Adds a message from `sender` now, newest first. A click copies the stored message,
@@ -197,7 +211,9 @@ pub fn record_text(text: &str, sender: &str) {
     }
     let mut kept = alive(items);
     kept.truncate(MAX_ITEMS);
-    write(&mut kept);
+    if !write(&mut kept) {
+        crate::host::log_info("clipboard", &[("result", "shelf_not_saved")]);
+    }
 }
 
 /// The newest received files as rows of path and detail, at most `limit`, texts left out.
@@ -224,4 +240,23 @@ pub fn file_rows(
             (e.path, detail)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_shelf_file_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("rk-shelf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, vec![b' '; MAX_BYTES + 1]).unwrap();
+        let oversized = read_bounded(&path);
+        std::fs::write(&path, b"{\"items\":[]}").unwrap();
+        let small = read_bounded(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(oversized.is_none());
+        assert_eq!(small.as_deref(), Some(&b"{\"items\":[]}"[..]));
+    }
 }

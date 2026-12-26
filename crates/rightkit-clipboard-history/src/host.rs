@@ -190,6 +190,11 @@ pub(crate) fn switch_on(key: &str) -> bool {
 }
 
 #[cfg(windows)]
+pub(crate) fn host_installed() -> bool {
+    HOST.get().is_some()
+}
+
+#[cfg(windows)]
 pub(crate) fn own_write_format() -> String {
     HOST.get().map_or_else(
         || "RightKitOwnWrite".to_string(),
