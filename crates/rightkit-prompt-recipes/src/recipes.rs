@@ -1696,6 +1696,8 @@ fn approve(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             ));
         }
     }
+    // Prove the draft is writable before the single-use token is spent.
+    write_json(&draft_path(ctx, id)?, &draft)?;
     let (inputs, legacy) = approval_inputs_of(&draft);
     let record =
         rightkit_media_gen_approvals::consume(ctx, &gate, "recipes", id, &inputs, &legacy)?;
