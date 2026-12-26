@@ -2,6 +2,7 @@
 
 ## 0.3.11
 
+- Security (not compiled): the text a redaction removed is dropped from memory once the saved file is checked.
 - Known limit: the check after a redaction refuses a font whose codes all read as nothing; a font that reads some of the codes it shows and not others is still read in part.
 - Security (not compiled): redaction read an annotation or soft-mask font it could not decode as no text and reported success. The check now refuses, naming the page and font (`RedactError::UnreadableFont`, a new variant).
 - Security (not compiled): redaction read a font whose dictionary has no `/Type` as no text, so a removed phrase drawn in it stayed in an annotation appearance. Its codes are read.

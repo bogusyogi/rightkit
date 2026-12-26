@@ -503,6 +503,7 @@ pub fn verify_redacted_file(
         },
     )?;
     super::redact_apply::verify_saved_against(&bytes, areas, &removed_text)?;
+    super::redact_apply::forget(&bytes);
     Ok(())
 }
 

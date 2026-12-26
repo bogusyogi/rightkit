@@ -271,7 +271,7 @@ pub fn load_profile(
     provider: &CliProviderId,
     label: &str,
 ) -> Result<Option<CliAccountProfile>, ProfileStoreError> {
-    let path = profile_record_path(provider, label);
+    let path = profile_record_path(provider, sanitize_label(label)?);
     if !path.exists() {
         return Ok(None);
     }

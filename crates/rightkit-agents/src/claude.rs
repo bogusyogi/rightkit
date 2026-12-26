@@ -306,6 +306,17 @@ pub fn build_args_with(
     if let Some(mode) = &options.permission_mode {
         check_permission_mode(mode)?;
     }
+    // Each entry is its own argument: a leading '-' would make it an option of the program.
+    if let Some(tool) = options
+        .allowed_tools
+        .iter()
+        .chain(&options.disallowed_tools)
+        .find(|tool| tool.trim().is_empty() || tool.starts_with('-'))
+    {
+        return Err(format!(
+            "tool rule must not be empty or start with '-': {tool}"
+        ));
+    }
     if let Some(tools) = &extras.tools {
         if let Some(tool) = tools
             .iter()

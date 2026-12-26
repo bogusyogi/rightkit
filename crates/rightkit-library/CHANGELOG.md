@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Security (not compiled): a sign-in inside a link is dropped from the links found in a text.
 - Fixed, not compiled: enrichment of a text with letters of several bytes could end in a panic and lose that text.
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 

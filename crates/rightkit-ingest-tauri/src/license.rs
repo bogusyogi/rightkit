@@ -387,6 +387,27 @@ fn manifest_tier(raw_json: &serde_json::Value) -> Result<&str, String> {
 
 /// `Authorization` value for the artifact download. Public patches never carry
 /// credentials; a Pro update needs the verified signed entitlement token.
+/// Whether `url` lies in the domain of the update service, whose artifacts may have a server of their own.
+fn from_update_service(url: &tauri::Url) -> bool {
+    rightkit_license::suite_api::updater_endpoint(host().licence.app_key)
+        .ok()
+        .and_then(|endpoint| tauri::Url::parse(&endpoint).ok())
+        .is_some_and(|endpoint| same_service(&endpoint, url))
+}
+
+fn same_service(endpoint: &tauri::Url, url: &tauri::Url) -> bool {
+    let Some((_, domain)) = endpoint.host_str().and_then(|host| host.split_once('.')) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            host == domain
+                || host
+                    .strip_suffix(domain)
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
+}
+
 fn artifact_authorization(
     tier: &str,
     signed: Option<SecretValue>,
@@ -518,6 +539,10 @@ pub async fn update_native_install(
         None
     };
     let authorization = artifact_authorization(&tier, signed)?;
+    // The manifest names the address and is not signed: the token goes to the update service only.
+    if authorization.is_some() && !from_update_service(&update.download_url) {
+        return Err("the update is not offered by the update service".to_string());
+    }
     // The check's activation headers must not follow the download to the artifact host.
     update.headers.clear();
     if let Some(value) = authorization {
@@ -626,6 +651,23 @@ mod tests {
         install_for_tests();
         assert_eq!(entitlements_snapshot().tier, LicenseTier::Free);
         assert!(signed_entitlement_token().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_token_goes_to_the_domain_of_the_update_service_only() {
+        let url = |text: &str| tauri::Url::parse(text).unwrap();
+        let endpoint = url("https://api.example.com/v1/latest.json");
+        for own in ["https://api.example.com/a", "https://files.example.com/a"] {
+            assert!(same_service(&endpoint, &url(own)), "{own}");
+        }
+        for other in [
+            "http://api.example.com/a",
+            "https://notexample.com/a",
+            "https://example.com.evil.test/a",
+            "https://evil.test/example.com",
+        ] {
+            assert!(!same_service(&endpoint, &url(other)), "{other}");
+        }
     }
 
     #[test]

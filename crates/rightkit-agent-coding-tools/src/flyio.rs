@@ -236,6 +236,17 @@ fn build_request(
     args: &Value,
     org_slug: &str,
 ) -> Result<(HttpMethod, String, Option<Value>), ToolResult> {
+    // Each is one segment of an API path, so it must not be able to name another resource.
+    for name in ["app_name", "machine_id", "volume_id"] {
+        if let Some(value) = args.get(name).and_then(Value::as_str) {
+            if !value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
+                return Err(ToolResult::error(format!("Invalid {name}")));
+            }
+        }
+    }
     match action {
         "list_apps" => Ok((HttpMethod::Get, "apps".to_string(), None)),
         "create_app" => {

@@ -3014,7 +3014,7 @@ fn hash_directory_tree(
         } else if metadata.is_dir() {
             hash_directory_tree(&entry_path, hasher)?;
         } else if metadata.is_file() {
-            hash_file_samples(&entry_path, &metadata, hasher)?;
+            hash_file_contents(&entry_path)?.hash(hasher);
         }
     }
     Ok(())

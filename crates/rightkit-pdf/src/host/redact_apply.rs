@@ -37,6 +37,13 @@ pub(super) fn remember(bytes: &[u8], removed_text: Vec<RemovedText>) {
     checked.push((digest, removed_text));
 }
 
+/// Drops the removed text of the candidate `bytes`: it is what the redaction was made to hide.
+pub(super) fn forget(bytes: &[u8]) {
+    let digest = crate::model::document_sha256(bytes);
+    let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+    checked.retain(|(known, _)| *known != digest);
+}
+
 /// The removed text of the candidate that `bytes` are.
 pub(super) fn removed_from(bytes: &[u8]) -> Option<Vec<RemovedText>> {
     let digest = crate::model::document_sha256(bytes);

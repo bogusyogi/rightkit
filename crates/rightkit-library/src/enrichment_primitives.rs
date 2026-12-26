@@ -57,6 +57,8 @@ pub(super) fn normalize_url(url: &str) -> Option<(String, String)> {
         .split_once('/')
         .map(|(host, rest)| (host, Some(rest)))
         .unwrap_or((without_scheme, None));
+    // A link may carry a sign-in before the host: it is never kept.
+    let host_raw = host_raw.rsplit('@').next().unwrap_or_default();
     let mut host = host_raw.to_ascii_lowercase();
     if let Some(stripped) = host.strip_prefix("www.") {
         host = stripped.to_string();

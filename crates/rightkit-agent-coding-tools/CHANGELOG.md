@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Security (not compiled): Fly.io app, machine and volume names cannot name another resource; the revision of a folder covers every byte of its files.
 - Fixed (not compiled): `browser_open` refuses while the operator has paused the workspace (`browser::set_store_paused`); a browser it opened during a pause acted on.
 - **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
 - Fixed (not compiled): `merge_abort` puts back only what the merge changed; it was a hard reset that also dropped unrelated work.
