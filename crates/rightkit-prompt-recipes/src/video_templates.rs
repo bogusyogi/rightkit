@@ -91,8 +91,6 @@ const MAX_NEGATIVES: usize = 12;
 // ---------------------------------------------------------------------------
 
 struct Lib {
-    #[cfg_attr(not(feature = "commands"), allow(dead_code))]
-    src: &'static str,
     json: Value,
 }
 
@@ -165,7 +163,6 @@ fn load_lib(file: &'static str) -> Lib {
         serde_json::from_str(src).unwrap_or_else(|_| panic!("{file} is valid JSON"))
     });
     Lib {
-        src,
         json: crate::brands::with_defaults(&format!("video/{stem}"), json),
     }
 }
@@ -326,13 +323,6 @@ fn bad(code: &str, message: impl Into<String>) -> RecipeError {
 #[cfg(feature = "commands")]
 fn to_slash(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
-}
-
-#[cfg(feature = "commands")]
-/// Sort `keys` by where each first appears in the JSON source, which keeps the
-/// authored order even when `serde_json` maps are alphabetical.
-fn source_order(src: &str, keys: &mut [String]) {
-    keys.sort_by_key(|k| src.find(&format!("\"{k}\":")).unwrap_or(usize::MAX));
 }
 
 /// `YYYY-MM-DDTHH:MM:SS.mmmZ` for the current instant.
@@ -1526,10 +1516,9 @@ fn normalize_recipe_item(slug: &str, item: &Value, extras: &[(&str, Value)]) -> 
 }
 
 #[cfg(feature = "commands")]
-fn ordered_keys(src: &str, obj: &Map<String, Value>) -> Vec<String> {
-    let mut keys: Vec<String> = obj.keys().cloned().collect();
-    source_order(src, &mut keys);
-    keys
+/// The keys in authored order: serde_json keeps it (`preserve_order`), so no text search is needed.
+fn ordered_keys(obj: &Map<String, Value>) -> Vec<String> {
+    obj.keys().cloned().collect()
 }
 
 #[cfg(feature = "commands")]
@@ -1537,11 +1526,11 @@ fn ordered_keys(src: &str, obj: &Map<String, Value>) -> Vec<String> {
 fn flatten_library(lib: &Lib) -> Vec<Value> {
     let mut out = Vec::new();
     if let Some(cats) = lib.json.get("categories").and_then(Value::as_object) {
-        for ck in ordered_keys(lib.src, cats) {
+        for ck in ordered_keys(cats) {
             let group = &cats[&ck];
             let label = nonblank(group.get("_label")).unwrap_or_else(|| ck.clone());
             if let Some(items) = group.get("items").and_then(Value::as_object) {
-                for ik in ordered_keys(lib.src, items) {
+                for ik in ordered_keys(items) {
                     out.push(normalize_recipe_item(
                         &ik,
                         &items[&ik],
@@ -1551,7 +1540,7 @@ fn flatten_library(lib: &Lib) -> Vec<Value> {
             }
         }
     } else if let Some(items) = lib.json.get("items").and_then(Value::as_object) {
-        for ik in ordered_keys(lib.src, items) {
+        for ik in ordered_keys(items) {
             let mut extras = Vec::new();
             if let Some(kind) = items[&ik].get("kind").cloned() {
                 extras.push(("namespace", kind));
@@ -1567,7 +1556,7 @@ fn category_meta(lib: &Lib) -> Vec<Value> {
     let Some(cats) = lib.json.get("categories").and_then(Value::as_object) else {
         return Vec::new();
     };
-    ordered_keys(lib.src, cats)
+    ordered_keys(cats)
         .into_iter()
         .map(|k| {
             let g = &cats[&k];
@@ -2818,5 +2807,13 @@ mod fault_fix_tests {
         assert_eq!(to_timestamp(Some(&json!(3600))), "60:00");
         assert_eq!(to_timestamp(Some(&json!(-3))), "00:00");
         assert_eq!(to_timestamp(None), "00:00");
+    }
+
+    #[test]
+    fn keys_keep_their_authored_order_even_when_a_value_names_one_earlier() {
+        let m: Map<String, Value> =
+            serde_json::from_str(r#"{"_label": "lighting", "z": {}, "lighting": {}, "a": {}}"#)
+                .unwrap();
+        assert_eq!(ordered_keys(&m), vec!["_label", "z", "lighting", "a"]);
     }
 }

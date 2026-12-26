@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 
 use serde_json::{json, Map, Value};
 
+use crate::recipes::media_type_of;
 use crate::{RecipeError, RecipeResult};
 use rightkit_media_gen::Context;
 
@@ -74,16 +75,6 @@ fn slug(s: &str) -> String {
         }
     }
     out.trim_matches('-').chars().take(48).collect()
-}
-
-fn media_type(value: &str) -> Option<&'static str> {
-    let path = value.split(['?', '#']).next().unwrap_or("");
-    let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "bmp" => Some("image"),
-        "mp4" | "mov" | "webm" | "m4v" => Some("video"),
-        _ => None,
-    }
 }
 
 fn is_url(s: &str) -> bool {
@@ -232,7 +223,7 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
         if !is_url(&url) {
             return Err(bad("base.url must be an http(s) URL"));
         }
-        let t = media_type(&url)
+        let t = media_type_of(&url)
             .ok_or_else(|| bad("base.url must end in an image or video extension"))?;
         (json!({"url": url}), t, None)
     } else if let Some(path) = text(base, "path") {
@@ -243,7 +234,7 @@ fn save(ctx: &Context, input: &Value) -> RecipeResult<Value> {
                 format!("base file not found: {path}"),
             ));
         }
-        let t = media_type(&path).ok_or_else(|| {
+        let t = media_type_of(&path).ok_or_else(|| {
             bad("base file must be a png/jpg/webp/gif/avif/bmp image or mp4/mov/webm/m4v video")
         })?;
         let ext = path
@@ -349,7 +340,8 @@ fn import_with(
     if let Some(url) = text(&input, "url") {
         let file = download(&url)?;
         input["base"] = json!({"path": file.to_string_lossy()});
-        input["source"] = json!({"url": url});
+        // A signed or tokenised link keeps its query out of the record.
+        input["source"] = json!({"url": url.split(['?', '#']).next().unwrap_or("")});
     } else if let Some(path) = text(&input, "path") {
         input["base"] = json!({"path": path});
         input["source"] = json!({"path": path});
@@ -538,7 +530,7 @@ fn swap_preflight(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             .filter(|s| !s.is_empty())
         {
             Some(v) => {
-                if media_type(v) != d["type"].as_str() {
+                if media_type_of(v) != d["type"].as_str() {
                     return Err(RecipeError::new(
                         "slot_type",
                         format!(
@@ -665,6 +657,11 @@ pub fn handle(ctx: &Context, name: &str, input: &Value) -> RecipeResult<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_heic_slot_is_an_image_as_it_is_in_recipes() {
+        assert_eq!(media_type_of("https://x.test/a.heic"), Some("image"));
+    }
+
     fn ctx(label: &str) -> Context {
         let mut c = Context::production();
         c.data_dir =
@@ -766,6 +763,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(local["template"]["name"], "a");
+
+        let c2 = ctx("import-signed");
+        let signed = import_with(
+            &c2,
+            &json!({"url": "https://x.test/r.mp4?sig=abc123", "prompt": "p"}),
+            &|_| Ok(PathBuf::from(&got)),
+        )
+        .unwrap();
+        let id = signed["template"]["id"].as_str().unwrap();
+        let on_disk = fs::read_to_string(root(&c2).join(id).join("template.json")).unwrap();
+        assert!(!on_disk.contains("sig=abc123"));
+        assert_eq!(signed["template"]["source"]["url"], "https://x.test/r.mp4");
     }
 
     #[test]

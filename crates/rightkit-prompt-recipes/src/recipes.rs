@@ -262,6 +262,12 @@ fn to_positive_constraint(value: &str) -> String {
     t.trim().to_string()
 }
 
+/// Replaces `from` in any case with `to` as text: a `$` in `to` is not a group reference.
+fn replace_phrase(out: &str, from: &str, to: &str) -> String {
+    let re = Regex::new(&format!("(?i){}", regex::escape(from))).unwrap();
+    re.replace_all(out, regex::NoExpand(to)).into_owned()
+}
+
 /// BFL-class positive rewrite of the assembled prompt. Applies the contract's
 /// `negative_prompt_policy.rewrite_table` first (longest keys win), then maps
 /// any remaining negation lead-in to "free of" phrasing so authored fragments
@@ -278,8 +284,7 @@ fn positivize(prompt: &str, model: &str) -> String {
             table.iter().map(|(k, v)| (k.clone(), js_str(v))).collect();
         pairs.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
         for (k, v) in pairs {
-            let re = Regex::new(&format!("(?i){}", regex::escape(&k))).unwrap();
-            out = re.replace_all(&out, v.as_str()).to_string();
+            out = replace_phrase(&out, &k, &v);
         }
     }
     static NEG: OnceLock<Regex> = OnceLock::new();
@@ -826,6 +831,23 @@ pub fn compose_edit(opts: &Value) -> Result<Composed, ComposeError> {
     });
     if let Some(w) = refs.warning.as_ref() {
         meta["reference_warning"] = json!(w);
+    }
+    // Same defence in depth as `compose`: an edit prompt must pass the model contract too.
+    if !o("skip_contract").is_some_and(truthy) && contracts::has_contract(&model) {
+        let mut payload = Map::new();
+        payload.insert("prompt".into(), json!(prompt));
+        if let Some(r) = o("references") {
+            payload.insert("references".into(), r.clone());
+        }
+        payload.extend(params.clone());
+        // An edit instruction names what to remove or keep, which the negative-phrase rule of a
+        // text-to-image prompt refuses. Every other rule of the contract still applies.
+        let mut ctx = opts.clone();
+        if let Some(ctx) = ctx.as_object_mut() {
+            ctx.insert("allow_negative_phrases".into(), json!(true));
+        }
+        contracts::validate_contract(&model, &Value::Object(payload), &ctx)?;
+        meta["contract_validated"] = json!(true);
     }
     Ok(Composed {
         prompt,
@@ -1797,7 +1819,7 @@ fn role_of(name: &str) -> Option<Role> {
 
 #[cfg(feature = "commands")]
 /// `image` or `video` when the URL or path ends in a recognised extension, else `None`.
-fn media_type_of(value: &str) -> Option<&'static str> {
+pub(crate) fn media_type_of(value: &str) -> Option<&'static str> {
     let path = value.split(['?', '#']).next().unwrap_or("");
     let (_, ext) = path.rsplit_once('.')?;
     match ext.to_ascii_lowercase().as_str() {
@@ -3005,5 +3027,13 @@ mod reference_cut_tests {
         let refs = json!([{"type": "style", "url": "a.png"}]);
         let c = compose_with_refs("recraft-v4-raster", refs);
         assert!(c.meta.get("reference_warning").is_none());
+    }
+
+    #[test]
+    fn a_rewrite_value_with_a_dollar_sign_is_text() {
+        assert_eq!(
+            replace_phrase("no fog and NO FOG", "no fog", "price $5 clean"),
+            "price $5 clean and price $5 clean"
+        );
     }
 }

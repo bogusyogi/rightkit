@@ -436,20 +436,33 @@ fn run_length_rule(rule: &Value, payload: &Value, contract: &Value) -> Option<Vi
     None
 }
 
-fn run_regex_rule(rule: &Value, payload: &Value) -> Option<Violation> {
-    let value = resolve_path(payload, rule_field(rule)).filter(|v| !v.is_null())?;
+/// A pattern that does not compile is a contract error, never a pass.
+fn run_regex_rule(rule: &Value, payload: &Value) -> Result<Option<Violation>, Violation> {
     let pattern = str_of(rule, "pattern");
-    let re = regex::Regex::new(pattern).ok()?;
-    if !re.is_match(&js_str(&value)) {
-        let msg = throws_text(rule).replacen("{value}", &js_str(&value), 1);
-        return Some(Violation::new(
-            rule_id(rule),
+    let re = regex::Regex::new(pattern).map_err(|e| {
+        Violation::new(
+            "contract_error",
             Some(rule_field(rule)),
-            value,
-            msg,
-        ));
+            Value::Null,
+            format!(
+                "image-prompt-contract: rule '{}' has a pattern that does not compile: {e}",
+                rule_id(rule)
+            ),
+        )
+    })?;
+    let Some(value) = resolve_path(payload, rule_field(rule)).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    if re.is_match(&js_str(&value)) {
+        return Ok(None);
     }
-    None
+    let msg = throws_text(rule).replacen("{value}", &js_str(&value), 1);
+    Ok(Some(Violation::new(
+        rule_id(rule),
+        Some(rule_field(rule)),
+        value,
+        msg,
+    )))
 }
 
 // ── Named handlers ────────────────────────────────────────────────────────
@@ -711,7 +724,7 @@ fn h_mj_flags(payload: &Value, contract: &Value, ctx: &Value) -> Option<Violatio
         ));
     }
     if let Some(sw) = obj_get(payload, "sw").filter(|v| !v.is_null()) {
-        if num_of(sw).is_some_and(|n| !(0.0..=1000.0).contains(&n)) {
+        if !num_of(sw).is_some_and(|n| (0.0..=1000.0).contains(&n)) {
             return Some(Violation::new(
                 "sw_range_when_sref",
                 Some("sw"),
@@ -1150,7 +1163,10 @@ pub fn validate_contract(
             "enum" => run_enum_rule(rule, payload),
             "range" => run_range_rule(rule, payload, contract),
             "length" => run_length_rule(rule, payload, contract),
-            "regex" => run_regex_rule(rule, payload),
+            "regex" => match run_regex_rule(rule, payload) {
+                Ok(found) => found,
+                Err(bad) => return Err(ContractError::single(slug, bad)),
+            },
             other => {
                 return Err(ContractError::single(
                     slug,
@@ -2123,5 +2139,24 @@ pub fn handle(_ctx: &Context, name: &str, input: &Value) -> RecipeResult<Value> 
             "unknown_command",
             format!("unknown command: {name}"),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_regex_pattern_that_does_not_compile_is_an_error() {
+        let rule = json!({"kind": "regex", "field": "prompt", "pattern": "("});
+        assert!(run_regex_rule(&rule, &json!({"prompt": "a"})).is_err());
+    }
+
+    #[test]
+    fn a_non_numeric_sw_is_refused_for_midjourney() {
+        let payload =
+            json!({"ar": "16:9", "sref": "https://x.test/s.png", "sw": "abc", "prompt": "a cat"});
+        let e = validate_contract("mj-v7-evolink", &payload, &json!({})).unwrap_err();
+        assert!(e.all.iter().any(|v| v.rule_id == "sw_range_when_sref"));
     }
 }

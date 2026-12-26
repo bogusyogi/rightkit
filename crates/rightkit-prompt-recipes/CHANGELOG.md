@@ -16,6 +16,14 @@
 - The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.
 - Security: character images, image references, template base files, swap slots and `content_root` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).
+- Fixed: a `consent.json` that does not say `consented: true` no longer passes the identifiable-character training gate. Not compiled.
+- Fixed: a fal training record or reply naming an address that is not fal's is refused before the API key is sent. Not compiled.
+- Fixed: a failed spend-ledger commit after fal charged is said in the training record's note, not dropped. Not compiled.
+- Fixed: a regex contract rule whose pattern does not compile is a contract error, not a pass; a Midjourney `sw` that is not a number 0..1000 is refused. Not compiled.
+- Fixed: a rewrite-table value with a `$` is written literally; an edit prompt is validated against the model contract as a generated one is. Not compiled.
+- Fixed: a host overlay set while a library loads is refused or applied, never silently ignored. Not compiled.
+- Fixed: swap templates accept the same media types as recipes (for example `.heic`); a template's stored source URL drops its query and fragment. Not compiled.
+- Fixed: a video library's keys keep their authored order when a value names a key earlier. Not compiled.
 
 ## 0.2.1 (2026-11-16)
 
