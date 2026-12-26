@@ -65,6 +65,9 @@ mod mac {
                     let knows: bool = msg_send![webview, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
                     assert!(knows, "this WebKit cannot ignore a covering window");
                     let () = msg_send![webview, _setWindowOcclusionDetectionEnabled: false];
+                    // It looks again only when the view itself is hidden or shown.
+                    let () = msg_send![webview, setHidden: true];
+                    let () = msg_send![webview, setHidden: false];
                     let base = NSURL::URLWithString(&NSString::from_str(origin)).expect("base url");
                     let page = NSString::from_str(&page);
                     let _: Option<Retained<AnyObject>> =
