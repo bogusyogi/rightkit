@@ -377,11 +377,14 @@ fn manifest_headers() -> Vec<(String, String)> {
     headers
 }
 
+/// The refusal for any update tier other than the two known ones.
+const TIER_REFUSAL: &str = "update manifest tier must be \"patch\" or \"update\"";
+
 /// Update tier from the signed manifest. Anything but the two known tiers is refused.
 fn manifest_tier(raw_json: &serde_json::Value) -> Result<&str, String> {
     match raw_json.get("tier").and_then(|tier| tier.as_str()) {
         Some(tier @ ("patch" | "update")) => Ok(tier),
-        _ => Err("update manifest tier must be \"patch\" or \"update\"".to_string()),
+        _ => Err(TIER_REFUSAL.to_string()),
     }
 }
 
@@ -417,7 +420,7 @@ fn artifact_authorization(
         "update" => signed
             .map(|token| Some(format!("Bearer {}", token.expose())))
             .ok_or_else(|| host().text.update_needs_pro.to_string()),
-        _ => Err("update manifest tier must be \"patch\" or \"update\"".to_string()),
+        _ => Err(TIER_REFUSAL.to_string()),
     }
 }
 

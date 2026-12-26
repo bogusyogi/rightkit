@@ -86,9 +86,6 @@ pub(super) fn lifecycle_event(
     shutting_down: bool,
     restart_enabled: bool,
 ) -> Option<EngineLifecycleEvent> {
-    if event.state == Lifecycle::Booting {
-        return None;
-    }
     let text = &rightkit_ingest_protocol::host::host().text.engine;
     let message = match event.state {
         Lifecycle::Ready if event.recovery_ms.is_some() => text.recovered.to_string(),

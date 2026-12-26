@@ -138,9 +138,6 @@ impl Queue {
         result
     }
 
-    /// Cancel an in-flight job. Returns `Err(String)` if the engine call
-    /// failed so the caller (Tauri command surface) can surface the error to
-    /// the UI. S-6 queue-error-propagation.
     /// #248: ask the engine to list a signed-in profile and queue one images
     /// job per post. The child jobs arrive as ordinary `JobUpdate` events.
     pub fn submit_profile_images(
@@ -172,6 +169,9 @@ impl Queue {
             .map_err(|e| engine_error_text(&e))
     }
 
+    /// Cancel an in-flight job. Returns `Err(String)` if the engine call
+    /// failed so the caller (Tauri command surface) can surface the error to
+    /// the UI. S-6 queue-error-propagation.
     pub fn cancel(&self, id: String) -> Result<(), String> {
         let result = self
             .supervisor

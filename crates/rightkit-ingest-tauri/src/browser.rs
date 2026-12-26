@@ -332,7 +332,7 @@ pub fn close_profile_browser_processes(profile_dir: &Path) {
         sweep_processes(query);
     }
     // Gives the ended processes time to let go of the profile files.
-    std::thread::park_timeout(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 #[cfg(test)]
