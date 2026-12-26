@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Fixed**: a dependent whose stored facts are missing is counted in `skippedDependentRepairs` and the refresh reads `state: stale`, instead of being dropped silently. Not compiled.
 
 - **Fixed**: a graph store locked past its busy timeout answers `blueprint_store_busy` (retryable) instead of `blueprint_store_corrupt`. Not compiled.
 

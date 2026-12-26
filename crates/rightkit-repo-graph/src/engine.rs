@@ -870,7 +870,15 @@ fn incremental_refresh_locked(
     // Dependents an earlier batched refresh left pending are repaired before anything new is
     // applied, so an interrupted run finishes what it committed (bogusyogi/rightkit#2014).
     if db_path.exists() {
-        repair_pending_dependents(request, context, root, db_path, RepairStamp::Stored)?;
+        let mut resume_skipped = 0u64;
+        repair_pending_dependents(
+            request,
+            context,
+            root,
+            db_path,
+            RepairStamp::Stored,
+            &mut resume_skipped,
+        )?;
     }
     let mut view = RefreshView::open(db_path)?;
     if !view.staged_refresh_paths()?.is_empty() {
@@ -1855,14 +1863,22 @@ fn finish_incremental(
     log: &PhaseLog<'_>,
     published: Published,
 ) -> Result<Value, BlueprintError> {
+    let mut skipped_dependent_repairs = 0u64;
     let pending_dependent_repairs = if published.deferred == 0 {
         0
     } else {
         // The delta is committed. A deadline or cancel during the repairs leaves the rest
         // recorded for the next refresh, so it is reported, not returned as a failure of the
         // committed delta. Any other error is returned.
-        match repair_pending_dependents(request, context, root, db_path, RepairStamp::Request) {
-            Ok(remaining) => remaining,
+        match repair_pending_dependents(
+            request,
+            context,
+            root,
+            db_path,
+            RepairStamp::Request,
+            &mut skipped_dependent_repairs,
+        ) {
+            Ok(()) => 0,
             Err(error)
                 if error.code == BlueprintError::deadline().code
                     || error.code == BlueprintError::cancelled().code =>
@@ -1873,14 +1889,15 @@ fn finish_incremental(
         }
     };
     log.mark("dependent_repairs", published.deferred as u64);
-    let state = if pending_dependent_repairs == 0 {
+    // A dropped dependent is never repaired, so the graph is not complete until a refresh says so.
+    let state = if pending_dependent_repairs == 0 && skipped_dependent_repairs == 0 {
         "fresh"
     } else {
         "stale"
     };
     let status = post_apply_status(db_path)?;
     log.mark("status", 0);
-    bounded_generation_response(
+    let mut response = bounded_generation_response(
         request,
         json!({
             "schemaVersion": 1, "operation": request.method.as_str(), "state": state,
@@ -1892,7 +1909,16 @@ fn finish_incremental(
             "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null), "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
             "invalidatedPaths": published.invalidated, "reusedFiles": published.reused, "sourceObservation": status.source_observation
         }),
-    )
+    )?;
+    if skipped_dependent_repairs > 0 {
+        if let Some(object) = response.as_object_mut() {
+            object.insert(
+                "skippedDependentRepairs".into(),
+                json!(skipped_dependent_repairs),
+            );
+        }
+    }
+    Ok(response)
 }
 
 /// Largest number of dependents one repair batch rewrites (bogusyogi/rightkit#2014).
@@ -1914,7 +1940,7 @@ enum RepairStamp {
 /// calls against the committed post-change symbols, and in one transaction writes the repair
 /// deltas and removes the batch from the pending set. Progress persists batch by batch, so a
 /// deadline or cancel leaves the rest recorded and the next refresh resumes here.
-/// Returns how many dependents stay pending: 0 when all are repaired.
+/// A dependent whose stored facts are missing leaves the pending set and is counted in `skipped`.
 ///
 /// `stamp` says whose source clock and observation the repair deltas carry. Right after the
 /// triggering delta it is the request's (`RepairStamp::Request`). A resume before a new request's
@@ -1926,7 +1952,8 @@ fn repair_pending_dependents(
     root: &Path,
     db_path: &Path,
     stamp: RepairStamp,
-) -> Result<u64, BlueprintError> {
+    skipped: &mut u64,
+) -> Result<(), BlueprintError> {
     // Smaller than a partial refresh's batches: a repair batch is one transaction, and one that
     // cannot finish inside a request deadline would roll back on every attempt. Unmeasured.
     let budget_rows =
@@ -1942,7 +1969,7 @@ fn repair_pending_dependents(
         let view = RefreshView::open(db_path)?;
         let pending = view.dependent_repairs()?;
         if pending.is_empty() {
-            return Ok(0);
+            return Ok(());
         }
         let (after_paths, observation) = match snapshot.take() {
             Some(cached) => cached,
@@ -1996,7 +2023,8 @@ fn repair_pending_dependents(
                 facts_by_path.insert(path.clone(), facts);
             } else {
                 // The one-transaction path refuses here; a pending repair that refused would block
-                // every later refresh, so it is recorded and dropped instead.
+                // every later refresh, so it is dropped and counted, and the refresh reads stale.
+                *skipped += 1;
                 stderr_line!(
                     "{}",
                     json!({"event":"blueprint_dependent_repair_skipped","path":path,"reason":"stored source facts unavailable"})
