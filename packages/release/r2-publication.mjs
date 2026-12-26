@@ -79,7 +79,14 @@ async function restore(plan, store, journal, folder) {
   }
 }
 
-export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sealSha256, dryRun = false }) {
+export const REGISTER_TRIES = 3;
+// The pause before each late look at the feed, after an answer that did not come: a registration may still be made by then.
+export const LATE_LOOK_MS = 30000;
+const REGISTER_PAUSE_MS = 2000;
+const DEFINITE_REJECTIONS = [400, 401, 403, 404, 422];
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sealSha256, dryRun = false, sleep = defaultSleep, pauseMs = REGISTER_PAUSE_MS }) {
   const { app, platform, tier, bucket, version, body } = plan;
   const objects = plan.objects.map(({ key, sha256, sizeBytes, immutable }) => ({ key, sha256, sizeBytes, immutable }));
   const identity = { provider: "r2", app, platform, tier, bucket, version, releaseId, sealSha256, objects, route: plan.route };
@@ -108,7 +115,8 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
     const previous = read(receipt);
     if (previous?.id && previous.id !== id) throw new Error("local publication record names a different seal or route");
     const sameVersion = feed.some(({ status, latest }) => status[tier + "Version"] === version || (tier === "patch" && latest?.version === version));
-    if (sameVersion && (!identical || !matches)) throw new Error("live version has different objects or registration, refusing to trust or overwrite them");
+    // A journal of this same release may find the feed on the new version with the old objects: resuming it puts them back.
+    if (sameVersion && (!identical || !matches) && !journal) throw new Error("live version has different objects or registration, refusing to trust or overwrite them");
     if (journal && !sameVersion && journal.channel !== channelState(plan, feed)) throw new Error("live registration changed during publication");
     const active = matches && identical && (tier === "patch" || (previous?.id === id && previous.registrationId));
     if (dryRun) {
@@ -119,7 +127,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       save(receipt, { schema: 1, ...identity, id, registrationId, verifiedAt: new Date().toISOString(),
         feed: verifiedFeed.map(({ target, status, latest }) => ({ target, status, anonymousManifestSha256: digest(latest) })) });
       if (journal) rmSync(journalFile);
-      return { ...identity, status: active ? "already-verified" : "verified" };
+      return { ...identity, status: active ? "already-verified" : "verified", ...(journal?.lateRegistration && { lateRegistration: true, note: "the registration arrived after the rollback; the new objects were put back" }) };
     };
     if (active) return record(await verifyPublished(plan, store), previous?.id === id ? previous.registrationId : journal?.registrationId);
     if (!journal) {
@@ -173,18 +181,61 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       if (!uncertain) assert(channelState(plan, await store.feed()) === journal.channel, "registration changed before commit");
       journal.sent = true;
       save(journalFile, journal);
-      try { journal.registrationId = await store.register(body); }
-      catch (error) {
-        if (!uncertain && [400, 401, 403, 404, 422].includes(error.status)) {
-          journal.sent = false;
-          await rollback();
+      // A failed answer is settled by the customer feed: if it names this version, the registration was made. Otherwise the
+      // upsert is sent again, up to REGISTER_TRIES. A definite rejection, or no try left, restores the replaced objects.
+      const resume = `right-release publish-update --release ${releaseId} --platform ${plan.platform} --tier ${tier}`;
+      // The feed is read, never guessed: an answer that did not come is settled by the feed, not by a second send alone.
+      const readFeed = async (error, after) => {
+        try { return await store.feed(); }
+        catch (readError) {
+          throw new Error(`registration of ${version} gave no answer (${error.message}) and the customer feed cannot be read (${readError.message})${after ? " after the objects were restored. The journal is kept" : ". Nothing was changed and the journal is kept"}. Until the same command is run again, users may have no working update. Run: ${resume}`);
         }
-        throw error;
+      };
+      const putNewObjects = async () => {
+        try {
+          for (const [i, object] of plan.objects.entries()) {
+            const found = await store.read(object);
+            if (same(found, object)) continue;
+            assert(same(found, journal.before[i]), "another writer changed " + object.key + " after the rollback");
+            await store.write(object, object.artifact, found);
+          }
+          for (const object of plan.objects) assert(same(object, await store.read(object)), "unverified restoration of " + object.key);
+        } catch (error) {
+          throw new Error(`the registration of ${version} arrived after the rollback, but the new objects could not be put back (${error.message}). Users whose feed names ${version} get the previous files and their update check fails until: ${resume}. The journal is kept.`);
+        }
+      };
+      for (let attempt = 1; !journal.registrationId && !journal.settledByFeed; attempt += 1) {
+        try { journal.registrationId = await store.register(body); }
+        catch (error) {
+          const feedNow = await readFeed(error, false);
+          if (checkFeed(plan, feedNow)) { journal.settledByFeed = true; break; }
+          if (DEFINITE_REJECTIONS.includes(error.status)) {
+            journal.sent = false;
+            await rollback();
+            throw new Error(`registration of ${version} was rejected (${error.message}); the feed still names the previous version, so the replaced objects were restored. Run ${resume} to publish again.`);
+          }
+          if (attempt < REGISTER_TRIES) { await sleep(pauseMs * attempt); continue; }
+          // No definite answer after the last try: the service may still make the registration a little later.
+          await sleep(LATE_LOOK_MS);
+          if (checkFeed(plan, await readFeed(error, false))) { journal.settledByFeed = true; break; }
+          await rollback();
+          await sleep(LATE_LOOK_MS);
+          if (checkFeed(plan, await readFeed(error, true))) {
+            // The registration may have been made by a POST already sent: a resumed run must not expect the channel it had before.
+            journal.lateRegistration = true;
+            journal.settledByFeed = true;
+            journal.sent = true;
+            save(journalFile, journal);
+            await putNewObjects();
+            break;
+          }
+          throw new Error(`registration of ${version} gave no answer after ${REGISTER_TRIES} tries and two looks ${LATE_LOOK_MS / 1000} s apart (${error.message}); the feed still names the previous version, so the replaced objects were restored. Run ${resume} to publish again.`);
+        }
       }
       journal.phase = "verify";
       save(journalFile, journal);
     }
-    assert(journal.phase === "verify" && (!body || journal.registrationId), "invalid publication journal");
-    return record(await verifyPublished(plan, store), journal.registrationId);
+    assert(journal.phase === "verify" && (!body || journal.registrationId || journal.settledByFeed), "invalid publication journal");
+    return record(await verifyPublished(plan, store), journal.registrationId ?? null);
   } finally { lock?.release(); }
 }
