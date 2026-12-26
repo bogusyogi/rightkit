@@ -1,4 +1,5 @@
-//! mpv as a supervised helper process (gap G4).
+//! mpv as a supervised helper process (gap G4), or, with the `libmpv` feature, inside the host process
+//! ([`EmbeddedMpv`]). The points below describe the helper; both take the same controls and report the same state.
 //!
 //! * One helper per [`Mpv`]: an owned child (`rightkit-child-process`), contained, killed with its tree, never orphaned.
 //! * Control is mpv's JSON IPC over a private per-launch channel: a Unix socket inside a fresh `0700` directory on
@@ -10,10 +11,12 @@
 //!
 //! Hardware decode is asked for with `hwdec=auto-safe`; what was actually used is `hwdec_current` in the state.
 
+#[cfg(feature = "libmpv")]
+mod embedded;
 mod find;
 mod ipc;
 mod state;
-#[cfg(windows)]
+#[cfg(any(windows, all(target_os = "macos", feature = "libmpv")))]
 pub mod surface;
 
 use std::fmt;
@@ -29,6 +32,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
+#[cfg(feature = "libmpv")]
+pub use embedded::{EmbeddedConfig, EmbeddedMpv};
 pub use find::find_mpv;
 pub use state::{Chapter, PlayerState, Status, Track};
 
@@ -132,6 +137,21 @@ impl Shared {
         let state = lock(&self.reducer).state.clone();
         (self.on_state)(state);
     }
+
+    /// Folds one message in and publishes what it changed; position ticks at most every [`TICK`].
+    fn handle(&self, msg: &ipc::Incoming, last_publish: &mut Instant) {
+        let publish = lock(&self.reducer).apply(msg);
+        let now = Instant::now();
+        let due = match publish {
+            Publish::No => false,
+            Publish::Now => true,
+            Publish::Tick => now.duration_since(*last_publish) >= TICK,
+        };
+        if due {
+            *last_publish = now;
+            self.publish();
+        }
+    }
 }
 
 /// A running mpv helper.
@@ -222,17 +242,9 @@ impl Mpv {
     /// Starts a new session with `source`, optionally at `start_at` seconds. The previous file, if any, is replaced.
     /// Never calls `on_state` on the caller's thread, so a caller may hold its own lock; read `state()` for the result.
     pub fn load(&self, source: &Source, start_at: Option<f64>) -> Result<(), MpvError> {
-        let target = validate_source(source)?;
-        let start = match start_at {
-            Some(s) if s.is_finite() && s > 0.0 => format!("{s:.3}"),
-            _ => "none".to_owned(),
-        };
+        let commands = load_commands(source, start_at)?;
         lock(&self.shared.reducer).begin();
-        // `start` applies to the next file loaded; it is reset on every load.
-        let sent = self
-            .send(ipc::set_property("start", json!(start)))
-            .and_then(|()| self.send(ipc::set_property("pause", json!(false))))
-            .and_then(|()| self.send(json!(["loadfile", target, "replace"])));
+        let sent = commands.into_iter().try_for_each(|c| self.send(c));
         if sent.is_err() {
             // The helper is gone, so nothing will ever end the loading state.
             lock(&self.shared.reducer).fail("helper_exited");
@@ -241,20 +253,7 @@ impl Mpv {
     }
 
     pub fn control(&self, c: Control) -> Result<(), MpvError> {
-        let command = match c {
-            Control::Pause => ipc::set_property("pause", json!(true)),
-            Control::Resume => ipc::set_property("pause", json!(false)),
-            Control::TogglePause => json!(["cycle", "pause"]),
-            Control::SeekAbsolute(s) => json!(["seek", finite(s)?.max(0.0), "absolute"]),
-            Control::SeekRelative(s) => json!(["seek", finite(s)?, "relative"]),
-            Control::Volume(v) => ipc::set_property("volume", json!(finite(v)?.clamp(0.0, 130.0))),
-            Control::Speed(v) => ipc::set_property("speed", json!(finite(v)?.clamp(0.25, 4.0))),
-            Control::AudioTrack(id) => ipc::set_property("aid", json!(id)),
-            Control::SubtitleTrack(Some(id)) => ipc::set_property("sid", json!(id)),
-            Control::SubtitleTrack(None) => ipc::set_property("sid", json!("no")),
-            Control::KeepAbove(on) => ipc::set_property("ontop", json!(on)),
-            Control::FullScreen(on) => ipc::set_property("fullscreen", json!(on)),
-        };
+        let command = control_command(c)?;
         self.send(command)
     }
 
@@ -326,6 +325,39 @@ impl Drop for Mpv {
             self.shutdown();
         }
     }
+}
+
+/// The mpv command of a typed control.
+fn control_command(c: Control) -> Result<Value, MpvError> {
+    Ok(match c {
+        Control::Pause => ipc::set_property("pause", json!(true)),
+        Control::Resume => ipc::set_property("pause", json!(false)),
+        Control::TogglePause => json!(["cycle", "pause"]),
+        Control::SeekAbsolute(s) => json!(["seek", finite(s)?.max(0.0), "absolute"]),
+        Control::SeekRelative(s) => json!(["seek", finite(s)?, "relative"]),
+        Control::Volume(v) => ipc::set_property("volume", json!(finite(v)?.clamp(0.0, 130.0))),
+        Control::Speed(v) => ipc::set_property("speed", json!(finite(v)?.clamp(0.25, 4.0))),
+        Control::AudioTrack(id) => ipc::set_property("aid", json!(id)),
+        Control::SubtitleTrack(Some(id)) => ipc::set_property("sid", json!(id)),
+        Control::SubtitleTrack(None) => ipc::set_property("sid", json!("no")),
+        Control::KeepAbove(on) => ipc::set_property("ontop", json!(on)),
+        Control::FullScreen(on) => ipc::set_property("fullscreen", json!(on)),
+    })
+}
+
+/// The commands that replace the current file with `source`, in order.
+fn load_commands(source: &Source, start_at: Option<f64>) -> Result<[Value; 3], MpvError> {
+    let target = validate_source(source)?;
+    let start = match start_at {
+        Some(s) if s.is_finite() && s > 0.0 => format!("{s:.3}"),
+        _ => "none".to_owned(),
+    };
+    // `start` applies to the next file loaded; it is reset on every load.
+    Ok([
+        ipc::set_property("start", json!(start)),
+        ipc::set_property("pause", json!(false)),
+        json!(["loadfile", target, "replace"]),
+    ])
 }
 
 fn finite(v: f64) -> Result<f64, MpvError> {
@@ -569,17 +601,7 @@ async fn read_loop<R: AsyncBufRead + Unpin>(mut reader: R, shared: &Shared) {
                 let Some(msg) = ipc::parse(&value) else {
                     continue;
                 };
-                let publish = lock(&shared.reducer).apply(&msg);
-                let now = Instant::now();
-                let due = match publish {
-                    Publish::No => false,
-                    Publish::Now => true,
-                    Publish::Tick => now.duration_since(last_publish) >= TICK,
-                };
-                if due {
-                    last_publish = now;
-                    shared.publish();
-                }
+                shared.handle(&msg, &mut last_publish);
             }
             // A line that is not JSON or not UTF-8, or one over the limit, is skipped; the reader is at the next line.
             Err(
