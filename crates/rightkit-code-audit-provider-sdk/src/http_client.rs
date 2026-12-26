@@ -67,6 +67,8 @@ impl HttpInferenceClient {
         config.validate()?;
         let client = reqwest::Client::builder()
             .use_rustls_tls()
+            // A redirect would resend the bearer token to whatever host it names.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| {
                 InferenceError::transport(
@@ -213,11 +215,16 @@ impl HttpInferenceClient {
                     "request headers exceed configured size limit",
                 ));
             }
-            if let (Ok(name), Ok(value)) = (
+            match (
                 reqwest::header::HeaderName::try_from(name),
                 reqwest::header::HeaderValue::try_from(value),
             ) {
-                builder = builder.header(name, value);
+                (Ok(name), Ok(value)) => builder = builder.header(name, value),
+                _ => {
+                    return Err(InferenceError::invalid(
+                        "request header is not a valid HTTP header",
+                    ))
+                }
             }
         }
         let body = json!({ "model": request.model, "messages": [{"role": "system", "content": request.system}, {"role": "user", "content": request.user}], "max_tokens": request.max_tokens, "temperature": 0.2, "stream": stream });
