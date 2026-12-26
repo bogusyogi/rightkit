@@ -330,7 +330,7 @@ fn good_facts(concern: &str) -> Value {
 }
 
 fn verdict(kind: ImportKind, bytes: &[u8], newly_executed: bool) -> ImportVerdict {
-    let record: ImportedEvidenceRecord = serde_json::from_value(json!({
+    let mut record: ImportedEvidenceRecord = serde_json::from_value(json!({
         "schemaVersion": 1, "evidenceId": "ev-1", "claimsDigest": "sha256:00",
         "kind": serde_json::to_value(kind).unwrap(), "authenticated": true,
         "attestor": "ci", "trustRootId": "root", "verifierId": "v",
@@ -340,6 +340,8 @@ fn verdict(kind: ImportKind, bytes: &[u8], newly_executed: bool) -> ImportVerdic
         "issuedAt": "2024-01-01T00:00:00Z", "freshUntil": "2099-01-01T00:00:00Z"
     }))
     .expect("record");
+    // Provenance is set by the verifier, never from deserialized input.
+    record.authenticated = true;
     ImportVerdict {
         authenticated: true,
         satisfies_obligation: true,

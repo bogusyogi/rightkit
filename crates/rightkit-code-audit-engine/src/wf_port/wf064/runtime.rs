@@ -260,7 +260,7 @@ pub fn typed_flags(typed: &TypedMetrics, keys: i64, t: &Thresholds) -> Vec<Strin
     let heavy: Vec<&(String, i64)> = typed
         .top_renderers
         .iter()
-        .filter(|(_, c)| (*c as f64) >= (keys as f64) * 0.8)
+        .filter(|(_, c)| keys > 0 && (*c as f64) >= (keys as f64) * 0.8)
         .collect();
     if heavy.len() > 3 {
         let sample = heavy
@@ -553,9 +553,7 @@ pub fn run_with_driver(args: &RuntimeArgs, driver: &mut dyn RuntimeDriver) -> (i
     let entry_tested_anything = entry_raw
         .typed
         .as_ref()
-        .map(|t| t.per_key_ms != 0.0 || true)
-        .is_some()
-        && entry_raw.typed.is_some();
+        .is_some_and(|t| t.per_key_ms != 0.0 || t.keystrokes > 0);
     findings.push(entry_finding);
 
     let surfaces = driver.enumerate_surfaces();
@@ -960,5 +958,56 @@ mod pure_logic_tests {
             0,
         );
         assert_eq!(flagged["status"], json!("candidates"));
+    }
+
+    #[test]
+    fn wide_rerender_needs_keystrokes() {
+        let typed = TypedMetrics {
+            top_renderers: (0..4).map(|i| (format!("C{i}"), 1)).collect(),
+            ..Default::default()
+        };
+        let flags = typed_flags(&typed, 0, &Thresholds::default());
+        assert!(!flags.iter().any(|f| f.starts_with("wide-rerender")));
+    }
+
+    struct EntryOnlyDriver;
+
+    impl RuntimeDriver for EntryOnlyDriver {
+        fn launch(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn navigate_and_wait_ready(&mut self, _: &str, _: u32, _: u32) -> Result<(), String> {
+            Ok(())
+        }
+        fn measure_surface(&mut self, _: &str, _: i64, _: &Thresholds) -> SurfaceRaw {
+            SurfaceRaw {
+                interactive: Some(10),
+                typed: Some(TypedMetrics::default()),
+                ..Default::default()
+            }
+        }
+        fn enumerate_surfaces(&mut self) -> Vec<ClickTarget> {
+            Vec::new()
+        }
+        fn click(&mut self, _: f64, _: f64) -> Result<(), String> {
+            Ok(())
+        }
+        fn locate(&mut self, _: &str, _: &str) -> Option<(f64, f64)> {
+            None
+        }
+        fn axe_available(&self) -> bool {
+            false
+        }
+        fn shutdown(&mut self) {}
+    }
+
+    #[test]
+    fn unmeasured_typing_pass_is_shallow_not_tested() {
+        let args = RuntimeArgs {
+            url: Some("http://localhost:1422".to_string()),
+            ..Default::default()
+        };
+        let (_, report) = run_with_driver(&args, &mut EntryOnlyDriver);
+        assert_eq!(report["shallow"], json!(true));
     }
 }

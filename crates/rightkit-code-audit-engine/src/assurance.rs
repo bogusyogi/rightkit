@@ -578,6 +578,15 @@ pub fn resolve_obligations(
     Ok(obligations)
 }
 
+/// Provenance is set only by the importer's own verification, never by input.
+pub(crate) fn deserialize_unverified_provenance<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    bool::deserialize(deserializer)?;
+    Ok(false)
+}
+
 /// Evidence offered to discharge one obligation. Identity fields must
 /// match the obligation exactly; kind-specific requirements (complete
 /// coverage, authenticated provenance, verified artifact) are enforced
@@ -605,7 +614,7 @@ pub struct ObligationEvidence {
     pub attested_by: Option<String>,
     /// True only after upstream provenance was cryptographically or
     /// host-verified by the importer (A03/root); A02 never infers it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_unverified_provenance")]
     pub authenticated: bool,
     /// Runtime that produced imported evidence, for reporting only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2330,4 +2339,23 @@ pub fn gate_run(
 
 fn invalid(path: impl Into<String>, reason: impl Into<String>) -> AuditError {
     AuditError::Invalid(format!("{}: {}", path.into(), reason.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Probe {
+        #[serde(default, deserialize_with = "deserialize_unverified_provenance")]
+        authenticated: bool,
+    }
+
+    #[test]
+    fn deserialized_authenticated_flag_is_never_true() {
+        let probe: Probe = serde_json::from_str(r#"{"authenticated": true}"#).expect("probe");
+        assert!(!probe.authenticated);
+        let absent: Probe = serde_json::from_str("{}").expect("probe");
+        assert!(!absent.authenticated);
+    }
 }

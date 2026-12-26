@@ -41,7 +41,8 @@ pub trait ProviderExecutor: Send + Sync {
 
     /// Async seam for host capabilities. Existing native implementations keep
     /// their synchronous implementation; only injected external tools cross
-    /// this boundary.
+    /// this boundary. The default runs that body on the polling thread, so it
+    /// blocks the wave until it returns; only async overrides overlap.
     async fn execute_async(
         &self,
         plan: &FrozenPlan,
@@ -487,9 +488,10 @@ pub async fn execute_with_cancellation(
     .await
 }
 
-/// Async counterpart of [`execute_scheduled`]. Wave members are driven
-/// concurrently on the calling task; settlement order stays the frozen plan
-/// order.
+/// Async counterpart of [`execute_scheduled`]. Wave members are polled
+/// together on the calling task, so only async bodies overlap; a synchronous
+/// body runs to completion on its first poll. Settlement order stays the
+/// frozen plan order.
 pub async fn execute_with_cancellation_scheduled(
     plan: &FrozenPlan,
     inventory: &InventoryEnvelope,

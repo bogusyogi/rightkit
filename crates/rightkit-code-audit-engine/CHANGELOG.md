@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.2
+- **Fixed** (not compiled): an imported evidence record or obligation evidence read from JSON never reports `authenticated: true`; only the importer's verification sets it. Not compiled.
+- **Fixed** (not compiled): an out-of-scope `--out` path with `..` parts after a folder name is refused. Not compiled.
+- **Fixed** (not compiled): candidates with numeric ids are no longer merged into one. Not compiled.
+- **Fixed** (not compiled): the runtime pass no longer raises a wide-rerender flag when keystrokes are 0, and an entry whose typing pass measured nothing counts as untested. Not compiled.
 
 - Fixed, not compiled: a waiver expiry must be an RFC 3339 UTC second; evidence and policy expiry with another UTC offset is refused instead of read hours off; an evidence path outside its root is an error; an obligation called inapplicable without host proof no longer leaves a run complete.
 - **Fixed** (not compiled): a variant ledger with entries and no `matched` count is refused; it closed the gap as if everything matched had been examined.
