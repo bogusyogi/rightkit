@@ -70,6 +70,24 @@ export function parseCheckJobName(name) {
   return match ? { crate: match[1], system: match[2] ?? "linux" } : null;
 }
 
+const BATCH_JOB = /^check-batch \(\d+, (linux|macos|windows)\)$/;
+const BATCH_SLOT = /^check slot \d+: ([A-Za-z0-9_-]+)$/;
+
+/**
+ * The results one job holds: [{ crate, system, name, conclusion, job }]. A check job is one crate; a check-batch job holds one crate per
+ * slot step, each with its own conclusion. `job` is the workflow's key of the job. Any other job holds none.
+ */
+export function checkResults(job) {
+  const one = parseCheckJobName(job.name);
+  if (one) return [{ ...one, name: job.name, conclusion: job.conclusion, job: "check" }];
+  const batch = BATCH_JOB.exec(job.name);
+  if (!batch) return [];
+  return (job.steps ?? []).flatMap((step) => {
+    const slot = BATCH_SLOT.exec(step.name);
+    return slot ? [{ crate: slot[1], system: batch[1], name: checkJobName(slot[1], batch[1]), conclusion: step.conclusion, job: "check-batch" }] : [];
+  });
+}
+
 const github = (api, token, route, fetchImpl) => githubGet(api, token, route, fetchImpl);
 
 /** The jobs of a run's latest attempt, all pages: a job that ran again is read as its last run. */
@@ -233,11 +251,11 @@ function codeDifference(root, from, to, crate) {
 
 // The check job's lines in the workflow: the top-level env and defaults it reads, then the job from its line to the next job or
 // top-level key. null when the workflow has no check job at that commit.
-export function checkJobLines(text) {
+export function checkJobLines(text, job = "check") {
   if (text === null) return null;
   const lines = text.split("\n");
   const jobs = lines.indexOf("jobs:");
-  const at = jobs < 0 ? -1 : lines.findIndex((line, i) => i > jobs && line === "  check:");
+  const at = jobs < 0 ? -1 : lines.findIndex((line, i) => i > jobs && line === `  ${job}:`);
   if (at < 0) return null;
   let end = at + 1;
   while (end < lines.length && !/^(?: {2}\S|\S)/.test(lines[end])) end += 1;
@@ -253,8 +271,8 @@ export function checkJobLines(text) {
 }
 
 /** The check job as compared: trailing spaces, blank lines and whole-line comments dropped. null when there is no check job. */
-export function normalisedCheckJob(text) {
-  const lines = checkJobLines(text);
+export function normalisedCheckJob(text, job = "check") {
+  const lines = checkJobLines(text, job);
   return lines === null ? null : lines.map((line) => line.replace(/\s+$/, "")).filter((line) => line !== "" && !line.trimStart().startsWith("#")).join("\n");
 }
 
@@ -329,11 +347,11 @@ function relativeImports(file, text) {
  * through every import, by relative path) and every file a text names as "scripts/ci/...". Null when that cannot be worked out: the
  * job is missing at a commit, or a file names or imports something whose name is built at run time, or names a folder.
  */
-function checkClosure(root, commits) {
+function checkClosure(root, commits, job) {
   // Each entry: a file and how near it is to a script the job runs: 0 is run, 1 is loaded by one that is run, 2 is loaded further in.
   const queue = [];
   for (const commit of commits) {
-    const lines = checkJobLines(gitFile(root, commit, WORKFLOW));
+    const lines = checkJobLines(gitFile(root, commit, WORKFLOW), job);
     const named = lines === null ? null : scriptsNamed(lines.join("\n"));
     if (named === null) return null;
     for (const file of named) queue.push([file, 0]);
@@ -366,14 +384,14 @@ function checkClosure(root, commits) {
  * top-level env and defaults) counts, so a change in another job keeps the proof. Of scripts/ci a script counts when the check job reads
  * it (checkClosure), never its own *.test.mjs. When the reads cannot be worked out, every script of scripts/ci counts, as before.
  */
-function checkDifference(root, from, to) {
+function checkDifference(root, from, to, job) {
   const changed = changedFiles(root, from, to);
-  const jobFrom = normalisedCheckJob(gitFile(root, from, WORKFLOW));
+  const jobFrom = normalisedCheckJob(gitFile(root, from, WORKFLOW), job);
   if (changed.includes(WORKFLOW)) {
     if (jobFrom === null) return `${WORKFLOW} is the check's workflow, and it has no check job to compare`;
-    if (jobFrom !== normalisedCheckJob(gitFile(root, to, WORKFLOW))) return `${WORKFLOW}: the check job changes (its block and the top-level env and defaults)`;
+    if (jobFrom !== normalisedCheckJob(gitFile(root, to, WORKFLOW), job)) return `${WORKFLOW}: the check job changes (its block and the top-level env and defaults)`;
   }
-  const closure = checkClosure(root, [from, to]);
+  const closure = checkClosure(root, [from, to], job);
   for (const file of changed) {
     if (!file.startsWith("scripts/ci/")) continue;
     if (closure === null) return `${file} is the check's own script, and the scripts the check reads cannot be worked out`;
@@ -423,22 +441,28 @@ export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api
     if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-crate-owner check @ <commit>: `);
     const publishing = jobs.find((job) => job.name.startsWith("publish") && job.conclusion !== "skipped");
     if (jobs.length === 0 || publishing) throw new Error(`run ${runId} would publish or has no jobs: ${publishing ? `job "${publishing.name}" is ${publishing.conclusion ?? "not finished"}` : "no jobs"}`);
-    const named = [...new Set(jobs.map((job) => parseCheckJobName(job.name)?.crate).filter(Boolean))];
+    const results = jobs.flatMap(checkResults);
+    const named = [...new Set(results.map((result) => result.crate))];
     if (!named.includes(crate)) {
       // A publication names several runs, one per system or part: a run that does not check this crate is the reason for the systems still open.
       for (const system of systems) if (!proofs[system]) problems[system].push(`run ${runId} does not check ${crate} (its check jobs name ${named.join(" ") || "no crate"})`);
       continue;
     }
     const tested = title[1] === sha ? null : reasonOf(() => codeDifference(root, resolveCommit(root, title[1]), sha, crate));
-    const checked = info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha));
-    const reason = [tested, checked].filter(Boolean).join("; ") || null;
+    // The run's own check files, compared for the job that gave the result: a change to one job keeps the other's passes.
+    const checked = new Map();
+    const checkedOf = (job) => {
+      if (!checked.has(job)) checked.set(job, info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha, job)));
+      return checked.get(job);
+    };
     for (const system of systems) {
       if (proofs[system]) continue;
       const name = checkJobName(crate, system);
-      const matching = jobs.filter((job) => job.name === name);
+      const matching = results.filter((result) => result.name === name);
       if (matching.length === 0) { problems[system].push(`run ${runId}: no job ${name}`); continue; }
-      const red = matching.find((job) => job.conclusion !== "success");
+      const red = matching.find((result) => result.conclusion !== "success");
       if (red) { problems[system].push(`run ${runId}: job ${name} is ${red.conclusion ?? "not finished"}`); continue; }
+      const reason = [tested, ...new Set(matching.map((result) => checkedOf(result.job)))].filter(Boolean).join("; ");
       if (reason) { problems[system].push(`run ${runId} (tested ${title[1]}, started from ${info.head_sha}): ${reason}`); continue; }
       proofs[system] = runId;
     }
