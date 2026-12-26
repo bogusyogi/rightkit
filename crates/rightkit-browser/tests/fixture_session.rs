@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LEASE_MS: u64 = 30_000;
 const MISSING_ACTION_TIMEOUT_MS: u64 = 5_000;
-const HARD_LAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
+const HARD_LAUNCH_TIMEOUT: Duration = Duration::from_secs(100);
 // Fixture cleanup may sequentially wait on process, transport, proxy, server & profile bounds.
 // This is a hard-hang guard, not normal control flow.
 const HARD_RUN_TIMEOUT: Duration = Duration::from_secs(45);

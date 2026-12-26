@@ -1185,10 +1185,24 @@ mod tests {
             &other,
             Path::new("rightkit-no-such-folder/DemoApp")
         ));
+        // `missing/..` cannot be resolved on Unix. Windows drops it from the path as text, for
+        // every file operation too, so there it is the folder that holds `missing`.
+        #[cfg(unix)]
         assert!(folder_is_or_may_be_real(
             &other,
             &base.join("missing").join("..")
         ));
+        #[cfg(windows)]
+        {
+            assert!(!folder_is_or_may_be_real(
+                &other,
+                &base.join("missing").join("..")
+            ));
+            assert!(folder_is_or_may_be_real(
+                &real,
+                &real.join("missing").join("..")
+            ));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::{symlink, PermissionsExt};

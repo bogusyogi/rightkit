@@ -741,11 +741,16 @@ mod tests {
             site.open(None, from, &site.outside),
             Err(WorkspaceError::BrokerDenied(_))
         ));
+        // The root is canonical, so on Windows it is a verbatim path, which takes `..` as a name:
+        // that form is only not found. The plain form does climb, and is refused as outside.
         let climbing = format!("{}/../secret.html", site.root.display());
-        assert!(matches!(
-            site.open(None, from, &climbing),
-            Err(WorkspaceError::BrokerDenied(_))
-        ));
+        let plain = climbing.strip_prefix(r"\\?\").unwrap_or(&climbing);
+        assert!(site.open(None, from, &climbing).is_err());
+        let refused = site.open(None, from, plain);
+        assert!(
+            matches!(refused, Err(WorkspaceError::BrokerDenied(_))),
+            "{plain}: {refused:?}"
+        );
         assert!(!site.is_granted(&site.outside));
 
         let tool = site.root.join("tool.exe").to_string_lossy().into_owned();

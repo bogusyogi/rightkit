@@ -36,6 +36,10 @@
 - A file written while its folder was copied to another drive lost the later bytes to the Trash; the original now stays and the message says where the copy is. Not compiled.
 - The storage summary said it was kept up to date after a restart, a stopped scan or a lost watch; it now says so only while a watch runs. Not compiled.
 
+Known limits:
+
+- A `diskutil` that does not answer in time leaves a mounted disk image listed as an ordinary drive, without an eject offer. A next version reports it as kind `unknown`, and eject says it could not tell.
+
 ## 0.2.7
 
 - Additive, moved from a host: `find_answer`, a file search answered by the engine's index. Not compiled.

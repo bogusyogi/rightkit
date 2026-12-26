@@ -1482,6 +1482,9 @@ mod delete_tests {
         let gallery = job.join("out.png");
         std::fs::write(&gallery, b"png").unwrap();
         std::fs::write(job.join("out.png.sidecar.json"), b"{}").unwrap();
+        // The product records the canonical source; a temp folder can be written another way
+        // (an 8.3 short name on Windows), and a moved root leaves only the text to compare.
+        let gallery = gallery.canonicalize().unwrap();
         let lib = ctx.library_dir().join(id);
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(lib.join("file.bin"), b"x").unwrap();
