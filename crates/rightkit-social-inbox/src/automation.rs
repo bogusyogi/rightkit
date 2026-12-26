@@ -714,6 +714,17 @@ fn process_event(
         };
     }
 
+    // An opt-out ends contact before any rule or draft is looked at.
+    if store.opted_out(&scope, &recipient)? {
+        return if store.insert_outcome(&row("skipped", Some("opted_out")))? {
+            Ok(
+                json!({ "event_id": ev.event_id, "outcome": "skipped", "reason": "opted_out", "duplicate": false, "recorded": true }),
+            )
+        } else {
+            existing(store, &ev, &scope, &comment_id, &recipient)
+        };
+    }
+
     let text = ev.text.clone().unwrap_or_default();
     let rules = store.rules(&scope, Some(&ev.platform))?;
     let hit = rules
@@ -769,10 +780,7 @@ fn process_event(
         }
     };
 
-    // Opt-out, then the window from the event's own time.
-    if store.opted_out(&scope, &recipient)? {
-        return refuse("opted_out", "");
-    }
+    // The window from the event's own time.
     let Some(at) = ev.time.as_deref().and_then(event_secs) else {
         return refuse("event_time_unreadable", "");
     };

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- Fixed: an opted-out person gets no draft and no reply, even for a comment with no keyword; the outcome is `skipped` with reason `opted_out`. Not compiled.
 
 - **Fixed** (not compiled): an automatic direct message reply is posted to `{base}/<version>/<account>/messages`, as every other Graph call is; the address carried the platform and the account before the version.
 - Security (not compiled): the link base is read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); an unreadable base is refused.
