@@ -1,5 +1,6 @@
 pub mod heap;
 pub mod host;
+pub mod memory;
 pub mod process;
 pub mod thread;
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Additive: `memory` module (`MemoryPressure`, `pressure()`, `is_memory_low()`) reading OS memory pressure via `GlobalMemoryStatusEx` on Windows and `kern.memorystatus_vm_pressure_level` on macOS.
+
 ## 0.1.0 (unpublished)
 
 - Additive, written, not compiled: `host::hostname` on Windows, `win::{find_program_window, find_hidden_program_window}`. Written, not compiled.

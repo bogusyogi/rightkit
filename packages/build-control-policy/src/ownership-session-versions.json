@@ -1040,7 +1040,7 @@
     "rightkit-spend-cost": "0.1.0",
     "rightkit-sync": "0.4.7",
     "rightkit-sync-keys": "0.1.1",
-    "rightkit-sys": "0.1.0",
+    "rightkit-sys": "0.1.1",
     "rightkit-sysmem": "0.1.0",
     "rightkit-system-monitor": "0.3.6",
     "rightkit-tauri-shell": "0.9.1",
