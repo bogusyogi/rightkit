@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.1
+- **Breaking:** `DraftFailure::Unimplemented` (reason `internal`) is what the default `forward`, `modify` and `fetch_attachment` return, instead of `no_credentials`. Not compiled.
 
 - Fixed, not compiled: a mail that has left is never reported as failed because its record could not be written; an exported attachment gets its name only after the scan; without a host no raw markup reaches an agent; `store_failed` is reported by that name.
 - **Security:** pairing an agent with an account the app does not have is refused again, before anything is created, and `registry::set_accounts` refuses to add one. The rule was a foreign key of the `agent_accounts` table and went when accounts became grants in 0.2.0; such a grant would have opened the mailbox to the agent once the account was connected.

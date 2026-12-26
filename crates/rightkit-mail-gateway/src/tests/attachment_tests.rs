@@ -293,3 +293,17 @@ fn nothing_sensitive_reaches_a_refusal_or_an_audit_row() {
         }
     }
 }
+
+#[test]
+fn a_creator_without_a_fetch_reports_internal_not_a_missing_sign_in() {
+    let req = AttachmentRequest {
+        account: "acct".into(),
+        message_id: MSG.into(),
+        attachment_id: "a1".into(),
+        name: "notes.txt".into(),
+        mime: "text/plain".into(),
+        size: 1,
+    };
+    let err = crate::draft::NoDrafts.fetch_attachment(&req).unwrap_err();
+    assert_eq!(err.as_str(), "internal");
+}
