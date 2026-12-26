@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { hostOf } from "./check-systems.mjs";
+import { CHECK_PROFILE } from "./linux-feature-rows.mjs";
 
 /** Whether `version` meets `requirement` as `cargo metadata` states it (caret or exact). Any other form asks for `own`, the
  * workspace's version. */
@@ -87,7 +88,7 @@ export function pinnedElsewhere(lock, patched) {
 
 function cargo(args) {
   console.log(`cargo ${args.join(" ")}`);
-  const { status } = spawnSync("cargo", args, { stdio: "inherit" });
+  const { status } = spawnSync("cargo", args, { stdio: "inherit", env: { ...process.env, ...CHECK_PROFILE } });
   if (status !== 0) process.exit(status ?? 1);
 }
 
