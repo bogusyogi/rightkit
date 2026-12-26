@@ -409,6 +409,9 @@ pub struct BrokerRecord {
     /// Provider-scoped model availability learned from subscription auth.
     pub available_model_ids: Vec<String>,
     pub subscription_eligibility: SubscriptionEligibility,
+    /// Set only when the credential store could not be read: `configured: false` is then unknown, not signed-out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store_unreadable: Option<bool>,
 }
 
 /// The broker itself: one daemon-owned resolution seam over every
@@ -769,6 +772,7 @@ impl CredentialBroker {
                     account_fingerprint: None,
                     available_model_ids: Vec::new(),
                     subscription_eligibility: config.subscription_eligibility(),
+                    store_unreadable: Some(true),
                 })
             }
             result => result,
@@ -803,6 +807,7 @@ impl CredentialBroker {
                             // the field stays for the response schema.
                             available_model_ids: Vec::new(),
                             subscription_eligibility: eligibility,
+                            store_unreadable: None,
                         });
                     }
                 }
@@ -825,6 +830,7 @@ impl CredentialBroker {
             account_fingerprint: None,
             available_model_ids: Vec::new(),
             subscription_eligibility: eligibility,
+            store_unreadable: None,
         })
     }
 

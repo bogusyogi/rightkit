@@ -2,6 +2,8 @@
 
 ## 0.9.1 (unpublished)
 
+- **Breaking:** `BrokerRecord` has a new optional field `store_unreadable`, set when the credential store could not be read; `configured` is unchanged. `TransformTarget` has a new private field: build it with `TransformTarget::new`.
+- Fixed: reasoning from the same model served by another provider is dropped from the request, not kept. Not compiled.
 - Fixed: a failed credential command or a missing resolver no longer marks a signed-out subscription as expired; a working sign-in clears an earlier failure. Not compiled.
 - Fixed: `replace_secure_store_key` refuses a provider with no secure store key, instead of saving a key nothing reads. Not compiled.
 - Fixed: a key whose write cannot be read back is undone, and the error says whether the previous key is still in place. Not compiled.
