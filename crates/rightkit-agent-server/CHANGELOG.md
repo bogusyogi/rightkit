@@ -137,6 +137,8 @@
 - A fork reports `skippedEvents` for parent events it could not copy. Not compiled.
 - The soak benchmark route now refuses a lower-trust source, and a real-worker drive must name an existing local folder. Not compiled.
 - The fine-tuning export and audit routes now refuse a lower-trust source. Not compiled.
+- The legacy review flags --provider, --stream-json, --max-turns and --max-budget-usd no longer appear in review help or shell completions; they are still refused. Not compiled.
+- Saving a long list that another process also changed is faster. Not compiled.
 
 ## 0.4.0
 

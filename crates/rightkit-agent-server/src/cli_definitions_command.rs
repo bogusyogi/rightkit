@@ -507,7 +507,7 @@ pub enum Command {
         #[arg(long)]
         model: Option<String>,
         /// Legacy single-agent option; rejected by auditor review.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         provider: Option<String>,
         /// Workspace root directory (default: current directory).
         #[arg(long)]
@@ -522,13 +522,13 @@ pub enum Command {
         #[arg(long = "permission-mode", value_enum)]
         permission_mode: Option<CliPermissionMode>,
         /// Legacy single-agent option; rejected by auditor review.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         stream_json: bool,
         /// Legacy single-agent option; rejected by auditor review.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         max_turns: Option<u32>,
         /// Legacy single-agent option; rejected by auditor review.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         max_budget_usd: Option<f64>,
     },
     /// Manage MCP servers through the running daemon.

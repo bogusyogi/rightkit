@@ -86,8 +86,6 @@ impl std::error::Error for CliSpawnRejection {}
 /// not have to know how the executor was constructed.
 pub struct CliDelegationContext {
     pub executor: Arc<AuthenticatedCliExecutor>,
-    pub registered_provider_ids: BTreeSet<CliProviderId>,
-    pub parent_session_id: String,
     pub parent_agent_id: String,
     pub child_session_id: String,
     pub child_agent_id: String,
@@ -132,7 +130,7 @@ pub async fn dispatch_cli_spawn(
         AgentKind::Root
     };
     let request = build_delegate_request(parent_kind, &options, None);
-    let registered_view = RegisteredProviders::from(registered.clone());
+    let registered_view = RegisteredProviders::from(registered);
     let resolution = match resolve_for_session(&request, &policy, &registered_view) {
         Ok(resolution) => resolution,
         Err(rejection) => return Err(format!("{rejection}")),
@@ -240,8 +238,6 @@ pub async fn dispatch_cli_spawn(
     // structured result.
     let ctx = CliDelegationContext {
         executor,
-        registered_provider_ids: registered,
-        parent_session_id: parent_id.clone(),
         parent_agent_id: parent_agent_id.clone(),
         child_session_id: child_session_id.clone(),
         child_agent_id: child_agent_id.clone(),
@@ -811,8 +807,6 @@ pub async fn spawn_cli_child(
 ) -> Result<CliChildSpawnOutcome, CliSpawnRejection> {
     let CliDelegationContext {
         executor,
-        registered_provider_ids,
-        parent_session_id,
         parent_agent_id,
         child_session_id,
         child_agent_id,
@@ -821,7 +815,6 @@ pub async fn spawn_cli_child(
         safe_mode,
         options,
     } = ctx;
-    let _ = registered_provider_ids; // retained for the policy step the caller already performed.
 
     // Step 1: build the backend the executor should drive. The
     // caller resolved policy; the helper trusts the resolution and
@@ -894,7 +887,6 @@ pub async fn spawn_cli_child(
         evidence_refs: Vec::new(),
     };
 
-    let _ = parent_session_id; // currently unused; reserved for the parent-event hook added in PR 6.
     Ok(CliChildSpawnOutcome {
         child_agent_id,
         result,

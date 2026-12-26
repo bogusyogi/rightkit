@@ -239,14 +239,18 @@ fn merge_own_list_changes(
     if let (Some(base_ids), Some(our_ids), Some(their_ids)) =
         (record_ids(base), record_ids(ours), record_ids(theirs))
     {
-        let by_id = |ids: &[&str], list: &[serde_json::Value], id: &str| {
-            ids.iter()
-                .position(|known| *known == id)
-                .map(|at| list[at].clone())
-        };
+        // Each id's position is found once, not by a scan per record.
+        let base_at: std::collections::HashMap<&str, usize> =
+            base_ids.iter().copied().zip(0..).collect();
+        let our_at: std::collections::HashMap<&str, usize> =
+            our_ids.iter().copied().zip(0..).collect();
+        let their_held: std::collections::HashSet<&str> = their_ids.iter().copied().collect();
+        let by_id = |at: &std::collections::HashMap<&str, usize>,
+                     list: &[serde_json::Value],
+                     id: &str| { at.get(id).map(|&index| list[index].clone()) };
         for (their_record, id) in theirs.iter().zip(&their_ids) {
-            let in_base = by_id(&base_ids, base, id);
-            match by_id(&our_ids, ours, id) {
+            let in_base = by_id(&base_at, base, id);
+            match by_id(&our_at, ours, id) {
                 Some(our_record) => {
                     merged.push(merge_own_changes(
                         in_base.as_ref(),
@@ -263,12 +267,12 @@ fn merge_own_list_changes(
             }
         }
         for (our_record, id) in ours.iter().zip(&our_ids) {
-            if their_ids.contains(id) {
+            if their_held.contains(id) {
                 continue;
             }
             // Not on disk: written when this process added or changed it; left removed when
             // another process removed it and this one had not touched it.
-            if by_id(&base_ids, base, id).as_ref() != Some(our_record) {
+            if by_id(&base_at, base, id).as_ref() != Some(our_record) {
                 merged.push(our_record.clone());
             }
         }
