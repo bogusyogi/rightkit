@@ -2805,6 +2805,7 @@ mod fault_fix_tests {
         assert_eq!(to_timestamp(None), "00:00");
     }
 
+    #[cfg(feature = "commands")]
     #[test]
     fn keys_keep_their_authored_order_even_when_a_value_names_one_earlier() {
         let m: Map<String, Value> =

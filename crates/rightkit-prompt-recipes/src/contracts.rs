@@ -440,10 +440,10 @@ fn run_length_rule(rule: &Value, payload: &Value, contract: &Value) -> Option<Vi
 }
 
 /// A pattern that does not compile is a contract error, never a pass.
-fn run_regex_rule(rule: &Value, payload: &Value) -> Result<Option<Violation>, Violation> {
+fn run_regex_rule(rule: &Value, payload: &Value) -> Result<Option<Violation>, Box<Violation>> {
     let pattern = str_of(rule, "pattern");
     let re = regex::Regex::new(pattern).map_err(|e| {
-        Violation::new(
+        Box::new(Violation::new(
             "contract_error",
             Some(rule_field(rule)),
             Value::Null,
@@ -451,7 +451,7 @@ fn run_regex_rule(rule: &Value, payload: &Value) -> Result<Option<Violation>, Vi
                 "image-prompt-contract: rule '{}' has a pattern that does not compile: {e}",
                 rule_id(rule)
             ),
-        )
+        ))
     })?;
     let Some(value) = resolve_path(payload, rule_field(rule)).filter(|v| !v.is_null()) else {
         return Ok(None);
@@ -1168,7 +1168,7 @@ pub fn validate_contract(
             "length" => run_length_rule(rule, payload, contract),
             "regex" => match run_regex_rule(rule, payload) {
                 Ok(found) => found,
-                Err(bad) => return Err(ContractError::single(slug, bad)),
+                Err(bad) => return Err(ContractError::single(slug, *bad)),
             },
             other => {
                 return Err(ContractError::single(

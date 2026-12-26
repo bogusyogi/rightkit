@@ -21,7 +21,7 @@ use crate::engine_supervisor::EngineSupervisor;
 pub fn default_ytdlp_cmd() -> Vec<String> {
     vec![installed_ytdlp_path()
         .unwrap_or_else(|| {
-            crate::runtime_paths::missing_program(&crate::runtime_paths::ytdlp_binary_name())
+            crate::runtime_paths::missing_program(crate::runtime_paths::ytdlp_binary_name())
         })
         .to_string_lossy()
         .into_owned()]
