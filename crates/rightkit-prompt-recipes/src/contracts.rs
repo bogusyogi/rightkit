@@ -2061,13 +2061,18 @@ fn need_model(input: &Value) -> RecipeResult<String> {
         .ok_or_else(|| RecipeError::new("invalid_input", "model is required"))
 }
 
+// Underscore flags switch checks off for internal callers only; a command caller may not set them.
 #[cfg(feature = "commands")]
 fn ctx_of(input: &Value) -> Value {
-    input
-        .get("ctx")
-        .filter(|c| c.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}))
+    let mut kept = Map::new();
+    if let Some(ctx) = input.get("ctx").and_then(Value::as_object) {
+        for (key, value) in ctx {
+            if !key.starts_with('_') {
+                kept.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Value::Object(kept)
 }
 
 #[cfg(feature = "commands")]
@@ -2158,5 +2163,14 @@ mod tests {
             json!({"ar": "16:9", "sref": "https://x.test/s.png", "sw": "abc", "prompt": "a cat"});
         let e = validate_contract("mj-v7-evolink", &payload, &json!({})).unwrap_err();
         assert!(e.all.iter().any(|v| v.rule_id == "sw_range_when_sref"));
+    }
+
+    #[cfg(feature = "commands")]
+    #[test]
+    fn command_ctx_cannot_switch_off_internal_checks() {
+        let input = json!({"ctx": {"_skip_unknown_fields": true, "allow_legacy_cref": true}});
+        let ctx = ctx_of(&input);
+        assert!(ctx.get("_skip_unknown_fields").is_none());
+        assert_eq!(ctx.get("allow_legacy_cref"), Some(&json!(true)));
     }
 }

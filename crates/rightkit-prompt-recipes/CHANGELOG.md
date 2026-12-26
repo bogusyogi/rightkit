@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- **Fixed:** `studio.contracts.validate` and `studio.contracts.render` ignore underscore-prefixed `ctx` keys, so a caller cannot switch off the unknown-field or post-render checks. Not compiled.
 - Fixed: character training records are written before the submit, a finished LoRA is kept until it can be installed, unreadable `metadata.json` is left alone and needs consent, duplicate and spend-cap refusals no longer spend the approval, and character brands are the host's. A submit fal accepted is committed in the ledger at once and can only be abandoned; a run that stopped before the submit is released; photos are uploaded only if they match the approved hash; a training whose status fal refuses for good, or whose result it does not serve, can be abandoned; an unreadable training record stops new runs; a slow status poll no longer overwrites a closed record; a failed ledger commit is reported. Written, not compiled.
 - Fixed: a video negative whose third byte falls inside a multi-byte character panicked (`n[..3]`); the check now uses `str::get`. Written, not compiled.
 - Fixed: the video constraint list recognised only an upper-case `NO ` prefix, so "no tattoos" became "NO no tattoos"; the check is now case-insensitive, as the no-X renderer is. Written, not compiled.
