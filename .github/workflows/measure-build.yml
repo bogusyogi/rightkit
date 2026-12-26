@@ -1,168 +1,32 @@
-# workflow_dispatch only, contents: read, no secrets: it measures one commit's crate builds on one system and publishes nothing.
-# Each crate is one job on a fresh machine set up as publish-crate-owner.yml's check job; scripts/ci/measure-build.mjs times each phase
-# (wall, CPU, share of waiting) and writes measure-build.json, which is kept as the job's artifact. Linking is not measured.
 name: measure-build
-run-name: "measure-build ${{ inputs.system }} ${{ inputs.profile }} @ ${{ inputs.commit }}: ${{ inputs.crates || 'the default twenty' }}"
+run-name: "trial: confined Chrome on macOS"
 on:
   workflow_dispatch:
-    inputs:
-      commit:
-        description: "Full 40-character commit SHA to measure"
-        required: true
-        type: string
-      mode:
-        description: "crate: one job per crate, phase by phase. together: one job for the named crates, one by one and as one cargo call, release"
-        required: false
-        default: crate
-        type: choice
-        options: [crate, together]
-      crates:
-        description: "rightkit-<name> crates separated by spaces; empty for the default twenty"
-        required: false
-        default: ""
-        type: string
-      system:
-        description: "linux, macos or windows"
-        required: false
-        default: linux
-        type: choice
-        options: [linux, macos, windows]
-      profile:
-        description: "release, dev or both (both measures release, then dev, in one job per crate)"
-        required: false
-        default: release
-        type: choice
-        options: [release, dev, both]
-      parallel:
-        description: "Crate jobs at once, 1 to 99"
-        required: false
-        default: "1"
-        type: string
-
 permissions:
   contents: read
-
 jobs:
-  plan:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
-    outputs:
-      matrix: ${{ steps.crates.outputs.matrix }}
-    steps:
-      - name: Check the inputs
-        env:
-          COMMIT: ${{ inputs.commit }}
-          PARALLEL: ${{ inputs.parallel }}
-        run: |
-          set -euo pipefail
-          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
-          [[ "$PARALLEL" =~ ^([1-9][0-9]?)$ ]] || { echo "::error::parallel must be a whole number from 1 to 99"; exit 1; }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "26.15.0"
-          package-manager-cache: false
-      - name: The crates of the matrix, refused by name when one is not rightkit-<name>
-        id: crates
-        env:
-          CRATES: ${{ inputs.crates }}
-          MODE: ${{ inputs.mode }}
-        run: echo "matrix=$(node scripts/ci/measure-build.mjs matrix "$CRATES" "$MODE")" >> "$GITHUB_OUTPUT"
-
-  measure:
-    needs: plan
-    name: ${{ matrix.crate }} ${{ inputs.system }}
-    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && 'macos-26' || 'windows-2025' }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+  trial:
+    name: "confined Chrome ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(inputs.parallel) }}
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    env:
-      CRATE: ${{ matrix.crate }}
-      SYSTEM: ${{ inputs.system }}
-      PROFILE: ${{ inputs.profile }}
-      COMMIT: ${{ inputs.commit }}
-      CRATES: ${{ inputs.crates }}
+      matrix:
+        os: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: "26.15.0"
-          package-manager-cache: false
-      - name: Install the Rust toolchain rust-toolchain.toml pins
+      - name: Chrome for Testing, as the checks provision it, then five starts
         run: |
           set -euo pipefail
-          channel=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
-          test -n "$channel"
-          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
-          rustc --version | grep -F "rustc $channel "
-      # The list publish-owner.yml installs for Tauri crates, plus the ALSA headers the audio crates build against, and /usr/bin/time,
-      # which measure-build.mjs uses for the process times of each program on Linux.
-      - name: Install the Linux system libraries RightKit crates build against
-        if: ${{ inputs.system == 'linux' }}
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends time pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
-          test -x /usr/bin/time
-      # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows: the same pinned LunarG SDK as publish-crate-owner.yml's check job.
-      - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
-        if: ${{ inputs.system == 'windows' && (inputs.mode == 'together' || startsWith(matrix.crate, 'rightkit-tts')) }}
-        env:
-          VULKAN_SDK_VERSION: "1.4.321.1"
-          VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
-        run: |
-          set -euo pipefail
-          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
-          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
-          echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
-          "$installer" install --accept-licenses --default-answer --confirm-command
-          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
-          test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Bin/glslc.exe"
-      - name: Give app containers the Windows 11 device permissions
-        if: ${{ inputs.system == 'windows' }}
-        run: pwsh -NoProfile -File scripts/ci/appcontainer-devices.ps1
-      - name: Switch Windows Search on for rightkit-fsindex
-        if: ${{ inputs.system == 'windows' && (inputs.mode == 'together' || matrix.crate == 'rightkit-fsindex') }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/windows-search.ps1
-      # The pinned, hash-checked Chrome for Testing a crate's tests drive, as publish-crate-owner.yml's check job sets it up on linux.
-      - name: Put the pinned Chrome for Testing in place for a crate whose tests drive it
-        if: ${{ inputs.system == 'linux' }}
-        run: |
-          set -euo pipefail
-          export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$HOME/.local/share/Orthic Labs/shared/chrome-for-testing"
-          export RIGHTKIT_CHROME_FOR_TESTING="$RIGHTKIT_CHROME_FOR_TESTING_ROOT/current/chrome-linux64/chrome"
-          needed=$(node --input-type=module -e 'import { needsChrome } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(String(needsChrome({ rust: { test: [process.env.CRATE] } })))')
-          [ "$needed" = true ] || { echo "$CRATE: no test of it drives Chrome"; exit 0; }
+          sw_vers
+          root=$(node --input-type=module -e 'import { managedRoot } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(managedRoot())')
+          export RIGHTKIT_CHROME_FOR_TESTING_ROOT="$root"
           node scripts/ci/provision-chrome.mjs
-          node scripts/ci/chrome-linux-sandbox.mjs
-          echo "core_pattern was: $(cat /proc/sys/kernel/core_pattern)"
-          sudo sysctl -q -w kernel.core_pattern=core
-          printf '%s\n' "RIGHTKIT_CHROME_FOR_TESTING_ROOT=$RIGHTKIT_CHROME_FOR_TESTING_ROOT" "RIGHTKIT_CHROME_FOR_TESTING=$RIGHTKIT_CHROME_FOR_TESTING" >> "$GITHUB_ENV"
-      - name: Measure the build of the crate, phase by phase
-        if: ${{ inputs.mode == 'crate' }}
-        run: node scripts/ci/measure-build.mjs run --crate "$CRATE" --profile "$PROFILE" --system "$SYSTEM" --commit "$COMMIT" --out "$RUNNER_TEMP/measure-$CRATE"
-      - name: Measure the named crates together, one by one and as one cargo call (release)
-        if: ${{ inputs.mode == 'together' }}
-        run: node scripts/ci/measure-build.mjs together --crates "$CRATES" --system "$SYSTEM" --commit "$COMMIT" --out "$RUNNER_TEMP/measure-$CRATE"
-      - name: Keep measure-build.json as the job's artifact
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: measure-build-${{ inputs.system }}-${{ inputs.profile }}-${{ matrix.crate }}
-          path: ${{ runner.temp }}/measure-${{ matrix.crate }}/measure-build.json
-          if-no-files-found: error
-          retention-days: 30
+          program=$(node --input-type=module -e 'import { executable, platformKey } from "./scripts/ci/provision-chrome.mjs"; process.stdout.write(executable(process.argv[1], platformKey()))' "$root/current")
+          echo "program: $program"
+          CFT_APP="${program%/Contents/MacOS/*}" python3 -I scripts/ci/confined-chrome-trial.py
