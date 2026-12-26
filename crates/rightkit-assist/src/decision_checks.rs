@@ -7,6 +7,7 @@
 use crate::checks::CheckInput;
 use rightkit_agent_engine_attention::inbox::NewInboxItem;
 use rightkit_agent_task_contract::responsibility::CheckRef;
+use rightkit_time::Date;
 use serde_json::{Map, Value};
 
 /// The type of one argument.
@@ -82,8 +83,14 @@ fn is_date(text: &str) -> bool {
             .iter()
             .enumerate()
             .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-        && matches!(text[5..7].parse::<u8>(), Ok(1..=12))
-        && matches!(text[8..10].parse::<u8>(), Ok(1..=31))
+        && matches!(
+            (
+                text[0..4].parse::<i64>(),
+                text[5..7].parse::<u32>(),
+                text[8..10].parse::<u32>()
+            ),
+            (Ok(year), Ok(month), Ok(day)) if Date::new(year, month, day).is_some()
+        )
 }
 
 fn kind_matches(kind: ParamKind, value: &Value) -> bool {
@@ -175,5 +182,18 @@ impl DecisionCheckRegistry {
             &reference.args,
             reference.target.as_deref(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::is_date;
+
+    #[test]
+    fn a_date_must_exist_in_its_month() {
+        assert!(is_date("2026-02-28"));
+        assert!(!is_date("2026-02-31"));
+        assert!(!is_date("2026-04-31"));
+        assert!(!is_date("2026-13-01"));
     }
 }
