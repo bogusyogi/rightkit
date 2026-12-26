@@ -5,7 +5,6 @@
 //! silent base, per-layer gain, and sample-exact duck/mute windows — the same
 //! semantics `audio_graph` compiles into the export filter chain.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rightkit_ffmpeg::FfmpegCommand;
