@@ -1,4 +1,8 @@
 # Changelog
+## 0.6.120-rc.47
+
+- Fix: the Windows installer registers the app's package identity again. NSIS cut the inline PowerShell command at 1023 characters, so Windows never got the registration, on a first install or an update. The script is now a file of the installer, run from its private plugin folder, and the paths reach it as environment variables. Tested with a real silent installer and an invalid package, which Windows refuses with its own error; a signed app update is not tested yet.
+
 ## 0.6.120-rc.46
 
 - Mac updater signing works for a project on an external disk without giving `node` a privacy grant: the project's Tauri CLI is copied to the home disk for the signing agent, as the artifact already was. The agent itself is unchanged.
