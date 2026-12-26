@@ -29,7 +29,7 @@ const SEPARATORS: [char; 4] = ['.', '/', ':', '-'];
 
 /// A target matches when the prefix is all of it, ends in a separator or is followed by one, so
 /// `dev.app` never matches `dev.application`.
-fn starts_with_prefix(target: &str, prefix: &str) -> bool {
+pub(super) fn starts_with_prefix(target: &str, prefix: &str) -> bool {
     match target.to_lowercase().strip_prefix(&prefix.to_lowercase()) {
         Some(rest) => {
             rest.is_empty() || prefix.ends_with(SEPARATORS) || rest.starts_with(SEPARATORS)

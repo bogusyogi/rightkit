@@ -1341,6 +1341,11 @@ impl BrowserSession {
         Ok(bytes)
     }
 
+    /// How many console lines are errors or uncaught exceptions.
+    pub async fn console_error_count(&self) -> usize {
+        self.page.console_error_count().await
+    }
+
     /// Console lines and uncaught exceptions, as collected (and capped) by RightKit.
     pub async fn console_lines(&self) -> Vec<ConsoleLine> {
         self.page

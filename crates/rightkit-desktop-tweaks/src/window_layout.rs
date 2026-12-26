@@ -4,10 +4,9 @@
 //! (DWM) frame on the target and remembering where it was for [`Action::Restore`]. The host
 //! names the actions, chooses their shortcuts and registers them.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
@@ -30,7 +29,8 @@ const MIN_GROW_W: f64 = 200.0;
 const MIN_GROW_H: f64 = 150.0;
 const MEMORY_LIMIT: usize = 128;
 
-static MEMORY: LazyLock<Mutex<HashMap<isize, Rect>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Oldest first.
+static MEMORY: Mutex<Vec<(isize, Rect)>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -506,26 +506,25 @@ fn display_target(here: HMONITOR, action: Action, current: Rect) -> Option<Rect>
 
 fn remember(key: isize, frame: Rect) {
     let mut memory = MEMORY.lock().unwrap_or_else(PoisonError::into_inner);
-    if memory.len() >= MEMORY_LIMIT && !memory.contains_key(&key) {
-        // One entry goes, not all; the map keeps no order, so the one dropped is arbitrary.
-        if let Some(old) = memory.keys().next().copied() {
-            memory.remove(&old);
-        }
+    memory.retain(|(known, _)| *known != key);
+    if memory.len() >= MEMORY_LIMIT {
+        memory.remove(0);
     }
-    memory.insert(key, frame);
+    memory.push((key, frame));
 }
 
 fn recall(key: isize) -> Option<Rect> {
     MEMORY
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get(&key)
-        .copied()
+        .iter()
+        .find(|(known, _)| *known == key)
+        .map(|(_, frame)| *frame)
 }
 
 fn forget(key: isize) {
     MEMORY
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .remove(&key);
+        .retain(|(known, _)| *known != key);
 }

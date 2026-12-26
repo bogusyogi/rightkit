@@ -142,17 +142,13 @@ impl<T> SharedServiceRegistry<T> {
             });
         }
         if entries.len() >= self.max_instances {
-            // A zero limit has no entry to describe, so the refusal names the requested key.
-            let snapshot = match entries.iter().next() {
-                Some((entry_key, entry)) => entry.snapshot(entry_key.clone()),
-                None => ResourceSnapshot {
-                    key: key.clone(),
-                    leases: 0,
-                    generation: 0,
-                    idle_for: Duration::ZERO,
-                },
-            };
-            return Err(snapshot);
+            // The refusal names the requested key, which has no instance.
+            return Err(ResourceSnapshot {
+                key,
+                leases: 0,
+                generation: 0,
+                idle_for: Duration::ZERO,
+            });
         }
         let entry = Arc::new(Entry {
             value: Arc::new(create()),

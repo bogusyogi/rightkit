@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.7
+- Fixed: reading the attention files no longer renames a file the system would not read just now, and a snooze is refused rather than written over one. Not compiled.
 - **Security**: an act whose item id or action label holds a line break is refused when planned and when a signature is checked, so its digest cannot collide with another. Not compiled.
 
 - Fixed: a repeat of any finding a merged inbox item holds is recognised by its facts, so it is not a second item. Not compiled.

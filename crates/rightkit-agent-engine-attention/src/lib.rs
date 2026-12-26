@@ -298,16 +298,18 @@ fn ensure_attention_dir(workspace_root: &str) -> Result<std::path::PathBuf, Stri
     Ok(dir)
 }
 
-/// Reads a JSON state file. A missing file is `None`. A file that exists but
-/// cannot be read or parsed is damaged: it is set aside (see
-/// [`set_aside_damaged`]) before `None` is returned, so the default the caller
-/// starts with is never saved over the only copy (orchestration rules 23, 33).
+/// Reads a JSON state file. A missing file is `None`. A file whose text is not UTF-8 or does not
+/// parse is damaged: it is set aside (see [`set_aside_damaged`]) before `None` is returned
+/// (orchestration rules 23, 33). A file the system would not read just now is `None` and stays
+/// where it is; a caller that writes afterwards reads through [`read_for_update`].
 fn read_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => {
-            set_aside_damaged(path);
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                set_aside_damaged(path);
+            }
             return None;
         }
     };
@@ -349,14 +351,16 @@ fn set_aside_damaged(path: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
-/// The notification rows stored in `notifications.json`: empty when the file is
-/// missing, and a damaged file is set aside first. A file that is still there
-/// after that (it could not be set aside) is an error, so nothing is written over it.
-fn read_notification_rows(path: &std::path::Path) -> Result<Vec<Value>, String> {
-    match read_json::<Vec<Value>>(path) {
-        Some(rows) => Ok(rows),
+/// A state file read to be changed and written back: the default when the file is missing, and a
+/// damaged file is set aside first. A file that is still there after that (it could not be read or
+/// set aside) is an error, so nothing is written over it.
+fn read_for_update<T: Default + serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+) -> Result<T, String> {
+    match read_json::<T>(path) {
+        Some(value) => Ok(value),
         None if path.exists() => Err(format!("'{}' could not be read", path.display())),
-        None => Ok(Vec::new()),
+        None => Ok(T::default()),
     }
 }
 
@@ -413,7 +417,7 @@ struct SnoozeMap {
 /// read-modify-write of `snooze.json`, so two concurrent snoozes cannot lose each other's update.
 fn snooze_id(workspace_root: &str, id: &str, until: &str) -> Result<(), String> {
     let _guard = lock_attention_state();
-    let mut map = read_json::<SnoozeMap>(&snooze_path(workspace_root)).unwrap_or_default();
+    let mut map = read_for_update::<SnoozeMap>(&snooze_path(workspace_root))?;
     map.by_id.insert(id.to_string(), until.to_string());
     write_json(&snooze_path(workspace_root), &map)
 }
@@ -422,7 +426,7 @@ fn snooze_id(workspace_root: &str, id: &str, until: &str) -> Result<(), String> 
 /// of `snooze.json`.
 fn unsnooze_id(workspace_root: &str, id: &str) -> Result<(), String> {
     let _guard = lock_attention_state();
-    let mut map = read_json::<SnoozeMap>(&snooze_path(workspace_root)).unwrap_or_default();
+    let mut map = read_for_update::<SnoozeMap>(&snooze_path(workspace_root))?;
     map.by_id.remove(id);
     write_json(&snooze_path(workspace_root), &map)
 }
@@ -649,7 +653,8 @@ fn build_attention_items_at(
     let notifications_path = std::path::PathBuf::from(workspace_root)
         .join(&config().state_dir)
         .join("notifications.json");
-    let mut rows: Vec<Value> = read_notification_rows(&notifications_path).unwrap_or_default();
+    let mut rows: Vec<Value> =
+        read_for_update::<Vec<Value>>(&notifications_path).unwrap_or_default();
     // A row held through quiet hours carries `releaseAt` (Unix seconds); it is not an item until then.
     let now = u64::try_from(now_secs).unwrap_or_default();
     rows.retain(|row| {

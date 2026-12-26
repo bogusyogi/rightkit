@@ -2,6 +2,7 @@
 
 ## 0.1.3
 
+- Changed: `SharedServiceRegistry::acquire` at its limit answers with the requested key, not with some other service's snapshot. Not compiled.
 - Fixed: a registry with a zero instance limit refuses an acquire with a snapshot of the requested key, instead of panicking. Not compiled.
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 

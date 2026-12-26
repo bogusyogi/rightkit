@@ -181,12 +181,7 @@ async fn get_workspace_handler<S: BrowserWorkspaceServices>(
     let sessions: Vec<Arc<BrowserSession>> = store.lock().await.values().cloned().collect();
     let mut summaries = Vec::with_capacity(sessions.len());
     for browser in sessions {
-        let console_error_count = browser
-            .console_lines()
-            .await
-            .iter()
-            .filter(|line| line.level == "error" || line.level == "exception")
-            .count();
+        let console_error_count = browser.console_error_count().await;
         summaries.push(json!({
             "sessionId": browser.id,
             "ownerSessionId": browser.owner_session_id(),

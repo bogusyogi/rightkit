@@ -851,7 +851,7 @@ impl BrowserPage {
                 self.invalidate();
                 return Err(BrowserError::Timeout(format!(
                     "navigate '{url}' did not finish loading"
-                )))
+                )));
             }
         };
         self.invalidate();
@@ -868,7 +868,7 @@ impl BrowserPage {
                 self.invalidate();
                 return Err(BrowserError::Timeout(
                     "reload did not finish loading".into(),
-                ))
+                ));
             }
         };
         self.invalidate();
@@ -1168,13 +1168,7 @@ impl BrowserPage {
             o.previous = cur;
             (epoch, nodes, added, removed)
         };
-        let console_errors = self
-            .console
-            .lock()
-            .await
-            .iter()
-            .filter(|l| matches!(l.level.as_str(), "error" | "exception"))
-            .count();
+        let console_errors = self.console_error_count().await;
         Ok(Observation {
             page_id: self.id.clone(),
             epoch,
@@ -2186,6 +2180,16 @@ impl BrowserPage {
     pub async fn screenshot_to(&self, path: &Path) -> Result<()> {
         std::fs::write(path, self.screenshot().await?)?;
         Ok(())
+    }
+
+    /// How many console lines are errors or uncaught exceptions, counted without copying them.
+    pub async fn console_error_count(&self) -> usize {
+        self.console
+            .lock()
+            .await
+            .iter()
+            .filter(|l| matches!(l.level.as_str(), "error" | "exception"))
+            .count()
     }
 
     pub async fn console(&self) -> Vec<ConsoleLine> {

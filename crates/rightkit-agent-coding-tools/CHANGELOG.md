@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Additive: `BrowserSession::console_error_count`. Not compiled.
 - Fixed: `git_write` push stops after 10 minutes: the sideband and negotiation steps abort, and a timeout says the remote may still have taken the push. Not compiled.
 - Fixed: copy and move keep a replaced destination for undo only when it is UTF-8 and at most 8 MiB; otherwise the answer says undo cannot restore it. Not compiled.
 - Fixed: the `git_lfs_fetch` schema names the pointer paths committed in HEAD, which is what the fetch accepts. Not compiled.

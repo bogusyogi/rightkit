@@ -1,3 +1,4 @@
+use super::credman::{prefix_ok, starts_with_prefix};
 use crate::util::{base64_decode, base64_encode, err, sha256_hex, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,21 +23,12 @@ pub(super) struct Snapshot {
     pub items: Vec<Item>,
 }
 
-fn starts_with_prefix(service: &str, prefix: &str) -> bool {
-    service.to_lowercase().starts_with(&prefix.to_lowercase())
-}
-
 fn key(service: &str, account: &str) -> (String, String) {
     (service.to_lowercase(), account.to_lowercase())
 }
 
 fn item_key(item: &Item) -> (String, String) {
     key(&item.service, &item.account)
-}
-
-pub(super) fn prefix_ok(prefix: &str) -> bool {
-    let p = prefix.trim();
-    p == prefix && !p.is_empty() && p.len() <= 128 && !p.contains(['*', '?', '\\', '/', '\0'])
 }
 
 fn validate(prefix: &str, snapshot: &Snapshot) -> Result<()> {
