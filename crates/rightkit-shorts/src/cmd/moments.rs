@@ -100,6 +100,7 @@ fn sample_and_read(
     frames_dir: &Path,
     interval: i64,
     ocr: &mut Ocr,
+    cancel: Arc<AtomicBool>,
 ) -> Result<(usize, Vec<OcrFrame>, String), ProjectError> {
     let mut cmd = FfmpegCommand::default();
     let rate = format!("fps=1000/{interval}");
@@ -113,7 +114,7 @@ fn sample_and_read(
         &cmd,
         RunOptions {
             timeout: INDEX_TIMEOUT,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel,
             on_progress: &mut |_| {},
         },
     )?;
@@ -149,6 +150,17 @@ pub fn m_moments_ocr_index(
     params: &Value,
     env: &Env,
     dry_run: bool,
+) -> Result<Value, ProjectError> {
+    m_moments_ocr_index_with_cancel(dir, params, env, dry_run, Arc::new(AtomicBool::new(false)))
+}
+
+/// As [`m_moments_ocr_index`], stopping the frame extraction when the host sets `cancel`.
+pub fn m_moments_ocr_index_with_cancel(
+    dir: &Path,
+    params: &Value,
+    env: &Env,
+    dry_run: bool,
+    cancel: Arc<AtomicBool>,
 ) -> Result<Value, ProjectError> {
     #[derive(Deserialize)]
     struct P {
@@ -216,7 +228,14 @@ pub fn m_moments_ocr_index(
     ));
     std::fs::create_dir_all(&frames_dir)
         .map_err(io_err(format!("creating {}", frames_dir.display())))?;
-    let sampled = sample_and_read(&tools.ffmpeg, &media, &frames_dir, interval, &mut ocr);
+    let sampled = sample_and_read(
+        &tools.ffmpeg,
+        &media,
+        &frames_dir,
+        interval,
+        &mut ocr,
+        cancel,
+    );
     // Frames are scratch: they go whether or not OCR succeeded.
     let _ = std::fs::remove_dir_all(&frames_dir);
     let (sampled_count, frames, backend) = sampled?;
