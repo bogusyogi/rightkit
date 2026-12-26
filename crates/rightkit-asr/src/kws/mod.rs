@@ -508,6 +508,15 @@ impl KeywordSpotter {
         if config.max_active_paths == 0 {
             return Err(Error::Config("max_active_paths must be at least 1".into()));
         }
+        // Settings the estimator cannot honour are refused, but only when it runs.
+        if let Some(fricative) = config
+            .onset
+            .as_ref()
+            .map(|onset| onset.fricative)
+            .filter(|fricative| fricative.enabled)
+        {
+            fricative.validate().map_err(Error::Config)?;
+        }
         if config.shared_front_end.is_some_and(|front_end| !front_end.valid()) {
             return Err(Error::Config("shared_front_end ring_frames must be 16 to 4096".into()));
         }
@@ -712,13 +721,22 @@ impl KeywordSpotter {
         let features = stream
             .fbank
             .frames(stream.processed_frames, self.model.chunk_size)?;
+        let chunk_start = stream.processed_frames;
+        let mut model = self.model.lock();
+        let encoder_out = if self.encoder_state_reuse {
+            model.run_encoder_reuse(&features, &mut stream.states)?
+        } else {
+            model.run_encoder(&features, &mut stream.states)?
+        };
+        // The position moves with the encoder states: a chunk the encoder refused is retried, and
+        // one it took is never fed to it twice, even when the decode below fails.
+        stream.processed_frames += self.model.chunk_shift;
         if let Some(history) = stream.onset.as_mut() {
-            history.push_features(stream.processed_frames, &features, self.fbank.dim());
+            history.push_features(chunk_start, &features, self.fbank.dim());
         }
         if let Some(history) = stream.shared.as_mut().and_then(|shared| shared.onset.as_mut()) {
-            history.push_features(stream.processed_frames, &features, self.fbank.dim());
+            history.push_features(chunk_start, &features, self.fbank.dim());
         }
-        stream.processed_frames += self.model.chunk_shift;
         if let Some(trace) = stream.trace.as_mut() {
             trace.set_clock(
                 stream.fbank.num_frames_ready(),
@@ -727,12 +745,6 @@ impl KeywordSpotter {
                 self.model.chunk_size,
             );
         }
-        let mut model = self.model.lock();
-        let encoder_out = if self.encoder_state_reuse {
-            model.run_encoder_reuse(&features, &mut stream.states)?
-        } else {
-            model.run_encoder(&features, &mut stream.states)?
-        };
         if let Some(history) = stream.onset.as_mut() {
             history.push_encoder(stream.result.frame_offset, &encoder_out);
         }
@@ -1136,5 +1148,27 @@ mod label_tests {
         assert_eq!(super::label_from_tokens(&chinese), "你好");
         let latin = ["▁HE".to_string(), "Y".to_string(), "▁YOU".to_string()];
         assert_eq!(super::label_from_tokens(&latin), "HEY YOU");
+    }
+}
+
+#[cfg(test)]
+mod fricative_config_tests {
+    use super::*;
+
+    #[test]
+    fn an_enabled_fricative_estimator_with_an_unhonourable_window_is_refused() {
+        let mut config = KeywordSpotterConfig::new(
+            PathBuf::from("encoder.onnx"),
+            PathBuf::from("decoder.onnx"),
+            PathBuf::from("joiner.onnx"),
+            PathBuf::from("tokens.txt"),
+            Keywords::Text("hey".into()),
+        );
+        let mut onset = OnsetConfig::default();
+        onset.fricative.enabled = true;
+        onset.fricative.window_ms = 1_000;
+        onset.fricative.floor_ms = 2_000;
+        config.onset = Some(onset);
+        assert!(matches!(KeywordSpotter::new(&config), Err(Error::Config(_))));
     }
 }

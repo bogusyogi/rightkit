@@ -196,7 +196,20 @@ pub fn append_with_overlap(buffer: &mut String, next: &str) {
 }
 
 pub fn suffix_prefix_overlap(a: &str, b: &str, max_chars: usize) -> usize {
-    let max = a.len().min(b.len()).min(max_chars);
+    if max_chars == 0 {
+        return 0;
+    }
+    // `max_chars` counts characters, so the scan is capped by characters on both sides.
+    let a_limit = a
+        .char_indices()
+        .rev()
+        .nth(max_chars - 1)
+        .map_or(a.len(), |(at, _)| a.len() - at);
+    let b_limit = b
+        .char_indices()
+        .nth(max_chars)
+        .map_or(b.len(), |(at, _)| at);
+    let max = a_limit.min(b_limit);
     let mut best = 0usize;
     for len in 1..=max {
         if !a.is_char_boundary(a.len() - len) || !b.is_char_boundary(len) {
@@ -620,5 +633,19 @@ pub fn timed_exports(pieces: &[TimedToken]) -> TimedExports {
         srt: nonempty(to_srt(&cues, Newline::Lf)),
         vtt: nonempty(to_vtt(&cues, Newline::Lf)),
         json: Some(to_timing_json(&cues, &words)),
+    }
+}
+
+#[cfg(test)]
+mod overlap_tests {
+    use super::suffix_prefix_overlap;
+
+    #[test]
+    fn the_overlap_limit_counts_characters_not_bytes() {
+        let a = "abc \u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}";
+        let b = "\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8} xyz";
+        // The six shared characters are 18 bytes, more than 16 bytes but within 16 characters.
+        assert_eq!(suffix_prefix_overlap(a, b, 16), 18);
+        assert_eq!(suffix_prefix_overlap(a, b, 0), 0);
     }
 }

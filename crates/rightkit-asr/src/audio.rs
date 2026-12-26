@@ -198,6 +198,13 @@ pub fn stft(
 ) -> Result<Array2<f32>> {
     use realfft::RealFftPlanner;
 
+    // Checked here because the sizes come from a model's config file.
+    if hop_length == 0 || n_fft == 0 || n_fft % 2 != 0 || win_length > n_fft {
+        return Err(Error::Config(format!(
+            "stft needs a non-zero hop, an even n_fft and win_length <= n_fft (got n_fft {n_fft}, hop {hop_length}, win {win_length})"
+        )));
+    }
+
     let pad_amount = n_fft / 2;
     let mut padded = vec![0.0f32; pad_amount];
     padded.extend_from_slice(audio);
@@ -509,6 +516,14 @@ mod tests {
         let err = load_wav_mono_16k_head("/definitely/not/here.wav", Duration::from_secs(1))
             .unwrap_err();
         assert!(matches!(err, WavLoadError::Io(_)), "{err:?}");
+    }
+
+    #[test]
+    fn stft_refuses_sizes_it_cannot_frame() {
+        assert!(stft(&[], 512, 0, 400).is_err());
+        assert!(stft(&[], 511, 160, 400).is_err());
+        assert!(stft(&[], 512, 160, 513).is_err());
+        assert!(stft(&[], 512, 160, 400).is_ok());
     }
 
     #[test]

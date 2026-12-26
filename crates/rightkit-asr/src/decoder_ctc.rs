@@ -5,6 +5,18 @@ use crate::error::{Error, Result};
 use ndarray::Array2;
 use std::path::Path;
 
+/// The text `curr` adds to `prev`: everything after their longest common prefix. Never cuts
+/// inside a character, and is empty when `curr` holds no more than `prev`.
+fn added_text<'a>(prev: &str, curr: &'a str) -> &'a str {
+    let common: usize = prev
+        .chars()
+        .zip(curr.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    &curr[common..]
+}
+
 /// Seconds at model step `frame`: one step is `ENCODER_STRIDE` feature hops (80 ms at 16 kHz).
 fn frame_seconds(frame: usize, hop_length: usize, sample_rate: usize) -> f32 {
     (frame * crate::decoder_tdt::ENCODER_STRIDE * hop_length) as f32 / sample_rate as f32
@@ -160,27 +172,25 @@ impl ParakeetDecoder {
                 .map(|(id, _, _)| *id)
                 .collect();
 
-            if let Ok(curr_decode) = self.tokenizer.decode(&token_ids_so_far, true) {
-                // Find what this token added
-                let added_text = if curr_decode.len() > prev_decode.len() {
-                    &curr_decode[prev_decode.len()..]
-                } else {
-                    ""
-                };
+            let curr_decode = self
+                .tokenizer
+                .decode(&token_ids_so_far, true)
+                .map_err(|e| Error::Tokenizer(format!("Failed to decode: {e}")))?;
+            // Find what this token added
+            let added = added_text(&prev_decode, &curr_decode);
 
-                if !added_text.is_empty() {
-                    let start_time = frame_seconds(*start_frame, hop_length, sample_rate);
-                    let end_time = frame_seconds(*end_frame, hop_length, sample_rate);
+            if !added.is_empty() {
+                let start_time = frame_seconds(*start_frame, hop_length, sample_rate);
+                let end_time = frame_seconds(*end_frame, hop_length, sample_rate);
 
-                    timed_tokens.push(TimedToken {
-                        text: added_text.to_string(),
-                        start: start_time,
-                        end: end_time,
-                    });
-                }
-
-                prev_decode = curr_decode;
+                timed_tokens.push(TimedToken {
+                    text: added.to_string(),
+                    start: start_time,
+                    end: end_time,
+                });
             }
+
+            prev_decode = curr_decode;
         }
 
         Ok(TranscriptionResult {
@@ -209,5 +219,19 @@ mod word_time_tests {
     fn a_word_at_the_first_model_step_starts_at_80_ms() {
         let start = super::frame_seconds(1, 160, 16_000);
         assert!((start - 0.08).abs() < 1e-6, "{start}");
+    }
+}
+
+#[cfg(test)]
+mod added_text_tests {
+    use super::added_text;
+
+    #[test]
+    fn the_added_text_is_the_part_past_the_common_prefix() {
+        assert_eq!(added_text("hel", "hello"), "lo");
+        assert_eq!(added_text("ab", "ax"), "x");
+        assert_eq!(added_text("日", "日本"), "本");
+        assert_eq!(added_text("hello", "hel"), "");
+        assert_eq!(added_text("", "hi"), "hi");
     }
 }

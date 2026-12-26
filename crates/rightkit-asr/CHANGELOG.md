@@ -5,6 +5,12 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
 
+- Fixed: a short window, an empty hop or an odd FFT size in `stft` is refused with a config error instead of panicking. Not compiled.
+- Fixed: a tokenizer error during timestamped CTC decoding is returned, and token text is cut only on character boundaries. Not compiled.
+- Fixed: a CoreML cache directory that is not UTF-8 is refused instead of being renamed. Not compiled.
+- Fixed: a keyword spotter with an enabled fricative onset estimator refuses settings it cannot honour, and a 100 Hz-class sample rate is refused instead of panicking. Not compiled.
+- Fixed: a failed encoder chunk is retried instead of skipped, since the stream position moves only after the decode succeeds. Not compiled.
+- Fixed: the overlap limit between padded windows counts characters, as documented. Not compiled.
 - **Fixed** (not compiled): a refused ONNX Runtime is an `Err` from every model load; it would have panicked with `rightkit-onnx` 0.3.4.
 - **Fixed** (not compiled): CTC word times count the model's 80 ms step (they were 8 times too early); a keyword without a label keeps its first sign and reads word marks as spaces.
 - `parakeet_core::tdt_beam::carry_predictor_cache` is the one predictor-cache rule, used by both CoreML Parakeet decoders. Not compiled. (RightKit audit C1)

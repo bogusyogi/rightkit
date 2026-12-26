@@ -75,6 +75,13 @@ impl FbankTables {
             )));
         }
         let padded_size = (window_size as usize).next_power_of_two();
+        // The FFT needs at least 4 points; a smaller window would panic in KissFftr::new.
+        if padded_size < 4 {
+            return Err(Error::Config(format!(
+                "fbank sample rate {} gives a window too short for the FFT",
+                config.sample_rate
+            )));
+        }
         let window = povey_window(window_size as usize, math);
         let (bins, centers_hz) = kaldi_mel_bins(config, padded_size, math)?;
         let fft = KissFftr::new(padded_size, math);
@@ -397,6 +404,16 @@ mod tests {
         OnlineFbank::new(Arc::new(
             FbankTables::new(&FbankConfig::default(), Math::new(false)).unwrap(),
         ))
+    }
+
+    #[test]
+    fn a_window_too_short_for_the_fft_is_refused_not_a_panic() {
+        // 100 Hz gives a 2-sample window, below the 4-point FFT.
+        let config = FbankConfig {
+            sample_rate: 100,
+            ..FbankConfig::default()
+        };
+        assert!(FbankTables::new(&config, Math::new(false)).is_err());
     }
 
     #[test]
