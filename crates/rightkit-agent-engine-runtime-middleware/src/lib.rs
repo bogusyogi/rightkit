@@ -202,6 +202,13 @@ impl Default for RuntimeMiddlewareRegistry {
     }
 }
 
+/// Records held back by the once-per-second limit are written when the registry goes away.
+impl Drop for RuntimeMiddlewareRegistry {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 impl RuntimeMiddlewareRegistry {
     pub fn with_builtin_middleware() -> Self {
         let mut registry = Self {
@@ -242,44 +249,30 @@ impl RuntimeMiddlewareRegistry {
     /// is read at open whatever this switch says. Off by default.
     pub fn with_journal(mut self, enabled: bool) -> Self {
         self.journal_enabled = enabled;
-        self.span_order.clear();
-        self.observation_order.clear();
-        if enabled {
-            // Seed the insertion order from the rows already loaded, oldest first.
-            let mut spans: Vec<_> = self.spans.values().collect();
-            spans.sort_by(|a, b| {
-                a.started_at
-                    .cmp(&b.started_at)
-                    .then_with(|| a.id.cmp(&b.id))
-            });
-            self.span_order = spans.into_iter().map(|s| s.id.clone()).collect();
-            let mut rows: Vec<_> = self.observations.values().collect();
-            rows.sort_by(|a, b| {
-                a.created_at
-                    .cmp(&b.created_at)
-                    .then_with(|| a.id.cmp(&b.id))
-            });
-            self.observation_order = rows.into_iter().map(|o| o.id.clone()).collect();
-        }
+        // Seed the insertion order from the rows already loaded, oldest first.
+        let mut spans: Vec<_> = self.spans.values().collect();
+        spans.sort_by(|a, b| {
+            a.started_at
+                .cmp(&b.started_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.span_order = spans.into_iter().map(|s| s.id.clone()).collect();
+        let mut rows: Vec<_> = self.observations.values().collect();
+        rows.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.observation_order = rows.into_iter().map(|o| o.id.clone()).collect();
         self
     }
 
-    /// Journal off: the original eviction, sorted by `started_at`. Journal on: pop the
-    /// insertion-order queue, so a record never sorts the store.
     fn trim_spans(&mut self, cap: usize) {
-        if self.journal_enabled {
-            Self::evict_front(&mut self.spans, &mut self.span_order, cap);
-        } else {
-            Self::evict_oldest(&mut self.spans, cap, |s| s.started_at.clone());
-        }
+        Self::evict_front(&mut self.spans, &mut self.span_order, cap);
     }
 
     fn trim_observations(&mut self, cap: usize) {
-        if self.journal_enabled {
-            Self::evict_front(&mut self.observations, &mut self.observation_order, cap);
-        } else {
-            Self::evict_oldest(&mut self.observations, cap, |o| o.created_at.clone());
-        }
+        Self::evict_front(&mut self.observations, &mut self.observation_order, cap);
     }
 
     fn journal_path(path: &Path) -> PathBuf {
@@ -290,14 +283,14 @@ impl RuntimeMiddlewareRegistry {
 
     fn insert_span(&mut self, span: RuntimeSpan) {
         let id = span.id.clone();
-        if self.spans.insert(id.clone(), span).is_none() && self.journal_enabled {
+        if self.spans.insert(id.clone(), span).is_none() {
             self.span_order.push_back(id);
         }
     }
 
     fn insert_observation(&mut self, observation: RuntimeObservation) {
         let id = observation.id.clone();
-        if self.observations.insert(id.clone(), observation).is_none() && self.journal_enabled {
+        if self.observations.insert(id.clone(), observation).is_none() {
             self.observation_order.push_back(id);
         }
     }
@@ -640,31 +633,7 @@ impl RuntimeMiddlewareRegistry {
         }
     }
 
-    /// Drop the oldest entries once `map` exceeds `cap`, sorted by the key (journal off; the
-    /// original behaviour).
-    fn evict_oldest<T, F>(map: &mut BTreeMap<String, T>, cap: usize, key: F)
-    where
-        F: Fn(&T) -> String,
-    {
-        if map.len() <= cap {
-            return;
-        }
-        let mut stamped: Vec<(String, String)> =
-            map.iter().map(|(id, v)| (key(v), id.clone())).collect();
-        // Oldest first; ISO-8601 timestamps sort lexicographically.
-        stamped.sort();
-        let excess = map.len() - cap;
-        for (_, id) in stamped.into_iter().take(excess) {
-            map.remove(&id);
-        }
-        tracing::warn!(
-            cap,
-            dropped = excess,
-            "runtime middleware store saturated; dropped oldest entries"
-        );
-    }
-
-    /// Journal on: drop the oldest entries, in insertion order, once `map` exceeds `cap`.
+    /// Drop the oldest entries, in insertion order, once `map` exceeds `cap`.
     ///
     /// An uncapped map was an O(n) write against unbounded n (the file reached 6.4 MB on one
     /// machine). Eviction pops the front of the insertion-order queue, so a record never sorts
@@ -1246,6 +1215,35 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn records_held_back_by_the_interval_are_written_on_drop() {
+        let root = std::env::temp_dir().join(format!(
+            "rightkit-runtime-middleware-drop-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("runtime-middleware.json");
+        {
+            let mut registry = RuntimeMiddlewareRegistry::with_store_path(&path);
+            for id in ["span-a", "span-b"] {
+                registry.record_span(RuntimeSpan {
+                    id: id.to_string(),
+                    parent_id: None,
+                    session_id: "s-drop".to_string(),
+                    turn_id: None,
+                    phase: MiddlewarePhase::PreToolCall,
+                    status: "completed".to_string(),
+                    started_at: "2026-06-09T00:00:00Z".to_string(),
+                    ended_at: None,
+                    attributes: serde_json::json!({}),
+                });
+            }
+        }
+        let reloaded = RuntimeMiddlewareRegistry::with_store_path(&path);
+        assert_eq!(reloaded.spans(Some("s-drop")).len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]
@@ -1271,30 +1269,47 @@ mod retention_tests {
     #[test]
     fn oldest_spans_are_evicted_past_the_cap() {
         let mut map: BTreeMap<String, RuntimeSpan> = BTreeMap::new();
+        let mut order: VecDeque<String> = VecDeque::new();
         for i in 0..(MAX_RETAINED_SPANS + 10) {
             let id = format!("span-{i:06}");
             map.insert(
                 id.clone(),
                 span(&id, &format!("2026-07-20T00:00:{:02}Z", i % 60)),
             );
+            order.push_back(id);
         }
 
-        RuntimeMiddlewareRegistry::evict_oldest(&mut map, MAX_RETAINED_SPANS, |s| {
-            s.started_at.clone()
-        });
+        RuntimeMiddlewareRegistry::evict_front(&mut map, &mut order, MAX_RETAINED_SPANS);
 
         assert_eq!(map.len(), MAX_RETAINED_SPANS);
+        assert!(!map.contains_key("span-000000"));
     }
 
     #[test]
     fn under_the_cap_nothing_is_dropped() {
         let mut map: BTreeMap<String, RuntimeSpan> = BTreeMap::new();
+        let mut order: VecDeque<String> = VecDeque::new();
         map.insert("a".into(), span("a", "2026-07-20T00:00:00Z"));
+        order.push_back("a".into());
 
-        RuntimeMiddlewareRegistry::evict_oldest(&mut map, MAX_RETAINED_SPANS, |s| {
-            s.started_at.clone()
-        });
+        RuntimeMiddlewareRegistry::evict_front(&mut map, &mut order, MAX_RETAINED_SPANS);
 
         assert_eq!(map.len(), 1);
+    }
+
+    /// Eviction follows arrival order, not the sort order of ids or timestamps.
+    #[test]
+    fn eviction_drops_the_first_recorded_span_not_the_smallest_id() {
+        let mut registry = RuntimeMiddlewareRegistry::with_builtin_middleware();
+        let count = MAX_RETAINED_SPANS + 10;
+        for i in 0..count {
+            let id = format!("span-{:06}", count - 1 - i);
+            registry.record_span(span(&id, "2026-07-20T00:00:00Z"));
+        }
+
+        let ids: Vec<String> = registry.spans(None).into_iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), MAX_RETAINED_SPANS);
+        assert!(!ids.contains(&format!("span-{:06}", count - 1)));
+        assert!(ids.contains(&"span-000000".to_string()));
     }
 }
