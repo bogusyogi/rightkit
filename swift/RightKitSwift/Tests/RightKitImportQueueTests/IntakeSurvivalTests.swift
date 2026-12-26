@@ -119,7 +119,7 @@ final class IntakeSurvivalTests: XCTestCase {
     private func pdf(drawing text: String) -> Data {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 1000, height: 200)
-        guard let consumer = CGDataConsumer(data: data),
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
         let font = CTFontCreateWithName("Helvetica" as CFString, 42, nil)
         let line = CTLineCreateWithAttributedString(NSAttributedString(

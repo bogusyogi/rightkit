@@ -93,9 +93,9 @@ private struct Row: TranscriptHistoryItem {
 }
 
 @Test func aRowOffersSwipeToDeleteOnlyWhenItCanBeDeleted() {
-    #expect(TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: false), isSelecting: false))
-    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: true), isSelecting: false))
-    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: false), isSelecting: true))
+    #expect(TranscriptHistoryList.allowsSwipeDelete(Row(text: "", isReadOnly: false), isSelecting: false))
+    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(text: "", isReadOnly: true), isSelecting: false))
+    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(text: "", isReadOnly: false), isSelecting: true))
 }
 
 @Test func anEditorClosesOnlyAfterASuccessfulSave() {

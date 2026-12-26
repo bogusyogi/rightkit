@@ -241,6 +241,7 @@ private struct Screen {
     let session: AgentSessionScreenModel
     let host: AgentSessionScreenHost
     let project: LocalWorkspace
+    let account: ProviderAccount
     let decisions: LocalWorkspaceTrustStore
     let wait: HostWait
     private let cleanup: [@MainActor () -> Void]
@@ -334,6 +335,7 @@ private struct Screen {
         self.session = session
         self.host = host
         self.project = project
+        self.account = account
         self.decisions = decisions
         self.wait = wait
         self.cleanup = cleanup
