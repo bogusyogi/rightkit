@@ -5,7 +5,7 @@ import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_APPS = Object.freeze([
-  { key: "viewright", remote: "https://github.com/bogusyogi/viewright.git", appDir: "." },
+  { key: "viewright", remote: "https://github.com/Orthic-Labs/viewright.git", appDir: "." },
   { key: "scraperight", remote: "https://github.com/bogusyogi/scraperight.git", appDir: "." },
   { key: "heardright", remote: "https://github.com/bogusyogi/heardright.git", appDir: "tauri-app-next" },
   { key: "mailright", remote: "https://github.com/bogusyogi/mailright.git", appDir: "." },
