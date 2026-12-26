@@ -153,8 +153,7 @@ export function proofDifferences(root, head, commit, workflowPath) {
 }
 
 /** Says what would not count as proof, and returns whether the start may go on: nothing differs, --not-a-proof is given, or it is a dry run. */
-function proofGate({ root, ref, commit, workflowPath, dirs, dryRun, notAProof, out, err }) {
-  const head = branchHead(root, ref);
+function proofGate({ root, ref, head = branchHead(root, ref), commit, workflowPath, dirs, dryRun, notAProof, out, err }) {
   const differing = dirs ? npmStartDifferences(root, head, commit, dirs) : proofDifferences(root, head, commit, workflowPath);
   for (const file of differing) out(`these checks will not count as proof: ${file} differs (${ref} is not ${commit.slice(0, 12)})\n`);
   if (differing.length === 0 || dryRun || notAProof) return true;
@@ -192,11 +191,15 @@ async function npmStart({ root, commitArg, names, dryRun, ref, notAProof, macRun
   if (unknown.length) throw new Error(`not a package of this workspace at ${commit}: ${unknown.join(", ")}`);
   const ordered = npmNeededFirst(units, requested);
   const dirs = ordered.map((name) => units.get(name).dir);
-  if (!proofGate({ root, ref, commit, dirs, dryRun, notAProof, out, err })) return 1;
+  const head = branchHead(root, ref);
+  if (!proofGate({ root, ref, head, commit, dirs, dryRun, notAProof, out, err })) return 1;
+  // Older dispatch refs have no guard and reject unknown inputs. Probe the selected revision, never the checkout.
+  const diagnostic = notAProof && execFileSync("git", ["-C", root, "show", `${head}:${NPM_WORKFLOW_PATH}`],
+    { encoding: "utf8", windowsHide: true }).includes("inputs.not_a_proof");
   const commands = [];
   for (const name of ordered) {
     const unit = units.get(name);
-    for (const system of npmSystemsFor(path.basename(unit.dir), root)) commands.push(npmStartCommand({ system, commit, dir: unit.dir, ref, macRunner, notAProof }));
+    for (const system of npmSystemsFor(path.basename(unit.dir), root)) commands.push(npmStartCommand({ system, commit, dir: unit.dir, ref, macRunner, notAProof: diagnostic }));
   }
   out(`npm: ${commands.length} runs for ${ordered.length} packages\n`);
   emit(commands, { dryRun, exec, out });
