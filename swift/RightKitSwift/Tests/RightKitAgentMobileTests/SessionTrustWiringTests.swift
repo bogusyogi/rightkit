@@ -286,6 +286,8 @@ private struct Screen {
         let decisions = LocalWorkspaceTrustStore(defaults: defaults)
         decisions.record(trust, for: project.id)
         let drafts = ComposerDraftStore(persistence: FolderDrafts(directory: folder))
+        // Nobody can answer a device prompt in a test: the owner has turned the lock off.
+        defaults.set(false, forKey: "lock")
         let lockGate = AppLockGate(requireBiometricsKey: "lock", defaults: defaults)
         let draftScope: (String) -> ComposerDraftScope = { ComposerDraftScope(daemonID: "d", sessionID: $0) }
         let settings = AgentSessionEngineSettings(
