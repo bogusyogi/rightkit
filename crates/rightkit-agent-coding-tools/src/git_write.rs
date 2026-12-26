@@ -9,6 +9,7 @@ use rightkit_agent_policy::{
     CapabilityClass, PermissionDecision, PermissionEngine, PermissionMode,
 };
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 pub struct GitWriteTool;
 
@@ -132,16 +133,35 @@ impl Tool for GitWriteTool {
             Ok(repo) => repo,
             Err(error) => return ToolResult::error(error),
         };
-        let result = match operation {
-            "stage" => stage(&repo, &args),
-            "unstage" => unstage(&repo, &args),
-            "commit" => commit(&repo, &args),
-            "push" => push(&repo, &args, ctx.github_token.as_deref()),
-            "set_remote" => set_remote(&repo, &args),
-            "branch_create" => branch_create(&repo, &args),
-            "branch_switch" => branch_switch(&repo, &args),
-            "branch_delete" => branch_delete(&repo, &args),
-            _ => unreachable!(),
+        let (result, repo) = if operation == "push" {
+            // The push runs off the executor; the repository comes back with its result.
+            let deadline = Instant::now() + PUSH_DEADLINE;
+            let github_token = ctx.github_token.clone();
+            let task = tokio::task::spawn_blocking(move || {
+                let result = push(&repo, &args, github_token.as_deref(), deadline);
+                (result, repo)
+            });
+            match tokio::time::timeout(PUSH_DEADLINE + PUSH_GRACE, task).await {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(error)) => return ToolResult::error(format!("Push task failed: {error}")),
+                Err(_) => {
+                    return ToolResult::error(
+                        "Push timed out; the remote may still have taken the push.".to_string(),
+                    )
+                }
+            }
+        } else {
+            let result = match operation {
+                "stage" => stage(&repo, &args),
+                "unstage" => unstage(&repo, &args),
+                "commit" => commit(&repo, &args),
+                "set_remote" => set_remote(&repo, &args),
+                "branch_create" => branch_create(&repo, &args),
+                "branch_switch" => branch_switch(&repo, &args),
+                "branch_delete" => branch_delete(&repo, &args),
+                _ => unreachable!(),
+            };
+            (result, repo)
         };
         match result {
             Ok(effect) => ToolResult::ok(
@@ -286,7 +306,17 @@ fn commit(repo: &Repository, args: &Value) -> Result<Value, String> {
     }))
 }
 
-fn push(repo: &Repository, args: &Value, github_token: Option<&str>) -> Result<Value, String> {
+/// Total time a push may run before its callbacks refuse to continue.
+const PUSH_DEADLINE: Duration = Duration::from_secs(600);
+/// Extra time the caller waits for the blocking push to notice the deadline.
+const PUSH_GRACE: Duration = Duration::from_secs(60);
+
+fn push(
+    repo: &Repository,
+    args: &Value,
+    github_token: Option<&str>,
+    deadline: Instant,
+) -> Result<Value, String> {
     let remote_name = args["remote"]
         .as_str()
         .map(str::trim)
@@ -348,11 +378,29 @@ fn push(repo: &Repository, args: &Value, github_token: Option<&str>) -> Result<V
         }
         git2::Cred::default()
     });
+    // git2 gives push_transfer_progress no return value, so the deadline is enforced by the
+    // sideband messages and the negotiation step, which can both abort the push.
+    callbacks.sideband_progress(move |_message: &[u8]| Instant::now() < deadline);
+    callbacks.push_negotiation(move |_updates| {
+        if Instant::now() < deadline {
+            Ok(())
+        } else {
+            Err(git2::Error::from_str("push deadline passed"))
+        }
+    });
     let mut options = PushOptions::new();
     options.remote_callbacks(callbacks);
     remote
         .push(&[refspec], Some(&mut options))
-        .map_err(|error| format!("Push to '{remote_name}' failed: {error}"))?;
+        .map_err(|error| {
+            if Instant::now() >= deadline {
+                format!(
+                    "Push to '{remote_name}' timed out after 10 minutes; the remote may still have taken the push: {error}"
+                )
+            } else {
+                format!("Push to '{remote_name}' failed: {error}")
+            }
+        })?;
     Ok(json!({
         "remote": remote_name,
         "remoteUrl": crate::output_compaction::mask_secrets(&remote_url),
@@ -1228,5 +1276,31 @@ mod tests {
         let index = reopened.index().unwrap();
         assert!(index.get_path(std::path::Path::new("a.txt"), 0).is_some());
         assert!(index.get_path(std::path::Path::new("b.txt"), 0).is_none());
+    }
+
+    #[test]
+    fn a_push_past_its_deadline_says_the_remote_may_have_taken_it() {
+        let remote_dir = tempfile::tempdir().unwrap();
+        Repository::init_bare(remote_dir.path()).unwrap();
+        let (dir, repo) = init_repo();
+        let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let signature =
+            git2::Signature::now("Agent Test", "rightkit-agent@example.invalid").unwrap();
+        repo.commit(
+            Some("refs/heads/main"),
+            &signature,
+            &signature,
+            "init",
+            &tree,
+            &[],
+        )
+        .unwrap();
+        repo.remote("origin", remote_dir.path().to_str().unwrap())
+            .unwrap();
+        let args = json!({"remote":"origin", "refspec":"refs/heads/main:refs/heads/main"});
+        let error = push(&repo, &args, None, Instant::now()).unwrap_err();
+        assert!(error.contains("may still have taken the push"), "{error}");
+        drop(dir);
     }
 }

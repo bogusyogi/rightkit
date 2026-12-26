@@ -2259,7 +2259,7 @@ fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                 };
                 let destination_existed = destination.exists();
                 let destination_previous = if destination.is_file() {
-                    std::fs::read_to_string(&destination).ok()
+                    read_previous_destination(&destination)
                 } else {
                     None
                 };
@@ -2287,9 +2287,10 @@ fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                     prepared.push(PreparedLifecycleResult {
                         batch_index: Some(batch_index),
                         message: format!(
-                            "Copied '{}' to '{}'.",
+                            "Copied '{}' to '{}'.{}",
                             path.display(),
-                            destination.display()
+                            destination.display(),
+                            undo_note(destination_existed && destination_previous.is_none())
                         ),
                         mutations: vec![WorkspaceMutation {
                             path: destination,
@@ -2313,9 +2314,10 @@ fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                     prepared.push(PreparedLifecycleResult {
                         batch_index: Some(batch_index),
                         message: format!(
-                            "Moved '{}' to '{}'.",
+                            "Moved '{}' to '{}'.{}",
                             path.display(),
-                            destination.display()
+                            destination.display(),
+                            undo_note(destination_existed && destination_previous.is_none())
                         ),
                         mutations: vec![
                             WorkspaceMutation {
@@ -2620,6 +2622,26 @@ fn publish_replacing(from: &Path, to: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// Undo keeps a replaced file's text only when it is UTF-8 and at most 8 MiB.
+const MAX_PREVIOUS_DESTINATION_BYTES: u64 = 8 * 1024 * 1024;
+
+fn read_previous_destination(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut content = String::new();
+    file.take(MAX_PREVIOUS_DESTINATION_BYTES + 1)
+        .read_to_string(&mut content)
+        .ok()?;
+    ((content.len() as u64) <= MAX_PREVIOUS_DESTINATION_BYTES).then_some(content)
+}
+
+fn undo_note(replaced_unrecorded: bool) -> &'static str {
+    if replaced_unrecorded {
+        " Undo cannot restore the replaced destination: it is not UTF-8 or is over 8 MiB."
+    } else {
+        ""
+    }
+}
+
 /// A separate sentence for a committed mutation whose durability step failed.
 fn durability_note(receipt: &MutationReceipt) -> String {
     receipt
@@ -2660,7 +2682,7 @@ fn copy_or_move(
     reject_symlink(&destination)?;
     let destination_existed = destination.exists();
     let destination_previous = if destination.is_file() {
-        std::fs::read_to_string(&destination).ok()
+        read_previous_destination(&destination)
     } else {
         None
     };
@@ -2693,10 +2715,11 @@ fn copy_or_move(
             .map_err(|error| error.to_string())?;
         Ok((
             format!(
-                "Copied '{}' to '{}'.{}",
+                "Copied '{}' to '{}'.{}{}",
                 source.display(),
                 destination.display(),
-                durability_note(&receipt)
+                durability_note(&receipt),
+                undo_note(destination_existed && destination_previous.is_none())
             ),
             vec![WorkspaceMutation {
                 path: destination,
@@ -2738,10 +2761,11 @@ fn copy_or_move(
             .map_err(|error| error.to_string())?;
         Ok((
             format!(
-                "Moved '{}' to '{}'.{}",
+                "Moved '{}' to '{}'.{}{}",
                 source.display(),
                 destination.display(),
-                durability_note(&receipt)
+                durability_note(&receipt),
+                undo_note(destination_existed && destination_previous.is_none())
             ),
             vec![
                 WorkspaceMutation {
@@ -3360,6 +3384,26 @@ mod tests {
             .expect("successful update has after revision");
         assert_ne!(after, &before);
         assert_eq!(service.mutation_receipts().unwrap().last(), Some(&receipt));
+    }
+
+    #[tokio::test]
+    async fn copy_over_a_non_utf8_destination_says_undo_cannot_restore_it() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = ctx(root.path());
+        std::fs::write(root.path().join("source.txt"), "new").unwrap();
+        std::fs::write(root.path().join("dest.bin"), [0xff_u8, 0xfe, 0x00]).unwrap();
+        let copy = FileLifecycleTool
+            .execute(
+                json!({"operation":"copy", "path":"source.txt", "destination":"dest.bin"}),
+                &ctx,
+            )
+            .await;
+        assert!(!copy.is_error, "{}", copy.content);
+        assert!(
+            copy.content.contains("Undo cannot restore"),
+            "{}",
+            copy.content
+        );
     }
 
     #[tokio::test]
