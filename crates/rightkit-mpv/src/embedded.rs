@@ -181,6 +181,13 @@ fn property_value(name: &str, text: &str) -> Value {
 }
 
 impl Core {
+    /// # Safety
+    /// Call once, with every other user of the handle gone.
+    unsafe fn destroy(&self) {
+        // SAFETY: the caller's contract.
+        unsafe { (self.api.terminate_destroy)(self.handle) };
+    }
+
     fn option(&self, name: &str, value: &str) -> Result<(), MpvError> {
         let (name_c, value_c) = (c_string(name)?, c_string(value)?);
         // SAFETY: a live handle and two NUL-terminated strings that outlive the call.
@@ -330,7 +337,7 @@ impl EmbeddedMpv {
                 drop(lock(&thread_stopping));
                 // SAFETY: `quit` is only set by `Drop`, after the renderer is gone and with `stopping` held until
                 // its last use of the handle; nothing uses the handle after this.
-                unsafe { (thread_core_end.api.terminate_destroy)(thread_core_end.handle) };
+                unsafe { thread_core_end.destroy() };
             })
             .map_err(|e| MpvError::Launch(e.to_string()))?;
         guard.release();
@@ -426,7 +433,7 @@ impl Drop for DestroyOnDrop {
     fn drop(&mut self) {
         if let Some(core) = self.0.take() {
             // SAFETY: the handle was never given to an event thread, and every other user is already dropped.
-            unsafe { (core.api.terminate_destroy)(core.handle) };
+            unsafe { core.destroy() };
         }
     }
 }
