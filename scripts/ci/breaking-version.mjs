@@ -35,17 +35,24 @@ export function saysBreaking(line) {
 }
 
 /** The Breaking entries of every section newer than `published` (a section without a number, such as Unreleased, is newer while it stands above the published one). */
-export function breakingEntries(changelog, published) {
+export function breakingEntries(changelog, published, versionUnchanged = false) {
   const last = triple(published), out = [];
+  const lines = String(changelog ?? "").split(/\r?\n/);
+  const shipped = new Set();
+  // A frozen changelog can repeat a shipped bullet under Unreleased. Only match
+  // complete, single-line bullets in the exact release. Never match headings,
+  // wrapped entries, a different release, or a package with a new version.
+  const bullet = (i) => /^[-*+] .+[.!?]$/.test(lines[i]) && /^(?:\s*$|[-*+] |## )/.test(lines[i + 1] ?? "");
   let open = false, reached = false, version = null, fence = false;
-  for (const [i, line] of String(changelog ?? "").split(/\r?\n/).entries()) {
+  for (const [i, line] of lines.entries()) {
     if (/^\s*(?:```|~~~)/.test(line)) fence = !fence;
     if (fence) continue;
     const head = /^##\s+\[?(.*)$/.exec(line);
     if (head) { const v = triple(head[1]); version = v ? v.join(".") : head[1].trim(); if (v && last && !newer(v, last)) reached = true; open = v ? !last || newer(v, last) : !reached; }
+    if (versionUnchanged && version === published && bullet(i)) shipped.add(line);
     if (open && saysBreaking(line)) out.push({ line: i + 1, version, text: line.trim() });
   }
-  return out;
+  return out.filter(({ line, version }) => version !== "Unreleased" || !bullet(line - 1) || !shipped.has(lines[line - 1]));
 }
 
 /**
@@ -58,7 +65,7 @@ export function breakingVersionProblems({ units, published }) {
   for (const { name, version, file, changelog } of units) {
     const last = published[name];
     if (!last || !compatibleBump(last, version)) continue;
-    const found = breakingEntries(changelog, last);
+    const found = breakingEntries(changelog, last, version === last);
     if (!found.length) continue;
     const [major, minor] = triple(last);
     const next = major ? `${major + 1}.0.0` : `0.${minor + 1}.0`;

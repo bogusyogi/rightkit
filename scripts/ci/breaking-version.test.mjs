@@ -39,3 +39,21 @@ test("every way the changelogs mark a break is read, and prose about breaking is
 test("code fences are not entries", () => {
   assert.deepEqual(breakingEntries("## 0.3.8\n```\n- Breaking: sample\n```\n- Fix.\n", "0.3.7"), []);
 });
+
+test("a complete entry copied verbatim from the current release is already accounted for", () => {
+  const entry = "- BREAKING, removed: the old constructor.";
+  const log = (above, below = entry, heading = "0.3.7") =>
+    `## Unreleased\n\n${above}\n\n## ${heading}\n\n${below}\n`;
+  assert.deepEqual(problems("0.3.7", log(entry)), []);
+  for (const text of [
+    log(entry + " A new break."),
+    log(entry, entry, "0.3.6"),
+    log(entry + "\n  This also removes the replacement."),
+    log(entry, entry + "\n  Previously removed on Windows only."),
+    log("### Breaking", "### Breaking"),
+    log(entry + "\n- Breaking: new problem."),
+    log(entry, "```\n" + entry + "\n```"),
+    log(entry).replace("Unreleased", "0.3.8"),
+  ]) assert.equal(problems("0.3.7", text).length, 1, text);
+  assert.equal(problems("0.3.8", log(entry)).length, 1);
+});
