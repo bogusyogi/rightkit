@@ -19,8 +19,29 @@ use super::{dispatch::*, events::*};
 // `rightkit_job_queue::EngineSupervisor` in the shell.
 
 pub(crate) use std::io::{self, BufRead, Write};
-pub(crate) use std::sync::atomic::{AtomicBool, Ordering};
+pub(crate) use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub(crate) use std::sync::Arc;
+
+/// Requests handled on their own thread at once; more are answered `busy`.
+const MAX_REQUEST_THREADS: usize = 64;
+static REQUEST_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// One request thread's place in [`MAX_REQUEST_THREADS`], given back when the thread ends.
+struct RequestSlot;
+
+impl Drop for RequestSlot {
+    fn drop(&mut self) {
+        REQUEST_THREADS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn take_request_slot() -> Option<RequestSlot> {
+    if REQUEST_THREADS.fetch_add(1, Ordering::SeqCst) >= MAX_REQUEST_THREADS {
+        REQUEST_THREADS.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    Some(RequestSlot)
+}
 
 pub(crate) use parking_lot::Mutex;
 pub(crate) use rightkit_dictation_core::engine::{
@@ -230,10 +251,21 @@ pub fn run(runtime: Arc<Mutex<EngineRuntime>>) -> anyhow::Result<()> {
         // out-of-order completion is fine. Every frame is written under the one stdout lock,
         // held across encode, write and flush (shared with the worker event pump), so frames
         // never interleave.
+        let Some(slot) = take_request_slot() else {
+            write_wire_frame(
+                &writer,
+                &WireFrame::err(
+                    wire_id,
+                    WireError::new("busy", "the engine is serving too many requests"),
+                ),
+            )?;
+            continue;
+        };
         let req_runtime = runtime.clone();
         let req_writer = writer.clone();
         let req_pump = worker_pump_started.clone();
         std::thread::spawn(move || {
+            let _slot = slot;
             let response = handle(&req_runtime, &req_writer, &req_pump, &request_id, req);
             respond_or_exit(&req_writer, wire_id, &response);
         });
@@ -476,8 +508,8 @@ pub(crate) fn decode_request(frame: EngineFrame) -> Option<Request> {
             Some(Request::GetRecentHistory { limit })
         }
         (ReplaceRecentHistory, EnginePayload::ReplaceRecentHistory { records }) => {
-            let records =
-                serde_json::from_value::<Vec<DeliveryRecord>>(records).unwrap_or_default();
+            // A payload that does not decode must not replace the history with nothing.
+            let records = serde_json::from_value::<Vec<DeliveryRecord>>(records).ok()?;
             Some(Request::ReplaceRecentHistory { records })
         }
         (

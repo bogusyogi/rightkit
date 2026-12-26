@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::OnceLock;
 
 /// Marker file in the app-data root that turns capture on and KEEPS it on.
@@ -27,7 +27,9 @@ enum WriteJob {
     Event(Value),
 }
 
-static WRITER_TX: OnceLock<Sender<WriteJob>> = OnceLock::new();
+static WRITER_TX: OnceLock<SyncSender<WriteJob>> = OnceLock::new();
+/// Jobs queued for the writer; a stalled disk drops new ones instead of growing memory.
+const WRITER_QUEUE: usize = 64;
 
 pub fn enabled() -> bool {
     legacy_enabled()
@@ -58,9 +60,9 @@ fn root() -> PathBuf {
         .unwrap_or_else(|| crate::settings::app_data_root().join("diagnostic-captures"))
 }
 
-fn writer() -> &'static Sender<WriteJob> {
+fn writer() -> &'static SyncSender<WriteJob> {
     WRITER_TX.get_or_init(|| {
-        let (tx, rx) = channel::<WriteJob>();
+        let (tx, rx) = sync_channel::<WriteJob>(WRITER_QUEUE);
         let spawned = std::thread::Builder::new()
             .name("hr-owner-diagnostics".to_string())
             .spawn(move || {
@@ -94,7 +96,7 @@ pub fn capture_audio_parts(session_id: &str, samples: &[f32], tail: &[f32]) {
     let mut complete = Vec::with_capacity(samples.len() + tail.len());
     complete.extend_from_slice(samples);
     complete.extend_from_slice(tail);
-    let _ = writer().send(WriteJob::Audio {
+    let _ = writer().try_send(WriteJob::Audio {
         session_id: session_id.to_string(),
         captured_at_ms: now_ms(),
         samples: complete,
@@ -110,7 +112,7 @@ pub fn record_event(mut payload: Value) {
             .entry("ts_ms".to_string())
             .or_insert_with(|| Value::from(now_ms()));
     }
-    let _ = writer().send(WriteJob::Event(payload));
+    let _ = writer().try_send(WriteJob::Event(payload));
 }
 
 fn now_ms() -> u64 {

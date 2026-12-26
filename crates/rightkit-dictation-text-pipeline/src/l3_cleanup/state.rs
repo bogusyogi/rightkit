@@ -42,12 +42,24 @@ impl Provider {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ProviderSpec {
     pub(crate) provider: Provider,
     pub(crate) base_url: String,
     pub(crate) api_key: String,
     pub(crate) model: String,
+}
+
+// The key is never printed: a {:?} of a spec would otherwise show it.
+impl std::fmt::Debug for ProviderSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderSpec")
+            .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[redacted]")
+            .field("model", &self.model)
+            .finish()
+    }
 }
 
 #[derive(Debug, Default)]

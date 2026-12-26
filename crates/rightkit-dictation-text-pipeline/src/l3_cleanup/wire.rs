@@ -7,16 +7,11 @@ use serde_json::{json, Value};
 
 use super::ops::max_tokens_for;
 use super::prompts::{
-    APP_FIELD_CONTEXT_INSTRUCTION, APP_PROMPT_AI_VERSION, APP_SYS_GENERAL, APP_WIRE_CONTEXT_PREFIX,
-    PROMPT_SYS_CORE, SUMMARY_SYS_CORE,
+    active_prompt, APP_FIELD_CONTEXT_INSTRUCTION, APP_WIRE_CONTEXT_PREFIX, PROMPT_SYS_CORE,
+    SUMMARY_SYS_CORE,
 };
 use super::state::{PolishContext, Provider, ProviderSpec};
 use super::transport::{apply_provider_payload_options, openrouter_provider_preferences};
-
-// Test-only payload builders (build_payload, user_vocabulary_block_v2) live
-// in wire_test_helpers.rs — not reachable from the product, kept out of this
-// production file. Re-exported below so existing `super::wire::build_payload`
-// / `wire::user_vocabulary_block_v2` call sites in lanes.rs/tests are unchanged.
 
 /// Shared outer chat-payload shape for all three lanes: same
 /// model/messages/temperature/max_tokens/stream envelope and the same
@@ -119,7 +114,7 @@ fn has_field_context(context: &PolishContext) -> bool {
 /// L1 combines one short wire contract with an optional field-context rule &
 /// the single frozen body.
 pub(crate) fn app_system_prompt(context: &PolishContext) -> String {
-    let semantic_prompt = APP_SYS_GENERAL;
+    let semantic_prompt = active_prompt().1;
     if has_field_context(context) {
         format!("{APP_WIRE_CONTEXT_PREFIX}\n\n{APP_FIELD_CONTEXT_INSTRUCTION}\n\n{semantic_prompt}")
     } else {
@@ -128,7 +123,7 @@ pub(crate) fn app_system_prompt(context: &PolishContext) -> String {
 }
 
 pub(crate) fn app_prompt_version(_context: &PolishContext) -> &'static str {
-    APP_PROMPT_AI_VERSION
+    active_prompt().0
 }
 
 pub(crate) fn prompt_system_prompt(_context: &PolishContext) -> String {
@@ -383,7 +378,8 @@ fn redact_email_addresses(text: &str) -> String {
 
 fn is_sensitive_app(app: &str) -> bool {
     let app = app.to_ascii_lowercase();
-    const SENSITIVE: [&str; 12] = [
+    const SENSITIVE: [&str; 13] = [
+        "passwords",
         "1password",
         "bitwarden",
         "keepass",

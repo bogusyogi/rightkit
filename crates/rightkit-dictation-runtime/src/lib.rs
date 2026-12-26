@@ -35,7 +35,6 @@ pub mod host;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod ipc;
 pub mod owner_diagnostics;
-/// Test-mode perf levers (2026-10-29 audit); release builds compile them to their defaults.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod runtime;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -43,6 +42,20 @@ pub mod speech_service;
 pub mod windows_audio_lifecycle;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod worker;
+
+static RESIDENT_CAPTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Select one reusable input stream with ordinary streaming resampling. Call during
+/// host configuration before launching any workers. Other hosts retain timed capture.
+pub fn use_resident_capture() {
+    rightkit_audio::capture::use_system_default_input();
+    RESIDENT_CAPTURE.store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn resident_capture() -> bool {
+    RESIDENT_CAPTURE.load(std::sync::atomic::Ordering::Acquire)
+}
 
 #[cfg(target_os = "macos")]
 pub use rightkit_dictation_command_host::macos_input;
