@@ -147,7 +147,7 @@ function branchHead(root, ref) {
 
 /** The files that make a check at `head` differ from `commit` in what decides proof: scripts/ci and the check's own workflow. */
 export function proofDifferences(root, head, commit, workflowPath) {
-  const result = spawnSync("git", ["-C", root, "diff", "--name-only", "--no-renames", head, commit, "--", "scripts/ci", workflowPath], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync("git", ["-C", root, "diff", "--name-only", "--no-renames", head, commit, "--", "scripts/ci", workflowPath], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (result.status !== 0) throw new Error(`git diff ${head} ${commit} failed: ${String(result.stderr).trim().slice(0, 300)}`);
   return result.stdout.split("\n").filter(Boolean);
 }
@@ -211,7 +211,7 @@ async function npmStart({ root, commitArg, names, dryRun, ref, notAProof, macRun
  * { newest: { id, conclusion } (the newest run with that job), passed: the newest run id whose job passed, or null }. A run counts only
  * when its scripts/ci and check workflow equal the commit's; a run that cannot be compared (its head is not in this checkout) does not count.
  */
-function checkedRuns(root, commit, exec) {
+export function checkedRuns(root, commit, exec) {
   const found = new Map();
   for (const [workflow, workflowPath, kind] of [[CRATE_WORKFLOW, CRATE_WORKFLOW_PATH, "crate"], [NPM_WORKFLOW, NPM_WORKFLOW_PATH, "npm"]]) {
     const listed = JSON.parse(exec("gh", ["run", "list", "-R", REPOSITORY, "--workflow", workflow, "--limit", String(RUN_LIST_LIMIT), "--json", "databaseId,displayTitle,createdAt,headSha,status,conclusion"]));
@@ -247,7 +247,7 @@ function checkedRuns(root, commit, exec) {
 }
 
 /** The verdict for one crate or package and system: { id } when it counts, else { reason } (empty when nothing ran). */
-function verdict(slot, acceptOlder) {
+export function verdict(slot, acceptOlder) {
   if (!slot || !slot.newest) return { reason: "" };
   if (slot.newest.conclusion === "success") return { id: slot.newest.id };
   if (slot.passed !== null && acceptOlder) return { id: slot.passed };
@@ -281,7 +281,7 @@ async function runsReport({ root, commitArg, exec, out, acceptOlder }) {
 }
 
 /** The command: prints each gh command (--dry-run) or starts it and prints its answer, or lists the passed runs. Returns the exit code. */
-export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, exec = (file, argv) => execFileSync(file, argv, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }), out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   const { dryRun, ref, notAProof, runs, rest, acceptOlder, macRunner, solo } = parseArgs(args);
   if (!REF_NAME.test(ref ?? "")) { err(USAGE); return 2; }
   if (macRunner !== undefined && !MAC_RUNNERS.includes(macRunner)) { err(`${USAGE}--mac-runner takes ${MAC_RUNNERS.join(" or ")}\n`); return 2; }

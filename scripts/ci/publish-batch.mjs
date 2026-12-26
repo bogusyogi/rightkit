@@ -16,21 +16,21 @@ const KIND = { dependencies: "normal", "build-dependencies": "build", "dev-depen
 const MAX_OUTPUT = 512 * 1024 * 1024;
 
 function git(root, args) {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
+  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: MAX_OUTPUT, windowsHide: true });
   if (result.error || result.status !== 0) throw new Error(`git ${args[0]} failed: ${String(result.stderr || result.error?.message || "").trim().slice(0, 300)}`);
   return result.stdout;
 }
 
 /** The text of `file` at `commit`, or null when the commit has no such file. */
 export function gitFile(root, commit, file) {
-  const result = spawnSync("git", ["-C", root, "show", `${commit}:${file}`], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
+  const result = spawnSync("git", ["-C", root, "show", `${commit}:${file}`], { encoding: "utf8", maxBuffer: MAX_OUTPUT, windowsHide: true });
   return result.status === 0 ? result.stdout : null;
 }
 
 /** The full sha of `commit` in this checkout; throws when it is not a commit. */
 export function resolveCommit(root, commit) {
   if (!COMMIT_NAME.test(commit)) throw new Error(`not a commit name: ${JSON.stringify(commit)}`);
-  const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { encoding: "utf8" });
+  const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { encoding: "utf8", windowsHide: true });
   if (result.status !== 0) throw new Error(`not a commit of this checkout: ${JSON.stringify(commit)}`);
   return result.stdout.trim();
 }
