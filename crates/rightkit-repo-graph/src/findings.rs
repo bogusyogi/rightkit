@@ -97,6 +97,27 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
         }
     }
     let mut findings = Vec::new();
+    // The first node per path decides why a target has no surface; one pass, not one per import.
+    let mut unscanned_reasons: BTreeMap<String, &'static str> = BTreeMap::new();
+    for node in &generation.nodes {
+        let Some(path) = node.get("path").and_then(Value::as_str).map(norm) else {
+            continue;
+        };
+        let status = node
+            .get("evidence")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|e| e.get("moduleSurface"))
+            .and_then(|s| s.get("parseStatus"))
+            .and_then(Value::as_str);
+        unscanned_reasons
+            .entry(path)
+            .or_insert(if status == Some("failed") {
+                "parse_failed"
+            } else {
+                "unsupported_language"
+            });
+    }
     let mut cache: HashMap<String, Option<BTreeSet<String>>> = HashMap::new();
     let mut reexporting: HashSet<String> = HashSet::new();
     let paths: Vec<String> = surfaces.keys().cloned().collect();
@@ -149,8 +170,10 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 continue;
             };
             let Some(surface) = surfaces.get(target) else {
-                let reason =
-                    generation_surface_status(generation, target).unwrap_or("outside_scanned_set");
+                let reason = unscanned_reasons
+                    .get(target.as_str())
+                    .copied()
+                    .unwrap_or("outside_scanned_set");
                 omissions.push(omission(
                     &path,
                     reason,
@@ -560,25 +583,6 @@ fn make_finding(
         .collect();
     let rows=evidence.iter().enumerate().map(|(i,p)|json!({"path":p,"startLine":if i==0{json!(line)}else{Value::Null},"endLine":if i==0{json!(line)}else{Value::Null},"contentHash":hashes.get(p).cloned().map(Value::String).unwrap_or(Value::Null)})).collect::<Vec<_>>();
     json!({"ruleId":rule,"ruleName":match rule{"BP001"=>"import-binding-not-exported","BP002"=>"module-not-found",_=>"reexport-binding-not-exported"},"ruleDescription":match rule{"BP001"=>"An imported name is not exported by the module the specifier resolves to.","BP002"=>"A repository-relative import specifier resolves to no file in the repository.",_=>"A re-export names a binding the target module does not export."},"severity":"error","class":"block","confidenceTier":"EXACT_RESOLUTION","precisionTier":"AST","path":path,"startLine":line,"endLine":line,"message":message,"name":if name.is_empty(){Value::Null}else{json!(name)},"specifier":spec,"evidencePath":evidence,"evidence":rows,"perFileContentHashes":own,"generationId":generation,"fingerprint":fp,"remediation":"Correct the specifier or export the missing binding.","helpUri":Value::Null})
-}
-fn generation_surface_status(g: &Generation, target: &str) -> Option<&'static str> {
-    for n in &g.nodes {
-        if n.get("path").and_then(Value::as_str).map(norm).as_deref() == Some(target) {
-            let s = n
-                .get("evidence")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(|e| e.get("moduleSurface"))
-                .and_then(|s| s.get("parseStatus"))
-                .and_then(Value::as_str);
-            return Some(if s == Some("failed") {
-                "parse_failed"
-            } else {
-                "unsupported_language"
-            });
-        }
-    }
-    None
 }
 fn omission(
     path: &str,

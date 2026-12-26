@@ -937,7 +937,8 @@ fn incremental_refresh_locked(
         error => BlueprintError::new("blueprint_refresh_scan_failed", error.to_string()),
     })?;
     log.mark("scan", scan.files.len() as u64);
-    let _ = store::write_scope_skips(db_path, &stored.generation_id, &scan.scope_skips);
+    store::write_scope_skips(db_path, &stored.generation_id, &scan.scope_skips)
+        .map_err(store_error)?;
     if scan.traversal_truncated || scan.file_limit_reached {
         return Err(unsupported("change discovery is incomplete"));
     }
@@ -1931,6 +1932,11 @@ fn repair_pending_dependents(
     let budget_rows =
         crate::memory::PARTIAL_REFRESH_BYTE_BUDGET / crate::memory::ESTIMATED_BYTES_PER_ROW / 8;
     let log = PhaseLog::new(request);
+    // Repair passes never add or remove files, so the file set and the observation are read once.
+    let mut snapshot: Option<(
+        HashSet<String>,
+        Option<crate::git_source_observation::GitSourceObservation>,
+    )> = None;
     loop {
         context.check()?;
         let view = RefreshView::open(db_path)?;
@@ -1938,7 +1944,13 @@ fn repair_pending_dependents(
         if pending.is_empty() {
             return Ok(0);
         }
-        let after_paths: HashSet<String> = view.file_paths()?.into_iter().collect();
+        let (after_paths, observation) = match snapshot.take() {
+            Some(cached) => cached,
+            None => (
+                view.file_paths()?.into_iter().collect::<HashSet<String>>(),
+                crate::git_source_observation::git_source_observation(&root.to_string_lossy()),
+            ),
+        };
         let mut batch: Vec<String> = Vec::new();
         let mut done: Vec<String> = Vec::new();
         let mut rows = 0u64;
@@ -2048,8 +2060,6 @@ fn repair_pending_dependents(
                 })
                 .collect::<Vec<_>>(),
         );
-        let observation =
-            crate::git_source_observation::git_source_observation(&root.to_string_lossy());
         let source_clock = match stamp {
             RepairStamp::Request => request_source_clock(request),
             RepairStamp::Stored => stored_clock,
@@ -2097,6 +2107,7 @@ fn repair_pending_dependents(
         .map_err(|error| delta_error(context, error))?;
         log.mark("dependent_repair_batch", repaired.len() as u64);
         crate::memory::release_unused_memory();
+        snapshot = Some((after_paths, observation));
     }
 }
 
@@ -4304,8 +4315,8 @@ fn construct_and_publish(
                 drop(stored);
                 store::restore_named_snapshots(&transaction, &carried_snapshots)
                     .map_err(store_error)?;
-                let _ =
-                    store::write_scope_skips_on(&transaction, &generation_id, &graph.scope_skips);
+                store::write_scope_skips_on(&transaction, &generation_id, &graph.scope_skips)
+                    .map_err(store_error)?;
                 // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
                 // `files` table so snapshot/changes leaf identity comes from the same
                 // table legacy's `identityFromStore` reads (`generation_leaf WHERE
@@ -6530,7 +6541,10 @@ fn export_html_map(
     );
     context.check()?;
     let out = db_path.with_file_name("map.html");
-    let tmp = db_path.with_file_name("map.html.tmp");
+    // Each call writes its own temp file, so concurrent exports cannot interleave one page.
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = db_path.with_file_name(format!("map.html.{}-{sequence}.tmp", std::process::id()));
     fs::write(&tmp, page.as_bytes())
         .and_then(|()| fs::rename(&tmp, &out))
         .map_err(|error| BlueprintError::new("blueprint_map_write_failed", error.to_string()))?;

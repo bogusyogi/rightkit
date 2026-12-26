@@ -120,7 +120,7 @@ pub fn findings_to_sarif(findings: &[Value], tool_version: &str) -> Value {
             "level": sarif_level(string_field(finding, "severity").as_deref()),
             "message": {"text": string_field(finding, "message").unwrap_or_else(|| "Blueprint finding".into())},
             "partialFingerprints": {"blueprintFinding": string_field(finding, "fingerprint").unwrap_or_default()},
-            "locations": [{"physicalLocation": {"artifactLocation": {"uri": path}, "region": {"startLine": start, "endLine": end}}}],
+            "locations": [{"physicalLocation": {"artifactLocation": {"uri": sarif_uri(&path)}, "region": {"startLine": start, "endLine": end}}}],
             "properties": properties,
         })
     }).collect::<Vec<_>>();
@@ -129,6 +129,24 @@ pub fn findings_to_sarif(findings: &[Value], tool_version: &str) -> Value {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "runs": [{"tool": {"driver": {"name": "Blueprint", "version": tool_version, "rules": rules.into_values().collect::<Vec<_>>() }}, "results": results}],
     })
+}
+
+/// A repository-relative path as a URI reference: each segment percent-encoded, `/` kept.
+fn sarif_uri(path: &str) -> String {
+    path.split('/')
+        .map(|segment| {
+            segment
+                .bytes()
+                .map(|byte| match byte {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                        (byte as char).to_string()
+                    }
+                    _ => format!("%{byte:02X}"),
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn pack_result(finding: &Value) -> Value {
@@ -368,5 +386,17 @@ pub(crate) fn ensure_response_bytes(
         ))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sarif_uri;
+
+    #[test]
+    fn a_sarif_location_is_a_uri_reference_with_each_segment_encoded() {
+        assert_eq!(sarif_uri("my dir/a#1.rs"), "my%20dir/a%231.rs");
+        assert_eq!(sarif_uri("src/lib.rs"), "src/lib.rs");
+        assert_eq!(sarif_uri("caf\u{e9}/100%.md"), "caf%C3%A9/100%25.md");
     }
 }

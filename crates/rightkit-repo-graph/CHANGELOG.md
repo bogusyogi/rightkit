@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **Fixed** (doc truth): a flag or a `workspace` word after `pnpm`, `npm` or `yarn` no longer reports a missing script. Not compiled.
+
+- **Fixed** (gate): a language with no oracle fixture fails the edge gate instead of passing it. Not compiled.
+
+- **Fixed**: an incremental refresh fails when its scope-skip record cannot be written, instead of reporting success. Not compiled.
+
+
+- **Fixed**: repair commands quote an out directory or root that holds spaces or shell characters. Not compiled.
+
+- **Fixed**: concurrent `export --format html` requests no longer share one temp file. Not compiled.
+
+- **Fixed**: SARIF locations are percent-encoded URI references. Not compiled.
+
+- **Fixed**: a panicking operation no longer blocks identical later requests until restart. Not compiled.
+
+- **Fixed**: a named snapshot that cannot be read is reported on stderr when a store is set aside. Not compiled.
+
+- **Fixed**: a document projection for an older generation is refused inside its transaction. Not compiled.
+
+- **Fixed**: a corrupt stored manifest is an error, not a panic or a null manifest. Not compiled.
+
+- **Fixed**: `process.exit(` is no longer a test disablement, and a problem with an empty code is not covered by a coded marker. Not compiled.
+
+- **Fixed**: a file's extension is read from its name, not from a dotted directory. Not compiled.
+
+- **Fixed**: test recommendations past 5000 test edges report an `edge_ceiling` omission and `truncated`. Not compiled.
+
+- **Fixed**: a tab or newline in a node path no longer splits a tabular row. Not compiled.
+
 - **Fixed** (not compiled): on a slow machine `status` could say stale and name no file. The changed files are now listed by fewer git reads, run side by side.
 
 - **Security** (not compiled): `grep` refuses a secret file named as a path, as `read` does, and a folder search leaves the same names out (the `.env.example` templates among them).

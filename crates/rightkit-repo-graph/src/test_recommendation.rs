@@ -89,6 +89,7 @@ pub fn recommend_tests_for_impact(
             .then_with(|| a.target.cmp(&b.target))
             .then_with(|| a.id.cmp(&b.id))
     });
+    let dropped_edges = rows.len().saturating_sub(5000);
     rows.truncate(5000);
 
     let mut grouped: BTreeMap<&str, Vec<&GraphEdge>> = BTreeMap::new();
@@ -177,12 +178,51 @@ pub fn recommend_tests_for_impact(
         omissions
             .push(json!({"reason": "impact_target_ceiling", "count": impacted_ids.len() - 500}));
     }
+    if dropped_edges > 0 {
+        omissions.push(json!({"reason": "edge_ceiling", "count": dropped_edges}));
+    }
 
     json!({
         "schemaVersion": 1, "kind": "test-recommendations", "generationId": generation_id,
         "recommendations": recommendations, "uncoveredImpact": uncovered_impact,
         "coverage": {"impacted": targets.len(), "covered": covered.len(), "ratio": if targets.is_empty() { Value::Null } else { json!(covered.len() as f64 / targets.len() as f64) }},
         "omissions": omissions, "minimality": "not_proven",
-        "truncated": total > recommendations.len() || impacted_ids.len() > 500,
+        "truncated": total > recommendations.len() || impacted_ids.len() > 500 || dropped_edges > 0,
     })
+}
+
+#[cfg(test)]
+mod edge_ceiling_tests {
+    use super::*;
+
+    #[test]
+    fn test_edges_past_the_ceiling_make_the_answer_truncated() {
+        let edges: Vec<GraphEdge> = (0..5001)
+            .map(|index| GraphEdge {
+                id: format!("e{index}"),
+                kind: "TESTS".into(),
+                source: format!("test{index}"),
+                target: Some("impacted".into()),
+                generation_id: "g".into(),
+                evidence: Vec::new(),
+            })
+            .collect();
+        let generation = GraphGeneration {
+            schema_version: 1,
+            provider: "native-rust".into(),
+            provider_version: "1".into(),
+            generation_id: "g".into(),
+            source_hash: String::new(),
+            repo_root: String::new(),
+            complete: true,
+            nodes: Vec::new(),
+            edges,
+            files: Vec::new(),
+            truncation_reasons: Vec::new(),
+            scope_skips: Default::default(),
+        };
+        let answer = recommend_tests_for_impact(&generation, "g", &["impacted".to_owned()], None);
+        assert_eq!(answer["truncated"], json!(true));
+        assert_eq!(answer["omissions"][0]["reason"], json!("edge_ceiling"));
+    }
 }

@@ -1,6 +1,7 @@
 //! Shared and unattributed regressions become a condition on every piece of work whose inputs they touch.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::change_baseline::{Attributed, ProblemInputs, Route};
 use crate::diagnostic_problem::{Attribution, Problem};
@@ -16,7 +17,8 @@ pub struct WorkItem {
 
 impl WorkItem {
     pub fn touched_by(&self, inputs: &ProblemInputs) -> bool {
-        inputs.all().iter().any(|file| self.inputs.contains(file))
+        let own: HashSet<&str> = self.inputs.iter().map(String::as_str).collect();
+        inputs.all().iter().any(|file| own.contains(file.as_str()))
     }
 }
 

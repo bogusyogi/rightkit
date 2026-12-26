@@ -906,6 +906,17 @@ pub fn upsert_parsed_edge(
 // manifest counts + generation envelope helpers
 // ---------------------------------------------------------------------
 
+fn corrupt_manifest(message: &str) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            message.to_owned(),
+        )),
+    )
+}
+
 /// Mirrors `refreshManifestCounts`: recompute `manifest.counts.nodes`
 /// (`files + symbols + annotations`) and `manifest.counts.edges`.
 pub fn refresh_manifest_counts(tx: &Connection, manifest: &mut Value) -> rusqlite::Result<()> {
@@ -915,15 +926,15 @@ pub fn refresh_manifest_counts(tx: &Connection, manifest: &mut Value) -> rusqlit
         row.get(0)
     })?;
     let edges: i64 = tx.query_row("SELECT COUNT(*) FROM edges", [], |row| row.get(0))?;
-    let object = manifest
-        .as_object_mut()
-        .expect("manifest must be an object");
+    let Some(object) = manifest.as_object_mut() else {
+        return Err(corrupt_manifest("manifest must be an object"));
+    };
     let counts = object
         .entry("counts")
         .or_insert_with(|| Value::Object(Map::new()));
-    let counts_object = counts
-        .as_object_mut()
-        .expect("manifest.counts must be an object");
+    let Some(counts_object) = counts.as_object_mut() else {
+        return Err(corrupt_manifest("manifest.counts must be an object"));
+    };
     counts_object.insert("nodes".into(), Value::from(files + symbols + annotations));
     counts_object.insert("edges".into(), Value::from(edges));
     Ok(())
@@ -939,7 +950,16 @@ pub fn read_manifest(tx: &Connection) -> rusqlite::Result<Option<Value>> {
             |row| row.get(0),
         )
         .optional()?;
-    Ok(text.map(|text| serde_json::from_str(&text).unwrap_or(Value::Null)))
+    text.map(|text| {
+        serde_json::from_str::<Value>(&text).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
+    })
+    .transpose()
 }
 
 pub fn read_source_observation(tx: &Connection) -> rusqlite::Result<Option<Value>> {
@@ -1066,5 +1086,34 @@ mod dependent_repairs_tests {
             )
             .unwrap();
         assert_eq!(rows, 0);
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn a_corrupt_stored_manifest_is_an_error_not_null() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE generation(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO generation(key, value) VALUES('manifest', 'not json')",
+            [],
+        )
+        .unwrap();
+        assert!(read_manifest(&conn).is_err());
+    }
+
+    #[test]
+    fn refreshing_counts_of_a_non_object_manifest_is_an_error() {
+        let conn = Connection::open_in_memory().unwrap();
+        for table in ["files", "symbols", "annotation_nodes", "edges"] {
+            conn.execute_batch(&format!("CREATE TABLE {table}(x)"))
+                .unwrap();
+        }
+        let mut manifest = serde_json::json!("not an object");
+        assert!(refresh_manifest_counts(&conn, &mut manifest).is_err());
     }
 }

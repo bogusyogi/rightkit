@@ -66,10 +66,33 @@ const REF_EXTENSIONS: [&str; 36] = [
     "go", "java", "rb", "php", "cpp", "cc", "c", "hpp", "h", "cs", "swift", "kts", "kt", "scala",
     "sh", "ps1", "sql", "html", "css", "scss", "vue", "svelte",
 ];
-const PACKAGE_MANAGER_BUILTINS: [&str; 24] = [
-    "install", "i", "add", "remove", "rm", "exec", "dlx", "run", "init", "publish", "pack",
-    "audit", "update", "up", "ci", "link", "why", "list", "ls", "outdated", "rebuild", "store",
-    "config", "help",
+const PACKAGE_MANAGER_BUILTINS: [&str; 26] = [
+    "install",
+    "i",
+    "add",
+    "remove",
+    "rm",
+    "exec",
+    "dlx",
+    "run",
+    "init",
+    "publish",
+    "pack",
+    "audit",
+    "update",
+    "up",
+    "ci",
+    "link",
+    "why",
+    "list",
+    "ls",
+    "outdated",
+    "rebuild",
+    "store",
+    "config",
+    "help",
+    "workspace",
+    "workspaces",
 ];
 
 static STATUS_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -116,8 +139,15 @@ static SYMBOL_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("symbol token pattern")
 });
 static SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:pnpm|npm|yarn)\s+(?:run\s+)?([A-Za-z0-9:_-]+)").expect("script pattern")
+    Regex::new(r"^(?:pnpm|npm|yarn)\s+(?:run\s+)?([A-Za-z][A-Za-z0-9:_-]*)")
+        .expect("script pattern")
 });
+fn claimed_script(tick: &str) -> Option<String> {
+    let captures = SCRIPT_RE.captures(tick)?;
+    let script = captures[1].to_owned();
+    (!PACKAGE_MANAGER_BUILTINS.contains(&script.as_str())).then_some(script)
+}
+
 static SUPERSEDED_TARGETED_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^>\s*Superseded by\s+`([^`]+)`\s+on\s+(\d{4}-\d{2}-\d{2})\.\s*$")
         .expect("targeted supersession pattern")
@@ -938,13 +968,9 @@ fn claim_edges(
 
     if let Some(scripts) = shared.root_scripts {
         for tick in &claim.ticks {
-            let Some(captures) = SCRIPT_RE.captures(tick) else {
+            let Some(script) = claimed_script(tick) else {
                 continue;
             };
-            let script = captures[1].to_owned();
-            if PACKAGE_MANAGER_BUILTINS.contains(&script.as_str()) {
-                continue;
-            }
             let defined = scripts.contains(&script);
             let (kind, reason) = if defined && !stale {
                 (
@@ -1197,7 +1223,14 @@ pub fn project(
 
 #[cfg(test)]
 mod tests {
-    use super::looks_like_claim;
+    use super::{claimed_script, looks_like_claim};
+
+    #[test]
+    fn a_package_manager_flag_or_workspace_word_names_no_script() {
+        assert_eq!(claimed_script("pnpm --filter web build"), None);
+        assert_eq!(claimed_script("yarn workspace x build"), None);
+        assert_eq!(claimed_script("pnpm run build").as_deref(), Some("build"));
+    }
 
     #[test]
     fn a_modal_line_with_a_symbol_in_code_is_a_claim() {

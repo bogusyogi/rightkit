@@ -776,7 +776,10 @@ fn architecture_page(
 fn cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
-        Value::String(text) => text.clone(),
+        Value::String(text) => text
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r"),
         other => other.to_string(),
     }
 }
@@ -1130,7 +1133,7 @@ pub fn execute(
         other => {
             return Err(BlueprintError::invalid(format!(
                 "unsupported traverse kind: {other}"
-            )))
+            )));
         }
     };
     if text_input(input, &["format"]) == Some("tabular") && kind != "mermaid" {
@@ -1138,4 +1141,22 @@ pub fn execute(
         result["tabular"] = json!(tabular);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tabular_cell_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_tab_or_newline_in_a_node_path_stays_on_its_row() {
+        let payload = json!({"nodes": [{"id": "n1", "kind": "file", "path": "a\tb\nc.rs", "startLine": 1, "endLine": 2}]});
+        let text = encode_tabular(&payload);
+        let rows: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("n1\t"))
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].split('\t').count(), 5);
+    }
 }

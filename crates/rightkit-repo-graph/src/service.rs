@@ -1539,7 +1539,17 @@ impl NativeService {
         // A refresh reads the files as they are now: its answer is never kept for a later caller.
         let reusable = request.method != Operation::Refresh;
         let dispatch_started = Instant::now();
-        let response = self.operation.dispatch(request, cancellation);
+        let request_id = request.request_id.clone();
+        // A panicking operation must still release its in-flight key, so it becomes a failure.
+        let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.operation.dispatch(request, cancellation)
+        }))
+        .unwrap_or_else(|_| {
+            BlueprintResponse::failure(
+                Some(request_id),
+                BlueprintError::new("service_operation_panicked", "the operation panicked"),
+            )
+        });
         if dispatch_started.elapsed() >= Duration::from_millis(500) {
             // A slow request materialised or built a large graph, ok or failed
             // (deadline, cancel): hand its freed pages back to the OS (#635).

@@ -49,6 +49,19 @@ fn action(
     }
 }
 
+/// Quotes a value for a POSIX shell; plain words are returned unchanged.
+fn shell_word(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:@%+=,".contains(c));
+    if plain {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
 /// Mirrors `buildRepairPlan({ root, outDir, graphState, reasons })`.
 pub fn build_repair_plan(
     root: &str,
@@ -70,12 +83,14 @@ pub fn build_repair_plan(
     let missing_docs = blockers
         .iter()
         .any(|r| r.code == "missing_human_docs" || r.code == "stale_human_docs");
+    let out = shell_word(out_dir);
+    let root_arg = shell_word(root);
 
     if missing_map || corrupt_map || corrupt_store {
         actions.push(action(
             "rebuild-graph",
             "command",
-            Some(format!("blueprint build --out {out_dir}")),
+            Some(format!("blueprint build --out {out}")),
             false,
             "graph artifacts missing or corrupt",
         ));
@@ -83,7 +98,7 @@ pub fn build_repair_plan(
         actions.push(action(
             "rebuild-graph",
             "command",
-            Some(format!("blueprint build --out {out_dir}")),
+            Some(format!("blueprint build --out {out}")),
             false,
             "graph stale relative to source",
         ));
@@ -92,7 +107,7 @@ pub fn build_repair_plan(
         actions.push(action(
             "reconcile-watcher",
             "command",
-            Some(format!("blueprint-watch reconcile --root {root}")),
+            Some(format!("blueprint-watch reconcile --root {root_arg}")),
             true,
             "watcher continuity not proven",
         ));
@@ -101,7 +116,7 @@ pub fn build_repair_plan(
         actions.push(action(
             "regenerate-docs",
             "command",
-            Some(format!("blueprint build --out {out_dir} --no-readme-link")),
+            Some(format!("blueprint build --out {out} --no-readme-link")),
             true,
             "generated docs missing or stale",
         ));
@@ -120,5 +135,29 @@ pub fn build_repair_plan(
         root: root.to_string(),
         graph_state: graph_state.to_string(),
         actions,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shell_metacharacter_in_out_dir_is_quoted_in_the_command() {
+        let reasons = [DoctorReason {
+            code: "missing_map".to_string(),
+            severity: "blocker".to_string(),
+        }];
+        let plan = build_repair_plan("/repo", "out;rm -rf x", "missing", &reasons);
+        assert_eq!(
+            plan.actions[0].command.as_deref(),
+            Some("blueprint build --out 'out;rm -rf x'")
+        );
+    }
+
+    #[test]
+    fn a_plain_word_is_not_quoted_and_a_quote_is_escaped() {
+        assert_eq!(shell_word(".agent"), ".agent");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
     }
 }
