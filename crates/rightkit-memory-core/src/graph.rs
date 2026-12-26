@@ -159,14 +159,42 @@ pub enum RelationDiagnostic {
 
 /// In-process bi-temporal knowledge graph.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "MemoryGraphWire")]
 pub struct MemoryGraph {
     nodes: HashMap<String, MemoryNode>,
     edges: Vec<MemoryEdge>,
     /// CTX-017 provenance-bound evidence relations. Kept separate from the
     /// permissive `edges` list so raw ingest can never masquerade as governed
     /// evidence.
+    relations: Vec<EvidenceRelation>,
+}
+
+/// The stored form of [`MemoryGraph`]; loading it admits relations as `add_evidence_relation` does.
+#[derive(Deserialize)]
+struct MemoryGraphWire {
+    nodes: HashMap<String, MemoryNode>,
+    edges: Vec<MemoryEdge>,
     #[serde(default)]
     relations: Vec<EvidenceRelation>,
+}
+
+impl From<MemoryGraphWire> for MemoryGraph {
+    /// A stored relation outside the closed vocabulary, or without provenance, is not evidence and is
+    /// dropped here, so it cannot traverse after a load.
+    fn from(wire: MemoryGraphWire) -> Self {
+        let relations = wire
+            .relations
+            .into_iter()
+            .filter(|relation| {
+                is_canonical_relation(&relation.edge.relation) && relation.provenance.is_bound()
+            })
+            .collect();
+        Self {
+            nodes: wire.nodes,
+            edges: wire.edges,
+            relations,
+        }
+    }
 }
 
 impl MemoryGraph {
@@ -332,12 +360,18 @@ impl MemoryGraph {
     /// closed-vocabulary edges with resolved endpoints are returned; raw,
     /// dangling, or non-canonical edges are excluded without error.
     pub fn canonical_neighbors(&self, id: &str) -> Vec<(String, &MemoryNode)> {
-        self.neighbors(id)
-            .into_iter()
-            .filter(|(relation, neighbor)| {
-                is_canonical_relation(relation)
-                    && self.nodes.contains_key(id)
-                    && self.nodes.contains_key(&neighbor.id)
+        if !self.nodes.contains_key(id) {
+            return Vec::new();
+        }
+        self.relations
+            .iter()
+            .filter(|relation| {
+                relation.edge.from == id && is_canonical_relation(&relation.edge.relation)
+            })
+            .filter_map(|relation| {
+                self.nodes
+                    .get(&relation.edge.to)
+                    .map(|node| (relation.edge.relation.clone(), node))
             })
             .collect()
     }
@@ -449,5 +483,61 @@ mod hybrid_tests {
             .map(|n| n.id.as_str())
             .collect();
         assert_eq!(got, vec!["s1", "s2"]);
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    fn node(id: &str) -> MemoryNode {
+        MemoryNode {
+            id: id.into(),
+            content: id.into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            valid_from: "2026-01-01T00:00:00Z".into(),
+            valid_to: None,
+        }
+    }
+
+    fn graph_with_relation() -> MemoryGraph {
+        let mut graph = MemoryGraph::new();
+        graph.add_node(node("a"));
+        graph.add_node(node("b"));
+        graph
+            .add_evidence_relation(EvidenceRelation {
+                edge: MemoryEdge {
+                    from: "a".into(),
+                    to: "b".into(),
+                    relation: "supports".into(),
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+                provenance: RelationProvenance::new("producer", "event"),
+            })
+            .expect("admitted");
+        graph
+    }
+
+    #[test]
+    fn a_stored_relation_without_provenance_is_not_loaded_as_evidence() {
+        let mut value = serde_json::to_value(graph_with_relation()).expect("json");
+        value["relations"][0]["provenance"]["producer"] = serde_json::json!("");
+        let loaded: MemoryGraph = serde_json::from_value(value).expect("load");
+        assert!(loaded.all_evidence_relations().is_empty());
+    }
+
+    #[test]
+    fn a_raw_edge_with_a_canonical_label_is_not_canonical_evidence() {
+        let mut graph = MemoryGraph::new();
+        graph.add_node(node("a"));
+        graph.add_node(node("b"));
+        graph.add_edge(MemoryEdge {
+            from: "a".into(),
+            to: "b".into(),
+            relation: "supports".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
+        assert!(graph.canonical_neighbors("a").is_empty());
+        assert_eq!(graph_with_relation().canonical_neighbors("a").len(), 1);
     }
 }

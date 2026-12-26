@@ -2,6 +2,9 @@
 
 ## 0.3.0
 
+- Fixed: a loaded graph keeps only evidence relations in the closed vocabulary with bound provenance, as admission does. Not compiled.
+- Fixed: `canonical_neighbors` reads admitted evidence relations, so a raw edge with a canonical label is not governed evidence. Not compiled.
+- Fixed: a `HashEmbedder` of another size has its own pipeline fingerprint; the 256-dim fingerprint is unchanged. Not compiled.
 - **Fixed** (not compiled): the daily date rewrite no longer crashes on text with a letter whose lower case is longer, such as "İ".
 - Fixed: equal-score entries come back in id order in every retrieval path, so the same query returns the same entries at the cut-off. Not compiled.
 - Fixed: `hybrid_search` returns seeds first, in id order, and a neighbour never displaces a seed. Not compiled.
