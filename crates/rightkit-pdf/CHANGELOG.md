@@ -68,6 +68,8 @@
 - Wrapping a long multiline form value no longer re-measures each line from its start. Not compiled.
 - The optimizer now follows nested form XObjects to 8 levels, as the text reader and the scanner do (it was 12). Not compiled.
 - An annotation whose rectangle holds a non-finite number is now treated as inside the marks and removed, instead of being kept. Not compiled.
+- Whole-word find on a dense page converts each page's text once per search instead of once per match. Not compiled.
+- A reopened PDF view no longer reports a thumbnail panel that has no rail on screen; the panel returns with the next update. Not compiled.
 
 ## 0.3.10
 

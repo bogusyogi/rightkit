@@ -494,6 +494,22 @@ fn install_key_monitor(
     }
 }
 
+/// Move first responder to the webview when the PDF view (or a view inside it) has it. `webview`
+/// is a retained pointer from `put`.
+unsafe fn give_webview_focus(window: &NSWindow, pdf_view: &PDFView, webview: usize) {
+    let Some(responder) = window.firstResponder() else {
+        return;
+    };
+    let focused = responder
+        .downcast_ref::<NSView>()
+        .is_some_and(|view| view.isDescendantOf(pdf_view));
+    if focused {
+        if let Some(webview) = borrow::<NSView>(webview) {
+            window.makeFirstResponder(Some(&webview));
+        }
+    }
+}
+
 /// Release the native objects of a record. `restore_focus` gives the webview focus back when the
 /// PDF view had it.
 unsafe fn release_record(record: Record, restore_focus: bool) {
@@ -504,19 +520,7 @@ unsafe fn release_record(record: Record, restore_focus: bool) {
     }
     if let Some(view) = take::<PDFView>(record.view) {
         if let Some(window) = view.window().filter(|_| restore_focus) {
-            let focused = window
-                .firstResponder()
-                .and_then(|responder| {
-                    responder
-                        .downcast_ref::<NSView>()
-                        .map(|view| view as *const NSView)
-                })
-                .is_some_and(|responder| unsafe { (&*responder).isDescendantOf(&view) });
-            if focused {
-                if let Some(webview) = borrow::<NSView>(record.webview) {
-                    window.makeFirstResponder(Some(&webview));
-                }
-            }
+            give_webview_focus(&window, &view, record.webview);
         }
         view.setDelegate(None);
         view.setDocument(None);
@@ -552,15 +556,24 @@ fn utf16_boundary_is_word(text: &str, location: usize, length: usize) -> bool {
         && !after.is_some_and(|character| character.is_alphanumeric() || character == '_')
 }
 
-fn selection_is_whole_word(selection: &PDFSelection) -> bool {
+/// `page_texts` holds each page's text by page index, so a page is converted once per search.
+fn selection_is_whole_word(
+    selection: &PDFSelection,
+    document: &PDFDocument,
+    page_texts: &mut HashMap<usize, Option<String>>,
+) -> bool {
     let Some(page) = unsafe { selection.pages() }.firstObject() else {
         return true;
     };
-    let Some(text) = (unsafe { page.string() }) else {
+    let index = unsafe { document.indexForPage(&page) };
+    let entry = page_texts
+        .entry(index)
+        .or_insert_with(|| unsafe { page.string() }.map(|text| text.to_string()));
+    let Some(text) = entry.as_deref() else {
         return true;
     };
     let range = unsafe { selection.rangeAtIndex_onPage(0, &page) };
-    utf16_boundary_is_word(&text.to_string(), range.location, range.length)
+    utf16_boundary_is_word(text, range.location, range.length)
 }
 
 impl HostBackend for PdfKitBackend {
@@ -582,12 +595,16 @@ impl HostBackend for PdfKitBackend {
         let mut panel = None;
         let reused = match request.reuse {
             Some(ViewId(old)) => {
-                let record = lock(&self.inner)
-                    .remove(&old)
-                    .filter(|record| record.parked)
-                    .ok_or_else(|| {
-                        HostError::Native("the cached PDF view is not available".into())
-                    })?;
+                // Only a parked record is taken; any other stays in the map for its own release.
+                let record = {
+                    let mut records = lock(&self.inner);
+                    if records.get(&old).is_some_and(|record| record.parked) {
+                        records.remove(&old)
+                    } else {
+                        None
+                    }
+                }
+                .ok_or_else(|| HostError::Native("the cached PDF view is not available".into()))?;
                 base_rotations = record.base_rotations.clone();
                 panel = record.panel.clone();
                 let objects = unsafe {
@@ -705,7 +722,12 @@ impl HostBackend for PdfKitBackend {
             webview: put(webview),
             fit,
             rotation,
-            panel: if reused_reader { panel.take() } else { None },
+            // The thumbnail rail was torn down on park; it returns with the next update.
+            panel: if reused_reader {
+                panel.take().filter(|name| name.as_str() != "thumbs")
+            } else {
+                None
+            },
             base_rotations,
             outline,
             parked: false,
@@ -863,8 +885,10 @@ impl HostBackend for PdfKitBackend {
         };
         let needle = NSString::from_str(query.text);
         let mut hits = Vec::<Retained<PDFSelection>>::new();
+        let mut page_texts = HashMap::new();
         for selection in unsafe { document.findString_withOptions(&needle, options) }.to_vec() {
-            if !query.whole_word || selection_is_whole_word(&selection) {
+            if !query.whole_word || selection_is_whole_word(&selection, &document, &mut page_texts)
+            {
                 hits.push(selection);
             }
         }
@@ -964,19 +988,7 @@ impl HostBackend for PdfKitBackend {
         }
         if let Some(pdf_view) = unsafe { borrow::<PDFView>(record.view) } {
             if let Some(window) = pdf_view.window() {
-                let focused = window
-                    .firstResponder()
-                    .and_then(|responder| {
-                        responder
-                            .downcast_ref::<NSView>()
-                            .map(|view| view as *const NSView)
-                    })
-                    .is_some_and(|responder| unsafe { (&*responder).isDescendantOf(&pdf_view) });
-                if focused {
-                    if let Some(webview) = unsafe { borrow::<NSView>(record.webview) } {
-                        window.makeFirstResponder(Some(&webview));
-                    }
-                }
+                unsafe { give_webview_focus(&window, &pdf_view, record.webview) };
             }
             unsafe { pdf_view.clearSelection() };
             pdf_view.setHidden(true);
