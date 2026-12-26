@@ -229,6 +229,7 @@ impl RedactError {
             RedactError::Write(_) => "write",
             RedactError::UnreadableStream { .. } => "unreadable_stream",
             RedactError::UnsupportedFont { .. } => "unsupported_font",
+            RedactError::UnreadableFont { .. } => "unreadable_font",
             RedactError::ClipInUse { .. } => "clip_in_use",
             RedactError::HiddenContent { .. } => "hidden_content",
         }
