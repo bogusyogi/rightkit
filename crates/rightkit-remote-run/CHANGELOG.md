@@ -2,6 +2,8 @@
 
 ## 0.1.0
 
+- Fixed: a job with fewer than two argv entries is refused, not a panic. Not compiled.
+- Changed: the runner is copied as a stream, not read into memory. Not compiled.
 - Fixed, not compiled: a package's program must lie inside the package.
 - Additive, moved from a host, not compiled (feature `engine`): `route_by_tool`, peer or owner engine by the request's `tool`.
 - Fixed (feature `engine`): a peer job's `fetch` kept only the user's general credential helpers, so a private HTTPS fetch failed where the login comes from a helper for one address (as `gh auth setup-git` sets up) or from the one Apple's git ships with. All of the user's helpers are now used, in their order. Not compiled.

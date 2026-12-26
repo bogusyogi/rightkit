@@ -785,6 +785,13 @@ impl PeerRuns {
                     .collect::<Option<Vec<String>>>()
             })
             .ok_or_else(|| refuse("bad_request", "`argv` is a list of strings"))?;
+        // The job's slices below take a program and a subcommand; a shorter list cannot run.
+        if argv.len() < 2 {
+            return Err(refuse(
+                "bad_request",
+                "`argv` needs a program and a subcommand",
+            ));
+        }
         let commit = string_param(params, "commit")
             .filter(|c| is_commit_sha(c))
             .ok_or_else(|| {
@@ -1221,8 +1228,12 @@ impl PeerRuns {
         } else {
             format!("runner-{}", job.id)
         });
-        let bytes = std::fs::read(&exe).map_err(|e| io("reading this program", &e))?;
-        rightkit_fs::atomic_write(&copy, &bytes).map_err(|e| io("copying the runner", &e))?;
+        // Streamed: the program is never held in memory whole.
+        rightkit_fs::atomic_write_with(&copy, rightkit_fs::AtomicOptions::default(), |out| {
+            let mut source = std::fs::File::open(&exe)?;
+            std::io::copy(&mut source, out).map(drop)
+        })
+        .map_err(|e| io("copying the runner", &e))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
