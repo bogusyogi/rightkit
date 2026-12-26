@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.6.7
+- Additive: `SupervisorConfig::with_lazy_start(bool)` (off by default) boots generation 1 automatically on the first `call` when the supervisor has never been started, keeping idle hosts free of a resident engine process until work arrives.
+
 ## 0.6.6
 - Additive, moved from an app, not compiled: `worker_cli::{Answer, Shape, answer}`, a `worker request` answer read back.
 - Additive, moved from a host, not compiled: `cancel_dry_run`, the answer of a cancel method's dry run.
