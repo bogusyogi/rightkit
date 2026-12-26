@@ -89,9 +89,11 @@ pub fn run(args: InitArgs) -> CommandResult {
         wrote.push(json!(config_path));
     }
     let entries = ignore_entries();
+    // An entry counts as present only as a whole line, so `# .audit/` does not hide `.audit/`.
+    let present: Vec<&str> = existing.lines().map(str::trim).collect();
     let additions = entries
         .iter()
-        .filter(|entry| !existing.contains(*entry))
+        .filter(|entry| !present.contains(&entry.trim()))
         .collect::<Vec<_>>();
     if !additions.is_empty() {
         let mut payload = existing;

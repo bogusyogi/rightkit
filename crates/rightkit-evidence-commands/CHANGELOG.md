@@ -2,6 +2,13 @@
 
 ## 0.3.0
 
+- **Fixed:** an unreadable contract seal or binding or host-event file reports `ARC_STORE_CORRUPT` (a missing seal still reports the version mismatch), and the amendment lookup no longer hides one unreadable event. Not compiled.
+- **Fixed:** a contract whose budget binding or task budgets are invalid is refused before it is sealed. Not compiled.
+- **Fixed:** the review scratch folders, the per-push delivery repository and a trigger's lock are removed or released when their call ends; two triggers can no longer drop each other. Not compiled.
+- **Fixed:** an unloadable `--key-dir` is reported for operations that need the stores, and `--key-dir` with no value is refused. Not compiled.
+- **Fixed:** `init --write` treats a `.gitignore` line such as `# .audit/` as not containing the entry. Not compiled.
+- **Fixed:** a run close that cannot clear its session binding fails instead of reporting success; a second run cannot write the delivery lease over the first. Not compiled.
+
 - **Fixed** (not compiled): `completion evidence` and a run close fail when their receipt is not written; they reported success.
 - **Fixed** (not compiled): `init --write` ends with an error on a `.gitignore` it cannot read or that is not UTF-8; it treated it as empty and replaced it.
 

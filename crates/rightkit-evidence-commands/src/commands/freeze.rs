@@ -429,13 +429,17 @@ fn review(id: &str, key: &str) -> Result<Value, String> {
         (state.revision, packet)
     };
     // No transaction lock across model latency: revocation can be recorded now.
+    let sdir = scratch(&c)?;
     let sage = freeze_review::invoke_for(
         &c.sage,
-        &scratch(&c)?,
+        &sdir,
         &c.root,
         packet.as_bytes(),
         freeze_review::ReviewPurpose::Necessity,
-    )?;
+    );
+    // The captured review is in memory; its scratch folder is no longer needed.
+    let _ = std::fs::remove_dir_all(&sdir);
+    let sage = sage?;
     if sage.decision != "necessary" {
         return finish_reviews(&s, &c, key, revision, sage, None, None);
     }
@@ -474,6 +478,8 @@ fn review(id: &str, key: &str) -> Result<Value, String> {
                 .and_then(|r| r),
         )
     });
+    let _ = std::fs::remove_dir_all(&fdir);
+    let _ = std::fs::remove_dir_all(&adir);
     finish_reviews(&s, &c, key, revision, sage, Some(f?), Some(a?))
 }
 

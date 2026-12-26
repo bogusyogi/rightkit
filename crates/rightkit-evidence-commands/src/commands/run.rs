@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
@@ -221,20 +222,29 @@ fn delivery_open(
         } else {
             fs::create_dir_all(&d).map_err(super::io_error)?;
             let lp = d.join("lease.json");
-            if lp.exists() {
-                let old: Value = serde_json::from_slice(&fs::read(&lp).map_err(super::io_error)?)
-                    .map_err(super::io_error)?;
-                if old["sessionId"] != owner["sessionId"]
-                    || old["runId"] != owner["runId"]
-                    || old["taskId"] != owner["taskId"]
-                    || old["metadata"]["root"] != repo["root"]
-                {
-                    return Err(CommandError::incomplete(
-                        "ARC_INTEGRATION_OWNER_CONFLICT: another run owns repository integration",
-                    ));
+            let body = serde_json::to_vec(&json!({"sessionId":owner["sessionId"],"runId":owner["runId"],"taskId":owner["taskId"],"repository":repo["root"],"token":lease,"metadata":repo})).map_err(super::io_error)?;
+            // Creating the file is the claim: a second run that finds it reads its owner instead.
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lp)
+            {
+                Ok(mut file) => file.write_all(&body).map_err(super::io_error)?,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let old: Value =
+                        serde_json::from_slice(&fs::read(&lp).map_err(super::io_error)?)
+                            .map_err(super::io_error)?;
+                    if old["sessionId"] != owner["sessionId"]
+                        || old["runId"] != owner["runId"]
+                        || old["taskId"] != owner["taskId"]
+                        || old["metadata"]["root"] != repo["root"]
+                    {
+                        return Err(CommandError::incomplete(
+                            "ARC_INTEGRATION_OWNER_CONFLICT: another run owns repository integration",
+                        ));
+                    }
                 }
-            } else {
-                fs::write(lp,serde_json::to_vec(&json!({"sessionId":owner["sessionId"],"runId":owner["runId"],"taskId":owner["taskId"],"repository":repo["root"],"token":lease,"metadata":repo})).map_err(super::io_error)?).map_err(super::io_error)?
+                Err(e) => return Err(super::io_error(e)),
             }
         }
         repos.push(repo)
@@ -548,7 +558,11 @@ fn close(a: &[String]) -> CommandResult {
     ] {
         clear.insert(k.into(), Value::Null);
     }
-    bs.put(&s, &Value::Object(clear));
+    if bs.put(&s, &Value::Object(clear)).is_none() {
+        return Err(CommandError::incomplete(
+            "ARC_STORE_CORRUPT: session binding could not be cleared at close",
+        ));
+    }
     let mut close_receipt = terminal.as_object().cloned().unwrap_or_default();
     close_receipt.extend(stamp.as_object().cloned().unwrap_or_default());
     Ok(

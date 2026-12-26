@@ -148,6 +148,9 @@ fn enqueue_artifact(path: PathBuf) -> CommandResult {
         }
     }
     let root = Path::new(".audit").join("arcane").join("triggers");
+    std::fs::create_dir_all(&root).map_err(super::io_error)?;
+    // Held from the load to the write, so two triggers cannot both start from the same state.
+    let _lock = lock_triggers(&root)?;
     let mut store = TriggerStore::load(root)?;
     let idempotency = trigger["idempotencyKey"].as_str().unwrap();
     if let Some(existing) = store
@@ -194,6 +197,19 @@ fn enqueue_artifact(path: PathBuf) -> CommandResult {
         .push(receipt.clone());
     store.write()?;
     Ok(receipt)
+}
+
+/// The trigger store's lock, held until the file is dropped. The system frees it when a process
+/// ends, so a crash leaves nothing that would keep the store busy.
+fn lock_triggers(root: &Path) -> Result<std::fs::File, CommandError> {
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("triggers.lock"))
+        .map_err(super::io_error)?;
+    lock.lock().map_err(super::io_error)?;
+    Ok(lock)
 }
 
 struct TriggerStore {

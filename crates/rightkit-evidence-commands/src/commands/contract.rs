@@ -593,7 +593,10 @@ fn binding(
         if x.path().extension().and_then(|z| z.to_str()) != Some("json") {
             continue;
         }
-        let Ok(v) = serde_json::from_slice::<Value>(&fs::read(x.path()).unwrap_or_default()) else {
+        let bytes = fs::read(x.path()).map_err(|e| {
+            CommandError::incomplete(format!("ARC_STORE_CORRUPT: {}: {e}", x.path().display()))
+        })?;
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
         if v.get("kind").and_then(Value::as_str) != Some("arcane-authority-binding")
@@ -630,6 +633,62 @@ fn binding(
             },
         )
     })
+}
+
+/// The budget binding and every task budget, checked before the contract is sealed.
+fn check_budget_inputs(c: &Value, tasks: &[Value]) -> Result<(), CommandError> {
+    let bo = c.get("budget").and_then(Value::as_object).ok_or_else(|| {
+        issue(
+            "ARC_SCHEMA_INVALID",
+            "contract budget is required when task budgets are sealed",
+        )
+    })?;
+    for key in [
+        "objectiveLineageId",
+        "objectiveDigest",
+        "legionBlastMapCapMs",
+        "sagePlanningCapMs",
+        "maxContractVersions",
+    ] {
+        if !bo.contains_key(key) {
+            return Err(issue(
+                "ARC_SCHEMA_INVALID",
+                format!("invalid budget binding: missing {key}"),
+            ));
+        }
+    }
+    if !is_string(bo.get("objectiveLineageId"), 1)
+        || !digest_shape(bo.get("objectiveDigest"))
+        || bo
+            .get("legionBlastMapCapMs")
+            .and_then(Value::as_u64)
+            .is_none_or(|v| v < 1)
+        || bo
+            .get("sagePlanningCapMs")
+            .and_then(Value::as_u64)
+            .is_none_or(|v| v < 1)
+        || bo.get("maxContractVersions") != Some(&json!(2))
+    {
+        return Err(issue("ARC_SCHEMA_INVALID", "invalid budget binding"));
+    }
+    for s in tasks {
+        if s["ownScope"].as_array().is_none_or(|a| a.is_empty())
+            || s["activeTimeCapMs"].as_u64().is_none_or(|v| v < 1)
+            || s["progressDeadlineMs"].as_u64().is_none_or(|v| v < 1)
+            || s["evidenceReferences"]
+                .as_array()
+                .is_none_or(|a| a.is_empty() || a.iter().any(|v| !is_string(Some(v), 1)))
+            || s["ownScope"]
+                .as_array()
+                .is_none_or(|a| a.iter().any(|v| !v.is_string()))
+        {
+            return Err(issue(
+                "ARC_SCHEMA_INVALID",
+                "task budget requires ownScope, positive ceilings, & evidence references",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn verify_codex(
@@ -786,21 +845,30 @@ fn seal_record(
     }
 }
 
-fn latest_event(cwd: &Path, session: &str, authority: &str) -> Option<Value> {
+fn latest_event(cwd: &Path, session: &str, authority: &str) -> Result<Option<Value>, CommandError> {
     let root = state_root(cwd).join("host-events");
+    let entries = match fs::read_dir(root) {
+        Ok(x) => x,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(CommandError::incomplete(format!("ARC_STORE_CORRUPT: {e}"))),
+    };
     let mut rows: Vec<Value> = Vec::new();
-    for x in fs::read_dir(root).ok()?.flatten() {
+    for x in entries.flatten() {
         let n = x.file_name().to_string_lossy().into_owned();
         if n.len() == 21 && n.ends_with(".json") {
-            if let Ok(v) = serde_json::from_slice(&fs::read(x.path()).ok()?) {
+            let bytes = fs::read(x.path()).map_err(|e| {
+                CommandError::incomplete(format!("ARC_STORE_CORRUPT: {}: {e}", x.path().display()))
+            })?;
+            if let Ok(v) = serde_json::from_slice(&bytes) {
                 rows.push(v)
             }
         }
     }
     rows.sort_by_key(|x| x["eventSequence"].as_u64().unwrap_or(0));
-    rows.into_iter()
+    Ok(rows
+        .into_iter()
         .rev()
-        .find(|x| x["sessionId"] == session && x["observedAuthority"] == authority)
+        .find(|x| x["sessionId"] == session && x["observedAuthority"] == authority))
 }
 fn verify_event(event: &Value, ring: &KeyRing) -> Result<(), CommandError> {
     let fields = [
@@ -1042,6 +1110,9 @@ pub fn run(args: CommonArgs) -> CommandResult {
             m.clone(),
         ));
     }
+    if let Some(tasks) = companion.as_deref() {
+        check_budget_inputs(&c, tasks)?;
+    }
     let (r, created) = seal_record(&cwd, &c, &b, &adapter)?;
     let mut count = 0;
     if let Some(tasks) = companion {
@@ -1051,34 +1122,6 @@ pub fn run(args: CommonArgs) -> CommandResult {
                 "contract budget is required when task budgets are sealed",
             )
         })?;
-        for key in [
-            "objectiveLineageId",
-            "objectiveDigest",
-            "legionBlastMapCapMs",
-            "sagePlanningCapMs",
-            "maxContractVersions",
-        ] {
-            if !bo.contains_key(key) {
-                return Err(issue(
-                    "ARC_SCHEMA_INVALID",
-                    format!("invalid budget binding: missing {key}"),
-                ));
-            }
-        }
-        if !is_string(bo.get("objectiveLineageId"), 1)
-            || !digest_shape(bo.get("objectiveDigest"))
-            || bo
-                .get("legionBlastMapCapMs")
-                .and_then(Value::as_u64)
-                .is_none_or(|v| v < 1)
-            || bo
-                .get("sagePlanningCapMs")
-                .and_then(Value::as_u64)
-                .is_none_or(|v| v < 1)
-            || bo.get("maxContractVersions") != Some(&json!(2))
-        {
-            return Err(issue("ARC_SCHEMA_INVALID", "invalid budget binding"));
-        }
         let cd = canonical_digest(&c).map_err(|e| CommandError::integrity(e.to_string()))?;
         let kid = ring
             .active_key_id()
@@ -1092,7 +1135,7 @@ pub fn run(args: CommonArgs) -> CommandResult {
             )
             .require(c["contractId"].as_str().unwrap_or_default(), 1)
             .map_err(|e| issue(e.code(), e.to_string()))?;
-            let event = latest_event(&cwd, &session, auth).ok_or_else(|| {
+            let event = latest_event(&cwd, &session, auth)?.ok_or_else(|| {
                 issue(
                     "ARC_AUTHORITY_NOT_ASSERTED",
                     "current Legion or Sage host event required for contract amendment",
@@ -1131,21 +1174,6 @@ pub fn run(args: CommonArgs) -> CommandResult {
             TaskBudgetSealStore::new(state_root(&cwd).join("task-budget-seals"), ring.clone());
         for s in tasks {
             let task = s["taskId"].as_str().unwrap_or_default();
-            if s["ownScope"].as_array().is_none_or(|a| a.is_empty())
-                || s["activeTimeCapMs"].as_u64().is_none_or(|v| v < 1)
-                || s["progressDeadlineMs"].as_u64().is_none_or(|v| v < 1)
-                || s["evidenceReferences"]
-                    .as_array()
-                    .is_none_or(|a| a.is_empty() || a.iter().any(|v| !is_string(Some(v), 1)))
-                || s["ownScope"]
-                    .as_array()
-                    .is_none_or(|a| a.iter().any(|v| !v.is_string()))
-            {
-                return Err(issue(
-                    "ARC_SCHEMA_INVALID",
-                    "task budget requires ownScope, positive ceilings, & evidence references",
-                ));
-            }
             let t = json!({"taskId":task,"ownScope":s["ownScope"]});
             let mut q = json!({"schemaVersion":1,"kind":"arcane-task-budget-seal","contractId":c["contractId"],"contractVersion":c["version"],"contractDigest":cd,"taskId":task,"taskDigest":canonical_digest(&t).map_err(|e|CommandError::integrity(e.to_string()))?,"scopeDigest":canonical_digest(&t["ownScope"]).map_err(|e|CommandError::integrity(e.to_string()))?,"activeTimeCapMs":s["activeTimeCapMs"],"progressDeadlineMs":s["progressDeadlineMs"],"evidenceReferences":s["evidenceReferences"],"sealedBy":{"authority":auth,"assertedBy":format!("{adapter}:{}",b["agentIdDigest"].as_str().unwrap_or_default()),"verificationMethod":"capability-signature","perMessage":true},"sealedAt":now()});
             let aa = sign_record(
