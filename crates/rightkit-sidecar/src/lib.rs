@@ -407,14 +407,37 @@ pub fn peek_id(head: &[u8]) -> Option<u64> {
     let text = std::str::from_utf8(&head[..head.len().min(OVERSIZE_HEAD_BYTES)])
         .or_else(|e| std::str::from_utf8(&head[..e.valid_up_to()]))
         .ok()?;
+    // Only the top-level object's own "id" counts; a nested one can come first.
     let key = "\"id\":";
-    let start = text.find(key)? + key.len();
-    let digits: String = text[start..]
-        .trim_start()
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (at, &byte) in text.as_bytes().iter().enumerate() {
+        if in_string {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => {
+                if depth == 1 && text[at..].starts_with(key) {
+                    let digits: String = text[at + key.len()..]
+                        .trim_start()
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
+                    return digits.parse().ok();
+                }
+                in_string = true;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// As [`read_json_line_with`], but an oversized frame is a value
@@ -939,4 +962,21 @@ where
     write_json_line(writer, value, limit)?;
     writer.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod peek_tests {
+    use super::peek_id;
+
+    #[test]
+    fn the_top_level_id_is_read_not_a_nested_one() {
+        let head = br#"{"type":"response","result":{"id":3},"id":7,"payload":"x"}"#;
+        assert_eq!(peek_id(head), Some(7));
+    }
+
+    #[test]
+    fn an_id_inside_a_string_is_not_read() {
+        let head = br#"{"type":"event","note":"\"id\":9","id":4}"#;
+        assert_eq!(peek_id(head), Some(4));
+    }
 }

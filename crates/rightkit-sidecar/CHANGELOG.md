@@ -2,6 +2,7 @@
 
 ## 0.3.5
 
+- Fixed: an oversized frame's call id is its top-level `id`, not a nested `id` that comes first; the call no longer waits for its timeout. Not compiled.
 - `windows-sys` now asks for the shared RightKit feature list, which is longer. `tokio` still asks for `io-util` only. No source change.
 
 ## 0.3.4
