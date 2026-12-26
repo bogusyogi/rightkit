@@ -521,6 +521,8 @@ pub async fn capture(
         network: request.network.clone(),
         launch_timeout: request.deadline.min(Duration::from_secs(60)),
         request_timeout: request.deadline.min(Duration::from_secs(30)),
+        // The network policy is the gate for a caller-supplied URL here.
+        admission: None,
         ..LaunchOptions::default()
     };
     let session = match BrowserSession::launch(launch).await {

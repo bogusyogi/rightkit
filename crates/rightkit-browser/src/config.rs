@@ -59,7 +59,7 @@ pub struct LaunchOptions {
     /// When set, `upload` refuses files outside this root.
     pub upload_root: Option<PathBuf>,
     /// Gates every navigation, input, and script action before it has any effect.
-    /// `None` admits everything (trusted callers).
+    /// `None`, the default, admits everything: callers with untrusted input set a hook.
     pub admission: Option<AdmissionHook>,
     /// Network/SSRF policy. Default blocks loopback, link-local, private ranges,
     /// `localhost`, and `file:` unless allowed.

@@ -749,7 +749,8 @@ impl BrowserPage {
             .await
     }
 
-    /// Escape hatch to the underlying chromiumoxide page.
+    /// Escape hatch to the underlying chromiumoxide page. It skips the admission hook and the
+    /// network policy: any CDP command sent through it has no gate.
     pub fn raw(&self) -> &Page {
         &self.inner
     }

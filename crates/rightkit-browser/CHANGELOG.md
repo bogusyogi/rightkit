@@ -2,6 +2,7 @@
 
 ## 0.3.19
 
+- Fixed: `capture` sets `admission: None` explicitly, its network policy being the gate; the docs of `LaunchOptions::admission`, `BrowserPage::raw` and the crate now name what skips the hook. Not compiled.
 - **Fixed:** a fixture launch that outlives `expires_after_ms` reports `FixtureError::Expired`, not `Revoked`. Not compiled.
 - Addresses are classed and hard-blocked by `rightkit_http::netpolicy`, the HTTP clients' classifier, in place of this crate's own copy. New dependency: `rightkit-http`. Not compiled.
 - **Security:** `fill_secret` reads the claimed and the page's origin with the `url` crate, as the browser does. Not compiled. (audit 022-1)
