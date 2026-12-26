@@ -27,6 +27,7 @@
 - Source change: `Counts` has a new field, `incomplete`; `Found` and `PollState` have new fields (build `Found` with `..Found::default()`).
 - Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).
 - Written, not compiled.
+- A hotel reservation that follows a very deeply nested block in a mail is now found. Not compiled.
 
 ## 0.1.2
 
