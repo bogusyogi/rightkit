@@ -3,7 +3,7 @@
 ## 0.7.3
 
 - Windows, without the `pty` feature: the pseudoconsole launch is not built, so it no longer fails a build that denies dead code. Not compiled.
-- Windows: writing with git in the sandbox works on the system drive only; on another drive it is refused and nothing is written. The sandboxed git cannot resolve a folder there (rightkit#2960). The published 0.7.1 does the same. A repair (a one-time grant on the drive's root, or another way for such drives) is open for the next version, after an experiment on Windows; the sandbox is not weakened for it. Not compiled.
+- Windows: writing with git in the sandbox works on the system drive; on another drive it may be refused, and then nothing is written. On such a machine the sandboxed git cannot resolve a folder there (rightkit#2960). The published 0.7.1 does the same. A repair (a one-time grant on the drive's root, or another way for such drives) is open for the next version, after an experiment on Windows; the sandbox is not weakened for it. Not compiled.
 - On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
 
 ## 0.7.2
