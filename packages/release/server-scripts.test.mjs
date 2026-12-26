@@ -284,7 +284,7 @@ test("newer state is never overwritten, and old state goes only after the copy i
   assert.equal(result.status, 1);
   assert.match(result.stdout, /Refusing to merge or overwrite/);
   for (const dir of [OLD_STATE, NEW_STATE]) assert.equal(fs.readFileSync(path.join(dir, "device.key"), "utf8"), dir);
-  const order = ['cp -a "$OLD_STATE" "$BACKUP/state"', "rsync -a", "diff -rq", 'rm -rf --one-file-system "$OLD_STATE"'].map((step) => move.indexOf(step));
+  const order = ['cp -a "$OLD_STATE" "$BACKUP/state"', 'tar -C "$NEW_STATE" -xf -', "diff -rq", 'rm -rf --one-file-system "$OLD_STATE"'].map((step) => move.indexOf(step));
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
 });
 
