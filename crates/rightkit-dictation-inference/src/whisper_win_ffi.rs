@@ -236,7 +236,11 @@ impl WhisperFfiEngine {
             )
         };
 
-        let model_c = CString::new(model_path.to_string_lossy().as_bytes())
+        // A path that is not text cannot be passed as is; refuse it instead of opening another path.
+        let model_text = model_path
+            .to_str()
+            .ok_or_else(|| format!("model path is not valid text: {}", model_path.display()))?;
+        let model_c = CString::new(model_text.as_bytes())
             .map_err(|e| format!("model path has NUL byte: {e}"))?;
         let (ctx, init_call) = match (context_default_params, init_with_params) {
             (Some(defaults), Some(init)) => {
