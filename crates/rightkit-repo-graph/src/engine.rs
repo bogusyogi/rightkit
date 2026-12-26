@@ -5882,7 +5882,7 @@ fn architecture_changes(
             // A failed read counts as indexed, so a stale file is never hidden by it.
             !matches!(
                 connection.query_row("SELECT 1 FROM files WHERE path = ?1", [path], |_| Ok(())),
-                Err(rusqlite::Error::QueryReturnedNoRows)
+                Err(rightkit_db::rusqlite::Error::QueryReturnedNoRows)
             )
         };
         object.insert(
