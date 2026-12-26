@@ -98,9 +98,10 @@ public struct ApprovalKeyStore: Sendable {
         UserDefaults.standard.bool(forKey: rememberKeyPrefix + computer)
     }
 
+    /// Turning it off deletes the saved password; it stays on while that password is still stored.
     public func setRemembers(_ on: Bool, computer: String) {
-        UserDefaults.standard.set(on, forKey: rememberKeyPrefix + computer)
         if !on { forgetPassword(computer: computer) }
+        UserDefaults.standard.set(on || hasSavedPassword(computer: computer), forKey: rememberKeyPrefix + computer)
     }
 
     private func passwords() throws -> SecretsStore {
