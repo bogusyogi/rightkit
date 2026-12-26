@@ -292,6 +292,26 @@ pub fn clear_finalized_run(dir: &Path) -> Result<(), AuditError> {
             dir.display()
         )));
     }
+    // The first event binds the plan digest; the chain and head seal must verify under it.
+    let plan_digest = events
+        .first()
+        .map(|event| event.plan_digest.clone())
+        .unwrap_or_default();
+    let verified = verify_dir(
+        dir,
+        &plan_digest,
+        &Expectation {
+            require_finalized: true,
+            expected_head: None,
+            final_plan_digest: None,
+        },
+    );
+    if !verified.is_valid() || !verified.finalized || verified.unsealed_tail != 0 {
+        return Err(AuditError::Invalid(format!(
+            "{} holds a defective or unsealed audit journal; it is kept for inspection",
+            dir.display()
+        )));
+    }
     for name in [EVENTS_FILE, HEAD_FILE, ANCHOR_FILE, "run-metrics.json"] {
         match std::fs::remove_file(dir.join(name)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

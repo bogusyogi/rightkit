@@ -18,7 +18,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -1146,38 +1145,14 @@ pub fn epoch_digest(key: &[u8]) -> String {
 
 /// A fresh 32-byte key for one audit run (plan signing or receipt MACs).
 pub fn ephemeral_key() -> Vec<u8> {
-    random_key()
+    // No key is ever derived from weaker state: without OS entropy the run stops.
+    random_key().expect("operating-system entropy is required for key material")
 }
 
-fn random_key() -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        let mut key = [0u8; 32];
-        if let Ok(mut file) = fs::File::open("/dev/urandom") {
-            if file.read_exact(&mut key).is_ok() {
-                return key.to_vec();
-            }
-        }
-    }
-    // Portable fallback: std's per-process random hasher keys mixed with the
-    // clock and process id.
-    use std::hash::{BuildHasher, Hasher};
-    let mut hasher = Sha256::new();
-    for round in 0..8u64 {
-        let mut state = std::collections::hash_map::RandomState::new().build_hasher();
-        state.write_u64(round);
-        hasher.update(state.finish().to_le_bytes());
-    }
-    hasher.update(std::process::id().to_le_bytes());
-    hasher.update(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            .to_le_bytes(),
-    );
-    hasher.finalize().to_vec()
+fn random_key() -> Result<Vec<u8>, AuditError> {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|error| invalid(format!("entropy unavailable: {error}")))?;
+    Ok(key.to_vec())
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), AuditError> {
@@ -1251,7 +1226,7 @@ fn read_epoch_key_file(path: &Path) -> Result<Vec<u8>, AuditError> {
 pub fn create_epoch(run_dir: &Path) -> Result<String, AuditError> {
     use std::io::Write;
     fs::create_dir_all(run_dir).map_err(|error| io(error, "could not create run directory"))?;
-    let key = random_key();
+    let key = random_key()?;
     let digest = epoch_digest(&key);
     let directory = host_epoch_key_dir()?;
     let path = host_epoch_key_path(&directory, &digest)?;
@@ -1260,7 +1235,8 @@ pub fn create_epoch(run_dir: &Path) -> Result<String, AuditError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
+            .map_err(|error| io(error, "could not restrict lens epoch key directory"))?;
     }
     if let (Ok(resolved), Ok(run)) = (directory.canonicalize(), run_dir.canonicalize()) {
         if resolved.starts_with(&run) {
@@ -1536,15 +1512,16 @@ impl FrozenFiles<'_> {
         };
         let content = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
         let needle = text.replace("\r\n", "\n");
+        // Newline offsets are indexed once, so each match is mapped to its line in O(log n).
+        let newlines: Vec<usize> = content
+            .bytes()
+            .enumerate()
+            .filter(|(_, byte)| *byte == b'\n')
+            .map(|(index, _)| index)
+            .collect();
         let lines: BTreeSet<u64> = content
             .match_indices(needle.as_str())
-            .map(|(index, _)| {
-                content[..index]
-                    .bytes()
-                    .filter(|byte| *byte == b'\n')
-                    .count() as u64
-                    + 1
-            })
+            .map(|(index, _)| (newlines.partition_point(|at| *at < index) + 1) as u64)
             .collect();
         if lines.contains(&line) {
             return Ok((path.to_owned(), line));
@@ -1965,11 +1942,15 @@ fn packet_coverage(
                     }
                 }
             }
+            let truncated = string_list(coverage.and_then(|value| value.get("truncatedPaths")));
+            // A truncated excerpt never counts, even when the path is also listed as materialized.
+            for path in &truncated {
+                included.remove(path);
+            }
             let examined = denominator_paths
                 .iter()
                 .filter(|path| included.contains(*path))
                 .count() as u64;
-            let truncated = string_list(coverage.and_then(|value| value.get("truncatedPaths")));
             let omitted = coverage
                 .and_then(|value| value.get("omittedPaths"))
                 .cloned()

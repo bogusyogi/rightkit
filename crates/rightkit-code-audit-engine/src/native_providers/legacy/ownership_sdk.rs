@@ -299,6 +299,13 @@ pub fn validate_envelope(
             {
                 return Err("ownership-finding-line-invalid".into());
             }
+            if key == "violations"
+                && ["capability", "package", "fingerprint"]
+                    .iter()
+                    .any(|field| row[*field].as_str().is_none())
+            {
+                return Err("ownership-violation-field-missing".into());
+            }
         }
     }
     for row in content {
@@ -503,8 +510,8 @@ pub async fn execute(
             }
             let message = format!(
                 "{} duplicates RightKit owner {}",
-                row["capability"].as_str().unwrap(),
-                row["package"].as_str().unwrap()
+                row["capability"].as_str().expect("validated"),
+                row["package"].as_str().expect("validated")
             );
             ev.insert(item.id.to_string(), json!({"path":path,"line":line,"lineKnown":raw_line > 0,"rule":rule,
                 "message":message,"capability":row["capability"],"owner":row["package"],"ownerFinding":row,

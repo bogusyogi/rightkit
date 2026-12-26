@@ -653,6 +653,7 @@ pub fn validate_finding(lens: &str, finding: &Value) -> Result<(), Vec<Validatio
         require_nonempty_string(finding, "parentFindingId", &mut errors);
     }
     if finding.get("reviewAxis").is_some() {
+        require_enum(finding, "reviewAxis", &["spec", "standards"], &mut errors);
         match finding.get("changeAttribution") {
             Some(attribution) => {
                 validate_change_attribution(attribution, "changeAttribution", &mut errors)

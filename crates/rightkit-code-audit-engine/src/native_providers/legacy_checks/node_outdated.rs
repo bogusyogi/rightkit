@@ -159,7 +159,7 @@ fn frozen_root(input: &LegacyCheckInput, gaps: &mut Vec<String>) -> Option<(Valu
     if !meta.is_file() || meta.file_type().is_symlink() {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read_prefix(&path, REPORT_ARTIFACT_LIMIT)?;
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
     if entry.digest.as_deref() != Some(digest.as_str()) {
         return None;

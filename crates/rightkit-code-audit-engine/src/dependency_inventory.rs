@@ -328,16 +328,37 @@ pub fn inventory(
         )),
         Some(_) => {}
     }
+    let mut advisory_index: BTreeMap<(Ecosystem, &str, &str), Vec<&AdvisoryRecord>> =
+        BTreeMap::new();
     if let Some(db) = advisory {
+        for record in &db.records {
+            advisory_index
+                .entry((
+                    record.ecosystem,
+                    record.registry.as_str(),
+                    record.name.as_str(),
+                ))
+                .or_default()
+                .push(record);
+        }
+    }
+    let mut metadata_index: BTreeMap<(Ecosystem, &str, &str), &RegistryMetadata> = BTreeMap::new();
+    for meta in metadata {
+        metadata_index
+            .entry((meta.ecosystem, meta.registry.as_str(), meta.name.as_str()))
+            .or_insert(meta);
+    }
+    if advisory.is_some() {
         for package in &packages {
             if advisory_gap_reason(package).is_some() {
                 continue;
             }
-            for record in db.records.iter().filter(|r| {
-                r.ecosystem == package.ecosystem
-                    && r.registry == package.registry
-                    && r.name == package.name
-            }) {
+            let key = (
+                package.ecosystem,
+                package.registry.as_str(),
+                package.name.as_str(),
+            );
+            for record in advisory_index.get(&key).into_iter().flatten() {
                 if record
                     .affected_versions
                     .iter()
@@ -367,11 +388,12 @@ pub fn inventory(
         if advisory_gap_reason(package).is_some() {
             continue;
         }
-        let Some(meta) = metadata.iter().find(|m| {
-            m.ecosystem == package.ecosystem
-                && m.registry == package.registry
-                && m.name == package.name
-        }) else {
+        let key = (
+            package.ecosystem,
+            package.registry.as_str(),
+            package.name.as_str(),
+        );
+        let Some(meta) = metadata_index.get(&key).copied() else {
             gaps.push(gap(
                 "registry-metadata-absent",
                 Some(package.manifest.as_str()),
@@ -588,7 +610,7 @@ fn cargo_source(source: &str) -> Option<(String, Option<String>)> {
         let registry = if url.contains("crates.io-index") || url.contains("index.crates.io") {
             "crates.io".to_owned()
         } else {
-            url.to_owned()
+            without_userinfo(url)
         };
         return Some((registry, None));
     }
@@ -598,7 +620,10 @@ fn cargo_source(source: &str) -> Option<(String, Option<String>)> {
         return None;
     }
     let url = url.split('?').next().unwrap_or(url);
-    Some((format!("git:{url}"), Some(revision.to_owned())))
+    Some((
+        format!("git:{}", without_userinfo(url)),
+        Some(revision.to_owned()),
+    ))
 }
 
 fn parse_npm(path: &str, raw: &str) -> Result<Vec<DependencyPackage>, String> {
@@ -674,15 +699,34 @@ fn npm_source(resolved: Option<&str>) -> (String, Option<String>) {
             Some((url, revision)) if !revision.is_empty() => (url, Some(revision.to_owned())),
             _ => (resolved, None),
         };
-        return (format!("git:{url}"), revision);
+        return (format!("git:{}", without_userinfo(url)), revision);
     }
     match resolved
         .split_once("://")
         .and_then(|(_, rest)| rest.split('/').next())
-    {
+        .map(|authority| {
+            authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host)
+        }) {
         Some(host) if !host.is_empty() => (host.to_owned(), None),
         _ => (UNRECORDED.to_owned(), None),
     }
+}
+
+/// Drops `user:secret@` from a URL's authority so no credential reaches the inventory.
+fn without_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let end = rest
+        .find(|c: char| matches!(c, '/' | '?' | '#'))
+        .unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{tail}")
 }
 
 fn parse_swift(path: &str, raw: &str) -> Result<Vec<DependencyPackage>, String> {
@@ -718,7 +762,7 @@ fn parse_swift(path: &str, raw: &str) -> Result<Vec<DependencyPackage>, String> 
             Ecosystem::Swift,
             identity.to_owned(),
             version.to_owned(),
-            format!("git:{location}"),
+            format!("git:{}", without_userinfo(location)),
             Some(revision.to_owned()),
         ));
     }

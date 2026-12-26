@@ -423,7 +423,7 @@ fn run_sync(
         let inputs = engine.wave_inputs(&wave);
         let outcomes: Vec<UnitOutcome> = if inputs.len() == 1 {
             let (index, context, attempts) = &inputs[0];
-            vec![run_unit_sync(
+            vec![run_unit_contained(
                 executor,
                 plan,
                 &plan.providers()[*index],
@@ -440,7 +440,7 @@ fn run_sync(
                         let provider = &plan.providers()[*index];
                         let attempts = *attempts;
                         scope.spawn(move || {
-                            run_unit_sync(
+                            run_unit_contained(
                                 executor, plan, provider, inventory, context, attempts, sink,
                             )
                         })
@@ -448,12 +448,7 @@ fn run_sync(
                     .collect::<Vec<_>>();
                 handles
                     .into_iter()
-                    .map(|handle| {
-                        handle.join().unwrap_or_else(|_| UnitOutcome {
-                            result: Err(AuditError::Provider("provider execution panicked".into())),
-                            attempts: 1,
-                        })
-                    })
+                    .map(|handle| handle.join().unwrap_or_else(|_| panicked_outcome()))
                     .collect()
             })
         };
@@ -531,7 +526,7 @@ async fn run_async(
         let futures = inputs
             .iter()
             .map(|(index, context, attempts)| {
-                Box::pin(run_unit_async(
+                Box::pin(Contained(Box::pin(run_unit_async(
                     UnitRequest {
                         executor,
                         plan,
@@ -542,7 +537,9 @@ async fn run_async(
                     *attempts,
                     cancellation.clone(),
                     sink,
-                )) as Pin<Box<dyn Future<Output = UnitOutcome> + Send + '_>>
+                ))
+                    as Pin<Box<dyn Future<Output = UnitOutcome> + Send + '_>>))
+                    as Pin<Box<dyn Future<Output = UnitOutcome> + Send + '_>>
             })
             .collect::<Vec<_>>();
         let outcomes = join_ordered(futures).await;
@@ -608,6 +605,52 @@ fn run_unit_sync(
                 continue;
             }
             result => return UnitOutcome { result, attempts },
+        }
+    }
+}
+
+/// Same as `run_unit_sync`, but a panic becomes this unit's failure at any wave width.
+fn run_unit_contained(
+    executor: &dyn ProviderExecutor,
+    plan: &FrozenPlan,
+    provider: &AuditProvider,
+    inventory: &InventoryEnvelope,
+    prior: &[ProviderExecution],
+    max_attempts: u32,
+    recorder: Option<&RunRecorder>,
+) -> UnitOutcome {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_unit_sync(
+            executor,
+            plan,
+            provider,
+            inventory,
+            prior,
+            max_attempts,
+            recorder,
+        )
+    }))
+    .unwrap_or_else(|_| panicked_outcome())
+}
+
+fn panicked_outcome() -> UnitOutcome {
+    UnitOutcome {
+        result: Err(AuditError::Provider("provider execution panicked".into())),
+        attempts: 1,
+    }
+}
+
+/// Turns a panic raised while polling one async provider unit into its failure.
+struct Contained<'a>(Pin<Box<dyn Future<Output = UnitOutcome> + Send + 'a>>);
+
+impl Future for Contained<'_> {
+    type Output = UnitOutcome;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<UnitOutcome> {
+        let this = self.get_mut();
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| this.0.as_mut().poll(cx))) {
+            Ok(poll) => poll,
+            Err(_) => Poll::Ready(panicked_outcome()),
         }
     }
 }
@@ -1251,7 +1294,13 @@ impl<'a> Engine<'a> {
                 Some(target) if target != position => {
                     if !self.slots[position].failed || !self.slots[position].ran {
                         "unused"
-                    } else if self.slots[target].completed && !self.slots[target].failed {
+                    } else if self.slots[target].completed
+                        && !self.slots[target].failed
+                        && self.slots[target]
+                            .record
+                            .as_ref()
+                            .is_some_and(|record| record.proof_state == ProofState::Validated)
+                    {
                         match spec.equivalence {
                             FallbackEquivalence::Equivalent => {
                                 self.slots[position].failure_gaps.clear();
@@ -2267,6 +2316,33 @@ mod tests {
             .freeze_source_diagnostic()
             .unwrap();
         (plan, inventory)
+    }
+
+    struct PanickingProvider;
+
+    impl ProviderExecutor for PanickingProvider {
+        fn execute(
+            &self,
+            _provider: &AuditProvider,
+            _inventory: &InventoryEnvelope,
+        ) -> Result<ProviderResult, AuditError> {
+            panic!("provider bug")
+        }
+    }
+
+    #[test]
+    fn panicking_provider_is_a_recorded_failure_at_every_wave_width() {
+        let (plan, inventory) = handoff_fixture();
+        let report = execute_scheduled(
+            &plan,
+            &inventory,
+            &PanickingProvider,
+            &SchedulerConfig::parallel(1),
+        )
+        .unwrap();
+        assert!(serde_json::to_string(&report)
+            .unwrap()
+            .contains("provider execution panicked"));
     }
 
     #[test]

@@ -78,7 +78,7 @@ pub fn analyze_backend_framework(
             "unproven"
         },
         gaps.is_empty(),
-        serde_json::json!({"kind":format!("{name}-routes"),"expected":routes.len(),"examined":0}),
+        serde_json::json!({"kind":format!("{name}-routes"),"expected":routes.len(),"examined":qualified}),
     );
     result
         .extras

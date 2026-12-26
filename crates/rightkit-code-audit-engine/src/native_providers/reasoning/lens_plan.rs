@@ -162,8 +162,8 @@ pub const BUNDLE_J1: BundleInfo = BundleInfo {
     sampled_mode: ExcerptMode::Regions,
     raw_mandatory: true,
 };
-// Architecture and doc-drift are never skeletonized (lens-routing.md wins over
-// the design): Raw for the mandatory stratum, Regions elsewhere.
+// Architecture and doc-drift keep raw text for the mandatory stratum (lens-routing.md);
+// sampled files use Regions, which keeps signatures and raw windows.
 pub const BUNDLE_J2: BundleInfo = BundleInfo {
     id: "J2",
     tier: ModelTier::Judgment,

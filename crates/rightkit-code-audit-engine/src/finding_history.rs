@@ -1342,6 +1342,23 @@ pub fn history_custody_gaps(repo: &Path) -> Vec<String> {
         Ok(path) => path,
         Err(error) => return vec![format!("finding-history-ledger-unavailable:{error}")],
     };
+    // One lock spans the ledger read, compare and write so concurrent gates cannot lose a generation.
+    if let Some(dir) = ledger_path.parent() {
+        if let Err(error) = rightkit_fs::state::StateDir::create(dir) {
+            return vec![format!("finding-history-ledger-unavailable:{error}")];
+        }
+    }
+    let _ledger_lock = match rightkit_fs::FileLock::acquire(
+        &ledger_path.with_extension("lock"),
+        &rightkit_fs::LockOptions {
+            timeout: std::time::Duration::from_secs(10),
+            ..rightkit_fs::LockOptions::default()
+        }
+        .labeled("audit-host-ledger"),
+    ) {
+        Ok(lock) => lock,
+        Err(error) => return vec![format!("finding-history-ledger-unavailable:{error}")],
+    };
     let ledger = match load_host_ledger(&ledger_path) {
         Ok(ledger) => ledger,
         Err(error) => return vec![format!("finding-history-ledger-unreadable:{error}")],

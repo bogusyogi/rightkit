@@ -524,6 +524,7 @@ fn lexical_edges(files: &BTreeMap<String, Vec<u8>>, context: &mut GraphContext) 
         ) {
             continue;
         }
+        let digest = bytes_digest(bytes);
         for (line, text) in source.lines().enumerate() {
             // False lexical positives remain inferred leads; scanner does not claim parser coverage.
             for captures in imports.captures_iter(text) {
@@ -556,7 +557,7 @@ fn lexical_edges(files: &BTreeMap<String, Vec<u8>>, context: &mut GraphContext) 
                         path: path.clone(),
                         start_line: line as u64 + 1,
                         end_line: line as u64 + 1,
-                        source_digest: bytes_digest(bytes),
+                        source_digest: digest.clone(),
                     },
                 });
             }

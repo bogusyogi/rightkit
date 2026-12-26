@@ -381,10 +381,24 @@ pub fn prepare(
         // from the initial seed, even after an interrupted preparation.
         return validate_lineage(&child)?.ok_or_else(|| invalid("continuation ancestry missing"));
     }
-    if child.join(STATE_FILE).exists() || child.join(CONTINUATION_FILE).exists() {
+    if child.join(STATE_FILE).exists() {
         return Err(invalid(
             "continuation child already contains unbound accounting/ancestry",
         ));
+    }
+    // No owner and no spend ledger means an interrupted preparation: replace its manifest.
+    if child.join(CONTINUATION_FILE).exists() {
+        let stale: Manifest = serde_json::from_slice(&read(&child.join(CONTINUATION_FILE))?)
+            .map_err(|e| invalid(e.to_string()))?;
+        if stale.parent != parent
+            || stale.child != child
+            || stale.operator_instruction != operator_instruction
+        {
+            return Err(invalid(
+                "continuation child already contains unbound accounting/ancestry",
+            ));
+        }
+        fs::remove_file(child.join(CONTINUATION_FILE)).map_err(|e| invalid(e.to_string()))?;
     }
     let state = crate::next::continuation_parent_state(&parent)?;
     if json_file(&parent.join(STATE_FILE))? != state {
@@ -1148,6 +1162,18 @@ mod tests {
         assert!(collect_files(&f.parent, false)
             .unwrap()
             .contains_key(STATE_FILE));
+    }
+
+    #[test]
+    fn interrupted_preparation_is_replaced_on_retry() {
+        let f = Fixture::new();
+        f.prepare();
+        // Simulated crash after the child manifest and before the owner and seed writes.
+        fs::remove_file(f.parent.join(ACTIVE_FILE)).unwrap();
+        fs::remove_file(f.child.join(STATE_FILE)).unwrap();
+        assert!(f.child.join(CONTINUATION_FILE).is_file());
+        prepare(&f.parent, &f.child, RESUME).unwrap();
+        assert!(f.child.join(STATE_FILE).is_file());
     }
 
     #[test]

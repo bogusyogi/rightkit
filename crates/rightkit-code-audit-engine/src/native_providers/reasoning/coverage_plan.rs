@@ -645,7 +645,10 @@ pub fn plan_coverage_with_witnesses(
     let base_tokens = |bundle: &BundleInfo| -> u64 {
         // Present bundles split the non-adjudication budget by relative share,
         // so an absent bundle's share is not wasted.
-        initial_budget * spendable / 10_000 * u64::from(bundle.budget_share_bp) / planned_share
+        let product = u128::from(initial_budget) * u128::from(spendable) / 10_000
+            * u128::from(bundle.budget_share_bp)
+            / u128::from(planned_share);
+        u64::try_from(product).unwrap_or(u64::MAX)
     };
 
     // Union eligible universe per bundle.
@@ -687,7 +690,7 @@ pub fn plan_coverage_with_witnesses(
         // reserve), not at the legacy fixed cap; estimate seats the same way.
         let cap = seat_part_cap_bytes(request.seat_token_budget, members.len(), 0) as u64;
         estimated_seats += bytes.div_ceil(cap.max(1)).max(1);
-        if tokens * 100 > base_tokens(bundle) * COMMIT_PERCENT {
+        if tokens.saturating_mul(100) > base_tokens(bundle).saturating_mul(COMMIT_PERCENT) {
             fits = false;
         }
     }
@@ -806,7 +809,8 @@ pub fn plan_coverage_with_witnesses(
         .sum();
     let output_reserve = super::ingest::dispatch_output_tokens(request.seat_token_budget)
         .saturating_mul(present.len() as u64);
-    if request.seat_token_budget <= SEAT_PACKET_RESERVE_BYTES as u64
+    // Seat tokens are sized as bytes (x4) in seat_part_cap_bytes, so compare bytes.
+    if request.seat_token_budget.saturating_mul(4) <= SEAT_PACKET_RESERVE_BYTES as u64
         || present.len() as u64 + 1 > request.max_total_seats
         || mandatory_tokens.saturating_add(output_reserve) > initial_budget
     {
@@ -866,25 +870,36 @@ pub fn plan_coverage_with_witnesses(
     let surplus: u64 = present
         .iter()
         .map(|bundle| {
-            budget_tokens[bundle.id].saturating_sub(full_cost[bundle.id] * 100 / COMMIT_PERCENT)
+            budget_tokens[bundle.id]
+                .saturating_sub(full_cost[bundle.id].saturating_mul(100) / COMMIT_PERCENT)
         })
         .sum();
     let deficit_share: u64 = present
         .iter()
-        .filter(|bundle| full_cost[bundle.id] * 100 > budget_tokens[bundle.id] * COMMIT_PERCENT)
+        .filter(|bundle| {
+            full_cost[bundle.id].saturating_mul(100)
+                > budget_tokens[bundle.id].saturating_mul(COMMIT_PERCENT)
+        })
         .map(|bundle| u64::from(bundle.budget_share_bp))
         .sum();
     if deficit_share > 0 {
         for bundle in &present {
-            if full_cost[bundle.id] * 100 > budget_tokens[bundle.id] * COMMIT_PERCENT {
-                let share = surplus * u64::from(bundle.budget_share_bp);
+            if full_cost[bundle.id].saturating_mul(100)
+                > budget_tokens[bundle.id].saturating_mul(COMMIT_PERCENT)
+            {
+                let share = surplus.saturating_mul(u64::from(bundle.budget_share_bp));
                 *budget_tokens.get_mut(bundle.id).expect("present bundle") +=
                     share.checked_div(deficit_share).unwrap_or(0);
             }
         }
         for bundle in &present {
-            if full_cost[bundle.id] * 100 <= budget_tokens[bundle.id] * COMMIT_PERCENT {
-                budget_tokens.insert(bundle.id, full_cost[bundle.id] * 100 / COMMIT_PERCENT);
+            if full_cost[bundle.id].saturating_mul(100)
+                <= budget_tokens[bundle.id].saturating_mul(COMMIT_PERCENT)
+            {
+                budget_tokens.insert(
+                    bundle.id,
+                    full_cost[bundle.id].saturating_mul(100) / COMMIT_PERCENT,
+                );
             }
         }
     }

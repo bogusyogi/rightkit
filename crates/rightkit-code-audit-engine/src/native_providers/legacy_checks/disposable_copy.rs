@@ -1439,7 +1439,7 @@ pub(super) async fn execute(
             .configuration
             .get("policyId")
             .and_then(Value::as_str)
-            .unwrap_or("audit")
+            .unwrap_or(crate::execution_policy::POLICY_ID)
             .into(),
         task_id: Some("test".into()),
         executable: command.executable.to_string_lossy().into_owned(),

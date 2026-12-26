@@ -1336,7 +1336,7 @@ pub fn compile_followup(
     // is a self-contained run, so it carries its own facts bound to its plan.
     // It inherits the parent's workspace, scope and network policy and starts
     // with no checks: the variant lens is its only, still pending, provider.
-    let parent_facts = read_json(&parent_run.join("facts.json")).unwrap_or_else(|_| json!({}));
+    let parent_facts = read_json(&parent_run.join("facts.json"))?;
     let facts = json!({
         "schemaVersion": 1,
         "kind": "audit-facts",

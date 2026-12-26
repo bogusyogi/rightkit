@@ -374,6 +374,24 @@ fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+/// Text after the first closing quote of `text`, if the line closes the quote.
+fn quote_tail<'a>(text: &'a str, quote: &str) -> Option<&'a str> {
+    if quote.len() > 1 {
+        return text.find(quote).map(|at| &text[at + quote.len()..]);
+    }
+    let mut escaped = false;
+    for (at, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if quote.starts_with(ch) {
+            return Some(&text[at + ch.len_utf8()..]);
+        }
+    }
+    None
+}
+
 /// True when `text` contains `quote` not preceded by a backslash.
 fn closes_quote(text: &str, quote: &str) -> bool {
     if quote.len() > 1 {
@@ -536,6 +554,7 @@ pub fn redact_lines(text: &str) -> Vec<RedLine> {
                     let mut end = limit;
                     for (offset, candidate) in lines[index + 1..limit].iter().enumerate() {
                         if closes_quote(candidate, quote) {
+                            // The closing line is part of this block; its tail is emitted below.
                             end = index + 2 + offset;
                             break;
                         }
@@ -568,13 +587,33 @@ pub fn redact_lines(text: &str) -> Vec<RedLine> {
                 end: number,
                 kind: RedKind::MultilineFirst,
             });
-            let body = body_end - (index + 1);
+            // Code after the closing quote on the terminator line stays reviewable.
+            let total = body_end - (index + 1);
+            let tail = match &terminator {
+                Terminator::Quote(quote) if body_end > index + 1 => {
+                    quote_tail(lines[body_end - 1], quote)
+                        .map(str::trim)
+                        // Text joined to the closing quote may be more of the secret: not shown.
+                        .filter(|rest| rest.starts_with([';', ',', ')', ']', '}']))
+                }
+                _ => None,
+            };
+            let body = if tail.is_some() { total - 1 } else { total };
             if body > 0 {
                 out.push(RedLine {
                     text: format!("[REDACTED MULTILINE SECRET {body} lines]"),
                     start: number + 1,
                     end: number + body,
                     kind: RedKind::MultilineBody,
+                });
+            }
+            if let Some(rest) = tail {
+                let (text, hit) = redact_secrets(rest);
+                out.push(RedLine {
+                    text,
+                    start: number + total,
+                    end: number + total,
+                    kind: if hit { RedKind::Token } else { RedKind::Plain },
                 });
             }
             index = body_end;
@@ -1655,6 +1694,17 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(full, content).unwrap();
+    }
+
+    #[test]
+    fn code_after_a_triple_quoted_secret_terminator_stays_reviewable() {
+        let text = "password = \"\"\"\nhunter2\n\"\"\"; run_cmd(arg);\nnext_line();";
+        let rendered: Vec<String> = redact_lines(text)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert!(rendered.iter().any(|line| line.contains("run_cmd(arg)")));
+        assert!(!rendered.iter().any(|line| line.contains("hunter2")));
     }
 
     #[test]

@@ -164,6 +164,11 @@ pub fn source_files(
     let mut gaps = Vec::new();
     for entry in &denominator.entries {
         let path = input.root.join(&entry.path);
+        // A link may point outside the frozen root, so its bytes are never the digested ones.
+        if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            gaps.push(format!("source-symlink-unread:{}", entry.path));
+            continue;
+        }
         match std::fs::read_to_string(&path) {
             Ok(text) => files.push((entry.clone(), text)),
             Err(error) => gaps.push(format!("source-unavailable:{}:{error}", entry.path)),
