@@ -15,7 +15,10 @@ private actor RecordingCenter: LocalNotificationCenter {
         return true
     }
 
-    func add(_ request: UNNotificationRequest) async throws { added.append(request.identifier) }
+    // The request is not Sendable, so only its identifier crosses into the actor.
+    nonisolated func add(_ request: UNNotificationRequest) async throws { await record(request.identifier) }
+
+    private func record(_ identifier: String) { added.append(identifier) }
 
     func authorizationStatus() async -> UNAuthorizationStatus { status }
 }

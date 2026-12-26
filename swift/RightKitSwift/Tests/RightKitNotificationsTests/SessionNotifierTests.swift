@@ -8,9 +8,12 @@ private actor ContentCenter: LocalNotificationCenter {
 
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
 
-    func add(_ request: UNNotificationRequest) async throws {
-        posted.append([request.identifier, request.content.title, request.content.body])
+    // The request is not Sendable, so only its texts cross into the actor.
+    nonisolated func add(_ request: UNNotificationRequest) async throws {
+        await record([request.identifier, request.content.title, request.content.body])
     }
+
+    private func record(_ texts: [String]) { posted.append(texts) }
 
     func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
 }
