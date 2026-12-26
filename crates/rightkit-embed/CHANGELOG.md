@@ -14,6 +14,8 @@
 - **Fixed:** `cosine_similarity` accumulates in f64, so large components do not give NaN. Not compiled.
 
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+- A failed parity-cache save no longer leaves a temporary file in the cache folder. Not compiled. Not compiled.
+- Nearest-vector queries keep only the best rows instead of sorting every stored row. Not compiled. Not compiled.
 
 ## 0.7.2
 

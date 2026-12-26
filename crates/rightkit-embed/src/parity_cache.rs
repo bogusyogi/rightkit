@@ -250,10 +250,13 @@ pub(crate) fn write(
     let temp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
     let body =
         serde_json::to_string_pretty(&encode(key, verdict)).map_err(std::io::Error::other)?;
-    std::fs::write(&temp, body)?;
-    std::fs::rename(&temp, &path).inspect_err(|_| {
+    let stored = std::fs::write(&temp, body).and_then(|()| std::fs::rename(&temp, &path));
+    if stored.is_err() {
+        // A write can fail after the temp file exists (a full disk, for example).
+        // Both steps clean up, so no temp file is left behind.
         let _ = std::fs::remove_file(&temp);
-    })
+    }
+    stored
 }
 
 #[cfg(test)]

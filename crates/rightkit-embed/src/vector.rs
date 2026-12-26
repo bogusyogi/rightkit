@@ -129,6 +129,31 @@ pub struct Nearest {
     pub vector: Vec<f32>,
 }
 
+/// Best-first order of query results: higher score first, then the smaller key.
+fn nearest_order(left: &Nearest, right: &Nearest) -> std::cmp::Ordering {
+    right
+        .score
+        .total_cmp(&left.score)
+        .then_with(|| left.key.cmp(&right.key))
+}
+
+/// Keeps the best `limit` candidates, trimmed whenever the buffer reaches twice `limit`, so a
+/// scan does not hold every row. `limit` must be at least 1.
+fn keep_best(best: &mut Vec<Nearest>, candidate: Nearest, limit: usize) {
+    best.push(candidate);
+    if best.len() > limit.saturating_mul(2) {
+        best.select_nth_unstable_by(limit - 1, nearest_order);
+        best.truncate(limit);
+    }
+}
+
+/// Sorts the kept candidates best first and keeps `limit` of them.
+fn finish_best(mut best: Vec<Nearest>, limit: usize) -> Vec<Nearest> {
+    best.sort_by(nearest_order);
+    best.truncate(limit);
+    best
+}
+
 /// Fold a bootstrap failure into the existing error type (keeps `VectorError` exhaustive
 /// for callers): SQLite errors pass through; filesystem/bootstrap errors surface as
 /// `SQLITE_CANTOPEN` with the message attached.
@@ -272,7 +297,7 @@ impl VectorStore {
             let bytes: Vec<u8> = row.get(2)?;
             Ok((key, dimensions, bytes))
         })?;
-        let mut candidates = Vec::new();
+        let mut best: Vec<Nearest> = Vec::new();
         for row in rows {
             let (key, dimensions, bytes) = row?;
             if dimensions != self.dimension as i64 {
@@ -280,20 +305,14 @@ impl VectorStore {
             }
             let vector = decode(&bytes, self.dimension)
                 .map_err(|_| VectorError::Malformed { key: key.clone() })?;
-            candidates.push(Nearest {
+            let candidate = Nearest {
                 score: cosine_similarity(query, &vector),
                 key,
                 vector,
-            });
+            };
+            keep_best(&mut best, candidate, limit);
         }
-        candidates.sort_by(|left, right| {
-            right
-                .score
-                .total_cmp(&left.score)
-                .then_with(|| left.key.cmp(&right.key))
-        });
-        candidates.truncate(limit);
-        Ok(candidates)
+        Ok(finish_best(best, limit))
     }
 
     /// Snapshot of every vector stored for `model_id`, quantised to int8 and held in memory.
@@ -497,7 +516,7 @@ impl VectorStore {
                 row.get::<_, Vec<u8>>(2)?,
             ))
         })?;
-        let mut candidates = Vec::new();
+        let mut best: Vec<Nearest> = Vec::new();
         for row in rows {
             let (key, dimensions, bytes) = row?;
             if dimensions != self.dimension as i64 {
@@ -505,20 +524,14 @@ impl VectorStore {
             }
             let vector = decode(&bytes, self.dimension)
                 .map_err(|_| VectorError::Malformed { key: key.clone() })?;
-            candidates.push(Nearest {
+            let candidate = Nearest {
                 score: cosine_similarity(query, &vector),
                 key,
                 vector,
-            });
+            };
+            keep_best(&mut best, candidate, limit);
         }
-        candidates.sort_by(|left, right| {
-            right
-                .score
-                .total_cmp(&left.score)
-                .then_with(|| left.key.cmp(&right.key))
-        });
-        candidates.truncate(limit);
-        Ok(candidates)
+        Ok(finish_best(best, limit))
     }
 
     /// The number of distinct stored identities.
@@ -597,7 +610,7 @@ fn decode(bytes: &[u8], dimension: usize) -> Result<Vec<f32>, ()> {
 
 #[cfg(test)]
 mod get_score_tests {
-    use super::VectorStore;
+    use super::{finish_best, keep_best, nearest_order, Nearest, VectorStore};
 
     #[test]
     fn get_reports_no_similarity_score() {
@@ -606,5 +619,25 @@ mod get_score_tests {
         let found = store.get("k").unwrap().unwrap();
         assert_eq!(found.vector, vec![1.0, 0.0]);
         assert!(found.score.is_nan());
+    }
+
+    #[test]
+    fn bounded_selection_keeps_the_same_top_rows_as_a_full_sort() {
+        // Scores repeat, so the key tie-break decides several of the kept rows.
+        let make = |i: u32| Nearest {
+            key: format!("k{:03}", (i * 37) % 200),
+            score: ((i * 7) % 11) as f32,
+            vector: Vec::new(),
+        };
+        let mut sorted: Vec<Nearest> = (0..200u32).map(make).collect();
+        sorted.sort_by(nearest_order);
+        sorted.truncate(5);
+        let mut best = Vec::new();
+        for i in 0..200u32 {
+            keep_best(&mut best, make(i), 5);
+        }
+        let kept = finish_best(best, 5);
+        let keys = |rows: &[Nearest]| rows.iter().map(|n| n.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&kept), keys(&sorted));
     }
 }
