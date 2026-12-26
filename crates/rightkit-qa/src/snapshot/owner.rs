@@ -460,12 +460,11 @@ fn operate_with<T>(
         // The handle owns only this launch's process group / Job Object. Never kill by name.
         let _ = crate::process::terminate_bounded(&mut child);
     }
-    let result = if schema == OWNER_SCHEMA {
+    if schema == OWNER_SCHEMA {
         result.map_err(|Error(message)| Error(with_owner_stderr(message, &stderr_file)))
     } else {
         result
-    };
-    result
+    }
 }
 
 /// Deletes the owner token file when dropped.

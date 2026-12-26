@@ -692,13 +692,13 @@ mod tests {
         );
         assert!(matrix.validate().is_ok());
 
-        // Deserialisation does not run `add`, so validate must catch duplicates there.
+        // Loading refuses a repeated id by itself.
         let json = r#"{"rules":[
             {"id":"x","scope":{"kind":"project","name":"p1"},"effect":{"parameter":"pad_before_ms","value":{"type":"int","value":1}},"provenance":{"set_by":"a","set_at":"t"}},
             {"id":"x","scope":{"kind":"project","name":"p1"},"effect":{"parameter":"pad_after_ms","value":{"type":"int","value":2}},"provenance":{"set_by":"a","set_at":"t"}}
         ]}"#;
-        let loaded: RuleMatrix = serde_json::from_str(json).unwrap();
-        assert_eq!(loaded.validate(), Err(RuleError::DuplicateId("x".into())));
+        let refused = serde_json::from_str::<RuleMatrix>(json).unwrap_err();
+        assert_eq!(refused.to_string(), "rule x is defined twice");
     }
 
     #[test]

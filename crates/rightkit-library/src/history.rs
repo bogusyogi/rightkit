@@ -2025,6 +2025,8 @@ mod tests {
             .get("0123abcd")
             .unwrap()
             .and_then(|rec| rec.media_path);
+        // Windows does not remove a folder whose database is open.
+        drop(store);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(kept, Some(media.to_string_lossy().to_string()));
     }
