@@ -2,6 +2,15 @@
 
 ## 0.3.0
 
+- Fixed: a subagent row prints its state once, not twice. Not compiled.
+- Fixed: a file named with a backslash on macOS or Linux is inserted as named; only Windows turns `\` into `/`. Not compiled.
+- Fixed: pasted text with an unterminated `ESC [` keeps the text after it. Not compiled.
+- Fixed: live shell output no longer shows U+FFFD for a character split across two reads. Not compiled.
+- Fixed: a shell command whose waiter thread ended without a result is finished, not polled forever. Not compiled.
+- Fixed: a long draft is no longer copied on each keystroke for undo when it is over the undo limit. Not compiled.
+- Fixed: the running-hint fit uses the same width as the cursor column. Not compiled.
+- Fixed: a wrap warning no longer writes the transcript line to the log. Not compiled.
+
 - **Fixed** (not compiled): a pull request with no check run is no longer shown as "checks passing".
 - Approval card: nothing in its body is left out or cut at the right edge (command, diff, paths, reasons, the "always" rule); a body taller than the card moves with PageUp and PageDown, and allow is off until its last row has been on screen. Not compiled.
 - In "Show / hide models", Space on a searched list did nothing or flipped a model the wrong way; it now flips the row shown. Not compiled.

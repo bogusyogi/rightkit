@@ -391,8 +391,9 @@ fn map_owned_wrapped_line_to_range(
             continue;
         }
 
+        // The line text can hold tool output or pasted secrets, so only its length is logged.
         tracing::warn!(
-            wrapped = %wrapped,
+            wrapped_len = wrapped.len(),
             cursor,
             end,
             "wrap_ranges: could not fully map owned line; returning partial source range"

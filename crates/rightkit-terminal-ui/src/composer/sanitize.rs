@@ -22,6 +22,8 @@ pub(crate) fn sanitize_user_text(text: Cow<'_, str>) -> Cow<'_, str> {
                 sequence
                     .split_once(|ch: char| ('@'..='~').contains(&ch))
                     .map(|(_, tail)| tail)
+                    // An unterminated sequence drops only its ESC and '['.
+                    .or(Some(sequence))
             } else {
                 Some(suffix)
             };
@@ -63,5 +65,17 @@ pub(crate) fn sanitize_user_text(text: Cow<'_, str>) -> Cow<'_, str> {
                 Cow::Owned(text)
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_user_text;
+    use std::borrow::Cow;
+
+    #[test]
+    fn unterminated_csi_keeps_the_text_after_it() {
+        let out = sanitize_user_text(Cow::Owned("x\u{1b}[ 12 34".to_string()));
+        assert_eq!(out, "x 12 34");
     }
 }

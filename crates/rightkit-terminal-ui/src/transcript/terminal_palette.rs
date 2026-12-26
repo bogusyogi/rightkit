@@ -142,7 +142,7 @@ mod imp {
         cache.get_or_init_with(query_default_colors)
     }
 
-    /// Queries terminal default colors through the bounded startup probe path.
+    /// No probe is sent: the host owns terminal input, so this always returns `None` and callers use their fallback.
     ///
     /// The palette cache treats `None` as an attempted-but-unavailable result, so this function
     /// collapses I/O errors and missing responses into the same fallback path used for terminals

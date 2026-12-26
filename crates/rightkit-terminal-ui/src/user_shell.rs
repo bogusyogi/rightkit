@@ -215,8 +215,14 @@ impl ShellJob {
     pub fn take_new_output(&self) -> String {
         let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         let start = shared.delivered.min(shared.output.len());
-        let text = String::from_utf8_lossy(&shared.output[start..]).replace('\r', "");
-        shared.delivered = shared.output.len();
+        let bytes = &shared.output[start..];
+        // A character split by a read boundary waits for the read that completes it.
+        let end = match std::str::from_utf8(bytes) {
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            _ => bytes.len(),
+        };
+        let text = String::from_utf8_lossy(&bytes[..end]).replace('\r', "");
+        shared.delivered = start + end;
         text
     }
 
@@ -224,12 +230,17 @@ impl ShellJob {
     pub fn try_finish(&self) -> Option<ShellRun> {
         let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
         if finished.is_none() {
-            let (exit_code, timed_out, cancelled) = self
+            // A waiter that ended without reporting (a panic) is a run with no exit status.
+            let (exit_code, timed_out, cancelled) = match self
                 .done
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .try_recv()
-                .ok()?;
+            {
+                Ok(run) => run,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => (None, false, false),
+            };
             let shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             *finished = Some(ShellRun {
                 exit_code,
@@ -378,6 +389,35 @@ pub fn frame_with_pending_context(prompt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_output_keeps_a_character_split_across_reads_whole() {
+        let (_tx, done) = std::sync::mpsc::channel();
+        let job = ShellJob {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            cancel: Arc::new(AtomicBool::new(false)),
+            done: Mutex::new(done),
+            finished: Mutex::new(None),
+        };
+        push_output(&job.shared, &[0xC3]);
+        let first = job.take_new_output();
+        push_output(&job.shared, &[0xA9]);
+        let second = job.take_new_output();
+        assert_eq!(format!("{first}{second}"), "é");
+    }
+
+    #[test]
+    fn a_waiter_that_ended_without_reporting_finishes_the_run() {
+        let (tx, done) = std::sync::mpsc::channel::<(Option<i32>, bool, bool)>();
+        let job = ShellJob {
+            shared: Arc::new(Mutex::new(Shared::default())),
+            cancel: Arc::new(AtomicBool::new(false)),
+            done: Mutex::new(done),
+            finished: Mutex::new(None),
+        };
+        drop(tx);
+        assert!(job.try_finish().is_some());
+    }
 
     #[cfg(unix)]
     #[test]

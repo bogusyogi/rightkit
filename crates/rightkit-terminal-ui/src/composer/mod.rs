@@ -1318,7 +1318,11 @@ impl Composer {
                     };
                 };
 
-                let sel_path = sel.to_string_lossy().replace('\\', "/");
+                let sel_path = if cfg!(windows) {
+                    sel.to_string_lossy().replace('\\', "/")
+                } else {
+                    sel.to_string_lossy().into_owned()
+                };
                 if let Some((token_range, _)) =
                     self.current_editable_at_token_range_with_options(/*allow_empty*/ false)
                 {
@@ -1799,7 +1803,7 @@ impl Composer {
         if !self.slash_commands_enabled() || self.draft.is_bash_mode {
             return;
         }
-        let text = self.draft.textarea.text().to_string();
+        let text = self.draft.textarea.text();
         let first_line_end = text.find('\n').unwrap_or(text.len());
         let first_line = &text[..first_line_end];
         let cursor = self.draft.textarea.cursor();
@@ -1807,7 +1811,7 @@ impl Composer {
         let mut has_desired = false;
         let mut stale_ranges = Vec::new();
         for elem in self.draft.textarea.text_elements() {
-            let Some(payload) = elem.placeholder(&text) else {
+            let Some(payload) = elem.placeholder(text) else {
                 continue;
             };
             if payload.strip_prefix('/').is_none() {
@@ -2252,6 +2256,10 @@ impl Composer {
         {
             self.flush_pending_input();
         }
+        // The snapshot's text is at least the textarea text, so a larger text is never kept.
+        if self.draft.textarea.text().len() > MAX_PLAIN_UNDO_BYTES {
+            return None;
+        }
         let snapshot = self.snapshot_draft();
         (snapshot.vim_history_bytes() <= MAX_PLAIN_UNDO_BYTES).then_some(snapshot)
     }
@@ -2471,8 +2479,8 @@ impl Component for Composer {
             );
         } else if self.streaming && !self.current_text().contains('\n') {
             // What the keys do right now, on the right of a one-line draft.
-            let used = crate::transcript::wrap::display_width(&self.current_text());
-            let hint_width = crate::transcript::wrap::display_width(RUNNING_HINT);
+            let used = width::display_width(&self.current_text());
+            let hint_width = width::display_width(RUNNING_HINT);
             if used + hint_width + 3 <= usize::from(textarea_area.width) {
                 ratatui::widgets::Widget::render(
                     Line::from(Span::styled(RUNNING_HINT, dim_style)),

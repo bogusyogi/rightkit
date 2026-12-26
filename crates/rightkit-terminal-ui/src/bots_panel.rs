@@ -198,6 +198,22 @@ impl LiveSubagentsPanel {
     }
 }
 
+/// One subagent row. The activity is left out when it only repeats the state label.
+fn agent_row(agent: &LiveAgentProjection, marker: &str) -> String {
+    let label = if agent.role.is_empty() {
+        &agent.name
+    } else {
+        &agent.role
+    };
+    let mut parts = vec![agent.model.clone()];
+    if agent.activity != agent.status {
+        parts.push(agent.activity.clone());
+    }
+    parts.push(agent.elapsed.clone());
+    parts.push(agent.status.clone());
+    format!("🤖 {marker}{label} · {}", parts.join(" · "))
+}
+
 impl Component for LiveSubagentsPanel {
     fn render(&mut self, frame: &mut dyn crate::component::RenderFrame, area: Rect, theme: &Theme) {
         if self.is_empty() {
@@ -209,15 +225,7 @@ impl Component for LiveSubagentsPanel {
             .enumerate()
             .map(|(index, agent)| {
                 let marker = if index == self.selected { "› " } else { "  " };
-                let label = if agent.role.is_empty() {
-                    &agent.name
-                } else {
-                    &agent.role
-                };
-                ListItem::new(format!(
-                    "🤖 {marker}{label} · {} · {} · {} · {}",
-                    agent.model, agent.activity, agent.elapsed, agent.status
-                ))
+                ListItem::new(agent_row(agent, marker))
             })
             .collect();
         for (index, row) in self.running.iter().enumerate() {
@@ -463,6 +471,21 @@ mod tests {
             next_run: Some("tomorrow".into()),
         }]);
         assert_eq!(panel.selected().unwrap().id, "reviewer");
+    }
+
+    #[test]
+    fn agent_row_names_the_state_once() {
+        let agent = LiveAgentProjection {
+            id: AgentId("agent-1".into()),
+            name: "reviewer".into(),
+            status: "running".into(),
+            role: "reviewer".into(),
+            model: "fixture-model".into(),
+            elapsed: "7s".into(),
+            activity: "running".into(),
+        };
+        let row = agent_row(&agent, "");
+        assert_eq!(row.matches("running").count(), 1, "{row}");
     }
 
     #[test]
