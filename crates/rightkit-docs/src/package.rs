@@ -108,7 +108,10 @@ fn active_content_type(content_type: &str) -> Option<&'static str> {
 /// relationship type (or a target the filename heuristics refuse once normalized), or a
 /// `[Content_Types].xml` entry with an active-content type.
 /// `Err` for broken markup: a part that cannot be read is never taken as declaring nothing.
-fn declared_active_content(name: &str, data: &[u8]) -> Result<Option<&'static str>, String> {
+fn declared_active_content(
+    name: &str,
+    data: &[u8],
+) -> std::result::Result<Option<&'static str>, String> {
     use quick_xml::events::Event;
     let lower = name.to_ascii_lowercase();
     let is_rels = lower.ends_with(".rels");

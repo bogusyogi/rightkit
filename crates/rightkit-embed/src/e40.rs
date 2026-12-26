@@ -880,6 +880,9 @@ impl E40SessionProfile {
     }
 }
 
+/// Built sessions by `(batch, length)`; each is locked on its own while it runs.
+type SessionMap = BTreeMap<(usize, usize), Arc<Mutex<Session>>>;
+
 /// The graphs of one bundle on one provider, with the shared token table: the five batch-1
 /// graphs and, when the bundle ships them, the static batch-N ingest graphs.
 pub(crate) struct E40Engine {
@@ -892,7 +895,7 @@ pub(crate) struct E40Engine {
     /// Largest ingest batch used (the configured cap, 4 or 8).
     ingest_cap: usize,
     /// Built sessions by `(batch, length)`.
-    sessions: Mutex<BTreeMap<(usize, usize), Arc<Mutex<Session>>>>,
+    sessions: Mutex<SessionMap>,
     log: Arc<SessionLog>,
 }
 

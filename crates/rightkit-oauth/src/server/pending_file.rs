@@ -150,11 +150,11 @@ fn read_record(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, ServerAuthErro
     Ok(Some(bytes))
 }
 
+/// The first bytes of a record, with the record's whole length.
+type RecordHead = (Zeroizing<Vec<u8>>, u64);
+
 /// Read at most `limit` bytes of a record, and return the record's whole length with them.
-fn read_head(
-    path: &Path,
-    limit: u64,
-) -> Result<Option<(Zeroizing<Vec<u8>>, u64)>, ServerAuthError> {
+fn read_head(path: &Path, limit: u64) -> Result<Option<RecordHead>, ServerAuthError> {
     #[cfg(unix)]
     let opened = super::store::open_existing_private_file(path);
     #[cfg(not(unix))]

@@ -607,6 +607,7 @@ mod tests {
                 db,
                 bundled,
                 system_rows: std::sync::OnceLock::new(),
+                system_bytes: Mutex::new(BTreeMap::new()),
             }
         }
     }

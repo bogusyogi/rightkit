@@ -164,6 +164,7 @@ impl FixtureServer {
             .is_some_and(|task| !task.is_finished())
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn permitted_urls(&self) -> Arc<HashSet<String>> {
         Arc::clone(&self.permitted)
     }
