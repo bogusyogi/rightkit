@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.1
+- Breaking: removed the `clipboard` module, `desktop_mac::read_clipboard` and `desktop_mac::copy_clipboard`. No app used them; the Go package `qa/go/clipboard` has the checks. 0.11 is not published yet, so its number covers this.
 
 ## 0.11.0
 - Fix, not compiled or run: the Windows `models-cache` is rebuilt when the store changed under the same names or the app under test wrote into the cache (`models-cache.key` records both).

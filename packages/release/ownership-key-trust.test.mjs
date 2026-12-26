@@ -287,7 +287,7 @@ test("seeded ownership-repositories.json validates; the default policy carries n
     ["https://github.com/bogusyogi/mailright", "private"],
     ["https://github.com/bogusyogi/rightsites", "private"],
     ["https://github.com/bogusyogi/scraperight", "private"],
-    ["https://github.com/bogusyogi/viewright", "private"],
+    ["https://github.com/orthic-labs/viewright", "public"],
     ["https://github.com/bogusyogi/voiceright", "private"],
     ["https://github.com/bogusyogi/postright", "private"],
     ["https://github.com/orthic-labs/cockpit", "public"],
