@@ -273,7 +273,15 @@ impl Service<'_> {
         store::save(&self.dir()?, state, self.config.view_intro).map_err(store_refusal)
     }
 
+    /// Loads the profile and saves the entries that just became stale. Takes `CHANGE`, so that save cannot
+    /// overwrite an answer that landed in between.
     fn load_current(&self, now: i64) -> Result<ProfileState> {
+        let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
+        self.load_marked(now)
+    }
+
+    /// As [`Self::load_current`], for a caller that already holds `CHANGE`.
+    fn load_marked(&self, now: i64) -> Result<ProfileState> {
         let mut state = self.load()?;
         let today = Date::from_days(crate::flow::now_days(now));
         if !state.mark_stale(today, now).is_empty() {
@@ -340,7 +348,7 @@ impl Service<'_> {
             sensitivity: Sensitivity::Ordinary,
         };
         let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut state = self.load_current(now)?;
+        let mut state = self.load_marked(now)?;
         let was_rejected = state.is_rejected(proposal.area, &proposal.key, &proposal.value);
         let outcome = state.propose(proposal, now).map_err(rejected)?;
         let answer = match outcome {
@@ -376,21 +384,21 @@ impl Service<'_> {
         let id = need(params, "proposalId")?;
         let request = need(params, "request")?;
         let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut state = self.load_current(now)?;
+        let state = self.load_marked(now)?;
         let proposal = state
             .proposals
             .get(id)
             .ok_or_else(|| Refusal::new("not_found", "no such proposal"))?;
         let (bind, summary) = approval_facts(id, proposal);
         let area = proposal.area;
-        self.host
-            .take_approval(self.config.approval_tool, &bind, request, &summary)?;
         let review_by = Some(review_date(area, now));
         let owner = owner_proof(format!("approval:{request}"), now);
-        let outcome = state
-            .confirm(id, &owner, review_by, now)
-            .map_err(rejected)?;
-        self.save(&state)?;
+        // Confirmed on a copy first, so a refusal here does not spend the owner's approval.
+        let mut next = state.clone();
+        let outcome = next.confirm(id, &owner, review_by, now).map_err(rejected)?;
+        self.host
+            .take_approval(self.config.approval_tool, &bind, request, &summary)?;
+        self.save(&next)?;
         Ok(json!({ "confirmed": true, "outcome": set_outcome_name(outcome) }))
     }
 
@@ -427,7 +435,7 @@ impl Service<'_> {
         };
         let owner = owner_proof(format!("owner-ui:{label}:{now}"), now);
         let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut state = self.load_current(now)?;
+        let mut state = self.load_marked(now)?;
         let outcome = state.set_by_owner(input, &owner, now).map_err(rejected)?;
         self.save(&state)?;
         Ok(json!({ "saved": true, "outcome": set_outcome_name(outcome) }))
@@ -516,5 +524,94 @@ mod tests {
         for label in ["cli", "", "hub-other"] {
             assert!(!owner.answers(label) && !owner.rejects(label), "{label}");
         }
+    }
+
+    /// A host with a state folder that counts the approvals it spends.
+    struct Folder {
+        dir: PathBuf,
+        spent: std::cell::Cell<usize>,
+    }
+
+    impl Host for Folder {
+        fn dir(&self) -> Option<PathBuf> {
+            Some(self.dir.clone())
+        }
+        fn access(&self) -> Access {
+            Access {
+                enabled: true,
+                switches: Switches::default(),
+                denied: None,
+            }
+        }
+        fn request_approval(&self, _: &str, _: &str, _: &str) -> Result<String> {
+            Err(Refusal::new("unused", ""))
+        }
+        fn take_approval(&self, _: &str, _: &str, _: &str, _: &str) -> Result<()> {
+            self.spent.set(self.spent.get() + 1);
+            Ok(())
+        }
+        fn specialist_areas(&self, _: &str) -> Result<(Vec<String>, bool)> {
+            Err(Refusal::new("unused", ""))
+        }
+    }
+
+    #[test]
+    fn a_commit_the_profile_refuses_does_not_spend_the_approval() {
+        use crate::entry::{entry_id, Source, State};
+        use crate::profile::proposal_id;
+
+        let dir = std::env::temp_dir().join(format!(
+            "rightkit-profile-commit-refusal-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let proposal = Entry {
+            id: entry_id(Area::Work, "role"),
+            area: Area::Work,
+            key: "role".to_owned(),
+            value: "Engineer".to_owned(),
+            source: Source::Mail,
+            source_ref: String::new(),
+            true_from: None,
+            state: State::Proposed,
+            sensitivity: Sensitivity::Ordinary,
+            review_by: None,
+            created_at: 1,
+            updated_at: 1,
+            history: Vec::new(),
+            confirmation: None,
+        };
+        let key = proposal_id(&proposal.id, &proposal.value);
+        let mut state = ProfileState::default();
+        state.proposals.insert(key.clone(), proposal);
+        store::save(&dir, &state, "").expect("save");
+
+        let folder = Folder {
+            dir: dir.clone(),
+            spent: std::cell::Cell::new(0),
+        };
+        let service = Service {
+            host: &folder,
+            config: ServiceConfig {
+                approval_tool: "",
+                view_intro: "",
+                no_state_folder: "",
+                owner: OwnerSurfaces {
+                    hub: "hub",
+                    notch: "notch",
+                    phone: "phone",
+                },
+                answer_refused: "",
+                reject_refused: "",
+                templates: &Vec::new,
+            },
+        };
+        // An approval reference longer than the profile accepts: the confirmation is refused.
+        let request = "r".repeat(200);
+        let params = json!({ "proposalId": key, "request": request });
+        let refused = service.call("hub", "profile.confirm.commit", &params);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(refused.is_err());
+        assert_eq!(folder.spent.get(), 0);
     }
 }

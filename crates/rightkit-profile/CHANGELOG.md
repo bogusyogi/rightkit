@@ -7,6 +7,9 @@
 - `cli`: the `profile card` and `profile propose` options as request params, from the app; written, not compiled.
 
 - Additive, from Prana. The `service` module: the `profile.*` methods, sync rows and card text over an app's profile folder. The app implements `Host` (folder, switches, owner approval, specialist grants) and passes its wording, client labels and interview questions (`ServiceConfig`).
+- A synced profile row that the profile file would refuse is no longer accepted, so it cannot make the profile unreadable. Not compiled.
+- Status and card calls no longer race an owner's answer when they save stale marks. Not compiled.
+- A profile confirmation that the profile refuses no longer uses up the owner's approval. Not compiled.
 
 ## 0.1.2
 

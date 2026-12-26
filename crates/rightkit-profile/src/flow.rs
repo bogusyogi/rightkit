@@ -6,7 +6,7 @@
 use crate::area::Area;
 use crate::entry::{entry_id, Entry, Source, State};
 use crate::interview::{QuestionTemplate, Reason};
-use crate::neutral::check_rejection;
+use crate::neutral::{check_line, check_rejection, Kind};
 use crate::profile::{proposal_id, ProfileState, Rejected, SetOutcome};
 use crate::sync_row::entry_json;
 use rightkit_time::civil_from_days;
@@ -173,7 +173,13 @@ pub fn valid_remote(kind: &str, key: &str, entry: &Entry) -> bool {
         }
         _ => false,
     };
-    id_ok && shape_ok && entry.sensitivity >= entry.area.floor()
+    // The checks `store::load` applies, so a row that lands can always be saved and read back.
+    let line_ok = match kind {
+        "entry" => check_line(Kind::Entry, entry).is_ok(),
+        "proposal" => check_line(Kind::Proposal, entry).is_ok(),
+        _ => false,
+    };
+    id_ok && shape_ok && line_ok && entry.sensitivity >= entry.area.floor()
 }
 
 /// Lands rows that came from another of the owner's computers. A remote entry replaces the local one only when it is
@@ -262,4 +268,42 @@ pub fn remove_by_target(
         .rejected
         .retain(|key, _| derive("rejection", key) != target);
     state.entries.len() + state.proposals.len() + state.rejected.len() != before
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entry::{OwnerConfirmation, Sensitivity};
+
+    #[test]
+    fn a_synced_row_that_the_store_would_refuse_does_not_land() {
+        let entry = Entry {
+            id: entry_id(Area::Identity, "name"),
+            area: Area::Identity,
+            key: "name".to_owned(),
+            value: "Ada".to_owned(),
+            source: Source::Owner,
+            source_ref: String::new(),
+            true_from: None,
+            state: State::Confirmed,
+            sensitivity: Sensitivity::Ordinary,
+            review_by: Some("2026-13-45".to_owned()),
+            created_at: 1,
+            updated_at: 1,
+            history: Vec::new(),
+            confirmation: Some(OwnerConfirmation {
+                reference: "chat:1".to_owned(),
+                confirmed_at: 1,
+            }),
+        };
+        let row = serde_json::to_vec(&json!({
+            "kind": "entry",
+            "key": entry.id,
+            "entry": entry,
+        }))
+        .expect("row");
+        let mut state = ProfileState::default();
+        assert!(!apply_remote(&mut state, &[row]));
+        assert!(state.entries.is_empty());
+    }
 }
