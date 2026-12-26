@@ -4,6 +4,7 @@
 //! and never promoted to ProviderResult findings.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rightkit_evidence_contracts::ProviderStatus;
@@ -587,7 +588,16 @@ pub fn execute(
 ) -> Result<rightkit_evidence_contracts::ProviderResult, crate::error::AuditError> {
     let selected = denominator(input)?;
     let (files, mut gaps) = source_files(input, &selected);
-    let analysis = framework_analysis(input, &selected, &files, &gaps);
+    // A panicking analysis is a failed suite, as in the candidate suites (candidate_suites.rs).
+    let analysis = match catch_unwind(AssertUnwindSafe(|| {
+        framework_analysis(input, &selected, &files, &gaps)
+    })) {
+        Ok(value) => value,
+        Err(_) => {
+            gaps.push("framework-suite-failed".into());
+            Value::Null
+        }
+    };
     if selected.entries.is_empty() {
         gaps.push("framework-denominator-zero".into());
     }
