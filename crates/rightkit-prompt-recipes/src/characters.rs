@@ -88,6 +88,19 @@ fn embedded(src: &str) -> Value {
     serde_json::from_str(src).expect("embedded characters data is valid JSON")
 }
 
+/// The base-model table, parsed once: it is read per LoRA.
+fn base_models() -> &'static Value {
+    static BASE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| embedded(BASE_MODELS))
+}
+
+/// The studio image-model table, parsed once: it is read per catalogue entry.
+#[cfg(feature = "commands")]
+fn image_models() -> &'static Value {
+    static IMAGES: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    IMAGES.get_or_init(|| embedded(IMAGE_MODELS))
+}
+
 #[cfg(feature = "commands")]
 fn io(e: std::io::Error) -> RecipeError {
     store::io_err(e).into()
@@ -124,8 +137,9 @@ fn write_json(path: &Path, v: &Value) -> RecipeResult<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
-    rightkit_fs::atomic_write(path, &serde_json::to_vec_pretty(v).unwrap_or_default())
-        .map_err(|e| io(std::io::Error::other(e)))
+    // A failed serialisation must leave the record that is already on disk untouched.
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| io(std::io::Error::other(e)))?;
+    rightkit_fs::atomic_write(path, &bytes).map_err(|e| io(std::io::Error::other(e)))
 }
 
 #[cfg(feature = "commands")]
@@ -138,7 +152,7 @@ fn read_json(path: &Path) -> Option<Value> {
 // ---------------------------------------------------------------------------
 
 pub fn known_base_models() -> Vec<String> {
-    embedded(BASE_MODELS)["base_models"]
+    base_models()["base_models"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -198,7 +212,7 @@ pub fn normalize_lora_weights(loras: &[Value], selected_base: &str) -> RecipeRes
 
 #[cfg(feature = "commands")]
 fn model_entry(provider: &str, model: &str) -> Option<Value> {
-    embedded(IMAGE_MODELS)["models"]
+    image_models()["models"]
         .get(format!("{provider}/{model}"))
         .cloned()
 }
@@ -285,7 +299,7 @@ fn reference_capable_routes() -> Vec<String> {
 /// studio facts (LoRA base model); whether a route is served is the engine's answer, and a table that
 /// claims otherwise is reported here, never silently picked. Empty when they agree.
 pub fn route_inconsistencies() -> Vec<Value> {
-    let table = embedded(IMAGE_MODELS);
+    let table = image_models();
     let mut out = Vec::new();
     for (id, v) in table["models"].as_object().into_iter().flatten() {
         let kind = v["kind"].as_str().unwrap_or("image");
@@ -414,7 +428,7 @@ fn assert_loras_hosted(loras: &[Value], whose: &str) -> RecipeResult<()> {
 fn base_lock(input: &Value) -> RecipeResult<Value> {
     let provider = text(input, "provider").unwrap_or("");
     let model = text(input, "model").unwrap_or("");
-    let entries = embedded(IMAGE_MODELS);
+    let entries = image_models();
     if model.is_empty() {
         let rows: Vec<Value> = entries["models"]
             .as_object()
@@ -894,9 +908,7 @@ fn references(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             }));
         }
     }
-    let cap = embedded(IMAGE_MODELS)["reference_limit"]
-        .as_u64()
-        .unwrap_or(14);
+    let cap = image_models()["reference_limit"].as_u64().unwrap_or(14);
     Ok(json!({"references": refs, "reference_cap": cap, "roots": roots, "diagnostics": []}))
 }
 
@@ -1151,9 +1163,7 @@ fn lock_with(
     } else {
         "image"
     };
-    let cap = embedded(IMAGE_MODELS)["reference_limit"]
-        .as_u64()
-        .unwrap_or(14) as usize;
+    let cap = image_models()["reference_limit"].as_u64().unwrap_or(14) as usize;
     let mut diagnostics: Vec<Value> = Vec::new();
 
     let character = match text(input, "character_id") {

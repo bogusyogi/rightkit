@@ -2273,13 +2273,9 @@ fn write_draft(ctx: &Context, draft: &Value) -> RecipeResult<()> {
         .unwrap_or_default();
     let path = draft_path(ctx, id)?;
     rightkit_fs::ensure_private_dir(&drafts_dir(ctx)).map_err(|e| bad("io", e.to_string()))?;
-    rightkit_fs::atomic_write(
-        &path,
-        serde_json::to_string_pretty(draft)
-            .unwrap_or_default()
-            .as_bytes(),
-    )
-    .map_err(|e| bad("io", e.to_string()))
+    // A failed serialisation must not replace the draft on disk with an empty file.
+    let text = serde_json::to_string_pretty(draft).map_err(|e| bad("io", e.to_string()))?;
+    rightkit_fs::atomic_write(&path, text.as_bytes()).map_err(|e| bad("io", e.to_string()))
 }
 
 #[cfg(feature = "commands")]

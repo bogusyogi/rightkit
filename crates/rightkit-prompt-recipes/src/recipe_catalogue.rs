@@ -28,8 +28,8 @@
 //! input type: image|video|audio|text|number|boolean
 //! ```
 //!
-//! A reference's `"type"` is required when the route is unserved, because the catalogue cannot type
-//! an input the served entry does not declare. With a served route the catalogue role decides the
+//! A reference's `"type"` is required when the node has no declared catalogue entry, because the
+//! catalogue cannot type an input the served entry does not declare. With a served route the catalogue role decides the
 //! type (start/end/reference/mask → image, video → video, audio → audio; String → text; Number and
 //! Integer → number; Boolean → boolean). A stored `status` or `served` field is refused: served
 //! status is computed on each load.

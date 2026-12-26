@@ -321,20 +321,23 @@ fn resolve_path(payload: &Value, path: &str) -> Option<Value> {
     if path.is_empty() {
         return None;
     }
-    let mut cur = payload.clone();
-    for key in path.split('.') {
-        if cur.is_null() {
-            return None;
-        }
-        if key == "length" {
-            if let Some(n) = js_len(&cur) {
-                cur = json!(n);
-                continue;
-            }
-        }
-        cur = cur.get(key).cloned()?;
+    walk_path(payload, path.split('.'))
+}
+
+/// Walks the payload by reference and clones only the leaf it reaches.
+fn walk_path(cur: &Value, mut keys: std::str::Split<'_, char>) -> Option<Value> {
+    let Some(key) = keys.next() else {
+        return Some(cur.clone());
+    };
+    if cur.is_null() {
+        return None;
     }
-    Some(cur)
+    if key == "length" {
+        if let Some(n) = js_len(cur) {
+            return walk_path(&json!(n), keys);
+        }
+    }
+    walk_path(cur.get(key)?, keys)
 }
 
 fn throws_text(rule: &Value) -> &str {
