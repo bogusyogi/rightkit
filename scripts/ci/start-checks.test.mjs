@@ -323,6 +323,25 @@ function runsFixture(runs, jobs) {
   return { dir, sha, exec };
 }
 
+test("--runs reads each crate of a shared machine by its own step", async () => {
+  const steps = (conclusion) => [{ name: "The machine is ready", conclusion: "success" }, { name: "check slot 1: a", conclusion }, { name: "check slot 2:", conclusion: "skipped" }];
+  for (const [conclusion, expected] of [["success", /^runs: 1$/m], ["failure", /^missing: crate:a \(linux\): 1 is failure$/m]]) {
+    const { dir, sha, exec } = runsFixture([{ databaseId: 1, createdAt: "2026-12-26T12:00:00Z", status: "completed", conclusion }], { 1: [{ name: "check-batch (1, linux)", conclusion, steps: steps(conclusion) }] });
+    const { io, options } = capture({ exec });
+    assert.equal(await main(["--runs", sha], { ...options, root: dir }), 0);
+    assert.match(io.out, expected);
+  }
+});
+
+test("small crates share a machine unless --solo is given", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a") });
+  for (const [flags, shared] of [[[], true], [["--solo"], false]]) {
+    const { io, options } = capture({ fetchImpl: registry({}) });
+    assert.equal(await main(["--dry-run", ...flags, "linux", sha, "20", "a"], { ...options, root: dir }), 0, io.err);
+    assert.equal(io.out.includes("-f batch=true"), shared, io.out);
+  }
+});
+
 test("--runs: a newer red run hides an older pass, which is named as missing; --accept-older takes the older pass", async () => {
   const { dir, sha, exec } = runsFixture(
     [
