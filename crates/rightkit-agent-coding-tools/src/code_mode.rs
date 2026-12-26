@@ -322,6 +322,11 @@ pub async fn execute_program_with_profile(
         .into_iter()
         .filter(|n| !is_program_excluded(n))
         .collect();
+    // Refused before the program runs, so no effect of a refused program happens.
+    let uncompressed_fallback = crate::tool_options::code_mode_uncompressed_fallback();
+    if context_dispatcher.is_none() && !uncompressed_fallback {
+        return ToolResult::error("Pull result compression unavailable");
+    }
     let pull_enabled = context_dispatcher.is_some();
     let deadline = Instant::now() + PROGRAM_TIMEOUT;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -342,17 +347,13 @@ pub async fn execute_program_with_profile(
     // With `set_code_mode_uncompressed_fallback` and no Membrane to compress through ("context
     // off"), keep working visibly: return the raw output capped to the result limit with a note,
     // instead of never returning a result.
-    let uncompressed_fallback = crate::tool_options::code_mode_uncompressed_fallback();
     let raw = if uncompressed_fallback {
         result.content.clone()
     } else {
         String::new()
     };
     let Some(pull) = context_dispatcher else {
-        if uncompressed_fallback {
-            return uncompressed_program_result(raw, "no context worker");
-        }
-        return ToolResult::error("Pull result compression unavailable");
+        return uncompressed_program_result(raw, "no context worker");
     };
     result = match tokio::time::timeout_at(
         tokio::time::Instant::from_std(deadline),
@@ -854,6 +855,29 @@ mod tests {
         let calls = d.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "write_file");
+    }
+
+    #[tokio::test]
+    async fn a_missing_context_worker_refuses_before_a_workspace_effect_runs() {
+        let d = Recorder::default();
+        let ctx = ToolContext::new(
+            "code-mode-test",
+            std::env::temp_dir(),
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        );
+        let r = execute_program_with_profile(
+            ProgramProfile::Workspace,
+            r#"return await tools.write_file({path:"x.txt", content:"y"});"#,
+            &specs(&["write_file"]),
+            &ctx,
+            &d,
+            None,
+            "parent",
+        )
+        .await;
+        assert!(r.is_error);
+        assert!(d.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

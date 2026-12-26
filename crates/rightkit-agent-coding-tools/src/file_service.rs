@@ -1234,6 +1234,13 @@ impl FileService {
             ));
             return Err(BatchMutationFailure { receipt: unsettled });
         }
+        // The receipt is returned to the caller, so a settled batch keeps no journal file.
+        let _ = std::fs::remove_file(
+            workspace_root
+                .join(rightkit_agent_config::state_dir_name())
+                .join("mutation-journal")
+                .join(format!("{journal_id}.json")),
+        );
         Ok(receipt)
     }
 
@@ -1512,6 +1519,8 @@ impl FileService {
         if let Some(existing) = locks.get(&key).and_then(Weak::upgrade) {
             return Ok(existing);
         }
+        // Entries whose lock has been dropped go here, so the table tracks live locks only.
+        locks.retain(|_, weak| weak.strong_count() > 0);
         let lock = Arc::new(Mutex::new(()));
         locks.insert(key, Arc::downgrade(&lock));
         Ok(lock)
@@ -3771,6 +3780,48 @@ mod eff006_crash_honesty_tests {
             .unwrap();
         }
         assert!(recover_mutation_journals(root).unwrap().is_empty());
+    }
+
+    /// Path locks nobody holds any more are dropped, so the table does not grow per path touched.
+    #[test]
+    fn dropped_path_locks_leave_the_table() {
+        let dir = workspace();
+        let service = FileService::default();
+        for n in 0..1_000 {
+            let lock = service
+                .path_lock(&dir.path().join(format!("lock-{n}.txt")))
+                .unwrap();
+            drop(lock);
+        }
+        let live = canonical_path_locks().lock().unwrap().len();
+        assert!(live < 500, "{live} path locks kept");
+    }
+
+    /// A settled batch keeps no journal file, so the journal directory does not grow per batch.
+    #[test]
+    fn settled_batches_leave_no_journal_file_behind() {
+        let dir = workspace();
+        let root = dir.path();
+        let service = FileService::default();
+        for n in 0..50 {
+            let path = root.join(format!("batch-{n}.txt"));
+            let receipt = service
+                .write_batch_with_receipts(
+                    root,
+                    vec![MutationBatchEntry::Write {
+                        intent: MutationIntent::create(&path),
+                        bytes: b"x".to_vec(),
+                    }],
+                )
+                .map_err(|failure| failure.to_string())
+                .unwrap();
+            assert!(receipt.complete);
+        }
+        let journal_dir = root.join(".rightkit").join("mutation-journal");
+        let left = std::fs::read_dir(&journal_dir)
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(left, 0);
     }
 
     /// A workspace that never ran a batch has nothing to reconcile.

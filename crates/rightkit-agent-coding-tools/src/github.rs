@@ -303,7 +303,27 @@ impl Tool for GitHubTool {
                     Some(h) => h,
                     None => return ToolResult::error("Missing argument: head (or branch)"),
                 };
-                let base = args["base"].as_str().unwrap_or("main");
+                let base = match args["base"].as_str() {
+                    Some(base) => base.to_string(),
+                    None => {
+                        let repo_url = format!("{}/repos/{}/{}", base_url, owner, repo);
+                        let repo_info = github_get(&client, &repo_url, &token).await;
+                        if repo_info.is_error {
+                            return repo_info;
+                        }
+                        let default_branch = serde_json::from_str::<Value>(&repo_info.content)
+                            .ok()
+                            .and_then(|info| info["default_branch"].as_str().map(str::to_string));
+                        match default_branch {
+                            Some(branch) => branch,
+                            None => {
+                                return ToolResult::error(
+                                    "Could not read the repository's default branch; pass base.",
+                                )
+                            }
+                        }
+                    }
+                };
                 let body = args["body"].as_str().unwrap_or("");
                 let draft = args["draft"].as_bool().unwrap_or(false);
 

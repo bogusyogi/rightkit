@@ -155,8 +155,13 @@ impl Tool for ImageGenerateTool {
                 Arc::new(StaticCredentials::default().with(IMAGE_PROVIDER, &api_key)),
             )
             .with_max_response_bytes(MAX_IMAGE_RESPONSE_BYTES);
+            // One deadline for the whole batch: once it passes, the images already made are returned.
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
             let mut images = Vec::new();
             for _ in 0..count {
+                if !images.is_empty() && std::time::Instant::now() >= deadline {
+                    break;
+                }
                 match client.generate(&request) {
                     Ok(image) => images.push(image),
                     // Keep what was already generated (and billed) rather than drop it.

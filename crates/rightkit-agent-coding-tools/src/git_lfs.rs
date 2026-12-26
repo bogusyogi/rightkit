@@ -56,6 +56,9 @@ use std::path::{Path, PathBuf};
 /// reading its full content into memory.
 const MAX_POINTER_TEXT_BYTES: u64 = 4096;
 
+/// Most status entries read when a repository has no commits yet.
+const MAX_NO_COMMIT_ENTRIES: usize = 10_000;
+
 /// A parsed LFS pointer file.
 struct LfsPointer {
     path: String,
@@ -118,57 +121,51 @@ fn scan_pointers(repo: &Repository) -> Result<Vec<LfsPointer>, String> {
             .map_err(|error| format!("Walk tree: {error}"))?;
         }
         None => {
-            // No commits yet: fall back to scanning the working tree so a
-            // freshly cloned/initialised repo still reports pointers.
+            // No commits yet: only files git does not ignore can hold a pointer, so the
+            // status list (staged and untracked) stands in for the tree walk.
             let workdir = repo
                 .workdir()
                 .ok_or_else(|| "Bare repositories are unsupported for LFS scan.".to_string())?;
-            scan_workdir(workdir, workdir, &mut found)?;
+            let mut options = git2::StatusOptions::new();
+            options
+                .include_ignored(false)
+                .include_untracked(true)
+                .recurse_untracked_dirs(true);
+            let statuses = repo
+                .statuses(Some(&mut options))
+                .map_err(|error| format!("Read status: {error}"))?;
+            for entry in statuses.iter().take(MAX_NO_COMMIT_ENTRIES) {
+                let Ok(relative) = entry.path() else {
+                    continue;
+                };
+                if let Some(pointer) = read_pointer(workdir, &workdir.join(relative)) {
+                    found.push(pointer);
+                }
+            }
         }
     }
     Ok(found)
 }
 
-fn scan_workdir(root: &Path, dir: &Path, found: &mut Vec<LfsPointer>) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir).map_err(|error| format!("Read dir: {error}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("Read dir entry: {error}"))?;
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|error| format!("Read file type: {error}"))?;
-        if file_type.is_dir() {
-            if path.file_name().and_then(|name| name.to_str()) == Some(".git") {
-                continue;
-            }
-            scan_workdir(root, &path, found)?;
-            continue;
-        }
-        if !file_type.is_file() {
-            continue;
-        }
-        let metadata = entry
-            .metadata()
-            .map_err(|error| format!("Stat file: {error}"))?;
-        if metadata.len() > MAX_POINTER_TEXT_BYTES {
-            continue;
-        }
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Some((oid, size)) = parse_pointer_text(&text) {
-                let relative = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                found.push(LfsPointer {
-                    path: relative,
-                    oid,
-                    size,
-                });
-            }
-        }
+/// The LFS pointer stored at `path`, reported relative to `root`, when the file is one.
+fn read_pointer(root: &Path, path: &Path) -> Option<LfsPointer> {
+    // A link is not followed: its target may lie outside the repository.
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_POINTER_TEXT_BYTES {
+        return None;
     }
-    Ok(())
+    let text = std::fs::read_to_string(path).ok()?;
+    let (oid, size) = parse_pointer_text(&text)?;
+    let relative = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    Some(LfsPointer {
+        path: relative,
+        oid,
+        size,
+    })
 }
 
 pub struct GitLfsScanTool;
@@ -522,6 +519,24 @@ mod tests {
         let sig = git2::Signature::now("Origin", "origin@example.invalid").unwrap();
         repo.commit(Some("HEAD"), &sig, &sig, "add pointer", &tree, &[])
             .unwrap();
+    }
+
+    #[test]
+    fn a_repo_without_commits_reports_untracked_pointers_but_not_ignored_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let oid = "a".repeat(64);
+        std::fs::write(dir.path().join("asset.bin"), pointer_text(&oid, 7)).unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "target/\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("target")).unwrap();
+        std::fs::write(
+            dir.path().join("target").join("cached.bin"),
+            pointer_text(&oid, 9),
+        )
+        .unwrap();
+        let found = scan_pointers(&repo).unwrap();
+        let paths: Vec<&str> = found.iter().map(|pointer| pointer.path.as_str()).collect();
+        assert_eq!(paths, vec!["asset.bin"]);
     }
 
     #[test]

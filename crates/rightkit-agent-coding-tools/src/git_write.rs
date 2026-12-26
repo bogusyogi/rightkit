@@ -361,6 +361,15 @@ fn push(repo: &Repository, args: &Value, github_token: Option<&str>) -> Result<V
     }))
 }
 
+/// The nearest existing ancestor of `path` (or `path` itself), canonicalised. A dangling link
+/// counts as existing and fails to canonicalise.
+fn canonical_existing_ancestor(path: &Path) -> Option<std::path::PathBuf> {
+    let existing = path
+        .ancestors()
+        .find(|candidate| candidate.symlink_metadata().is_ok())?;
+    existing.canonicalize().ok()
+}
+
 /// ENG-45: `git init` a new repository inside the app-owned workspace root.
 /// Refuses to escape the workspace the same way every other operation does,
 /// by resolving through `resolve_in_workspace` before calling `git2::init`.
@@ -374,20 +383,19 @@ fn init_repository(
         .workspace_root
         .canonicalize()
         .unwrap_or_else(|_| ctx.workspace_root.clone());
-    // `resolve_in_workspace` already refuses `..` escapes; re-check containment
-    // once the directory exists, matching the guard every other operation uses.
-    std::fs::create_dir_all(&target)
-        .map_err(|error| format!("Create '{}': {error}", target.display()))?;
-    let canonical_target = target
-        .canonicalize()
-        .map_err(|error| format!("Resolve '{}': {error}", target.display()))?;
-    if !canonical_target.starts_with(&canonical_root) {
+    // Containment is checked before any directory is created, so a link out of the workspace
+    // creates nothing outside it.
+    let canonical_ancestor = canonical_existing_ancestor(&target)
+        .ok_or_else(|| format!("Resolve '{}'", target.display()))?;
+    if !canonical_ancestor.starts_with(&canonical_root) {
         return Err(format!(
             "Init target '{}' escapes workspace root '{}'.",
-            canonical_target.display(),
+            target.display(),
             canonical_root.display()
         ));
     }
+    std::fs::create_dir_all(&target)
+        .map_err(|error| format!("Create '{}': {error}", target.display()))?;
     let repo = Repository::init(&target).map_err(|error| format!("git init: {error}"))?;
     let identity = crate::git_read::repository_identity_path(&repo);
     Ok((repo, json!({ "path": identity })))
@@ -795,16 +803,21 @@ fn branch_switch(repo: &Repository, args: &Value) -> Result<Value, String> {
     if is_dirty(repo)? {
         return Err("Refusing branch switch: working tree is dirty.".to_string());
     }
-    repo.find_branch(branch, git2::BranchType::Local)
-        .map_err(|error| format!("Unknown local branch '{branch}': {error}"))?;
     let refname = format!("refs/heads/{branch}");
+    let target = repo
+        .find_branch(branch, git2::BranchType::Local)
+        .map_err(|error| format!("Unknown local branch '{branch}': {error}"))?;
+    let tree = target
+        .get()
+        .peel_to_tree()
+        .map_err(|error| format!("Read the tree of '{branch}': {error}"))?;
+    // The tree is checked out before HEAD moves, so a refused checkout leaves HEAD where it was.
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.safe();
+    repo.checkout_tree(tree.as_object(), Some(&mut checkout))
+        .map_err(|error| format!("Checkout '{branch}' failed (likely conflict): {error}"))?;
     repo.set_head(&refname)
         .map_err(|error| format!("Set HEAD to '{branch}': {error}"))?;
-    repo.checkout_head(Some(&mut checkout)).map_err(|error| {
-        format!("Checkout '{branch}' failed (likely conflict), HEAD may be inconsistent: {error}")
-    })?;
     Ok(json!({"branch": branch}))
 }
 
@@ -1098,6 +1111,22 @@ mod tests {
 
     fn ctx(root: &std::path::Path, mode: PermissionMode) -> ToolContext {
         ToolContext::new("git-write-test", root, mode, WorkspaceTrust::Trusted)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn init_through_a_link_out_of_the_workspace_creates_nothing_outside() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), workspace.path().join("link")).unwrap();
+        let result = GitWriteTool
+            .execute(
+                json!({"operation": "init", "repo_path": "link/new"}),
+                &ctx(workspace.path(), PermissionMode::Bypass),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(!outside.path().join("new").exists());
     }
 
     #[tokio::test]

@@ -223,6 +223,25 @@ fn is_valid_sha256_oid(oid: &str) -> bool {
     oid.len() == 64 && oid.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The download address, which must be HTTPS: the request carries server-supplied headers.
+fn https_download_href(href: &str) -> Result<&str, String> {
+    if href.starts_with("https://") {
+        Ok(href)
+    } else {
+        Err("LFS object download address is not HTTPS; refusing to send its headers.".to_string())
+    }
+}
+
+/// The cached object for `oid` when a file of the declared size already sits in `objects_root`.
+fn cached_object(objects_root: &Path, oid: &str, size: u64) -> Option<PathBuf> {
+    if !is_valid_sha256_oid(oid) {
+        return None;
+    }
+    let path = objects_root.join(&oid[0..2]).join(&oid[2..4]).join(oid);
+    let metadata = std::fs::metadata(&path).ok()?;
+    (metadata.is_file() && metadata.len() == size).then_some(path)
+}
+
 /// Stream one object to a temp file inside `objects_root`, capped at
 /// `expected_size` bytes, verify its SHA-256 against `oid`, then move it
 /// into `objects_root/<oid[0:2]>/<oid[2:4]>/<oid>`. A size or hash mismatch
@@ -240,12 +259,13 @@ async fn download_and_verify(
     if !is_valid_sha256_oid(oid) {
         return Err(format!("Refusing to fetch malformed LFS oid '{oid}'."));
     }
+    let href = https_download_href(&action.href)?;
     std::fs::create_dir_all(objects_root)
         .map_err(|error| format!("Could not create LFS objects dir: {error}"))?;
 
     // The cancel flag is shared with the transfer: a cancelled flag stops the call
     // before it is sent and a quiet body stream within a poll interval.
-    let mut request = rightkit_http::Request::get(&action.href)
+    let mut request = rightkit_http::Request::get(href)
         .header("Accept-Encoding", "identity")
         .cancel(rightkit_http::CancelToken::from_flag(cancel_flag.clone()));
     for (name, value) in &action.header {
@@ -379,6 +399,15 @@ pub async fn fetch_objects(
                 entry.oid, error.message, error.code
             ));
         }
+        // An object already cached at its declared size is not transferred again.
+        if let Some(path) = cached_object(objects_root, &entry.oid, expected_size) {
+            fetched.push(FetchedObject {
+                oid: entry.oid.clone(),
+                size: expected_size,
+                path,
+            });
+            continue;
+        }
         let Some(actions) = &entry.actions else {
             return Err(format!(
                 "LFS server returned no actions for object {}.",
@@ -445,6 +474,27 @@ mod tests {
     fn github_bearer_only_attaches_to_github_hosts() {
         assert!(github_bearer("https://github.com/org/repo.git", Some("t")).is_some());
         assert!(github_bearer("https://example.com/org/repo.git", Some("t")).is_none());
+    }
+
+    #[test]
+    fn a_cached_object_of_the_declared_size_is_found_without_a_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join(&VALID_OID[0..2])
+            .join(&VALID_OID[2..4])
+            .join(VALID_OID);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"hello").unwrap();
+        assert_eq!(cached_object(dir.path(), VALID_OID, 5), Some(path));
+        assert_eq!(cached_object(dir.path(), VALID_OID, 6), None);
+        assert_eq!(cached_object(dir.path(), "short", 5), None);
+    }
+
+    #[test]
+    fn object_downloads_are_https_only() {
+        assert!(https_download_href("https://cdn.example.com/object").is_ok());
+        assert!(https_download_href("http://cdn.example.com/object").is_err());
     }
 
     #[test]

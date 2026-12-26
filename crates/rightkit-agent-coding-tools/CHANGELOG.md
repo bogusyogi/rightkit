@@ -2,6 +2,19 @@
 
 ## 0.3.2
 
+- Fixed: `config` set keeps every key under concurrent sets, and a crash no longer truncates `agent-config.json`. Not compiled.
+- Fixed: `context7` percent-encodes non-ASCII text as UTF-8 and always clamps `tokens` to 1..=20000. Not compiled.
+- Fixed: `run_program` refuses before any program effect runs when no context worker exists and the fallback is off. Not compiled.
+- Fixed: `dev_tunnel_proxy` refuses a second concurrent start for one session and provider. Not compiled.
+- Fixed: `git_lfs` skips ignored trees on a repository with no commits; cached objects are not downloaded again; a non-HTTPS object address is refused. Not compiled.
+- Fixed: `git_clone` runs off the async runtime, sends the GitHub token only to GitHub, and a failed clone into the workspace root keeps the root. Not compiled.
+- Fixed: `git_history` masks secrets in commit messages; `git_read` status lists at most 500 entries; `git init` creates nothing outside the workspace through a link; `branch_switch` leaves HEAD on the old branch when a checkout is refused. Not compiled.
+- Fixed: `github` `create_pr` without `base` uses the repository's default branch. Not compiled.
+- Fixed: a completed handoff no longer blocks the next one, and a poisoned handoff lock no longer panics. Not compiled.
+- Fixed: `list_files` stops after 5 seconds and says so. Not compiled.
+- Fixed: `cloudflare` config never prints its API token in Debug output. Not compiled.
+- Fixed: `cloud_workspace::retire_runs` drops a session's runs, and each run keeps at most 10,000 events. Not compiled.
+- Fixed: edits over 10 MB match exactly only, receipt summaries are capped at 4 KiB, settled batches leave no journal file, unused path locks are dropped, `finalize_artifact` with its option on refuses an artifact with no verdict, and `git_merge` records changes made before a failure. Not compiled.
 - Security (not compiled): Fly.io app, machine and volume names cannot name another resource; the revision of a folder covers every byte of its files.
 - Fixed (not compiled): `browser_open` refuses while the operator has paused the workspace (`browser::set_store_paused`); a browser it opened during a pause acted on.
 - **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.

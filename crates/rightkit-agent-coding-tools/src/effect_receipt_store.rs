@@ -81,6 +81,20 @@ impl EffectReceipt {
 /// cap) rather than an unbounded log.
 pub const MAX_RECEIPTS_PER_SESSION: usize = 500;
 
+/// Longest summary a receipt keeps in memory and in the store; the full diff is kept by the history store.
+const MAX_SUMMARY_BYTES: usize = 4096;
+
+fn bounded_summary(summary: String) -> String {
+    if summary.len() <= MAX_SUMMARY_BYTES {
+        return summary;
+    }
+    let mut end = MAX_SUMMARY_BYTES;
+    while !summary.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n[summary truncated]", &summary[..end])
+}
+
 /// Where receipts go so they outlive the process (EFX-2). The host implements this over the
 /// session store (`Storage::append_effect_receipt`, `list_effect_receipts_for_session`,
 /// `delete_effect_receipts_for_session`) and installs it once with [`set_effect_receipt_sink`].
@@ -207,7 +221,7 @@ pub async fn begin_effect(
         EffectReceipt {
             id,
             paths,
-            summary: summary.into(),
+            summary: bounded_summary(summary.into()),
             result: EffectResult::Unknown,
             recorded_at_ns: now_ns(),
         }
@@ -233,7 +247,7 @@ pub async fn finish_effect(
     summary: impl Into<String>,
     result: EffectResult,
 ) {
-    let summary = summary.into();
+    let summary = bounded_summary(summary.into());
     let finished = with_ledger(session_id, |ledger| {
         let receipt = ledger.receipts.iter_mut().find(|r| r.id == id)?;
         receipt.summary = summary;
@@ -269,7 +283,7 @@ pub async fn record_effect(
         let receipt = EffectReceipt {
             id,
             paths,
-            summary: summary.into(),
+            summary: bounded_summary(summary.into()),
             result,
             recorded_at_ns: now_ns(),
         };
@@ -615,5 +629,24 @@ mod ledger_tests {
         record_effect(session_a, vec![path.clone()], "a", EffectResult::Success).await;
         assert!(latest_effect_for_path(session_b, &path).await.is_none());
         retire_session_effects(session_a).await;
+    }
+
+    #[tokio::test]
+    async fn a_huge_summary_is_kept_bounded() {
+        let session = "effect-store-test-long-summary";
+        let path = PathBuf::from("/ws/long.txt");
+        let id = record_effect(
+            session,
+            vec![path.clone()],
+            "x".repeat(1 << 20),
+            EffectResult::Success,
+        )
+        .await;
+        let stored = latest_effect_for_path(session, &path)
+            .await
+            .expect("receipt is recorded");
+        assert_eq!(stored.id, id);
+        assert!(stored.summary.len() <= MAX_SUMMARY_BYTES + 32);
+        retire_session_effects(session).await;
     }
 }

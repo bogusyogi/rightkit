@@ -18,7 +18,7 @@ use crate::tunnel::{
 };
 use rightkit_agent_policy::{CapabilityClass, PermissionDecision, PermissionEngine};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 /// A tool that exposes a local development server through a registered tunnel
@@ -26,6 +26,24 @@ use std::sync::Mutex;
 pub struct DevTunnelProxyTool {
     registry: TunnelRegistry,
     active: Mutex<HashMap<(String, String), crate::tunnel::TunnelHandle>>,
+    /// (session, provider) pairs whose `start` is in flight.
+    starting: Mutex<HashSet<(String, String)>>,
+}
+
+/// Holds a reserved start slot; releasing it on drop frees it however the start ends.
+struct StartSlot<'a> {
+    tool: &'a DevTunnelProxyTool,
+    key: (String, String),
+}
+
+impl Drop for StartSlot<'_> {
+    fn drop(&mut self) {
+        self.tool
+            .starting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.key);
+    }
 }
 
 impl DevTunnelProxyTool {
@@ -41,7 +59,20 @@ impl DevTunnelProxyTool {
         Self {
             registry,
             active: Mutex::new(HashMap::new()),
+            starting: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Claims the slot before the provider is called; `None` when a tunnel is
+    /// active or another start for the same pair is in flight.
+    fn reserve_start(&self, session_id: &str, provider: &str) -> Option<StartSlot<'_>> {
+        let key = Self::active_key(session_id, provider);
+        let mut starting = self.starting.lock().expect("dev tunnel start lock");
+        if starting.contains(&key) || self.has_active(session_id, provider) {
+            return None;
+        }
+        starting.insert(key.clone());
+        Some(StartSlot { tool: self, key })
     }
 
     fn active_key(session_id: &str, provider: &str) -> (String, String) {
@@ -177,11 +208,11 @@ impl DevTunnelProxyTool {
         args: &Value,
         ctx: &ToolContext,
     ) -> ToolResult {
-        if self.has_active(&ctx.session_id, provider_name) {
+        let Some(_slot) = self.reserve_start(&ctx.session_id, provider_name) else {
             return ToolResult::error(format!(
                 "A {provider_name} development tunnel is already active in this session."
             ));
-        }
+        };
         let config = match tunnel_credential(&ctx.session_id, provider_name) {
             Some(value) => value,
             None => {
@@ -408,6 +439,7 @@ mod tests {
                 return Err(error.to_string());
             }
             assert_eq!(config.token, "test-token");
+            tokio::task::yield_now().await;
             self.starts.fetch_add(1, Ordering::SeqCst);
             Ok(TunnelHandle {
                 provider: self.name().to_string(),
@@ -481,6 +513,25 @@ mod tests {
 
         assert!(result.is_error);
         assert_eq!(result.content, "stub provider: no live account");
+        crate::tunnel::retire_tunnel_session(session_id);
+    }
+
+    #[tokio::test]
+    async fn two_concurrent_starts_for_one_provider_start_it_once() {
+        let provider = Arc::new(StubTunnelProvider::working());
+        let proxy = tool(provider.clone());
+        let session_id = "dev-tunnel-proxy-concurrent-start";
+        configure(session_id);
+        let listener = loopback_listener();
+        let port = listener.local_addr().expect("listener address").port();
+        let args = json!({"action": "start", "provider": "stub", "local_port": port});
+        let ctx = context(session_id);
+        let (first, second) = tokio::join!(
+            proxy.execute(args.clone(), &ctx),
+            proxy.execute(args.clone(), &ctx),
+        );
+        assert_eq!(provider.starts.load(Ordering::SeqCst), 1);
+        assert!(first.is_error != second.is_error);
         crate::tunnel::retire_tunnel_session(session_id);
     }
 

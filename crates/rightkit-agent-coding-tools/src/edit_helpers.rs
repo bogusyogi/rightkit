@@ -85,6 +85,14 @@ pub fn apply_single_edit_counted(
         ));
     }
 
+    // Tolerant rungs and the nearby-content hint each copy the file, so past the cap only exact
+    // matches are tried, whatever the host option says.
+    if content.len() as u64 > MAX_EDIT_FILE_BYTES {
+        return Err(format!(
+            "{context_label}: old_string not found. The file is over 10 MB, so only exact matches are tried; re-read it and copy the exact text."
+        ));
+    }
+
     // Graduated leniency: the first rung that lands any match wins, so a
     // stricter rung always takes precedence over a looser one.
     for (rung, label) in [
@@ -409,19 +417,32 @@ fn nearest_content_match(content: &str, old_string: &str) -> Option<NearestConte
         return None;
     }
 
+    const MAX_SCAN_CELLS: usize = 200_000_000;
+
     let lines = content.lines().take(MAX_SCAN_LINES).collect::<Vec<_>>();
     if lines.len() < target.len() {
         return None;
     }
+    let normalized = lines
+        .iter()
+        .map(|line| normalized_line(line, MAX_LINE_CHARS))
+        .collect::<Vec<_>>();
 
+    // Work per call is capped, so a large file with long similar lines cannot stall an edit.
+    let mut budget = MAX_SCAN_CELLS;
     let mut best: Option<(usize, usize, f32)> = None;
     for start in 0..=lines.len() - target.len() {
         let expected = target.as_slice();
-        let candidate = lines[start..start + target.len()]
-            .iter()
-            .map(|line| normalized_line(line, MAX_LINE_CHARS))
-            .collect::<Vec<_>>();
-        let similarity = sequence_similarity(expected, &candidate);
+        let candidate = &normalized[start..start + target.len()];
+        if sequence_bound(expected, candidate) < SIMILARITY_THRESHOLD {
+            continue;
+        }
+        let cells = pair_cells(expected, candidate);
+        if cells > budget {
+            break;
+        }
+        budget -= cells;
+        let similarity = sequence_similarity(expected, candidate);
         if similarity < SIMILARITY_THRESHOLD {
             continue;
         }
@@ -481,6 +502,35 @@ fn normalized_line(line: &str, max_chars: usize) -> Vec<char> {
         .into_iter()
         .take(max_chars)
         .collect()
+}
+
+/// Upper bound on `sequence_similarity` from line lengths alone: an LCS is no longer than the shorter line.
+fn sequence_bound(expected: &[Vec<char>], actual: &[Vec<char>]) -> f32 {
+    if expected.is_empty() && actual.is_empty() {
+        return 1.0;
+    }
+    expected
+        .iter()
+        .zip(actual)
+        .map(|(left, right)| {
+            let longest = left.len().max(right.len());
+            if longest == 0 {
+                1.0
+            } else {
+                2.0 * left.len().min(right.len()) as f32 / (left.len() + right.len()) as f32
+            }
+        })
+        .sum::<f32>()
+        / expected.len().max(actual.len()) as f32
+}
+
+/// Dynamic-programming cells `line_similarity` fills for these two line sequences.
+fn pair_cells(expected: &[Vec<char>], actual: &[Vec<char>]) -> usize {
+    expected
+        .iter()
+        .zip(actual)
+        .map(|(left, right)| left.len() * right.len())
+        .sum()
 }
 
 fn sequence_similarity(expected: &[Vec<char>], actual: &[Vec<char>]) -> f32 {
@@ -737,6 +787,23 @@ mod tests {
         let error = apply_single_edit("  a\n\tb\n  a\n\tb\n", "a\nb", "c\nd", false, "file")
             .expect_err("trim ambiguity must fail");
         assert!(error.contains("trim-tolerant old_string is not unique"));
+    }
+
+    #[test]
+    fn a_file_over_the_cap_gets_no_tolerant_match_without_the_option() {
+        // Only the trailing-whitespace rung can match here; past the cap it must not run.
+        let content = format!(
+            "{}\nlet total = price * qty;   \nreturn total;\n",
+            "x".repeat(MAX_EDIT_FILE_BYTES as usize + 1)
+        );
+        assert!(apply_single_edit(
+            &content,
+            "let total = price * qty;\n",
+            "let total = price * qty + tax;\n",
+            false,
+            "file",
+        )
+        .is_err());
     }
 
     #[test]

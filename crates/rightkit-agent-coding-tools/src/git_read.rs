@@ -260,14 +260,19 @@ fn summary(repo: &Repository, max_count: usize) -> Result<String, String> {
     Ok(output)
 }
 
+/// Most status entries the `status` operation returns; the rest are counted, not listed.
+const MAX_STATUS_ENTRIES: usize = 500;
+
 fn status(repo: &Repository) -> Result<String, String> {
     let mut opts = git2::StatusOptions::new();
     opts.include_untracked(true).recurse_untracked_dirs(true);
     let statuses = repo
         .statuses(Some(&mut opts))
         .map_err(|error| format!("Failed to read status: {error}"))?;
+    let total = statuses.len();
     let entries: Vec<Value> = statuses
         .iter()
+        .take(MAX_STATUS_ENTRIES)
         .map(|entry| {
             json!({
                 "status": status_flag(entry.status()),
@@ -275,7 +280,12 @@ fn status(repo: &Repository) -> Result<String, String> {
             })
         })
         .collect();
-    Ok(json!({"entries": entries}).to_string())
+    Ok(json!({
+        "entries": entries,
+        "total": total,
+        "truncated": total > MAX_STATUS_ENTRIES
+    })
+    .to_string())
 }
 
 fn log(repo: &Repository, reference: Option<&str>, max_count: usize) -> Result<String, String> {
@@ -535,5 +545,25 @@ fn status_flag(status: git2::Status) -> &'static str {
         "R"
     } else {
         " "
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_lists_at_most_the_cap_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        for n in 0..(MAX_STATUS_ENTRIES + 100) {
+            std::fs::write(dir.path().join(format!("untracked-{n}.txt")), "x").unwrap();
+        }
+        let listed: Value = serde_json::from_str(&status(&repo).unwrap()).unwrap();
+        assert_eq!(
+            listed["entries"].as_array().unwrap().len(),
+            MAX_STATUS_ENTRIES
+        );
+        assert_eq!(listed["truncated"], true);
     }
 }

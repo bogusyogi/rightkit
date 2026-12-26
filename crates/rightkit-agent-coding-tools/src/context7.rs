@@ -37,13 +37,17 @@ fn api_base() -> String {
 }
 
 fn url_encode(s: &str) -> String {
-    s.chars()
-        .flat_map(|c| match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => vec![c.to_string()],
-            ' ' => vec!["+".to_string()],
-            c => vec![format!("%{:02X}", c as u32)],
-        })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 pub struct Context7Tool;
@@ -133,12 +137,8 @@ impl Tool for Context7Tool {
                     }
                 };
                 let topic = args.get("topic").and_then(|v| v.as_str());
-                let tokens = args.get("tokens").and_then(|v| v.as_u64()).unwrap_or(5000);
-                let tokens = if crate::tool_options::context7_untrusted_docs() {
-                    tokens.min(20_000)
-                } else {
-                    tokens
-                } as u32;
+                let tokens =
+                    docs_token_budget(args.get("tokens").and_then(|v| v.as_u64()).unwrap_or(5000));
                 get_library_docs(lib_id, topic, tokens).await
             }
             other => ToolResult::error(format!(
@@ -195,6 +195,11 @@ async fn get_library_docs(lib_id: &str, topic: Option<&str>, tokens: u32) -> Too
     }
 }
 
+/// The schema's range for `tokens`, applied to every request.
+fn docs_token_budget(requested: u64) -> u32 {
+    u32::try_from(requested.clamp(1, 20_000)).unwrap_or(20_000)
+}
+
 async fn fetch_json(url: &str) -> Result<Value, String> {
     let client = crate::http_client::client_following(url, crate::http_client::DEFAULT_TIMEOUT)?;
     let resp = crate::http_client::send_any(&client, &rightkit_http::Request::get(url)).await?;
@@ -202,4 +207,22 @@ async fn fetch_json(url: &str) -> Result<Value, String> {
         return Err(format!("HTTP {}", resp.status));
     }
     resp.json::<Value>().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_ascii_text_is_encoded_as_utf8_bytes() {
+        assert_eq!(url_encode("é"), "%C3%A9");
+        assert_eq!(url_encode("a b€"), "a+b%E2%82%AC");
+    }
+
+    #[test]
+    fn token_budget_is_clamped_even_when_the_u64_does_not_fit_u32() {
+        assert_eq!(docs_token_budget(4_294_967_301), 20_000);
+        assert_eq!(docs_token_budget(0), 1);
+        assert_eq!(docs_token_budget(5_000), 5_000);
+    }
 }

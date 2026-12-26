@@ -128,6 +128,8 @@ impl ConfigTool {
             );
         }
 
+        // One lock across load, merge and save so concurrent sets keep each other's keys.
+        let _file_guard = lock_recover(&CONFIG_FILE_LOCK, "config_tool.file");
         let mut config = match self.load_effective_config(ctx) {
             Ok(c) => c,
             Err(e) => return ToolResult::error(e),
@@ -207,9 +209,12 @@ fn save_workspace_config(
     }
     let text = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
-    std::fs::write(&path, text)
+    rightkit_fs::atomic_write(&path, text.as_bytes())
         .map_err(|e| format!("Failed to write config '{}': {e}", path.display()))
 }
+
+/// Serialises `set` across every `ConfigTool` in the process.
+static CONFIG_FILE_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -267,5 +272,38 @@ mod tests {
 
         assert!(!get_result.is_error);
         assert!(get_result.content.contains("deep"));
+    }
+
+    #[test]
+    fn concurrent_sets_from_separate_instances_keep_every_key() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().to_path_buf();
+        let handles: Vec<_> = (0..20)
+            .map(|n| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let ctx = ToolContext::new(
+                        "test",
+                        root,
+                        PermissionMode::Plan,
+                        WorkspaceTrust::Trusted,
+                    );
+                    let result =
+                        ConfigTool::new().set_config(&format!("agent.race.key{n}"), json!(n), &ctx);
+                    assert!(!result.is_error, "{}", result.content);
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let ctx = ToolContext::new("test", root, PermissionMode::Plan, WorkspaceTrust::Trusted);
+        let saved = load_workspace_config(&ctx).unwrap();
+        for n in 0..20 {
+            assert!(
+                saved.contains_key(&format!("agent.race.key{n}")),
+                "key {n} lost"
+            );
+        }
     }
 }
