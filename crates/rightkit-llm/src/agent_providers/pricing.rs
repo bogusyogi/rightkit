@@ -1,6 +1,6 @@
 //! Model pricing and cost estimation. Prices are USD per 1M tokens, sourced
 //! from the loadable [`crate::agent_providers::model_metadata`] table (bundled
-//! `assets/model-metadata.toml`, overridable via `<config-dir>/model-metadata.toml`).
+//! `assets/model-metadata.toml`, replaced only by a signed catalog refresh).
 //! Unknown models fall back to a conservative default so a missing entry never
 //! silently reports zero cost.
 //!
@@ -10,7 +10,7 @@
 //! provider/model slug identity incl. the one native alias), the conservative
 //! default for an unpriced model, and the per-1k / task-footprint helpers.
 //!
-//! RIGHTKIT-SERIOUS: the model catalog (compaction/reasoning/tier) is not in RightKit; see `model_metadata.rs` (report P-5)
+//! The model catalog (compaction, reasoning, tier) is read from `model_metadata.rs`.
 
 use crate::{ModelPrice, PriceTable, Usage};
 

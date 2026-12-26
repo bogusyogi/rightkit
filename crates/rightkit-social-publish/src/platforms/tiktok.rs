@@ -132,6 +132,21 @@ fn plain_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'~' | b'.'))
 }
 
+/// https with a public host, as Instagram and Pinterest require. Plain http is allowed only to a loopback
+/// dev endpoint, the one the client's address policy admits.
+fn media_url_allowed(url: &str) -> bool {
+    if !crate::media::plain_url(url) {
+        return false;
+    }
+    if url.starts_with("https://") {
+        return super::instagram::check_media_url(url).is_ok();
+    }
+    rightkit_http::parse_url_target(url).is_ok_and(|target| {
+        let host = target.host();
+        host == "127.0.0.1" || host == "localhost" || host == "[::1]"
+    })
+}
+
 /// The one video of a payload and its URL. Refused: no media, more than one item, an item that is not a
 /// `video`, an item with no URL or an unusable one.
 fn checked_video(payload: &crate::wire::PublishPayload) -> Result<String, Fail> {
@@ -170,10 +185,10 @@ fn checked_video(payload: &crate::wire::PublishPayload) -> Result<String, Fail> 
                 item.hash
             ),
         )),
-        Some(url) if !crate::media::plain_url(url) => Err((
+        Some(url) if !media_url_allowed(url) => Err((
             "media_url_invalid",
             format!(
-                "the media URL of item {} must be an http:// or https:// URL with a host, no user info and no spaces",
+                "the media URL of item {} must be an https:// URL with a public host, no user info and no spaces (http:// only for a loopback dev endpoint)",
                 item.hash
             ),
         )),
@@ -791,5 +806,16 @@ mod tests {
         let bare = json!({ "data": { "videos": [{ "id": "7001" }] } });
         assert_eq!(permalink_from(&json!({}), Some("7001"), &bare), None);
         assert_eq!(permalink_from(&json!({}), None, &read), None);
+    }
+
+    #[test]
+    fn media_is_https_from_a_public_host_except_a_loopback_dev_endpoint() {
+        let mut item = payload("x", json!({}));
+        item.media[0].url = Some("http://cdn.example.com/video.mp4".to_string());
+        assert!(matches!(prepare(&item), Err(("media_url_invalid", _))));
+        item.media[0].url = Some("https://cdn.example.com/video.mp4".to_string());
+        assert!(prepare(&item).is_ok());
+        item.media[0].url = Some("http://127.0.0.1:4010/media/video-small.mp4".to_string());
+        assert!(prepare(&item).is_ok());
     }
 }

@@ -33,8 +33,8 @@ pub type BodyChunks = Pin<Box<dyn Stream<Item = Result<Bytes, HttpError>> + Send
 /// conductor) forever.
 const REQUEST_CEILING: Duration = Duration::from_secs(180);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Largest error body kept for diagnostics.
-const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+/// Largest error body kept for diagnostics; a body of exactly this size is not truncated.
+pub(crate) const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 
 /// Host named by a provider base URL, when it parses.
 pub(crate) fn base_url_host(base_url: &str) -> Option<String> {
@@ -126,12 +126,7 @@ pub(crate) fn provider_client_with_ceiling(
 pub struct ProviderHttpResponse {
     status: u16,
     headers: Vec<(String, String)>,
-    body: ProviderBody,
-}
-
-/// The unread body: the live response, or (tests only) fixed chunks.
-enum ProviderBody {
-    Live(AsyncStreamResponse),
+    body: AsyncStreamResponse,
 }
 
 impl std::fmt::Debug for ProviderHttpResponse {
@@ -164,16 +159,12 @@ impl ProviderHttpResponse {
 
     /// The body as a chunk stream; the response is consumed.
     pub(crate) fn bytes_stream(self) -> BodyChunks {
-        match self.body {
-            ProviderBody::Live(response) => Box::pin(response.into_stream()),
-        }
+        Box::pin(self.body.into_stream())
     }
 
     /// The body as text, bounded to 64 KiB (error bodies are diagnostics, never data).
     pub(crate) async fn text(self) -> Result<String, HttpError> {
-        match self.body {
-            ProviderBody::Live(response) => response.read_text(MAX_ERROR_BODY_BYTES).await,
-        }
+        self.body.read_text(MAX_ERROR_BODY_BYTES).await
     }
 }
 
@@ -189,7 +180,7 @@ pub(crate) async fn send(
     Ok(ProviderHttpResponse {
         status,
         headers,
-        body: ProviderBody::Live(response),
+        body: response,
     })
 }
 

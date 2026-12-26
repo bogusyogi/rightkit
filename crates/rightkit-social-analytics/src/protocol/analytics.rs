@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use rightkit_social_publish::protocol::Scope;
 
 /// `analytics.pull` input. The token is for this command only: it is never stored, logged or returned.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct AnalyticsPullInput {
     pub scope: Scope,
     /// Platform base URL. Falls back to the `platform_endpoints` setting; loopback only unless `allow_remote`.
@@ -22,6 +22,19 @@ pub struct AnalyticsPullInput {
     /// Only `lifetime` in this slice (the default).
     #[serde(default)]
     pub window: Option<String>,
+}
+
+// The token is redacted so a debug print of the input never shows it.
+impl std::fmt::Debug for AnalyticsPullInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnalyticsPullInput")
+            .field("scope", &self.scope)
+            .field("base_url", &self.base_url)
+            .field("token", &"<redacted>")
+            .field("now", &self.now)
+            .field("window", &self.window)
+            .finish()
+    }
 }
 
 /// What a pull did with one published post. `observed` stored its metrics; `skipped` stored nothing
@@ -259,4 +272,21 @@ pub struct AnalyticsGateOutput {
     pub scope: String,
     pub access: String,
     pub allowed: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pull_token_never_appears_in_debug_output() {
+        let input: AnalyticsPullInput = serde_json::from_value(serde_json::json!({
+            "scope": {"venture": "v", "channel": "c", "account": "a"},
+            "token": "secret-token-value"
+        }))
+        .unwrap();
+        let shown = format!("{input:?}");
+        assert!(!shown.contains("secret-token-value"));
+        assert!(shown.contains("<redacted>"));
+    }
 }

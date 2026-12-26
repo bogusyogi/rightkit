@@ -278,6 +278,13 @@ mod win {
     }
 
     pub fn run(app: &ProcessCli<'_>, command: &str, args: Vec<String>) -> Result<(), CliFailure> {
+        if app.own_prefix.is_empty() {
+            return Err(format!(
+                "{} has no own process prefix configured, so nothing was closed.",
+                app.product
+            )
+            .into());
+        }
         let mut args = args;
         let force = command == "force-quit";
         let yes = take_flag(&mut args, "--yes");
@@ -370,5 +377,26 @@ mod win {
             });
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn empty_own_prefix_is_a_configuration_error_not_a_refusal() {
+            let processes = Vec::<ProcessInfo>::new;
+            let emit = |_: serde_json::Value| {};
+            let app = ProcessCli {
+                name: "app",
+                product: "App",
+                own_prefix: "",
+                processes: &processes,
+                emit: &emit,
+            };
+            let err = run(&app, "quit", vec!["notepad.exe".to_string()]).unwrap_err();
+            let text = err.body.map(|b| b.to_string()).unwrap_or_default();
+            assert!(text.contains("no own process prefix configured"), "{text}");
+        }
     }
 }

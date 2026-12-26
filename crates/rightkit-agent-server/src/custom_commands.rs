@@ -123,8 +123,8 @@ impl TurnOverrides {
     }
 
     /// Apply to a turn's run args when `turn_prompt` carries this command's
-    /// prompt. `allowed-tools` replaces the launch `--tools` allowlist for the
-    /// turn (it restricts, never unions); `model` replaces the turn model.
+    /// prompt. `allowed-tools` narrows the session's tools (its own list and the launch
+    /// `--tools` list) for the turn; when none of them is left the session's list stands; `model` replaces the turn model.
     pub(crate) fn apply(
         &self,
         turn_prompt: &str,
@@ -132,12 +132,26 @@ impl TurnOverrides {
         launch_tools: &mut Vec<String>,
         model: &mut Option<String>,
     ) -> bool {
-        if !turn_prompt.contains(&self.prompt) {
+        // An empty prompt is contained in every turn, so it names none.
+        if self.prompt.trim().is_empty() || !turn_prompt.contains(&self.prompt) {
             return false;
         }
         if !self.allowed_tools.is_empty() {
-            launch_tools.clear();
-            *allowed_tools = self.allowed_tools.clone();
+            // The session's list is both lists together (a run joins them). The command narrows it
+            // and never widens it.
+            let narrowed: Vec<String> = if allowed_tools.is_empty() && launch_tools.is_empty() {
+                self.allowed_tools.clone()
+            } else {
+                self.allowed_tools
+                    .iter()
+                    .filter(|tool| allowed_tools.contains(tool) || launch_tools.contains(tool))
+                    .cloned()
+                    .collect()
+            };
+            if !narrowed.is_empty() {
+                launch_tools.clear();
+                *allowed_tools = narrowed;
+            }
         }
         if let Some(m) = &self.model {
             *model = Some(m.clone());
@@ -524,5 +538,42 @@ mod tests {
             ["the \"fast\" path"]
         );
         assert!(split_template_args("  ").is_empty());
+    }
+
+    #[test]
+    fn an_override_applies_only_to_its_own_prompt_and_never_widens_the_session_tools() {
+        use super::TurnOverrides;
+        let empty = TurnOverrides {
+            prompt: String::new(),
+            allowed_tools: vec!["shell".into()],
+            model: Some("other-model".into()),
+            warnings: Vec::new(),
+        };
+        let mut allowed = vec!["read_file".to_string()];
+        let mut launch = Vec::new();
+        let mut model = None;
+        assert!(!empty.apply("an ordinary turn", &mut allowed, &mut launch, &mut model));
+        assert_eq!(allowed, ["read_file"]);
+        assert_eq!(model, None);
+
+        let named = TurnOverrides {
+            prompt: "review the diff".into(),
+            allowed_tools: vec!["shell".into()],
+            model: None,
+            warnings: Vec::new(),
+        };
+        assert!(named.apply("review the diff", &mut allowed, &mut launch, &mut model));
+        assert_eq!(allowed, ["read_file"]);
+
+        // The launch `--tools` list limits the session too.
+        let mut allowed = Vec::new();
+        let mut launch = vec!["read_file".to_string()];
+        assert!(named.apply("review the diff", &mut allowed, &mut launch, &mut model));
+        assert!(allowed.is_empty());
+        assert_eq!(launch, ["read_file"]);
+        let mut launch = vec!["read_file".to_string(), "shell".to_string()];
+        assert!(named.apply("review the diff", &mut allowed, &mut launch, &mut model));
+        assert_eq!(allowed, ["shell"]);
+        assert!(launch.is_empty());
     }
 }

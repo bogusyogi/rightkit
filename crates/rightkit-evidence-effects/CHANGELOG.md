@@ -1,10 +1,16 @@
 # Changelog
 
 ## 0.1.5
+- Fixed: a tool file replaced while its command runs is no longer sealed: the receipt is unsealed with the gap `executable_changed_during_run`. Not compiled.
 
+- Fixed: an artifact path with a drive prefix, a backslash traversal or a `..` component is refused on every platform. Not compiled.
+- Fixed: an executable's digest is computed in chunks, not by loading the whole file. Not compiled.
+- Fixed: a sandbox profile is written as a new owner-only file, and a link planted at its path is not followed. Not compiled.
+- Fixed, Windows: a child whose job assignment fails is ended, and its pipes are created only while no other spawn can inherit them. Not compiled.
 - Fixed (not compiled), Unix: a descendant in a session of its own that keeps a pipe open no longer keeps `run` from returning.
 - Security (not compiled), Windows: arguments of a `.cmd` or `.bat` are quoted by `cmd.exe`'s rules; one holding a line break or NUL is refused.
 - `tokio` and `windows-sys` are the workspace's requirements. No code change. Not compiled.
+- Evidence no longer reports network enabled for runs whose sandbox denies network; it now reports only the runs that allow it. Not compiled.
 
 ## 0.1.4
 

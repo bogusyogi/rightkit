@@ -43,16 +43,12 @@ pub(crate) enum KeymapContext {
     VimTextObject,
 }
 
-impl KeymapContext {}
-
 /// Stable identity for one configurable action.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct KeymapActionId {
     pub(crate) context: KeymapContext,
     pub(crate) action: &'static str,
 }
-
-impl KeymapActionId {}
 
 /// Iterate over every composer-surface runtime action identity, in the donor's
 /// declaration order (stable dispatch-token ordering depends on it).
@@ -130,8 +126,6 @@ pub(crate) struct RuntimeChordBinding {
 pub(crate) struct RuntimeChordKeymap {
     pub(crate) bindings: Vec<RuntimeChordBinding>,
 }
-
-impl RuntimeChordKeymap {}
 
 fn dispatch_binding(action: KeymapActionId) -> Option<KeyBinding> {
     let index = keymap_action_ids().position(|candidate| candidate == action)?;

@@ -200,6 +200,12 @@ async fn set_cli_delegation_policy(
     state
         .get_session(&session_id)
         .ok_or(StatusCode::NOT_FOUND)?;
+    // Refused rather than stored: a stored field that resolution ignores looks like it works.
+    let unapplied = policy.unapplied_fields();
+    if !unapplied.is_empty() {
+        tracing::warn!(fields = ?unapplied, "cli delegation policy sets fields this daemon does not apply");
+        return Err(StatusCode::BAD_REQUEST);
+    }
     if policy.max_depth == 0
         || policy.max_depth > 4
         || policy.max_parallel_children == 0

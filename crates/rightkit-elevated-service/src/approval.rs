@@ -37,10 +37,13 @@ fn parse(read: std::io::Result<Vec<u8>>) -> Result<Option<Value>, &'static str> 
 }
 
 fn stored() -> Result<Option<Value>, &'static str> {
+    if !policy::locked_down(&data_dir(), true) {
+        return Err("the service's data folder can be changed by non-administrators");
+    }
     parse(std::fs::read(path()))
 }
 
-/// For what only reads: an unreadable file enrols nobody.
+/// For what only reads: an unreadable or unprotected file enrols nobody.
 fn load() -> Option<Value> {
     stored().ok().flatten()
 }

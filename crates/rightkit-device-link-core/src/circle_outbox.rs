@@ -32,11 +32,13 @@ pub struct Outbox<'a> {
 }
 
 impl Outbox<'_> {
-    fn read(&self) -> Vec<OutboxEntry> {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// A missing file is empty; one that cannot be read or parsed is an error, never a reset.
+    fn read(&self) -> Result<Vec<OutboxEntry>, String> {
+        match std::fs::read(&self.path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("outbox: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("outbox: {e}")),
+        }
     }
 
     fn save(&self, entries: &[OutboxEntry]) {
@@ -53,13 +55,19 @@ impl Outbox<'_> {
 
     pub fn load(&self) -> Vec<OutboxEntry> {
         let _io = lock(self.io);
-        self.read()
+        self.read().unwrap_or_default()
     }
 
-    /// Queue `entry`, replacing one with its id.
+    /// Queue `entry`, replacing one with its id. An outbox that cannot be read is left as it is.
     pub fn push(&self, entry: OutboxEntry) {
         let _io = lock(self.io);
-        let mut entries = self.read();
+        let mut entries = match self.read() {
+            Ok(entries) => entries,
+            Err(error) => {
+                (self.failed)(error);
+                return;
+            }
+        };
         entries.retain(|e| e.id != entry.id);
         entries.push(entry);
         self.save(&entries);
@@ -67,7 +75,13 @@ impl Outbox<'_> {
 
     pub fn remove(&self, id: &str) {
         let _io = lock(self.io);
-        let mut entries = self.read();
+        let mut entries = match self.read() {
+            Ok(entries) => entries,
+            Err(error) => {
+                (self.failed)(error);
+                return;
+            }
+        };
         let before = entries.len();
         entries.retain(|e| e.id != id);
         if entries.len() != before {
@@ -347,5 +361,40 @@ mod unreadable_registry_tests {
         });
         pump(&outbox, "removal", &Unreadable);
         assert_eq!(outbox.load().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod damaged_file_tests {
+    use super::*;
+
+    #[test]
+    fn push_keeps_a_damaged_outbox_and_reports_it() {
+        let dir = std::env::temp_dir().join(format!("outbox-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("outbox.json");
+        std::fs::write(&path, b"{").unwrap();
+        let io = Mutex::new(());
+        let reported = std::cell::Cell::new(false);
+        let failed = |_: String| reported.set(true);
+        let outbox = Outbox {
+            dir: &dir,
+            path: path.clone(),
+            io: &io,
+            failed: &failed,
+        };
+        outbox.push(OutboxEntry {
+            id: "m1".into(),
+            recipient: "r".into(),
+            method: "introduce".into(),
+            subject: "s".into(),
+            created_ms: 1,
+            expires_ms: 2,
+            signed: None,
+        });
+        assert!(reported.get());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

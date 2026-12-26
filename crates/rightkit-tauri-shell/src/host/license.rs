@@ -70,6 +70,9 @@ pub const MAX_KEY_CHARS: usize = 4096;
 /// The longest trial e-mail address (characters) the commands accept.
 pub const MAX_EMAIL_CHARS: usize = 320;
 
+/// The longest device label (characters) a link redemption accepts.
+pub const MAX_LABEL_CHARS: usize = 256;
+
 /// What the licence commands need from the client. [`LicenseClient`] is the one real
 /// implementation; the seam lets a test count the calls a refused caller must not cause.
 pub trait LicenseOps: Send + Sync {
@@ -262,21 +265,22 @@ impl LicenseHostService {
         }
     }
 
-    /// Ask for a trial key by e-mail. An address that is empty, too long or holds a control
-    /// character is answered `accepted: false` without a client call.
     /// Issue a link code on this device. No input to check.
     pub fn link_request(&self) -> Result<LinkRequestOutcome, LicenseError> {
         self.ops.link_request()
     }
 
-    /// Redeem `code` on this device. A code that is empty, too long or holds a control character is
-    /// refused as `keyNotAccepted` without a client call.
+    /// Redeem `code` on this device. A code that is empty, too long or holds a control character, or
+    /// a device label that is too long or holds one, is refused as `keyNotAccepted` without a call.
     pub fn link_redeem(
         &self,
         code: &str,
         device_label: Option<&str>,
     ) -> Result<LicenseView, LicenseError> {
-        if !plausible(code, MAX_KEY_CHARS) {
+        let label_refused = device_label.is_some_and(|label| {
+            label.chars().count() > MAX_LABEL_CHARS || label.chars().any(char::is_control)
+        });
+        if !plausible(code, MAX_KEY_CHARS) || label_refused {
             return Err(LicenseError::Rejected {
                 reason: RejectReason::KeyNotAccepted,
             });
@@ -284,6 +288,8 @@ impl LicenseHostService {
         self.ops.link_redeem(code, device_label)
     }
 
+    /// Ask for a trial key by e-mail. An address that is empty, too long or holds a control
+    /// character is answered `accepted: false` without a client call.
     pub fn request_trial(&self, email: &str) -> Result<TrialView, LicenseError> {
         if !plausible(email, MAX_EMAIL_CHARS) {
             return Ok(TrialView {
@@ -524,7 +530,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use rightkit_license::{MessageCode, RefreshViewOutcome};
+    use rightkit_license::{LicenseError, MessageCode, RefreshViewOutcome, RejectReason};
     use serde_json::json;
 
     use crate::host::{
@@ -580,6 +586,14 @@ mod tests {
         fn invalidation(&self) -> Option<LicenseInvalidation> {
             None
         }
+        fn link_redeem(
+            &self,
+            _code: &str,
+            _device_label: Option<&str>,
+        ) -> Result<LicenseView, LicenseError> {
+            self.hit();
+            Ok(LicenseView::disabled())
+        }
     }
 
     const ACTIONS: [&str; 5] = [
@@ -589,6 +603,21 @@ mod tests {
         "deactivate",
         "request_trial",
     ];
+
+    #[test]
+    fn a_device_label_that_is_too_long_is_refused_without_a_client_call() {
+        let fake = Arc::new(Fake::default());
+        let service = LicenseHostService::with_ops(fake.clone());
+        let too_long = "x".repeat(super::MAX_LABEL_CHARS + 1);
+        let refused = service.link_redeem("CODE-1234", Some(&too_long));
+        assert!(matches!(
+            refused,
+            Err(LicenseError::Rejected {
+                reason: RejectReason::KeyNotAccepted
+            })
+        ));
+        assert_eq!(fake.calls(), 0);
+    }
 
     fn host(trust: ServiceTrust) -> (HostServices, Arc<Fake>) {
         let fake = Arc::new(Fake::default());

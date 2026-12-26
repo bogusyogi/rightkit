@@ -1027,10 +1027,6 @@ impl FileService {
         self.finish_intent(intent, snapshot)
     }
 
-    fn batch_failure_injected(&self, _committed: usize) -> bool {
-        false
-    }
-
     /// EFF-006 qualification fault hook: die for real after N committed
     /// mutations, with the journal still recording `prepared`.
     ///
@@ -1169,23 +1165,6 @@ impl FileService {
             // EFF-006: real process death between a durable `prepared` journal
             // and its partial/complete settlement.
             Self::eff006_qualification_fault(committed);
-            if self.batch_failure_injected(committed) {
-                let failure = format!(
-                    "injected batch failure after {committed} of {} commit(s)",
-                    entries.len()
-                );
-                let receipt =
-                    self.finish_partial_batch_receipt(journal_id, receipts, lock_paths, failure);
-                let _ = self.persist_batch_journal(
-                    workspace_root,
-                    journal_id,
-                    "partial",
-                    entries,
-                    Some(&receipt),
-                );
-                return Err(BatchMutationFailure { receipt });
-            }
-
             match self.commit_batch_entry_locked(entry, workspace_root) {
                 Ok(mutation) => {
                     receipts[index].outcome = BatchEntryOutcome::Committed;
@@ -1234,6 +1213,13 @@ impl FileService {
             ));
             return Err(BatchMutationFailure { receipt: unsettled });
         }
+        // The receipt is returned to the caller, so a settled batch keeps no journal file.
+        let _ = std::fs::remove_file(
+            workspace_root
+                .join(rightkit_agent_config::state_dir_name())
+                .join("mutation-journal")
+                .join(format!("{journal_id}.json")),
+        );
         Ok(receipt)
     }
 
@@ -1512,6 +1498,8 @@ impl FileService {
         if let Some(existing) = locks.get(&key).and_then(Weak::upgrade) {
             return Ok(existing);
         }
+        // Entries whose lock has been dropped go here, so the table tracks live locks only.
+        locks.retain(|_, weak| weak.strong_count() > 0);
         let lock = Arc::new(Mutex::new(()));
         locks.insert(key, Arc::downgrade(&lock));
         Ok(lock)
@@ -1782,7 +1770,7 @@ struct FileStat {
     /// text, `None` for non-file entries (directories/symlinks) where the
     /// question does not apply.
     is_binary: Option<bool>,
-    /// ENG-19: `true` when the file is larger than [`LARGE_FILE_BYTES`] â€”
+    /// ENG-19: `true` when the file is larger than [`LARGE_FILE_BYTES`] —
     /// callers should treat full-content reads/diffs as unsupported for
     /// this entry and fall back to a capped preview instead.
     oversized: bool,
@@ -1800,12 +1788,6 @@ const BINARY_SNIFF_SAMPLE_BYTES: usize = 8192;
 /// route to a capped preview instead of a full diff.
 pub const LARGE_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
-/// Sniff whether `bytes` looks binary: a NUL byte anywhere in the sample, or
-/// a high proportion of non-printable, non-whitespace control bytes, is
-/// treated as binary. This is the same class of heuristic Git and most
-/// editors use (NUL-byte presence is the primary signal); it deliberately
-/// stays conservative rather than fully decoding as UTF-8, since tools call
-/// this on a small head sample, not the whole file.
 /// EFF-006: what an orphaned journal entry's path looks like NOW.
 ///
 /// A `prepared` journal proves only that the batch was about to start. It is
@@ -1986,6 +1968,12 @@ pub fn recover_mutation_journals(
     Ok(reconciliations)
 }
 
+/// Sniff whether `bytes` looks binary: a NUL byte anywhere in the sample, or
+/// a high proportion of non-printable, non-whitespace control bytes, is
+/// treated as binary. This is the same class of heuristic Git and most
+/// editors use (NUL-byte presence is the primary signal); it deliberately
+/// stays conservative rather than fully decoding as UTF-8, since tools call
+/// this on a small head sample, not the whole file.
 pub fn sniff_binary(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -2004,7 +1992,7 @@ pub fn sniff_binary(bytes: &[u8]) -> bool {
 
 /// Read up to [`BINARY_SNIFF_SAMPLE_BYTES`] from the start of `path` and
 /// classify it via [`sniff_binary`]. Returns `Ok(None)` for anything that
-/// isn't a plain, readable file (directories, unreadable entries) â€” callers
+/// isn't a plain, readable file (directories, unreadable entries) — callers
 /// should treat that as "not applicable", not "confirmed text".
 fn sniff_binary_file(path: &Path) -> Option<bool> {
     let mut file = File::open(path).ok()?;
@@ -2250,7 +2238,7 @@ fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                 };
                 let destination_existed = destination.exists();
                 let destination_previous = if destination.is_file() {
-                    std::fs::read_to_string(&destination).ok()
+                    read_previous_destination(&destination)
                 } else {
                     None
                 };
@@ -2278,9 +2266,10 @@ fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                     prepared.push(PreparedLifecycleResult {
                         batch_index: Some(batch_index),
                         message: format!(
-                            "Copied '{}' to '{}'.",
+                            "Copied '{}' to '{}'.{}",
                             path.display(),
-                            destination.display()
+                            destination.display(),
+                            undo_note(destination_existed && destination_previous.is_none())
                         ),
                         mutations: vec![WorkspaceMutation {
                             path: destination,
@@ -2304,9 +2293,10 @@ fn execute_batch(args: &Value, ctx: &ToolContext) -> ToolResult {
                     prepared.push(PreparedLifecycleResult {
                         batch_index: Some(batch_index),
                         message: format!(
-                            "Moved '{}' to '{}'.",
+                            "Moved '{}' to '{}'.{}",
                             path.display(),
-                            destination.display()
+                            destination.display(),
+                            undo_note(destination_existed && destination_previous.is_none())
                         ),
                         mutations: vec![
                             WorkspaceMutation {
@@ -2611,6 +2601,26 @@ fn publish_replacing(from: &Path, to: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// Undo keeps a replaced file's text only when it is UTF-8 and at most 8 MiB.
+const MAX_PREVIOUS_DESTINATION_BYTES: u64 = 8 * 1024 * 1024;
+
+fn read_previous_destination(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut content = String::new();
+    file.take(MAX_PREVIOUS_DESTINATION_BYTES + 1)
+        .read_to_string(&mut content)
+        .ok()?;
+    ((content.len() as u64) <= MAX_PREVIOUS_DESTINATION_BYTES).then_some(content)
+}
+
+fn undo_note(replaced_unrecorded: bool) -> &'static str {
+    if replaced_unrecorded {
+        " Undo cannot restore the replaced destination: it is not UTF-8 or is over 8 MiB."
+    } else {
+        ""
+    }
+}
+
 /// A separate sentence for a committed mutation whose durability step failed.
 fn durability_note(receipt: &MutationReceipt) -> String {
     receipt
@@ -2651,7 +2661,7 @@ fn copy_or_move(
     reject_symlink(&destination)?;
     let destination_existed = destination.exists();
     let destination_previous = if destination.is_file() {
-        std::fs::read_to_string(&destination).ok()
+        read_previous_destination(&destination)
     } else {
         None
     };
@@ -2684,10 +2694,11 @@ fn copy_or_move(
             .map_err(|error| error.to_string())?;
         Ok((
             format!(
-                "Copied '{}' to '{}'.{}",
+                "Copied '{}' to '{}'.{}{}",
                 source.display(),
                 destination.display(),
-                durability_note(&receipt)
+                durability_note(&receipt),
+                undo_note(destination_existed && destination_previous.is_none())
             ),
             vec![WorkspaceMutation {
                 path: destination,
@@ -2729,10 +2740,11 @@ fn copy_or_move(
             .map_err(|error| error.to_string())?;
         Ok((
             format!(
-                "Moved '{}' to '{}'.{}",
+                "Moved '{}' to '{}'.{}{}",
                 source.display(),
                 destination.display(),
-                durability_note(&receipt)
+                durability_note(&receipt),
+                undo_note(destination_existed && destination_previous.is_none())
             ),
             vec![
                 WorkspaceMutation {
@@ -3014,7 +3026,7 @@ fn hash_directory_tree(
         } else if metadata.is_dir() {
             hash_directory_tree(&entry_path, hasher)?;
         } else if metadata.is_file() {
-            hash_file_samples(&entry_path, &metadata, hasher)?;
+            hash_file_contents(&entry_path)?.hash(hasher);
         }
     }
     Ok(())
@@ -3351,6 +3363,28 @@ mod tests {
             .expect("successful update has after revision");
         assert_ne!(after, &before);
         assert_eq!(service.mutation_receipts().unwrap().last(), Some(&receipt));
+    }
+
+    #[tokio::test]
+    async fn copy_over_a_non_utf8_destination_says_undo_cannot_restore_it() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = ctx(root.path());
+        std::fs::write(root.path().join("source.txt"), "new").unwrap();
+        let destination = root.path().join("dest.bin");
+        std::fs::write(&destination, [0xff_u8, 0xfe, 0x00]).unwrap();
+        ctx.file_service.record_read(&destination, true).unwrap();
+        let copy = FileLifecycleTool
+            .execute(
+                json!({"operation":"copy", "path":"source.txt", "destination":"dest.bin", "overwrite":true}),
+                &ctx,
+            )
+            .await;
+        assert!(!copy.is_error, "{}", copy.content);
+        assert!(
+            copy.content.contains("Undo cannot restore"),
+            "{}",
+            copy.content
+        );
     }
 
     #[tokio::test]
@@ -3771,6 +3805,48 @@ mod eff006_crash_honesty_tests {
             .unwrap();
         }
         assert!(recover_mutation_journals(root).unwrap().is_empty());
+    }
+
+    /// Path locks nobody holds any more are dropped, so the table does not grow per path touched.
+    #[test]
+    fn dropped_path_locks_leave_the_table() {
+        let dir = workspace();
+        let service = FileService::default();
+        for n in 0..1_000 {
+            let lock = service
+                .path_lock(&dir.path().join(format!("lock-{n}.txt")))
+                .unwrap();
+            drop(lock);
+        }
+        let live = canonical_path_locks().lock().unwrap().len();
+        assert!(live < 500, "{live} path locks kept");
+    }
+
+    /// A settled batch keeps no journal file, so the journal directory does not grow per batch.
+    #[test]
+    fn settled_batches_leave_no_journal_file_behind() {
+        let dir = workspace();
+        let root = dir.path();
+        let service = FileService::default();
+        for n in 0..50 {
+            let path = root.join(format!("batch-{n}.txt"));
+            let receipt = service
+                .write_batch_with_receipts(
+                    root,
+                    vec![MutationBatchEntry::Write {
+                        intent: MutationIntent::create(&path),
+                        bytes: b"x".to_vec(),
+                    }],
+                )
+                .map_err(|failure| failure.to_string())
+                .unwrap();
+            assert!(receipt.complete);
+        }
+        let journal_dir = root.join(".rightkit").join("mutation-journal");
+        let left = std::fs::read_dir(&journal_dir)
+            .map(|entries| entries.count())
+            .unwrap_or(0);
+        assert_eq!(left, 0);
     }
 
     /// A workspace that never ran a batch has nothing to reconcile.

@@ -2,6 +2,17 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: an invite whose queued answer has no `expiresAtMs` waits ten minutes at most, not without a deadline; an explicit 0 from the host still means none. Not compiled.
+- Fixed: a circle outbox that cannot be read or parsed is kept, and a push or remove reports it instead of replacing the file with one entry. Not compiled.
+- Fixed: the relay admission state that cannot be read refuses the open and is kept, not overwritten with the other guests' keys removed. `admit_state_read` is new; `admit_state_load` is unchanged. Not compiled.
+- Fixed: a relay admission whose paired-device registry cannot be read refuses a revoked guest key (fail closed), as `publish` does. Not compiled.
+- Fixed: a registry lock that fails for a reason other than contention is reported as that error, not as busy. Not compiled.
+- Fixed: a relay learned while a kept relay was being saved is not cleared with it. Not compiled.
+- Fixed: after a valid accept, the joiner's reveal must arrive within the first-message wait, not the whole pairing session. Not compiled.
+- Fixed: the local tunnel's token read ends at the accept deadline. Not compiled.
+- Fixed: the Linux guest install command's curl has a connect timeout and a total time limit. Not compiled.
+- Fixed: `tcsh`, `csh`, `fish`, `mksh` and `yash` scripts are pinned like the other shells. Not compiled.
+
 - Security (not compiled): unpairing a phone ends the admin command it approved, as switching its admin access off does (`Phone::unpaired`).
 
 - Fixed (not compiled): a waiting circle message, a removal notice among them, is kept when the registry cannot be read; it was deleted as if the device were gone. `PumpHost::record` and `build` now return `Result`.
@@ -54,6 +65,9 @@
 
 - A removal no longer lapses 30 days after the revocation: once the original window has nearly passed it is signed valid from the send time and keeps the revocation as its issue time, `make_circle_revokes_for` includes older removals (members before guests), and a receiver accepts one that expires within 30 days of its own clock.
 - A Joiner whose stream is cut after its confirmation was sent dials again through the new `PairControl::redial` (default: no new stream) and repeats the same confirmation to the Host's resume path. A repeat that arrives before the owner has decided is held until the Host's first session ends. `PairStream` is public. Additive. Not compiled here.
+- The mesh path log forgets a quiet peer that has no connection open, so its memory no longer grows with every device it has seen. Not compiled. Not compiled.
+- Starting the phone outbox removes only its own item files from its folder; other files there are kept. Not compiled. Not compiled.
+- An outbox item whose id is already queued is refused before its body is written, so the queued item keeps its own file. Not compiled. Not compiled.
 
 ## 0.1.4
 

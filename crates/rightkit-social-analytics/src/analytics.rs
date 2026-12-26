@@ -23,7 +23,7 @@ use rightkit_social_publish::calendar_time as time;
 use rightkit_social_publish::http::Reply;
 use rightkit_social_publish::protocol::PublishRemote;
 use rightkit_social_publish::util::{
-    bad, db_err, in_txn, internal, parse_input, require_channel, to_value, WriteTxn,
+    bad, in_txn, internal, parse_input, require_channel, to_value, WriteTxn,
 };
 use serde_json::Value;
 
@@ -187,22 +187,41 @@ struct PublishedPost {
     published_at: String,
 }
 
+/// One stored row as a published post: `None` without a remote post id. `Err` names the job and platform
+/// of a row whose remote record does not parse.
+fn published_post(row: PublishedRow) -> Result<Option<PublishedPost>, (String, String)> {
+    let Ok(remote) = serde_json::from_str::<PublishRemote>(&row.remote_json) else {
+        return Err((row.job_id, row.platform));
+    };
+    Ok(remote
+        .post_id
+        .filter(|id| !id.trim().is_empty())
+        .map(|post_id| PublishedPost {
+            job_id: row.job_id,
+            platform: row.platform,
+            remote_account: row.remote_account,
+            post_id,
+            published_at: row.updated_at,
+        }))
+}
+
+/// The posts to read, and the job id and platform of each row that could not be read.
+type PublishedPosts = (Vec<PublishedPost>, Vec<(String, String)>);
+
 /// Published jobs in scope with a remote post id, oldest first. This order is the order of reads.
-fn published_posts(store: &dyn AnalyticsStore, scope: &Scope) -> Result<Vec<PublishedPost>, Fail> {
+/// A row whose stored remote record does not parse is returned apart, so the pull records it as
+/// skipped and still reads the others.
+fn published_posts(store: &dyn AnalyticsStore, scope: &Scope) -> Result<PublishedPosts, Fail> {
     let mut posts = Vec::new();
+    let mut unreadable = Vec::new();
     for row in store.published_rows(scope)? {
-        let remote: PublishRemote = serde_json::from_str(&row.remote_json).map_err(db_err)?;
-        if let Some(post_id) = remote.post_id.filter(|id| !id.trim().is_empty()) {
-            posts.push(PublishedPost {
-                job_id: row.job_id,
-                platform: row.platform,
-                remote_account: row.remote_account,
-                post_id,
-                published_at: row.updated_at,
-            });
+        match published_post(row) {
+            Ok(Some(post)) => posts.push(post),
+            Ok(None) => {}
+            Err(job) => unreadable.push(job),
         }
     }
-    Ok(posts)
+    Ok((posts, unreadable))
 }
 
 /// The insights endpoint of each supported platform, as a path under the platform's base URL. Each path
@@ -555,8 +574,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "tiktok",
@@ -567,8 +586,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "tiktok",
@@ -591,8 +610,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "tiktok",
@@ -603,8 +622,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "x",
@@ -876,10 +895,29 @@ pub fn pull_with(
         });
     }
 
-    let mut posts = published_posts(store, &req.scope)?;
+    let (mut posts, unreadable) = published_posts(store, &req.scope)?;
     if let Some(only) = &policy.only_jobs {
         posts.retain(|p| only.contains(&p.job_id));
     }
+    let mut outcomes: Vec<AnalyticsPostOutcome> = unreadable
+        .into_iter()
+        .filter(|(job_id, _)| {
+            policy
+                .only_jobs
+                .as_ref()
+                .is_none_or(|only| only.contains(job_id))
+        })
+        .map(|(job_id, _)| AnalyticsPostOutcome {
+            job_id,
+            remote_post_id: String::new(),
+            outcome: "skipped".to_string(),
+            code: Some("remote_unreadable".to_string()),
+            message: Some(
+                "the stored publish record is not readable; this job is skipped".to_string(),
+            ),
+        })
+        .collect();
+    let unreadable_total = outcomes.len();
     // Validate every platform's base URL before the first request, so a refused URL sends nothing.
     let mut bases: BTreeMap<String, String> = BTreeMap::new();
     for post in &posts {
@@ -889,7 +927,6 @@ pub fn pull_with(
         }
     }
 
-    let mut outcomes: Vec<AnalyticsPostOutcome> = Vec::new();
     let mut rows: Vec<NewObservation> = Vec::new();
     let mut stopped = false;
     for post in &posts {
@@ -1019,7 +1056,7 @@ pub fn pull_with(
         finished_at: observed_at,
         state: String::from(if stopped { "stopped" } else { "complete" }),
         stop_code: stopped.then(|| "token_expired".to_string()),
-        posts_total: posts.len() as i64,
+        posts_total: (posts.len() + unreadable_total) as i64,
         posts_observed: count("observed"),
         posts_skipped: count("skipped"),
         posts_not_read: count("not_read"),
@@ -1061,12 +1098,17 @@ fn query_observations(
     for obs in out.iter_mut() {
         apply_registry(obs);
     }
-    // Each row joins to its job's lineage, when one is stored (one row per job).
+    // Each row joins to its job's lineage, when one is stored (one row per job); each job is read once.
+    let mut lineages = BTreeMap::new();
     for obs in out.iter_mut() {
-        if let Some(lineage) = store.load_lineage(scope, &obs.job_id)? {
-            obs.variant_id = Some(lineage.variant_id);
-            obs.render_hash = Some(lineage.render_hash);
-            obs.time_map = Some(lineage.time_map);
+        if !lineages.contains_key(&obs.job_id) {
+            let lineage = store.load_lineage(scope, &obs.job_id)?;
+            lineages.insert(obs.job_id.clone(), lineage);
+        }
+        if let Some(Some(lineage)) = lineages.get(&obs.job_id) {
+            obs.variant_id = Some(lineage.variant_id.clone());
+            obs.render_hash = Some(lineage.render_hash.clone());
+            obs.time_map = Some(lineage.time_map.clone());
         }
     }
     Ok(out)
@@ -1212,6 +1254,35 @@ pub fn summary(store: &dyn AnalyticsStore, input: Value) -> Result<Value, Fail> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_metric_with_an_unverified_lag_is_not_marked_available() {
+        for (platform, metric, _, _, _, _, _, lag, access, _) in ROWS {
+            assert!(
+                !(*lag == "unverified" && *access == ACCESS_AVAILABLE),
+                "{platform} {metric}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_with_an_unreadable_remote_record_is_returned_apart() {
+        let row = |job: &str, remote_json: &str| PublishedRow {
+            job_id: job.to_string(),
+            platform: "instagram".to_string(),
+            remote_account: "acct".to_string(),
+            remote_json: remote_json.to_string(),
+            updated_at: "2026-12-01T00:00:00Z".to_string(),
+        };
+        assert!(matches!(
+            published_post(row("job_bad", "{")),
+            Err((ref job, ref platform)) if job == "job_bad" && platform == "instagram"
+        ));
+        assert!(matches!(
+            published_post(row("job_ok", r#"{"post_id":"p1"}"#)),
+            Ok(Some(ref post)) if post.post_id == "p1"
+        ));
+    }
 
     #[test]
     fn decimals_are_exact_literals() {

@@ -1,5 +1,6 @@
 //! Bring forward the terminal (console window or terminal tab) that runs a given process.
 
+use super::uia::variant_i32;
 use std::time::{Duration, Instant};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::HWND;
@@ -11,7 +12,7 @@ use windows::Win32::System::Console::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationSelectionItemPattern, TreeScope_Descendants,
-    UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+    UIA_ControlTypePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync,
@@ -91,7 +92,11 @@ pub fn focus(pid: u32, marker_prefix: &str, hooks: &Hooks) -> Outcome {
 fn select_tab(host: HWND, pid: u32, marker_prefix: &str, hooks: &Hooks) -> bool {
     let mut original = [0u16; TITLE_MAX];
     // SAFETY: `original` outlives the call; its length goes with it.
-    unsafe { GetConsoleTitleW(&mut original) };
+    let read = unsafe { GetConsoleTitleW(&mut original) } as usize;
+    // A title that fills the buffer is cut short, and restoring it would change the user's title.
+    if read >= TITLE_MAX - 1 {
+        return false;
+    }
     let marker = format!("{marker_prefix}-{pid}-{}", std::process::id());
     // SAFETY: the HSTRING outlives the call.
     if unsafe { SetConsoleTitleW(&HSTRING::from(marker.as_str())) }.is_err() {
@@ -131,10 +136,16 @@ fn select_named_tab(host: HWND, name: &str) -> bool {
 fn select_once(automation: &IUIAutomation, host: HWND, name: &str) -> Option<()> {
     // SAFETY: a COM call on a live object; a gone window only fails.
     let window = unsafe { automation.ElementFromHandle(host) }.ok()?;
-    // SAFETY: a COM call on a live object.
-    let any = unsafe { automation.CreateTrueCondition() }.ok()?;
+    // SAFETY: a COM call on a live object; the VARIANT is an i32 for an i32 property.
+    let tabs = unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &variant_i32(UIA_TabItemControlTypeId.0),
+        )
+    }
+    .ok()?;
     // SAFETY: both arguments are live.
-    let all = unsafe { window.FindAll(TreeScope_Descendants, &any) }.ok()?;
+    let all = unsafe { window.FindAll(TreeScope_Descendants, &tabs) }.ok()?;
     // SAFETY: a COM call on the live array.
     let count = unsafe { all.Length() }.ok()?;
     let mut matches = (0..count).filter_map(|index| {

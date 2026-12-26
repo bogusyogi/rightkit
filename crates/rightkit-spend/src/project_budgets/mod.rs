@@ -391,6 +391,11 @@ const STORE_TABLES: [&str; 5] = ["reports", "allowances", "budget_seals", "budge
 fn clear_store_without_rows(path: &Path) -> rusqlite::Result<bool> {
     let mut conn = rusqlite::Connection::open(path)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)?;
+    // A newer build's store is refused untouched; only an older empty one is cleared.
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version >= SUPPORTED_USER_VERSION {
+        return Ok(false);
+    }
     let mut found = Vec::new();
     for table in STORE_TABLES {
         let exists: bool = tx.query_row(
@@ -945,6 +950,33 @@ mod tests {
         product: "Host",
         command: "host budget",
     };
+
+    #[test]
+    fn an_empty_store_from_a_newer_build_is_refused_and_left_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budgets.sqlite3");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE budgets(id TEXT); PRAGMA user_version = 2;")
+            .unwrap();
+        match Store::open_at(&path, CONFIG) {
+            Err(error) => assert_eq!(error.code, "store_unsupported"),
+            Ok(_) => panic!("a newer build's store was opened"),
+        }
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        let kept: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'budgets')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(kept);
+    }
 
     #[test]
     fn a_created_budget_is_listed_audited_and_not_approved() {

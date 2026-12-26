@@ -82,6 +82,8 @@ fn slug_ok(s: &str) -> bool {
     let part = |p: Option<&str>| {
         p.is_some_and(|p| {
             !p.is_empty()
+                && p != "."
+                && p != ".."
                 && p.chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         })
@@ -188,7 +190,7 @@ fn error_text(body: &[u8], key: &str) -> String {
                 .unwrap_or_else(|| d.to_string())
         })
         .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
-    redact(&msg.chars().take(300).collect::<String>(), key)
+    redact(&msg, key).chars().take(300).collect()
 }
 
 fn map_status(status: u16, text: String) -> ProviderError {
@@ -475,6 +477,17 @@ mod tests {
 
     fn ok_params() -> Value {
         json!({"replicate_model": "black-forest-labs/flux-schnell", "estimate_usd": 0.003, "input": {"aspect_ratio": "1:1"}})
+    }
+
+    #[test]
+    fn dot_segments_are_not_model_paths() {
+        let rp = Replicate::new("http://127.0.0.1:1");
+        let mut p = ok_params();
+        p["replicate_model"] = json!("../..");
+        assert_eq!(
+            rp.estimate_usd(&req(IMAGE, p)).unwrap_err().code,
+            "invalid_request"
+        );
     }
 
     #[test]

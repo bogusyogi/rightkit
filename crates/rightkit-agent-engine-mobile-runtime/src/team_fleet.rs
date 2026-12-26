@@ -102,7 +102,7 @@ struct FleetExecutionResult {
 
 fn fleet_runtime(request: FleetRequest) -> Result<TeamRuntime, String> {
     if !request.storage_dir.is_absolute() {
-        return Err("storageDir must be an absolute app-private path".to_string());
+        return Err("storageDir must be an absolute path".to_string());
     }
     let manifest = import_manifest(&request.manifest_json).map_err(|error| error.to_string())?;
     let context = user_context(request.shared_context)?;

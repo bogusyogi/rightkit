@@ -47,6 +47,8 @@ static ERROR_METADATA: LazyLock<BTreeMap<&'static str, ErrorMetadata>> = LazyLoc
         // --- lib/application/** thrown codes ---
         ("request_cancelled", meta(false, None, None)),
         ("root_not_enrolled", meta(false, Some("The requested root is not enrolled; enroll it before querying."), Some("blueprint init"))),
+        ("blueprint_store_busy", meta(true, Some("The graph store is locked by another process; retry shortly."), None)),
+        ("blueprint_read_too_large", meta(false, Some("The file is larger than the read limit and is not returned."), None)),
         ("graph_missing", meta(true, Some("No graph store exists for this repository; build the graph to enable queries."), Some("blueprint build"))),
         ("schema_mismatch", meta(true, Some("The sealed Blueprint generation does not match the current schema; rebuild it."), Some("blueprint build"))),
         ("service_unavailable", meta(false, Some("The requested Blueprint service operation is unavailable."), None)),

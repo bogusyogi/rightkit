@@ -35,6 +35,8 @@ pub const ADDITIONAL_CONTEXT_CAP_CHARS: usize = 10_000;
 /// serve a Cortex-only packet and refused with `NoRepresentationFits` once Blueprint delivered.
 /// `STARTUP_PACKET_MAX_BYTES` still bounds the injected startup text.
 const DEFAULT_RECALL_MAX_TOKENS: u64 = 8_192;
+/// The largest recall budget a host payload may request; a larger request is clamped to it.
+const MAX_PAYLOAD_RECALL_MAX_TOKENS: u64 = 32_768;
 const STARTUP_PACKET_MAX_BYTES: usize = 8 * 1024;
 /// Time left for the pull after the hook's own start-up and reply.
 const BUDGET_MARGIN_MS: u64 = 200;
@@ -233,7 +235,9 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                     let id = new_receipt_id();
                     let marker = receipt_marker(&id);
                     let room = ADDITIONAL_CONTEXT_CAP_CHARS - marker.chars().count() - 1;
-                    let context = format!("{}\n{marker}", cap_context(context, room));
+                    let full = context;
+                    let (capped, shown) = cap_context(full.clone(), room);
+                    let context = format!("{capped}\n{marker}");
                     if let Err(error) = write_context_receipt(
                         &crate::cli::state_root(),
                         &ContextReceipt::emitted(
@@ -258,13 +262,12 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                         context.chars().count(),
                     );
                     receipt.id = id;
-                    let identities = outcome
-                        .identities
-                        .iter()
-                        .zip(outcome.identity_texts.iter())
-                        .filter(|(_, text)| context.contains(text.as_str()))
-                        .map(|(identity, _)| identity.clone())
-                        .collect();
+                    let identities = delivered_identities(
+                        &outcome.identities,
+                        &outcome.identity_texts,
+                        &full,
+                        shown,
+                    );
                     HookOutcome {
                         receipt,
                         output: host_output(wire, event, &context),
@@ -705,16 +708,42 @@ pub fn pull_value(args: &Value) -> Result<Value, String> {
 }
 
 /// `text` cut to at most `limit` characters, ending in a truncation note when it was cut.
-fn cap_context(text: String, limit: usize) -> String {
+/// The capped text and how many bytes of `text` it keeps whole at its start.
+fn cap_context(text: String, limit: usize) -> (String, usize) {
     if text.chars().count() <= limit {
-        return text;
+        let shown = text.len();
+        return (text, shown);
     }
     let marker =
         format!("\n[Membrane context truncated at {ADDITIONAL_CONTEXT_CAP_CHARS} characters]");
     let keep = limit.saturating_sub(marker.chars().count());
     let mut capped: String = text.chars().take(keep).collect();
+    let shown = capped.len();
     capped.push_str(&marker);
-    capped
+    (capped, shown)
+}
+
+/// The identities whose block text lies whole inside the first `shown` bytes of `full`, in block order.
+/// Blocks are joined with a blank line; the first block cut short ends the list.
+fn delivered_identities(
+    identities: &[Value],
+    texts: &[String],
+    full: &str,
+    shown: usize,
+) -> Vec<Value> {
+    let mut offset = 0;
+    let mut delivered = Vec::new();
+    for (identity, text) in identities.iter().zip(texts.iter()) {
+        let end = offset + text.len();
+        if end > shown || full.get(offset..end) != Some(text.as_str()) {
+            break;
+        }
+        if !text.is_empty() {
+            delivered.push(identity.clone());
+        }
+        offset = end + "\n\n".len();
+    }
+    delivered
 }
 
 struct RecallRequest {
@@ -782,7 +811,13 @@ fn recall_request(
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
-        .or_else(|| input.payload.get("max_tokens").and_then(Value::as_u64))
+        .or_else(|| {
+            input
+                .payload
+                .get("max_tokens")
+                .and_then(Value::as_u64)
+                .map(|requested| requested.min(MAX_PAYLOAD_RECALL_MAX_TOKENS))
+        })
         .unwrap_or(DEFAULT_RECALL_MAX_TOKENS) as usize;
     let startup = event == "SessionStart";
     let prompt = input
@@ -991,6 +1026,27 @@ fn outcome_from_response(response: &Value) -> RecallOutcome {
     }
 }
 
+/// Whether a provider with one of `names` reported, matched by exact name.
+fn has_provider(pairs: &[(String, String)], names: &[&str]) -> bool {
+    pairs
+        .iter()
+        .any(|(provider, _)| names.contains(&provider.as_str()))
+}
+
+/// `available` for the provider itself, `observed` when only a related name or status mentions it.
+fn provider_state(pairs: &[(String, String)], name: &str) -> &'static str {
+    if has_provider(pairs, &[name]) {
+        "available"
+    } else if pairs
+        .iter()
+        .any(|(provider, status)| provider.contains(name) || status.contains(name))
+    {
+        "observed"
+    } else {
+        "unavailable"
+    }
+}
+
 /// Convert one ordinary planner packet into the bounded startup orientation surface. The
 /// planner remains the sole source of candidates, freshness, provider accounting, omissions, and
 /// Adapt output; this only selects a compact host representation and never reads or builds a
@@ -1008,7 +1064,7 @@ fn startup_outcome(root: &Path, mut outcome: RecallOutcome, response: &Value) ->
         .pointer("/freshness/indexedAt")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    let providers = response
+    let provider_pairs: Vec<(String, String)> = response
         .get("providerDiagnostics")
         .and_then(Value::as_array)
         .map(|items| {
@@ -1023,24 +1079,23 @@ fn startup_outcome(root: &Path, mut outcome: RecallOutcome, response: &Value) ->
                         .get("status")
                         .and_then(Value::as_str)
                         .unwrap_or("observed");
-                    Some(format!("{name}={status}"))
+                    Some((name.to_owned(), status.to_owned()))
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
         })
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "unavailable".to_owned());
-    let cortex = if providers.contains("cortex=") {
-        "available"
-    } else if providers.contains("cortex") {
-        "observed"
+        .unwrap_or_default();
+    let providers = provider_pairs
+        .iter()
+        .map(|(name, status)| format!("{name}={status}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let providers = if providers.is_empty() {
+        "unavailable".to_owned()
     } else {
-        "unavailable"
+        providers
     };
-    let ledger = if providers.contains("ledger=")
-        || providers.contains("rules=")
-        || providers.contains("documents=")
-    {
+    let cortex = provider_state(&provider_pairs, "cortex");
+    let ledger = if has_provider(&provider_pairs, &["ledger", "rules", "documents"]) {
         "available"
     } else {
         "unavailable"
@@ -1145,4 +1200,39 @@ fn project_root(input: &HookInputEnvelopeV1) -> Result<PathBuf, String> {
 
 fn canonical_path(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_whose_text_sits_inside_a_rendered_block_is_not_reported() {
+        let identities = vec![json!("a"), json!("b")];
+        let texts = vec!["alpha beta".to_string(), "beta".to_string()];
+        let full = "alpha beta\n\nbeta";
+        assert_eq!(
+            delivered_identities(&identities, &texts, full, "alpha beta".len()),
+            vec![json!("a")]
+        );
+    }
+
+    #[test]
+    fn an_empty_block_is_never_reported_as_delivered() {
+        let identities = vec![json!("e"), json!("x")];
+        let texts = vec![String::new(), "x".to_string()];
+        assert_eq!(
+            delivered_identities(&identities, &texts, "\n\nx", 3),
+            vec![json!("x")]
+        );
+    }
+
+    #[test]
+    fn a_provider_is_classified_by_its_exact_name() {
+        let pairs = vec![("mycortex".to_owned(), "ok".to_owned())];
+        assert_eq!(provider_state(&pairs, "cortex"), "observed");
+        let pairs = vec![("cortex".to_owned(), "ok".to_owned())];
+        assert_eq!(provider_state(&pairs, "cortex"), "available");
+        assert!(has_provider(&pairs, &["ledger", "cortex"]));
+    }
 }

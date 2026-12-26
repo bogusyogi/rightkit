@@ -5,6 +5,7 @@
 //! address — the fix for a `base_url` override sending the GitHub bearer token
 //! to an attacker-controlled or unintended internal host.
 
+use crate::agent_providers::http::MAX_ERROR_BODY_BYTES;
 use crate::agent_providers::transport::ProviderError;
 use tokio::sync::OnceCell;
 
@@ -40,11 +41,14 @@ impl TargetGuard {
             ProviderError::Provider(format!("invalid base_url '{}': {e}", self.base_url))
         })?;
 
+        // An IPv6 literal comes back bracketed, which does not parse as an address.
         let host = url
             .host_str()
             .ok_or_else(|| {
                 ProviderError::Provider(format!("base_url '{}' has no host", self.base_url))
             })?
+            .trim_start_matches('[')
+            .trim_end_matches(']')
             .to_string();
         let is_loopback_host = host.eq_ignore_ascii_case("localhost")
             || host
@@ -81,13 +85,9 @@ impl TargetGuard {
     }
 }
 
-/// Hard cap on how much of a non-2xx response body is kept — a
-/// malicious/misbehaving endpoint must not be able to balloon an error message.
-pub(crate) const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
-
 /// Text of up to [`MAX_ERROR_BODY_BYTES`] of an error body, noting truncation.
 pub(crate) fn capped_error_text(body: &[u8]) -> String {
-    let truncated = body.len() >= MAX_ERROR_BODY_BYTES;
+    let truncated = body.len() > MAX_ERROR_BODY_BYTES;
     let kept = &body[..body.len().min(MAX_ERROR_BODY_BYTES)];
     let mut text = String::from_utf8_lossy(kept).into_owned();
     if truncated {
@@ -122,6 +122,13 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn http_to_ipv6_loopback_passes_scheme_gate_but_fails_egress_guard() {
+        let guard = TargetGuard::new("http://[::1]:8080".to_string(), false);
+        let err = guard.ensure_allowed().await.unwrap_err();
+        assert!(err.to_string().contains("egress guard"));
+    }
+
+    #[tokio::test]
     async fn http_to_internal_host_rejected_without_approval() {
         let guard = TargetGuard::new("http://internal-host.local:8080".to_string(), false);
         let err = guard.ensure_allowed().await.unwrap_err();
@@ -150,5 +157,13 @@ mod tests {
         let first = guard.ensure_allowed().await.unwrap_err().to_string();
         let second = guard.ensure_allowed().await.unwrap_err().to_string();
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn capped_error_text_marks_only_a_body_that_was_cut() {
+        let exact = vec![b'a'; MAX_ERROR_BODY_BYTES];
+        assert!(!capped_error_text(&exact).contains("[truncated"));
+        let over = vec![b'a'; MAX_ERROR_BODY_BYTES + 1];
+        assert!(capped_error_text(&over).contains("[truncated"));
     }
 }

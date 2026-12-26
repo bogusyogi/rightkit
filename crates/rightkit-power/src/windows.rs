@@ -9,7 +9,8 @@
 //!   end-of-session broadcast, so a hidden top-level one is used.
 //!
 //! Every callback gets a raw pointer to the `Shared` the [`Reader`] holds an `Arc` of. The
-//! reader removes every registration and joins the window thread before it lets go of the `Arc`.
+//! reader removes every registration and joins the window thread, and a leaked extra `Arc` keeps
+//! the `Shared` alive past any callback still running.
 
 #![allow(unsafe_code)]
 
@@ -110,11 +111,11 @@ impl Reader {
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        // Remove the registrations (the OS stops calling back) and end the window thread, and
-        // only then let the `Arc<Shared>` go.
+        // Removal does not promise that a callback already running has returned, so one extra
+        // reference keeps `Shared` alive for good.
         self.registrations.clear();
         self.session.take();
-        let _ = &self.shared;
+        std::mem::forget(Arc::clone(&self.shared));
     }
 }
 

@@ -18,7 +18,6 @@ use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
-use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
@@ -53,7 +52,7 @@ pub(crate) struct KeyBinding {
     modifiers: KeyModifiers,
 }
 
-/// A user-visible shortcut made from one key or a two-key chord.
+/// A user-visible shortcut made from one key.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ShortcutHint {
     Single(KeyBinding),
@@ -204,7 +203,6 @@ fn key_hint_style() -> Style {
     // Donor resolves this through the detected terminal palette; the composer
     // seam uses a palette-independent hint style until the parent's theme
     // bridge lands.
-    let _ = Color::Reset;
     Style::default().bold().not_dim()
 }
 

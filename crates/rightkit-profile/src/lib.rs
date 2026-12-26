@@ -7,9 +7,9 @@
 //! receives (confirmed entries only, health and money behind their switches) and writes and reads the neutral
 //! export that carries a profile across any change of layout.
 //!
-//! Pure logic and plain values. No network, no model calls, no clock reads, no files: the host supplies the
-//! time and the storage. The on-disk form of the area files is an open point of the Nucleus contract and is
-//! not here (see the README), so nothing in this crate touches the disk.
+//! Mostly pure logic and plain values, with no network and no model calls. The host supplies the storage folder;
+//! `store` is the only disk code (`profile.jsonl` and the area views, which nothing reads back) and `service`
+//! reads the clock. The on-disk form of the area files is an open point of the Nucleus contract (see the README).
 //!
 //! The package name lives in `Cargo.toml` and nowhere else; [`NAME`] reads it back, and no source file spells it.
 

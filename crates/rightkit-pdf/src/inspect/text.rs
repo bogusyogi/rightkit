@@ -6,8 +6,8 @@
 //! all its pages, and one page has one font and text budget for itself and all its forms.
 use super::*;
 
-/// Deepest nesting of forms that is followed.
-const MAX_FORM_DEPTH: usize = 8;
+// Deepest nesting of forms that is followed; shared with the scanner and the optimizer.
+use crate::scan::MAX_FORM_DEPTH;
 /// Most times one page may paint a form.
 const MAX_FORMS_PER_PAGE: usize = 4096;
 
@@ -164,9 +164,12 @@ impl<'a> TextWalk<'a, '_> {
             bytes.extend(self.budget.decode_stream(self.doc, *id)?);
             bytes.push(b'\n');
         }
+        let before_strict = self.budget.tokens;
         if let Ok(content) = self.budget.parse(&bytes, true) {
             return Ok(content.operations);
         }
+        // The retry is the same bytes: refund the failed strict attempt so they are charged once.
+        self.budget.tokens = before_strict;
         // The lenient parser stops at the damage and does not say so.
         self.out.incomplete = true;
         Ok(self.budget.parse(&bytes, false)?.operations)

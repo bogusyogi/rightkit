@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
@@ -221,20 +222,29 @@ fn delivery_open(
         } else {
             fs::create_dir_all(&d).map_err(super::io_error)?;
             let lp = d.join("lease.json");
-            if lp.exists() {
-                let old: Value = serde_json::from_slice(&fs::read(&lp).map_err(super::io_error)?)
-                    .map_err(super::io_error)?;
-                if old["sessionId"] != owner["sessionId"]
-                    || old["runId"] != owner["runId"]
-                    || old["taskId"] != owner["taskId"]
-                    || old["metadata"]["root"] != repo["root"]
-                {
-                    return Err(CommandError::incomplete(
-                        "ARC_INTEGRATION_OWNER_CONFLICT: another run owns repository integration",
-                    ));
+            let body = serde_json::to_vec(&json!({"sessionId":owner["sessionId"],"runId":owner["runId"],"taskId":owner["taskId"],"repository":repo["root"],"token":lease,"metadata":repo})).map_err(super::io_error)?;
+            // Creating the file is the claim: a second run that finds it reads its owner instead.
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lp)
+            {
+                Ok(mut file) => file.write_all(&body).map_err(super::io_error)?,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let old: Value =
+                        serde_json::from_slice(&fs::read(&lp).map_err(super::io_error)?)
+                            .map_err(super::io_error)?;
+                    if old["sessionId"] != owner["sessionId"]
+                        || old["runId"] != owner["runId"]
+                        || old["taskId"] != owner["taskId"]
+                        || old["metadata"]["root"] != repo["root"]
+                    {
+                        return Err(CommandError::incomplete(
+                            "ARC_INTEGRATION_OWNER_CONFLICT: another run owns repository integration",
+                        ));
+                    }
                 }
-            } else {
-                fs::write(lp,serde_json::to_vec(&json!({"sessionId":owner["sessionId"],"runId":owner["runId"],"taskId":owner["taskId"],"repository":repo["root"],"token":lease,"metadata":repo})).map_err(super::io_error)?).map_err(super::io_error)?
+                Err(e) => return Err(super::io_error(e)),
             }
         }
         repos.push(repo)
@@ -381,7 +391,7 @@ fn open(a: &[String]) -> CommandResult {
         root.join(".audit/arcane/budget-governance"),
         budget_ring.clone(),
     )
-    .require(&c, v as u32)
+    .require(&c, budget_version(v)?)
     .map_err(|e| CommandError::incomplete(e.to_string()))?;
     let task_seal =
         TaskBudgetSealStore::new(root.join(".audit/arcane/task-budget-seals"), budget_ring)
@@ -520,7 +530,7 @@ fn close(a: &[String]) -> CommandResult {
         for (k, v) in x.as_object().unwrap() {
             r[k] = v.clone()
         }
-        rs.append(&r);
+        rs.try_append(&r).map_err(CommandError::incomplete)?;
     }
     // "passed" only for a complete close whose acceptance criteria were
     // evaluated (the loop above returned early on any missing evidence). A
@@ -535,7 +545,7 @@ fn close(a: &[String]) -> CommandResult {
     };
     let enforcement_health = enforcement_health_for(&disp, acceptance_evaluated);
     let terminal = json!({"schemaVersion":1,"kind":"legion-run-close-receipt","runId":b["runId"],"taskId":b["taskId"],"contractId":b["contractId"],"contractVersion":b["contractVersion"],"contractDigest":b["contractDigest"],"sessionId":s,"finalClaimState":final_claim_state,"completionCode":completion_code,"enforcementHealth":enforcement_health,"deliveryDisposition":disp,"deliveryEvidence":ev,"closedAt":now()});
-    let stamp = rs.append(&terminal);
+    let stamp = rs.try_append(&terminal).map_err(CommandError::incomplete)?;
     release_delivery(d);
     let mut clear = b.as_object().cloned().unwrap_or_default();
     for k in [
@@ -548,7 +558,11 @@ fn close(a: &[String]) -> CommandResult {
     ] {
         clear.insert(k.into(), Value::Null);
     }
-    bs.put(&s, &Value::Object(clear));
+    if bs.put(&s, &Value::Object(clear)).is_none() {
+        return Err(CommandError::incomplete(
+            "ARC_STORE_CORRUPT: session binding could not be cleared at close",
+        ));
+    }
     let mut close_receipt = terminal.as_object().cloned().unwrap_or_default();
     close_receipt.extend(stamp.as_object().cloned().unwrap_or_default());
     Ok(
@@ -619,6 +633,10 @@ fn lifecycle(action: &str, a: &[String]) -> CommandResult {
     };
     Ok(json!({"kind":"legion-contract-transition","receipt":r.map_err(CommandError::incomplete)?}))
 }
+fn budget_version(v: u64) -> Result<u32, CommandError> {
+    u32::try_from(v).map_err(|_| CommandError::usage("run open --version is too large"))
+}
+
 fn now() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -629,7 +647,7 @@ fn now() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::enforcement_health_for;
+    use super::{budget_version, enforcement_health_for};
 
     #[test]
     fn a_complete_close_with_evaluated_criteria_is_strong() {
@@ -645,5 +663,11 @@ mod tests {
     fn archive_is_not_applicable_and_an_unchecked_partial_close_is_degraded() {
         assert_eq!(enforcement_health_for("archive", 3), "not-applicable");
         assert_eq!(enforcement_health_for("partial", 0), "degraded");
+    }
+
+    #[test]
+    fn a_budget_version_above_u32_is_refused_not_truncated() {
+        assert_eq!(budget_version(7).ok(), Some(7));
+        assert!(budget_version(4_294_967_297).is_err());
     }
 }

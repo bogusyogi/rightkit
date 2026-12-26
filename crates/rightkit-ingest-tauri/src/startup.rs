@@ -363,15 +363,20 @@ fn spawn_engine_init(
             let init = rightkit_ingest_protocol::InitPayload {
                 paths,
                 entitlements: crate::license::entitlements_snapshot(),
-                auth: commands::auth_state_snapshot("instagram").unwrap_or_default(),
+                auth: commands::auth_state_snapshot("instagram").unwrap_or_else(|error| {
+                    tracing::warn!(target: "rightkit_ingest_tauri::shell", %error, "cookie state unreadable at engine start");
+                    Default::default()
+                }),
                 settings,
             };
-            if let Err(error) = supervisor
-                .set_init(init)
-            {
-                // set_init registers the replay snapshot first, so a restarting engine
-                // still receives it on replay.
-                tracing::warn!(target: "rightkit_ingest_tauri::shell", %error, "engine Init write deferred to replay");
+            if let Err(error) = supervisor.set_init(init) {
+                // An encode error registers nothing, and the engine waits for Init, so it never starts.
+                if error.starts_with("encode: ") {
+                    tracing::error!(target: "rightkit_ingest_tauri::shell", %error, "the engine will not start: Init could not be encoded");
+                } else {
+                    // A registered Init is replayed to a restarting engine.
+                    tracing::warn!(target: "rightkit_ingest_tauri::shell", %error, "engine Init write deferred to replay");
+                }
             }
         })
         .map_err(|e| format!("spawn engine init: {e}"))?;

@@ -12,6 +12,17 @@ pub fn installed_resource_dir_from_current_exe() -> Option<PathBuf> {
         .and_then(|exe| rightkit_onnx::installed_resource_dir(&exe))
 }
 
+/// The path of a program that is not installed: beside the app, where only its installer writes. It
+/// is started like any other path, so it is never one in a temporary folder that others can fill.
+pub(crate) fn missing_program(name: &str) -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(|| std::path::MAIN_SEPARATOR_STR.into())
+        .join("missing-runtime")
+        .join(name)
+}
+
 pub fn sidecar_binary_name() -> String {
     rightkit_ingest_protocol::exe_name(crate::shell_config::config().engine_binary)
 }
@@ -39,12 +50,7 @@ pub fn resolve_sidecar_binary() -> String {
         .or_else(|| {
             installed_resource_dir_from_current_exe().map(|dir| dir.join(sidecar_binary_name()))
         })
-        .unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join(rightkit_ingest_protocol::host::host().data_folder)
-                .join("resources")
-                .join(sidecar_binary_name())
-        })
+        .unwrap_or_else(|| missing_program(&sidecar_binary_name()))
         .to_string_lossy()
         .to_string()
 }

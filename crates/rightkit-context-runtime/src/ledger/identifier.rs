@@ -58,6 +58,13 @@ fn validate_worktree_relative_path(relative: &str) -> Result<(), WorktreeDocRefE
     {
         return Err(WorktreeDocRefError::Traversal);
     }
+    // A device name addresses the device on Windows, so it is refused on every system.
+    if relative
+        .split('/')
+        .any(rightkit_fs::names::is_windows_reserved_name)
+    {
+        return Err(WorktreeDocRefError::WindowsPath);
+    }
     if relative.contains("//") || contains_percent_escape(relative) {
         return Err(WorktreeDocRefError::AliasCollision);
     }

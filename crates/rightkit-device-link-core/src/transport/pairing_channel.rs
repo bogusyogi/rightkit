@@ -1,5 +1,5 @@
 //! The pairing channel: the pairing messages in order, carried over one stream the transport
-//! provides (the mesh's iroh stream, `engine/src/devicelink_host.rs`):
+//! provides (the mesh's iroh stream, `rightkit-mesh`):
 //!
 //! offer, accept, host nonce, reveal, joiner confirm, (host owner's approval), host confirm,
 //! enrolment.
@@ -123,8 +123,8 @@ pub trait PairStream: Read + Write + Send {}
 impl<T: Read + Write + Send> PairStream for T {}
 
 /// The side of a pairing stream the channel cannot do through `Read` and `Write`: bounding each
-/// wait, and ending the sending direction. The TCP channel uses its socket; the mesh channel
-/// (`engine/src/devicelink_host.rs`, over an iroh stream) supplies its own.
+/// wait, and ending the sending direction. The mesh channel (an iroh stream, `rightkit-mesh`)
+/// supplies its own.
 pub trait PairControl: Send {
     /// Bound the next reads and writes to `wait` (a wait that runs out is `ErrorKind::TimedOut`).
     fn set_timeout(&self, wait: Duration) -> io::Result<()>;
@@ -324,7 +324,9 @@ fn host_session(
     wire.set_deadline(expires)?;
     wire.write(&Frame::HostNonce(nonce))?;
 
-    wire.set_deadline(expires)?;
+    // The joiner's reveal is machine-timed: a silent connection must not hold the offer.
+    let reveal_by = expires.min(now_ms().saturating_add(FIRST_MESSAGE_WAIT.as_millis() as u64));
+    wire.set_deadline(reveal_by)?;
     let Frame::Reveal(reveal) = wire.read()? else {
         return Err(ChannelError::Protocol("expected reveal"));
     };
@@ -646,7 +648,7 @@ fn replay(
 
 /// A pairing session the Host serves over streams its transport accepts, one connection at a
 /// time (the mesh hands each accepted iroh stream to [`StreamHost::serve`]). Same state machine,
-/// hooks, expiry and single attempt as the TCP channel; no listener is opened here.
+/// hooks, expiry and single attempt as the other pairing flows here; no listener is opened here.
 pub struct StreamHost {
     decisions: mpsc::Sender<Decision>,
     stop: Arc<AtomicBool>,

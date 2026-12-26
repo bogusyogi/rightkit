@@ -440,7 +440,8 @@ impl ProposalPlanStore {
         next.revision = next.revision.saturating_add(1);
         let bytes = serde_json::to_vec_pretty(&next)
             .map_err(|error| ProposalStateError::Corrupt(error.to_string()))?;
-        std::fs::write(&self.path, bytes)
+        // Written whole or not at all: a crash mid-write must not truncate the plan store.
+        rightkit_fs::atomic_write(&self.path, &bytes)
             .map_err(|error| ProposalStateError::Io(error.to_string()))?;
         self.state = next;
         Ok(())

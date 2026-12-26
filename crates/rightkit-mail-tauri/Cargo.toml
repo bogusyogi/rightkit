@@ -16,10 +16,10 @@ path = "src/lib.rs"
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 # Pinned as the app pins it: the handler lists the shell commands these features enable.
-rightkit-tauri-shell = { version = "=0.9.1", default-features = false, features = ["wv2-0_39", "host-services", "license", "update-license", "logs", "crash"], path = "../rightkit-tauri-shell" }
+rightkit-tauri-shell = { version = "=0.9.2", default-features = false, features = ["wv2-0_39", "host-services", "license", "update-license", "logs", "crash"], path = "../rightkit-tauri-shell" }
 rightkit-mail-engine = { version = "0.2.0", path = "../rightkit-mail-engine" }
 rightkit-mail-store = { version = "0.4.0", path = "../rightkit-mail-store" }
-rightkit-mail-gateway = { version = "0.2.1", path = "../rightkit-mail-gateway" }
+rightkit-mail-gateway = { version = "0.3.0", path = "../rightkit-mail-gateway" }
 rightkit-mail = { version = "0.1.3", path = "../rightkit-mail" }
 rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
 rightkit-app-lock = { version = "0.1.2", path = "../rightkit-app-lock" }

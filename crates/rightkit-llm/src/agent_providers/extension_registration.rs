@@ -223,9 +223,42 @@ fn validate_endpoint(endpoint: &EndpointDeclaration) -> Result<(), ExtensionRegi
             "endpoint base_url must be an absolute http(s) URL".into(),
         ));
     }
+    // The user's key goes to this address: in the clear only to this computer.
+    if let Some(rest) = url.strip_prefix("http://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => authority.split(':').next().unwrap_or_default(),
+        };
+        let local = !authority.contains('@')
+            && (host == "localhost"
+                || host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|address| address.is_loopback()));
+        if !local {
+            return Err(ExtensionRegistrationError::Invalid(
+                "endpoint base_url must use https unless it is on this computer".into(),
+            ));
+        }
+    }
     for name in endpoint.headers.keys() {
-        let lower = name.to_ascii_lowercase();
-        if lower == "authorization" || lower.contains("api-key") || lower.contains("token") {
+        let plain: String = name
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| !matches!(c, '-' | '_'))
+            .collect();
+        if [
+            "authorization",
+            "apikey",
+            "authkey",
+            "token",
+            "secret",
+            "password",
+            "cookie",
+        ]
+        .iter()
+        .any(|word| plain.contains(word))
+        {
             return Err(ExtensionRegistrationError::Invalid(format!(
                 "secret-bearing header `{name}` must be resolved at request time"
             )));

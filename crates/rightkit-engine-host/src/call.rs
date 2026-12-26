@@ -1,10 +1,9 @@
 //! The caller side of the engine CLI ([`crate::cli`]): one engine calling another installed engine.
 //!
-//! [`EngineProcess`] runs `<engine> <words...> [--input <json>|-]` at an explicit absolute path
-//! (no `PATH` lookup). A payload up to [`MAX_INPUT_ARG_BYTES`] goes on the command line; a larger
-//! one goes through `--input -` and stdin (Windows command lines top out near 32k characters and
-//! JSON quoting can double the size). Every other call gets a null stdin, so the engine can never
-//! block on an inherited pipe. Both output streams are captured up to [`MAX_CAPTURE_BYTES`] and the
+//! [`EngineProcess`] runs `<engine> <words...> [--input -]` at an explicit absolute path (no `PATH`
+//! lookup). The JSON payload always goes through stdin, never the command line, where other local
+//! users can read it. Every other call gets a null stdin, so the engine can never block on an
+//! inherited pipe. Both output streams are captured up to [`MAX_CAPTURE_BYTES`] and the
 //! call has a deadline; the engine's process tree is ended when it passes.
 //!
 //! [`parse_reply`] reads the result: one JSON value on stdout, or the `{"error":{code,message,
@@ -22,7 +21,7 @@ use serde_json::Value;
 
 use crate::wire::EngineError;
 
-/// Largest JSON payload passed on the command line; bigger ones go through `--input -` and stdin.
+/// Former command-line payload limit. Every payload now goes through stdin; kept so existing imports compile.
 pub const MAX_INPUT_ARG_BYTES: usize = 8 * 1024;
 /// Ceiling on one captured stream. Output past it is refused as incomplete.
 pub const MAX_CAPTURE_BYTES: usize = 64 * 1024 * 1024;
@@ -192,20 +191,13 @@ impl Runner for EngineProcess {
             )));
         }
         let label = words.join(" ");
-        let via_stdin = input.is_some_and(|i| i.len() > MAX_INPUT_ARG_BYTES);
         let mut cmd = OwnedCommand::new(&self.engine);
         cmd.command_mut().args(words);
-        match input {
-            Some(_) if via_stdin => {
-                cmd.command_mut().args(["--input", "-"]);
-            }
-            Some(i) => {
-                cmd.command_mut().args(["--input", i]);
-            }
-            None => {}
+        if input.is_some() {
+            cmd.command_mut().args(["--input", "-"]);
         }
         cmd.command_mut()
-            .stdin(if via_stdin {
+            .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
                 Stdio::null()
@@ -225,11 +217,7 @@ impl Runner for EngineProcess {
         // Payload writer: a separate thread so the deadline below still applies if the child
         // never reads its stdin. Dropping the handle closes stdin (EOF).
         let writer = child.take_stdin().map(|mut s| {
-            let payload = if via_stdin {
-                input.unwrap_or("").to_string()
-            } else {
-                String::new()
-            };
+            let payload = input.unwrap_or("").to_string();
             std::thread::spawn(move || {
                 let _ = s.write_all(payload.as_bytes());
             })
@@ -255,7 +243,10 @@ impl Runner for EngineProcess {
                 return Err(self.spawn_error(source));
             }
         }
-        if !stdout.is_complete() || !stderr.is_complete() {
+        // A grandchild may hold the pipes open. The engine has exited and its own output was read, so
+        // a whole object on stdout is the whole reply.
+        let complete = stdout.is_complete() && stderr.is_complete();
+        if !complete && !is_whole_object(&stdout_bytes.bytes) {
             return Err(CallError::BadOutput {
                 command: label,
                 detail: "output pipes did not reach EOF after the engine exited".into(),
@@ -273,6 +264,11 @@ impl Runner for EngineProcess {
             code: status.code(),
         })
     }
+}
+
+/// True when `bytes` is one whole JSON object; a prefix of an object never is.
+fn is_whole_object(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| value.is_object())
 }
 
 /// The JSON objects among the engine's stderr lines (its NDJSON progress), in order.
@@ -408,4 +404,61 @@ fn tail(s: &str) -> String {
         .find(|i| s.is_char_boundary(*i))
         .unwrap_or(0);
     s[start..].to_string()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_left_open_after_a_whole_object_still_yields_it() {
+        let dir = std::env::temp_dir().join(format!("engine-call-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("fake-engine");
+        // The background sleep inherits both pipes and keeps them open after the engine exits.
+        std::fs::write(&script, "#!/bin/sh\nprintf '{}'\nsleep 20 &\n").expect("fixture");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .expect("fixture mode");
+        }
+        let out = EngineProcess::new(script.clone()).run(&["job", "status"], None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.expect("the fixture engine runs").stdout.trim(), "{}");
+    }
+
+    #[test]
+    fn only_a_whole_object_counts_as_a_complete_reply() {
+        assert!(is_whole_object(br#"{"ok":true}"#));
+        assert!(is_whole_object(b"{}\n"));
+        assert!(!is_whole_object(br#"{"ok":tr"#));
+        assert!(!is_whole_object(b"12"));
+    }
+
+    #[test]
+    fn a_payload_never_reaches_the_command_line() {
+        let dir = std::env::temp_dir().join(format!("engine-call-argv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("fake-engine");
+        std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").expect("fixture");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .expect("fixture mode");
+        }
+        let payload = format!(
+            r#"{{"token":"marker-SECRET-123","pad":"{}"}}"#,
+            "x".repeat(60)
+        );
+        let out =
+            EngineProcess::new(script.clone()).run(&["job", "status"], Some(payload.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = out.expect("the fixture engine runs");
+        assert!(out.stdout.contains("--input"), "argv: {}", out.stdout);
+        assert!(
+            !out.stdout.contains("marker-SECRET-123"),
+            "argv: {}",
+            out.stdout
+        );
+    }
 }

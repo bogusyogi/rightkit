@@ -127,10 +127,7 @@ async fn resolve_tool_approval_over_acp(
         options: acp::standard_permission_options(),
     };
     let params = serde_json::to_value(&request).unwrap_or_default();
-    let approved = match transport
-        .send_request(acp::METHOD_SESSION_REQUEST_PERMISSION, params)
-        .await
-    {
+    let approved = match await_permission_response(transport, params).await {
         Some(response) => match response.get("result") {
             Some(result) => {
                 match serde_json::from_value::<acp::RequestPermissionResponse>(result.clone()) {
@@ -145,6 +142,21 @@ async fn resolve_tool_approval_over_acp(
     let _ = client
         .resolve_tool_approval(session_id, tool_call_id, approved)
         .await;
+}
+
+/// Longest wait for the client's answer; matches the RPC approval window.
+const PERMISSION_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Sends the permission request and waits at most `PERMISSION_RESPONSE_TIMEOUT`.
+/// A timeout yields `None`, which the caller treats as denied.
+async fn await_permission_response(transport: &AcpTransport, params: Value) -> Option<Value> {
+    tokio::time::timeout(
+        PERMISSION_RESPONSE_TIMEOUT,
+        transport.send_request(acp::METHOD_SESSION_REQUEST_PERMISSION, params),
+    )
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Emits an ACP `session/update` notification, out-of-band from the eventual
@@ -165,4 +177,17 @@ pub(crate) fn emit_session_update(
         },
     });
     let _ = transport.send_line(&notification);
+}
+
+#[cfg(test)]
+mod permission_timeout_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test(start_paused = true)]
+    async fn unanswered_permission_request_times_out_as_denied() {
+        let transport = AcpTransport::new(Arc::new(Mutex::new(std::io::sink())));
+        let answer = await_permission_response(&transport, json!({})).await;
+        assert!(answer.is_none());
+    }
 }

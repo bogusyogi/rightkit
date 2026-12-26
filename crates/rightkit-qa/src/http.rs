@@ -121,7 +121,14 @@ pub fn request_with(
         s.set_read_timeout(Some(left))?;
         match s.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Ok(n) => {
+                if buf.len() + n > MAX_RESPONSE_BYTES {
+                    return err(format!(
+                        "{method} {path} response is larger than {MAX_RESPONSE_BYTES} bytes"
+                    ));
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -156,13 +163,33 @@ pub fn request_with(
         })
         .unwrap_or_default();
     let headers = parse_headers(&head);
+    let raw = &buf[split + 4..];
+    let transfer = headers
+        .iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"))
+        .map(|(_, v)| v.to_ascii_lowercase());
+    let body = match transfer.as_deref() {
+        None => raw.to_vec(),
+        // A HEAD answer names the encoding but carries no body.
+        Some(_) if method.eq_ignore_ascii_case("HEAD") => Vec::new(),
+        Some(v) if v.rsplit(',').next().map(str::trim) == Some("chunked") => decode_chunked(raw)?,
+        Some(_) => {
+            return err(format!(
+                "{method} {path} uses a transfer-encoding this client cannot read"
+            ))
+        }
+    };
     Ok(Response {
         status,
         content_type,
-        body: buf[split + 4..].to_vec(),
+        body,
         headers,
     })
 }
+
+/// Largest response read from a loopback peer; a larger one is an error, not a buffer.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
 fn parse_headers(head: &str) -> Vec<(String, String)> {
     head.lines()
@@ -172,10 +199,44 @@ fn parse_headers(head: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Removes the HTTP/1.1 `chunked` framing; trailers after the last chunk are ignored.
+fn decode_chunked(mut raw: &[u8]) -> Result<Vec<u8>> {
+    let bad = || crate::util::Error("malformed chunked HTTP response".into());
+    let mut out = Vec::new();
+    loop {
+        let line_end = raw.windows(2).position(|w| w == b"\r\n").ok_or_else(bad)?;
+        let size_text = std::str::from_utf8(&raw[..line_end]).map_err(|_| bad())?;
+        let size_text = size_text.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size_text, 16).map_err(|_| bad())?;
+        raw = &raw[line_end + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        if raw.len() < size.saturating_add(2) || !raw[size..].starts_with(b"\r\n") {
+            return Err(bad());
+        }
+        out.extend_from_slice(&raw[..size]);
+        raw = &raw[size + 2..];
+    }
+}
+
 pub fn loopback(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
 }
 
 pub fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&loopback(port), Duration::from_millis(250)).is_ok()
+}
+
+#[cfg(test)]
+mod chunked_tests {
+    use super::*;
+
+    #[test]
+    fn chunked_framing_is_removed_and_a_truncated_body_is_refused() {
+        let body = decode_chunked(b"4\r\nWiki\r\n5;ext=1\r\npedia\r\n0\r\nX-Trailer: 1\r\n\r\n");
+        assert_eq!(body.unwrap(), b"Wikipedia".to_vec());
+        assert!(decode_chunked(b"4\r\nWi").is_err());
+        assert!(decode_chunked(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
+    }
 }

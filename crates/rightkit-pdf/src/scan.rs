@@ -55,7 +55,8 @@ pub(crate) fn mul(a: &Matrix6, b: &Matrix6) -> Matrix6 {
     ]
 }
 
-const MAX_FORM_DEPTH: usize = 8;
+/// Deepest nesting of forms that is followed; the text reader and the optimizer use the same limit.
+pub(crate) const MAX_FORM_DEPTH: usize = 8;
 const MAX_XOBJECT_INVOCATIONS: usize = 4096;
 const MAX_Q_DEPTH: usize = 1024;
 
@@ -388,6 +389,15 @@ pub(crate) fn page_id_of(doc: &Document, page: u32) -> Result<ObjectId, RasterEr
 /// Profiles page `page` (1-based) of an already loaded document.
 pub fn classify_page_doc(doc: &Document, page: u32) -> Result<PageProfile, RasterError> {
     let page_id = page_id_of(doc, page)?;
+    classify_page_id(doc, page, page_id)
+}
+
+/// [`classify_page_doc`] for a page whose id the caller already has (from one `get_pages`).
+pub(crate) fn classify_page_id(
+    doc: &Document,
+    page: u32,
+    page_id: ObjectId,
+) -> Result<PageProfile, RasterError> {
     let b = page_box(doc, page_id);
     let area = ((b[2] - b[0]) * (b[3] - b[1])).abs().max(1e-9);
     let mut profile = PageProfile {
@@ -434,14 +444,15 @@ pub fn scanned_pages(bytes: &[u8]) -> Result<Vec<u32>, RasterError> {
     if crate::inspect::is_protected(&doc) {
         return Err(RasterError::Encrypted);
     }
-    let numbers: Vec<u32> = doc.get_pages().keys().copied().collect();
-    Ok(numbers
-        .into_iter()
-        .filter(|n| {
-            classify_page_doc(&doc, *n)
+    let pages = doc.get_pages();
+    Ok(pages
+        .iter()
+        .filter(|(number, id)| {
+            classify_page_id(&doc, **number, **id)
                 .map(|p| p.is_scanned())
                 .unwrap_or(false)
         })
+        .map(|(number, _)| *number)
         .collect())
 }
 

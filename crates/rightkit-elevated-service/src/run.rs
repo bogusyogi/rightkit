@@ -585,7 +585,11 @@ pub fn execute(
                 )
             });
         };
-        ResumeThread(thread.0);
+        // ResumeThread returns u32::MAX when the thread did not resume.
+        if ResumeThread(thread.0) == u32::MAX {
+            end_suspended(&process);
+            return Err(failed("Windows would not start the program"));
+        }
         drop(out_w);
         drop(err_w);
         drop(stdin);
@@ -610,6 +614,8 @@ pub fn execute(
         }
         if let Err(error) = TerminateJobObject(job.0, 1) {
             crate::service::log("warn", &format!("the job was not ended: {error}"));
+            // The program is ended directly, so the wait below cannot hang on it.
+            let _ = TerminateProcess(process.0, 1);
         }
         // Ending a job is not immediate. Return only once the process is gone: the caller releases
         // the pinned files when this function returns.

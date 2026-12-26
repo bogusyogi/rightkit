@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.2
+- Fixed, Windows: at the window-memory limit the oldest remembered window is dropped, not an arbitrary one. Not compiled.
 - The shortcut log records only chords the layer matches (`keys_alt_v`, `keys_burst_paste`), never other key presses and never the window class. Not compiled.
 - Moved from a host, not compiled: `auto_quit::Policy` gains `enabled` and reads `apps` only while it is true; `tasklist::{MIDDLE_BUTTON_PROGRAMS, MIDDLE_BUTTON}`.
 - Changed, moved from a host, not compiled: `window_shortcuts::Host::allow_extra` is replaced by `extra_conflict_answer`, the stored answer.
@@ -16,6 +17,7 @@
 - New `screen` module: `windows_overlap`, `is_fullscreen_geometry`, `is_borderless_style`, `is_tool_window_ex_style`, `is_shell_class_name`, `classify_window` and `Occupancy`. `keys` uses it for its full-screen guard.
 - Mac-style editing: left Alt+Left and Alt+Right act as Ctrl+Left and Ctrl+Right (move by word; with Shift, select by word). The right Alt keeps Back and Forward. Written, not compiled.
 - New module `window_layout`: the window snapping actions, their frame arithmetic, moving the foreground window on its monitor or to another display, and restore. The application names the actions, chooses shortcuts and registers them. Moved from Pulse's `windows/src/window_keys.rs`. Not compiled.
+- **Fixed**, Windows: the window memory drops one entry when full, not every remembered window, so Restore keeps working for the rest. Not compiled.
 
 ## 0.3.1
 

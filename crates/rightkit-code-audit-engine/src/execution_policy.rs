@@ -238,6 +238,26 @@ fn shebang_class(line: &str) -> RuntimeClass {
     }
 }
 
+/// Shebang bound: a longer `#!` line is classed Unknown, never cut and guessed.
+const SHEBANG_BOUND: usize = 4096;
+
+/// Interpreter class of a `#!` script read from disk, or None without a shebang.
+fn script_class(path: &Path) -> Option<RuntimeClass> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; SHEBANG_BOUND];
+    let count = file.read(&mut head).ok()?;
+    if !head[..count].starts_with(b"#!") {
+        return None;
+    }
+    match head[..count].iter().position(|b| *b == b'\n') {
+        Some(end) => Some(shebang_class(&String::from_utf8_lossy(&head[..end]))),
+        None if count < SHEBANG_BOUND => {
+            Some(shebang_class(&String::from_utf8_lossy(&head[..count])))
+        }
+        None => Some(RuntimeClass::Unknown),
+    }
+}
+
 /// Derive the audit-owned launch closure of one request: the executable, its
 /// script interpreter (shebang, read from the sealed file), and any program a
 /// generic launcher (`env`, `sh -c`, `xargs` ...) is asked to run.
@@ -249,18 +269,10 @@ pub fn launch_closure(executable: &Path, args: &[String]) -> RuntimeClosure {
         kind: LaunchStepKind::Tool,
         audit_owned: true,
     }];
-    let mut head = [0u8; 256];
-    let count = std::fs::File::open(executable)
-        .and_then(|mut file| file.read(&mut head))
-        .unwrap_or(0);
-    if head[..count].starts_with(b"#!") {
-        let line = head[..count]
-            .split(|b| *b == b'\n')
-            .next()
-            .unwrap_or_default();
+    if let Some(runtime) = script_class(executable) {
         steps.push(LaunchStep {
             name: format!("{name}#!"),
-            runtime: shebang_class(&String::from_utf8_lossy(line)),
+            runtime,
             kind: LaunchStepKind::ChildInterpreter,
             audit_owned: true,
         });
@@ -282,6 +294,17 @@ pub fn launch_closure(executable: &Path, args: &[String]) -> RuntimeClosure {
                         kind: LaunchStepKind::ChildInterpreter,
                         audit_owned: true,
                     });
+                }
+                // A path-like argument names a script the launcher runs; classify its shebang.
+                if token.contains(['/', '\\']) {
+                    if let Some(runtime) = script_class(Path::new(token)) {
+                        steps.push(LaunchStep {
+                            name: format!("{name} -> {token}#!"),
+                            runtime,
+                            kind: LaunchStepKind::ChildInterpreter,
+                            audit_owned: true,
+                        });
+                    }
                 }
             }
         }
@@ -322,6 +345,38 @@ mod tests {
         {
             panic!("denied admission must not produce process artifacts")
         }
+    }
+
+    fn scratch_script(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("audit-shebang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn long_shebang_line_keeps_its_interpreter_token() {
+        let mut line = b"#!/usr/bin/env -S".to_vec();
+        line.extend(vec![b' '; 300]);
+        line.extend(b"python3\nprint(1)\n");
+        let path = scratch_script("long-shebang.sh", &line);
+        let violations = admission_runtime_violations(RuntimeConstraint::NoNodePython, &path, &[]);
+        std::fs::remove_file(&path).ok();
+        assert!(!violations.is_empty());
+    }
+
+    #[test]
+    fn launcher_running_a_python_script_by_path_is_classed() {
+        let script = scratch_script("x.py", b"#!/usr/bin/env python3\nprint(1)\n");
+        let args = vec!["-c".to_owned(), script.to_string_lossy().into_owned()];
+        let violations = admission_runtime_violations(
+            RuntimeConstraint::NoNodePython,
+            Path::new("/bin/sh"),
+            &args,
+        );
+        std::fs::remove_file(&script).ok();
+        assert!(!violations.is_empty());
     }
 
     #[tokio::test]

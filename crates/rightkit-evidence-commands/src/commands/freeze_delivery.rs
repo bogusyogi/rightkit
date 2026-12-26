@@ -27,6 +27,15 @@ mod unix {
         format!("managed delivery held: {e}")
     }
 
+    /// Removes the isolated repository of one push when the push ends, on every path.
+    struct Isolated(PathBuf);
+
+    impl Drop for Isolated {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     fn canonical(path: &Path) -> Result<(), String> {
         if !path.is_absolute() || path.canonicalize().map_err(failure)? != path || !path.is_dir() {
             return Err(failure("directory must be canonical, absolute & existing"));
@@ -222,6 +231,7 @@ mod unix {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let isolated: PathBuf = delivery_root.join(unique);
+        let _cleanup = Isolated(isolated.clone());
         fs::DirBuilder::new()
             .mode(0o755)
             .create(&isolated)

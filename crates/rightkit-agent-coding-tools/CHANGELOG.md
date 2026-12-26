@@ -2,6 +2,24 @@
 
 ## 0.3.2
 
+- Additive: `BrowserSession::console_error_count`. Not compiled.
+- Fixed: `git_write` push stops after 10 minutes: the sideband and negotiation steps abort, and a timeout says the remote may still have taken the push. Not compiled.
+- Fixed: copy and move keep a replaced destination for undo only when it is UTF-8 and at most 8 MiB; otherwise the answer says undo cannot restore it. Not compiled.
+- Fixed: the `git_lfs_fetch` schema names the pointer paths committed in HEAD, which is what the fetch accepts. Not compiled.
+- Fixed: `config` set keeps every key under concurrent sets, and a crash no longer truncates `agent-config.json`. Not compiled.
+- Fixed: `context7` percent-encodes non-ASCII text as UTF-8 and always clamps `tokens` to 1..=20000. Not compiled.
+- Fixed: `run_program` refuses before any program effect runs when no context worker exists and the fallback is off. Not compiled.
+- Fixed: `dev_tunnel_proxy` refuses a second concurrent start for one session and provider. Not compiled.
+- Fixed: `git_lfs` skips ignored trees on a repository with no commits; cached objects are not downloaded again; a non-HTTPS object address is refused. Not compiled.
+- Fixed: `git_clone` runs off the async runtime, sends the GitHub token only to GitHub, and a failed clone into the workspace root keeps the root. Not compiled.
+- Fixed: `git_history` masks secrets in commit messages; `git_read` status lists at most 500 entries; `git init` creates nothing outside the workspace through a link; `branch_switch` leaves HEAD on the old branch when a checkout is refused. Not compiled.
+- Fixed: `github` `create_pr` without `base` uses the repository's default branch. Not compiled.
+- Fixed: a completed handoff no longer blocks the next one, and a poisoned handoff lock no longer panics. Not compiled.
+- Fixed: `list_files` stops after 5 seconds and says so. Not compiled.
+- Fixed: `cloudflare` config never prints its API token in Debug output. Not compiled.
+- Fixed: `cloud_workspace::retire_runs` drops a session's runs, and each run keeps at most 10,000 events. Not compiled.
+- Fixed: edits over 10 MB match exactly only, receipt summaries are capped at 4 KiB, settled batches leave no journal file, unused path locks are dropped, `finalize_artifact` with its option on refuses an artifact with no verdict, and `git_merge` records changes made before a failure. Not compiled.
+- Security (not compiled): Fly.io app, machine and volume names cannot name another resource; the revision of a folder covers every byte of its files.
 - Fixed (not compiled): `browser_open` refuses while the operator has paused the workspace (`browser::set_store_paused`); a browser it opened during a pause acted on.
 - **Security** (not compiled): an image reaches the model only from `ToolResult::image_data_urls`, set by the image tools, and arrives fenced as a tool's; a `data_url:` line in any tool's text is no longer attached.
 - Fixed (not compiled): `merge_abort` puts back only what the merge changed; it was a hard reset that also dropped unrelated work.
@@ -10,6 +28,14 @@
 - Security (not compiled): the file tool never deletes, trashes or moves the workspace folder itself, approved or not.
 - **Breaking:** the `github` tool takes its API address from `ToolContext::github_api_base` (https only, default github.com), no longer from a `base_url` argument.
 - What the candidate holds on top of the published 0.3.1.
+- Dev tunnel stop and status now find a tunnel started by another tool instance in the same session. Not compiled.
+- A write or edit is refused, not recorded over an earlier unknown receipt, when the session's receipts cannot be read. Not compiled.
+- GitHub tool: owner and repo must be plain names, and path, branch, ref and state values are encoded so they cannot reach another endpoint. Not compiled.
+- Cloud endpoint check reports reachable only when the credential is accepted; a 401 or 403 is not reachable. Not compiled.
+- Computer tool results no longer repeat the screenshot as base64 text; the image is attached once. Not compiled.
+- git_diff reports files over 1 MiB as binary instead of loading them into the diff. Not compiled.
+- LFS object IDs must be lowercase hex, as the LFS spec requires; uppercase IDs are refused. Not compiled.
+- Requires `rightkit-pdf` 0.4.0. Not compiled.
 
 ## 0.3.1
 - Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.

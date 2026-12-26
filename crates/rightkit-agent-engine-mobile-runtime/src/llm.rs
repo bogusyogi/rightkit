@@ -321,9 +321,16 @@ impl OnDeviceInferenceBackend for FoundationModelsBridgeBackend {
         &self,
         request: OnDeviceInferenceRequest,
     ) -> Result<LlmResponse, OnDeviceInferenceError> {
-        tokio::task::spawn_blocking(move || invoke_foundation_models_bridge(request))
-            .await
-            .map_err(|error| OnDeviceInferenceError::Bridge(format!("bridge task: {error}")))?
+        // A hung bridge call is abandoned at the wall clock; its thread is left to finish on its own.
+        let wall_clock = request.wall_clock;
+        let task = tokio::task::spawn_blocking(move || invoke_foundation_models_bridge(request));
+        match tokio::time::timeout(wall_clock, task).await {
+            Ok(joined) => joined
+                .map_err(|error| OnDeviceInferenceError::Bridge(format!("bridge task: {error}")))?,
+            Err(_) => Err(OnDeviceInferenceError::Bridge(
+                "Foundation Models bridge exceeded its wall clock".into(),
+            )),
+        }
     }
 }
 

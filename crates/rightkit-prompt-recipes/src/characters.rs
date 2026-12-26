@@ -88,6 +88,19 @@ fn embedded(src: &str) -> Value {
     serde_json::from_str(src).expect("embedded characters data is valid JSON")
 }
 
+/// The base-model table, parsed once: it is read per LoRA.
+fn base_models() -> &'static Value {
+    static BASE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| embedded(BASE_MODELS))
+}
+
+/// The studio image-model table, parsed once: it is read per catalogue entry.
+#[cfg(feature = "commands")]
+fn image_models() -> &'static Value {
+    static IMAGES: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    IMAGES.get_or_init(|| embedded(IMAGE_MODELS))
+}
+
 #[cfg(feature = "commands")]
 fn io(e: std::io::Error) -> RecipeError {
     store::io_err(e).into()
@@ -124,8 +137,9 @@ fn write_json(path: &Path, v: &Value) -> RecipeResult<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
-    rightkit_fs::atomic_write(path, &serde_json::to_vec_pretty(v).unwrap_or_default())
-        .map_err(|e| io(std::io::Error::other(e)))
+    // A failed serialisation must leave the record that is already on disk untouched.
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| io(std::io::Error::other(e)))?;
+    rightkit_fs::atomic_write(path, &bytes).map_err(|e| io(std::io::Error::other(e)))
 }
 
 #[cfg(feature = "commands")]
@@ -138,7 +152,7 @@ fn read_json(path: &Path) -> Option<Value> {
 // ---------------------------------------------------------------------------
 
 pub fn known_base_models() -> Vec<String> {
-    embedded(BASE_MODELS)["base_models"]
+    base_models()["base_models"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -198,7 +212,7 @@ pub fn normalize_lora_weights(loras: &[Value], selected_base: &str) -> RecipeRes
 
 #[cfg(feature = "commands")]
 fn model_entry(provider: &str, model: &str) -> Option<Value> {
-    embedded(IMAGE_MODELS)["models"]
+    image_models()["models"]
         .get(format!("{provider}/{model}"))
         .cloned()
 }
@@ -285,7 +299,7 @@ fn reference_capable_routes() -> Vec<String> {
 /// studio facts (LoRA base model); whether a route is served is the engine's answer, and a table that
 /// claims otherwise is reported here, never silently picked. Empty when they agree.
 pub fn route_inconsistencies() -> Vec<Value> {
-    let table = embedded(IMAGE_MODELS);
+    let table = image_models();
     let mut out = Vec::new();
     for (id, v) in table["models"].as_object().into_iter().flatten() {
         let kind = v["kind"].as_str().unwrap_or("image");
@@ -414,7 +428,7 @@ fn assert_loras_hosted(loras: &[Value], whose: &str) -> RecipeResult<()> {
 fn base_lock(input: &Value) -> RecipeResult<Value> {
     let provider = text(input, "provider").unwrap_or("");
     let model = text(input, "model").unwrap_or("");
-    let entries = embedded(IMAGE_MODELS);
+    let entries = image_models();
     if model.is_empty() {
         let rows: Vec<Value> = entries["models"]
             .as_object()
@@ -631,7 +645,7 @@ fn read_character(
         refs,
         training_photos: list_images(&dir.join("training-set")).len(),
         identifiable: unreadable || meta["identifiable"].as_bool() == Some(true),
-        has_consent: dir.join("consent.json").exists(),
+        has_consent: read_json(&dir.join("consent.json")).is_some_and(|c| c["consented"] == true),
     }
 }
 
@@ -894,9 +908,7 @@ fn references(ctx: &Context, input: &Value) -> RecipeResult<Value> {
             }));
         }
     }
-    let cap = embedded(IMAGE_MODELS)["reference_limit"]
-        .as_u64()
-        .unwrap_or(14);
+    let cap = image_models()["reference_limit"].as_u64().unwrap_or(14);
     Ok(json!({"references": refs, "reference_cap": cap, "roots": roots, "diagnostics": []}))
 }
 
@@ -1151,9 +1163,7 @@ fn lock_with(
     } else {
         "image"
     };
-    let cap = embedded(IMAGE_MODELS)["reference_limit"]
-        .as_u64()
-        .unwrap_or(14) as usize;
+    let cap = image_models()["reference_limit"].as_u64().unwrap_or(14) as usize;
     let mut diagnostics: Vec<Value> = Vec::new();
 
     let character = match text(input, "character_id") {
@@ -1475,6 +1485,25 @@ fn queue_base() -> String {
         "RIGHTKIT_FAL_QUEUE_BASE",
         "https://queue.fal.run",
     )
+}
+
+#[cfg(feature = "commands")]
+/// The fal key goes only to the queue base or to https on fal's own domains.
+fn fal_url_allowed(url: &str, base: &str) -> bool {
+    if url.starts_with(&format!("{}/", base.trim_end_matches('/'))) {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') || authority.contains(':') {
+        return false;
+    }
+    let host = authority.to_ascii_lowercase();
+    ["fal.run", "fal.media"]
+        .iter()
+        .any(|d| host == *d || host.ends_with(format!(".{d}").as_str()))
 }
 
 // The fal storage upload (initiate + PUT + 7-day content-hash cache) and the fal
@@ -2451,7 +2480,7 @@ fn finish_training(ctx: &Context, path: &Path, mut rec: Value) -> RecipeResult<V
     let job_id = format!("training:{}", rec["training_id"].as_str().unwrap_or(""));
     let spent = rec["predicted_cost_usd"].as_f64().unwrap_or(0.0);
     let mut conn = store::open(ctx)?;
-    let _ = ledger::reconcile(&mut conn, &job_id, 1, spent);
+    let commit = ledger::reconcile(&mut conn, &job_id, 1, spent).err();
     if let Some(o) = rec.as_object_mut() {
         for k in ["note", "held_at", "held_settled", "held_cause", "resolve"] {
             o.remove(k);
@@ -2474,14 +2503,35 @@ fn finish_training(ctx: &Context, path: &Path, mut rec: Value) -> RecipeResult<V
             rec["resolve"] = json!(["abandon"]);
         }
     }
+    if let Some(e) = commit {
+        note_uncommitted(&mut rec, spent, &e.message);
+    }
     rec["updated_at"] = json!(store::now());
     write_json(path, &rec)?;
     Ok(rec)
 }
 
 #[cfg(feature = "commands")]
+/// Says in the record that a ledger commit failed; the spend stays only reserved.
+fn note_uncommitted(rec: &mut Value, spent: f64, message: &str) {
+    let prior = rec["note"]
+        .as_str()
+        .map(|n| format!("{n} "))
+        .unwrap_or_default();
+    rec["note"] = json!(format!(
+        "{prior}The spend ledger could not commit the ${spent:.2} ({message}); it is only reserved."
+    ));
+}
+
+#[cfg(feature = "commands")]
 fn train_status(ctx: &Context, input: &Value) -> RecipeResult<Value> {
     train_status_with(ctx, input, |url: &str| {
+        if !fal_url_allowed(url, &queue_base()) {
+            return Err(err(
+                "fal_url_refused",
+                "the training record names an address that is not fal's; the key is not sent to it",
+            ));
+        }
         let key = fal_key(ctx)?;
         let (code, body, raw) = fal_get(url, &key)?;
         Ok((code, body, redact(&raw, &key)))
@@ -2651,7 +2701,7 @@ fn train_status_with(
                 let job_id = format!("training:{id}");
                 let spent = rec["predicted_cost_usd"].as_f64().unwrap_or(0.0);
                 let mut conn = store::open(ctx)?;
-                let _ = ledger::reconcile(&mut conn, &job_id, 1, spent);
+                let commit = ledger::reconcile(&mut conn, &job_id, 1, spent).err();
                 let cause = format!(
                     "result fetch answered {rc}: {}",
                     rraw.chars().take(300).collect::<String>()
@@ -2663,6 +2713,9 @@ fn train_status_with(
                 rec["reservation_id"] = json!(job_id);
                 rec["reserved_usd"] = json!(spent);
                 rec["resolve"] = json!(["abandon"]);
+                if let Some(e) = commit {
+                    note_uncommitted(&mut rec, spent, &e.message);
+                }
             }
         }
     } else {
@@ -3168,5 +3221,41 @@ mod tests {
         assert_eq!(done["status"], "complete");
         assert!(done["note"].is_string());
         assert_eq!(std::fs::read(&meta).unwrap(), b"{broken");
+    }
+
+    #[test]
+    fn a_consent_file_that_does_not_consent_does_not_pass_the_gate() {
+        let ctx = fresh("consent-false");
+        create(&ctx, &json!({"character_id": "hero", "identifiable": true})).unwrap();
+        let c = resolve_character(&ctx, "na/hero").unwrap();
+        std::fs::write(c.dir.join("training-set").join("a.png"), b"image").unwrap();
+        std::fs::write(c.dir.join("consent.json"), br#"{"consented": false}"#).unwrap();
+        let input = json!({"character_id": "na/hero", "allow_extreme_dataset_size": true});
+        assert_eq!(plan(&ctx, &input).unwrap_err().code, "consent_required");
+    }
+
+    #[test]
+    fn a_failed_commit_after_fal_charged_is_said_in_the_record() {
+        let ctx = fresh("commit-fails");
+        let c = hero(&ctx);
+        let (path, rec) = finished(&ctx, "na/hero");
+        ledger::reconcile(&mut store::open(&ctx).unwrap(), "training:train_t", 1, 0.5).unwrap();
+        let done = finish_training(&ctx, &path, rec).unwrap();
+        assert_eq!(done["status"], "complete");
+        assert!(done["note"].as_str().unwrap().contains("could not commit"));
+        assert!(c.dir.join("lora").join(LORA_MANIFEST).exists());
+    }
+
+    #[test]
+    fn the_fal_key_goes_only_to_fal() {
+        let base = "https://queue.fal.run";
+        assert!(fal_url_allowed(
+            "https://queue.fal.run/fal-ai/x/requests/r1/status",
+            base
+        ));
+        assert!(!fal_url_allowed("http://127.0.0.1:9/status", base));
+        assert!(!fal_url_allowed("https://evil.test/status", base));
+        assert!(!fal_url_allowed("https://queue.fal.run.evil.test/s", base));
+        assert!(!fal_url_allowed("https://queue.fal.run@evil.test/s", base));
     }
 }

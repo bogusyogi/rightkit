@@ -15,7 +15,7 @@
 //! median pair by delta: that pair's watchdog run supplies every figure of the `RESULT budget` line
 //! (resident memory, CPU, wake-ups, disk), and its bare run supplies `bare_wakeups_per_s`.
 //!
-//! Run: `rustright cargo test -p rightkit-tauri-shell --profile release-iterate --bench budget -- 30`
+//! Run: through gate, never raw cargo; the `budget` bench takes `-- 30` as its idle seconds.
 //! Optional: `-- <idle_seconds> [--pairs <n>]` (defaults 30 and 3, pairs odd and at least 3; a pair is one bare and one watchdog run,
 //! each 5 s warm-up plus the idle window).
 //! Internal: `-- --single <idle_seconds>` runs one watchdog workload in this process (the parent's child).

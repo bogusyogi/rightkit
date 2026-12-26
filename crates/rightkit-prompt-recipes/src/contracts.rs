@@ -321,20 +321,23 @@ fn resolve_path(payload: &Value, path: &str) -> Option<Value> {
     if path.is_empty() {
         return None;
     }
-    let mut cur = payload.clone();
-    for key in path.split('.') {
-        if cur.is_null() {
-            return None;
-        }
-        if key == "length" {
-            if let Some(n) = js_len(&cur) {
-                cur = json!(n);
-                continue;
-            }
-        }
-        cur = cur.get(key).cloned()?;
+    walk_path(payload, path.split('.'))
+}
+
+/// Walks the payload by reference and clones only the leaf it reaches.
+fn walk_path(cur: &Value, mut keys: std::str::Split<'_, char>) -> Option<Value> {
+    let Some(key) = keys.next() else {
+        return Some(cur.clone());
+    };
+    if cur.is_null() {
+        return None;
     }
-    Some(cur)
+    if key == "length" {
+        if let Some(n) = js_len(cur) {
+            return walk_path(&json!(n), keys);
+        }
+    }
+    walk_path(cur.get(key)?, keys)
 }
 
 fn throws_text(rule: &Value) -> &str {
@@ -436,20 +439,33 @@ fn run_length_rule(rule: &Value, payload: &Value, contract: &Value) -> Option<Vi
     None
 }
 
-fn run_regex_rule(rule: &Value, payload: &Value) -> Option<Violation> {
-    let value = resolve_path(payload, rule_field(rule)).filter(|v| !v.is_null())?;
+/// A pattern that does not compile is a contract error, never a pass.
+fn run_regex_rule(rule: &Value, payload: &Value) -> Result<Option<Violation>, Box<Violation>> {
     let pattern = str_of(rule, "pattern");
-    let re = regex::Regex::new(pattern).ok()?;
-    if !re.is_match(&js_str(&value)) {
-        let msg = throws_text(rule).replacen("{value}", &js_str(&value), 1);
-        return Some(Violation::new(
-            rule_id(rule),
+    let re = regex::Regex::new(pattern).map_err(|e| {
+        Box::new(Violation::new(
+            "contract_error",
             Some(rule_field(rule)),
-            value,
-            msg,
-        ));
+            Value::Null,
+            format!(
+                "image-prompt-contract: rule '{}' has a pattern that does not compile: {e}",
+                rule_id(rule)
+            ),
+        ))
+    })?;
+    let Some(value) = resolve_path(payload, rule_field(rule)).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    if re.is_match(&js_str(&value)) {
+        return Ok(None);
     }
-    None
+    let msg = throws_text(rule).replacen("{value}", &js_str(&value), 1);
+    Ok(Some(Violation::new(
+        rule_id(rule),
+        Some(rule_field(rule)),
+        value,
+        msg,
+    )))
 }
 
 // ── Named handlers ────────────────────────────────────────────────────────
@@ -711,7 +727,7 @@ fn h_mj_flags(payload: &Value, contract: &Value, ctx: &Value) -> Option<Violatio
         ));
     }
     if let Some(sw) = obj_get(payload, "sw").filter(|v| !v.is_null()) {
-        if num_of(sw).is_some_and(|n| !(0.0..=1000.0).contains(&n)) {
+        if !num_of(sw).is_some_and(|n| (0.0..=1000.0).contains(&n)) {
             return Some(Violation::new(
                 "sw_range_when_sref",
                 Some("sw"),
@@ -1150,7 +1166,10 @@ pub fn validate_contract(
             "enum" => run_enum_rule(rule, payload),
             "range" => run_range_rule(rule, payload, contract),
             "length" => run_length_rule(rule, payload, contract),
-            "regex" => run_regex_rule(rule, payload),
+            "regex" => match run_regex_rule(rule, payload) {
+                Ok(found) => found,
+                Err(bad) => return Err(ContractError::single(slug, *bad)),
+            },
             other => {
                 return Err(ContractError::single(
                     slug,
@@ -2045,13 +2064,18 @@ fn need_model(input: &Value) -> RecipeResult<String> {
         .ok_or_else(|| RecipeError::new("invalid_input", "model is required"))
 }
 
+// Underscore flags switch checks off for internal callers only; a command caller may not set them.
 #[cfg(feature = "commands")]
 fn ctx_of(input: &Value) -> Value {
-    input
-        .get("ctx")
-        .filter(|c| c.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}))
+    let mut kept = Map::new();
+    if let Some(ctx) = input.get("ctx").and_then(Value::as_object) {
+        for (key, value) in ctx {
+            if !key.starts_with('_') {
+                kept.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Value::Object(kept)
 }
 
 #[cfg(feature = "commands")]
@@ -2123,5 +2147,33 @@ pub fn handle(_ctx: &Context, name: &str, input: &Value) -> RecipeResult<Value> 
             "unknown_command",
             format!("unknown command: {name}"),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_regex_pattern_that_does_not_compile_is_an_error() {
+        let rule = json!({"kind": "regex", "field": "prompt", "pattern": "("});
+        assert!(run_regex_rule(&rule, &json!({"prompt": "a"})).is_err());
+    }
+
+    #[test]
+    fn a_non_numeric_sw_is_refused_for_midjourney() {
+        let payload =
+            json!({"ar": "16:9", "sref": "https://x.test/s.png", "sw": "abc", "prompt": "a cat"});
+        let e = validate_contract("mj-v7-evolink", &payload, &json!({})).unwrap_err();
+        assert!(e.all.iter().any(|v| v.rule_id == "sw_range_when_sref"));
+    }
+
+    #[cfg(feature = "commands")]
+    #[test]
+    fn command_ctx_cannot_switch_off_internal_checks() {
+        let input = json!({"ctx": {"_skip_unknown_fields": true, "allow_legacy_cref": true}});
+        let ctx = ctx_of(&input);
+        assert!(ctx.get("_skip_unknown_fields").is_none());
+        assert_eq!(ctx.get("allow_legacy_cref"), Some(&json!(true)));
     }
 }

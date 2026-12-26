@@ -14,7 +14,7 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
 };
-use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
 
 /// Most files one drop may carry; a drop of more is decoded up to this many and the rest ignored.
 pub const MAX_DROPPED_FILES: u32 = 4096;
@@ -36,6 +36,10 @@ pub fn accept_drops(hwnd: u64, accept: bool) -> Result<()> {
     let h = HWND(hwnd as isize as *mut _);
     if hwnd == 0 || !unsafe { IsWindow(Some(h)) }.as_bool() {
         return Err(Error::NotFound(format!("window {hwnd}")));
+    }
+    // SAFETY: a plain query about a live window handle; the owner's process id is not kept.
+    if unsafe { GetWindowThreadProcessId(h, None) } != std::process::id() {
+        return Err(Error::NotFound(format!("window {hwnd} of this process")));
     }
     unsafe { DragAcceptFiles(h, accept) };
     Ok(())
@@ -72,5 +76,17 @@ pub unsafe fn take_drop(hdrop: usize) -> Dropped {
         paths,
         point: (pt.x, pt.y),
         non_client: !client,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accept_drops_refuses_a_window_of_another_process() {
+        // The desktop window belongs to another process; refusing it changes nothing.
+        let desktop = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+        assert!(accept_drops(desktop.0 as usize as u64, false).is_err());
     }
 }

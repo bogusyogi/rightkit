@@ -9,7 +9,7 @@
 //! 4. The agent's charter (if available)
 //! 5. Scope constraints and done-when criteria
 //!
-//! Token estimation uses `chars / 4` as a reasonable approximation for English text.
+//! Token estimation uses `bytes / 4` as a rough approximation; it over-counts non-ASCII text.
 
 use std::collections::HashMap;
 use std::fs;
@@ -462,7 +462,8 @@ fn archive_dependency_output(
     fs::create_dir_all(&config.directory)?;
     if let Some(host_dir) = config.directory.parent() {
         let gitignore = host_dir.join(".gitignore");
-        if !gitignore.exists() {
+        // A link counts as present, a broken one too: writing would follow it out of the folder.
+        if fs::symlink_metadata(&gitignore).is_err() {
             fs::write(gitignore, "*\n")?;
         }
     }
@@ -664,8 +665,8 @@ fn source_body(output: &str) -> &str {
         .unwrap_or(output)
 }
 
-/// Estimate token count for a brief. Uses `chars / 4` as a reasonable
-/// approximation for English text (1 token ≈ 4 chars ≈ 0.75 words).
+/// Estimate token count for a brief. Uses `bytes / 4` as a rough
+/// approximation (1 token ≈ 4 bytes, about 4 characters of English text).
 fn estimate_tokens(brief: &HandoffBrief) -> usize {
     #[allow(unused_mut)]
     let mut total_chars = brief.task_description.len()

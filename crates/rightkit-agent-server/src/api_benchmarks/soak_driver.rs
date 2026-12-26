@@ -19,11 +19,11 @@
 //! root the driver already tore down.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rightkit_agent_engine_protocol::uuid_v7;
 
-use crate::api::{lock_recover, DaemonState, SessionRuntimeOptions};
+use crate::api::{DaemonState, SessionRuntimeOptions};
 
 /// Parameters for one bounded soak drive. `duration` is the only knob that
 /// distinguishes a short in-test run (seconds) from a real long soak
@@ -99,34 +99,17 @@ pub(crate) async fn drive_soak(state: &DaemonState, config: &SoakDriveConfig) ->
     // Bounded observation window: the driver holds the real worker tree live
     // for the caller-parameterized duration rather than tearing it down
     // immediately, so a long soak run genuinely keeps workers resident.
-    let deadline = Instant::now() + config.duration;
-    while Instant::now() < deadline {
-        tokio::time::sleep(
-            Duration::from_millis(20).min(deadline.saturating_duration_since(Instant::now())),
-        )
-        .await;
-    }
+    tokio::time::sleep(config.duration).await;
 
     let mut outcome = SoakDriveOutcome::default();
 
     for (index, tree) in trees.iter().enumerate() {
+        // Even workers finish on their own; odd workers are cancelled mid-flight.
+        let ids = [tree.child_id.clone(), tree.root_id.clone()];
+        crate::api_clients::terminate_sessions_with(state, &ids, index % 2 == 1);
         if index % 2 == 0 {
-            // Complete normally: no interrupt signal, plain removal from the
-            // live map -- the same terminal state a session reaches when its
-            // engine task finishes on its own.
-            lock_recover(&state.sessions, "sessions").remove(&tree.child_id);
-            lock_recover(&state.sessions, "sessions").remove(&tree.root_id);
             outcome.completed_workers += 1;
         } else {
-            // Cancel mid-flight: signal interrupt on the child exactly like
-            // `kill_session` does, then remove both sessions.
-            if let Some(child) = state.get_session(&tree.child_id) {
-                if let Some(tx) = &child.interrupt_tx {
-                    let _ = tx.send(true);
-                }
-            }
-            lock_recover(&state.sessions, "sessions").remove(&tree.child_id);
-            lock_recover(&state.sessions, "sessions").remove(&tree.root_id);
             outcome.cancelled_workers += 1;
         }
     }

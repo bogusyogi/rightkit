@@ -537,45 +537,20 @@ fn handle_line(line: &[u8], pid: u32) -> Value {
         Some(Value::String(text)) => Some(text),
         _ => None,
     };
+    if request.get("op").and_then(Value::as_str) == Some("run") {
+        return handle_run(&request, password, pid);
+    }
+    if let Some(text) = password {
+        wipe_string(text);
+    }
     match request.get("op").and_then(Value::as_str) {
         Some("ping") => json!({ "ok": true, "v": 1 }),
-        Some("check") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            handle_check(&request)
-        }
-        Some("keys") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            approval::list()
-        }
-        Some("verify") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            approval::verify_message(&request)
-        }
-        Some("owner_keys") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            ownerkeys::list()
-        }
-        Some("run") => handle_run(&request, password, pid),
-        Some("stop") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            handle_stop(&request)
-        }
-        _ => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            refusal("invalid", "unknown request")
-        }
+        Some("check") => handle_check(&request),
+        Some("keys") => approval::list(),
+        Some("verify") => approval::verify_message(&request),
+        Some("owner_keys") => ownerkeys::list(),
+        Some("stop") => handle_stop(&request),
+        _ => refusal("invalid", "unknown request"),
     }
 }
 
@@ -748,7 +723,12 @@ fn serve_forever(owner: &str) -> Result<(), String> {
         loop {
             let connected = match ConnectNamedPipe(current, None) {
                 Ok(()) => true,
-                Err(e) => (e.code().0 as u32) & 0xFFFF == 535,
+                Err(e) if (e.code().0 as u32) & 0xFFFF == 535 => true,
+                Err(e) => {
+                    log("failed", &format!("the pipe did not accept a client: {e}"));
+                    std::thread::sleep(Duration::from_millis(50));
+                    false
+                }
             };
             if !connected {
                 if let Err(error) = DisconnectNamedPipe(current) {
@@ -766,6 +746,7 @@ fn serve_forever(owner: &str) -> Result<(), String> {
                 }
             };
             let handed = SendHandle(current);
+            let raw = current;
             if WORKERS.fetch_add(1, Ordering::SeqCst) >= MAX_WORKERS {
                 WORKERS.fetch_sub(1, Ordering::SeqCst);
                 reply_busy(handed);
@@ -779,6 +760,15 @@ fn serve_forever(owner: &str) -> Result<(), String> {
             {
                 WORKERS.fetch_sub(1, Ordering::SeqCst);
                 log("failed", "could not start a connection thread");
+                // The thread never took the pipe: disconnect it and close it here.
+                // `raw` is the connected pipe handle; no thread took it, so it is closed once.
+                if let Err(error) = DisconnectNamedPipe(raw) {
+                    log(
+                        "failed",
+                        &format!("the dropped connection did not disconnect: {error}"),
+                    );
+                }
+                drop(File::from_raw_handle(raw.0));
             }
             current = next;
         }

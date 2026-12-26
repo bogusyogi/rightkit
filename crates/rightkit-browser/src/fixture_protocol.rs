@@ -65,27 +65,22 @@ impl FixtureBundle {
         validate_files(files)?;
         let mut ordered: Vec<&FixtureFile> = files.iter().collect();
         ordered.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
-        let value = Value::Object(
-            [(
-                "files".to_owned(),
-                Value::Array(
-                    ordered
-                        .into_iter()
-                        .map(|file| {
-                            serde_json::json!({
-                            "body": &file.body,
-                            "contentType": &file.content_type,
-                            "path": &file.path,
-                            })
-                        })
-                        .collect(),
-                ),
-            )]
-            .into_iter()
-            .collect(),
-        );
-        let bytes = canonical_json_bytes(value)?;
-        Ok(format!("sha256:{}", hex(&Sha256::digest(bytes))))
+        // Streamed into the digest: the same bytes as the canonical JSON, without a Value per byte.
+        let document = DigestDocument {
+            files: ordered
+                .into_iter()
+                .map(|file| DigestFile {
+                    body: &file.body,
+                    content_type: &file.content_type,
+                    path: &file.path,
+                })
+                .collect(),
+        };
+        let mut writer = DigestWriter(Sha256::new());
+        serde_json::to_writer(&mut writer, &document).map_err(|error| {
+            FixtureError::Invalid(format!("cannot encode canonical JSON: {error}"))
+        })?;
+        Ok(format!("sha256:{}", hex(&writer.0.finalize())))
     }
 
     pub fn id(&self) -> &str {
@@ -199,6 +194,34 @@ pub fn actions_digest(actions: &[FixtureAction]) -> Result<String, FixtureError>
     })?;
     let bytes = canonical_json_bytes(value)?;
     Ok(format!("sha256:{}", hex(&Sha256::digest(bytes))))
+}
+
+/// One fixture file as the source digest encodes it; fields in key order.
+#[derive(Serialize)]
+struct DigestFile<'a> {
+    body: &'a [u8],
+    #[serde(rename = "contentType")]
+    content_type: &'a str,
+    path: &'a str,
+}
+
+#[derive(Serialize)]
+struct DigestDocument<'a> {
+    files: Vec<DigestFile<'a>>,
+}
+
+/// Hashes the bytes written to it.
+struct DigestWriter(Sha256);
+
+impl std::io::Write for DigestWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn canonical_json_bytes(value: Value) -> Result<Vec<u8>, FixtureError> {

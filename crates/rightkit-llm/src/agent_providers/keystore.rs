@@ -107,8 +107,8 @@ impl KeyStoreBackend for OsKeyStore {
 
 /// Cross-platform API key store backed by the system keyring.
 ///
-/// Service name is always `"host app"`. Key names are provider slugs,
-/// e.g. `"anthropic_api_key"`.
+/// The service is the host's keychain service (`host::set_keychain_service`, default
+/// `rightkit-agent`). Key names are provider slugs, e.g. `"anthropic_api_key"`.
 #[cfg(feature = "agent_providers-os-keyring")]
 pub struct KeyStore;
 

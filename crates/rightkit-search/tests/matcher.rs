@@ -148,3 +148,14 @@ fn malformed_query_matches_nothing() {
     assert!(!m.matches_with(&["anything"], Vec::new));
     assert!(m.snippet("anything", 10).is_none());
 }
+
+#[test]
+fn operator_with_no_value_alone_matches_nothing_but_keeps_its_text() {
+    assert!(parse("from:").matches_nothing());
+    assert!(parse("from: label:").matches_nothing());
+    assert!(!parse("from: bob").matches_nothing());
+    assert_eq!(
+        parse("from: bob").positive_text_terms(),
+        vec!["bob".to_string()]
+    );
+}

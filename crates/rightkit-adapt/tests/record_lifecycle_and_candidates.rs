@@ -31,6 +31,17 @@ fn candidate(rule: &str, scope: &str, confidence: f64) -> PreferenceRecordV1 {
 }
 
 #[test]
+fn a_candidate_with_no_confidence_value_is_flagged_for_review() {
+    let nan = candidate(
+        "Use four-space indentation in Rust files",
+        "repo:a",
+        f64::NAN,
+    );
+    assert!(nan.needs_review);
+    assert!(nan.confidence.is_finite());
+}
+
+#[test]
 fn a_new_candidate_is_not_active_and_low_confidence_goes_to_review() {
     let low = candidate("Use four-space indentation in Rust files", "repo:a", 0.3);
     assert_eq!(low.lifecycle_state, LifecycleState::Candidate);

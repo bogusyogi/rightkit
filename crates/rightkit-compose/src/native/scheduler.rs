@@ -81,7 +81,7 @@ pub struct FrameScheduler {
     capacity: usize,
     current: SnapshotIdentity,
     stats: SchedulerStats,
-    /// Frame indices dropped as expired since the last `take_dropped` call —
+    /// Frame indices dropped as expired or by overflow since the last `take_dropped` call —
     /// callers that dedup requests elsewhere must release them there too.
     dropped: Vec<i64>,
 }
@@ -131,12 +131,15 @@ impl FrameScheduler {
                         .filter(|(_, q)| q.request.deadline.priority == p)
                         .min_by(|(_, a), (_, b)| a.request.deadline.cmp(&b.request.deadline))
                     {
-                        items.remove(idx);
+                        let evicted = items.remove(idx);
+                        self.dropped.push(evicted.request.key.frame);
                     }
                     self.heap = items.into_iter().collect();
                     self.stats.dropped_overflow += 1;
                 }
                 _ => {
+                    // The caller that dedups this frame must release it too.
+                    self.dropped.push(request.key.frame);
                     self.stats.dropped_overflow += 1;
                     return Ok(());
                 }
@@ -169,7 +172,7 @@ impl FrameScheduler {
         None
     }
 
-    /// Frame indices dropped as expired since the last call.
+    /// Frame indices dropped as expired or by overflow since the last call.
     pub fn take_dropped(&mut self) -> Vec<i64> {
         std::mem::take(&mut self.dropped)
     }
@@ -339,5 +342,29 @@ mod tests {
         frames.sort();
         assert_eq!(frames, vec![2, 3]);
         assert_eq!(sched.stats().dropped_overflow, 1);
+    }
+
+    #[test]
+    fn overflow_reports_every_frame_it_drops_for_release() {
+        let mut sched = FrameScheduler::new(1, identity(1));
+        let request = |frame, priority| FrameRequest {
+            key: key(1, frame),
+            deadline: FrameDeadline {
+                present_by: Instant::now() + Duration::from_secs(60),
+                priority,
+            },
+        };
+        sched
+            .request(request(1, FramePriority::Interactive))
+            .unwrap();
+        // A lower-priority request is refused; the queued one is untouched.
+        sched
+            .request(request(2, FramePriority::Background))
+            .unwrap();
+        assert_eq!(sched.take_dropped(), vec![2]);
+        // A higher-priority request evicts the queued one.
+        sched.request(request(3, FramePriority::Realtime)).unwrap();
+        assert_eq!(sched.take_dropped(), vec![1]);
+        assert_eq!(sched.next().unwrap().key.frame, 3);
     }
 }

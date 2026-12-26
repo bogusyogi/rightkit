@@ -32,6 +32,7 @@ pub async fn prepare_media_playback(
     queue: tauri::State<'_, crate::queue::Queue>,
 ) -> Result<String, String> {
     let cache_root = playback_cache_root(&app)?;
+    let granted_root = cache_root.clone();
     let supervisor = queue.supervisor();
     let reply = tauri::async_runtime::spawn_blocking(move || {
         supervisor.call::<PreparePlaybackResponse>(EngineRequest::PreparePlayback {
@@ -44,6 +45,13 @@ pub async fn prepare_media_playback(
     .map_err(|e| format!("PLAYBACK_PREPARE: {e}"))?
     .map_err(|e| e.message)?;
     let path = PathBuf::from(reply.path);
+    let inside = std::fs::canonicalize(&granted_root)
+        .ok()
+        .zip(std::fs::canonicalize(&path).ok())
+        .is_some_and(|(root, file)| file.starts_with(root));
+    if !inside {
+        return Err("PLAYBACK_SCOPE: the prepared file is not in the playback cache".to_string());
+    }
     // Only this verified derivative is exposed, never the whole app cache.
     let scope = app.asset_protocol_scope();
     crate::asset_scope::ledger()

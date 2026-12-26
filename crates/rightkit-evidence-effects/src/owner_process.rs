@@ -111,6 +111,7 @@ impl ContainmentProfile {
         SandboxReceipt {
             id: self.containment_id.clone(),
             network: true,
+            network_enabled: self.class.network_allowed(),
             filesystem_scope: self
                 .read_only_roots
                 .first()

@@ -20,6 +20,21 @@ impl InMemoryKeyStore {
     }
 }
 
+/// A key store whose every access fails, as a locked keychain does.
+struct UnreadableKeyStore;
+
+impl KeyStoreBackend for UnreadableKeyStore {
+    fn get(&self, _service: &str, _key: &str) -> Result<String, KeyStoreError> {
+        Err(KeyStoreError::Keyring("keychain locked".to_string()))
+    }
+    fn set(&self, _service: &str, _key: &str, _value: &str) -> Result<(), KeyStoreError> {
+        Err(KeyStoreError::Keyring("keychain locked".to_string()))
+    }
+    fn delete(&self, _service: &str, _key: &str) -> Result<(), KeyStoreError> {
+        Err(KeyStoreError::Keyring("keychain locked".to_string()))
+    }
+}
+
 impl KeyStoreBackend for InMemoryKeyStore {
     fn get(&self, service: &str, key: &str) -> Result<String, KeyStoreError> {
         self.entries
@@ -184,7 +199,7 @@ fn leg(store: Arc<MemoryTokenStore>, flow: TestFlow, account: &str) -> Subscript
 }
 
 fn broker(
-    key_store: InMemoryKeyStore,
+    key_store: impl KeyStoreBackend + Send + Sync + 'static,
     env: impl IntoIterator<Item = (&'static str, &'static str)>,
 ) -> CredentialBroker {
     CredentialBroker::new(
@@ -468,6 +483,32 @@ async fn list_status_enumerates_every_registered_provider_sorted_by_id() {
 }
 
 #[tokio::test]
+async fn list_status_reports_a_command_source_without_running_it() {
+    struct CountingCommand(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl CommandCredentialResolver for CountingCommand {
+        fn resolve<'a>(&'a self, command: &'a str) -> BoxFuture<'a, Result<String, AuthError>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let command = command.to_string();
+            Box::pin(async move { Ok(format!("resolved:{command}")) })
+        }
+    }
+
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut credential_broker = broker(InMemoryKeyStore::new(), [])
+        .with_command_resolver(Arc::new(CountingCommand(runs.clone())));
+    credential_broker.register(ProviderCredentialConfig::new("custom").with_command("op read x"));
+
+    let records = credential_broker
+        .list_status(AuthSignal::default())
+        .await
+        .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    assert!(records[0].configured);
+    assert_eq!(records[0].source, Some(CredentialSourceKind::Command));
+}
+
+#[tokio::test]
 async fn replace_secure_store_key_then_resolve_picks_up_the_new_value() {
     let mut credential_broker = broker(InMemoryKeyStore::new(), []);
     credential_broker
@@ -493,6 +534,39 @@ async fn replace_secure_store_key_then_resolve_picks_up_the_new_value() {
         .unwrap()
         .unwrap();
     assert_eq!(resolution.auth.api_key.as_deref(), Some("newer-secret"));
+}
+
+#[tokio::test]
+async fn replacing_a_key_for_a_provider_without_a_key_name_is_refused() {
+    let mut credential_broker = broker(InMemoryKeyStore::new(), []);
+    credential_broker.register(ProviderCredentialConfig::new("openai"));
+
+    let error = credential_broker
+        .replace_secure_store_key("openai", "new-secret")
+        .unwrap_err();
+    assert_eq!(error.code, AuthErrorCode::Provider);
+    assert!(credential_broker
+        .resolve("openai", AuthSignal::default())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_failed_resolve_on_a_signed_out_subscription_sets_no_auth_state() {
+    let empty = Arc::new(MemoryTokenStore::new());
+    let mut credential_broker = broker(InMemoryKeyStore::new(), []);
+    credential_broker.register(
+        ProviderCredentialConfig::new("anthropic")
+            .with_subscription(leg(empty, TestFlow::supported("Anthropic"), "anthropic"))
+            .with_command("op read x"),
+    );
+
+    assert!(credential_broker
+        .resolve("anthropic", AuthSignal::default())
+        .await
+        .is_err());
+    assert!(credential_broker.auth_state("anthropic").is_none());
 }
 
 #[tokio::test]
@@ -779,4 +853,18 @@ fn precedence_order_matches_the_canon_row() {
             CredentialSourceKind::Extension,
         ]
     );
+}
+
+#[tokio::test]
+async fn an_unreadable_store_is_flagged_not_read_as_signed_out() {
+    let mut credential_broker = broker(UnreadableKeyStore, []);
+    credential_broker
+        .register(ProviderCredentialConfig::new("openai").with_secure_store_key("openai"));
+
+    let record = credential_broker
+        .status("openai", AuthSignal::default())
+        .await
+        .unwrap();
+    assert!(!record.configured);
+    assert_eq!(record.store_unreadable, Some(true));
 }

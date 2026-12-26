@@ -84,10 +84,21 @@ fn run(region: Rect, path: &Path, strict: bool) -> Result<()> {
             CaptureSafety::Unknown(_) => {}
         }
     }
-    let result = capture_os(region, path);
+    // Written beside the target and moved over it when complete, so a failed capture leaves neither a
+    // half-written file nor the loss of one that was there.
+    let mut name = std::ffi::OsString::from(format!(".rk-{}-", std::process::id()));
+    name.push(path.file_name().unwrap_or_default());
+    let partial = path.with_file_name(name);
+    let result = capture_os(region, &partial).and_then(|()| {
+        std::fs::rename(&partial, path).map_err(|error| {
+            Error::Platform(
+                error.raw_os_error().unwrap_or(-1).into(),
+                "moving the capture into place",
+            )
+        })
+    });
     if result.is_err() {
-        // Never leave a half-written file behind a failed capture.
-        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(&partial);
     }
     result
 }

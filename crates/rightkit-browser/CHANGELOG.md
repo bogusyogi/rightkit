@@ -2,11 +2,27 @@
 
 ## 0.3.19
 
+- Additive: `BrowserPage::console_error_count` counts error lines without copying the console. Not compiled.
+- Fixed: `capture` sets `admission: None` explicitly, its network policy being the gate; the docs of `LaunchOptions::admission`, `BrowserPage::raw` and the crate now name what skips the hook. Not compiled.
+- **Fixed:** a fixture launch that outlives `expires_after_ms` reports `FixtureError::Expired`, not `Revoked`. Not compiled.
 - Addresses are classed and hard-blocked by `rightkit_http::netpolicy`, the HTTP clients' classifier, in place of this crate's own copy. New dependency: `rightkit-http`. Not compiled.
 - **Security:** `fill_secret` reads the claimed and the page's origin with the `url` crate, as the browser does. Not compiled. (audit 022-1)
 - A fixture's lease (`expires_after_ms`) starts when its browser answers, not when the launch is asked; the launch has its own 60 s bound. Expiry after that is as before. Not compiled.
 - Confined fixture sessions on macOS need macOS 26; on macOS 15 the launch is refused (`ConfinementUnavailable`) and the confinement is not widened for it.
 - Known limit, for a next version: find a Chrome switch that keeps a headless start away from the window server, so the profile also works on macOS 15.
+- Fix: a URL that an interceptor rewrites to is checked by the network policy before it is sent. Not compiled.
+- Fix: Chrome for Testing candidates are absolute; with no home directory the ones under it are left out. Not compiled.
+- Fix: a symlink target over 4096 bytes fails the install instead of being cut short. Not compiled.
+- Fix: a transient accept error no longer ends the fixture server. Not compiled.
+- Fix: `source_digest` streams into the hash: the same digest, without a value per byte. Not compiled.
+- Fix: `goto` and `reload` fail after 60 s when a load never settles. Not compiled.
+- Fix: a failed drag or key chord releases the button or modifier it pressed. Not compiled.
+- Fix: `observe` does not read the value of a password field. Not compiled.
+- Fix: ref actions no longer send their internal probe through the admission hook as an `Eval`. Not compiled.
+- Changed: `fill_secret` refuses a `Target::Selector`; pass a ref. Not compiled.
+- The design-mode prompt box is now closed to page script, so page code cannot write the text a submission sends. Not compiled.
+- Windows fixture serving no longer copies each body or rebuilds the permitted URL set for every request. Not compiled.
+- screenshot_to writes the file without blocking the async runtime. Not compiled.
 
 ## 0.3.18
 

@@ -26,6 +26,12 @@ fn default_repeats() -> u32 {
     3
 }
 
+const MAX_BENCHMARK_REPEATS: u32 = 10;
+
+fn valid_repeats(repeats: u32) -> bool {
+    (1..=MAX_BENCHMARK_REPEATS).contains(&repeats)
+}
+
 /// Run a role benchmark (k repeats, each verified) and return the report.
 /// Synchronous: benchmarks make several model calls, so this can take a while.
 async fn run_benchmark_handler(
@@ -34,6 +40,9 @@ async fn run_benchmark_handler(
     Json(body): Json<BenchmarkBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
+    if !valid_repeats(body.repeats) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     state
         .get_session(&body.session_id)
         .ok_or(StatusCode::NOT_FOUND)?;
@@ -53,7 +62,9 @@ async fn run_benchmark_handler(
             &body.session_id,
         )
         .await;
-    record_benchmark_history(&state, &report).await;
+    record_benchmark_history(&state, &report)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(serde_json::json!({
         "role": report.role,
         "model": report.model,
@@ -71,6 +82,9 @@ async fn run_promotion_handler(
     Json(body): Json<PromoteBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
+    if !valid_repeats(body.repeats) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     state
         .get_session(&body.session_id)
         .ok_or(StatusCode::NOT_FOUND)?;
@@ -102,32 +116,53 @@ async fn run_promotion_handler(
     Ok(Json(json))
 }
 
-async fn get_benchmarks(State(state): State<DaemonState>) -> Json<serde_json::Value> {
-    Json(benchmark_history_json(&state).await)
+async fn get_benchmarks(
+    State(state): State<DaemonState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    Ok(Json(benchmark_history_checked(&state).await?))
 }
 
-async fn get_benchmark_proof(State(state): State<DaemonState>) -> Json<serde_json::Value> {
-    Json(benchmark_proof_json(&state).await)
+async fn get_benchmark_proof(
+    State(state): State<DaemonState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    Ok(Json(benchmark_proof_checked(&state).await?))
 }
 
+/// A failed read is an error, never an empty history.
 async fn load_benchmark_rows(
     state: &DaemonState,
-) -> Vec<rightkit_agent_engine_storage::BenchmarkRow> {
+) -> Result<Vec<rightkit_agent_engine_storage::BenchmarkRow>, StatusCode> {
     if let Some(storage) = &state.storage {
         let storage2 = storage.clone();
         tokio::task::spawn_blocking(move || {
             let s = storage2.blocking_lock();
-            s.list_benchmarks().unwrap_or_default()
+            let rows = s.list_benchmarks();
+            rows.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
         })
         .await
-        .unwrap_or_default()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
-        vec![]
+        Ok(vec![])
     }
 }
 
+/// Lenient view for the command renderer; the HTTP routes use the `_checked` variants.
 pub(crate) async fn benchmark_history_json(state: &DaemonState) -> serde_json::Value {
-    let rows = load_benchmark_rows(state).await;
+    benchmark_history_checked(state)
+        .await
+        .unwrap_or_else(|_| serde_json::json!([]))
+}
+
+pub(crate) async fn benchmark_proof_json(state: &DaemonState) -> serde_json::Value {
+    benchmark_proof_checked(state)
+        .await
+        .unwrap_or_else(|_| serde_json::json!({}))
+}
+
+pub(crate) async fn benchmark_history_checked(
+    state: &DaemonState,
+) -> Result<serde_json::Value, StatusCode> {
+    let rows = load_benchmark_rows(state).await?;
     let json: Vec<serde_json::Value> = rows
         .iter()
         .map(|r| {
@@ -148,12 +183,14 @@ pub(crate) async fn benchmark_history_json(state: &DaemonState) -> serde_json::V
             })
         })
         .collect();
-    serde_json::json!(json)
+    Ok(serde_json::json!(json))
 }
 
-pub(crate) async fn benchmark_proof_json(state: &DaemonState) -> serde_json::Value {
-    let rows = load_benchmark_rows(state).await;
-    benchmark_proof_from_rows(&rows)
+pub(crate) async fn benchmark_proof_checked(
+    state: &DaemonState,
+) -> Result<serde_json::Value, StatusCode> {
+    let rows = load_benchmark_rows(state).await?;
+    Ok(benchmark_proof_from_rows(&rows))
 }
 
 pub(crate) fn benchmark_proof_from_rows(
@@ -248,5 +285,18 @@ fn ratio(numerator: u32, denominator: u32) -> f64 {
         0.0
     } else {
         numerator as f64 / denominator as f64
+    }
+}
+
+#[cfg(test)]
+mod repeat_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn repeats_must_be_between_one_and_ten() {
+        assert!(!valid_repeats(0));
+        assert!(valid_repeats(1));
+        assert!(valid_repeats(10));
+        assert!(!valid_repeats(11));
     }
 }

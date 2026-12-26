@@ -66,6 +66,22 @@ fn io_error(error: impl std::fmt::Display) -> CommandError {
     CommandError::internal(error.to_string())
 }
 
+/// A host source record is at most a 1,000,000-byte text with its escapes and metadata.
+const MAX_SOURCE_RECORD_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Reads a file only when its size on disk is within `limit`.
+fn read_bounded(path: impl AsRef<std::path::Path>, limit: u64) -> Result<Vec<u8>, CommandError> {
+    let path = path.as_ref();
+    let length = std::fs::metadata(path).map_err(io_error)?.len();
+    if length > limit {
+        return Err(CommandError::usage(format!(
+            "{} is larger than {limit} bytes",
+            path.display()
+        )));
+    }
+    std::fs::read(path).map_err(io_error)
+}
+
 /// Everything the `research` command takes. The app maps its argv onto this; [`Default`] holds
 /// the command-line defaults.
 #[derive(Debug, Clone)]
@@ -481,7 +497,7 @@ fn run_inner(args: ResearchOptions, cancellation: Cancellation) -> CommandResult
                 selected_provider_denominator,
             );
         }
-        let source = match std::fs::read(path).map_err(io_error).and_then(|bytes| {
+        let source = match read_bounded(path, MAX_SOURCE_RECORD_BYTES).and_then(|bytes| {
             crate::SourceRecord::from_host_json(&bytes)
                 .map_err(|error| CommandError::usage(format!("invalid source record: {error}")))
         }) {
@@ -1102,5 +1118,22 @@ mod route_tests {
         assert!(route_unavailable_reason(&route, true).is_none());
         route.provider = "domain-default".into();
         assert!(route_unavailable_reason(&route, true).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_over_its_bound_is_refused_before_it_is_read() {
+        let path = std::env::temp_dir().join(format!(
+            "rightkit-research-bound-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"0123456789A").unwrap();
+        assert!(read_bounded(&path, 10).is_err());
+        assert_eq!(read_bounded(&path, 11).unwrap().len(), 11);
+        let _ = std::fs::remove_file(&path);
     }
 }

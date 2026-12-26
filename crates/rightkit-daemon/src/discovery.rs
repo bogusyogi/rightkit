@@ -480,6 +480,12 @@ pub fn resolve_install_dir(entry: &UninstallEntry) -> Option<String> {
         })
 }
 
+/// True for an absolute path on a drive letter (`C:\...`), not a UNC or relative path.
+fn is_drive_rooted(dir: &str) -> bool {
+    let b = dir.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+}
+
 /// Discover complete Windows installs only. Equivalent to [`discover_windows_with`] with
 /// [`DiscoverOptions::default`].
 pub fn discover_windows(
@@ -515,6 +521,10 @@ pub fn discover_windows_with(
             let Some(dir) = resolve_install_dir(entry) else {
                 continue;
             };
+            // A UNC or relative install location is not a local install.
+            if !is_drive_rooted(&dir) {
+                continue;
+            }
             let engine_path = format!(r"{dir}\{engine}.exe");
             let present = exists(&engine_path);
             if !present
@@ -1456,6 +1466,20 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].completeness, Completeness::Complete);
         assert_eq!(apps[0].app_path, r"C:\Apps\Good");
+    }
+
+    #[test]
+    fn windows_discovery_refuses_unc_install_locations() {
+        let entry = UninstallEntry {
+            display_name: "DemoApp".into(),
+            install_location: Some(r"\\share\DemoApp".into()),
+            display_icon: None,
+            uninstall_string: None,
+            display_version: None,
+        };
+        let reg = [("DemoApp", "demo-engine")];
+        let apps = discover_windows(&[entry], &reg, |_| true);
+        assert!(apps.is_empty());
     }
 
     #[test]

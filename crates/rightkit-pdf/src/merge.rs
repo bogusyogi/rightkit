@@ -11,7 +11,7 @@
 //! node with a large `/Resources` cost ten thousand references and one copy, not ten thousand
 //! copies. A value that is already a reference, or a number or boolean, is copied as is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
@@ -146,6 +146,8 @@ pub fn merge_pdfs(inputs: &[&[u8]]) -> Result<Vec<u8>, MergeError> {
 }
 
 /// Builds a new document containing `pages` (1-based, any order, repeats allowed) of `source`.
+/// Only the pages and what they use are kept: the outline (bookmarks) and the form (AcroForm) of
+/// `source` are dropped without an error.
 pub fn select_pages(source: &[u8], pages: &[u32]) -> Result<Vec<u8>, MergeError> {
     if pages.is_empty() {
         return Err(MergeError::Empty);
@@ -157,11 +159,12 @@ pub fn select_pages(source: &[u8], pages: &[u32]) -> Result<Vec<u8>, MergeError>
         materialize_inherited(&mut doc, id, &mut shared);
     }
     let mut picked = Vec::with_capacity(pages.len());
-    let mut objects = doc.objects.clone();
+    let mut objects = std::mem::take(&mut doc.objects);
     let mut next = doc.max_id;
+    let mut seen: HashSet<ObjectId> = HashSet::new();
     for &p in pages {
         let id = *map.get(&p).ok_or(MergeError::PageOutOfRange(p))?;
-        if picked.contains(&id) {
+        if !seen.insert(id) {
             // Repeated page: clone the page dictionary under a fresh id (shares content streams).
             next += 1;
             let new_id = (next, 0);

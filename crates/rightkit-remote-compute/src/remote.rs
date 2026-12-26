@@ -409,15 +409,7 @@ impl RemoteDriver for SshDriver {
             ),
             None,
         )?;
-        let manifest: Map<String, Value> = String::from_utf8_lossy(&manifest_raw)
-            .lines()
-            .filter_map(|l| {
-                let mut it = l.split_whitespace();
-                let sha = it.next()?;
-                let name = it.next()?.trim_start_matches('*');
-                Some((name.to_string(), json!(sha)))
-            })
-            .collect();
+        let manifest = manifest_entries(&String::from_utf8_lossy(&manifest_raw));
         let src = scp_dest(worker, &target, &workdir, &format!("{workdir}/outputs"));
         scp_run(&args, &src, &dest.to_string_lossy(), true)?;
         // scp -r of a directory lands as dest/outputs/.
@@ -1212,6 +1204,34 @@ pub fn driver_for(ctx: &Context, worker: &Value) -> Box<dyn RemoteDriver> {
 /// Default driver for reads that have no worker record yet (e.g. `workers`).
 pub fn default_driver_name() -> &'static str {
     "none"
+}
+
+/// `sha256sum` or `shasum` lines as name to sha. The name is the rest of the line after the hash, so a
+/// name with a space is read whole; the binary-mode `*` marker is dropped.
+fn manifest_entries(raw: &str) -> Map<String, Value> {
+    raw.lines()
+        .filter_map(|line| {
+            let (sha, rest) = line.split_once(' ')?;
+            let name = rest
+                .strip_prefix(' ')
+                .unwrap_or(rest)
+                .trim_start_matches('*');
+            Some((name.to_string(), json!(sha)))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn a_manifest_line_keeps_a_name_with_spaces_whole() {
+        let entries = manifest_entries("aa11  a b.txt\nbb22 *star.bin\ncc33\n");
+        assert_eq!(entries.get("a b.txt"), Some(&json!("aa11")));
+        assert_eq!(entries.get("star.bin"), Some(&json!("bb22")));
+        assert_eq!(entries.len(), 2);
+    }
 }
 
 #[cfg(test)]

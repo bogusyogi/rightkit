@@ -72,6 +72,7 @@ impl std::fmt::Debug for CloudEndpointConfig {
 /// performed before the selection is persisted.
 #[derive(Debug, Clone, Serialize)]
 pub struct CloudEndpointVerification {
+    /// True only when the endpoint accepted the credential (HTTP 2xx); a 401 or 403 is false.
     pub reachable: bool,
     pub status_code: Option<u16>,
     pub error: Option<String>,
@@ -117,7 +118,7 @@ pub async fn verify_endpoint(config: &CloudEndpointConfig) -> CloudEndpointVerif
             let status = response.status;
             let success = (200..300).contains(&status);
             CloudEndpointVerification {
-                reachable: success || status == 401 || status == 403,
+                reachable: success,
                 status_code: Some(status),
                 error: if success {
                     None

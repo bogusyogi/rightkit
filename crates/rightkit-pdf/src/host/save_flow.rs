@@ -8,6 +8,7 @@
 //! Diagnostics go to a [`Log`] sink as `(event, JSON detail)`. They carry command shape, byte
 //! counts, geometry and digest comparisons, never text or document paths.
 
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,14 +16,14 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::commit::{commit_locked, CommitError};
 use crate::compose::{compose_candidate, compose_candidate_on_base, ComposePdfPreviewRequest};
 use crate::font::FontCatalog;
 use crate::inspect::page_graph_from_bytes;
 use crate::model::{document_sha256, PdfEditCommand, PdfEditError, PdfPageGraph};
 use crate::save::{
-    expected_text_checks, resolve_commit_with, select_compose_base,
-    stage_prepared_save_against_base, PdfCommitResult, PdfSaveTokenStore,
-    PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
+    expected_text_checks, select_compose_base, stage_prepared_save_against_base, PdfCommitResult,
+    PdfSaveTokenStore, PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
 };
 
 /// Diagnostic sink: an event name and a JSON detail.
@@ -104,7 +105,46 @@ impl SourceFile<'_> {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, PdfEditError> {
-    std::fs::read(path).map_err(|_| PdfEditError::MalformedContent)
+    std::fs::read(path).map_err(|error| PdfEditError::read_failure(&error))
+}
+
+/// Stages a tool's candidate under the source's token. `base` is the source for a page-by-page
+/// check; `None` when the pages are renumbered and cannot be compared with it.
+fn stage_tool_save(
+    store: &PdfSaveTokenStore,
+    source: SourceFile<'_>,
+    actual: &str,
+    base: Option<&[u8]>,
+    candidate: (Vec<u8>, Vec<u32>),
+    expected_text: Vec<crate::save::ExpectedTextCheck>,
+    restrict: bool,
+) -> Result<PreparedPdfSaveMeta, ToolFailure> {
+    let (bytes, pages) = candidate;
+    let meta = match base {
+        Some(base) => stage_prepared_save_against_base(
+            store,
+            source.path,
+            source.expected_sha256,
+            actual,
+            base,
+            bytes,
+            pages,
+            expected_text,
+        )?,
+        None => crate::save::stage_prepared_save(
+            store,
+            source.path,
+            source.expected_sha256,
+            actual,
+            bytes,
+            pages,
+            expected_text,
+        )?,
+    };
+    if restrict && !store.restrict_to_new_file(&meta.token) {
+        return Err(PdfEditError::WriteConflict.into());
+    }
+    Ok(meta)
 }
 
 fn record(log: Log<'_>, event: &str, detail: serde_json::Value) {
@@ -227,7 +267,7 @@ pub fn compose_preview(
             record(
                 log,
                 "pdf:save:preview-compose-error",
-                json!({"errorCode": error.code(), "error": format!("{error:?}")}),
+                json!({"errorCode": error.code()}),
             );
             return Err(error);
         }
@@ -330,7 +370,7 @@ pub fn prepare_save(
             record(
                 log,
                 "pdf:save:prepare-compose-error",
-                json!({"errorCode": error.code(), "error": format!("{error:?}")}),
+                json!({"errorCode": error.code()}),
             );
             return Err(error);
         }
@@ -365,7 +405,7 @@ pub fn prepare_save(
         record(
             log,
             "pdf:save:prepare-stage-error",
-            json!({"errorCode": error.code(), "error": format!("{error:?}")}),
+            json!({"errorCode": error.code()}),
         );
     } else {
         record(log, "pdf:save:prepare-staged", json!({"ok": true}));
@@ -393,15 +433,15 @@ pub fn prepare_layout_save(
     let (bytes, actual) = source.read_current()?;
     let other = merge_path.map(read).transpose()?;
     let candidate = super::pages::prepare_layout(&bytes, layout, other.as_deref())?;
-    Ok(crate::save::stage_prepared_save(
+    stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        candidate.bytes,
-        candidate.affected_pages,
+        None,
+        (candidate.bytes, candidate.affected_pages),
         Vec::new(),
-    )?)
+        false,
+    )
 }
 
 /// Builds a new document from the selected pages and stages it. The token is restricted to a new
@@ -414,19 +454,15 @@ pub fn prepare_split_save(
 ) -> Result<PreparedPdfSaveMeta, ToolFailure> {
     let (bytes, actual) = source.read_current()?;
     let candidate = super::pages::split_pages(&bytes, pages)?;
-    let meta = crate::save::stage_prepared_save(
+    stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        candidate.bytes,
-        candidate.affected_pages,
+        None,
+        (candidate.bytes, candidate.affected_pages),
         Vec::new(),
-    )?;
-    if !store.restrict_to_new_file(&meta.token) {
-        return Err(PdfEditError::WriteConflict.into());
-    }
-    Ok(meta)
+        true,
+    )
 }
 
 /// Lists the fields of the form in the file at `read_path`. Read-only.
@@ -445,15 +481,14 @@ pub fn prepare_form_save(
     let (bytes, actual) = source.read_current()?;
     let outcome = super::forms_fill::fill(&bytes, inputs, &crate::forms::FormOptions::default())?;
     let report = super::forms_fill::FormFillReport::from(&outcome);
-    let meta = stage_prepared_save_against_base(
+    let meta = stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        &bytes,
-        outcome.bytes,
+        Some(bytes.as_slice()),
+        (outcome.bytes, Vec::new()),
         Vec::new(),
-        Vec::new(),
+        false,
     )?;
     Ok(StagedToolSave::new(meta, report))
 }
@@ -471,19 +506,15 @@ pub fn prepare_redact_save(
     super::redact_apply::verify_saved_against(&outcome.bytes, areas, &outcome.removed_text)?;
     super::redact_apply::remember(&outcome.bytes, outcome.removed_text);
     let report = outcome.report;
-    let meta = stage_prepared_save_against_base(
+    let meta = stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        &bytes,
-        outcome.bytes,
-        report.pages.clone(),
+        Some(bytes.as_slice()),
+        (outcome.bytes, report.pages.clone()),
         Vec::new(),
+        true,
     )?;
-    if !store.restrict_to_new_file(&meta.token) {
-        return Err(PdfEditError::WriteConflict.into());
-    }
     Ok(StagedToolSave::new(meta, report))
 }
 
@@ -503,6 +534,7 @@ pub fn verify_redacted_file(
         },
     )?;
     super::redact_apply::verify_saved_against(&bytes, areas, &removed_text)?;
+    super::redact_apply::forget(&bytes);
     Ok(())
 }
 
@@ -515,15 +547,14 @@ pub fn prepare_searchable_save(
     let (bytes, actual) = source.read_current()?;
     let outcome = super::searchable_layer::add_text_layer(&bytes, pages)?;
     let report = outcome.report;
-    let meta = stage_prepared_save_against_base(
+    let meta = stage_tool_save(
         store,
-        source.path,
-        source.expected_sha256,
+        source,
         &actual,
-        &bytes,
-        outcome.bytes,
-        report.pages.clone(),
+        Some(bytes.as_slice()),
+        (outcome.bytes, report.pages.clone()),
         Vec::new(),
+        false,
     )?;
     Ok(StagedToolSave::new(meta, report))
 }
@@ -537,11 +568,10 @@ pub trait SaveHost {
     /// Replaces the file at `path` atomically. `false` when nothing was saved.
     fn write(&self, path: &str, bytes: &[u8]) -> bool;
     /// A save over the source: [`write`](Self::write), refused when the file at `path` no longer
-    /// has `expected_sha256`. A host that can compare at the moment of replacing overrides this;
-    /// by default only the check made before the write applies.
-    fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
-        let _ = expected_sha256;
-        self.write(path, bytes)
+    /// has `expected_sha256`. A host must override this to save over its source; by default the
+    /// save is refused, since a plain `write` cannot check the file at the moment of replacement.
+    fn write_over(&self, _path: &str, _bytes: &[u8], _expected_sha256: &str) -> bool {
+        false
     }
     /// Called after a successful write.
     fn written(&self, path: &Path);
@@ -568,49 +598,65 @@ pub fn commit_save(
             return Err(PdfEditError::WriteConflict);
         }
     }
-    // The source is read only for a save onto it, and its digest was then found unchanged.
-    let mut replaced: Option<String> = None;
-    let (source_path, candidate_bytes, result) = resolve_commit_with(
+    // Set only for a save onto the source: the digest of the bytes read under the commit lock.
+    let replaced: RefCell<Option<String>> = RefCell::new(None);
+    let written_bytes = Cell::new(0usize);
+    let result = commit_locked(
         store,
         token,
-        target_path,
-        crate::commit::same_file,
+        target_path.as_deref().map(Path::new),
         |source_path| {
             let bytes = host.read_source(source_path)?;
-            replaced = Some(document_sha256(&bytes));
+            *replaced.borrow_mut() = Some(document_sha256(&bytes));
             Ok(bytes)
         },
-    )?;
-
-    let write_path = host
-        .authorize_write(&result.target_path)
-        .ok_or(PdfEditError::WriteConflict)?;
-    let written = match replaced.as_deref() {
-        Some(expected) => host.write_over(&write_path, &candidate_bytes, expected),
-        None => host.write(&write_path, &candidate_bytes),
-    };
-    if !written {
-        // A save over the source is also refused when the file no longer holds what was read.
-        let changed = replaced.as_deref().is_some_and(|expected| {
-            host.read_source(&source_path)
-                .is_ok_and(|now| document_sha256(&now) != expected)
-        });
-        return Err(if changed {
-            PdfEditError::ChangedElsewhere
-        } else {
-            PdfEditError::VerificationFailed
-        });
-    }
-    host.written(Path::new(&write_path));
-    store.invalidate_source(&source_path);
+        |_destination, source_path, result, candidate_bytes| {
+            let write_path = host
+                .authorize_write(&result.target_path)
+                .ok_or(PdfEditError::WriteConflict)?;
+            let expected: Option<String> = replaced.borrow().clone();
+            let written = match expected.as_deref() {
+                Some(expected) => host.write_over(&write_path, candidate_bytes, expected),
+                None => host.write(&write_path, candidate_bytes),
+            };
+            if !written {
+                // A save over the source is also refused when the file no longer holds what was read.
+                let changed = expected.as_deref().is_some_and(|expected| {
+                    host.read_source(source_path)
+                        .is_ok_and(|now| document_sha256(&now) != expected)
+                });
+                let error = if changed {
+                    PdfEditError::ChangedElsewhere
+                } else {
+                    PdfEditError::VerificationFailed
+                };
+                return Err(CommitError::Edit(error));
+            }
+            host.written(Path::new(&write_path));
+            written_bytes.set(candidate_bytes.len());
+            Ok(())
+        },
+    )
+    .map_err(save_error)?;
     record_timing(
         log,
         "pdf:save:commit-timing",
-        candidate_bytes.len(),
+        written_bytes.get(),
         started,
         true,
     );
     Ok(result)
+}
+
+/// The commit's refusal as the page sees it: an edit error as it is, a failed replacement as a
+/// failed verification.
+fn save_error(error: CommitError) -> PdfEditError {
+    match error {
+        CommitError::Edit(error) => error,
+        CommitError::Io(_) | CommitError::Refused(_) | CommitError::Replaced(_) => {
+            PdfEditError::VerificationFailed
+        }
+    }
 }
 
 #[cfg(test)]
@@ -664,7 +710,14 @@ mod tests {
             read(Path::new(source_path))
         }
         fn write(&self, path: &str, bytes: &[u8]) -> bool {
-            !self.fail_write && std::fs::write(path, bytes).is_ok()
+            if self.fail_write {
+                return false;
+            }
+            // Replaces the file under its name, as the production writer does: hard links keep the old bytes.
+            let temp = format!("{path}.{}.tmp", std::process::id());
+            std::fs::write(&temp, bytes)
+                .and_then(|()| std::fs::rename(&temp, path))
+                .is_ok()
         }
         fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
             if self.changed_elsewhere {
@@ -768,6 +821,45 @@ mod tests {
     }
 
     #[test]
+    fn a_token_staged_through_a_hard_link_dies_with_the_first_save() {
+        let fixture = Fixture::new("hard-link");
+        let store = PdfSaveTokenStore::default();
+        let sibling = fixture.source.with_file_name("sibling.pdf");
+        std::fs::hard_link(&fixture.source, &sibling).expect("hard link");
+        let through_source = fixture.stage(&store);
+        let request = PreparePdfSaveRequestMeta {
+            source_path: sibling.to_string_lossy().into_owned(),
+            expected_source_sha256: document_sha256(&fixture.original),
+            annotation_pdf_base64: "AA==".to_string(),
+            source_commands: Vec::new(),
+        };
+        let through_sibling =
+            prepare_save(&store, &sibling, &request, &[0], &silent).expect("stage sibling");
+        commit_save(
+            &store,
+            &through_source.token,
+            Some(sibling.to_string_lossy().into_owned()),
+            &fixture.host,
+            &silent,
+        )
+        .expect("first save");
+        assert!(matches!(
+            commit_save(
+                &store,
+                &through_sibling.token,
+                Some(fixture.source.to_string_lossy().into_owned()),
+                &fixture.host,
+                &silent,
+            ),
+            Err(PdfEditError::WriteConflict)
+        ));
+        assert_eq!(
+            std::fs::read(&fixture.source).expect("read source"),
+            fixture.original
+        );
+    }
+
+    #[test]
     fn a_refused_target_keeps_the_token() {
         let fixture = Fixture::new("target");
         let store = PdfSaveTokenStore::default();
@@ -862,6 +954,45 @@ mod tests {
         );
     }
 
+    /// A host that implements only `write`, so it has no checked replacement of its own.
+    struct WriteOnlyHost {
+        root: PathBuf,
+        writes: RefCell<usize>,
+    }
+
+    impl SaveHost for WriteOnlyHost {
+        fn authorize_write(&self, target: &str) -> Option<String> {
+            Path::new(target)
+                .starts_with(&self.root)
+                .then(|| target.to_string())
+        }
+        fn read_source(&self, source_path: &str) -> Result<Vec<u8>, PdfEditError> {
+            read(Path::new(source_path))
+        }
+        fn write(&self, path: &str, bytes: &[u8]) -> bool {
+            *self.writes.borrow_mut() += 1;
+            std::fs::write(path, bytes).is_ok()
+        }
+        fn written(&self, _path: &Path) {}
+    }
+
+    #[test]
+    fn a_host_without_a_checked_write_over_cannot_save_over_its_source() {
+        let fixture = Fixture::new("write-only");
+        let store = PdfSaveTokenStore::default();
+        let staged = fixture.stage(&store);
+        let host = WriteOnlyHost {
+            root: fixture.host.root.clone(),
+            writes: RefCell::new(0),
+        };
+        assert!(commit_save(&store, &staged.token, None, &host, &silent).is_err());
+        assert_eq!(*host.writes.borrow(), 0);
+        assert_eq!(
+            std::fs::read(&fixture.source).expect("read back"),
+            fixture.original
+        );
+    }
+
     #[test]
     fn tool_saves_refuse_a_stale_source() {
         let fixture = Fixture::new("tool-stale");
@@ -908,5 +1039,16 @@ mod tests {
             std::fs::read(&fixture.source).expect("read back"),
             fixture.original
         );
+    }
+
+    #[test]
+    fn a_missing_source_is_named_as_not_found() {
+        let fixture = Fixture::new("missing");
+        let store = PdfSaveTokenStore::default();
+        let missing = fixture.host.root.join("absent.pdf");
+        match prepare_save(&store, &missing, &fixture.request("any"), &[0], &silent) {
+            Err(error) => assert_eq!(error.code(), "file_not_found"),
+            Ok(_) => panic!("a missing source must not stage a save"),
+        }
     }
 }

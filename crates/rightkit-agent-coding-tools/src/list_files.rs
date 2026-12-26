@@ -218,7 +218,8 @@ impl Tool for ListFilesTool {
             &root,
             args["glob"].as_str(),
             max,
-            None,
+            // A glob that matches little must not walk the whole tree without a limit.
+            Some(std::time::Duration::from_secs(5)),
             &|candidate| {
                 crate::read_file::enforce_path_deny(
                     ctx,
@@ -233,10 +234,16 @@ impl Tool for ListFilesTool {
         };
 
         if out.is_empty() {
-            return ToolResult::ok("No files found.".to_string());
+            return ToolResult::ok(if truncated {
+                "No files found before the search time limit; narrow `path`.".to_string()
+            } else {
+                "No files found.".to_string()
+            });
         }
         let mut body = crate::output_compaction::mask_secrets(&out.join("\n"));
-        if truncated {
+        if truncated && out.len() < max {
+            body.push_str("\n[truncated: search time limit reached]");
+        } else if truncated {
             // 7b: states the cap explicitly. The true original count isn't
             // tracked (the walk stops as soon as `max` is hit, so counting
             // the rest would mean walking the whole tree anyway) — the cap

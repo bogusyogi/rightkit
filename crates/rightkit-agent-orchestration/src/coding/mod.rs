@@ -105,9 +105,10 @@ pub use executed_bakeoff::{
     BakeoffReport, ContextClass, EvaluationTask, EvidencePolicy, EvidenceSource, ExecutionArtifact,
     ExecutionObservability, ExecutionRecord, ExecutionRequest, ExecutionTopology,
     ExecutorDescriptor, MembraneAdapterError, MembraneCandidateCase, MembraneCandidateComparisonV1,
-    MembraneCaseBinding, MembraneComparisonBindings, MembraneComparisonLimits,
-    MembraneComparisonUsage, RecordedExecution, RecordedFixtureExecutor, ReviewFinding,
-    StableTaskId, TaskIdentity, ToolCallTrace, VerificationContract, VerificationVerdict, Verifier,
+    MembraneCaseBinding, MembraneCaseJudgements, MembraneComparisonBindings,
+    MembraneComparisonLimits, MembraneComparisonUsage, RecordedExecution, RecordedFixtureExecutor,
+    ReviewFinding, StableTaskId, TaskIdentity, ToolCallTrace, VerificationContract,
+    VerificationVerdict, Verifier,
 };
 pub use failure::{FailureDimension, FailureKind};
 pub use governance::rules::{BudgetRule, ConcurrencyRule, GovernanceRule, TrustRule};

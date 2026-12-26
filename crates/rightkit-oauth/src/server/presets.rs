@@ -4,7 +4,7 @@
 //! Sources read 2026-10-16: docs.joinmastodon.org/methods/apps (registration request and
 //! response) and docs.x.com OAuth 2.0 authorization-code page (token URL, client
 //! authentication, `offline.access`). Everything else is marked UNVERIFIED where it appears.
-use super::sensitive::SensitiveJson;
+use super::sensitive::{SensitiveJson, SensitiveResponse};
 use super::{ClientAuth, ServerAuthError, ServerProvider};
 use crate::OAuthConfig;
 use rightkit_http::{Client, Request, RetryPolicy, Secret};
@@ -187,14 +187,15 @@ fn register_at(
     let response = http
         .send_any(&request)
         .map_err(|_| ServerAuthError::RegistrationFailure { status: None })?;
-    let status = response.status;
+    let response = SensitiveResponse(response);
+    let status = response.0.status;
     let fail = || ServerAuthError::RegistrationFailure {
         status: Some(status),
     };
     if !(200..300).contains(&status) {
         return Err(fail());
     }
-    let value = SensitiveJson::parse(&response.body).map_err(|_| fail())?;
+    let value = SensitiveJson::parse(&response.0.body).map_err(|_| fail())?;
     let client_id = field(&value, "client_id").ok_or_else(fail)?.to_string();
     let client_secret = Secret::new(field(&value, "client_secret").ok_or_else(fail)?);
     let returned: Vec<String> = match value.get("redirect_uris").and_then(|v| v.as_array()) {

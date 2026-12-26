@@ -11,7 +11,7 @@
 //! thread per [`Advertisement`](crate::lan_discovery::Advertisement) (and one for the duration of each
 //! [`browse`](crate::lan_discovery::browse) call).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
@@ -73,6 +73,17 @@ pub struct Resolved {
     pub properties: BTreeMap<String, String>,
 }
 
+/// Most instances one browse keeps; a peer announcing more is cut short, not allowed to grow it.
+const MAX_BROWSED: usize = 256;
+
+/// Keeps `row` unless its full name is already kept or the browse is full.
+fn keep_new(found: &mut Vec<Resolved>, names: &mut HashSet<String>, row: Resolved) {
+    if found.len() >= MAX_BROWSED || !names.insert(row.fullname.clone()) {
+        return;
+    }
+    found.push(row);
+}
+
 /// Browse `service_type` (`_name._tcp.local.`) for `wait` and return every instance that resolved
 /// to at least one address, once each (by full name), in the order they resolved. The multicast
 /// DNS daemon it starts is shut down before the call returns.
@@ -83,6 +94,7 @@ pub fn browse(service_type: &str, wait: Duration) -> Result<Vec<Resolved>, Strin
         .map_err(|error| error.to_string())?;
     let deadline = Instant::now() + wait;
     let mut found: Vec<Resolved> = Vec::new();
+    let mut names: HashSet<String> = HashSet::new();
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match receiver.recv_timeout(left) {
             Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
@@ -111,9 +123,7 @@ pub fn browse(service_type: &str, wait: Duration) -> Result<Vec<Resolved>, Strin
                         })
                         .collect(),
                 };
-                if !found.iter().any(|seen| seen.fullname == row.fullname) {
-                    found.push(row);
-                }
+                keep_new(&mut found, &mut names, row);
             }
             Ok(_) => {}
             Err(_) => break,
@@ -121,4 +131,43 @@ pub fn browse(service_type: &str, wait: Duration) -> Result<Vec<Resolved>, Strin
     }
     let _ = daemon.shutdown();
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(n: usize) -> Resolved {
+        Resolved {
+            fullname: format!("svc-{n}._demo._tcp.local."),
+            hostname: format!("host-{n}.local."),
+            addresses: vec!["192.0.2.1".into()],
+            port: 9,
+            properties: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_repeated_name_is_kept_once() {
+        let mut found = Vec::new();
+        let mut names = HashSet::new();
+        for _ in 0..5 {
+            keep_new(&mut found, &mut names, row(0));
+        }
+        keep_new(&mut found, &mut names, row(1));
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn a_browse_keeps_each_name_once_and_stops_at_the_cap() {
+        let mut found = Vec::new();
+        let mut names = HashSet::new();
+        for n in 0..20_000 {
+            keep_new(&mut found, &mut names, row(n % 1_000));
+        }
+        assert_eq!(found.len(), MAX_BROWSED);
+        let first = row(0);
+        keep_new(&mut found, &mut names, first);
+        assert_eq!(found.len(), MAX_BROWSED);
+    }
 }

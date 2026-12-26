@@ -127,6 +127,7 @@ fn m_shorts_propose_with<M: MomentProvider>(
             "ranking": proposals.ranking,
             "rejected": proposals.rejected.len(),
             "windows_considered": proposals.windows_considered,
+            "windows_truncated": proposals.windows_truncated,
         }));
     }
     write_json(&shorts_path(dir, record.id.as_str()), &proposals)?;
@@ -137,6 +138,7 @@ fn m_shorts_propose_with<M: MomentProvider>(
         "ranking": proposals.ranking,
         "rejected": proposals.rejected.len(),
         "windows_considered": proposals.windows_considered,
+        "windows_truncated": proposals.windows_truncated,
     }))
 }
 

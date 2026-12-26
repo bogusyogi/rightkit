@@ -103,6 +103,13 @@ impl RoutingPolicy {
 
     /// Route a query to a tier based on its features.
     pub fn route(&self, features: &QueryFeatures) -> RetrievalTier {
+        // Each learned weight scales its term by how far it moved from the default, so an
+        // unrewarded policy scores with the plain factors below.
+        let default = Self::new();
+        let words = self.w_word_count / default.w_word_count;
+        let code = self.w_code_terms / default.w_code_terms;
+        let specific = self.w_specificity / default.w_specificity;
+
         // Score each tier independently.
         // Lower cost tiers prefer simple queries; higher cost tiers prefer complex ones.
 
@@ -115,15 +122,23 @@ impl RoutingPolicy {
 
         // Mid tier: moderate length, some code terms, moderate specificity.
         let word_distance = ((features.word_count as f64 - 5.0).abs() / 10.0).min(1.0);
-        let mid_base = (1.0 - word_distance) * 0.6; // Best when word_count ~= 5
-        let mid_code = if features.has_code_terms { 0.2 } else { 0.0 };
-        let mid_spec = features.specificity * 0.15;
+        let mid_base = (1.0 - word_distance) * 0.6 * words; // Best when word_count ~= 5
+        let mid_code = if features.has_code_terms {
+            0.2 * code
+        } else {
+            0.0
+        };
+        let mid_spec = features.specificity * 0.15 * specific;
         let mid_score = mid_base + mid_code + mid_spec;
 
         // High tier: long, specific, code-heavy queries.
         let word_bonus = ((features.word_count as f64) / 20.0).min(1.0);
-        let code_bonus = if features.has_code_terms { 0.5 } else { 0.0 };
-        let spec_bonus = features.specificity * 0.3;
+        let code_bonus = if features.has_code_terms {
+            0.5 * code
+        } else {
+            0.0
+        };
+        let spec_bonus = features.specificity * 0.3 * specific;
         let high_score = word_bonus * 0.3 + code_bonus + spec_bonus;
 
         // Return tier with highest score.
@@ -193,5 +208,26 @@ impl RoutingPolicy {
 impl Default for RoutingPolicy {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewarding_the_high_tier_moves_a_borderline_code_query_there() {
+        let query = QueryFeatures {
+            word_count: 3,
+            has_code_terms: true,
+            specificity: 0.0,
+            prior_hit_rate: 0.5,
+        };
+        let mut policy = RoutingPolicy::new();
+        assert_eq!(policy.route(&query), RetrievalTier::Mid);
+        for _ in 0..5 {
+            policy.reward(&query, RetrievalTier::High, true, 5.0);
+        }
+        assert_eq!(policy.route(&query), RetrievalTier::High);
     }
 }

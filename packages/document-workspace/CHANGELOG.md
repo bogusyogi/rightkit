@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 
 - Fixed: formatting tables replaced the document with the formatted text from before the formatter had loaded, losing what was typed meanwhile.
 - Fixed, **not built or tested**: after Save As, text typed during the write has a recovery draft under the new file.
+- Fixed: a PDF edit refused as a missing or unreadable file has the codes `file_not_found` and `file_not_readable`. Not compiled.
 
 ## 0.4.1
 - Added, moved from a host, not built or run: the `./legal` entry (the legal gate's rules without the workspace); `configureLegal` takes `texts`, the bundled documents; `legalDocumentText`, `legalGateTexts` and `quitOrExit` (quit on decline, exit when the quit fails). Gate document links also carry `path`.

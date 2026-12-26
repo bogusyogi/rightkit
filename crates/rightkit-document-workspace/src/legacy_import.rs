@@ -128,7 +128,13 @@ fn write_import(
                 let key: String = row.get(0)?;
                 let value: String = row.get(1)?;
                 if key == SETTINGS_KEY {
-                    settings = serde_json::from_str::<Map<String, Value>>(&value).ok();
+                    match serde_json::from_str::<Map<String, Value>>(&value) {
+                        Ok(fields) => settings = Some(fields),
+                        // The value stays in the old table and is not printed: it is the user's.
+                        Err(_) => eprintln!(
+                            "rightkit-document-workspace: an earlier release's settings are not a JSON object and were not imported"
+                        ),
+                    }
                 } else {
                     explorer.insert(key, Value::String(value));
                 }

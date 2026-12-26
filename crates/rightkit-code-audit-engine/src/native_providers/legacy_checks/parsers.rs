@@ -104,7 +104,6 @@ pub(crate) fn dispatch_json(check: &str, value: &Value) -> Option<ParseOutcome> 
         "py_deps_cve" => Some(py_deps_cve(value)),
         "cargo_audit" => Some(cargo_audit(value)),
         "cargo_unsafe" => Some(cargo_unsafe(value)),
-        "outdated" => Some(outdated(value)),
         "cargo_outdated" => Some(cargo_outdated(value)),
         _ => None,
     }
@@ -867,14 +866,6 @@ fn cargo_unsafe(value: &Value) -> ParseOutcome {
     ParseOutcome::ok(RULE, "medium", Some(unsafe_total))
 }
 
-// ---------- outdated (npm/pnpm outdated --json) ----------
-// JS: total = entry count; majors_behind = entries whose latest major > current major.
-fn outdated(_value: &Value) -> ParseOutcome {
-    // Production uses node_outdated::execute. A standalone report, including
-    // {}, cannot prove npm's silently skipped registry lookups were examined.
-    ParseOutcome::malformed("legacy.outdated.npm", "low")
-}
-
 // ---------- cargo_outdated (cargo outdated --format json --root-deps-only) ----------
 fn cargo_outdated(value: &Value) -> ParseOutcome {
     let invalid = || ParseOutcome::malformed("legacy.cargo_outdated.cargo-outdated", "low");
@@ -1023,7 +1014,7 @@ fn contains_word(haystack: &str, word: &str) -> bool {
 }
 
 /// Case-insensitive `\bword\b` match, for JS regexes carrying the `i` flag
-/// (the ponytail trigger-word check, and the `build` warning-line scan).
+/// (the ponytail trigger-word check).
 fn contains_word_ci(haystack: &str, word: &str) -> bool {
     haystack
         .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -1445,13 +1436,6 @@ mod tests {
     }
 
     #[test]
-    fn outdated_alone_never_claims_completion() {
-        assert!(outdated(&json(fixture!("outdated_npm.json"))).malformed);
-        assert!(outdated(&json("{}")).malformed);
-        assert!(outdated(&json(r#"{"error":{"code":"E404"}}"#)).malformed);
-    }
-
-    #[test]
     fn cargo_outdated_counts_both_status_columns_and_removed() {
         let outcome = cargo_outdated(&json(
             r#"{"crate_name":"probe","dependencies":[{"name":"compat","project":"1.0.0","compat":"1.0.1","latest":"---","kind":"Normal","platform":null},{"name":"latest","project":"1.0.0","compat":"---","latest":"2.0.0","kind":"Normal","platform":null},{"name":"removed","project":"1.0.0","compat":"Removed","latest":"Removed","kind":"Normal","platform":null},{"name":"unchanged","project":"1.0.0","compat":"---","latest":"---","kind":"Normal","platform":null}]}"#,
@@ -1551,7 +1535,6 @@ mod tests {
         assert!(py_deps_cve(&wrong).malformed);
         assert!(cargo_audit(&wrong).malformed);
         assert!(cargo_unsafe(&wrong).malformed);
-        assert!(outdated(&json("[]")).malformed);
         assert!(cargo_outdated(&wrong).malformed);
         assert!(clippy("").malformed);
         assert!(clippy("plain text, not cargo json").malformed);
@@ -1564,7 +1547,6 @@ mod tests {
         assert!(!actionlint(&Value::Null).malformed);
         assert_eq!(hadolint(&json("[]")).findings_count, Some(0));
         assert_eq!(swiftlint(&json("[]")).findings_count, Some(0));
-        assert!(outdated(&json("{}")).malformed);
         assert!(!clippy(r#"{"reason":"build-finished","success":true}"#).malformed);
     }
 
@@ -1572,6 +1554,8 @@ mod tests {
     fn dispatch_json_routes_known_checks_and_none_for_unknown() {
         assert!(dispatch_json("dead_code", &json(fixture!("knip.json"))).is_some());
         assert!(dispatch_json("apple_platform", &Value::Null).is_none());
+        // `outdated` is routed to node_outdated before any parser runs.
+        assert!(dispatch_json("outdated", &json("{}")).is_none());
     }
 
     #[test]

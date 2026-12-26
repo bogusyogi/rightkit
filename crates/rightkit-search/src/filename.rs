@@ -136,8 +136,15 @@ impl FilenameIndex {
     pub fn search(&mut self, req: &Request) -> Result<Page, Error> {
         validate(req)?;
         if !self.sorted {
+            // The sort is stable, so of two entries for one path the later insert comes last.
             self.entries.sort_by(|a, b| a.1.path.cmp(&b.1.path));
-            self.entries.dedup_by(|a, b| a.1.path == b.1.path);
+            self.entries.dedup_by(|later, kept| {
+                let same = later.1.path == kept.1.path;
+                if same {
+                    std::mem::swap(later, kept);
+                }
+                same
+            });
             self.sorted = true;
         }
         let q = fold(&req.query);

@@ -1933,7 +1933,8 @@ mod tracked_folder_name_tests {
     fn a_tracked_file_in_a_folder_named_target_is_inventoried() {
         let root = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
+            let git = crate::trusted_git::trusted_git_path(root.path()).expect("git");
+            let status = std::process::Command::new(git)
                 .args(args)
                 .current_dir(root.path())
                 .status()

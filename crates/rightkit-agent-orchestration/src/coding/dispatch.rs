@@ -213,7 +213,9 @@ impl DispatchRouter {
             );
         }
 
-        if contains_any(&lower, &["fix this", "typo", "rename ", "change "])
+        if ["fix this", "typo", "rename ", "change "]
+            .iter()
+            .any(|needle| contains_word_start(&lower, needle))
             && words <= 16
             && !broad_scope
         {
@@ -295,6 +297,16 @@ fn contains_any(text: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| text.contains(needle))
 }
 
+/// True when `needle` occurs in `text` at the start of a word ("exchange " is not "change ").
+fn contains_word_start(text: &str, needle: &str) -> bool {
+    text.match_indices(needle).any(|(at, _)| {
+        text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    })
+}
+
 fn is_question(text: &str) -> bool {
     text.contains('?')
         || text.starts_with("what ")
@@ -325,3 +337,21 @@ const COMMON_EXTENSIONS: [&str; 18] = [
     ".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".cs", ".md", ".toml", ".json",
     ".yaml", ".yml", ".css", ".scss", ".html", ".sql",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_ending_in_change_is_not_a_small_edit() {
+        let decision =
+            DispatchRouter::new().decide_heuristically("Exchange the token store across services");
+        assert!(!decision.rationale.starts_with("Small local edit"));
+    }
+
+    #[test]
+    fn a_leading_change_is_still_a_small_edit() {
+        let decision = DispatchRouter::new().decide_heuristically("Change the button label.");
+        assert!(decision.rationale.starts_with("Small local edit"));
+    }
+}

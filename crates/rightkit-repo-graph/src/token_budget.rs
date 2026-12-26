@@ -1,7 +1,7 @@
 //! Port of `blueprint/src/lib/token-budget.mjs` (Phase 7.4, two-budget tokens): the slice-time
 //! estimate from evidence metadata, the resolution-time estimate from real bytes, trim-to-symbol,
-//! the mandatory truncation receipt and syntax-aware chunking. Every function is pure; the module
-//! never reads a file.
+//! the mandatory truncation receipt and syntax-aware chunking. Every function is pure except
+//! `iso_timestamp`, which reads the system clock; the module never reads a file.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -143,6 +143,10 @@ fn iso_timestamp() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
+    iso_timestamp_from_millis(millis)
+}
+
+fn iso_timestamp_from_millis(millis: i64) -> String {
     let seconds = millis.div_euclid(1000);
     let fraction = millis.rem_euclid(1000);
     let days = seconds.div_euclid(86_400);
@@ -225,7 +229,7 @@ fn byte_capped(
         end_line,
     } = span;
     let mut retained_bytes = 0usize;
-    let mut retained_end = end_line;
+    let mut retained_end = start_line - 1;
     for (index, line) in lines.iter().enumerate().take(end_line).skip(start_line - 1) {
         let line_bytes = line.len() + 1;
         if retained_bytes + line_bytes > max_bytes {
@@ -357,4 +361,26 @@ pub fn chunk_by_syntax(text: &str, spans: SymbolSpans, max_bytes: Option<usize>)
         chunk,
         original,
     )
+}
+
+#[cfg(test)]
+mod one_line_cap_tests {
+    use super::*;
+
+    #[test]
+    fn a_single_line_over_the_cap_is_dropped_with_a_receipt() {
+        let long = "x".repeat(300_000);
+        let trimmed = apply_trim_to_symbol(&[long.as_str()], 1, 1, None);
+        assert!(trimmed.text.len() <= MAX_RETAINED_BYTES);
+        assert!(trimmed.receipt.is_some());
+    }
+
+    #[test]
+    fn iso_timestamp_formats_epoch_millis_with_milliseconds() {
+        assert_eq!(
+            iso_timestamp_from_millis(1_700_000_000_000),
+            "2023-11-14T22:13:20.000Z"
+        );
+        assert_eq!(iso_timestamp_from_millis(1_234), "1970-01-01T00:00:01.234Z");
+    }
 }

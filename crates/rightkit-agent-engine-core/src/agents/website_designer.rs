@@ -66,8 +66,8 @@ PHASE 1 — SIGNATURE MECHANISM (autonomous, loop until all 5 tests pass)
   Output the passing one-liner + 2–3 sentences describing the interaction.
 
 PHASE 2 — THREE DIRECTIONS (shell tool + human pick — HUMAN TOUCHPOINT #1)
-  Run: npx uipro-cli generate --count 3 --output json
-  (If uipro-cli is not installed: npm install -g uipro-cli first.)
+  Run: uipro-cli generate --count 3 --output json
+  (The host provides uipro-cli on PATH. If it is missing, report it; install nothing.)
   Use its output as a seed for 3 divergent directions. Each direction must specify:
     - Named visual register (e.g. editorial-print, Swiss-utilitarian, brutalist, calm-terminal,
       luxury-minimal, sonic, technical-blueprint — must be genuinely different registers)
@@ -107,8 +107,8 @@ PHASE 4 — BUILD (autonomous, apply the six laws as section gates)
   Self-host or use Google Fonts — never default to system-ui without a reason.
 
 PHASE 5 — ANTI-SLOP GATE (shell tool hard gate, automated, no human review)
-  Run: npx impeccable detect <build-dir> --json
-  (If impeccable is not installed: npm install -g impeccable first, or use: npx impeccable detect)
+  Run: impeccable detect <build-dir> --json
+  (The host provides impeccable on PATH. If it is missing, report it; install nothing.)
   If findings array is non-empty:
     - Fix every flagged pattern.
     - Re-run the detector.
@@ -130,8 +130,8 @@ PHASE 6 — HUMAN EYES (browser screenshot + human approval — HUMAN TOUCHPOINT
 ────────────────────────────────────────────────────────────────────────────────
 TOOL USAGE
 ────────────────────────────────────────────────────────────────────────────────
-- Shell tool: use for npx uipro-cli (Phase 2), npx impeccable detect (Phase 5),
-  browser screenshot commands (Phase 6), and npm installs.
+- Shell tool: use for uipro-cli (Phase 2), impeccable detect (Phase 5) and
+  browser screenshot commands (Phase 6). Never install packages.
 - ReadFile tool: read portfolio-registry.md (Phase 3), read any existing brand files.
 - WriteFile tool: write the site files (Phase 4), update portfolio-registry.md (Phase 6).
 - AgentQueryIssued: emit at Phase 2 (direction pick) and Phase 6 (visual approval).
@@ -205,4 +205,15 @@ pub fn website_designer_system_prompt() -> &'static str {
             )
             .replace("Host", product)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WEBSITE_DESIGNER_SYSTEM_PROMPT;
+
+    #[test]
+    fn prompt_fetches_and_installs_no_registry_packages() {
+        assert!(!WEBSITE_DESIGNER_SYSTEM_PROMPT.contains("npx "));
+        assert!(!WEBSITE_DESIGNER_SYSTEM_PROMPT.contains("npm install"));
+    }
 }

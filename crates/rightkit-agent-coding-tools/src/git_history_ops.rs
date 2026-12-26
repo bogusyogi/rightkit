@@ -343,8 +343,8 @@ fn summarize_commit(commit: &git2::Commit<'_>) -> Value {
     let author = commit.author();
     json!({
         "oid": commit.id().to_string(),
-        "summary": commit.summary().unwrap_or_default(),
-        "message": commit.message().unwrap_or_default(),
+        "summary": crate::output_compaction::mask_secrets(commit.summary().ok().flatten().unwrap_or_default()),
+        "message": crate::output_compaction::mask_secrets(commit.message().unwrap_or_default()),
         "author": {
             "name": author.name().unwrap_or_default(),
             "email": author.email().unwrap_or_default(),
@@ -399,6 +399,14 @@ mod tests {
             &parents,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn commit_messages_are_masked_in_history() {
+        let (_dir, repo) = init_repo();
+        commit_file(&repo, "a.txt", "a\n", "deploy with token=s3cr3tvalue99");
+        let listed = history(&repo, &json!({})).unwrap();
+        assert!(!listed.to_string().contains("s3cr3tvalue99"));
     }
 
     #[tokio::test]

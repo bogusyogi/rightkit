@@ -15,7 +15,8 @@
 //!   by resource class, so script, fetch, XHR and socket destinations are filtered, not only page
 //!   addresses. Gap: a worker can reach a `host:port` the page check allowed for another class,
 //!   because page interception does not see a worker's requests.
-//! * [`AdmissionHook`] then gates every effect before it happens.
+//! * [`AdmissionHook`] then gates every effect before it happens, except through
+//!   [`BrowserPage::raw`], which skips both the hook and the network policy.
 //! * [`BrowserEvent`] reports start/stop/crash/denied with session id, reason, and time.
 //! * [`BrowserPage::set_request_interceptor`] lets the caller continue, rewrite, fulfil or fail
 //!   every request after the network policy; [`BrowserPage::accessibility_tree`],

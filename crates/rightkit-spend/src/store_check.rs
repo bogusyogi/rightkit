@@ -25,11 +25,13 @@ pub enum StoreCheck {
 /// one `PRAGMA user_version` this build reads, and `required` a `(table, column)` the final-form
 /// schema must have.
 pub fn check_store(path: &Path, table: &str, version: i64, required: (&str, &str)) -> StoreCheck {
-    if std::fs::metadata(path)
-        .map(|m| m.len() == 0)
-        .unwrap_or(true)
-    {
-        return StoreCheck::Supported;
+    // Only a missing or empty file is a new store; any other stat error goes on to the read-only open.
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.len() == 0 => return StoreCheck::Supported,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return StoreCheck::Supported;
+        }
+        _ => {}
     }
     match probe(path, table, version, required) {
         Ok(check) => check,

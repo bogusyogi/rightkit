@@ -13,7 +13,6 @@ pub(crate) fn replace_node_aliases_tx(
     doc_id: &str,
     node_id: &str,
     anchor_id: &str,
-    _heading: &str,
     body: &str,
     section_start_byte: usize,
     source_revision: &str,

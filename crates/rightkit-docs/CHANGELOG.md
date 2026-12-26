@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.11
+
+- Fixed: a `w:t` whose `xml:space` is single-quoted gets one `xml:space="preserve"`, not a second attribute. Not compiled.
+- Fixed: a text file that grows after its size check is read only up to the text limit. Not compiled.
+- Fixed: a `.rels` part with broken markup is refused as malformed, not taken as declaring nothing. Not compiled.
+- Fixed: a package's zip directory is parsed once per open, not once per XML part. Not compiled.
+- Fixed: a PDF text read keeps a running character count instead of recounting every page. Not compiled.
+- Fixed: a calcChain relationship written with start and end tags is removed with its part. Not compiled.
+- Requires `rightkit-pdf` 0.4.0. Not compiled.
+
 ## 0.1.10
 
 - **Security** (not compiled): a sheet is read cell by cell and a mostly empty span is rendered by its filled columns, so one far cell no longer costs gigabytes; `IMAGE` formulas are refused like the other fetching ones.

@@ -175,6 +175,8 @@ impl ExplorerWatchState {
         keys.retain(|_, dir| watches.is_watching(dir));
         result.map_err(|error| error.to_string())?;
         keys.entry(key).or_insert_with(|| canon_dir.to_path_buf());
+        keys.entry(display_dir.to_string())
+            .or_insert_with(|| canon_dir.to_path_buf());
         Ok(())
     }
 
@@ -187,5 +189,26 @@ impl ExplorerWatchState {
                 guard.watches.unwatch(&dir);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod explorer_watch_tests {
+    use super::*;
+
+    #[test]
+    fn unwatch_by_the_display_string_stops_the_watch() {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-explorer-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let canon = dir.canonicalize().unwrap();
+        let display = dir.to_string_lossy().to_string();
+        let state = ExplorerWatchState::new();
+        state.watch(&canon, &display, |_| {}).unwrap();
+        state.unwatch(std::slice::from_ref(&display));
+        let still_watching = lock(&state.inner).watches.is_watching(&canon);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!still_watching);
     }
 }

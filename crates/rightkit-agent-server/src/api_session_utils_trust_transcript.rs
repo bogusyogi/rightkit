@@ -102,8 +102,8 @@ pub(crate) async fn transcript_for_session(
         store.all_events(&id2)
     })
     .await
-    .map_err(|_| StatusCode::NOT_FOUND)?
-    .map_err(|_| StatusCode::NOT_FOUND)?;
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if events.is_empty() {
         return Err(StatusCode::NOT_FOUND);
     }

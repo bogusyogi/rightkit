@@ -215,13 +215,19 @@ fn task_local_re() -> &'static Regex {
     })
 }
 
+fn normalized_rule_re() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^\s*(?:no,?\s+that(?:'s| is)\s+(?:wrong|not right|not what|not how)\s*[:,.!-]*\s*|wrong\s*[:,.!-]*\s*|incorrect\s*[:,.!-]*\s*|correction\s*:\s*|(?:from now on|going forward|henceforth)\s*[:,.!-]*\s*|(?:decision|locked|constraint|invariant|rule)\s*:\s*|please\s+)",
+        )
+        .expect("static correction-prefix expression")
+    })
+}
+
 fn normalized_rule(text: &str) -> String {
     let text = text.trim();
-    let stripped = Regex::new(
-        r"(?i)^\s*(?:no,?\s+that(?:'s| is)\s+(?:wrong|not right|not what|not how)\s*[:,.!-]*\s*|wrong\s*[:,.!-]*\s*|incorrect\s*[:,.!-]*\s*|correction\s*:\s*|(?:from now on|going forward|henceforth)\s*[:,.!-]*\s*|(?:decision|locked|constraint|invariant|rule)\s*:\s*|please\s+)",
-    )
-    .expect("static correction-prefix expression")
-    .replace(text, "");
+    let stripped = normalized_rule_re().replace(text, "");
     let value = stripped.trim();
     if value.is_empty() {
         text.to_string()
@@ -307,6 +313,13 @@ fn candidate_rules(text: &str) -> Vec<String> {
     Vec::new()
 }
 
+fn auth_re() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"\bauth(?:entication|orization)?\b").expect("static auth category expression")
+    })
+}
+
 fn category(text: &str) -> &'static str {
     let lower = text.to_lowercase();
     // Prefer explicit tool names over the activity performed with them. For
@@ -325,9 +338,7 @@ fn category(text: &str) -> &'static str {
     } else if ["safe", "permission", "credential", "fail closed"]
         .iter()
         .any(|token| lower.contains(token))
-        || Regex::new(r"\bauth(?:entication|orization)?\b")
-            .expect("static auth category expression")
-            .is_match(&lower)
+        || auth_re().is_match(&lower)
     {
         "safety"
     } else if lower.contains("docstring") {

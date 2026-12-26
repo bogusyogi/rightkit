@@ -206,7 +206,6 @@ fn render_rows_single_line_body(
     let start_idx = compute_item_window_start(rows_all, state, max_items);
 
     let mut cur_y = area.y;
-    let mut rendered_lines: u16 = 0;
     let mut rendered_items = 0;
     for (i, row) in rows_all.iter().enumerate().skip(start_idx).take(max_items) {
         if cur_y >= area.y + area.height {
@@ -241,7 +240,6 @@ fn render_rows_single_line_body(
             buf,
         );
         cur_y = cur_y.saturating_add(1);
-        rendered_lines = rendered_lines.saturating_add(1);
         rendered_items += 1;
     }
 

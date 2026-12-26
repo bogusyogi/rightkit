@@ -3,6 +3,8 @@
 ## 0.3.3 (unpublished)
 
 - The FFmpeg of `compatibility_copy` ends with the process that started it, also when that process is killed or quits without cleaning up (macOS and Linux; Windows already did). Test: `tests/killed_host.rs`.
+- Playback cache keys no longer merge two distinct media paths whose names are not valid UTF-8. Not compiled.
+- A registered media source whose path was replaced by a symlink is refused instead of being played from the link target. Not compiled.
 
 ## 0.3.2
 

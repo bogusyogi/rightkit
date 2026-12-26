@@ -195,6 +195,10 @@ export function describePageEditFailure(code: string): string {
     case "write_conflict":
     case "stale_source":
       return "The PDF changed on disk after it was opened. Nothing was saved. Reopen it and try again.";
+    case "file_not_found":
+      return "The PDF is no longer where it was. Nothing was saved.";
+    case "file_not_readable":
+      return "The PDF cannot be read. Check that you may open it, then try again. Nothing was saved.";
     default:
       return "The page change could not be made. Nothing was saved.";
   }

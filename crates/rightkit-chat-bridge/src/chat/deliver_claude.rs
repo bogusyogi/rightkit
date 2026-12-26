@@ -1348,7 +1348,7 @@ pub(super) fn wrap_content(
 }
 
 /// The text a Claude chat reads: the message header first (who sent it, that it is another
-/// agent chat and not the user, how to reply), with the full the host app Chat introduction on the
+/// agent chat and not the user, how to reply), with the full host app Chat introduction on the
 /// chat's first message, then the body. A chat that sees only the bare text can take it for
 /// something its user pasted and hand the user a reply to carry back.
 pub(super) fn agent_text(env: &Envelope) -> String {

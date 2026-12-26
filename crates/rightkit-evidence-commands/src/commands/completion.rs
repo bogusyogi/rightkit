@@ -100,10 +100,15 @@ fn seal(root: &Path, b: &Value) -> Result<Value, CommandError> {
         ],
     )
     .map_err(|e| CommandError::integrity(e.to_string()))?;
-    serde_json::from_slice(
-        &fs::read(p).map_err(|_| CommandError::incomplete("ARC_CONTRACT_VERSION_MISMATCH"))?,
-    )
-    .map_err(|_| CommandError::incomplete("ARC_STORE_CORRUPT: unreadable contract seal"))
+    let bytes = fs::read(p).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            CommandError::incomplete("ARC_CONTRACT_VERSION_MISMATCH")
+        } else {
+            CommandError::incomplete("ARC_STORE_CORRUPT: contract seal is unreadable")
+        }
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| CommandError::incomplete("ARC_STORE_CORRUPT: unreadable contract seal"))
 }
 fn events(root: &Path, session: &str, k: &KeyRing) -> Result<Vec<Value>, CommandError> {
     let dir = root.join(".audit/arcane/host-events");
@@ -285,7 +290,7 @@ fn evidence(
     issuer
         .consume(&proof, Some(&digest))
         .map_err(CommandError::incomplete)?;
-    rs.append(&rec);
+    rs.try_append(&rec).map_err(CommandError::incomplete)?;
     Ok(json!({"evidenceId":rec["evidenceId"],"acceptanceId":aid}))
 }
 pub fn run(args: CommonArgs) -> CommandResult {

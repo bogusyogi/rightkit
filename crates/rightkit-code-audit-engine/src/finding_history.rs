@@ -865,7 +865,7 @@ pub fn load_or_rebuild(root: &Path) -> Result<(HistoryIndex, bool), AuditError> 
     .map_err(|e| invalid(e.to_string()))?;
     let index = rebuild_index(root)?;
     let bytes = serde_json::to_vec(&index).map_err(|e| invalid(e.to_string()))?;
-    rightkit_fs::state::StateDir::create(&dir)
+    rightkit_fs::transient::retry_transient_fs(|| rightkit_fs::state::StateDir::create(&dir))
         .map_err(|e| invalid(e.to_string()))?
         .write(INDEX_FILE, &bytes)
         .map_err(|e| invalid(e.to_string()))?;
@@ -885,6 +885,10 @@ pub fn open_history_blockers(
 ) -> Result<Vec<(String, String)>, AuditError> {
     let store = crate::p12_pipeline::store::FindingStore::new(root);
     let records = store.load().map_err(|error| invalid(error.to_string()))?;
+    let stored_ids: BTreeSet<String> = records
+        .iter()
+        .filter_map(|record| record.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
     let mut priors = Vec::new();
     let mut blockers = Vec::new();
     for record in &records {
@@ -920,7 +924,14 @@ pub fn open_history_blockers(
         });
         let blocks = match assessment.standing {
             Standing::Dismissed => !authorized_dismissal,
-            Standing::Superseded => false,
+            // Superseded only with a stored successor; a bare status edit still blocks.
+            Standing::Superseded => !priors.iter().any(|prior| {
+                prior.id == assessment.id
+                    && prior
+                        .superseded_by
+                        .as_ref()
+                        .is_some_and(|successor| stored_ids.contains(successor))
+            }),
             Standing::Active | Standing::LegacyResolvedUnverified => {
                 assessment.disposition != Disposition::VerifiedFixed
             }
@@ -1311,26 +1322,26 @@ fn load_host_ledger(path: &Path) -> Result<Option<HostLedger>, AuditError> {
 }
 
 fn write_host_ledger(path: &Path, ledger: &HostLedger) -> Result<(), AuditError> {
+    use rightkit_fs::atomic::{
+        atomic_write_with_access_denied_retry, AccessDeniedRetry, AtomicOptions, RetryPolicy,
+    };
     use std::io::Write;
     let dir = path
         .parent()
         .ok_or_else(|| invalid("ledger has no parent"))?;
     std::fs::create_dir_all(dir).map_err(|e| invalid(e.to_string()))?;
     let bytes = serde_json::to_vec(ledger).map_err(|e| invalid(e.to_string()))?;
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        options.mode(0o600);
+        use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    let mut file = options.open(&tmp).map_err(|e| invalid(e.to_string()))?;
-    file.write_all(&bytes).map_err(|e| invalid(e.to_string()))?;
-    file.sync_all().map_err(|e| invalid(e.to_string()))?;
-    std::fs::rename(&tmp, path).map_err(|e| invalid(e.to_string()))
+    // Windows refuses a replace while a scanner holds the new file, so it is tried again.
+    let retry = AccessDeniedRetry::new(RetryPolicy::new(10, std::time::Duration::from_millis(50)));
+    atomic_write_with_access_denied_retry(path, AtomicOptions::private().into(), retry, |file| {
+        file.write_all(&bytes)
+    })
+    .map_err(|e| invalid(e.to_string()))
 }
 
 /// Compares the repository's finding store with the host-held ledger and, when
@@ -1340,6 +1351,26 @@ pub fn history_custody_gaps(repo: &Path) -> Vec<String> {
     use crate::p12_pipeline::store::FindingStore;
     let ledger_path = match host_ledger_path(repo) {
         Ok(path) => path,
+        Err(error) => return vec![format!("finding-history-ledger-unavailable:{error}")],
+    };
+    // One lock spans the ledger read, compare and write so concurrent gates cannot lose a generation.
+    if let Some(dir) = ledger_path.parent() {
+        // On Windows a folder that another process is creating refuses this open for a moment.
+        if let Err(error) =
+            rightkit_fs::transient::retry_transient_fs(|| rightkit_fs::state::StateDir::create(dir))
+        {
+            return vec![format!("finding-history-ledger-unavailable:{error}")];
+        }
+    }
+    let _ledger_lock = match rightkit_fs::FileLock::acquire(
+        &ledger_path.with_extension("lock"),
+        &rightkit_fs::LockOptions {
+            timeout: std::time::Duration::from_secs(10),
+            ..rightkit_fs::LockOptions::default()
+        }
+        .labeled("audit-host-ledger"),
+    ) {
+        Ok(lock) => lock,
         Err(error) => return vec![format!("finding-history-ledger-unavailable:{error}")],
     };
     let ledger = match load_host_ledger(&ledger_path) {

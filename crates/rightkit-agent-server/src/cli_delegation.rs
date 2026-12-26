@@ -86,8 +86,6 @@ impl std::error::Error for CliSpawnRejection {}
 /// not have to know how the executor was constructed.
 pub struct CliDelegationContext {
     pub executor: Arc<AuthenticatedCliExecutor>,
-    pub registered_provider_ids: BTreeSet<CliProviderId>,
-    pub parent_session_id: String,
     pub parent_agent_id: String,
     pub child_session_id: String,
     pub child_agent_id: String,
@@ -132,7 +130,7 @@ pub async fn dispatch_cli_spawn(
         AgentKind::Root
     };
     let request = build_delegate_request(parent_kind, &options, None);
-    let registered_view = RegisteredProviders::from(registered.clone());
+    let registered_view = RegisteredProviders::from(registered);
     let resolution = match resolve_for_session(&request, &policy, &registered_view) {
         Ok(resolution) => resolution,
         Err(rejection) => return Err(format!("{rejection}")),
@@ -240,8 +238,6 @@ pub async fn dispatch_cli_spawn(
     // structured result.
     let ctx = CliDelegationContext {
         executor,
-        registered_provider_ids: registered,
-        parent_session_id: parent_id.clone(),
         parent_agent_id: parent_agent_id.clone(),
         child_session_id: child_session_id.clone(),
         child_agent_id: child_agent_id.clone(),
@@ -254,16 +250,18 @@ pub async fn dispatch_cli_spawn(
         Ok(outcome) => {
             if let Some(storage) = state.storage.as_ref() {
                 let store = storage.lock().await;
-                let _ = store.update_driver_binding_progress(
+                if let Err(error) = store.update_driver_binding_progress(
                     &binding_id,
                     outcome.result.vendor_session_id.as_deref(),
                     None,
                     None,
-                    "completed",
+                    binding_status_for(&outcome.result.status),
                     None,
                     None,
                     &crate::api::now_iso(),
-                );
+                ) {
+                    tracing::warn!(binding_id = %binding_id, %error, "CLI child binding status not saved");
+                }
             }
             // Publish the completed event onto the parent's conduit
             // so the UI rail picks it up.
@@ -369,11 +367,14 @@ async fn enter_child_worktree(
     let cleanup = requested.cleanup;
     let refused = |error: String| format!("worktree enter rejected: {error}");
     let root = repo_root.clone();
-    let repository =
-        tokio::task::spawn_blocking(move || common_git_dir(&SystemGitWorktreeExecutor, &root))
-            .await
-            .unwrap_or_else(|error| Err(error.to_string()))
-            .map_err(refused)?;
+    let repository = tokio::time::timeout(
+        GIT_TURN,
+        tokio::task::spawn_blocking(move || common_git_dir(&SystemGitWorktreeExecutor, &root)),
+    )
+    .await
+    .map_err(|_| refused("git did not answer in time".into()))?
+    .unwrap_or_else(|error| Err(error.to_string()))
+    .map_err(refused)?;
     let turns = Arc::clone(
         crate::api::lock_recover(&CHILD_CHECKOUTS, "child checkouts")
             .entry(repository)
@@ -382,24 +383,37 @@ async fn enter_child_worktree(
     let mut checkouts = tokio::time::timeout(GIT_TURN, Arc::clone(&turns).lock_owned())
         .await
         .map_err(|_| refused("git is still busy with another sub-agent's worktree".into()))?;
-    tokio::task::spawn_blocking(move || {
-        let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)?;
-        let path = repo_root.join(entered.worktree_path);
-        let key = path.canonicalize().unwrap_or_else(|_| path.clone());
-        let checkout = checkouts.entry(key.clone()).or_default();
-        checkout.children += 1;
-        // A checkout that was already there is the user's, or was kept for them.
-        checkout.cleanup |= cleanup && entered.created;
-        Ok(Some(EnteredChildWorktree {
-            repo_root,
-            path,
-            key,
-            turns,
-        }))
-    })
-    .await
-    .unwrap_or_else(|error| Err(error.to_string()))
-    .map_err(refused)
+    // The blocking git keeps the checkout lock until it returns; a refused wait frees nothing early.
+    let mut entering =
+        tokio::task::spawn_blocking(move || -> Result<Option<EnteredChildWorktree>, String> {
+            let entered = enter_worktree(&request, &SystemGitWorktreeExecutor)?;
+            let path = repo_root.join(entered.worktree_path);
+            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let checkout = checkouts.entry(key.clone()).or_default();
+            checkout.children += 1;
+            // A checkout that was already there is the user's, or was kept for them.
+            checkout.cleanup |= cleanup && entered.created;
+            Ok(Some(EnteredChildWorktree {
+                repo_root,
+                path,
+                key,
+                turns,
+            }))
+        });
+    match tokio::time::timeout(GIT_TURN, &mut entering).await {
+        Ok(entered) => entered
+            .unwrap_or_else(|error| Err(error.to_string()))
+            .map_err(refused),
+        Err(_) => {
+            // The child was refused, so a checkout git finishes later is left again.
+            tokio::spawn(async move {
+                if let Ok(Ok(entered)) = entering.await {
+                    leave_child_worktree(entered).await;
+                }
+            });
+            Err(refused("git did not answer in time".into()))
+        }
+    }
 }
 
 /// Ends a child's use of its checkout. Returns the note for the parent when the checkout was to be
@@ -793,8 +807,6 @@ pub async fn spawn_cli_child(
 ) -> Result<CliChildSpawnOutcome, CliSpawnRejection> {
     let CliDelegationContext {
         executor,
-        registered_provider_ids,
-        parent_session_id,
         parent_agent_id,
         child_session_id,
         child_agent_id,
@@ -803,7 +815,6 @@ pub async fn spawn_cli_child(
         safe_mode,
         options,
     } = ctx;
-    let _ = registered_provider_ids; // retained for the policy step the caller already performed.
 
     // Step 1: build the backend the executor should drive. The
     // caller resolved policy; the helper trusts the resolution and
@@ -876,7 +887,6 @@ pub async fn spawn_cli_child(
         evidence_refs: Vec::new(),
     };
 
-    let _ = parent_session_id; // currently unused; reserved for the parent-event hook added in PR 6.
     Ok(CliChildSpawnOutcome {
         child_agent_id,
         result,
@@ -934,6 +944,16 @@ pub fn render_handoff_prompt(brief: &CliHandoffBrief) -> String {
         parent = brief.parent_agent_id,
         child = brief.child_agent_id,
     )
+}
+
+/// The driver binding status a finished CLI child leaves behind.
+fn binding_status_for(status: &AgentResultStatus) -> &'static str {
+    match status {
+        AgentResultStatus::Completed => "completed",
+        AgentResultStatus::Partial => "waiting_for_approval",
+        AgentResultStatus::Failed => "failed",
+        AgentResultStatus::Cancelled => "interrupted",
+    }
 }
 
 fn map_turn_status(status: AgentTurnStatus) -> AgentResultStatus {
@@ -1044,5 +1064,23 @@ impl IfEmptyThenExt for String {
             self = fallback.to_string();
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_waiting_for_approval_is_not_recorded_as_completed() {
+        assert_eq!(
+            binding_status_for(&AgentResultStatus::Partial),
+            "waiting_for_approval"
+        );
+        assert_eq!(
+            binding_status_for(&AgentResultStatus::Completed),
+            "completed"
+        );
+        assert_eq!(binding_status_for(&AgentResultStatus::Failed), "failed");
     }
 }

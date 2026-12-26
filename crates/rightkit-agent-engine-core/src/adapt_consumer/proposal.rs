@@ -499,8 +499,8 @@ pub fn render_sections(sc: &SectionedContent) -> String {
     out
 }
 
-/// Itemized refinement: replace exactly one section's body. Everything else —
-/// preamble and sibling sections — is preserved byte-for-byte (canonical form).
+/// Itemized refinement: replace exactly one section's body. The output is canonical: the
+/// preamble and sibling sections are re-rendered (trimmed, LF), not copied byte-for-byte.
 /// This is the only refinement path the consumer offers; there is no
 /// whole-artifact replace, per the replace-first gate ("never a wholesale
 /// rewrite").

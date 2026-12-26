@@ -7,13 +7,30 @@ use crate::coding::failure::FailureKind;
 const REPORT_SCHEMA_VERSION: &str = "coderight.executed-bakeoff.v1";
 
 /// Opaque, non-sequential task identifier safe to include in reports.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct StableTaskId(String);
 
 impl StableTaskId {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+// Only `stable_id` mints ids, so every id ever saved has this shape.
+impl<'de> Deserialize<'de> for StableTaskId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        let well_formed = raw
+            .strip_prefix("r1b_")
+            .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if well_formed {
+            Ok(Self(raw))
+        } else {
+            Err(serde::de::Error::custom(
+                "stable task id must be r1b_ followed by 32 hex digits",
+            ))
+        }
     }
 }
 
@@ -350,4 +367,21 @@ pub enum BakeoffError {
     MissingFixture(String),
     #[error("could not serialize bakeoff report: {0}")]
     SerializeReport(serde_json::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StableTaskId;
+
+    #[test]
+    fn stable_task_id_deserialize_rejects_ids_that_stable_id_never_mints() {
+        assert!(serde_json::from_str::<StableTaskId>("\"x\"").is_err());
+        assert!(
+            serde_json::from_str::<StableTaskId>("\"r1b_0123456789abcdef0123456789abcdeZ\"")
+                .is_err()
+        );
+        let well_formed = format!("\"r1b_{}\"", "0123456789abcdef".repeat(2));
+        let id = serde_json::from_str::<StableTaskId>(&well_formed).unwrap();
+        assert_eq!(id.as_str().len(), 35);
+    }
 }

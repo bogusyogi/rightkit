@@ -49,27 +49,39 @@ pub(crate) fn record_manifest_tx(tx: &Transaction<'_>, doc_id: &str) -> rusqlite
     let (root,revision,hash,generation):(String,String,String,i64)=tx.query_row(
         "SELECT repository_root,revision,content_hash,index_generation FROM ledger_doc_artifacts WHERE doc_id=?1",
         [doc_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-    let nodes = {
+    // The JSON array is built row by row and stops at the byte budget, so an oversized
+    // document never loads all its nodes. The bytes match serde_json's array encoding.
+    let mut nodes = String::from("[");
+    let mut oversized = false;
+    {
         let mut statement=tx.prepare("SELECT node_id,anchor_id,parent_id,node_kind,source_start_byte,source_end_byte,span_hash
             FROM ledger_nodes WHERE doc_id=?1 AND ledger_generation=?2 ORDER BY ordinal,node_id LIMIT 32769")?;
-        let rows = statement
-            .query_map(params![doc_id, generation], |r| {
-                Ok(ManifestNode {
-                    node_id: r.get(0)?,
-                    anchor: r.get(1)?,
-                    parent: r.get(2)?,
-                    kind: r.get(3)?,
-                    start: r.get(4)?,
-                    end: r.get(5)?,
-                    span_hash: r.get(6)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
-    let nodes = serde_json::to_string(&nodes)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    if nodes.len() > MAX_MANIFEST_BYTES {
+        let mut rows = statement.query(params![doc_id, generation])?;
+        while let Some(row) = rows.next()? {
+            let node = ManifestNode {
+                node_id: row.get(0)?,
+                anchor: row.get(1)?,
+                parent: row.get(2)?,
+                kind: row.get(3)?,
+                start: row.get(4)?,
+                end: row.get(5)?,
+                span_hash: row.get(6)?,
+            };
+            if nodes.len() > 1 {
+                nodes.push(',');
+            }
+            nodes.push_str(
+                &serde_json::to_string(&node)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+            );
+            if nodes.len() > MAX_MANIFEST_BYTES {
+                oversized = true;
+                break;
+            }
+        }
+    }
+    nodes.push(']');
+    if oversized || nodes.len() > MAX_MANIFEST_BYTES {
         crate::lifecycle_log::emit(
             serde_json::json!({"event":"ledger_manifest_oversized","docId":doc_id,"manifestBytes":nodes.len(),"budgetBytes":MAX_MANIFEST_BYTES}),
         );

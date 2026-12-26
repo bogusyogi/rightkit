@@ -307,12 +307,22 @@ impl Shared {
     }
 
     fn write_line(&self, line: &str) -> Result<(), SessionError> {
+        self.write_line_announcing(line, || {})
+    }
+
+    /// Writes one line and runs `announce` just before its newline. The CLI cannot act on a line
+    /// that has not ended, so what `announce` emits comes before anything the CLI answers.
+    fn write_line_announcing(
+        &self,
+        line: &str,
+        announce: impl FnOnce(),
+    ) -> Result<(), SessionError> {
         let mut guard = lock(&self.stdin);
         let stdin = guard.as_mut().ok_or(SessionError::Closed)?;
-        stdin.write_all(line.as_bytes())?;
-        if !line.ends_with('\n') {
-            stdin.write_all(b"\n")?;
-        }
+        stdin.write_all(line.strip_suffix('\n').unwrap_or(line).as_bytes())?;
+        stdin.flush()?;
+        announce();
+        stdin.write_all(b"\n")?;
         stdin.flush()?;
         Ok(())
     }
@@ -915,8 +925,8 @@ impl Session {
                         *interrupt,
                     ),
                 };
-                self.shared.write_line(&frame).map(|()| {
-                    // Claude sends no resolution notice, so the session reports it.
+                // Claude sends no resolution notice, so the session reports it.
+                self.shared.write_line_announcing(&frame, || {
                     self.shared
                         .emit_agent(AgentEvent::ApprovalResolved { id: id.to_string() });
                 })
@@ -955,12 +965,14 @@ impl Session {
         match self.shared.kind {
             Kind::Claude => {
                 let id = format!("rk-{}", self.shared.next_request_id());
-                self.shared.write_line(&claude::interrupt_frame(&id))?;
                 // Claude sends no resolution notice, so the session reports the release.
-                for (approval, _) in released {
-                    self.shared
-                        .emit_agent(AgentEvent::ApprovalResolved { id: approval });
-                }
+                self.shared
+                    .write_line_announcing(&claude::interrupt_frame(&id), || {
+                        for (approval, _) in released {
+                            self.shared
+                                .emit_agent(AgentEvent::ApprovalResolved { id: approval });
+                        }
+                    })?;
                 Ok(true)
             }
             Kind::Codex => {

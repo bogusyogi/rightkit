@@ -241,7 +241,18 @@ mod argv_tests {
             .iter()
             .copied()
             .chain([
-                "-i", "in.wav", "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1",
+                "-protocol_whitelist",
+                "file,pipe,fd",
+                "-i",
+                "in.wav",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "f32le",
+                "pipe:1",
             ])
             .collect();
         assert_eq!(argv(&cmd), expected);
@@ -254,6 +265,8 @@ mod argv_tests {
             .iter()
             .copied()
             .chain([
+                "-protocol_whitelist",
+                "file,pipe,fd",
                 "-i",
                 "in.wav",
                 "-vn",
@@ -294,8 +307,10 @@ mod argv_tests {
             for sample in [Sample::F32, Sample::S16] {
                 let args = argv(&decode_command(Path::new("a b.mkv"), &options, sample));
                 assert_eq!(
-                    &args[BASE.len()..BASE.len() + 6],
+                    &args[BASE.len()..BASE.len() + 8],
                     [
+                        "-protocol_whitelist",
+                        "file,pipe,fd",
                         "-i",
                         "a b.mkv",
                         "-map",

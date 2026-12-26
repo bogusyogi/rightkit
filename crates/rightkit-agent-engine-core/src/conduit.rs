@@ -268,12 +268,14 @@ impl Conduit {
     /// model request: a tool result whose append is still being retried must not be sent to the
     /// provider, because the retry may end in a latch and the fact would then exist nowhere but
     /// in that request. Returns at once when no queue is installed or nothing is outstanding.
-    pub async fn durable_settled(&self, max_wait: std::time::Duration) {
+    /// `false` when `max_wait` passed first: the facts are still uncommitted and must not be sent.
+    #[must_use]
+    pub async fn durable_settled(&self, max_wait: std::time::Duration) -> bool {
         let settle_seq = self
             .durable_enqueued
             .load(std::sync::atomic::Ordering::SeqCst);
         if settle_seq == 0 || self.persistence_failure().is_some() {
-            return;
+            return true;
         }
         let mut committed = self.durable_committed.subscribe();
         let mut latch = self.latch_signal.subscribe();
@@ -283,12 +285,14 @@ impl Conduit {
                 latch_result = latch.wait_for(|reason| reason.is_some()) => latch_result.is_ok(),
             }
         };
-        if tokio::time::timeout(max_wait, settled).await.is_err() {
+        let settled = tokio::time::timeout(max_wait, settled).await.is_ok();
+        if !settled {
             tracing::warn!(
                 settle_seq,
                 "durable facts were still uncommitted when the wait for them ended"
             );
         }
+        settled
     }
 
     /// Publish an event. The caller's `seq` field on the event payload is

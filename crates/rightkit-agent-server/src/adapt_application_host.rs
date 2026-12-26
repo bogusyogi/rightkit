@@ -127,11 +127,17 @@ impl StorageApplicationReceiptLog {
 
 impl ApplicationReceiptLog for StorageApplicationReceiptLog {
     fn get(&self, receipt_id: &str) -> Option<ApplicationReceipt> {
-        let row = self
+        let row = match self
             .storage
             .blocking_lock()
             .get_adapt_application_receipt(receipt_id)
-            .ok()??;
+        {
+            Ok(row) => row?,
+            Err(error) => {
+                tracing::warn!(%error, "adapt receipt read failed; the apply pipeline re-runs");
+                return None;
+            }
+        };
         // A row that fails to deserialize is treated as absent rather than
         // panicking: the pipeline re-runs and produces a fresh receipt, which
         // is safe because `apply_proposal` never mutates before its CAS
@@ -156,10 +162,13 @@ impl ApplicationReceiptLog for StorageApplicationReceiptLog {
         // is already there), so a failure here never needs to be surfaced to
         // the caller — the in-process receipt the pipeline just computed
         // remains correct even if durable persistence could not land it.
-        let _ = self
+        if let Err(error) = self
             .storage
             .blocking_lock()
-            .append_adapt_application_receipt(&row);
+            .append_adapt_application_receipt(&row)
+        {
+            tracing::warn!(%error, "adapt receipt write failed; a replay will re-run apply");
+        }
     }
 }
 

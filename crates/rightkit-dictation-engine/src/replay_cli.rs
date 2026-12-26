@@ -84,6 +84,15 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let (Ok(input), Ok(output)) = (
+        std::fs::canonicalize(&args.input),
+        std::fs::canonicalize(&args.output),
+    ) {
+        if input == output {
+            eprintln!("guardrail_replay: --input and --output are the same file");
+            return ExitCode::FAILURE;
+        }
+    }
     let outfile = match File::create(&args.output) {
         Ok(f) => f,
         Err(err) => {

@@ -994,8 +994,7 @@ fn error_text(body: &[u8], key: &str) -> String {
             other => other.to_string(),
         })
         .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
-    let msg: String = msg.chars().take(300).collect();
-    redact(&msg, key)
+    redact(&msg, key).chars().take(300).collect()
 }
 
 fn map_code(status: u16, text: String) -> ProviderError {

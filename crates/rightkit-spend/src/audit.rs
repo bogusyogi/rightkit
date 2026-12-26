@@ -63,6 +63,8 @@ pub(crate) fn record(
 impl Ledger {
     /// The newest `limit` audit rows, newest first, optionally only those of one `scope`.
     pub fn cap_audit(&self, scope: Option<&str>, limit: i64) -> Result<Vec<CapAudit>> {
+        // SQLite reads a negative LIMIT as no limit, which would load the whole table.
+        let limit = limit.max(0);
         let mut stmt = self.conn.prepare(
             "SELECT id, at, who, kind, scope, period, old_limit_micro, new_limit_micro, \
              old_revision, new_revision, note FROM spend_cap_audit \

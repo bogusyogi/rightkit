@@ -75,7 +75,6 @@ pub(crate) struct SoakReport {
     pub(crate) run_id: String,
     pub(crate) status: MachineStatus,
     pub(crate) receipts: Vec<MeasurementReceipt>,
-    pub(crate) observed_receipts: usize,
 }
 
 /// In-memory bounded collector. It does not spawn threads, sleep, or invent a
@@ -120,17 +119,11 @@ impl SoakHarness {
     }
 
     fn into_report(self) -> SoakReport {
-        let observed_receipts = self
-            .receipts
-            .iter()
-            .filter(|receipt| receipt.observed)
-            .count();
         SoakReport {
             schema_version: crate::host_identity::schema("long-run-soak.v1"),
             run_id: self.config.run_id,
             status: self.status,
             receipts: self.receipts,
-            observed_receipts,
         }
     }
 }

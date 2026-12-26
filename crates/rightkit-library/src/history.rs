@@ -1432,9 +1432,16 @@ fn media_action_for_attach(rec: &HistoryRecord) -> &'static str {
         return "both_video";
     }
     match rec.media_meta.as_deref() {
-        Some(meta) if meta.contains(r#""kind":"audio""#) => "both_audio",
+        Some(meta) if media_meta_is_audio(meta) => "both_audio",
         _ => "both_video",
     }
+}
+
+/// Whether the saved media's meta says `kind` is audio. Writers differ in spacing, so the
+/// spaces are ignored before the match.
+fn media_meta_is_audio(meta: &str) -> bool {
+    let compact: String = meta.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains(r#""kind":"audio""#)
 }
 
 /// WS-12: land a phone-published transcript in desktop history. `item_id` is
@@ -1489,6 +1496,8 @@ pub fn import_transcript(
     // WS-6: the upsert + tombstone clear must not interleave with a delete —
     // a re-materialized row is attachable again only once it fully exists.
     let _lifecycle = lock_lifecycle();
+    // A re-import replaces what came from the phone; the local media link and SRT stay.
+    let previous = get_record(settings, safe_id).ok();
     let store = lock_store(&shared);
     store
         .upsert(&HistoryRecord {
@@ -1500,20 +1509,20 @@ pub fn import_transcript(
                 .filter(|kind| !kind.trim().is_empty())
                 .unwrap_or_else(|| "unknown".into()),
             title: item.title.clone(),
-            lang: None,
+            lang: previous.as_ref().and_then(|r| r.lang.clone()),
             duration_s: item.duration_s,
             created_at: (item.created_at_ms / 1000).to_string(),
             txt_path: Some(path_to_string(&txt_path)),
             md_path: md_path.as_deref().map(path_to_string),
-            srt_path: None,
-            slide_dir: None,
-            tags: None,
+            srt_path: previous.as_ref().and_then(|r| r.srt_path.clone()),
+            slide_dir: previous.as_ref().and_then(|r| r.slide_dir.clone()),
+            tags: previous.as_ref().and_then(|r| r.tags.clone()),
             snippet: Some(item.text.chars().take(160).collect()),
-            media_path: None,
-            media_meta: None,
-            media_action: None,
-            srt_text: None,
-            truncated_at_s: None,
+            media_path: previous.as_ref().and_then(|r| r.media_path.clone()),
+            media_meta: previous.as_ref().and_then(|r| r.media_meta.clone()),
+            media_action: previous.as_ref().and_then(|r| r.media_action.clone()),
+            srt_text: previous.as_ref().and_then(|r| r.srt_text.clone()),
+            truncated_at_s: previous.as_ref().and_then(|r| r.truncated_at_s),
         })
         .map_err(|e| e.to_string())?;
     // A re-materialized row is a live library item again — an attach attempt
@@ -1752,6 +1761,9 @@ pub fn safe_artifact_path(path: &Path, output_root: &Path) -> Result<Option<Path
     let artifact = path
         .canonicalize()
         .map_err(|e| format!("artifact path not available: {e}"))?;
+    if artifact == root {
+        return Err("refusing to delete the output directory itself".to_string());
+    }
     if !artifact.starts_with(&root) {
         return Err(format!(
             "refusing to delete artifact outside output directory: {}",
@@ -1978,6 +1990,44 @@ mod tests {
             output_dir: root.to_string_lossy().to_string(),
             ..HistorySettings::default()
         }
+    }
+
+    #[test]
+    fn the_output_folder_itself_is_never_an_artifact() {
+        let root = temp_root("artifact-is-root");
+        let refused = safe_artifact_path(&root, &root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_reimport_keeps_the_local_media_link() {
+        let root = temp_root("reimport-keeps-media");
+        let settings = settings_for(&root);
+        let media = root.join("clip.m4a");
+        seed_download_row(&settings, "0123abcd", &media);
+        let item = TranscriptImport {
+            item_id: "0123abcd".into(),
+            title: Some("Phone copy".into()),
+            text: "words".into(),
+            markdown: None,
+            timed_json: None,
+            source: "https://example.com/watch?v=1".into(),
+            kind: None,
+            duration_s: None,
+            created_at_ms: 1_700_000_000_000,
+            origin_device_id: None,
+            request_id: None,
+        };
+        import_transcript(&settings, &item).expect("import");
+        let store = Store::open(&db_path(&settings).unwrap()).unwrap();
+        let kept = store
+            .get("0123abcd")
+            .unwrap()
+            .and_then(|rec| rec.media_path);
+        assert_eq!(kept, Some(media.to_string_lossy().to_string()));
+        // The process keeps the database open (`OPEN_STORES`), and Windows removes no folder in use.
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn seed_download_row(settings: &HistorySettings, id: &str, media_path: &Path) {
@@ -2624,5 +2674,49 @@ mod history_cursor_tests {
         assert_eq!(order_of(HistorySort::Oldest), HistoryOrder::Oldest);
         assert_eq!(order_of(HistorySort::Longest), HistoryOrder::Longest);
         assert_eq!(order_of(HistorySort::Shortest), HistoryOrder::Shortest);
+    }
+}
+
+#[cfg(test)]
+mod media_meta_kind_tests {
+    use super::{media_action_for_attach, media_meta_is_audio, HistoryRecord};
+
+    fn attach_record(meta: &str) -> HistoryRecord {
+        HistoryRecord {
+            id: "meta-kind".into(),
+            url: String::new(),
+            kind: "download".into(),
+            title: None,
+            lang: None,
+            duration_s: None,
+            created_at: String::new(),
+            txt_path: None,
+            md_path: None,
+            srt_path: None,
+            slide_dir: None,
+            tags: None,
+            snippet: None,
+            media_path: None,
+            media_meta: Some(meta.into()),
+            media_action: None,
+            srt_text: None,
+            truncated_at_s: None,
+        }
+    }
+
+    #[test]
+    fn spaced_and_compact_audio_kind_are_both_audio() {
+        assert!(media_meta_is_audio(r#"{"kind": "audio"}"#));
+        assert!(media_meta_is_audio(
+            "{\n  \"bytes\": 11,\n  \"kind\": \"audio\"\n}"
+        ));
+        assert!(media_meta_is_audio(r#"{"kind":"audio"}"#));
+        assert!(!media_meta_is_audio(r#"{"kind": "video"}"#));
+    }
+
+    #[test]
+    fn an_audio_attach_with_spaced_meta_is_both_audio() {
+        let rec = attach_record(r#"{"kind": "audio", "quality": "best"}"#);
+        assert_eq!(media_action_for_attach(&rec), "both_audio");
     }
 }

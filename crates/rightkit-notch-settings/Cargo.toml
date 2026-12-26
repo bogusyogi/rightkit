@@ -17,7 +17,7 @@ path = "src/lib.rs"
 [target.'cfg(windows)'.dependencies]
 serde_json = "1"
 rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings" }
-rightkit-clipboard-history = { version = "0.4.3", path = "../rightkit-clipboard-history" }
+rightkit-clipboard-history = { version = "0.5.0", path = "../rightkit-clipboard-history" }
 rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", default-features = false }
 rightkit-notch-ui = { version = "0.2.7", path = "../rightkit-notch-ui" }
 rightkit-notifications = { version = "0.1.4", path = "../rightkit-notifications" }

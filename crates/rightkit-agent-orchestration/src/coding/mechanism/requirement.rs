@@ -295,7 +295,7 @@ impl MechanismRequest {
     /// bindings/authority change → a different fingerprint. The payload enters
     /// the digest only as bytes — it is never stored in the fingerprint.
     pub fn request_fingerprint(&self) -> String {
-        let canonical = serde_json::json!({
+        let mut canonical = serde_json::json!({
             "v": super::decision::MECHANISM_DECISION_SCHEMA_VERSION,
             "request_id": &self.request_id,
             "node_id": &self.node_id,
@@ -313,6 +313,11 @@ impl MechanismRequest {
             "denied_capabilities": &self.denied_capabilities,
             "scope": &self.scope,
         });
+        // Added only when set, so requests without an observed revision keep their fingerprint.
+        if !self.observed_capability_revision.is_empty() {
+            canonical["observed_capability_revision"] =
+                serde_json::Value::from(self.observed_capability_revision.as_str());
+        }
         format!(
             "sha256:{}",
             Self::sha256_hex(canonical.to_string().as_bytes())
@@ -387,6 +392,13 @@ mod tests {
         assert_eq!(names[1], "shell");
         assert_eq!(names[2], "shell");
         assert_eq!(names[3], "powershell");
+    }
+
+    #[test]
+    fn request_fingerprint_changes_with_the_observed_capability_revision() {
+        let first = sample_request().with_observed_capability_revision("rev-1");
+        let second = sample_request().with_observed_capability_revision("rev-2");
+        assert_ne!(first.request_fingerprint(), second.request_fingerprint());
     }
 
     #[test]

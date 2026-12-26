@@ -2,7 +2,14 @@
 
 ## 0.3.2
 
+- **Fixed:** `link.get` refuses a `link_id` that is not a `lnk_` id from `link.create` with `bad_input`, not `not_found`. Not compiled.
+- **Fixed:** the `analytics.pull` input prints `<redacted>` for its token in `Debug` output. Not compiled.
+- **Fixed:** TikTok comments, likes, shares and views are `unverified` in the registry, not `available`, because their lag was never verified. Not compiled.
+- **Fixed:** a visit's `source_note` longer than 1024 bytes is refused. Not compiled.
+- **Fixed:** listing observations reads each job's lineage once, and a metric import matches its rows through an index. Not compiled.
+
 - Requires `rightkit-social-publish` 0.3.0.
+- A publish record that cannot be read is recorded as a skipped job in the analytics pull instead of failing the whole pull. Not compiled.
 
 ## 0.3.1
 

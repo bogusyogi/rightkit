@@ -6,9 +6,8 @@ use std::sync::{Arc, Mutex};
 pub enum ResourceKind {
     Inference,
     /// Aggregate admission for any external execution group. Process-backed
-    /// capabilities reserve this in addition to their specific kind so a
-    /// Practical host cannot accidentally run one shell + one MCP + one LSP
-    /// + one browser at the same time merely because each per-kind limit fits.
+    /// capabilities reserve this too, so the Practical profile cannot run one
+    /// shell, one MCP, one LSP and one browser at once just because each fits.
     ExternalExecution,
     ChildProcess,
     BackgroundProcess,
@@ -36,14 +35,14 @@ impl ResourceKind {
     }
 }
 
-/// Canonical the host app host resource profile. This is policy on the existing
+/// Named host resource profile. It is policy on the existing
 /// ResourceGovernor, not a second process limiter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResourceProfile {
-    /// One the host app process. Process-backed capabilities are unavailable
+    /// No helper processes: one host process. Process-backed capabilities are unavailable
     /// before launch; native provider HTTP + in-process file/search/edit stay.
     Strict,
-    /// Normal local target: one resident the host app process and one active
+    /// Normal local target: one resident host process and one active
     /// external execution group, with deliberately small/lazy helper ceilings.
     #[default]
     Practical,

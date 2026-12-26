@@ -149,6 +149,9 @@ type VerifiedKey = (PathBuf, u64, Option<SystemTime>);
 #[derive(Debug, Default)]
 pub struct VerifiedSources(Mutex<BTreeMap<VerifiedKey, SourceId>>);
 
+/// Entries kept before the memo starts again, so a long-lived engine does not grow without bound.
+const MAX_VERIFIED_ENTRIES: usize = 4096;
+
 impl VerifiedSources {
     pub const fn new() -> Self {
         Self(Mutex::new(BTreeMap::new()))
@@ -173,6 +176,9 @@ impl VerifiedSources {
         }
         let verified = verify_record(project, record)?;
         if let (Some(key), Ok(mut cache)) = (key, self.0.lock()) {
+            if cache.len() >= MAX_VERIFIED_ENTRIES {
+                cache.clear();
+            }
             cache.insert(key, record.id.clone());
         }
         Ok(verified)
@@ -319,7 +325,7 @@ pub fn add_source_progress(
 /// Refuses a project-relative path that is not inside `media/`.
 pub(crate) fn require_media_rel(rel: &str) -> Result<(), ProjectError> {
     let safe = rel.starts_with(&format!("{MEDIA_DIR}/"))
-        && !rel.contains("..")
+        && !rel.split('/').any(|part| part == "..")
         && !rel.contains('\\')
         && !rel.contains("//");
     if safe {
@@ -329,6 +335,26 @@ pub(crate) fn require_media_rel(rel: &str) -> Result<(), ProjectError> {
             "in-place source {rel:?} must be a path under {MEDIA_DIR}/"
         )))
     }
+}
+
+/// Refuses a link on the way from the project folder to `rel`: a link would be read as its target.
+fn refuse_linked_media(dir: &Path, rel: &str) -> Result<(), ProjectError> {
+    let mut at = dir.to_path_buf();
+    for part in rel.split('/') {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(ProjectError::BadInput(format!(
+                    "{} is a link: an in-place source is not read through a link",
+                    at.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(ProjectError::io(format!("checking {}", at.display()), e)),
+        }
+    }
+    Ok(())
 }
 
 /// Registers a file that already lives inside the project (for example a GenRight
@@ -342,6 +368,7 @@ pub fn register_in_place(
     expected_blake3: Option<&str>,
 ) -> Result<SourceReport, ProjectError> {
     require_media_rel(rel)?;
+    refuse_linked_media(&project.dir, rel)?;
     let file = project.dir.join(rel);
     if !file.is_file() {
         return Err(ProjectError::SourceNotFound(file.display().to_string()));
@@ -408,6 +435,20 @@ pub fn register_in_place(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_under_media_is_refused_and_a_dotted_name_is_not() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside.mov");
+        fs::write(&outside, b"x").unwrap();
+        let project = d.path().join("proj");
+        fs::create_dir_all(project.join("media")).unwrap();
+        std::os::unix::fs::symlink(&outside, project.join("media/link.mov")).unwrap();
+        assert!(refuse_linked_media(&project, "media/link.mov").is_err());
+        assert!(refuse_linked_media(&project, "media/missing.mov").is_ok());
+        assert!(require_media_rel("media/a..b.mov").is_ok());
+    }
 
     #[test]
     fn a_verified_file_that_changes_is_hashed_again() {

@@ -414,8 +414,13 @@ fn package_cli(cwd: &Path, root: &Path, wanted: &NodePackage) -> Option<PathBuf>
                 .ok()
                 .and_then(|v| v["bin"][wanted.bin].as_str().map(str::to_string));
             if let Some(bin) = bin {
+                // Only a program of the package itself: `bin` is text the package wrote.
                 let cli = package.join(bin);
-                if cli.is_file() {
+                let own = std::fs::canonicalize(&package)
+                    .ok()
+                    .zip(std::fs::canonicalize(&cli).ok())
+                    .is_some_and(|(package, cli)| cli.starts_with(package));
+                if own && cli.is_file() {
                     return Some(cli);
                 }
             }
@@ -780,6 +785,13 @@ impl PeerRuns {
                     .collect::<Option<Vec<String>>>()
             })
             .ok_or_else(|| refuse("bad_request", "`argv` is a list of strings"))?;
+        // The job's slices below take a program and a subcommand; a shorter list cannot run.
+        if argv.len() < 2 {
+            return Err(refuse(
+                "bad_request",
+                "`argv` needs a program and a subcommand",
+            ));
+        }
         let commit = string_param(params, "commit")
             .filter(|c| is_commit_sha(c))
             .ok_or_else(|| {
@@ -1216,8 +1228,12 @@ impl PeerRuns {
         } else {
             format!("runner-{}", job.id)
         });
-        let bytes = std::fs::read(&exe).map_err(|e| io("reading this program", &e))?;
-        rightkit_fs::atomic_write(&copy, &bytes).map_err(|e| io("copying the runner", &e))?;
+        // Streamed: the program is never held in memory whole.
+        rightkit_fs::atomic_write_with(&copy, rightkit_fs::AtomicOptions::default(), |out| {
+            let mut source = std::fs::File::open(&exe)?;
+            std::io::copy(&mut source, out).map(drop)
+        })
+        .map_err(|e| io("copying the runner", &e))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1249,7 +1265,7 @@ impl PeerRuns {
         rightkit_fs::atomic_write(&dir.join(format!("{}.err", job.id)), &err)
             .map_err(|e| io("writing the output", &e))?;
         let spec_path = dir.join(format!("{}.spec.json", job.id));
-        rightkit_fs::atomic_write(&spec_path, spec.to_string().as_bytes())
+        rightkit_fs::atomic_write_private(&spec_path, spec.to_string().as_bytes())
             .map_err(|e| io("writing the job", &e))?;
         let mut command = rightkit_child_process::command_std(&copy);
         command
@@ -1326,7 +1342,7 @@ impl PeerRuns {
         let deadline = Instant::now() + STOP_WAIT;
         let left = rightkit_wait::named(words.quit_wait).poll_until(
             deadline,
-            Duration::from_millis(250),
+            Duration::from_secs(1),
             || {
                 let left = self.processes_under(root);
                 left.is_empty().then_some(())

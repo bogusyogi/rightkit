@@ -25,27 +25,31 @@ pub struct RenderOptions {
     pub verify_source: bool,
 }
 
-/// The host system's own H.264 encoder at high quality, with no check that this ffmpeg
-/// lists it. The engine replaces these with the encoder its selection point resolves.
+/// A high-quality H.264 encoder the platform's ffmpeg usually lists, with no check that it
+/// does. The engine replaces these with the encoder its selection point resolves.
 fn host_video_args() -> &'static [&'static str] {
-    if cfg!(target_os = "macos") {
-        &[
+    host_video_args_for(std::env::consts::OS)
+}
+
+fn host_video_args_for(os: &str) -> &'static [&'static str] {
+    match os {
+        "macos" => &[
             "-c:v",
             "h264_videotoolbox",
             "-profile:v",
             "high",
             "-q:v",
             "80",
-        ]
-    } else {
-        &[
+        ],
+        "windows" => &[
             "-c:v",
             "h264_mf",
             "-rate_control",
             "quality",
             "-quality",
             "95",
-        ]
+        ],
+        _ => &["-c:v", "libx264", "-preset", "slow", "-crf", "18"],
     }
 }
 
@@ -242,6 +246,12 @@ pub fn render(
     if out.file_name().is_none() {
         return Err(ReframeError::Invalid("output needs a file name".into()));
     }
+    if same_existing_file(source, out) {
+        return Err(ReframeError::Invalid("output is the source".into()));
+    }
+    if plan.keyframes.is_empty() {
+        return Err(ReframeError::Invalid("plan has no keyframes".into()));
+    }
     // Dropping it removes what was not published.
     let temp = OwnedTemp::create(out, TEMP_OWNER).map_err(std::io::Error::from)?;
     let part = temp.path().to_path_buf();
@@ -313,6 +323,14 @@ pub fn render(
     };
     atomic_write(&rpath, &serde_json::to_vec_pretty(&receipt)?).map_err(std::io::Error::from)?;
     Ok(receipt)
+}
+
+/// Whether both paths exist and name the same file.
+fn same_existing_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -421,7 +439,7 @@ mod tests {
 
 #[cfg(test)]
 mod command_file_tests {
-    use super::command_file_name;
+    use super::{command_file_name, host_video_args_for, same_existing_file};
 
     #[test]
     fn an_output_name_cannot_add_a_filter() {
@@ -429,5 +447,25 @@ mod command_file_tests {
             command_file_name("a,hflip;[x]='b':c"),
             "a_hflip__x___b__c.reframe.cmd"
         );
+    }
+
+    #[test]
+    fn an_output_naming_the_source_is_the_same_file() {
+        let dir = std::env::temp_dir().join(format!("reframe-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("clip.mp4");
+        let other = dir.join("out.mp4");
+        std::fs::write(&source, b"x").unwrap();
+        assert!(same_existing_file(&source, &source));
+        assert!(!same_existing_file(&source, &other));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn default_video_args_name_only_the_encoder_of_their_platform() {
+        assert!(!host_video_args_for("linux").contains(&"h264_mf"));
+        assert!(!host_video_args_for("macos").contains(&"h264_mf"));
+        assert!(host_video_args_for("linux").contains(&"libx264"));
+        assert!(host_video_args_for("windows").contains(&"h264_mf"));
     }
 }

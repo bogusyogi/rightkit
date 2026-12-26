@@ -178,6 +178,9 @@ pub struct Proposals {
     pub platform: String,
     pub source_blake3: String,
     pub windows_considered: usize,
+    /// True when the window cap ended the search before every sentence was considered.
+    #[serde(default)]
+    pub windows_truncated: bool,
     pub suppressed_overlap: usize,
     pub rejected_total: usize,
     /// First `max_reported_rejections` distinct rejections.
@@ -557,6 +560,7 @@ pub(crate) fn propose_heuristic(
     let mut rejected_total = 0usize;
     let mut rejected_starts: BTreeSet<(usize, String)> = BTreeSet::new();
     let mut windows_considered = 0usize;
+    let mut windows_truncated = false;
     let mut scored: Vec<Proposal> = Vec::new();
 
     'outer: for i in 0..cx.sents.len() {
@@ -584,6 +588,7 @@ pub(crate) fn propose_heuristic(
                 continue;
             }
             if windows_considered >= profile.windows.max_windows {
+                windows_truncated = true;
                 break 'outer;
             }
             windows_considered += 1;
@@ -610,6 +615,7 @@ pub(crate) fn propose_heuristic(
         platform: profile.primary_platform.clone(),
         source_blake3: tr.source_blake3.clone(),
         windows_considered,
+        windows_truncated,
         suppressed_overlap,
         rejected_total,
         rejected,
@@ -749,6 +755,17 @@ mod tests {
 
     fn run(tr: &Transcript, count: usize) -> Proposals {
         propose_shorts(&ProposeInput::new(tr), &ShortsProfile::default(), count).unwrap()
+    }
+
+    #[test]
+    fn a_window_cap_that_ends_the_search_is_reported() {
+        let tr = long_transcript(10);
+        let mut profile = ShortsProfile::default();
+        profile.windows.max_windows = 5;
+        let out = propose_shorts(&ProposeInput::new(&tr), &profile, 8).unwrap();
+        assert!(out.windows_truncated);
+        assert_eq!(out.windows_considered, 5);
+        assert!(!run(&tr, 8).windows_truncated);
     }
 
     #[test]

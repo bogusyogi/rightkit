@@ -110,7 +110,7 @@ pub fn build_catalog(
     // agent is never dropped).
     for a in agents {
         let full = render_row(&a.name, &a.description);
-        if out.len() + full.len() <= budget_chars {
+        if out.chars().count() + full.chars().count() <= budget_chars {
             out.push_str(&full);
         } else {
             out.push_str(&render_row(&a.name, first_sentence(&a.description)));
@@ -122,12 +122,12 @@ pub fn build_catalog(
     // dropped (and all subsequent skills with it).
     for s in skills {
         let full = render_row(&s.name, &s.description);
-        if out.len() + full.len() <= budget_chars {
+        if out.chars().count() + full.chars().count() <= budget_chars {
             out.push_str(&full);
             continue;
         }
         let short = render_row(&s.name, first_sentence(&s.description));
-        if out.len() + short.len() <= budget_chars {
+        if out.chars().count() + short.chars().count() <= budget_chars {
             out.push_str(&short);
             truncated = true;
         } else {
@@ -208,6 +208,18 @@ mod tests {
         let coder_at = cat.find("- coder:").unwrap();
         let seo_at = cat.find("- seo:").unwrap();
         assert!(coder_at < seo_at, "agents must render before skills");
+    }
+
+    #[test]
+    fn budget_counts_characters_not_bytes() {
+        // Each em dash is one character but three bytes: 270 characters fit a 300 budget.
+        let dashes = "\u{2014}".repeat(20);
+        let agents: Vec<CatalogEntry> = (0..10)
+            .map(|i| entry(&format!("a{i}"), &dashes, PathHint::DirectEdit))
+            .collect();
+        let cat = build_catalog(&agents, &[], 300);
+        assert!(!cat.contains("shortened"), "{cat}");
+        assert_eq!(cat.matches('\u{2014}').count(), 200);
     }
 
     #[test]

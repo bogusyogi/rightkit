@@ -105,16 +105,23 @@ fn run(
         let _ = pipe.write_all(bytes);
     }
     let mut stdout = child.take_stdout()?;
-    let reader = std::thread::spawn(move || {
+    let until = std::time::Instant::now() + timeout;
+    let (done, text) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         let _ = stdout.read_to_string(&mut text);
-        text
+        let _ = done.send(text);
     });
-    match child.wait_timeout(timeout) {
-        Ok(Some(status)) if status.success() => reader.join().ok(),
-        _ => {
-            let _ = child.terminate_tree();
-            None
-        }
+    let ended = matches!(child.wait_timeout(timeout), Ok(Some(status)) if status.success());
+    // A program the helper left behind may hold its output open: the wait for it ends too.
+    let text = ended
+        .then(|| {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            text.recv_timeout(left.max(Duration::from_millis(500))).ok()
+        })
+        .flatten();
+    if text.is_none() {
+        let _ = child.terminate_tree();
     }
+    text
 }

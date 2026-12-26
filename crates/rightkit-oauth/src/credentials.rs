@@ -126,6 +126,21 @@ impl fmt::Debug for Resolver {
     }
 }
 
+/// Longest wait for another process that refreshes the same sign-in.
+const LOCK_WAIT: Duration = Duration::from_secs(90);
+
+/// The temporary folder, which is the user's own on macOS and Windows. On Linux every account shares
+/// it and another one could hold the lock, so there it is the user's cache folder.
+fn default_lock_dir() -> PathBuf {
+    let own = if cfg!(target_os = "linux") {
+        std::env::home_dir().map(|home| home.join(".cache"))
+    } else {
+        None
+    };
+    own.unwrap_or_else(std::env::temp_dir)
+        .join("rightkit-oauth")
+}
+
 impl Resolver {
     /// `account` names this sign-in inside the store (for example `github` or
     /// `google:user@example.com`).
@@ -139,7 +154,7 @@ impl Resolver {
             store,
             account: account.into(),
             refresh_skew: DEFAULT_REFRESH_SKEW,
-            lock_dir: std::env::temp_dir().join("rightkit-oauth"),
+            lock_dir: default_lock_dir(),
             #[cfg(feature = "system-sources")]
             system: Vec::new(),
             #[cfg(feature = "system-sources")]
@@ -204,16 +219,7 @@ impl Resolver {
     /// Refresh under the cross-process lock. Re-reads the store first: another process may
     /// already have refreshed. A dead grant deletes the stored sign-in.
     fn refresh_locked(&self) -> Result<Option<Resolution>, OAuthError> {
-        std::fs::create_dir_all(&self.lock_dir).map_err(storage)?;
-        let key = format!("{}|{}", self.client.config.token_url, self.account);
-        let lock_path = self.lock_dir.join(format!("{:016x}.lock", fnv1a(&key)));
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .map_err(storage)?;
-        lock.lock().map_err(storage)?;
+        let _lock = self.lock()?;
         let Some(current) = self.store.load(&self.account)? else {
             return Ok(None);
         };
@@ -230,6 +236,31 @@ impl Resolver {
                 Err(OAuthError::NeedsReauth)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// The cross-process lock of this sign-in, held until the file is dropped. Every read that is
+    /// followed by a write of the stored tokens happens under it. A lock still held after
+    /// [`LOCK_WAIT`] is an error.
+    pub(crate) fn lock(&self) -> Result<std::fs::File, OAuthError> {
+        std::fs::create_dir_all(&self.lock_dir).map_err(storage)?;
+        let key = format!("{}|{}", self.client.config.token_url, self.account);
+        let lock_path = self.lock_dir.join(format!("{:016x}.lock", fnv1a(&key)));
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .map_err(storage)?;
+        let until = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => return Err(storage(error)),
+            }
         }
     }
 

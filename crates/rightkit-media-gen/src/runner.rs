@@ -34,7 +34,8 @@ pub fn wait_local_job_routed(
     // The lease goes first: a runner that starts before it could see "no caller" and run free.
     // It is held for the whole wait; a caller that dies without releasing it ends the job.
     let _lease = crate::lease::Lease::attach(ctx, id, "wait");
-    spawn_job_runner(ctx, id);
+    // A job whose runner did not start is never waited on: no runner would finish it.
+    try_spawn_job_runner(ctx, id)?;
     let mut wait = serde_json::json!({"job_id": id});
     if let Some(timeout) = input.get("wait_timeout_s").filter(|v| !v.is_null()) {
         wait["timeout_s"] = timeout.clone();
@@ -50,9 +51,18 @@ pub fn wait_local_job_routed(
 /// explicitly (not left to whatever the environment happens to say), so `job status|cancel`
 /// from that folder always sees the job it runs.
 pub fn spawn_job_runner(ctx: &crate::Context, job_id: &str) {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
+    // Best effort: a job nobody waits on stays queued for the next start.
+    let _ = try_spawn_job_runner(ctx, job_id);
+}
+
+/// [`spawn_job_runner`] that reports a runner that did not start.
+pub fn try_spawn_job_runner(ctx: &crate::Context, job_id: &str) -> crate::GenResult<()> {
+    let exe = std::env::current_exe().map_err(|e| {
+        crate::GenError::new(
+            "runner_unavailable",
+            format!("job runner executable is unknown: {e}"),
+        )
+    })?;
     let stderr_file = job_log(ctx, job_id).stderr_file().ok();
     let mut owned = rightkit_child_process::OwnedCommand::new(exe);
     {
@@ -86,9 +96,15 @@ pub fn spawn_job_runner(ctx: &crate::Context, job_id: &str) {
     }
     // Detached and uncontained (breakaway, or the job-safe fallback inside a no-breakaway job).
     // The returned handle is dropped: a detached child is never terminated on drop.
-    let _ = owned.spawn_uncontained_detached();
+    let _ = owned.spawn_uncontained_detached().map_err(|e| {
+        crate::GenError::new(
+            "runner_unavailable",
+            format!("job runner did not start: {e}"),
+        )
+    })?;
     // The resident desktop sidecar holds the lease of every local job it starts (no-op elsewhere).
     crate::lease::keep(ctx, job_id);
+    Ok(())
 }
 
 /// The runner's stderr carries NDJSON progress events. It is captured through the owner's `rightkit_logs::DetachedLog`:

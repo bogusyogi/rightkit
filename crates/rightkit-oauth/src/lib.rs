@@ -472,9 +472,9 @@ impl LoopbackAuthorization {
     /// gateway or a token request with extra parameters.
     ///
     /// Same rules as [`OAuthClient::finish_loopback`]: only a request on the exact redirect
-    /// path ends the flow (other paths, stalled and malformed connections are answered and
-    /// ignored until the deadline), `state` is compared in constant time and a wrong or
-    /// missing one is [`OAuthError::StateMismatch`], a provider `access_denied` is
+    /// path with this flow's `state` (compared in constant time) ends the flow. Others are answered
+    /// and ignored until the deadline, which is [`OAuthError::StateMismatch`] when one of them had a
+    /// wrong or missing `state` on that path. A provider `access_denied` is
     /// [`OAuthError::NeedsReauth`]. `cancel` is checked between connections and ends the wait
     /// with [`OAuthError::Cancelled`] (a connection stalled mid-request delays that by at most
     /// two seconds). The listener closes when this returns.
@@ -483,7 +483,13 @@ impl LoopbackAuthorization {
         timeout: Duration,
         cancel: Option<&CancelToken>,
     ) -> Result<(Secret, AuthorizationRequest), OAuthError> {
-        let callback = await_callback(&self.listener, &self.redirect_path, timeout, cancel)?;
+        let callback = await_callback(
+            &self.listener,
+            &self.redirect_path,
+            &self.request.state,
+            timeout,
+            cancel,
+        )?;
         let code = check_callback(callback, &self.request.state)?;
         Ok((Secret::new(code), self.request))
     }
@@ -1061,7 +1067,7 @@ pub(crate) fn parse_tokens(
             .to_string(),
         expires_in: v
             .get("expires_in")
-            .and_then(|x| x.as_u64())
+            .and_then(whole_seconds)
             .map(Duration::from_secs),
         refresh_token: refresh,
         scope: v.get("scope").and_then(|x| x.as_str()).map(String::from),
@@ -1074,12 +1080,13 @@ pub(crate) fn parse_tokens(
     })
 }
 
-/// Serve `listener` until the first request on exactly `path` (see
-/// [`LoopbackAuthorization::wait_code`]). Other paths, stalled and malformed connections are
-/// answered and ignored until the deadline.
+/// Serve `listener` until the first request on exactly `path` that carries `state` (see
+/// [`LoopbackAuthorization::wait_code`]). Other requests and stalled connections are answered and
+/// ignored until the deadline, which is `StateMismatch` when one of them was on `path`.
 fn await_callback(
     listener: &TcpListener,
     path: &str,
+    state: &str,
     timeout: Duration,
     cancel: Option<&CancelToken>,
 ) -> Result<Callback, OAuthError> {
@@ -1087,9 +1094,16 @@ fn await_callback(
         .set_nonblocking(true)
         .map_err(|e| OAuthError::Callback(e.to_string()))?;
     let started = std::time::Instant::now();
-    // Single use: the first request on the exact redirect path ends the flow. Requests on
-    // other paths (favicon, probes) and stalled or malformed connections are answered and
-    // ignored until the deadline, so none of them can end the flow.
+    // Single use: the first request on the exact redirect path with this flow's state ends it.
+    // Any page or program can reach the port, so nothing else may end the flow.
+    let mut wrong_state = false;
+    let timed_out = |wrong_state: bool| {
+        if wrong_state {
+            OAuthError::StateMismatch
+        } else {
+            OAuthError::Callback("timed out waiting for browser callback".into())
+        }
+    };
     loop {
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(OAuthError::Cancelled);
@@ -1101,9 +1115,7 @@ fn await_callback(
                 continue;
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                return Err(OAuthError::Callback(
-                    "timed out waiting for browser callback".into(),
-                ));
+                return Err(timed_out(wrong_state));
             }
             Err(e) => return Err(OAuthError::Callback(format!("accept callback: {e}"))),
         };
@@ -1115,13 +1127,13 @@ fn await_callback(
         if cancel.is_some() {
             remaining = remaining.min(Duration::from_secs(2));
         }
-        match read_callback(stream, remaining) {
-            Ok(cb) if cb.path == path => return Ok(cb),
-            Ok(_) if started.elapsed() < timeout => continue,
-            Ok(_) => {
-                return Err(OAuthError::Callback(
-                    "timed out waiting for browser callback".into(),
-                ))
+        match read_callback(stream, remaining, path, state) {
+            Ok(cb) if cb.path == path && cb.has_state(state) => return Ok(cb),
+            Ok(cb) => {
+                wrong_state |= cb.path == path;
+                if started.elapsed() >= timeout {
+                    return Err(timed_out(wrong_state));
+                }
             }
             // A connection that closes or stalls before its request line (browsers open some ahead
             // of time) is not the answer. Every other refusal still ends the wait.
@@ -1135,13 +1147,18 @@ fn await_callback(
     }
 }
 
+/// A lifetime as servers send it: a number, or a number in quotes. Read as absent, a token would
+/// count as one that never expires.
+fn whole_seconds(value: &serde_json::Value) -> Option<u64> {
+    let seconds = value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))?;
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds as u64)
+}
+
 /// Check a callback against the expected `state` and return its authorization code.
 fn check_callback(callback: Callback, expected_state: &str) -> Result<String, OAuthError> {
-    let state_ok = callback
-        .state
-        .as_deref()
-        .is_some_and(|s| pkce::constant_time_eq(s.as_bytes(), expected_state.as_bytes()));
-    if !state_ok {
+    if !callback.has_state(expected_state) {
         return Err(OAuthError::StateMismatch);
     }
     if let Some(e) = callback.error {
@@ -1161,6 +1178,15 @@ struct Callback {
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
+}
+
+impl Callback {
+    /// Whether this request carries the flow's `state`, compared in constant time.
+    fn has_state(&self, expected: &str) -> bool {
+        self.state
+            .as_deref()
+            .is_some_and(|s| pkce::constant_time_eq(s.as_bytes(), expected.as_bytes()))
+    }
 }
 
 /// Longest accepted callback request line (method, target, version).
@@ -1228,7 +1254,28 @@ fn read_request_line(
     }
 }
 
-fn read_callback(mut stream: TcpStream, read_budget: Duration) -> Result<Callback, OAuthError> {
+/// The reply to one loopback request: the success page on the redirect path, not found elsewhere.
+fn callback_reply(on_path: bool, state_ok: bool) -> String {
+    let (status, body) = match (on_path, state_ok) {
+        (true, true) => (
+            "200 OK",
+            "Authorization complete. You may close this window.",
+        ),
+        (true, false) => ("400 Bad Request", "Invalid or missing state."),
+        (false, _) => ("404 Not Found", "Not found."),
+    };
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn read_callback(
+    mut stream: TcpStream,
+    read_budget: Duration,
+    redirect_path: &str,
+    state: &str,
+) -> Result<Callback, OAuthError> {
     stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
     stream.set_nonblocking(false).ok();
     let first = read_request_line(&mut stream, std::time::Instant::now() + read_budget)?;
@@ -1256,13 +1303,10 @@ fn read_callback(mut stream: TcpStream, read_budget: Duration) -> Result<Callbac
             _ => {}
         }
     }
-    let body = b"Authorization complete. You may close this window.";
-    let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
     // The reply is a courtesy page: a browser (or client) that already closed its end must not turn
     // a received callback into a failure. Windows reports that as a reset on write; Unix usually doesn't.
-    let _ = stream
-        .write_all(response.as_bytes())
-        .and_then(|()| stream.write_all(body));
+    let reply = callback_reply(callback.path == redirect_path, callback.has_state(state));
+    let _ = stream.write_all(reply.as_bytes());
     Ok(callback)
 }
 
@@ -1322,6 +1366,19 @@ fn base64_encode(bytes: &[u8], table: &[u8; 64], pad: bool) -> String {
 mod testing;
 
 #[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn a_stray_path_gets_not_found_and_the_redirect_gets_the_page() {
+        assert!(callback_reply(false, true).starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(callback_reply(true, false).starts_with("HTTP/1.1 400 Bad Request\r\n"));
+        assert!(callback_reply(true, true).starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(callback_reply(true, true).ends_with("You may close this window."));
+    }
+}
+
+#[cfg(test)]
 mod base64_tests {
     use super::*;
     use base64::Engine as _;
@@ -1360,18 +1417,24 @@ mod callback_wait_tests {
     use std::io::Read as _;
 
     #[test]
-    fn a_connection_closed_without_a_request_does_not_end_the_wait() {
+    fn a_closed_connection_or_a_request_without_the_state_does_not_end_the_wait() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let browser = std::thread::spawn(move || {
             drop(TcpStream::connect(address).unwrap());
+            for stray in ["/callback?code=c0&state=other", "/callback"] {
+                let mut page = TcpStream::connect(address).unwrap();
+                page.write_all(format!("GET {stray} HTTP/1.1\r\n\r\n").as_bytes())
+                    .unwrap();
+                let _ = page.read_to_end(&mut Vec::new());
+            }
             let mut second = TcpStream::connect(address).unwrap();
             second
                 .write_all(b"GET /callback?code=c1&state=s HTTP/1.1\r\n\r\n")
                 .unwrap();
             let _ = second.read_to_end(&mut Vec::new());
         });
-        let waited = await_callback(&listener, "/callback", Duration::from_secs(10), None);
+        let waited = await_callback(&listener, "/callback", "s", Duration::from_secs(10), None);
         assert_eq!(waited.unwrap().code.as_deref(), Some("c1"));
         browser.join().unwrap();
     }

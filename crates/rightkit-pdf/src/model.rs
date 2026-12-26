@@ -14,11 +14,11 @@
 //! ) -> Result<ComposedCandidate, PdfEditError>;
 //! ```
 //!
-//! That function itself is defined by `pdf_compose.rs` (Dispatch C, lane C1) — this module only
+//! That function itself is defined by `compose.rs` (Dispatch C, lane C1) — this module only
 //! provides the types its signature depends on, so downstream lanes can build and test against a
 //! stable contract before the real implementation lands. Likewise `inspect_pdf_page`'s stateful
 //! content walker (§5.2's `visit_text_show`, §5.3's `may_join`/painted-bounds inventory) is
-//! `pdf_inspect.rs` (lane B1); this module owns only the `Matrix`/`TextState`/`PositionedGlyph`
+//! `inspect.rs` (lane B1); this module owns only the `Matrix`/`TextState`/`PositionedGlyph`
 //! family of types that walker is built from.
 //!
 //! This file makes no filesystem or Tauri-state assumptions and defines no `#[tauri::command]` —
@@ -27,6 +27,7 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -89,6 +90,12 @@ pub enum PdfEditError {
     /// `code` is `write_conflict`, the same as [`PdfEditError::WriteConflict`].
     #[error("the file was changed by another program")]
     ChangedElsewhere,
+    /// The source path names no file. Wire `code` is `file_not_found`.
+    #[error("the file was not found")]
+    FileNotFound,
+    /// The source exists but may not be read. Wire `code` is `file_not_readable`.
+    #[error("the file cannot be read")]
+    FileNotReadable,
 }
 
 /// Renders characters for [`PdfEditError::MissingGlyphs`]: quoted, `Debug`-escaped (so a control
@@ -110,6 +117,16 @@ impl PdfEditError {
         }
     }
 
+    /// The refusal for a source that could not be read: a missing or unreadable file is named as
+    /// such; every other I/O failure stays malformed content.
+    pub fn read_failure(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => PdfEditError::FileNotFound,
+            std::io::ErrorKind::PermissionDenied => PdfEditError::FileNotReadable,
+            _ => PdfEditError::MalformedContent,
+        }
+    }
+
     /// Stable snake_case wire code for this variant — the `code` half of the `{ code, message }`
     /// envelope below, matching `pdfEditModel.ts`'s `PdfEditErrorCode` union 1:1 by name.
     pub fn code(&self) -> &'static str {
@@ -127,6 +144,8 @@ impl PdfEditError {
             PdfEditError::AnnotationSerializationFailed => "annotation_serialization_failed",
             PdfEditError::VerificationFailed => "verification_failed",
             PdfEditError::WriteConflict | PdfEditError::ChangedElsewhere => "write_conflict",
+            PdfEditError::FileNotFound => "file_not_found",
+            PdfEditError::FileNotReadable => "file_not_readable",
         }
     }
 }
@@ -399,7 +418,7 @@ pub struct PdfSourceSpan {
 // ---------------------------------------------------------------------------------------------
 //
 // These types back `visit_text_show` and §5.3's island grouping, both implemented by
-// `pdf_inspect.rs` (lane B1). This module provides their concrete shapes plus generic matrix/text-
+// `inspect.rs` (lane B1). This module provides their concrete shapes plus generic matrix/text-
 // state algebra (matching PDF spec 9.4.2-9.4.4); font-specific decoding is abstracted behind
 // `TextStateFont` so this module stays independent of any particular font-parsing strategy.
 
@@ -482,7 +501,7 @@ pub struct DecodedGlyph {
 }
 
 /// Per-page active font handle used while walking a content stream (§5.2's `visit_text_show`).
-/// Implemented by whatever page-font resolver `pdf_inspect.rs` (lane B1) builds from a page's
+/// Implemented by whatever page-font resolver `inspect.rs` (lane B1) builds from a page's
 /// `/Resources/Font` — distinct from [`PdfFontResolver`] (§7.2), which resolves *catalog* fonts
 /// for composition/embedding, not content-stream decoding.
 pub trait TextStateFont: fmt::Debug {
@@ -686,16 +705,14 @@ impl TextState {
     }
 
     /// Device-space origin a `Tj`/`TJ` at the current text matrix would render at — where
-    /// `pdf_inspect.rs`'s `visit_text_show` records each glyph's `origin`.
+    /// `inspect.rs`'s `visit_text_show` records each glyph's `origin`.
     pub fn origin(&self) -> (f64, f64) {
         self.ctm.transform(self.text_matrix.origin())
     }
 
     /// Device-space glyph quad for `glyph` shown at `text_matrix` under this state's `ctm`. Uses
-    /// `glyph.bbox` when the font decoder supplied one; otherwise approximates an em-box from this
-    /// state's font size and the font's advance width for `glyph.cid` — a placeholder good enough
-    /// for construction/serialization tests, refined by `pdf_inspect.rs` (B1) once real font
-    /// metrics (§7.2) are threaded through.
+    /// `glyph.bbox` when the decoder supplied one. The inspector never does, so production quads
+    /// are the fixed em box (advance wide, -0.25 to 0.75 em tall), not the glyph's real extent.
     pub fn glyph_quad(
         &self,
         glyph: &DecodedGlyph,
@@ -745,7 +762,7 @@ impl Default for TextState {
 /// island/run currently being evaluated, matching §8's `validate_layout` collision check
 /// (`item.unrelated && item.bounds.intersects(run.bounds)`).
 #[derive(Clone, Debug)]
-// pdf_inspect.rs (B1) ended up defining its own equivalent local `PaintedBoundsEntry` for its
+// inspect.rs (B1) ended up defining its own equivalent local `PaintedBoundsEntry` for its
 // walker's internal §8 collision bookkeeping rather than this frozen type — a lane deviation noted
 // for follow-up, not corrected here to avoid a late cross-module rework. Kept for its documented
 // §5.3/§8 role.
@@ -899,8 +916,8 @@ pub(crate) fn effective_pdf_edit_commands(commands: &[PdfEditCommand]) -> Vec<&P
 }
 
 /// Result of composing a source-command batch against fresh source bytes — the frozen
-/// `compose_candidate`'s success type (`PDF-EDITOR-DISPATCH.md`). `pdf_compose.rs` (lane C1)
-/// produces this; `pdf_save.rs` (lane C2) and the `compose_pdf_preview` command (§9.4) consume it —
+/// `compose_candidate`'s success type (`PDF-EDITOR-DISPATCH.md`). `compose.rs` (lane C1)
+/// produces this; `save.rs` (lane C2) and the `compose_pdf_preview` command (§9.4) consume it —
 /// `bytes` becomes candidate/preview bytes, `affected_pages` becomes `PreparedPdfSave.affected_pages`
 /// (§10.1) and the pages `compose_pdf_preview` tells the frontend to re-render.
 #[derive(Clone, Debug)]
@@ -942,8 +959,8 @@ pub struct ResolvedPdfFont {
     #[allow(dead_code)] // documented identity per §7.2; current callers key off `family` instead.
     pub id: String,
     pub family: String,
-    /// Raw font-program bytes (TrueType/OpenType), suitable for `ttf_parser::Face::parse`.
-    pub bytes: Vec<u8>,
+    /// Raw font-program bytes (TrueType/OpenType), suitable for `ttf_parser::Face::parse`. Shared, not copied.
+    pub bytes: Arc<[u8]>,
     /// Face index within `bytes`, for font collections (`.ttc`); `0` for a single-face file.
     pub face_index: u32,
     #[allow(dead_code)] // callers re-derive this via `face_embedding_permissions` before use.
@@ -953,14 +970,14 @@ pub struct ResolvedPdfFont {
 }
 
 /// One glyph identifier within a resolved font's own glyph index space, matching
-/// `ttf_parser::GlyphId`'s representation (a 16-bit glyph index) so `pdf_font.rs` (lane B2) and
-/// `pdf_compose.rs` (lane C1) can convert between the two without an extra newtype hop.
+/// `ttf_parser::GlyphId`'s representation (a 16-bit glyph index) so `font.rs` (lane B2) and
+/// `compose.rs` (lane C1) can convert between the two without an extra newtype hop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct GlyphId(pub u16);
 
 /// Resolves catalog font IDs to usable font data and maps text to glyphs (§7.2). Implemented by
-/// `pdf_font.rs` (lane B2); consumed by the frozen `compose_candidate` signature
-/// (`PDF-EDITOR-DISPATCH.md`) as `fonts: &dyn PdfFontResolver`, so `pdf_compose.rs` (lane C1) can
+/// `font.rs` (lane B2); consumed by the frozen `compose_candidate` signature
+/// (`PDF-EDITOR-DISPATCH.md`) as `fonts: &dyn PdfFontResolver`, so `compose.rs` (lane C1) can
 /// build and test against this trait before B2's real implementation lands.
 pub trait PdfFontResolver {
     fn resolve(&self, id: &str) -> Result<ResolvedPdfFont, PdfEditError>;

@@ -21,7 +21,7 @@ pub const NEUTRAL_FORMAT: &str = "rightkit.profile.neutral.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     Entry,
     Proposal,
     Rejection,
@@ -182,7 +182,7 @@ pub(crate) fn check_rejection(rejected: &Rejected) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn check_line(kind: Kind, entry: &Entry) -> Result<(), &'static str> {
+pub(crate) fn check_line(kind: Kind, entry: &Entry) -> Result<(), &'static str> {
     if entry.id != entry_id(entry.area, &entry.key) {
         return Err("id does not match area and key");
     }

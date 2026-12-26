@@ -73,7 +73,11 @@ pub fn write_record(plugin_install_dir: &Path, record: &PluginSignatureRecord) {
     let path = sidecar_path(plugin_install_dir);
     match serde_json::to_string_pretty(record) {
         Ok(json) => {
-            if let Err(error) = std::fs::write(&path, json) {
+            // Renamed into place, so a crash leaves the old record or the new one, never a torn file.
+            let tmp = plugin_install_dir.join(".signature.json.tmp");
+            let written = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, &path));
+            if let Err(error) = written {
+                let _ = std::fs::remove_file(&tmp);
                 eprintln!(
                     "[plugin-signature] failed to write provenance to {}: {error}",
                     path.display()

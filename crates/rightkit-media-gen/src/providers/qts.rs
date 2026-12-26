@@ -82,6 +82,7 @@ impl Default for LocalQts {
     }
 }
 
+/// The prompt is the script; the voice comes from `voice_prompt` or `preset`. `voice_id` only conflicts with `preset`.
 fn options(params: &Value) -> Result<SynthOptions, ProviderError> {
     let bad = |m: String| ProviderError::new("invalid_request", m, false);
     let mut o = SynthOptions::default();
@@ -205,7 +206,6 @@ impl Provider for LocalQts {
         ))
     }
 
-    /// `options`: the prompt is the script; the voice comes from `voice_prompt` or `preset`, and `voice_id` is not read.
     fn capabilities(&self, _model: &str) -> crate::capabilities::Capabilities {
         crate::capabilities::Capabilities::default().mode("script")
     }

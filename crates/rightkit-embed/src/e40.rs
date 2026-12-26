@@ -880,6 +880,9 @@ impl E40SessionProfile {
     }
 }
 
+/// Built sessions by `(batch, length)`; each is locked on its own while it runs.
+type SessionMap = BTreeMap<(usize, usize), Arc<Mutex<Session>>>;
+
 /// The graphs of one bundle on one provider, with the shared token table: the five batch-1
 /// graphs and, when the bundle ships them, the static batch-N ingest graphs.
 pub(crate) struct E40Engine {
@@ -892,7 +895,7 @@ pub(crate) struct E40Engine {
     /// Largest ingest batch used (the configured cap, 4 or 8).
     ingest_cap: usize,
     /// Built sessions by `(batch, length)`.
-    sessions: Mutex<BTreeMap<(usize, usize), Session>>,
+    sessions: Mutex<SessionMap>,
     log: Arc<SessionLog>,
 }
 
@@ -1083,17 +1086,29 @@ impl E40Engine {
 
         let phase = Instant::now();
         let mut built_session = false;
-        let mut sessions = self
+        let existing = self
             .sessions
             .lock()
-            .map_err(|_| EmbedError::Runtime("model mutex poisoned".into()))?;
-        let session = match sessions.entry((batch, bucket)) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
+            .map_err(|_| EmbedError::Runtime("model mutex poisoned".into()))?
+            .get(&(batch, bucket))
+            .cloned();
+        let cell = match existing {
+            Some(cell) => cell,
+            None => {
+                // Built outside the map lock, so a cold graph does not hold up warm graphs.
                 built_session = true;
-                entry.insert(self.build_session(batch, bucket)?)
+                let built = Arc::new(Mutex::new(self.build_session(batch, bucket)?));
+                self.sessions
+                    .lock()
+                    .map_err(|_| EmbedError::Runtime("model mutex poisoned".into()))?
+                    .entry((batch, bucket))
+                    .or_insert(built)
+                    .clone()
             }
         };
+        let mut session = cell
+            .lock()
+            .map_err(|_| EmbedError::Runtime("session mutex poisoned".into()))?;
         let session_lookup_time = phase.elapsed();
 
         let phase = Instant::now();

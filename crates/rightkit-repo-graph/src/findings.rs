@@ -97,8 +97,30 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
         }
     }
     let mut findings = Vec::new();
+    // The first node per path decides why a target has no surface; one pass, not one per import.
+    let mut unscanned_reasons: BTreeMap<String, &'static str> = BTreeMap::new();
+    for node in &generation.nodes {
+        let Some(path) = node.get("path").and_then(Value::as_str).map(norm) else {
+            continue;
+        };
+        let status = node
+            .get("evidence")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|e| e.get("moduleSurface"))
+            .and_then(|s| s.get("parseStatus"))
+            .and_then(Value::as_str);
+        unscanned_reasons
+            .entry(path)
+            .or_insert(if status == Some("failed") {
+                "parse_failed"
+            } else {
+                "unsupported_language"
+            });
+    }
     let mut cache: HashMap<String, Option<BTreeSet<String>>> = HashMap::new();
     let mut reexporting: HashSet<String> = HashSet::new();
+    let mut ordinals: HashMap<String, usize> = HashMap::new();
     let paths: Vec<String> = surfaces.keys().cloned().collect();
     for path in paths {
         context.check()?;
@@ -135,6 +157,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 continue;
             }
             let Some(target) = candidates.first() else {
+                let ordinal = next_ordinal(&mut ordinals, "BP002", &path, "", spec);
                 findings.push(make_finding(
                     "BP002",
                     &path,
@@ -145,12 +168,15 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                     vec![path.clone()],
                     &hashes,
                     "resolves to no file in the repository",
+                    ordinal,
                 ));
                 continue;
             };
-            let Some(surface) = surfaces.get(target) else {
-                let reason =
-                    generation_surface_status(generation, target).unwrap_or("outside_scanned_set");
+            if !surfaces.contains_key(target) {
+                let reason = unscanned_reasons
+                    .get(target.as_str())
+                    .copied()
+                    .unwrap_or("outside_scanned_set");
                 omissions.push(omission(
                     &path,
                     reason,
@@ -159,7 +185,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                     Some(line),
                 ));
                 continue;
-            };
+            }
             let mut walk = ExportWalk {
                 surfaces: &surfaces,
                 scanned: &scanned,
@@ -197,6 +223,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
             } else {
                 format!("{verb} {{ {name} }} from \"{spec}\" — that module exports {{ {available}{suffix} }} only")
             };
+            let ordinal = next_ordinal(&mut ordinals, rule, &path, name, spec);
             findings.push(make_finding(
                 rule,
                 &path,
@@ -207,8 +234,8 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 vec![path.clone(), target.clone()],
                 &hashes,
                 &msg,
+                ordinal,
             ));
-            let _ = surface;
         }
     }
     findings.sort_by_key(key);
@@ -365,11 +392,7 @@ fn findings_get(
         .input
         .get("baselineGeneration")
         .and_then(Value::as_str)
-        .map(|n| {
-            baseline_delta(ctx, state, n, &out).unwrap_or_else(
-                |_| json!({"added":[],"persistent":[],"resolved":[],"changed":[],"unknown":true}),
-            )
-        });
+        .map(|n| baseline_delta(ctx, state, n, &out).unwrap_or_else(|error| unknown_delta(&error)));
     out["kind"] = json!("findings.get");
     out["root"] = json!(ctx.scope.repo_root);
     out["freshness"] = json!(if stale { "stale" } else { "current" });
@@ -539,6 +562,22 @@ fn baseline_list(
     Ok(out)
 }
 
+/// How many findings with this key came before, so duplicates keep distinct fingerprints.
+fn next_ordinal(
+    seen: &mut HashMap<String, usize>,
+    rule: &str,
+    path: &str,
+    name: &str,
+    spec: &str,
+) -> usize {
+    let count = seen
+        .entry(format!("{rule} {path} {name} {spec}"))
+        .or_insert(0);
+    let ordinal = *count;
+    *count += 1;
+    ordinal
+}
+
 #[allow(clippy::too_many_arguments)] // flat finding fields feed one JSON object; a wrapper struct would not simplify callers
 fn make_finding(
     rule: &str,
@@ -550,35 +589,21 @@ fn make_finding(
     evidence: Vec<String>,
     hashes: &BTreeMap<String, String>,
     message: &str,
+    ordinal: usize,
 ) -> Value {
-    let fp = rightkit_fs::digest::sha256_bytes(format!("{rule} {path} {name} {spec}").as_bytes())
-        [..16]
-        .to_string();
+    let key = format!("{rule} {path} {name} {spec}");
+    let key = if ordinal == 0 {
+        key
+    } else {
+        format!("{key} #{ordinal}")
+    };
+    let fp = rightkit_fs::digest::sha256_bytes(key.as_bytes())[..16].to_string();
     let own: BTreeMap<&String, &String> = hashes
         .iter()
         .filter(|(p, _)| evidence.contains(p))
         .collect();
     let rows=evidence.iter().enumerate().map(|(i,p)|json!({"path":p,"startLine":if i==0{json!(line)}else{Value::Null},"endLine":if i==0{json!(line)}else{Value::Null},"contentHash":hashes.get(p).cloned().map(Value::String).unwrap_or(Value::Null)})).collect::<Vec<_>>();
     json!({"ruleId":rule,"ruleName":match rule{"BP001"=>"import-binding-not-exported","BP002"=>"module-not-found",_=>"reexport-binding-not-exported"},"ruleDescription":match rule{"BP001"=>"An imported name is not exported by the module the specifier resolves to.","BP002"=>"A repository-relative import specifier resolves to no file in the repository.",_=>"A re-export names a binding the target module does not export."},"severity":"error","class":"block","confidenceTier":"EXACT_RESOLUTION","precisionTier":"AST","path":path,"startLine":line,"endLine":line,"message":message,"name":if name.is_empty(){Value::Null}else{json!(name)},"specifier":spec,"evidencePath":evidence,"evidence":rows,"perFileContentHashes":own,"generationId":generation,"fingerprint":fp,"remediation":"Correct the specifier or export the missing binding.","helpUri":Value::Null})
-}
-fn generation_surface_status(g: &Generation, target: &str) -> Option<&'static str> {
-    for n in &g.nodes {
-        if n.get("path").and_then(Value::as_str).map(norm).as_deref() == Some(target) {
-            let s = n
-                .get("evidence")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(|e| e.get("moduleSurface"))
-                .and_then(|s| s.get("parseStatus"))
-                .and_then(Value::as_str);
-            return Some(if s == Some("failed") {
-                "parse_failed"
-            } else {
-                "unsupported_language"
-            });
-        }
-    }
-    None
 }
 fn omission(
     path: &str,
@@ -665,6 +690,10 @@ fn safe_name(s: &str) -> Result<String, BlueprintError> {
         ));
     }
     Ok(s.into())
+}
+/// The delta reported when the baseline cannot be used; `reason` says which error it was.
+fn unknown_delta(error: &BlueprintError) -> Value {
+    json!({"added":[],"persistent":[],"resolved":[],"changed":[],"unknown":true,"reason":error.code})
 }
 fn baseline_delta(
     ctx: &RequestContext,
@@ -755,5 +784,56 @@ fn bound_response(v: &Value, c: &RequestContext) -> Result<(), BlueprintError> {
         ))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod unknown_delta_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_delta_names_why_the_baseline_was_unusable() {
+        let missing = unknown_delta(&BlueprintError::new(
+            "baseline_unknown",
+            "baseline not found",
+        ));
+        let corrupt = unknown_delta(&BlueprintError::new(
+            "baseline_corrupt",
+            "baseline is corrupt",
+        ));
+        assert_eq!(missing["unknown"], json!(true));
+        assert_eq!(missing["reason"], json!("baseline_unknown"));
+        assert_eq!(corrupt["reason"], json!("baseline_corrupt"));
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    fn fingerprint(ordinal: usize) -> String {
+        let finding = make_finding(
+            "BP001",
+            "a.ts",
+            3,
+            "x",
+            "./m",
+            "gen",
+            Vec::new(),
+            &BTreeMap::new(),
+            "msg",
+            ordinal,
+        );
+        finding["fingerprint"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn duplicate_findings_get_distinct_fingerprints_and_the_first_keeps_its_own() {
+        assert_ne!(fingerprint(0), fingerprint(1));
+        let first = rightkit_fs::digest::sha256_bytes(b"BP001 a.ts x ./m")[..16].to_owned();
+        assert_eq!(fingerprint(0), first);
     }
 }

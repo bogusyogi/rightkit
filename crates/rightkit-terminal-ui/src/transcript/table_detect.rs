@@ -18,9 +18,9 @@
 //! - **Body rows** follow the delimiter.
 //!
 //! A **fenced code block** starts with 3+ backticks or tildes and ends with a
-//! matching close marker.  [`FenceTracker`] classifies each line as
-//! [`FenceKind::Outside`], [`FenceKind::Markdown`], or [`FenceKind::Other`]
-//! so callers can skip pipe characters that appear inside non-markdown fences.
+//! matching close marker.  `parse_fence_marker` reads the opening marker and
+//! `is_markdown_fence_info` tells a markdown fence from other fences, so
+//! callers can skip pipe characters that appear inside non-markdown fences.
 //!
 //! The table functions operate on single lines and do not maintain cross-line
 //! state.  Callers (the streaming controller and fence unwrapper) are
@@ -241,10 +241,6 @@ mod tests {
     fn is_table_header_line_all_empty_segments() {
         assert!(!is_table_header_line("| | |"));
     }
-
-    // -----------------------------------------------------------------------
-    // FenceTracker tests
-    // -----------------------------------------------------------------------
 
     // -----------------------------------------------------------------------
     // Fence helper function tests

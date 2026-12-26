@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Fixed: approving a recipe draft writes the draft before the single-use approval is spent, so a failed write no longer uses the approval up. Not compiled.
+- **Fixed:** `studio.contracts.validate` and `studio.contracts.render` ignore underscore-prefixed `ctx` keys, so a caller cannot switch off the unknown-field or post-render checks. Not compiled.
 - Fixed: character training records are written before the submit, a finished LoRA is kept until it can be installed, unreadable `metadata.json` is left alone and needs consent, duplicate and spend-cap refusals no longer spend the approval, and character brands are the host's. A submit fal accepted is committed in the ledger at once and can only be abandoned; a run that stopped before the submit is released; photos are uploaded only if they match the approved hash; a training whose status fal refuses for good, or whose result it does not serve, can be abandoned; an unreadable training record stops new runs; a slow status poll no longer overwrites a closed record; a failed ledger commit is reported. Written, not compiled.
 - Fixed: a video negative whose third byte falls inside a multi-byte character panicked (`n[..3]`); the check now uses `str::get`. Written, not compiled.
 - Fixed: the video constraint list recognised only an upper-case `NO ` prefix, so "no tattoos" became "NO no tattoos"; the check is now case-insensitive, as the no-X renderer is. Written, not compiled.
@@ -16,6 +18,14 @@
 - The swap preflight names the approval kind (`approval_kind`) in place of `confirm_field`.
 - Security: character images, image references, template base files, swap slots and `content_root` refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.
 - Added `register_approval_kinds()` (feature `commands`): registers the `recipes`, `recipe_templates` and `video_templates` approval kinds, so `studio.approvals.challenge` resolves a stored draft's inputs (#1516).
+- Fixed: a `consent.json` that does not say `consented: true` no longer passes the identifiable-character training gate. Not compiled.
+- Fixed: a fal training record or reply naming an address that is not fal's is refused before the API key is sent. Not compiled.
+- Fixed: a failed spend-ledger commit after fal charged is said in the training record's note, not dropped. Not compiled.
+- Fixed: a regex contract rule whose pattern does not compile is a contract error, not a pass; a Midjourney `sw` that is not a number 0..1000 is refused. Not compiled.
+- Fixed: a rewrite-table value with a `$` is written literally; an edit prompt is validated against the model contract as a generated one is. Not compiled.
+- Fixed: a host overlay set while a library loads is refused or applied, never silently ignored. Not compiled.
+- Fixed: swap templates accept the same media types as recipes (for example `.heic`); a template's stored source URL drops its query and fragment. Not compiled.
+- Fixed: a video library's keys keep their authored order when a value names a key earlier. Not compiled.
 
 ## 0.2.1 (2026-11-16)
 

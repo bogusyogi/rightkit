@@ -8,7 +8,7 @@ Everything in this file that names `qa-native`, the `control` feature, `rightkit
 
 ## In-app screenshots (0.10.10)
 
-Opt-in `in-app-shot` exports `rightkit_qa::in_app_shot::{ShotHost, ShotWindowSpec, ShotOptions, capture, options_from_env, parse_args, parse_window, parse_delay, default_path}` & `command_args::{parse, text, non_blank, flag}`. Keep window labels, title aliases, file names, delay & command handlers in app code. Grammar supports `--shot [path]`, `--shot=<path>`, `--shot-window`, `--shot-delay-ms` & `--shot-foreground`.
+Opt-in `in-app-shot` exports `rightkit_qa::in_app_shot::{ShotHost, ShotWindowSpec, ShotOptions, capture, options_from_env, parse_args, parse_window, parse_delay, default_path}` & `command_args::{parse, parse_object, text, non_blank, flag}`. Keep window labels, title aliases, file names, delay & command handlers in app code. Grammar supports `--shot [path]`, `--shot=<path>`, `--shot-window`, `--shot-delay-ms` & `--shot-foreground`.
 
 Windows capture searches only current-process windows with host-supplied exact titles, caps pixel buffers at 256 MiB & writes PNG to requested path. Other platforms return Windows-only capture error; option & command argument readers remain available. Enable only through opt-in QA features; release tooling must exclude this feature. Dependency floor: optional `tiny-skia` 0.12; Windows `windows-sys` 0.61.2 with GDI & XPS features. Rust floor remains 1.98.0.
 

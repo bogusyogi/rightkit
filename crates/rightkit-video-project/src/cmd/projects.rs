@@ -20,7 +20,7 @@ use crate::engine::{bad, parse_fps};
 
 /// First free `root/name` (then `root/name 2`, …). An existing directory
 /// counts as taken when it already contains anything.
-fn free_candidate(root: &Path, stem: &str) -> PathBuf {
+fn free_candidate(root: &Path, stem: &str) -> Result<PathBuf, ProjectError> {
     let taken = |d: &Path| {
         if !d.exists() {
             return false;
@@ -38,12 +38,14 @@ fn free_candidate(root: &Path, stem: &str) -> PathBuf {
         };
         let dir = root.join(&name);
         if !taken(&dir) {
-            return dir;
+            return Ok(dir);
         }
     }
-    // Practically unreachable; give the caller an error rather than writing
-    // into an occupied folder.
-    root.join(stem)
+    // Never write into an occupied folder: report the exhausted names instead.
+    Err(ProjectError::ProjectExists(format!(
+        "no free project name for \"{stem}\" under {} (100 taken)",
+        root.display()
+    )))
 }
 
 pub fn m_projects_create(params: &Value, dry_run: bool) -> Result<Value, ProjectError> {
@@ -68,7 +70,7 @@ pub fn m_projects_create(params: &Value, dry_run: bool) -> Result<Value, Project
         Some(Value::String(s)) => parse_fps(s)?,
         Some(_) => return Err(bad("fps must be a number or string")),
     };
-    let dir = free_candidate(&p.root, stem);
+    let dir = free_candidate(&p.root, stem)?;
     let name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

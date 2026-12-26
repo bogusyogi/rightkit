@@ -63,6 +63,18 @@ pub fn shows_no_effect(files: &[&Path], task_id: &str, no_effect_codes: &[&str])
     begun.iter().all(|(_, clean)| *clean)
 }
 
+/// Whether every receipt file can be read and every line parses; a missing file proves nothing lost.
+pub fn receipts_readable(files: &[&Path]) -> bool {
+    files
+        .iter()
+        .all(|file| match std::fs::read_to_string(file) {
+            Ok(text) => text
+                .lines()
+                .all(|line| serde_json::from_str::<Value>(line).is_ok()),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        })
+}
+
 /// `{"tool", "outcome"}` of every call of `task_id` that ended.
 pub fn finished_calls(files: &[&Path], task_id: &str) -> Vec<Value> {
     files

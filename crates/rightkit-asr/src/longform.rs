@@ -196,7 +196,20 @@ pub fn append_with_overlap(buffer: &mut String, next: &str) {
 }
 
 pub fn suffix_prefix_overlap(a: &str, b: &str, max_chars: usize) -> usize {
-    let max = a.len().min(b.len()).min(max_chars);
+    if max_chars == 0 {
+        return 0;
+    }
+    // `max_chars` counts characters, so the scan is capped by characters on both sides.
+    let a_limit = a
+        .char_indices()
+        .rev()
+        .nth(max_chars - 1)
+        .map_or(a.len(), |(at, _)| a.len() - at);
+    let b_limit = b
+        .char_indices()
+        .nth(max_chars)
+        .map_or(b.len(), |(at, _)| at);
+    let max = a_limit.min(b_limit);
     let mut best = 0usize;
     for len in 1..=max {
         if !a.is_char_boundary(a.len() - len) || !b.is_char_boundary(len) {
@@ -255,6 +268,8 @@ pub fn append_timed_result(
     result: TranscriptionResult,
     offset: f32,
 ) -> (usize, bool) {
+    // Earlier windows' pieces stay; a window that cannot be placed drops only its own.
+    let window_start = pieces.len();
     let overlap = if text.is_empty() {
         0
     } else {
@@ -269,7 +284,7 @@ pub fn append_timed_result(
     append_with_overlap(text, &result.text);
     let rendered = result.tokens.iter().map(|t| t.text.as_str()).collect::<String>();
     if rendered.trim() != result.text.trim() {
-        pieces.clear();
+        pieces.truncate(window_start);
         return (overlap, separator);
     }
     let mut skip = if overlap == 0 {
@@ -285,7 +300,7 @@ pub fn append_timed_result(
         }
         if skip > 0 {
             if !piece.text.is_char_boundary(skip) {
-                pieces.clear();
+                pieces.truncate(window_start);
                 return (overlap, separator);
             }
             piece.text = piece.text[skip..].to_string();
@@ -620,5 +635,45 @@ pub fn timed_exports(pieces: &[TimedToken]) -> TimedExports {
         srt: nonempty(to_srt(&cues, Newline::Lf)),
         vtt: nonempty(to_vtt(&cues, Newline::Lf)),
         json: Some(to_timing_json(&cues, &words)),
+    }
+}
+
+#[cfg(test)]
+mod overlap_tests {
+    use super::{append_timed_result, suffix_prefix_overlap};
+    use crate::parakeet_core::{TimedToken, TranscriptionResult};
+
+    #[test]
+    fn a_window_that_cannot_be_placed_keeps_earlier_timings() {
+        let token = |text: &str, start: f32| TimedToken {
+            text: text.to_string(),
+            start,
+            end: start + 0.5,
+        };
+        let mut text = String::new();
+        let mut pieces = Vec::new();
+        let first = TranscriptionResult {
+            text: "a b".to_string(),
+            tokens: vec![token("a", 0.0), token(" b", 0.5)],
+        };
+        append_timed_result(&mut text, &mut pieces, first, 0.0);
+        // The rendered tokens "c d" differ from the text "c, d", so this window has no timing.
+        let second = TranscriptionResult {
+            text: "c, d".to_string(),
+            tokens: vec![token("c", 0.0), token(" d", 0.5)],
+        };
+        append_timed_result(&mut text, &mut pieces, second, 1.0);
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces[0].text, "a");
+        assert_eq!(pieces[1].text, " b");
+    }
+
+    #[test]
+    fn the_overlap_limit_counts_characters_not_bytes() {
+        let a = "abc \u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}";
+        let b = "\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8} xyz";
+        // The seven shared characters are 21 bytes, more than 16 bytes but within 16 characters.
+        assert_eq!(suffix_prefix_overlap(a, b, 16), 21);
+        assert_eq!(suffix_prefix_overlap(a, b, 0), 0);
     }
 }

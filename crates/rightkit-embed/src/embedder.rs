@@ -1025,20 +1025,21 @@ impl Embedder {
                 Err(miss) => {
                     let (lowest_cosine, detail) =
                         parity_miss_detail(&miss, &tokens, ACCELERATOR_PARITY_MIN_COSINE);
-                    // A mismatch is a property of model, runtime and adapter, so it is kept
-                    // like a pass; an inference error below may be transient and is not.
+                    // Only a low cosine is kept: non-finite or wrong-size output may be a transient
+                    // driver fault, so it is retried on the next load.
                     let stored = cache.as_ref().is_some_and(|target| {
-                        target.store(
-                            &config.model_dir,
-                            &parity_cache::ParityVerdict {
-                                passed: false,
-                                lowest_cosine,
-                                at_tokens: 0,
-                                pairs: reference.len(),
-                                detail: detail.clone(),
-                                timestamp_unix: parity_cache::now_unix(),
-                            },
-                        )
+                        matches!(miss, ParityMiss::Below(_))
+                            && target.store(
+                                &config.model_dir,
+                                &parity_cache::ParityVerdict {
+                                    passed: false,
+                                    lowest_cosine,
+                                    at_tokens: 0,
+                                    pairs: reference.len(),
+                                    detail: detail.clone(),
+                                    timestamp_unix: parity_cache::now_unix(),
+                                },
+                            )
                     });
                     self.record_parity_timings(
                         check_started,
@@ -1498,6 +1499,7 @@ impl Embedder {
             &sorted_lengths,
             self.max_batch.max(1),
             MAX_PADDED_TOKENS_PER_CALL,
+            accelerated,
         ) {
             let chunk: Vec<&TokenRow> = order[range.clone()].iter().map(|&i| &rows[i]).collect();
             let natives = self.run_chunk(&chunk, accelerated)?;
@@ -1655,15 +1657,19 @@ fn plan_chunks(
     sorted_lengths: &[usize],
     max_rows: usize,
     token_budget: usize,
+    accelerated: bool,
 ) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = 0;
     while start < sorted_lengths.len() {
+        let first = start;
         let mut end = start + 1;
-        while end < sorted_lengths.len()
-            && end - start < max_rows
-            && (end - start + 1) * sorted_lengths[end] <= token_budget
-        {
+        // The budget is on the tensor sent, which an accelerator pads up.
+        let fits = |last: usize| {
+            let (rows, len) = padded_shape(last - first + 1, sorted_lengths[last], accelerated);
+            rows * len <= token_budget
+        };
+        while end < sorted_lengths.len() && end - first < max_rows && fits(end) {
             end += 1;
         }
         ranges.push(start..end);
@@ -1959,8 +1965,16 @@ pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
 /// original EmbeddingGemma bundle.
 fn bundle_is_gemma2(model_dir: &std::path::Path) -> Result<bool, EmbedError> {
     let path = model_dir.join("config.json");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Ok(false);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        // An unreadable config must not pass as another model family.
+        Err(e) => {
+            return Err(EmbedError::InvalidConfig(format!(
+                "{}: {e}",
+                path.display()
+            )))
+        }
     };
     let config: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| EmbedError::InvalidConfig(format!("{}: {e}", path.display())))?;
@@ -2252,12 +2266,37 @@ mod tests {
     #[test]
     fn chunks_respect_row_cap_token_budget_and_cover_everything() {
         let lengths = [1, 2, 3, 4, 5, 6, 7];
-        assert_eq!(plan_chunks(&lengths, 3, 1000), vec![0..3, 3..6, 6..7]);
+        assert_eq!(
+            plan_chunks(&lengths, 3, 1000, false),
+            vec![0..3, 3..6, 6..7]
+        );
         // budget: 2 rows * 3 = 6 ok, 3 rows * 4 = 12 > 10 stops the chunk.
-        assert_eq!(plan_chunks(&[1, 3, 4, 4], 8, 10), vec![0..2, 2..4]);
+        assert_eq!(plan_chunks(&[1, 3, 4, 4], 8, 10, false), vec![0..2, 2..4]);
         // a lone oversized row is still allowed
-        assert_eq!(plan_chunks(&[50, 60], 8, 10), vec![0..1, 1..2]);
-        assert!(plan_chunks(&[], 4, 10).is_empty());
+        assert_eq!(plan_chunks(&[50, 60], 8, 10, false), vec![0..1, 1..2]);
+        assert!(plan_chunks(&[], 4, 10, false).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_config_is_not_taken_for_another_model_family() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("config.json")).unwrap();
+        assert!(bundle_is_gemma2(d.path()).is_err());
+        assert!(!bundle_is_gemma2(&d.path().join("missing")).unwrap());
+    }
+
+    #[test]
+    fn an_accelerator_chunk_budgets_its_padded_shape() {
+        // Nine 1800-token rows are 16,200 values raw, but pad to 16 x 2048 on an accelerator.
+        assert_eq!(padded_shape(9, 1800, true), (16, 2048));
+        assert_eq!(
+            plan_chunks(&[1800; 9], 16, MAX_PADDED_TOKENS_PER_CALL, true),
+            vec![0..8, 8..9]
+        );
+        assert_eq!(
+            plan_chunks(&[1800; 9], 16, MAX_PADDED_TOKENS_PER_CALL, false),
+            vec![0..9]
+        );
     }
 
     #[test]

@@ -1,7 +1,9 @@
 # Changelog
 
-## 0.4.3
+## 0.5.0
 
+- **Breaking:** `host::t` returns `String` and `ClearScope::title` returns `String`; `t` no longer keeps every translation for the life of the process. Not compiled.
+- Security (not compiled): with excluded apps set, a copy whose source app cannot be identified is not kept.
 - **Fixed** (not compiled): a `boards.json` that is locked or does not parse gives `Status::Unreadable` and is not written; it counted as no boards and was overwritten, so their items lost protection.
 
 - **Fixed** (not compiled), Windows: the content stream of a dragged image is handed out at its start; it was at its end, so a receiver reading from there got nothing.
@@ -24,6 +26,13 @@
 - Additive, moved from a host. `strip`: `StripScroll` (scroll position of a strip of equal cards: clamp, reveal the selected card, wheel) and `StripGeometry` (run, limit, step, selection move). Not compiled or run.
 - `win::set_paths` and `win::hdrop_bytes` take any `AsRef<OsStr>` paths (`String` as before, or `PathBuf`), so a path that is not valid Unicode is written unchanged.
 - Additive, moved from a host. `win::OpenRules` (one-act clipboard opens with the host's retries, size limit and picture folder) and `shelf::file_rows`. Not compiled or run.
+
+- **Fixed**: a six-letter word made of hex letters (`decade`) is text, not a colour; bare hex needs a digit. Not compiled.
+- **Fixed**: an index row this build cannot read keeps its payload file at open and on save, instead of being swept. Not compiled.
+- **Fixed**: a nearby-shelf save that fails is not returned as saved, and an oversized shelf file is not read. Not compiled.
+- **Fixed**, Windows: the own-write marker uses the host's name even when the formats are first read before the host is installed. Not compiled.
+- **Fixed**, Windows: a PNG larger than the paste limit is not read whole before the size test. Not compiled.
+- **Performance**: screenshot stacks, index loading and orphan checks no longer scan every earlier item per item. Not compiled.
 
 ## 0.4.2
 

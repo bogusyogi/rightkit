@@ -317,10 +317,16 @@ impl BindingMetadataStore for JsonFileBindingMetadataStore {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let bytes =
-                std::fs::read(&path).map_err(|error| BindingStoreError::Io(error.to_string()))?;
-            let record: ClaudeHarnessBindingRecord = serde_json::from_slice(&bytes)
-                .map_err(|error| BindingStoreError::Serialization(error.to_string()))?;
+            // One damaged or old-schema file must not hide every other binding.
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(record) = serde_json::from_slice::<ClaudeHarnessBindingRecord>(&bytes) else {
+                continue;
+            };
+            if path.file_stem().and_then(|stem| stem.to_str()) != Some(record.binding_id.as_str()) {
+                continue;
+            }
             records.push(record);
         }
         records.sort_by(|a, b| a.binding_id.cmp(&b.binding_id));
@@ -404,6 +410,18 @@ mod tests {
         // Delete is idempotent.
         store.delete("binding-1").unwrap();
         assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn list_skips_a_damaged_record_and_keeps_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = JsonFileBindingMetadataStore::new(dir.path().to_path_buf());
+        store.save(&sample_record("binding-1", dir.path())).unwrap();
+        std::fs::write(dir.path().join("broken.json"), b"{").unwrap();
+
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].binding_id, "binding-1");
     }
 
     #[test]

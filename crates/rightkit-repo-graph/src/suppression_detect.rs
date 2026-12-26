@@ -197,7 +197,7 @@ pub fn detect_added_lines(lines: &[ChangedLine]) -> Vec<DetectedSuppression> {
         }
         if let Some(marker) = TEST_DISABLE_MARKERS
             .iter()
-            .find(|marker| changed.text.contains(**marker))
+            .find(|marker| contains_marker(&changed.text, marker))
         {
             found.push(DetectedSuppression {
                 kind: SuppressionKind::TestDisabled,
@@ -235,9 +235,22 @@ fn declaration_count(lines: &[ChangedLine], path: &str) -> usize {
         .filter(|line| {
             TEST_DECLARATIONS
                 .iter()
-                .any(|marker| line.text.contains(marker))
+                .any(|marker| contains_marker(&line.text, marker))
         })
         .count()
+}
+
+/// A marker that starts with a letter must not follow another identifier character, so `xit(`
+/// does not match inside `process.exit(` and `it(` does not match inside `split(`.
+fn contains_marker(text: &str, marker: &str) -> bool {
+    let starts_with_word = marker.starts_with(|c: char| c.is_alphanumeric());
+    text.match_indices(marker).any(|(at, _)| {
+        !starts_with_word
+            || text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    })
 }
 
 /// Finds a deleted test: a file whose removed lines declare more tests than its added lines do.
@@ -270,9 +283,10 @@ pub fn detect_deleted_tests(
 
 fn code_matches(detected: &DetectedSuppression, problem: &Problem) -> bool {
     detected.codes.is_empty()
-        || detected.codes.iter().any(|code| {
-            problem.code.contains(code.as_str()) || code.contains(problem.code.as_str())
-        })
+        || (!problem.code.is_empty()
+            && detected.codes.iter().any(|code| {
+                problem.code.contains(code.as_str()) || code.contains(problem.code.as_str())
+            }))
 }
 
 /// The sites that turn a disappeared problem into `suppressed` rather than `resolved`. A marker
@@ -379,4 +393,45 @@ pub fn receipts(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod match_tests {
+    use super::*;
+
+    fn problem(code: &str) -> Problem {
+        Problem {
+            tool: "lint".into(),
+            code: code.into(),
+            enclosing_symbol: String::new(),
+            message: String::new(),
+            path: "a.ts".into(),
+            line: 1,
+            ordinal: 0,
+        }
+    }
+
+    fn marker_with_codes(codes: &[&str]) -> DetectedSuppression {
+        DetectedSuppression {
+            kind: SuppressionKind::SourceMarker,
+            path: "a.ts".into(),
+            line: 1,
+            marker: "eslint-disable".into(),
+            scope: SuppressionScope::File,
+            codes: codes.iter().map(|code| (*code).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_problem_with_an_empty_code_is_not_covered_by_a_coded_marker() {
+        assert!(!code_matches(&marker_with_codes(&["E"]), &problem("")));
+        assert!(code_matches(&marker_with_codes(&["E1"]), &problem("E1")));
+    }
+
+    #[test]
+    fn a_bare_test_disable_marker_matches_only_a_real_call() {
+        assert!(!contains_marker("process.exit(1);", "xit("));
+        assert!(contains_marker("xit('slow', () => {});", "xit("));
+        assert!(!contains_marker("const parts = text.split(',');", "it("));
+    }
 }

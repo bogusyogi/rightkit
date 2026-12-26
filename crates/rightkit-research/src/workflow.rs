@@ -1320,6 +1320,8 @@ impl ResearchWorkflow {
             }
             stage = WorkflowStage::Discovering;
         }
+        // Read before the budget check below, which can stop the run after discovery finished.
+        let discovery_done = stage == WorkflowStage::Discovering;
 
         if self.cancellation.is_cancelled() {
             stage = WorkflowStage::Cancelled;
@@ -1331,7 +1333,10 @@ impl ResearchWorkflow {
             });
             stage = WorkflowStage::Unproven;
         }
-        stages.iter_mut().for_each(|record| record.completed = true);
+        for record in stages.iter_mut() {
+            // A run stopped inside discovery leaves its Discovering record unfinished.
+            record.completed = discovery_done || record.stage != WorkflowStage::Discovering;
+        }
         if ledger.records().next().is_some() {
             stages.push(StageRecord {
                 stage: WorkflowStage::Reading,
@@ -1910,6 +1915,15 @@ mod tests {
         assert_eq!(outcome.budget.usage.calls, 1);
         assert_eq!(outcome.ledger.records().count(), 0);
         assert_eq!(outcome.ledger.claims().count(), 0);
+        let discovering = outcome
+            .stages
+            .iter()
+            .find(|record| record.stage == WorkflowStage::Discovering)
+            .expect("discovery stage is recorded");
+        assert!(
+            !discovering.completed,
+            "a run stopped in discovery did not finish it"
+        );
     }
 }
 

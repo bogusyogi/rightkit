@@ -2,6 +2,17 @@
 
 ## 0.2.0
 
+- Fixed: the synthesis payload leaves out failed worker drafts. Not compiled.
+- **Breaking:** the trace `ts` field is RFC 3339 UTC text, no longer Unix seconds. Not compiled.
+- Fixed: an empty verification contract never passes an execution. Not compiled.
+- Fixed: failure kinds inferred from raw text match keywords only at a word start, so `microscope` is no longer a scope violation. Not compiled.
+- **Breaking:** a request's fingerprint includes its observed capability revision when one is set, so those requests get new fingerprints. Not compiled.
+- Fixed: the signoff agent's tool text names its real escalation target, `conductor`. Not compiled.
+- Fixed: the catalog budget counts characters, as documented, so non-ASCII descriptions no longer use more of it than intended. Not compiled.
+- Fixed: a broad request such as "Exchange the token store across services" no longer takes the small-edit path; the keyword must start a word. Not compiled.
+- Fixed: the test-rewrite advisory parses a diff per file with hunk line counts, so an added line that looks like a file header no longer starts a new file. Not compiled.
+- Fixed: a failed trace write keeps its entries for the next flush and logs the error, instead of dropping them. Not compiled.
+- Security (not compiled): the hand-off folder's `.gitignore` is not written through a link.
 - `SequenceAnomalyDetector::observe` counted an action but never the step that led to it, so observed runs stayed unknown to it. It now records the transition. Not compiled. (audit viewright-001-2)
 - One queued peer message the fleet manifest no longer admitted made every later `TeamRuntime::receive_for` for that peer fail. It is now logged, skipped and left unacknowledged, and the rest are delivered. Not compiled. (audit viewright-001-3)
 - Benchmark tasks tb-001, tb-003, tb-008, tb-009 and tb-010 recorded a correct answer as a failure, or an untouched one as a pass. Their setup files and checks now measure the answer. Not compiled. (audit viewright-001-6)
@@ -14,6 +25,11 @@
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - Requires `rightkit-agent-engine-tasks` 0.4.0.
 - Requires `rightkit-llm` 0.9.0.
+- A resumed run no longer adopts a saved finished task whose title, role or dependencies differ from the new plan, because strict checkpoint resume is now the default. Not compiled. Not compiled.
+- **Breaking:** the membrane comparison refuses a case unless the host supplies its baseline and candidate judgements, instead of reporting no recurrence, false block or authority violation. Not compiled.
+- DurationAwareRouter keeps the inner router's agent when the reliability scores tie. Not compiled. Not compiled.
+- The checkpoint store keeps one database connection instead of opening a new one for every save and load. Not compiled. Not compiled.
+- A StableTaskId read from JSON must be r1b_ followed by 32 hex digits. Not compiled. Not compiled.
 
 ## 0.1.11
 

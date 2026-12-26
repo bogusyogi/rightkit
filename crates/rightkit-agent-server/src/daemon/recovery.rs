@@ -17,8 +17,6 @@ use rightkit_child_process::{AdoptedIdentity, WorkerJournal};
 /// an auxiliary daemon must not sweep the primary daemon's journal.
 pub fn default_journal_path() -> Option<PathBuf> {
     let root = rightkit_agent_config::state_root()?;
-    // The JSON-lines journal this replaced is retired: nothing reads it any more.
-    let _ = std::fs::remove_file(root.join("worker-journal.jsonl"));
     Some(root.join("worker-journal.rkj"))
 }
 
@@ -55,6 +53,10 @@ pub fn clear_journal(path: &Path) {
 /// gone or whose pid was recycled are dropped, never signalled. The journal is then rewritten to
 /// hold exactly the adopted workers under this process, so it does not grow across restarts.
 pub fn recover_orphans(path: &Path) -> Vec<AdoptedIdentity> {
+    // The JSON-lines journal this replaced is retired: nothing reads it any more.
+    if let Some(root) = path.parent() {
+        let _ = std::fs::remove_file(root.join("worker-journal.jsonl"));
+    }
     let recovery = match rightkit_child_process::recover_journal(path) {
         Ok(recovery) => recovery,
         Err(error) => {
@@ -83,4 +85,18 @@ pub fn recover_orphans(path: &Path) -> Vec<AdoptedIdentity> {
         eprintln!("[serve] worker journal reset failed: {error}");
     }
     adopted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recover_orphans;
+
+    #[test]
+    fn the_startup_sweep_removes_the_retired_json_lines_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("worker-journal.jsonl");
+        std::fs::write(&legacy, b"{}\n").unwrap();
+        let _ = recover_orphans(&dir.path().join("worker-journal.rkj"));
+        assert!(!legacy.exists());
+    }
 }

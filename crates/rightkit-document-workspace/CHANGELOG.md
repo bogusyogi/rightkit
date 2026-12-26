@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 
 - Fixed, **not compiled or tested**: a PDF over 150 MiB saves, and a save over the source is refused when another program changed it during the write. Needs the new `rightkit-docs` `write_pdf_bytes`.
+- Fixed: a PDF the page names that the host does not grant, or cannot resolve, is refused as `file_not_readable`, not as malformed content. Not compiled.
+- Fixed: a save whose write-target record fails logs a content-free line instead of dropping the error. Not compiled.
+- Fixed: a legacy settings value that is not a JSON object is reported instead of being dropped without a word; everything else is imported. Not compiled.
+- Fixed: a Markdown folder index skips an unreadable subfolder instead of failing the whole index. Not compiled.
+- Fixed: Markdown resource inspection reads at most 16 MiB of text per call. Not compiled.
+- Fixed: saving view state keeps the recent list at 200 rows, and a view-state read failure no longer logs the document path. Not compiled.
+- Fixed: unwatching an explorer folder by the path the renderer passed stops its watch. Not compiled.
+- **Breaking:** the site-root, relative-file, revoke and file-watch commands run off the interface thread, so a slow disk no longer freezes the window; their JavaScript calls are unchanged. Not compiled.
+- **Breaking:** toggle_pin and record_recent no longer declare the unused format argument; JavaScript calls that still send it are unaffected. Not compiled.
+- Requires `rightkit-pdf` 0.4.0. Not compiled.
+
 ## 0.4.1
 
 - Additive, moved from a host, not compiled: `tauri_host::document_stream` (the ranged document stream under the size limits opening uses), `tauri_host::open_service` (the app's local `open` service, not started by a hidden launch) and `tauri_host::menu` (ids, key equivalents, click routing and `set_native_menu_state` of the macOS menu bar). Feature `tauri-host` now brings `rightkit-agent-tools` and `rightkit-daemon`.

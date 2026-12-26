@@ -2,6 +2,9 @@
 
 ## 0.1.0
 
+- Fixed: a job with fewer than two argv entries is refused, not a panic. Not compiled.
+- Changed: the runner is copied as a stream, not read into memory. Not compiled.
+- Fixed, not compiled: a package's program must lie inside the package.
 - Additive, moved from a host, not compiled (feature `engine`): `route_by_tool`, peer or owner engine by the request's `tool`.
 - Fixed (feature `engine`): a peer job's `fetch` kept only the user's general credential helpers, so a private HTTPS fetch failed where the login comes from a helper for one address (as `gh auth setup-git` sets up) or from the one Apple's git ships with. All of the user's helpers are now used, in their order. Not compiled.
 - Security (feature `engine`): a `.git/FETCH_HEAD` planted as a link could have a peer job's `fetch` overwrite the file it names. The fetch no longer writes `FETCH_HEAD`. Not compiled.
@@ -11,3 +14,5 @@
 - Feature `engine`, from Prana: `owner::OwnerRuns` over an `OwnerHost`, `peer::PeerRuns` over a `PeerHost`, `Via` and `stop_tree`. Approval and grant decisions are the host's. Written, not compiled.
 - New: `plain_arg`, `branch_ok`, `is_commit_sha`, `repo_slug`, `shows_as_written`, `argument_shows_as_written`, `bound_digest`, `chunk`, `read_from`. Not compiled here.
 - `check_out_exact`, `Checkout`: a clone left at one commit of an origin branch without discarding anything. Not compiled here.
+- Security (feature `engine`): a detached job's description file is readable by its owner only. Not compiled.
+- Stopping a running app checks for its exit once a second instead of four times a second. Not compiled.

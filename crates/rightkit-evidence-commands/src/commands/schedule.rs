@@ -148,6 +148,9 @@ fn enqueue_artifact(path: PathBuf) -> CommandResult {
         }
     }
     let root = Path::new(".audit").join("arcane").join("triggers");
+    std::fs::create_dir_all(&root).map_err(super::io_error)?;
+    // Held from the load to the write, so two triggers cannot both start from the same state.
+    let _lock = lock_triggers(&root)?;
     let mut store = TriggerStore::load(root)?;
     let idempotency = trigger["idempotencyKey"].as_str().unwrap();
     if let Some(existing) = store
@@ -196,6 +199,19 @@ fn enqueue_artifact(path: PathBuf) -> CommandResult {
     Ok(receipt)
 }
 
+/// The trigger store's lock, held until the file is dropped. The system frees it when a process
+/// ends, so a crash leaves nothing that would keep the store busy.
+fn lock_triggers(root: &Path) -> Result<std::fs::File, CommandError> {
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("triggers.lock"))
+        .map_err(super::io_error)?;
+    lock.lock().map_err(super::io_error)?;
+    Ok(lock)
+}
+
 struct TriggerStore {
     root: PathBuf,
     state: Value,
@@ -236,26 +252,7 @@ fn iso_now() -> String {
     let elapsed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let seconds = elapsed.as_secs() as i64;
-    let days = seconds.div_euclid(86_400);
-    let day_seconds = seconds.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 }.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096).div_euclid(365);
-    let year = yoe + era * 400;
-    let day_of_year = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let month = (5 * day_of_year + 2).div_euclid(153);
-    let day = day_of_year - (153 * month + 2).div_euclid(5) + 1;
-    let month = month + if month < 10 { 3 } else { -9 };
-    let year = year + if month <= 2 { 1 } else { 0 };
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        day_seconds / 3_600,
-        day_seconds % 3_600 / 60,
-        day_seconds % 60,
-        elapsed.subsec_millis()
-    )
+    super::iso_utc(elapsed.as_secs() as i64, elapsed.subsec_millis())
 }
 
 #[cfg(test)]

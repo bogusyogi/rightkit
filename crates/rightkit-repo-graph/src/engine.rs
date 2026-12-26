@@ -199,7 +199,7 @@ impl NativeBlueprintOperation {
                     root,
                     generation.generation_id().unwrap_or(""),
                     generation.source_observation.as_ref(),
-                    Some(&indexed),
+                    Some(&|path: &str| indexed.contains(path)),
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
                 let mut request = request.clone();
@@ -358,7 +358,7 @@ impl NativeBlueprintOperation {
                     root,
                     &generation.generation_id,
                     source_observation.as_ref(),
-                    Some(&indexed_paths),
+                    Some(&|path: &str| indexed_paths.contains(path)),
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
                 crate::answer_label::note_coverage(crate::answer_label::CoverageNote {
@@ -870,7 +870,15 @@ fn incremental_refresh_locked(
     // Dependents an earlier batched refresh left pending are repaired before anything new is
     // applied, so an interrupted run finishes what it committed (bogusyogi/rightkit#2014).
     if db_path.exists() {
-        repair_pending_dependents(request, context, root, db_path, RepairStamp::Stored)?;
+        let mut resume_skipped = 0u64;
+        repair_pending_dependents(
+            request,
+            context,
+            root,
+            db_path,
+            RepairStamp::Stored,
+            &mut resume_skipped,
+        )?;
     }
     let mut view = RefreshView::open(db_path)?;
     if !view.staged_refresh_paths()?.is_empty() {
@@ -937,7 +945,8 @@ fn incremental_refresh_locked(
         error => BlueprintError::new("blueprint_refresh_scan_failed", error.to_string()),
     })?;
     log.mark("scan", scan.files.len() as u64);
-    let _ = store::write_scope_skips(db_path, &stored.generation_id, &scan.scope_skips);
+    store::write_scope_skips(db_path, &stored.generation_id, &scan.scope_skips)
+        .map_err(store_error)?;
     if scan.traversal_truncated || scan.file_limit_reached {
         return Err(unsupported("change discovery is incomplete"));
     }
@@ -1854,14 +1863,22 @@ fn finish_incremental(
     log: &PhaseLog<'_>,
     published: Published,
 ) -> Result<Value, BlueprintError> {
+    let mut skipped_dependent_repairs = 0u64;
     let pending_dependent_repairs = if published.deferred == 0 {
         0
     } else {
         // The delta is committed. A deadline or cancel during the repairs leaves the rest
         // recorded for the next refresh, so it is reported, not returned as a failure of the
         // committed delta. Any other error is returned.
-        match repair_pending_dependents(request, context, root, db_path, RepairStamp::Request) {
-            Ok(remaining) => remaining,
+        match repair_pending_dependents(
+            request,
+            context,
+            root,
+            db_path,
+            RepairStamp::Request,
+            &mut skipped_dependent_repairs,
+        ) {
+            Ok(()) => 0,
             Err(error)
                 if error.code == BlueprintError::deadline().code
                     || error.code == BlueprintError::cancelled().code =>
@@ -1872,14 +1889,15 @@ fn finish_incremental(
         }
     };
     log.mark("dependent_repairs", published.deferred as u64);
-    let state = if pending_dependent_repairs == 0 {
+    // A dropped dependent is never repaired, so the graph is not complete until a refresh says so.
+    let state = if pending_dependent_repairs == 0 && skipped_dependent_repairs == 0 {
         "fresh"
     } else {
         "stale"
     };
     let status = post_apply_status(db_path)?;
     log.mark("status", 0);
-    bounded_generation_response(
+    let mut response = bounded_generation_response(
         request,
         json!({
             "schemaVersion": 1, "operation": request.method.as_str(), "state": state,
@@ -1891,7 +1909,16 @@ fn finish_incremental(
             "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null), "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
             "invalidatedPaths": published.invalidated, "reusedFiles": published.reused, "sourceObservation": status.source_observation
         }),
-    )
+    )?;
+    if skipped_dependent_repairs > 0 {
+        if let Some(object) = response.as_object_mut() {
+            object.insert(
+                "skippedDependentRepairs".into(),
+                json!(skipped_dependent_repairs),
+            );
+        }
+    }
+    Ok(response)
 }
 
 /// Largest number of dependents one repair batch rewrites (bogusyogi/rightkit#2014).
@@ -1913,7 +1940,7 @@ enum RepairStamp {
 /// calls against the committed post-change symbols, and in one transaction writes the repair
 /// deltas and removes the batch from the pending set. Progress persists batch by batch, so a
 /// deadline or cancel leaves the rest recorded and the next refresh resumes here.
-/// Returns how many dependents stay pending: 0 when all are repaired.
+/// A dependent whose stored facts are missing leaves the pending set and is counted in `skipped`.
 ///
 /// `stamp` says whose source clock and observation the repair deltas carry. Right after the
 /// triggering delta it is the request's (`RepairStamp::Request`). A resume before a new request's
@@ -1925,20 +1952,32 @@ fn repair_pending_dependents(
     root: &Path,
     db_path: &Path,
     stamp: RepairStamp,
-) -> Result<u64, BlueprintError> {
+    skipped: &mut u64,
+) -> Result<(), BlueprintError> {
     // Smaller than a partial refresh's batches: a repair batch is one transaction, and one that
     // cannot finish inside a request deadline would roll back on every attempt. Unmeasured.
     let budget_rows =
         crate::memory::PARTIAL_REFRESH_BYTE_BUDGET / crate::memory::ESTIMATED_BYTES_PER_ROW / 8;
     let log = PhaseLog::new(request);
+    // Repair passes never add or remove files, so the file set and the observation are read once.
+    let mut snapshot: Option<(
+        HashSet<String>,
+        Option<crate::git_source_observation::GitSourceObservation>,
+    )> = None;
     loop {
         context.check()?;
         let view = RefreshView::open(db_path)?;
         let pending = view.dependent_repairs()?;
         if pending.is_empty() {
-            return Ok(0);
+            return Ok(());
         }
-        let after_paths: HashSet<String> = view.file_paths()?.into_iter().collect();
+        let (after_paths, observation) = match snapshot.take() {
+            Some(cached) => cached,
+            None => (
+                view.file_paths()?.into_iter().collect::<HashSet<String>>(),
+                crate::git_source_observation::git_source_observation(&root.to_string_lossy()),
+            ),
+        };
         let mut batch: Vec<String> = Vec::new();
         let mut done: Vec<String> = Vec::new();
         let mut rows = 0u64;
@@ -1984,7 +2023,8 @@ fn repair_pending_dependents(
                 facts_by_path.insert(path.clone(), facts);
             } else {
                 // The one-transaction path refuses here; a pending repair that refused would block
-                // every later refresh, so it is recorded and dropped instead.
+                // every later refresh, so it is dropped and counted, and the refresh reads stale.
+                *skipped += 1;
                 stderr_line!(
                     "{}",
                     json!({"event":"blueprint_dependent_repair_skipped","path":path,"reason":"stored source facts unavailable"})
@@ -2048,8 +2088,6 @@ fn repair_pending_dependents(
                 })
                 .collect::<Vec<_>>(),
         );
-        let observation =
-            crate::git_source_observation::git_source_observation(&root.to_string_lossy());
         let source_clock = match stamp {
             RepairStamp::Request => request_source_clock(request),
             RepairStamp::Stored => stored_clock,
@@ -2097,6 +2135,7 @@ fn repair_pending_dependents(
         .map_err(|error| delta_error(context, error))?;
         log.mark("dependent_repair_batch", repaired.len() as u64);
         crate::memory::release_unused_memory();
+        snapshot = Some((after_paths, observation));
     }
 }
 
@@ -3740,6 +3779,12 @@ pub(crate) fn verified_construction_reason(
         Err(StoreError::Sqlite(error)) if error.to_string().contains("file is not a database") => {
             Ok(Some(VerifiedConstructionReason::UnrecoverableCorruption))
         }
+        // A build killed between creating the file and committing its schema leaves this.
+        Err(StoreError::Migration(crate::migrations::MigrationError::Sqlite(error)))
+            if error.to_string().contains("no such table: meta") =>
+        {
+            Ok(Some(VerifiedConstructionReason::UnrecoverableCorruption))
+        }
         Err(error) => Err(store_error(error)),
     }
 }
@@ -4304,8 +4349,8 @@ fn construct_and_publish(
                 drop(stored);
                 store::restore_named_snapshots(&transaction, &carried_snapshots)
                     .map_err(store_error)?;
-                let _ =
-                    store::write_scope_skips_on(&transaction, &generation_id, &graph.scope_skips);
+                store::write_scope_skips_on(&transaction, &generation_id, &graph.scope_skips)
+                    .map_err(store_error)?;
                 // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
                 // `files` table so snapshot/changes leaf identity comes from the same
                 // table legacy's `identityFromStore` reads (`generation_leaf WHERE
@@ -5838,15 +5883,13 @@ fn architecture_changes(
             "generationId".into(),
             json!(generation.generation_id.clone()),
         );
-        let indexed_paths: HashSet<String> = {
-            let mut statement = connection
-                .prepare("SELECT path FROM files")
-                .map_err(|error| store_error(StoreError::Sqlite(error)))?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(|error| store_error(StoreError::Sqlite(error)))?;
-            rows.collect::<Result<_, _>>()
-                .map_err(|error| store_error(StoreError::Sqlite(error)))?
+        // One indexed lookup per stale candidate, not a load of every indexed path.
+        let is_indexed = |path: &str| {
+            // A failed read counts as indexed, so a stale file is never hidden by it.
+            !matches!(
+                connection.query_row("SELECT 1 FROM files WHERE path = ?1", [path], |_| Ok(())),
+                Err(rightkit_db::rusqlite::Error::QueryReturnedNoRows)
+            )
         };
         object.insert(
             "freshnessReceipt".into(),
@@ -5854,7 +5897,7 @@ fn architecture_changes(
                 root,
                 &generation.generation_id,
                 source_observation.as_ref(),
-                Some(&indexed_paths),
+                Some(&is_indexed),
                 FreshnessObservation::LiveBounded(context.deadline.remaining()),
             ),
         );
@@ -5889,7 +5932,7 @@ pub(crate) fn generation_freshness_receipt(
     root: &Path,
     generation_id: &str,
     source_observation: Option<&Value>,
-    indexed_paths: Option<&HashSet<String>>,
+    indexed_paths: Option<&dyn Fn(&str) -> bool>,
     observation: FreshnessObservation,
 ) -> Value {
     let started = Instant::now();
@@ -5908,7 +5951,7 @@ fn generation_freshness_receipt_untimed(
     root: &Path,
     generation_id: &str,
     source_observation: Option<&Value>,
-    indexed_paths: Option<&HashSet<String>>,
+    indexed_paths: Option<&dyn Fn(&str) -> bool>,
     observation: FreshnessObservation,
 ) -> Value {
     let indexed_revision = source_observation
@@ -5964,7 +6007,7 @@ fn generation_freshness_receipt_untimed(
                 enumeration_budget,
             )
         },
-        |path| indexed_paths.is_none_or(|paths| paths.contains(path)),
+        |path| indexed_paths.is_none_or(|is_indexed| is_indexed(path)),
     );
     let mut value = serde_json::to_value(receipt).unwrap_or_else(|_| json!({"schema":"BlueprintFreshnessReceiptV1","generationId":generation_id,"freshness":"unavailable"}));
     if let Value::Object(object) = &mut value {
@@ -6530,7 +6573,10 @@ fn export_html_map(
     );
     context.check()?;
     let out = db_path.with_file_name("map.html");
-    let tmp = db_path.with_file_name("map.html.tmp");
+    // Each call writes its own temp file, so concurrent exports cannot interleave one page.
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = db_path.with_file_name(format!("map.html.{}-{sequence}.tmp", std::process::id()));
     fs::write(&tmp, page.as_bytes())
         .and_then(|()| fs::rename(&tmp, &out))
         .map_err(|error| BlueprintError::new("blueprint_map_write_failed", error.to_string()))?;
@@ -6848,6 +6894,7 @@ pub(crate) fn store_error(error: StoreError) -> BlueprintError {
             "blueprint_store_missing"
         }
         StoreError::GenerationTooLarge { .. } => "blueprint_generation_too_large",
+        StoreError::Sqlite(inner) if sqlite_lock_contention(inner) => "blueprint_store_busy",
         StoreError::Sqlite(_)
         | StoreError::Migration(_)
         | StoreError::Json(_)
@@ -6859,4 +6906,34 @@ pub(crate) fn store_error(error: StoreError) -> BlueprintError {
         failure.details = Some(json!({"rows": rows, "limitRows": limit}));
     }
     failure
+}
+
+/// A lock another connection holds: the store is intact and the request can be retried.
+fn sqlite_lock_contention(error: &rightkit_db::rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rightkit_db::rusqlite::Error::SqliteFailure(failure, _)
+            if matches!(
+                failure.code,
+                rightkit_db::rusqlite::ErrorCode::DatabaseBusy
+                    | rightkit_db::rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
+#[cfg(test)]
+mod store_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_store_is_retryable_not_corrupt() {
+        let busy = rightkit_db::rusqlite::ffi::Error {
+            code: rightkit_db::rusqlite::ErrorCode::DatabaseBusy,
+            extended_code: 5,
+        };
+        let error = store_error(StoreError::Sqlite(
+            rightkit_db::rusqlite::Error::SqliteFailure(busy, None),
+        ));
+        assert_eq!(error.code, "blueprint_store_busy");
+    }
 }

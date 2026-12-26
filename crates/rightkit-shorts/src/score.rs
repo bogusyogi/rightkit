@@ -100,6 +100,15 @@ pub fn validate_standalone(text: &str, profile: &ShortsProfile) -> StandaloneChe
     }
 }
 
+/// Endings a cue's last word may take and still match ("mistakes", "banked").
+const INFLECTIONS: &[&str] = &["s", "es", "d", "ed", "ing", "ly"];
+
+/// `word` is `cue` plus one of [`INFLECTIONS`]; "secretary" is not "secret" plus one.
+fn is_inflection(word: &str, cue: &str) -> bool {
+    word.strip_prefix(cue)
+        .is_some_and(|ending| INFLECTIONS.contains(&ending))
+}
+
 /// Cues present in `lower_text`. Matching is on word boundaries ("so" does not match
 /// inside "also"); the last word of a cue of 4+ letters also matches its inflections
 /// ("mistake" matches "mistakes"). The old scorer matched raw substrings.
@@ -114,7 +123,7 @@ pub(crate) fn contains_cue(lower_text: &str, cues: &[String]) -> Vec<String> {
                     let last = p.len() - 1;
                     w[..last] == p[..last]
                         && (w[last] == p[last]
-                            || (p[last].len() >= 4 && w[last].starts_with(p[last].as_str())))
+                            || (p[last].len() >= 4 && is_inflection(&w[last], &p[last])))
                 })
         })
         .cloned()
@@ -562,4 +571,19 @@ pub fn cluster_and_select(
         }
     }
     (cluster_of, selected)
+}
+
+#[cfg(test)]
+mod cue_tests {
+    use super::*;
+
+    #[test]
+    fn a_cue_matches_its_inflections_but_not_longer_words() {
+        let cue = |c: &str| vec![c.to_string()];
+        assert!(contains_cue("the secretary", &cue("secret")).is_empty());
+        assert_eq!(
+            contains_cue("two mistakes were made", &cue("mistake")),
+            vec!["mistake".to_string()]
+        );
+    }
 }

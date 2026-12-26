@@ -406,8 +406,15 @@ impl ObjectiveGraph {
             let dep_states: Vec<ExecutionState> = objective
                 .dependencies
                 .iter()
-                .map(|dep| status[dep].execution)
-                .collect();
+                .map(|dep| {
+                    status.get(dep).map(|s| s.execution).ok_or_else(|| {
+                        AuditError::Invalid(format!(
+                            "objective {} depends on {dep}, which is not earlier in the graph",
+                            objective.objective_id
+                        ))
+                    })
+                })
+                .collect::<Result<_, AuditError>>()?;
             let broken = dep_states
                 .iter()
                 .any(|s| matches!(s, ExecutionState::Failed | ExecutionState::Blocked));
@@ -560,6 +567,25 @@ mod tests {
             BTreeSet::from(["a.scan".to_owned(), "b.scan".to_owned()])
         );
         assert!(edges["a.scan"].is_empty());
+    }
+
+    #[test]
+    fn out_of_order_graph_is_refused_not_panicked() {
+        let objective = |id: &str, deps: &[&str]| Objective {
+            format: OBJECTIVE_FORMAT.into(),
+            objective_id: id.into(),
+            provider_id: "p".into(),
+            stage: "source".into(),
+            dependencies: deps.iter().map(|d| d.to_string()).collect(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
+            proof_obligations: json!({}),
+        };
+        let graph = ObjectiveGraph {
+            objectives: vec![objective("b", &["a"]), objective("a", &[])],
+            edges: Vec::new(),
+        };
+        assert!(graph.derive_status(&BTreeMap::new()).is_err());
     }
 
     #[test]

@@ -46,7 +46,7 @@ impl Wake {
         self.0 .1.notify_all();
     }
 
-    /// False once every holder but the caller's list entry has dropped it.
+    /// True while another holder besides this one exists.
     pub fn is_shared(&self) -> bool {
         Arc::strong_count(&self.0) > 1
     }

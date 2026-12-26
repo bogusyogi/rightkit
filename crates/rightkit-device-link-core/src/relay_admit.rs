@@ -1,5 +1,4 @@
-//! Relay admission for a guest with no direct path (#492, review R04/R13/R20;
-//! `docs/architecture/guest-relay-admission.md`).
+//! Relay admission for a guest with no direct path (#492, review R04/R13/R20).
 //!
 //! The relay admits only endpoint ids it was told about, and a new guest's key exists only after
 //! it installs. Two keys bridge that gap, and neither needs a secret on the wire:

@@ -548,7 +548,10 @@ pub fn chatgpt_conversation(
     let mut messages = Vec::new();
     let mut by_node: BTreeMap<String, usize> = BTreeMap::new();
     for (ordinal, node_id) in order.iter().enumerate() {
-        let node = &mapping[node_id];
+        // A child id the mapping does not hold is skipped, not indexed.
+        let Some(node) = mapping.get(node_id) else {
+            continue;
+        };
         let Some(message) = node.get("message").filter(|m| m.is_object()) else {
             continue;
         };
@@ -729,4 +732,27 @@ pub fn chunks(text: &str) -> Vec<(usize, usize, &str)> {
         start = end;
     }
     out
+}
+
+#[cfg(test)]
+mod chatgpt_tree_tests {
+    use super::*;
+
+    #[test]
+    fn a_child_id_missing_from_the_mapping_is_skipped_without_a_panic() {
+        let conversation = serde_json::json!({
+            "conversation_id": "c-missing",
+            "current_node": "root",
+            "mapping": {
+                "root": {
+                    "id": "root",
+                    "parent": null,
+                    "children": ["missing-node"],
+                    "message": null
+                }
+            }
+        });
+        let mut skipped = Skipped::default();
+        assert!(chatgpt_conversation(&conversation, &mut skipped).is_some());
+    }
 }

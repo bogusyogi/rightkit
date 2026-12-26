@@ -518,14 +518,10 @@ pub fn aggregate_status(report: &super::FanoutReport) -> AggregateStatus {
         };
     }
     let mut ran_any = false;
-    let mut clean_any = false;
     let mut unavailable: Vec<String> = Vec::new();
     for outcome in &report.outcomes {
         match &outcome.status {
-            VerifierStatus::Clean => {
-                ran_any = true;
-                clean_any = true;
-            }
+            VerifierStatus::Clean => ran_any = true,
             VerifierStatus::Failed { reason } => {
                 return AggregateStatus::Failed {
                     reason: format!("{}: {reason}", outcome.verifier),
@@ -536,14 +532,14 @@ pub fn aggregate_status(report: &super::FanoutReport) -> AggregateStatus {
             }
         }
     }
-    if ran_any && (clean_any || !report.findings.is_empty()) {
+    // A required gap outranks a clean sibling; an optional gap is reported alone.
+    if ran_any && !has_required_gap(report) {
         return AggregateStatus::Clean;
     }
     if ran_any {
-        // Ran but nothing produced a verdict worth counting as clean.
         return AggregateStatus::Unavailable {
             reason: format!(
-                "no verifier produced a verdict ({})",
+                "a required verifier produced no verdict ({})",
                 unavailable.join("; ")
             ),
         };
@@ -568,4 +564,35 @@ pub fn unavailable_verifier_ids(report: &super::FanoutReport) -> Vec<VerifierId>
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify_fanout::FanoutReport;
+
+    fn report_with(outcomes: Vec<VerifierOutcome>) -> FanoutReport {
+        FanoutReport {
+            verified_paths: vec![PathBuf::from("a.json")],
+            outcomes,
+            ..FanoutReport::default()
+        }
+    }
+
+    #[test]
+    fn required_timeout_beside_clean_unit_is_not_aggregate_clean() {
+        let path = PathBuf::from("a.json");
+        let report = report_with(vec![
+            VerifierOutcome::clean(VerifierId(VerifierId::CONFIG.into()), Some(path.clone())),
+            VerifierOutcome::unavailable(
+                VerifierId("command:typecheck".into()),
+                Some(path),
+                "timed out".into(),
+            ),
+        ]);
+        assert_ne!(aggregate_status(&report), AggregateStatus::Clean);
+        let fields = observation_fields(&report);
+        assert_ne!(fields["aggregate"].as_str(), "clean");
+        assert_eq!(fields["requiredGap"].as_str(), "true");
+    }
 }

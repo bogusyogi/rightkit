@@ -689,4 +689,18 @@ mod table_tests {
             assert!(row_for(&table, name).is_none(), "{name}");
         }
     }
+
+    /// The legacy review flags are refused at run time, so they stay out of help and completions.
+    #[test]
+    fn review_legacy_flags_are_hidden() {
+        let root = crate::cli::localized_command();
+        let review = root.find_subcommand("review").expect("review is a command");
+        for flag in ["provider", "stream-json", "max-turns", "max-budget-usd"] {
+            let arg = review
+                .get_arguments()
+                .find(|arg| arg.get_long() == Some(flag))
+                .unwrap_or_else(|| panic!("review has --{flag}"));
+            assert!(arg.is_hide_set(), "--{flag} is shown in help");
+        }
+    }
 }

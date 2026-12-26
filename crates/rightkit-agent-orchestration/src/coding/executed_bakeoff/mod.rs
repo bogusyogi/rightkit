@@ -17,8 +17,8 @@ pub use fixtures::{RecordedExecution, RecordedFixtureExecutor};
 pub use gate::evaluate_bakeoff;
 pub use membrane_adapter::{
     to_membrane_comparison, MembraneAdapterError, MembraneCandidateCase,
-    MembraneCandidateComparisonV1, MembraneCaseBinding, MembraneComparisonBindings,
-    MembraneComparisonLimits, MembraneComparisonUsage,
+    MembraneCandidateComparisonV1, MembraneCaseBinding, MembraneCaseJudgements,
+    MembraneComparisonBindings, MembraneComparisonLimits, MembraneComparisonUsage,
 };
 pub use runner::{run_executed_bakeoff, BakeoffExecutor, Verifier};
 pub use types::{

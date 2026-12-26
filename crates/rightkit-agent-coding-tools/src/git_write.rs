@@ -9,6 +9,7 @@ use rightkit_agent_policy::{
     CapabilityClass, PermissionDecision, PermissionEngine, PermissionMode,
 };
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 pub struct GitWriteTool;
 
@@ -132,16 +133,36 @@ impl Tool for GitWriteTool {
             Ok(repo) => repo,
             Err(error) => return ToolResult::error(error),
         };
-        let result = match operation {
-            "stage" => stage(&repo, &args),
-            "unstage" => unstage(&repo, &args),
-            "commit" => commit(&repo, &args),
-            "push" => push(&repo, &args, ctx.github_token.as_deref()),
-            "set_remote" => set_remote(&repo, &args),
-            "branch_create" => branch_create(&repo, &args),
-            "branch_switch" => branch_switch(&repo, &args),
-            "branch_delete" => branch_delete(&repo, &args),
-            _ => unreachable!(),
+        let (result, repo) = if operation == "push" {
+            // The push runs off the executor; the repository comes back with its result.
+            let deadline = Instant::now() + PUSH_DEADLINE;
+            let github_token = ctx.github_token.clone();
+            let args = args.clone();
+            let task = tokio::task::spawn_blocking(move || {
+                let result = push(&repo, &args, github_token.as_deref(), deadline);
+                (result, repo)
+            });
+            match tokio::time::timeout(PUSH_DEADLINE + PUSH_GRACE, task).await {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(error)) => return ToolResult::error(format!("Push task failed: {error}")),
+                Err(_) => {
+                    return ToolResult::error(
+                        "Push timed out; the remote may still have taken the push.".to_string(),
+                    )
+                }
+            }
+        } else {
+            let result = match operation {
+                "stage" => stage(&repo, &args),
+                "unstage" => unstage(&repo, &args),
+                "commit" => commit(&repo, &args),
+                "set_remote" => set_remote(&repo, &args),
+                "branch_create" => branch_create(&repo, &args),
+                "branch_switch" => branch_switch(&repo, &args),
+                "branch_delete" => branch_delete(&repo, &args),
+                _ => unreachable!(),
+            };
+            (result, repo)
         };
         match result {
             Ok(effect) => ToolResult::ok(
@@ -286,7 +307,17 @@ fn commit(repo: &Repository, args: &Value) -> Result<Value, String> {
     }))
 }
 
-fn push(repo: &Repository, args: &Value, github_token: Option<&str>) -> Result<Value, String> {
+/// Total time a push may run before its callbacks refuse to continue.
+const PUSH_DEADLINE: Duration = Duration::from_secs(600);
+/// Extra time the caller waits for the blocking push to notice the deadline.
+const PUSH_GRACE: Duration = Duration::from_secs(60);
+
+fn push(
+    repo: &Repository,
+    args: &Value,
+    github_token: Option<&str>,
+    deadline: Instant,
+) -> Result<Value, String> {
     let remote_name = args["remote"]
         .as_str()
         .map(str::trim)
@@ -348,17 +379,44 @@ fn push(repo: &Repository, args: &Value, github_token: Option<&str>) -> Result<V
         }
         git2::Cred::default()
     });
+    // git2 gives push_transfer_progress no return value, so the deadline is enforced by the
+    // sideband messages and the negotiation step, which can both abort the push.
+    callbacks.sideband_progress(move |_message: &[u8]| Instant::now() < deadline);
+    callbacks.push_negotiation(move |_updates| {
+        if Instant::now() < deadline {
+            Ok(())
+        } else {
+            Err(git2::Error::from_str("push deadline passed"))
+        }
+    });
     let mut options = PushOptions::new();
     options.remote_callbacks(callbacks);
     remote
         .push(&[refspec], Some(&mut options))
-        .map_err(|error| format!("Push to '{remote_name}' failed: {error}"))?;
+        .map_err(|error| {
+            if Instant::now() >= deadline {
+                format!(
+                    "Push to '{remote_name}' timed out after 10 minutes; the remote may still have taken the push: {error}"
+                )
+            } else {
+                format!("Push to '{remote_name}' failed: {error}")
+            }
+        })?;
     Ok(json!({
         "remote": remote_name,
         "remoteUrl": crate::output_compaction::mask_secrets(&remote_url),
         "refspec": refspec,
         "sourceCommit": object.id().to_string()
     }))
+}
+
+/// The nearest existing ancestor of `path` (or `path` itself), canonicalised. A dangling link
+/// counts as existing and fails to canonicalise.
+fn canonical_existing_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let existing = path
+        .ancestors()
+        .find(|candidate| candidate.symlink_metadata().is_ok())?;
+    existing.canonicalize().ok()
 }
 
 /// ENG-45: `git init` a new repository inside the app-owned workspace root.
@@ -374,20 +432,19 @@ fn init_repository(
         .workspace_root
         .canonicalize()
         .unwrap_or_else(|_| ctx.workspace_root.clone());
-    // `resolve_in_workspace` already refuses `..` escapes; re-check containment
-    // once the directory exists, matching the guard every other operation uses.
-    std::fs::create_dir_all(&target)
-        .map_err(|error| format!("Create '{}': {error}", target.display()))?;
-    let canonical_target = target
-        .canonicalize()
-        .map_err(|error| format!("Resolve '{}': {error}", target.display()))?;
-    if !canonical_target.starts_with(&canonical_root) {
+    // Containment is checked before any directory is created, so a link out of the workspace
+    // creates nothing outside it.
+    let canonical_ancestor = canonical_existing_ancestor(&target)
+        .ok_or_else(|| format!("Resolve '{}'", target.display()))?;
+    if !canonical_ancestor.starts_with(&canonical_root) {
         return Err(format!(
             "Init target '{}' escapes workspace root '{}'.",
-            canonical_target.display(),
+            target.display(),
             canonical_root.display()
         ));
     }
+    std::fs::create_dir_all(&target)
+        .map_err(|error| format!("Create '{}': {error}", target.display()))?;
     let repo = Repository::init(&target).map_err(|error| format!("git init: {error}"))?;
     let identity = crate::git_read::repository_identity_path(&repo);
     Ok((repo, json!({ "path": identity })))
@@ -795,16 +852,21 @@ fn branch_switch(repo: &Repository, args: &Value) -> Result<Value, String> {
     if is_dirty(repo)? {
         return Err("Refusing branch switch: working tree is dirty.".to_string());
     }
-    repo.find_branch(branch, git2::BranchType::Local)
-        .map_err(|error| format!("Unknown local branch '{branch}': {error}"))?;
     let refname = format!("refs/heads/{branch}");
+    let target = repo
+        .find_branch(branch, git2::BranchType::Local)
+        .map_err(|error| format!("Unknown local branch '{branch}': {error}"))?;
+    let tree = target
+        .get()
+        .peel_to_tree()
+        .map_err(|error| format!("Read the tree of '{branch}': {error}"))?;
+    // The tree is checked out before HEAD moves, so a refused checkout leaves HEAD where it was.
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.safe();
+    repo.checkout_tree(tree.as_object(), Some(&mut checkout))
+        .map_err(|error| format!("Checkout '{branch}' failed (likely conflict): {error}"))?;
     repo.set_head(&refname)
         .map_err(|error| format!("Set HEAD to '{branch}': {error}"))?;
-    repo.checkout_head(Some(&mut checkout)).map_err(|error| {
-        format!("Checkout '{branch}' failed (likely conflict), HEAD may be inconsistent: {error}")
-    })?;
     Ok(json!({"branch": branch}))
 }
 
@@ -1100,6 +1162,22 @@ mod tests {
         ToolContext::new("git-write-test", root, mode, WorkspaceTrust::Trusted)
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn init_through_a_link_out_of_the_workspace_creates_nothing_outside() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), workspace.path().join("link")).unwrap();
+        let result = GitWriteTool
+            .execute(
+                json!({"operation": "init", "repo_path": "link/new"}),
+                &ctx(workspace.path(), PermissionMode::Bypass),
+            )
+            .await;
+        assert!(result.is_error);
+        assert!(!outside.path().join("new").exists());
+    }
+
     #[tokio::test]
     async fn staging_a_large_file_succeeds_with_a_shortened_preview() {
         let (dir, _repo) = init_repo();
@@ -1199,5 +1277,31 @@ mod tests {
         let index = reopened.index().unwrap();
         assert!(index.get_path(std::path::Path::new("a.txt"), 0).is_some());
         assert!(index.get_path(std::path::Path::new("b.txt"), 0).is_none());
+    }
+
+    #[test]
+    fn a_push_past_its_deadline_says_the_remote_may_have_taken_it() {
+        let remote_dir = tempfile::tempdir().unwrap();
+        Repository::init_bare(remote_dir.path()).unwrap();
+        let (dir, repo) = init_repo();
+        let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let signature =
+            git2::Signature::now("Agent Test", "rightkit-agent@example.invalid").unwrap();
+        repo.commit(
+            Some("refs/heads/main"),
+            &signature,
+            &signature,
+            "init",
+            &tree,
+            &[],
+        )
+        .unwrap();
+        repo.remote("origin", remote_dir.path().to_str().unwrap())
+            .unwrap();
+        let args = json!({"remote":"origin", "refspec":"refs/heads/main:refs/heads/main"});
+        let error = push(&repo, &args, None, Instant::now()).unwrap_err();
+        assert!(error.contains("may still have taken the push"), "{error}");
+        drop(dir);
     }
 }

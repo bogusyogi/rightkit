@@ -1009,10 +1009,10 @@ fn face_clip_chain(
         let Some(a0) = anchors.first() else {
             return (500.0, 500.0);
         };
-        let mut s = 0usize;
-        while s + 1 < anchors.len() && anchors[s + 1].start_ms as f64 <= t {
-            s += 1;
-        }
+        // Anchors are sorted, so the last one at or before `t` is found by bisection.
+        let s = anchors
+            .partition_point(|a| a.start_ms as f64 <= t)
+            .saturating_sub(1);
         let a = &anchors[s];
         match anchors.get(s + 1) {
             Some(b) if t > a.start_ms as f64 && b.start_ms > a.start_ms => {
@@ -1038,16 +1038,17 @@ fn face_clip_chain(
             even(cy * sh as f64 / 1000.0 - ch as f64 / 2.0, max_y),
         )
     };
-    let fps_f = fps.num as f64 / fps.den as f64;
-    let source_in_ms = source_in.to_units(1000) as f64;
     let mut cmds: Vec<(f64, u32, u32)> = Vec::new();
     let mut last: Option<(u32, u32)> = None;
     for f in 0..frames.max(0) {
-        let (cx, cy) = centre_at(source_in_ms + f as f64 * 1000.0 / fps_f);
+        // Sample and command times come from the shared frame rule, not float division.
+        let sample_ms = Ticks(source_in.0 + fps.frame_to_ticks(f).0).to_units(1000);
+        let (cx, cy) = centre_at(sample_ms as f64);
         let p = pos(cx, cy);
         if last != Some(p) {
             // After setpts=PTS-STARTPTS the clip's first frame is t=0.
-            cmds.push((f as f64 / fps_f, p.0, p.1));
+            let at = fps.frame_to_ticks(f).to_units(10_000) as f64 / 10_000.0;
+            cmds.push((at, p.0, p.1));
             last = Some(p);
         }
     }
@@ -1063,11 +1064,13 @@ fn face_clip_chain(
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("."));
-        let path = dir.join(format!(".reframe-crop-{seg}.cmd"));
         let mut text = String::new();
         for (t, x, y) in &cmds {
             text.push_str(&format!("{t:.4} crop@fc{seg} x {x}, crop@fc{seg} y {y};\n"));
         }
+        // The content hash keeps two renders in one folder from sharing a command file.
+        let hash = rightkit_fs::digest::blake3_bytes(text.as_bytes());
+        let path = dir.join(format!(".reframe-crop-{seg}-{}.cmd", &hash[..16]));
         filters.push(format!(
             "sendcmd=f={}",
             crate::title::escape_filter_path(&path)?

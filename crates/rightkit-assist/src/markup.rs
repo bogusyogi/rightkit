@@ -435,6 +435,8 @@ pub fn microdata(html: &str) -> Vec<Node> {
     let mut items: Vec<BuildItem> = Vec::new();
     let mut roots: Vec<usize> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
+    // Names of elements skipped past a cap; they sit above the stack and their content is ignored.
+    let mut skipped: Vec<String> = Vec::new();
 
     fn current_scope(stack: &[Frame]) -> Option<usize> {
         stack.iter().rev().find_map(|f| f.scope)
@@ -444,16 +446,21 @@ pub fn microdata(html: &str) -> Vec<Node> {
         match token {
             Token::Raw { .. } => {}
             Token::Text(t) => {
-                for frame in stack.iter_mut() {
-                    if let Some(c) = frame.collect.as_mut() {
-                        if c.text.len() < MAX_PROP_TEXT {
-                            c.text.push_str(&t);
+                if skipped.is_empty() {
+                    for frame in stack.iter_mut() {
+                        if let Some(c) = frame.collect.as_mut() {
+                            if c.text.len() < MAX_PROP_TEXT {
+                                c.text.push_str(&t);
+                            }
                         }
                     }
                 }
             }
             Token::Close(name) => {
-                if let Some(pos) = stack.iter().rposition(|f| f.tag == name) {
+                if let Some(pos) = skipped.iter().rposition(|n| *n == name) {
+                    skipped.truncate(pos);
+                } else if let Some(pos) = stack.iter().rposition(|f| f.tag == name) {
+                    skipped.clear();
                     while stack.len() > pos {
                         let Some(frame) = stack.pop() else { break };
                         if let Some(c) = frame.collect {
@@ -472,16 +479,18 @@ pub fn microdata(html: &str) -> Vec<Node> {
                 attrs,
                 self_close,
             } => {
-                if stack.len() >= MAX_DEPTH {
-                    break;
-                }
                 let void = is_void(&name) || self_close;
+                let full = attr(&attrs, "itemscope").is_some() && items.len() >= MAX_ITEMS;
+                if full || stack.len() >= MAX_DEPTH || !skipped.is_empty() {
+                    // Past a cap the element and its content are skipped; the rest still parses.
+                    if !void {
+                        skipped.push(name);
+                    }
+                    continue;
+                }
                 let scope = current_scope(&stack);
                 let itemprop = attr(&attrs, "itemprop").map(prop_names).unwrap_or_default();
                 if attr(&attrs, "itemscope").is_some() {
-                    if items.len() >= MAX_ITEMS {
-                        break;
-                    }
                     let types: Vec<String> = attr(&attrs, "itemtype")
                         .map(|t| t.split_whitespace().map(last_segment).collect())
                         .unwrap_or_default();
@@ -583,5 +592,15 @@ mod node_limit_tests {
         );
         let nodes: usize = microdata(&chain.repeat(4)).iter().map(count).sum();
         assert!(nodes > 0 && nodes <= 4000, "{nodes}");
+    }
+
+    #[test]
+    fn a_deep_block_does_not_hide_a_later_item() {
+        let html = format!(
+            r#"{}{}<div itemscope itemtype="https://schema.org/LodgingReservation"><span itemprop="reservationId">R1</span></div>"#,
+            "<div>".repeat(300),
+            "</div>".repeat(300),
+        );
+        assert_eq!(microdata(&html).len(), 1);
     }
 }

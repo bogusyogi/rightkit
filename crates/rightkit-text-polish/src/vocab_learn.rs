@@ -252,6 +252,11 @@ pub fn suggestion_candidates(delivered: &str, edited: &str) -> Vec<Suggestion> {
     if a.is_empty() || b.is_empty() {
         return Vec::new();
     }
+    // Insertions and deletions must cover the length difference, so a clear rewrite is
+    // refused before the alignment table is allocated; the result is the same.
+    if a.len().abs_diff(b.len()) * 10 > a.len().max(b.len()) * 4 {
+        return Vec::new();
+    }
     let ops = align_tokens(&a, &b);
     // Rewrite guard counts SEMANTIC changes only (Replace/Insert/Delete — a
     // casing fix is not a content edit).

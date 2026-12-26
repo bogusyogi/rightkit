@@ -2,6 +2,17 @@
 
 ## 0.3.0
 
+- **Breaking:** `composer::completion::CompletionPopup` is removed. It was a second, unused type with the same name; the composer uses `command_popup::CompletionPopup`. Not compiled.
+- Fixed: copying a line in the composer copies the line under the cursor, not the whole draft (the whole draft when a paste is pending). Not compiled.
+- Fixed: a subagent row prints its state once, not twice. Not compiled.
+- Fixed: a file named with a backslash on macOS or Linux is inserted as named; only Windows turns `\` into `/`. Not compiled.
+- Fixed: pasted text with an unterminated `ESC [` keeps the text after it. Not compiled.
+- Fixed: live shell output no longer shows U+FFFD for a character split across two reads. Not compiled.
+- Fixed: a shell command whose waiter thread ended without a result is finished, not polled forever. Not compiled.
+- Fixed: a long draft is no longer copied on each keystroke for undo when it is over the undo limit. Not compiled.
+- Fixed: the running-hint fit uses the same width as the cursor column. Not compiled.
+- Fixed: a wrap warning no longer writes the transcript line to the log. Not compiled.
+
 - **Fixed** (not compiled): a pull request with no check run is no longer shown as "checks passing".
 - Approval card: nothing in its body is left out or cut at the right edge (command, diff, paths, reasons, the "always" rule); a body taller than the card moves with PageUp and PageDown, and allow is off until its last row has been on screen. Not compiled.
 - In "Show / hide models", Space on a searched list did nothing or flipped a model the wrong way; it now flips the row shown. Not compiled.
@@ -25,6 +36,8 @@ Breaking: `component::Role` has three new variants, so an exhaustive `match` ove
 - A pie chart with a title wider than the caller's width, or with a CJK label, could exceed the row width or misalign its bars. The title now counts toward the width limit (`TooWide`), labels follow the flowchart label rules, and columns are counted by display width. Not compiled. (audit viewright-007-4)
 - A table row with explicit pipes whose first cell looked like HTML, such as `` `Vec<String>` ``, was moved below its table as plain text, as was a label row such as `Raw HTML:`. Both now stay in their rows. Not compiled. (audit viewright-007-5)
 - Answer text that arrived after a thought, a tool cell or a notice could be dropped from the view. `Transcript::append_stream` now extends the open answer of the turn past them, so they reach scrollback after the whole answer. Not compiled. (audit viewright-007-2)
+- Submitting a prompt waits at most 100 ms for the history file's lock, not a second. Not compiled.
+- Inserting a file path that has a space and a double quote into the prompt quotes it, with the quote escaped, so it stays one argument. Not compiled.
 
 ## 0.2.1
 

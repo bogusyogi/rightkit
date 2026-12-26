@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use crate::{Client, ClientConfig, ConnectError, HostExpectation, LICENSE_SNAPSHOT_METHOD};
+use crate::{
+    Client, ClientConfig, ConnectError, HostExpectation, ServiceError, LICENSE_SNAPSHOT_METHOD,
+};
 
 /// Why a snapshot was not acknowledged. The string is a short code, not a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,15 @@ impl std::fmt::Display for SnapshotDeliveryError {
 
 impl std::error::Error for SnapshotDeliveryError {}
 
+/// A connect failure is unreachable only when the service says trying again may work.
+fn connect_refusal(service: ServiceError) -> SnapshotDeliveryError {
+    if service.retryable {
+        SnapshotDeliveryError::Unreachable(service.code)
+    } else {
+        SnapshotDeliveryError::Refused(service.code)
+    }
+}
+
 /// Deliver `frame_b64` to the service `service` of app `app`, served by `daemon_executable`, and
 /// return the daemon's base64 acknowledgement. Blocks.
 ///
@@ -40,7 +51,7 @@ pub fn deliver_license_snapshot(
     let config = ClientConfig::new(service.to_string(), app);
     let expect = HostExpectation::executable(daemon_executable);
     let client = Client::connect_expecting(&config, &expect).map_err(|error| match error {
-        ConnectError::Service(service) => SnapshotDeliveryError::Unreachable(service.code),
+        ConnectError::Service(service) => connect_refusal(service),
         _ => SnapshotDeliveryError::Refused("host_identity".into()),
     })?;
     let outcome = match client.call(
@@ -56,4 +67,23 @@ pub fn deliver_license_snapshot(
     };
     drop(client);
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_permanent_connect_refusal_is_not_reported_as_unreachable() {
+        let refused = connect_refusal(ServiceError::new("unauthenticated", "no"));
+        assert_eq!(
+            refused,
+            SnapshotDeliveryError::Refused("unauthenticated".into())
+        );
+        let later = connect_refusal(ServiceError::retryable("service_unavailable", "later"));
+        assert_eq!(
+            later,
+            SnapshotDeliveryError::Unreachable("service_unavailable".into())
+        );
+    }
 }

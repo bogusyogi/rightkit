@@ -25,10 +25,18 @@ impl Layout {
     fn new() -> Self {
         use rightkit_agent_coding_tools::process_resource_authority as authority;
         let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
-        // Beside this test program: on macOS the sandbox lets git write to the temporary folders.
-        let program = std::env::current_exe().unwrap();
-        let scratch = tempfile::TempDir::new_in(program.parent().unwrap()).unwrap();
-        let root = scratch.path().canonicalize().unwrap().join("repo");
+        // On macOS the sandbox lets git write to the temporary folders, so there and on Linux this is
+        // beside the test program. On Windows git in the sandbox works on the system drive only
+        // (rightkit-sandbox 0.7.2, known limit), which the temporary folder is on.
+        let scratch = if cfg!(windows) {
+            tempfile::TempDir::new().unwrap()
+        } else {
+            let program = std::env::current_exe().unwrap();
+            tempfile::TempDir::new_in(program.parent().unwrap()).unwrap()
+        };
+        let root = rightkit_fs::canonicalize_plain(scratch.path())
+            .unwrap()
+            .join("repo");
         let (sub, linked) = (root.join("sub"), root.join("linked"));
         let no_hooks = scratch.path().join("no-hooks");
         std::fs::create_dir_all(&sub).unwrap();
@@ -251,6 +259,24 @@ async fn a_relative_named_path_is_returned_from_the_workspace() {
     assert!(Path::new(&place).join("sub/file.txt").is_file());
     let kept = cleanup_finished_subagent_worktree(text(&layout.root), &cleanup.unwrap()).await;
     assert_eq!(kept, None);
+}
+
+/// `canonicalize` answers with a `\\?\` path on Windows, which git refuses as a worktree.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_workspace_named_by_its_long_form_gets_its_worktree() {
+    let layout = Layout::new();
+    let long = PathBuf::from(format!(r"\\?\{}", layout.root.display()));
+    let named = long.join("named");
+    for wanted in [None, Some(named.as_path())] {
+        let (place, cleanup) = prepare(&long, "v", removed_afterwards(wanted))
+            .await
+            .unwrap();
+        assert!(Path::new(&place).starts_with(&layout.root), "{place}");
+        assert!(Path::new(&place).join("sub/file.txt").is_file());
+        let kept = cleanup_finished_subagent_worktree(text(&long), &cleanup.unwrap()).await;
+        assert_eq!(kept, None);
+    }
 }
 
 /// A link above the named folder is resolved once, so pointing it elsewhere later moves nothing.

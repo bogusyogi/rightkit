@@ -19,6 +19,7 @@
 //! to `PATH`) so tests can point executable discovery at a scratch directory
 //! without racing the process environment.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -472,12 +473,17 @@ pub fn resolve_profile(workspace_root: &Path, verified_paths: &[PathBuf]) -> Ver
         Ok(None) => {}
         Err(error) => profile.config_error = Some(error),
     }
+    // The interpreter depends only on the project root, so each root is probed once.
+    let mut interpreters: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     for path in verified_paths {
         if path.extension().and_then(|e| e.to_str()) != Some("py") {
             continue;
         }
         let project_root = find_python_project_root(path, workspace_root);
-        let interpreter = resolve_python_interpreter(&project_root, workspace_root);
+        let interpreter = interpreters
+            .entry(project_root.clone())
+            .or_insert_with(|| resolve_python_interpreter(&project_root, workspace_root))
+            .clone();
         profile.python_files.push(ResolvedPythonFile {
             path: path.clone(),
             project_root,

@@ -4,7 +4,7 @@
 //! `mode: disabled`), nothing is created on disk and there is no HTTP client.
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rightkit_credentials::Store;
 use rightkit_device::{credentials::CredentialStore, DeviceService};
@@ -42,11 +42,11 @@ impl LicenseRegistration {
 }
 
 /// The per-install device identity, opened on first use. A credential store that cannot be opened
-/// fails the licence calls that need the id, never the host's start.
+/// fails the licence calls that need the id, never the host's start; the next call tries again.
 struct DeviceOnFirstUse {
     store: Store,
     account: String,
-    service: OnceLock<Option<DeviceService<CredentialStore>>>,
+    service: Mutex<Option<DeviceService<CredentialStore>>>,
 }
 
 impl DeviceOnFirstUse {
@@ -54,29 +54,32 @@ impl DeviceOnFirstUse {
         Self {
             store,
             account: account.to_owned(),
-            service: OnceLock::new(),
+            service: Mutex::new(None),
         }
     }
 
-    fn service(&self) -> Result<&DeviceService<CredentialStore>, DeviceIdError> {
-        self.service
-            .get_or_init(|| {
-                CredentialStore::new(self.store.clone(), self.account.as_str())
-                    .ok()
-                    .map(DeviceService::new)
-            })
-            .as_ref()
-            .ok_or(DeviceIdError)
+    fn with_service<T>(
+        &self,
+        read: impl FnOnce(&DeviceService<CredentialStore>) -> Result<T, DeviceIdError>,
+    ) -> Result<T, DeviceIdError> {
+        let mut slot = self.service.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = CredentialStore::new(self.store.clone(), self.account.as_str())
+                .ok()
+                .map(DeviceService::new);
+        }
+        let service = slot.as_ref().ok_or(DeviceIdError)?;
+        read(service)
     }
 }
 
 impl DeviceIdSource for DeviceOnFirstUse {
     fn device_id(&self) -> Result<String, DeviceIdError> {
-        self.service()?.device_id()
+        self.with_service(|service| service.device_id())
     }
 
     fn device_id_hash(&self) -> Result<String, DeviceIdError> {
-        self.service()?.device_id_hash()
+        self.with_service(|service| service.device_id_hash())
     }
 }
 

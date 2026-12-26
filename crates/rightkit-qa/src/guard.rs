@@ -792,7 +792,18 @@ fn env_key_issues(keys: &[String], switches: Option<&str>) -> Vec<String> {
 /// against `switches.json`. For an input with none of those, the result equals [`validate`].
 pub fn validate_app(input: &AppContract) -> Vec<String> {
     let mut issues = validate(&input.contract);
-    let conf: Option<Value> = input.tauri_conf.and_then(|t| serde_json::from_str(t).ok());
+    let conf: Option<Value> = match input.tauri_conf {
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value) => Some(value),
+            Err(e) => {
+                issues.push(format!(
+                    "tauri.conf.json does not parse as JSON, so its devUrl, custom-protocol and window label cannot be checked: {e}"
+                ));
+                None
+            }
+        },
+        None => None,
+    };
     let dev_url = conf.as_ref().and_then(dev_url_of);
     if let Some(url) = &dev_url {
         issues.extend(custom_protocol_issue(input.contract.cargo_toml, url));
@@ -852,13 +863,16 @@ fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<
         let entry =
             entry.map_err(|e| Error(format!("cannot read directory {}: {e}", dir.display())))?;
         let path = entry.path();
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-        if is_dir {
+        // `file_type` does not follow links, so a symlinked `.rs` file outside `root` is skipped.
+        let file_type = entry.file_type().ok();
+        if file_type.is_some_and(|t| t.is_dir()) {
             if SKIPPED_SOURCE_DIRS.iter().any(|s| entry.file_name() == *s) {
                 continue;
             }
             collect_rust_files(root, &path, out)?;
-        } else if path.extension().is_some_and(|e| e == "rs") && path.is_file() {
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && file_type.is_some_and(|t| t.is_file())
+        {
             let rel = path.strip_prefix(root).unwrap_or(&path);
             let parts: Vec<_> = rel
                 .components()
@@ -1004,6 +1018,29 @@ rightkit-qa = { version = "0.10", features = ["control"] }
     }
 
     #[test]
+    fn a_tauri_conf_that_does_not_parse_is_an_issue_not_a_pass() {
+        let scripts = BTreeMap::new();
+        let env: Vec<String> = Vec::new();
+        let input = AppContract {
+            contract: ContractInput {
+                cargo_toml: ONE_BUILD_CARGO,
+                rust_source: "fn run() { rightkit_control::serve(); }",
+                package_scripts: &scripts,
+                backend: Backend::Control,
+            },
+            tauri_conf: Some(r#"{ "build": { "devUrl": "http://localhost:1420", } }"#),
+            declared_window_label: None,
+            declared_env_keys: &env,
+            switches: None,
+        };
+        let issues = validate_app(&input);
+        assert!(
+            issues.iter().any(|issue| issue.contains("tauri.conf.json")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
     fn a_release_script_that_names_qa_native_is_refused_whatever_the_shape() {
         let mut scripts = BTreeMap::new();
         scripts.insert(
@@ -1022,5 +1059,27 @@ rightkit-qa = { version = "0.10", features = ["control"] }
                 .any(|issue| issue.contains("must not enable qa-native")),
             "{issues:?}"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod source_walk_tests {
+    use super::*;
+
+    #[test]
+    fn a_symlinked_rust_file_outside_the_root_is_not_read() {
+        let base = std::env::temp_dir().join(format!("rk-guard-link-{}", std::process::id()));
+        let root = base.join("app");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.rs"), "fn secret_marker() {}\n").unwrap();
+        std::fs::write(root.join("src/lib.rs"), "fn visible() {}\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.rs"), root.join("src/link.rs")).unwrap();
+        let text = rust_sources_under(&root);
+        let _ = std::fs::remove_dir_all(&base);
+        let text = text.unwrap();
+        assert!(text.contains("fn visible()"), "{text}");
+        assert!(!text.contains("secret_marker"), "{text}");
     }
 }

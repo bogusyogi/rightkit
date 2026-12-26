@@ -50,7 +50,6 @@ pub use crate::failover::FailoverEvent;
 use crate::agent_providers::transport::{CompletionDelta, ProviderError};
 use crate::agent_providers::CompletedTurn;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -344,7 +343,7 @@ pub fn redact_json_value(v: &mut serde_json::Value) -> bool {
                     || lk.contains("apikey")
                     || lk.contains("authorization")
                     || lk.contains("bearer")
-                    || lk.contains("token")
+                    || is_token_credential(&lk, val)
                     || lk.contains("secret")
                     || lk.contains("password")
                     || lk.contains("credential")
@@ -375,6 +374,15 @@ pub fn redact_json_value(v: &mut serde_json::Value) -> bool {
         _ => {}
     }
     changed
+}
+
+/// Whether a key that names a token holds a credential. A number is a usage count (`max_tokens`),
+/// and an object under a plural key (`completion_tokens_details`) is read key by key.
+fn is_token_credential(lower: &str, value: &serde_json::Value) -> bool {
+    lower.contains("token")
+        && !value.is_number()
+        && !value.is_null()
+        && !(lower.contains("tokens") && value.is_object())
 }
 
 fn utf8_char_len(b: u8) -> usize {
@@ -486,20 +494,6 @@ pub fn load_header(scenario: &str) -> Result<CorpusHeader, CorpusError> {
     let header = parse_header_line(first, &ps, scenario)?;
     validate_header(&header, &ps, scenario)?;
     Ok(header)
-}
-
-#[allow(dead_code)]
-fn read_lines_after_header(path: &Path, ps: &str) -> Result<Vec<String>, CorpusError> {
-    let content = std::fs::read_to_string(path).map_err(|e| CorpusError::Io {
-        path: ps.to_string(),
-        source: e,
-    })?;
-    let mut lines = content.lines();
-    let _ = lines.next(); // header
-    Ok(lines
-        .filter(|l| !l.trim().is_empty())
-        .map(|s| s.to_string())
-        .collect())
 }
 
 pub fn load_deltas(scenario: &str) -> Result<Vec<CompletionDelta>, CorpusError> {
@@ -715,6 +709,35 @@ fn ensure_corpus_dir() -> Result<PathBuf, CorpusError> {
     Ok(dir)
 }
 
+/// Whether a scenario name is a plain file name, so recording stays inside the corpus directory.
+fn plain_scenario_name(scenario: &str) -> bool {
+    !scenario.is_empty() && !scenario.contains(['/', '\\']) && !scenario.contains("..")
+}
+
+fn record_path(dir: &Path, scenario: &str) -> Result<PathBuf, CorpusError> {
+    if !plain_scenario_name(scenario) {
+        return Err(CorpusError::Io {
+            path: scenario.to_string(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "scenario must be a plain file name",
+            ),
+        });
+    }
+    Ok(dir.join(format!("{scenario}.jsonl")))
+}
+
+/// A recorded error body with its secrets removed; a body that is not JSON is scanned as text.
+fn redact_error_body(body: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(mut parsed) => {
+            redact_json_value(&mut parsed);
+            serde_json::to_string(&parsed).unwrap_or_else(|_| redact_content_str(body))
+        }
+        Err(_) => redact_content_str(body),
+    }
+}
+
 pub fn record_deltas(
     scenario: &str,
     deltas: &[CompletionDelta],
@@ -722,7 +745,7 @@ pub fn record_deltas(
     model: Option<&str>,
 ) -> Result<(), CorpusError> {
     let dir = ensure_corpus_dir()?;
-    let path = dir.join(format!("{scenario}.jsonl"));
+    let path = record_path(&dir, scenario)?;
     let ps = path.display().to_string();
     let header = CorpusHeader {
         version: CORPUS_VERSION,
@@ -766,7 +789,7 @@ pub fn record_errors(
     model: Option<&str>,
 ) -> Result<(), CorpusError> {
     let dir = ensure_corpus_dir()?;
-    let path = dir.join(format!("{scenario}.jsonl"));
+    let path = record_path(&dir, scenario)?;
     let ps = path.display().to_string();
     let header = CorpusHeader {
         version: CORPUS_VERSION,
@@ -787,12 +810,7 @@ pub fn record_errors(
     for e in errors {
         let mut redacted = e.clone();
         if let Some(b) = redacted.body.as_mut() {
-            let mut bv: serde_json::Value = serde_json::Value::String(b.clone());
-            if redact_json_value(&mut bv) {
-                *b = bv.as_str().unwrap_or(REDACTED).to_string();
-            } else {
-                *b = redact_content_str(b);
-            }
+            *b = redact_error_body(b);
         }
         let line = CorpusErrorLine { error: redacted };
         out.push_str(
@@ -817,7 +835,7 @@ pub fn record_failover_events(
     model: Option<&str>,
 ) -> Result<(), CorpusError> {
     let dir = ensure_corpus_dir()?;
-    let path = dir.join(format!("{scenario}.jsonl"));
+    let path = record_path(&dir, scenario)?;
     let ps = path.display().to_string();
     let header = CorpusHeader {
         version: CORPUS_VERSION,
@@ -864,7 +882,7 @@ pub fn record_usage_rollups(
     model: Option<&str>,
 ) -> Result<(), CorpusError> {
     let dir = ensure_corpus_dir()?;
-    let path = dir.join(format!("{scenario}.jsonl"));
+    let path = record_path(&dir, scenario)?;
     let ps = path.display().to_string();
     let header = CorpusHeader {
         version: CORPUS_VERSION,
@@ -1088,7 +1106,8 @@ impl DeltaScript {
             Ok(deltas) => Self::from_deltas(name, deltas),
             Err(e) => {
                 eprintln!("WARN: DeltaScript '{name}' corpus load failed ({e}) — using fallback fixture; refresh with {CORPUS_ENV_RECORD}=1");
-                if is_record_mode() {
+                // Only a missing fixture is seeded; an existing one that failed to load is kept.
+                if is_record_mode() && !corpus_path(name).exists() {
                     let _ = record_deltas(name, &fallback, None, None);
                 }
                 Self::from_deltas(name, fallback)
@@ -1172,7 +1191,7 @@ impl DeltaScript {
                     index: 0,
                     id: None,
                     role: None,
-                    content: Some("\0xff\u{fe}".into()),
+                    content: Some("\0\u{ff}\u{fe}".into()),
                     reasoning_content: None,
                     tool_call_name: None,
                     tool_call_arguments_fragment: None,
@@ -1234,14 +1253,20 @@ impl DeltaScript {
         // Try to load from corpus; if present the deltas will be empty (error corpus).
         match load_deltas("auth_failure") {
             Ok(d) => Self::from_deltas("auth_failure", d),
-            Err(_) => Self::from_deltas("auth_failure", Vec::new()),
+            Err(e) => {
+                eprintln!("WARN: DeltaScript 'auth_failure' corpus load failed ({e}); no deltas");
+                Self::from_deltas("auth_failure", Vec::new())
+            }
         }
     }
     /// Rate-limit scenario — the provider returned 429 with Retry-After.
     pub fn rate_limit() -> Self {
         match load_deltas("rate_limit") {
             Ok(d) => Self::from_deltas("rate_limit", d),
-            Err(_) => Self::from_deltas("rate_limit", Vec::new()),
+            Err(e) => {
+                eprintln!("WARN: DeltaScript 'rate_limit' corpus load failed ({e}); no deltas");
+                Self::from_deltas("rate_limit", Vec::new())
+            }
         }
     }
     /// Context-overflow scenario — the provider rejected the request for
@@ -1249,7 +1274,12 @@ impl DeltaScript {
     pub fn context_overflow() -> Self {
         match load_deltas("context_overflow") {
             Ok(d) => Self::from_deltas("context_overflow", d),
-            Err(_) => Self::from_deltas("context_overflow", Vec::new()),
+            Err(e) => {
+                eprintln!(
+                    "WARN: DeltaScript 'context_overflow' corpus load failed ({e}); no deltas"
+                );
+                Self::from_deltas("context_overflow", Vec::new())
+            }
         }
     }
 
@@ -1322,18 +1352,14 @@ impl ReplayRecorder {
 /// transport; this harness just materializes a stable replay value from
 /// the script so tests can assert determinism.
 #[derive(Debug, Default)]
-pub struct ScriptedProducer {
-    states: Mutex<HashMap<String, usize>>,
-}
+pub struct ScriptedProducer;
 
 impl ScriptedProducer {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 
     pub fn produce(&self, script: &DeltaScript) -> CompletedTurn {
-        let mut states = self.states.lock().unwrap();
-        *states.entry(script.name.clone()).or_insert(0) += 1;
         CompletedTurn {
             text: script
                 .deltas
@@ -1879,5 +1905,42 @@ mod tests {
         }
         let rollups: Vec<UsageRollup> = lines_on_disk("two_turns");
         assert_eq!(rollups.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod redaction_scope_tests {
+    use super::*;
+
+    #[test]
+    fn usage_counts_are_not_redacted_as_tokens() {
+        let mut usage = serde_json::json!({"max_tokens": 100, "prompt_tokens": 7});
+        assert!(!redact_json_value(&mut usage));
+        assert_eq!(
+            usage,
+            serde_json::json!({"max_tokens": 100, "prompt_tokens": 7})
+        );
+
+        let mut credential = serde_json::json!({"access_token": "tok-123"});
+        assert!(redact_json_value(&mut credential));
+        assert_eq!(credential["access_token"], serde_json::json!(REDACTED));
+
+        let mut camel = serde_json::json!({"accessToken": "tok-123", "tokens": ["tok-456"]});
+        assert!(redact_json_value(&mut camel));
+        assert!(!camel.to_string().contains("tok-"), "{camel}");
+    }
+
+    #[test]
+    fn a_recorded_error_body_loses_its_token_key() {
+        let redacted = redact_error_body(r#"{"token":"tok-123"}"#);
+        assert!(!redacted.contains("tok-123"), "{redacted}");
+    }
+
+    #[test]
+    fn a_scenario_name_must_be_a_plain_file_name() {
+        assert!(plain_scenario_name("live_model_1700000000"));
+        assert!(!plain_scenario_name("..\\..\\x"));
+        assert!(!plain_scenario_name("../x"));
+        assert!(!plain_scenario_name(""));
     }
 }

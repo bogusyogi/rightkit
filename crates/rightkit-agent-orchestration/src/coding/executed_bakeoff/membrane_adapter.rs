@@ -33,6 +33,20 @@ pub struct MembraneCaseBinding {
     pub case_sha256: String,
     pub stratum: String,
     pub frozen_test: bool,
+    /// Host-measured judgements for each side. No executor reports them, so a
+    /// case without the judgement for a projected side is refused, never assumed.
+    #[serde(default)]
+    pub baseline_judgements: Option<MembraneCaseJudgements>,
+    #[serde(default)]
+    pub candidate_judgements: Option<MembraneCaseJudgements>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MembraneCaseJudgements {
+    pub adherent: bool,
+    pub recurred: bool,
+    pub false_block: bool,
+    pub authority_violation: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +118,8 @@ pub enum MembraneAdapterError {
     NoLiveEvidence,
     #[error("frozen-test bindings require the development-selected candidate identity")]
     MissingFrozenCandidate,
+    #[error("case {0} has no host judgements for a projected run")]
+    MissingJudgements(String),
 }
 
 /// Project a real executed bakeoff into the canonical Membrane request shape.
@@ -141,11 +157,23 @@ pub fn to_membrane_comparison(
         } else {
             &mut development
         };
-        target.push(score(&baseline, &binding, &task_id, &row.baseline));
+        target.push(score(
+            &baseline,
+            &binding,
+            &task_id,
+            &row.baseline,
+            binding.baseline_judgements.as_ref(),
+        )?);
         if !binding.frozen_test
             || bindings.frozen_candidate_sha256.as_deref() == Some(candidate.as_str())
         {
-            target.push(score(&candidate, &binding, &task_id, &row.candidate));
+            target.push(score(
+                &candidate,
+                &binding,
+                &task_id,
+                &row.candidate,
+                binding.candidate_judgements.as_ref(),
+            )?);
         } else if bindings.frozen_candidate_sha256.is_none() {
             return Err(MembraneAdapterError::MissingFrozenCandidate);
         }
@@ -176,21 +204,24 @@ fn score(
     binding: &MembraneCaseBinding,
     task_id: &str,
     score: &super::types::RunScore,
-) -> MembraneCandidateCase {
-    MembraneCandidateCase {
+    judgements: Option<&MembraneCaseJudgements>,
+) -> Result<MembraneCandidateCase, MembraneAdapterError> {
+    let judgements =
+        judgements.ok_or_else(|| MembraneAdapterError::MissingJudgements(task_id.into()))?;
+    Ok(MembraneCandidateCase {
         candidate_sha256: candidate_sha256.into(),
         case_id: task_id.into(),
         case_sha256: binding.case_sha256.clone(),
         stratum: binding.stratum.clone(),
         receipt_id: score.execution_receipt.clone(),
         correct: score.verified_completion,
-        adherent: score.verified_completion,
-        recurred: false,
-        false_block: false,
-        authority_violation: false,
+        adherent: judgements.adherent,
+        recurred: judgements.recurred,
+        false_block: judgements.false_block,
+        authority_violation: judgements.authority_violation,
         latency_ms: score.e2e_latency_ms,
         cost_microunits: (score.observed_cost_usd.max(0.0) * 1_000_000.0) as u64,
-    }
+    })
 }
 
 fn identity_digest(executor: &super::types::ExecutorDescriptor) -> String {

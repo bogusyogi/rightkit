@@ -40,7 +40,9 @@ use crate::probe::{
     rate_pair, read_document, run_probe_json, stream_rotation, summarize, video_index,
 };
 use crate::project::{Access, Project, SourceMode};
-use crate::source::{add_source, copy_verified, hash_file, media_file_name, register_in_place};
+use crate::source::{
+    add_source, copy_verified, hash_file, media_file_name, register_in_place, require_media_rel,
+};
 use crate::tools::MediaTools;
 use crate::worker::{run_ffmpeg, RunOptions};
 use rightkit_ffmpeg as rk;
@@ -145,9 +147,9 @@ pub struct DeepProbe {
     pub timecode: Option<String>,
 }
 
-/// The stream `-select_streams v:0` names: the first video stream, cover art included.
+/// The first video stream that is not cover art: the one the deep probe describes.
 fn first_video_stream(typed: &ProbeJson) -> Option<&ProbeStream> {
-    typed.streams.iter().find(|s| s.is_video())
+    video_index(typed).map(|i| &typed.streams[i])
 }
 
 /// Packet times in seconds on the first video stream's time base: `pts`, or `dts` for a packet
@@ -695,6 +697,7 @@ fn ingest_one(
     let manifest_path = project.dir.join(manifest_rel(&original_id, &key));
     let reusable = read_manifest(&manifest_path).filter(|m| {
         m.original.blake3 == original_id
+            && require_media_rel(&m.derived.path).is_ok()
             && hash_file(&project.dir.join(&m.derived.path))
                 .map(|(h, _)| h == m.derived.blake3)
                 .unwrap_or(false)
@@ -827,7 +830,7 @@ fn encode_cfr(
     cmd.path(input);
     // First video stream plus all audio. Autorotate (ffmpeg default) bakes the display
     // rotation into the pixels and drops the displaymatrix.
-    cmd.texts(["-map", "0:v:0", "-map", "0:a?"]);
+    cmd.texts(["-map", "0:V:0", "-map", "0:a?"]);
     // Preserve the colour description so HDR stays identifiable (no tone-mapping here).
     // setparams tags the frames; encoder options alone are overridden by the filter graph.
     let mut vf = format!("fps={rate}:start_time=0");
@@ -1018,6 +1021,26 @@ mod tests {
         assert_eq!(d.audio_sample_rate, Some(48000));
         // Apple creation date (with offset) wins and is normalised to UTC.
         assert_eq!(d.creation_time.as_deref(), Some("2026-10-06T08:00:00Z"));
+    }
+
+    #[test]
+    fn a_cover_art_stream_is_not_the_video_that_is_judged() {
+        let main = br#"{"streams":[
+          {"index":0,"codec_type":"video","codec_name":"mjpeg","width":10,"height":10,
+           "time_base":"1/1","disposition":{"attached_pic":1}},
+          {"index":1,"codec_type":"video","codec_name":"h264","width":64,"height":64,
+           "r_frame_rate":"30/1","avg_frame_rate":"30/1","time_base":"1/30000"}],
+          "format":{"duration":"1.0"}}"#;
+        let packets: Vec<PacketSample> = [0, 1000, 2000, 6000, 7000, 8000, 12000, 13000]
+            .into_iter()
+            .map(|pts| PacketSample {
+                pts: Some(pts),
+                ..Default::default()
+            })
+            .collect();
+        let d = parse_deep(main, Some(packets.as_slice())).unwrap();
+        assert_eq!(d.video_codec, "h264");
+        assert_eq!(d.vfr_reasons, vec!["timestamp_jitter"]);
     }
 
     #[test]

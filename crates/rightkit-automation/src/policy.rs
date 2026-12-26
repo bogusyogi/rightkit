@@ -445,10 +445,27 @@ impl MemoryIndicator {
     }
 }
 
+/// Records that could not be written to an evidence file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceLoss {
+    /// The first write error, as text.
+    pub first_error: String,
+    /// Records not written since the file was opened, the first one included.
+    pub lost_records: u64,
+}
+
 /// Append-only JSON-lines file.
-pub struct JsonlEvidence(Mutex<std::fs::File>);
+pub struct JsonlEvidence {
+    file: Mutex<std::fs::File>,
+    loss: Mutex<Option<EvidenceLoss>>,
+}
 
 impl JsonlEvidence {
+    /// What could not be written, or `None` while every record reached the file.
+    pub fn loss(&self) -> Option<EvidenceLoss> {
+        self.loss.lock().unwrap().clone()
+    }
+
     /// `path` must be absolute: evidence never lands relative to the working directory.
     pub fn open(path: &std::path::Path) -> std::io::Result<Self> {
         if !path.is_absolute() {
@@ -460,17 +477,30 @@ impl JsonlEvidence {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
-        Ok(JsonlEvidence(Mutex::new(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)?,
-        )))
+        Ok(JsonlEvidence {
+            file: Mutex::new(
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)?,
+            ),
+            loss: Mutex::new(None),
+        })
     }
 }
 impl EvidenceSink for JsonlEvidence {
     fn record(&self, r: &Receipt) {
-        let _ = writeln!(self.0.lock().unwrap(), "{}", r.to_json());
+        if let Err(e) = writeln!(self.file.lock().unwrap(), "{}", r.to_json()) {
+            let mut loss = self.loss.lock().unwrap();
+            if loss.is_none() {
+                eprintln!("evidence_write_failed {e}");
+            }
+            let entry = loss.get_or_insert_with(|| EvidenceLoss {
+                first_error: e.to_string(),
+                lost_records: 0,
+            });
+            entry.lost_records += 1;
+        }
     }
 }
 
@@ -606,5 +636,46 @@ mod tests {
         assert!(j.contains("\"tier_used\":\"semantic\""));
         assert!(j.contains("\"window_id\":9"));
         assert!(j.contains("\"snapshot\":null"));
+    }
+
+    #[test]
+    fn evidence_write_failures_are_counted_and_kept() {
+        let dir = std::env::temp_dir().join(format!("rk-evidence-loss-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("read-only.jsonl");
+        std::fs::write(&path, b"").unwrap();
+        // A handle opened without write access: every record write must fail.
+        let sink = JsonlEvidence {
+            file: Mutex::new(std::fs::File::open(&path).unwrap()),
+            loss: Mutex::new(None),
+        };
+        assert_eq!(sink.loss(), None);
+        let r = Receipt {
+            seq: 1,
+            session: "s1".into(),
+            ts_ms: 5,
+            pid: 3,
+            app_id: "a".into(),
+            window_id: None,
+            snapshot: None,
+            element: None,
+            action: "press".into(),
+            value: None,
+            attempts: Vec::new(),
+            tier_used: None,
+            frontmost_before: None,
+            frontmost_after: None,
+            focus_moved: false,
+            result: ResultKind::Done,
+            error: None,
+            lease: None,
+            denied_by: None,
+        };
+        sink.record(&r);
+        sink.record(&r);
+        let loss = sink.loss().expect("the lost records are kept");
+        assert_eq!(loss.lost_records, 2);
+        assert!(!loss.first_error.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

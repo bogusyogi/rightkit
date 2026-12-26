@@ -64,6 +64,9 @@ pub const MAX_UNIX_SOCKET_PATH: usize = 103;
 /// the endpoint of services that bind today.
 const IN_SUITE_PATH_LIMIT: usize = 100;
 
+/// Message of the broken-pipe error a closed or refusing named pipe reports on Windows.
+pub(crate) const PIPE_CLOSED: &str = "pipe closed";
+
 /// The endpoint for a service cannot be named within the OS socket path limit, even at the
 /// short fallback location. Names the offending path, its length and the limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -539,9 +542,10 @@ mod imp {
                 match res {
                     Ok(n) => Ok(n),
                     Err(e) => match code(&e) {
-                        ERROR_BROKEN_PIPE | ERROR_NO_DATA => {
-                            Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe closed"))
-                        }
+                        ERROR_BROKEN_PIPE | ERROR_NO_DATA => Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            super::PIPE_CLOSED,
+                        )),
                         ERROR_OPERATION_ABORTED => Err(io::Error::new(
                             io::ErrorKind::ConnectionAborted,
                             "operation cancelled",

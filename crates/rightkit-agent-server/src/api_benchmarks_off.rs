@@ -43,7 +43,8 @@ pub(crate) fn benchmark_openapi_response_schema(_method: &str, _path: &str) -> O
 pub(crate) async fn record_benchmark_history(
     _state: &DaemonState,
     _report: &rightkit_agent_orchestration::coding::BenchmarkReport,
-) {
+) -> Result<(), String> {
+    Ok(())
 }
 
 pub(crate) async fn benchmark_history_json(_state: &DaemonState) -> Value {

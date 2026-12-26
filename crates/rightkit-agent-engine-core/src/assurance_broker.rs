@@ -279,13 +279,12 @@ impl AssuranceBroker {
             return GateDecision::blocked("task contract has not been created");
         };
         let allowed = scope.iter().all(|item| {
-            contract.repository_scope.is_empty()
-                || contract.repository_scope.iter().any(|root| {
-                    rightkit_agent_coding_tools::read_file::path_is_within(
-                        std::path::Path::new(item),
-                        std::path::Path::new(root),
-                    )
-                })
+            contract.repository_scope.iter().any(|root| {
+                rightkit_agent_coding_tools::read_file::path_is_within(
+                    std::path::Path::new(item),
+                    std::path::Path::new(root),
+                )
+            })
         });
         if allowed {
             GateDecision::allow()
@@ -473,8 +472,11 @@ impl AssuranceBroker {
     }
 
     fn replay(&mut self) -> std::io::Result<()> {
-        let Ok(body) = fs::read_to_string(&self.path) else {
-            return Ok(());
+        // A ledger that is not there is empty; one that cannot be read is an error, never empty.
+        let body = match fs::read_to_string(&self.path) {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
         };
         // Close off a torn last line, or the next record would be written onto its end.
         if !body.is_empty() && !body.ends_with('\n') {
@@ -626,6 +628,25 @@ mod forged_ledger_tests {
             .unwrap();
         let last = AssuranceBroker::open(&path).unwrap();
         assert_eq!(last.contract().unwrap().task_id, "second");
+    }
+
+    #[test]
+    fn an_unreadable_ledger_is_an_error_not_an_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broker.jsonl");
+        std::fs::write(&path, [0xffu8, 0xfe, b'\n']).unwrap();
+        assert!(AssuranceBroker::open(&path).is_err());
+    }
+
+    #[test]
+    fn an_empty_repository_scope_allows_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broker.jsonl");
+        let mut broker = AssuranceBroker::open(&path).unwrap();
+        broker
+            .begin_task("s", "task", "trace", "request", Vec::new(), Vec::new())
+            .unwrap();
+        assert!(!broker.safety_gate(&["/etc/hosts".to_string()]).allowed);
     }
 
     #[test]

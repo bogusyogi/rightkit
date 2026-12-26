@@ -44,6 +44,9 @@ use crate::driver_host::cli_runtime::transports::process::{
 
 use super::HarnessError;
 
+/// The largest vendor stdout frame accepted, in bytes.
+const VENDOR_FRAME_LIMIT: usize = 64 * 1024 * 1024;
+
 /// Injected spawn seam: given the validated launch spec, build the vendor command (stdin and
 /// stdout piped, stderr null). The supervisor owns the spawn and the resulting child.
 pub type HarnessSpawner =
@@ -125,19 +128,19 @@ impl CliProcessIo for SupervisedStdio {
             .stdout
             .lock()
             .map_err(|_| CliRuntimeError::new("cli_process_lock", "stdout lock poisoned"))?;
-        // Vendor CLIs are trusted and emit large frames, so the line is uncapped.
+        // Vendor frames are large but finite: a line with no end must not grow memory forever.
         let mut buffer = Vec::new();
-        rightkit_sidecar::read_json_line::<_, Value>(
-            &mut *stdout,
-            &mut buffer,
-            rightkit_sidecar::UNCAPPED,
-        )
-        .map_err(|error| match error {
-            rightkit_sidecar::FrameError::Io(error) => {
-                CliRuntimeError::new("cli_process_read", error.to_string())
-            }
-            error => CliRuntimeError::new("cli_process_invalid_json", error.to_string()),
-        })
+        rightkit_sidecar::read_json_line::<_, Value>(&mut *stdout, &mut buffer, VENDOR_FRAME_LIMIT)
+            .map_err(|error| match error {
+                rightkit_sidecar::FrameError::Io(error) => {
+                    CliRuntimeError::new("cli_process_read", error.to_string())
+                }
+                rightkit_sidecar::FrameError::TooLarge { limit } => CliRuntimeError::new(
+                    "cli_process_frame_too_large",
+                    format!("vendor frame exceeds {limit} bytes"),
+                ),
+                error => CliRuntimeError::new("cli_process_invalid_json", error.to_string()),
+            })
     }
 
     fn shutdown(&self) -> Result<(), CliRuntimeError> {

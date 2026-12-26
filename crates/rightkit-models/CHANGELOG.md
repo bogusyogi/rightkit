@@ -3,6 +3,7 @@
 ## 0.7.11
 
 - Security (not compiled): the grant host pin, the download-rewrite base and the dev loopback allowance read URLs with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
+- Moving a model folder to another volume refuses a link that points back at a folder holding it, instead of copying without end. Not compiled.
 
 ## 0.7.10
 

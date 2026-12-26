@@ -21,7 +21,7 @@ pub const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) fn cache_child(parent: &StateDir, name: &str) -> rightkit_fs::Result<StateDir> {
     #[cfg(windows)]
     {
-        StateDir::create(&parent.path().join(name))
+        rightkit_fs::transient::retry_transient_fs(|| StateDir::create(&parent.path().join(name)))
     }
     #[cfg(not(windows))]
     {
@@ -240,7 +240,8 @@ impl SourceCache {
     }
 
     fn open_available(root: &Path, max_bytes: u64) -> io::Result<Self> {
-        let pinned_root = StateDir::create(root).map_err(io::Error::other)?;
+        let pinned_root = rightkit_fs::transient::retry_transient_fs(|| StateDir::create(root))
+            .map_err(io::Error::other)?;
         let (cache, lease, objects, mode) = match FileLock::acquire(
             &root.join("LOCK"),
             &LockOptions::default().labeled("legion-audit-source-cache"),

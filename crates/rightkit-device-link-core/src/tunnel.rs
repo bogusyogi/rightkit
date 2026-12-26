@@ -50,8 +50,12 @@ pub fn accept_with_token(
         match listener.accept() {
             Ok((tcp, _)) => {
                 let mut line = vec![0u8; token.len() + 1];
+                // A silent client cannot hold the loop past the accept deadline.
+                let token_wait = deadline
+                    .saturating_duration_since(Instant::now())
+                    .clamp(Duration::from_millis(1), TOKEN_READ_WAIT);
                 let proven = tcp.set_nonblocking(false).is_ok()
-                    && tcp.set_read_timeout(Some(TOKEN_READ_WAIT)).is_ok()
+                    && tcp.set_read_timeout(Some(token_wait)).is_ok()
                     && (&tcp).read_exact(&mut line).is_ok()
                     && line[token.len()] == b'\n'
                     && rightkit_crypto::ct_eq(&line[..token.len()], token.as_bytes());

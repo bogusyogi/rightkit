@@ -1,6 +1,54 @@
 # Changelog
 
 ## Unreleased
+- **Fixed**: a dependent whose stored facts are missing is counted in `skippedDependentRepairs` and the refresh reads `state: stale`, instead of being dropped silently. Not compiled.
+
+- **Fixed**: a graph store locked past its busy timeout answers `blueprint_store_busy` (retryable) instead of `blueprint_store_corrupt`. Not compiled.
+
+- **Fixed**: `findings.get` names why a `baselineGeneration` could not be used in its `delta.reason`; `unknown` stays `true`. Not compiled.
+
+- **Fixed**: `read` refuses a file over 8 MiB with `blueprint_read_too_large`, and `explore` leaves the body of such a file out, instead of loading it whole. Not compiled.
+
+- **Fixed**: a single line over the byte cap is dropped and the truncation receipt is kept. Not compiled.
+
+- **Fixed**: `neighbors` and `impact` cursors bind `maxNodes` and `maxEdges`, so a cursor from another cap is refused; cursors issued before this change are refused too. Not compiled.
+
+- **Fixed**: export Mermaid labels are redacted, and an unparsable node is reported as a `malformed_node` omission. Not compiled.
+
+- **Fixed**: structural frontiers past 10,000 are counted in `frontiersOmitted`, and a long edge id keeps a distinct frontier id. Not compiled.
+
+- **Fixed**: duplicate findings of one import get distinct fingerprints; a baseline that held such a duplicate sees its second copy as new once. Not compiled.
+
+- **Breaking:** `StructuralIntelligenceSummary` has a new public field, `frontiers_omitted`; struct literals of it must add the field. Not compiled.
+
+- **Fixed** (doc truth): a flag or a `workspace` word after `pnpm`, `npm` or `yarn` no longer reports a missing script. Not compiled.
+
+- **Fixed** (gate): a language with no oracle fixture fails the edge gate instead of passing it. Not compiled.
+
+- **Fixed**: an incremental refresh fails when its scope-skip record cannot be written, instead of reporting success. Not compiled.
+
+
+- **Fixed**: repair commands quote an out directory or root that holds spaces or shell characters. Not compiled.
+
+- **Fixed**: concurrent `export --format html` requests no longer share one temp file. Not compiled.
+
+- **Fixed**: SARIF locations are percent-encoded URI references. Not compiled.
+
+- **Fixed**: a panicking operation no longer blocks identical later requests until restart. Not compiled.
+
+- **Fixed**: a named snapshot that cannot be read is reported on stderr when a store is set aside. Not compiled.
+
+- **Fixed**: a document projection for an older generation is refused inside its transaction. Not compiled.
+
+- **Fixed**: a corrupt stored manifest is an error, not a panic or a null manifest. Not compiled.
+
+- **Fixed**: `process.exit(` is no longer a test disablement, and a problem with an empty code is not covered by a coded marker. Not compiled.
+
+- **Fixed**: a file's extension is read from its name, not from a dotted directory. Not compiled.
+
+- **Fixed**: test recommendations past 5000 test edges report an `edge_ceiling` omission and `truncated`. Not compiled.
+
+- **Fixed**: a tab or newline in a node path no longer splits a tabular row. Not compiled.
 
 - **Fixed** (not compiled): on a slow machine `status` could say stale and name no file. The changed files are now listed by fewer git reads, run side by side.
 
@@ -13,6 +61,11 @@
 - The candidate ceiling follows the contract's `u64`. Not compiled. (RightKit audit.)
 - **Security and disk, not compiled:** `text_verbs::grep` passes on only listed search flags (`-nO<cmd>`, `--open-files-in=<cmd>`, `-L`, `-z`, `-f`, `-r` are refused); set-aside `graph.db.corrupt-*` stores are deleted like `replaced-*` ones, also in `<repo>/.agent/graph`; retiring a legacy graph moves its named snapshots to the current store or keeps it; a graph nothing names is pruned after 90 idle days.
 - Fixed, not compiled: `generate-docs --write` never read the phase 2 understanding, so after `phase2 seal` the architecture document still said no components were synthesized and replaced an earlier file that had them. It now reads that understanding for the same source generation. Not compiled.
+- A dotted document claim no longer matches a longer qualified name that only ends in the same characters. Not compiled.
+- A one-file refresh looks up every distinct capitalised name, so inheritance edges from later names are kept. Not compiled.
+- Standard skeletonization stubs an impl block that the task text does not name, instead of keeping it whole. Not compiled.
+- Architecture changes views no longer load every indexed path into memory. Not compiled.
+- The graph request cache evicts its oldest result first. Not compiled.
 
 ## 0.5.0
 - Fixed: `changes --treeish` passed a value such as `--output=<file>` to git, which replaced that file; a base or head shaped like an option is refused. Not compiled.
@@ -242,6 +295,7 @@ Blueprint package 01 (indexed read path), engine items 01.3, 01.5, 01.9 and the 
 
 ## Unreleased
 
+- **Fixed**: a build killed before its schema was committed left a store file that every later build refused as corrupt. The store is set aside and built again.
 - Additive: `GenerateDocsOptions::dry_run` (also `docsDryRun` on the `build` request's input). A docs build with `dry_run` writes nothing, deletes nothing and creates no folder, and returns `mode: "dry_run"` with `GenerateDocsResult::plan`: for each file a real run would touch, in its order (the two docs, or the two `.agent/docs` fallbacks after a `docs_conflict`, whose `conflicts` and `fallback` are filled as in a real run; the README when the pointer is kept; `START-HERE.md` when it would be retired), a `DocAction` of `Created`, `Changed` (the bytes differ), `Unchanged` (the bytes are identical) or `Removed`. The README pointer's text is now built by one private function shared with `maintain_readme_pointer`, which behaves as before. A struct literal of `GenerateDocsOptions` or `GenerateDocsResult` written outside this crate needs `..Default::default()` (both implement `Default`). `docsResult` of the `build` response gains `plan` (empty unless a dry run). No version bump.
 - `status` (and `db-status`) no longer fail with `blueprint_oversized` when the response is over its byte ceiling and no receipt listing is left to shrink (ME-5 step 3). The response is trimmed to the ceiling the way other operations already are: the largest collections are halved and each cut is recorded as a `byte_ceiling` omission with its count, then `sourceObservation`, `freshnessReceipt` and `detail` are cut if they are still too large (a long string is halved, anything else becomes `null`, each recorded in `omissions`). The result carries `truncated: true` and `byteCeiling`. The limit values are unchanged; a response that still cannot fit after every cut returns the same error as before. Receipt listings still shrink first, with their `...Count` and `...Omitted` counters. For Pulse, which pins `rightkit-repo-graph =0.3.0` (the published version; this source is 0.3.2): the change reaches Pulse only after the next publish of this crate, and Pulse then raises the pin to that version.
 - Written, not yet compiled. No unit tests, per the 2026-11-03 rule.

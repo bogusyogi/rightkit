@@ -3,10 +3,8 @@
 //! decomposition map (ra-020): pure decision logic, no `RoutesState`
 //! dependency.
 //!
-//! Re-implemented (not re-used) from `rightkit_agent_coding_tools::browser_fetch::ssrf_guard_reject_reason`
-//! because the guard is `pub(crate)` inside `rightkit_agent_coding_tools`; re-using it
-//! from the standalone fragment would require widening the crate boundary,
-//! which is out of scope. The policy is the same: loopback-permit /
+//! Delegates to `rightkit_agent_coding_tools::browser::browser_navigation_reject_reason_with_allowlist`,
+//! the SSRF guard the browser tool and this workspace both use: loopback-permit /
 //! metadata-host-block / DNS-resolve-private-target-reject.
 
 use axum::http::StatusCode;

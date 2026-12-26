@@ -191,7 +191,9 @@ pub(crate) fn catalog(
             path,
             title,
             summary,
-            keywords: serde_json::from_str(&keywords_json).unwrap_or_default(),
+            // The column is written as a JSON array; a row that is not one is a fault, not an empty list.
+            keywords: serde_json::from_str(&keywords_json)
+                .map_err(|error| format!("ledger_skill_keywords_invalid: {error}"))?,
             revision,
             content_hash,
             ledger_generation: generation,

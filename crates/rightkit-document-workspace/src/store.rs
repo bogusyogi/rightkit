@@ -319,13 +319,20 @@ impl Db {
         format: &str,
     ) -> rusqlite::Result<()> {
         let conn = self.conn();
-        conn.execute(
+        // Insert and prune are one unit, as in record_recent, so the table never exceeds its cap.
+        let tx = rightkit_db::write_txn_unchecked(&conn).map_err(Self::to_sqlite)?;
+        tx.execute(
             "INSERT INTO recent_files (path, display_name, format, opened_at, last_view, view_meta)
              VALUES (?1, ?4, ?5, ?6, ?2, ?3)
              ON CONFLICT(path) DO UPDATE SET last_view = excluded.last_view, view_meta = excluded.view_meta",
             rusqlite::params![path, last_view, view_meta, display_name, format, now()],
         )?;
-        Ok(())
+        tx.execute(
+            "DELETE FROM recent_files WHERE path NOT IN (
+                SELECT path FROM recent_files ORDER BY opened_at DESC LIMIT 200)",
+            [],
+        )?;
+        tx.commit()
     }
 
     /// Restored view state is advisory: a document must still open when it can't be read, so this
@@ -348,9 +355,8 @@ impl Db {
             )
             .unwrap_or_else(|err| {
                 if !matches!(err, rusqlite::Error::QueryReturnedNoRows) {
-                    eprintln!(
-                        "rightkit-document-workspace: could not read view state for {path}: {err}"
-                    );
+                    // The path is left out: logs are a copy outside the database the purge covers.
+                    eprintln!("rightkit-document-workspace: could not read view state: {err}");
                 }
                 ViewState::default()
             });
@@ -451,6 +457,17 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn saving_view_state_keeps_the_recent_list_at_its_cap() {
+        let dir = TempDir::new();
+        let (db, _) = Db::open_path(&dir.0.join("state.db")).unwrap();
+        for n in 0..201 {
+            db.save_view_state(&format!("/docs/{n}.md"), "reading", None, "name", "md")
+                .unwrap();
+        }
+        assert!(db.list_recent(1000).unwrap().len() <= 200);
     }
 
     /// The open and purge contracts that have no E2E surface, in one case: (1) an unreadable

@@ -564,9 +564,10 @@ pub fn rotate_pages(source: &[u8], pages: &[u32], degrees: i32) -> Result<Vec<u8
             .and_then(|o| o.as_dict().ok())
             .map(|page| resolve_rotation(&doc, page))
             .unwrap_or(0);
-        let next = (current + degrees).rem_euclid(360);
+        // Added in 64 bits: a large multiple of 90 must not overflow the 32-bit sum.
+        let next = (i64::from(current) + i64::from(degrees)).rem_euclid(360);
         if let Ok(Object::Dictionary(page)) = doc.get_object_mut(id) {
-            page.set("Rotate", Object::Integer(i64::from(next)));
+            page.set("Rotate", Object::Integer(next));
         }
     }
     finish(doc, &all, &HashSet::new(), None)
@@ -813,6 +814,16 @@ mod tests {
         assert_eq!(rotation(&once, 1), 90);
         assert_eq!(rotation(&once, 2), 0);
         assert_eq!(rotation(&twice, 1), 0);
+    }
+
+    #[test]
+    fn rotate_by_a_huge_multiple_of_90_does_not_overflow() {
+        let source = numbered(2, false, false);
+        let once = rotate_pages(&source, &[1], 90).unwrap();
+        let huge = rotate_pages(&once, &[1], 2_147_483_610).unwrap();
+        let doc = load_pdf(&huge).unwrap();
+        let id = doc.get_pages()[&1];
+        assert_eq!(resolve_rotation(&doc, doc.get_dictionary(id).unwrap()), 180);
     }
 
     #[test]

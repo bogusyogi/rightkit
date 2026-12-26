@@ -1,12 +1,14 @@
 //! In-memory Okapi BM25 ranking over documents the caller holds, for when no FTS5 table exists.
 //!
-//! Tokens are maximal runs of Unicode alphanumeric characters, lower-cased. Each query term
+//! Tokens are maximal runs of Unicode alphanumeric characters, case-folded like the matcher. Each query term
 //! counts once. `score = idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / avg_len))` with
 //! `idf = ln(1 + (N - n + 0.5) / (n + 0.5))`. Hits sort by score, highest first, then by id, so
 //! equal scores always come back in the same order.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+
+use crate::fold::fold;
 
 /// Default term-frequency saturation.
 pub const DEFAULT_K1: f64 = 1.2;
@@ -53,16 +55,18 @@ pub struct Bm25Index {
     k1: f64,
     b: f64,
     docs: Vec<Doc>,
+    /// The ids in `docs`, so a duplicate is found without a scan.
+    ids: HashSet<String>,
     /// Number of documents each term appears in.
     df: HashMap<String, usize>,
     total_len: usize,
 }
 
-/// Lower-case Unicode alphanumeric runs of `text`.
+/// Case-folded Unicode alphanumeric runs of `text`, folded as the matcher folds them.
 pub fn tokenize(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
-        .map(str::to_lowercase)
+        .map(fold)
 }
 
 impl Default for Bm25Index {
@@ -71,6 +75,7 @@ impl Default for Bm25Index {
             k1: DEFAULT_K1,
             b: DEFAULT_B,
             docs: Vec::new(),
+            ids: HashSet::new(),
             df: HashMap::new(),
             total_len: 0,
         }
@@ -104,7 +109,7 @@ impl Bm25Index {
     /// never score.
     pub fn insert(&mut self, id: impl Into<String>, text: &str) -> Result<(), Bm25Error> {
         let id = id.into();
-        if self.docs.iter().any(|d| d.id == id) {
+        if self.ids.contains(&id) {
             return Err(Bm25Error::DuplicateId(id));
         }
         let mut terms: HashMap<String, u32> = HashMap::new();
@@ -117,6 +122,7 @@ impl Bm25Index {
             *self.df.entry(term.clone()).or_insert(0) += 1;
         }
         self.total_len += len;
+        self.ids.insert(id.clone());
         self.docs.push(Doc { id, len, terms });
         Ok(())
     }
@@ -127,6 +133,7 @@ impl Bm25Index {
             return false;
         };
         let doc = self.docs.remove(pos);
+        self.ids.remove(&doc.id);
         for term in doc.terms.keys() {
             if let Some(count) = self.df.get_mut(term) {
                 *count -= 1;

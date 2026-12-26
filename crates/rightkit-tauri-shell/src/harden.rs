@@ -218,7 +218,7 @@ mod windows_impl {
     }
 
     /// WebView2 side of the same policy. NOT compiled on this (macOS) host: compile and verify on
-    /// the Windows agent with `rustright cargo check -p rightkit-tauri-shell` (see API.md).
+    /// the Windows agent through gate (`gate build`).
     pub fn apply<R: Runtime>(webview: &Webview<R>, h: &Hardening, decision: WebviewDecision) {
         let h = h.clone();
         let content = decision != WebviewDecision::Deny;

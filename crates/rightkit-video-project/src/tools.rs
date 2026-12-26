@@ -1,7 +1,5 @@
 //! ffmpeg/ffprobe resolution. Only the engine bundle's `<resource_dir>/runtime/`
-//! is ever used. Test-mode builds additionally honour `CUTRIGHT_FFMPEG` /
-//! `CUTRIGHT_FFPROBE` so development can run before the editing ffmpeg is
-//! bundled; release builds compile that path out.
+//! is ever used.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

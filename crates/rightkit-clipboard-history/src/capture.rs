@@ -329,11 +329,12 @@ fn read(change: &Change) {
         return;
     }
     let source = source_of(change);
-    if let Some(app) = &source {
-        let id = app.id.to_ascii_lowercase();
-        if host::excluded_apps().contains(&id) {
-            return;
-        }
+    let excluded = host::excluded_apps();
+    match &source {
+        Some(app) if excluded.contains(&app.id.to_ascii_lowercase()) => return,
+        // It may come from an app the user excluded, so it is not kept.
+        None if !excluded.is_empty() => return,
+        _ => {}
     }
     // Everything is copied out while the clipboard is open, and nothing is hashed or written
     // until it is closed again.

@@ -9,11 +9,20 @@ use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudflareConfig {
     pub api_token: String,
     pub account_id: String,
+}
+
+impl std::fmt::Debug for CloudflareConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudflareConfig")
+            .field("api_token", &"<redacted>")
+            .field("account_id", &self.account_id)
+            .finish()
+    }
 }
 
 pub struct CloudflareTool;
@@ -334,6 +343,17 @@ mod tests {
     fn required_rejects_blank_values() {
         let args = json!({"project": "  "});
         assert!(required(&args, "project").is_err());
+    }
+
+    #[test]
+    fn debug_format_hides_the_api_token() {
+        let config = CloudflareConfig {
+            api_token: "tok-secret-value".into(),
+            account_id: "acct-1".into(),
+        };
+        let text = format!("{config:?}");
+        assert!(!text.contains("tok-secret-value"), "{text}");
+        assert!(text.contains("acct-1"), "{text}");
     }
 }
 

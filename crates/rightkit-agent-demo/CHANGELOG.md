@@ -5,6 +5,13 @@
 - Requires `rightkit-automation` 0.7.15, the first with `ResultKind::Unconfirmed`, and names the `rightkit-fs` features it uses. Not compiled.
 - A test for the systems without the demo: the crate builds and links there. Not compiled.
 
+- **Fixed**: `demo_bundle_reveal` runs its blocking reveal off the async runtime. Not compiled.
+- **Fixed**: quit and close chords are refused by key and modifier set (`command+q`, `cmd+shift+q`, `control+w`). Not compiled.
+- **Fixed**: a demo enable that fails to save stops the service again, so the service runs only when the flag is on. Not compiled.
+- **Fixed**: two overlapping person sessions cannot disarm the first one's kill hotkey. Not compiled.
+- **Fixed**: a transient recording status error no longer ends monitoring. Not compiled.
+- **Fixed**: a recorded input that a step did not complete is no longer written as a permission denial unless a gate refused it. Not compiled.
+
 ## 0.2.2
 
 - `rightkit-tauri-shell` 0.9.0. Not compiled.

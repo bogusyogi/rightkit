@@ -93,7 +93,11 @@ impl ModelRegistry {
     /// Return all routes, sorted by priority (lowest first).
     pub fn routes_by_priority(&self) -> Vec<&ModelRoute> {
         let mut routes: Vec<&ModelRoute> = self.routes.values().collect();
-        routes.sort_by_key(|r| r.priority);
+        routes.sort_by(|a, b| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| a.name.cmp(&b.name))
+        });
         routes
     }
 }
@@ -121,6 +125,21 @@ mod tests {
         assert_eq!(route.name, "claude-opus-4-8");
         assert_eq!(route.provider, "anthropic");
         assert_eq!(route.priority, 0);
+    }
+
+    #[test]
+    fn routes_of_equal_priority_come_back_sorted_by_name() {
+        let mut reg = ModelRegistry::new();
+        reg.register(sample_route("zeta", 1));
+        reg.register(sample_route("alpha", 1));
+        reg.register(sample_route("mid", 0));
+
+        let names: Vec<&str> = reg
+            .routes_by_priority()
+            .iter()
+            .map(|route| route.name.as_str())
+            .collect();
+        assert_eq!(names, ["mid", "alpha", "zeta"]);
     }
 
     #[test]

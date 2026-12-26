@@ -1,7 +1,25 @@
 # Changelog
 
-## 0.3.11
+## 0.4.0
 
+- **Breaking:** `PdfEditError` has new variants `FileNotFound` and `FileNotReadable`; a source that is missing or may not be read is refused as `file_not_found` or `file_not_readable`, not as malformed content. Other read failures are unchanged. Not compiled.
+- Fixed: a commit whose target has a name that is not valid UTF-8 (a hard link) refuses a source another program changed after staging, instead of overwriting it. Not compiled.
+- Fixed: Add Text refuses an anchor, size or colour that cannot be stored as a PDF number, instead of writing an infinite operand. Not compiled.
+- Fixed: Add Text on a page with no content stream works; the page is blank, not malformed. Not compiled.
+- Fixed: a replacement that needs a gap inside a quote operator is reported as unsupported, not as a missing space glyph. Not compiled.
+- Fixed: a system font listed by the picker resolves back to its own face when its first family name is not English. Not compiled.
+- Fixed: a JPEG in a CMYK or palette colour space is refused before decoding; an image whose soft mask cannot be decoded is refused, not drawn opaque. Not compiled.
+- Fixed: rotating a page by a very large multiple of 90 degrees no longer overflows. Not compiled.
+- Fixed: a font with more than 65535 distinct glyphs in one write is refused instead of writing malformed codes. Not compiled.
+- Fixed: a malformed /W entry marks the font's widths incomplete, so later widths are not treated as read. Not compiled.
+- Fixed: redaction keeps the indirect number, boolean and name entries of a marked-content property list; entries that can hold text are still removed. Not compiled.
+- Fixed: the searchable-layer check confirms the layer itself, not only the font name in the page. Not compiled.
+- Fixed: save-flow diagnostics no longer carry the text of an edit. Not compiled.
+- Fixed: a key typed in a webview is no longer passed to the claim hook. Not compiled.
+- Fixed: a page whose lenient parse follows a failed strict parse uses its token budget once. Not compiled.
+- Fixed: expired save tokens are removed on the next save, so candidate bytes do not accumulate. Not compiled.
+- Changed: scanned-page classification, page selection, glyph numbering, image downsampling, font listing and form filling no longer do quadratic work or hold extra copies of the document. Not compiled.
+- Security (not compiled): the text a redaction removed is dropped from memory once the saved file is checked.
 - Known limit: the check after a redaction refuses a font whose codes all read as nothing; a font that reads some of the codes it shows and not others is still read in part.
 - Security (not compiled): redaction read an annotation or soft-mask font it could not decode as no text and reported success. The check now refuses, naming the page and font (`RedactError::UnreadableFont`, a new variant).
 - Security (not compiled): redaction read a font whose dictionary has no `/Type` as no text, so a removed phrase drawn in it stayed in an annotation appearance. Its codes are read.
@@ -41,6 +59,17 @@
 - A file is checked only with the removed text: `verify_redacted_against` and `host::redact_apply::verify_saved_against`. `verify_redacted` and `verify_saved` keep their signatures, are deprecated and return `NeedsRemovedText`. `host::save_flow::verify_redacted_file` checks only a candidate prepared by the same process and refuses any other file.
 - New: `RedactOutcome::removed_text`, `RemovedText`, `RedactReport::signatures_invalidated`; `RedactError` has `UnreadableStream`, `UnsupportedFont`, `UnsupportedImage`, `ImageBudget`, `FieldRepeats`, `NeedsRemovedText`, `ClipInUse` and `HiddenContent`. The `redact` feature now needs `subsetter`, `ttf-parser` and `image`.
 - **Redact again, from the original, any file made with an earlier version.**
+- Fixed: a PDF text extraction that runs past 60 seconds returns a timeout instead of holding its caller; the parser thread is not stopped. **Breaking:** `ExtractError` has a new `TimedOut` variant. Not compiled.
+- Fixed: each system font face is read once and every resolve shares its bytes. **Breaking:** `ResolvedPdfFont::bytes` is `Arc<[u8]>`, not `Vec<u8>`. Not compiled.
+- Fixed: two non-Latin system families get different catalog ids and resolve to their own faces; ids saved before this still resolve. Non-Latin family ids change in the list. Not compiled.
+- Fixed: a `SaveHost` that implements only `write` refuses a save over its source instead of overwriting a file another program changed. **Breaking:** such a host must override `write_over`. Not compiled.
+- Fixed: a view the backend cannot release off the main thread stays tracked as parked and is not counted as released. Not compiled.
+- A save through the app's commit path now refuses a second save that would overwrite the first through a hard link. Not compiled.
+- Wrapping a long multiline form value no longer re-measures each line from its start. Not compiled.
+- The optimizer now follows nested form XObjects to 8 levels, as the text reader and the scanner do (it was 12). Not compiled.
+- An annotation whose rectangle holds a non-finite number is now treated as inside the marks and removed, instead of being kept. Not compiled.
+- Whole-word find on a dense page converts each page's text once per search instead of once per match. Not compiled.
+- A reopened PDF view no longer reports a thumbnail panel that has no rail on screen; the panel returns with the next update. Not compiled.
 
 ## 0.3.10
 

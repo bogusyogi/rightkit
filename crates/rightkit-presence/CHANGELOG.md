@@ -3,6 +3,7 @@
 ## 0.1.3
 
 - Fix (macOS): the presence polling thread releases what each look at the window list left behind. It runs as long as the app, without a release pool of its own.
+- A Slack, Teams, Lark or Webex window counts as a meeting by its title; when macOS withholds titles, a Teams, Zoom, Webex or Lark window still counts and Slack does not. Not compiled.
 
 ## 0.1.2
 

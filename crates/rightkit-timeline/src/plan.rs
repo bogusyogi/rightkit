@@ -1,7 +1,8 @@
 //! Render plan compiler: timeline -> typed, encoder-agnostic plan.
 //!
-//! The plan is plain data. It contains no paths, presets, or encoders; those are
-//! bound later by [`crate::ffmpeg`]. All counts of frames come from the timeline's
+//! The plan is plain data. It names no presets or encoders; those are bound later by
+//! [`crate::ffmpeg`]. The one path it carries is the room-tone WAV ([`RoomToneBed`]).
+//! All counts of frames come from the timeline's
 //! shared rounding rule.
 
 use serde::{Deserialize, Serialize};
@@ -288,7 +289,12 @@ pub fn compile(tl: &Timeline) -> Result<RenderPlan, TimelineError> {
     let fps = tl.fps;
     let head_frames = tl.card_frames(CardSlot::Opening);
     let tail_frames = tl.card_frames(CardSlot::Ending);
-    let total_frames = head_frames + programme_frames + tail_frames;
+    let total_frames = head_frames
+        .checked_add(programme_frames)
+        .and_then(|sum| sum.checked_add(tail_frames))
+        .ok_or_else(|| {
+            TimelineError::InvalidRange("cards".into(), "frame count overflows".into())
+        })?;
     // Programme time moves after the opening cards. Music moves with it unless an
     // opening card carries the bed, which then runs straight through the card.
     let shift = fps.frame_to_ticks(head_frames);

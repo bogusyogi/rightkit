@@ -701,25 +701,40 @@ pub fn claude_plugin_dirs() -> Vec<PathBuf> {
 /// The same, in the Claude config folder `config`. The file is
 /// `{"version": 2, "plugins": {"<name>@<marketplace>": [{"installPath": …}]}}`.
 pub fn claude_plugin_dirs_in(config: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(installed_plugins_path(config)) else {
+    // The same reading as `claude_plugin_health`: a linked list is not this profile's own.
+    let listed = installed_plugins_path(config);
+    if resolves_outside(config, &listed).is_some() {
         return Vec::new();
-    };
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
+    }
+    let Some(installed) = read_json(&listed) else {
         return Vec::new();
     };
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(plugins) = root["plugins"].as_object() {
-        for (key, installs) in plugins {
-            if key.split('@').next() != Some(brand().plugin_id.as_str()) {
-                continue;
-            }
-            for install in installs.as_array().into_iter().flatten() {
-                if let Some(path) = install["installPath"].as_str().map(PathBuf::from)
-                    && path.is_dir()
-                    && !dirs.contains(&path)
-                {
-                    dirs.push(path);
-                }
+    for (key, installs) in installed["plugins"].as_object().into_iter().flatten() {
+        let Some(marketplace) = key.strip_prefix(&format!("{}@", brand().plugin_id)) else {
+            continue;
+        };
+        // An entry's folder is its install folder when that exists, else the marketplace's
+        // plugin folder, as `claude_plugin_health` judges it.
+        let install_dirs: Vec<PathBuf> = installs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|install| install["installPath"].as_str().map(PathBuf::from))
+            .filter(|path| path.is_dir())
+            .collect();
+        let folders: Vec<PathBuf> = if install_dirs.is_empty() {
+            directory_marketplace_path(config, marketplace)
+                .and_then(|source| marketplace_plugin_folder(&source))
+                .filter(|plugin| plugin.join(".claude-plugin").join("plugin.json").is_file())
+                .into_iter()
+                .collect()
+        } else {
+            install_dirs
+        };
+        for path in folders {
+            if !dirs.contains(&path) {
+                dirs.push(path);
             }
         }
     }
@@ -897,7 +912,7 @@ pub fn claude_plugin_health(config: &Path) -> PluginHealth {
     best
 }
 
-/// One sentence per Claude profile whose the host app plugin cannot run its hooks, naming the profile and
+/// One sentence per Claude profile whose host app plugin cannot run its hooks, naming the profile and
 /// the reason (`<cli> chat status`: "Claude plugin hook: never run" says which profile and why).
 /// Empty when every profile found is healthy.
 pub fn claude_plugin_problems() -> Vec<String> {
@@ -1509,5 +1524,43 @@ mod codex_hooks_tests {
             codex_hooks_in(registered, "x", false),
             CodexHooks::AwaitingApproval
         );
+    }
+
+    #[test]
+    fn a_plugin_with_only_a_marketplace_folder_is_listed_and_healthy() {
+        let base = std::env::temp_dir().join(format!("chat-plugin-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let config = base.join("config");
+        let market = base.join("market");
+        let id = brand().plugin_id.clone();
+        let folder = market.join("plugins").join("own");
+        std::fs::create_dir_all(folder.join(".claude-plugin")).expect("plugin folder");
+        std::fs::write(folder.join(".claude-plugin").join("plugin.json"), "{}").expect("plugin");
+        std::fs::create_dir_all(market.join(".claude-plugin")).expect("marketplace folder");
+        let listing =
+            serde_json::json!({"plugins": [{"name": id.clone(), "source": "plugins/own"}]});
+        std::fs::write(
+            market.join(".claude-plugin").join("marketplace.json"),
+            listing.to_string(),
+        )
+        .expect("marketplace listing");
+        std::fs::create_dir_all(config.join("plugins")).expect("config folder");
+        let known = serde_json::json!({"mkt": {"source": {"source": "directory", "path": market.display().to_string()}}});
+        std::fs::write(
+            config.join("plugins").join("known_marketplaces.json"),
+            known.to_string(),
+        )
+        .expect("known marketplaces");
+        let gone = base.join("gone").display().to_string();
+        let key = format!("{id}@mkt");
+        let installed = serde_json::json!({"plugins": {(key): [{"installPath": gone}]}});
+        std::fs::write(
+            config.join("plugins").join("installed_plugins.json"),
+            installed.to_string(),
+        )
+        .expect("installed plugins");
+        assert_eq!(claude_plugin_dirs_in(&config), vec![folder]);
+        assert!(claude_plugin_health(&config).entry);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

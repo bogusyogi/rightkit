@@ -166,7 +166,7 @@ impl Frame {
     /// `include_error_retryable` false drops `retryable` from a failed response's `error` (a peer
     /// whose wire `error` is `{code, message}`); it changes nothing in any other frame.
     pub fn to_value(&self, include_error_retryable: bool) -> Value {
-        let mut value = serde_json::to_value(self).unwrap_or(Value::Null);
+        let mut value = serde_json::to_value(self).expect("a wire frame encodes to JSON");
         if !include_error_retryable {
             if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
                 error.remove("retryable");
@@ -246,7 +246,7 @@ impl ServiceHello {
             max_message: self.max_message,
             chunk_bytes: self.chunk_bytes,
         })
-        .unwrap_or(Value::Null)
+        .expect("a hello encodes to JSON")
     }
 
     /// The refusal a service answers a bad or unauthorised `hello` with:
@@ -257,6 +257,6 @@ impl ServiceHello {
             ok: false,
             error,
         })
-        .unwrap_or(Value::Null)
+        .expect("a hello refusal encodes to JSON")
     }
 }

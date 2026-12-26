@@ -454,6 +454,20 @@ impl Default for TraverseOptions {
     }
 }
 
+/// The cursor binding of `neighbors`: the caps shape the ranked list a cursor offsets into.
+fn neighbors_parameters(depth: usize, options: &TraverseOptions) -> Value {
+    json!({"root": options.node_id, "direction": options.direction, "depth": depth,
+        "budget": options.budget, "maxNodes": options.max_nodes, "maxEdges": options.max_edges,
+        "policy": "ranked_neighborhood_v1"})
+}
+
+/// The cursor binding of `impact`, with the caps that shape its ranked list.
+fn impact_parameters(depth: usize, options: &TraverseOptions) -> Value {
+    json!({"root": options.node_id, "depth": depth, "budget": options.budget,
+        "maxNodes": options.max_nodes, "maxEdges": options.max_edges,
+        "policy": "ranked_upstream_impact_v1"})
+}
+
 fn binding_for(
     generation: &GraphGeneration,
     options: &TraverseOptions,
@@ -503,8 +517,7 @@ fn neighbors_page(
         generation,
         options,
         "neighbors",
-        json!({"root": options.node_id, "direction": options.direction, "depth": depth,
-            "budget": options.budget, "policy": "ranked_neighborhood_v1"}),
+        neighbors_parameters(depth, options),
     )?;
     let walk = indexed_neighbors(
         generation,
@@ -549,8 +562,7 @@ fn impact_page(
         generation,
         options,
         "impact",
-        json!({"root": options.node_id, "depth": depth, "budget": options.budget,
-            "policy": "ranked_upstream_impact_v1"}),
+        impact_parameters(depth, options),
     )?;
     let walk = indexed_neighbors(
         generation,
@@ -776,7 +788,10 @@ fn architecture_page(
 fn cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
-        Value::String(text) => text.clone(),
+        Value::String(text) => text
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r"),
         other => other.to_string(),
     }
 }
@@ -1130,7 +1145,7 @@ pub fn execute(
         other => {
             return Err(BlueprintError::invalid(format!(
                 "unsupported traverse kind: {other}"
-            )))
+            )));
         }
     };
     if text_input(input, &["format"]) == Some("tabular") && kind != "mermaid" {
@@ -1138,4 +1153,44 @@ pub fn execute(
         result["tabular"] = json!(tabular);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tabular_cell_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_tab_or_newline_in_a_node_path_stays_on_its_row() {
+        let payload = json!({"nodes": [{"id": "n1", "kind": "file", "path": "a\tb\nc.rs", "startLine": 1, "endLine": 2}]});
+        let text = encode_tabular(&payload);
+        let rows: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("n1\t"))
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].split('\t').count(), 5);
+    }
+}
+
+#[cfg(test)]
+mod cursor_binding_tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_binds_the_node_caps_that_shape_its_list() {
+        let ten = TraverseOptions {
+            max_nodes: 10,
+            ..TraverseOptions::default()
+        };
+        let twenty = TraverseOptions {
+            max_nodes: 20,
+            ..TraverseOptions::default()
+        };
+        assert_ne!(
+            neighbors_parameters(2, &ten),
+            neighbors_parameters(2, &twenty)
+        );
+        assert_ne!(impact_parameters(2, &ten), impact_parameters(2, &twenty));
+    }
 }

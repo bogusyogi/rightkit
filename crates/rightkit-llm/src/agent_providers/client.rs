@@ -1551,18 +1551,16 @@ impl OpenAiCompatClient {
         if !super::host::host_options().history_repair {
             return wire_messages;
         }
-        crate::agent_providers::history_transform::transform_history(
-            wire_messages,
-            &crate::agent_providers::history_transform::TransformTarget {
-                model: &self.model_id,
-                accepts_reasoning: self.supports_reasoning_request(),
-                accepts_images: crate::agent_providers::model_metadata::capability_of(
-                    &self.model_id,
-                )
+        let provider = crate::agent_providers::history_transform::origin_provider(&self.base_url);
+        let target = crate::agent_providers::history_transform::TransformTarget::new(
+            &self.model_id,
+            self.supports_reasoning_request(),
+            crate::agent_providers::model_metadata::capability_of(&self.model_id)
                 .map(|capability| capability.vision)
                 .filter(|vision| !vision),
-            },
         )
+        .with_provider(&provider);
+        crate::agent_providers::history_transform::transform_history(wire_messages, &target)
     }
 
     /// Whether this chat route sends `prompt_cache_key`: the route's `prompt-cache-key-mode`, where

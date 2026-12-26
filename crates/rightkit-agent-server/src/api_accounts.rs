@@ -181,15 +181,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn remove_api_key(&self, id: &str) -> Result<(), ApiError> {
-        self.store
-            .remove_api_key_account(id)
-            .map_err(accounts_err)?;
+        // Key first: a failed key delete keeps the entry, so a retry can still find it.
         delete_account_key_with(self.keys, id).map_err(|error| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": format!("credential store: {error}") })),
             )
-        })
+        })?;
+        self.store
+            .remove_api_key_account(id)
+            .map_err(accounts_err)?;
+        Ok(())
     }
 
     /// Link an existing folder. Nothing in the folder is opened except `.claude.json` when the
@@ -434,7 +436,6 @@ async fn add_api_key_account(
     let keys = os_keys();
     let ctx = Ctx::live(&keys)?;
     let entry = ctx.add_api_key(&body.label, &body.provider, &body.api_key)?;
-    invalidate_snapshot();
     let account = ctx.find(&entry.id)?;
     Ok((StatusCode::CREATED, Json(json!({ "account": account }))))
 }
@@ -445,7 +446,6 @@ async fn remove_api_key_account(
     let keys = os_keys();
     let id = rightkit_agent_config::accounts::api_key_account_id(&provider, &slug);
     Ctx::live(&keys)?.remove_api_key(&id)?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -462,7 +462,6 @@ async fn link_profile_folder(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let keys = os_keys();
     let account = Ctx::live(&keys)?.link_folder(&body.provider, &body.label, &body.path)?;
-    invalidate_snapshot();
     Ok((StatusCode::CREATED, Json(json!({ "account": account }))))
 }
 
@@ -472,7 +471,6 @@ async fn unlink_profile_folder(
 ) -> Result<Json<Value>, ApiError> {
     let links = LinkedProfileStore::default_location().map_err(accounts_err)?;
     links.unlink(&provider, &label).map_err(accounts_err)?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -548,7 +546,6 @@ async fn put_session_account(
     };
     let keys = os_keys();
     Ctx::live(&keys)?.set_session(&session_id, body.account_id.as_deref(), thread_started)?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -564,7 +561,6 @@ async fn put_project_default(
 ) -> Result<Json<Value>, ApiError> {
     let keys = os_keys();
     Ctx::live(&keys)?.set_project(&body.project, body.account_id.as_deref())?;
-    invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -606,7 +602,6 @@ pub(crate) struct NewSessionAccount {
 impl NewSessionAccount {
     pub(crate) fn keep(mut self) {
         self.kept = true;
-        invalidate_snapshot();
     }
 }
 
@@ -618,7 +613,6 @@ impl Drop for NewSessionAccount {
                     tracing::warn!(%error, session_id = %self.session_id, "could not release the account recorded for an unstarted session");
                 }
             }
-            invalidate_snapshot();
         }
     }
 }
@@ -641,29 +635,25 @@ pub(crate) fn record_new_session_account(
 /// Account names and selections read once, for rows of a session list.
 pub(crate) struct AccountsSnapshot {
     views: Vec<AccountView>,
+    /// False when the account list could not be read, so a missing row is unknown, not gone.
+    views_known: bool,
     selections: AccountSelections,
-}
-
-static SNAPSHOT: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<AccountsSnapshot>)>> =
-    std::sync::Mutex::new(None);
-
-/// Drop the cached snapshot (every route that changes accounts or selections calls this).
-pub(crate) fn invalidate_snapshot() {
-    if let Ok(mut cache) = SNAPSHOT.lock() {
-        *cache = None;
-    }
 }
 
 fn load_snapshot() -> AccountsSnapshot {
     let keys = os_keys();
-    let views = Ctx::live(&keys)
-        .and_then(|ctx| ctx.list_inner(false))
-        .unwrap_or_default();
+    let listed = Ctx::live(&keys).and_then(|ctx| ctx.list_inner(false));
+    let views_known = listed.is_ok();
+    let views = listed.unwrap_or_default();
     let selections = AccountStore::default_location()
         .and_then(|store| store.load())
         .map(|file| file.selections)
         .unwrap_or_default();
-    AccountsSnapshot { views, selections }
+    AccountsSnapshot {
+        views,
+        views_known,
+        selections,
+    }
 }
 
 /// A fresh read of the account list and selections. Call once per session-list request and pass
@@ -676,7 +666,8 @@ impl AccountsSnapshot {
     /// `{"accountId","label","provider","email","source","from"}` for the account this chat runs
     /// on: its own selection (`from: "session"`), else the project default (`from: "project"`),
     /// else `None`. A selected account that no longer exists keeps its id and provider, has
-    /// `label`, `email` and `source` null and `"unavailable": true`.
+    /// `label`, `email` and `source` null and `"unavailable": true`; when the account list could
+    /// not be read the flag is `null` (unknown).
     pub(crate) fn view_for(&self, session_id: &str, workspace_root: &str) -> Option<Value> {
         let (id, from) = match self.selections.sessions.get(session_id) {
             Some(id) => (id, "session"),
@@ -701,7 +692,7 @@ impl AccountsSnapshot {
                 "email": null,
                 "source": null,
                 "from": from,
-                "unavailable": true,
+                "unavailable": self.views_known.then_some(true),
             }),
         })
     }
@@ -781,6 +772,69 @@ mod tests {
                 Some(_) => KeyDelete::Changed,
             })
         }
+    }
+
+    /// Key store whose delete fails until `healthy` is set; everything else is in memory.
+    struct FlakyDeleteKeys {
+        inner: NoKeys,
+        healthy: std::sync::atomic::AtomicBool,
+    }
+
+    impl KeyStoreBackend for FlakyDeleteKeys {
+        fn get(&self, service: &str, key: &str) -> Result<String, KeyStoreError> {
+            self.inner.get(service, key)
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
+            self.inner.set(service, key, value)
+        }
+
+        fn create(&self, service: &str, key: &str, value: &str) -> Result<bool, KeyStoreError> {
+            self.inner.create(service, key, value)
+        }
+
+        fn delete(&self, service: &str, key: &str) -> Result<(), KeyStoreError> {
+            if self.healthy.load(std::sync::atomic::Ordering::SeqCst) {
+                self.inner.delete(service, key)
+            } else {
+                Err(KeyStoreError::Keyring("store is locked".into()))
+            }
+        }
+
+        fn delete_if_equals(
+            &self,
+            service: &str,
+            key: &str,
+            expected: &str,
+        ) -> Result<KeyDelete, KeyStoreError> {
+            self.inner.delete_if_equals(service, key, expected)
+        }
+    }
+
+    #[test]
+    fn a_key_that_will_not_delete_keeps_its_account_for_a_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keys = FlakyDeleteKeys {
+            inner: NoKeys::default(),
+            healthy: std::sync::atomic::AtomicBool::new(false),
+        };
+        let c = Ctx {
+            store: AccountStore::at(tmp.path().join("accounts.json")),
+            keys: &keys,
+            subscriptions: Vec::new(),
+            links: LinkedProfileStore::at(
+                tmp.path().join("linked-profiles.json"),
+                Some(tmp.path().to_path_buf()),
+            ),
+        };
+        let Ok(entry) = c.store.add_api_key_account("work", "openai") else {
+            panic!("entry");
+        };
+        assert!(c.remove_api_key(&entry.id).is_err());
+        assert!(c.find(&entry.id).ok().flatten().is_some());
+        keys.healthy
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(c.remove_api_key(&entry.id).is_ok());
     }
 
     fn sub(label: &str, home: &str, source: AccountSource) -> SubscriptionAccount {
@@ -931,6 +985,7 @@ mod tests {
     #[test]
     fn the_view_names_the_account_a_chat_runs_on_and_where_the_choice_came_from() {
         let snapshot = AccountsSnapshot {
+            views_known: true,
             views: vec![AccountView {
                 id: "subscription/claude/work".into(),
                 kind: AccountKind::Subscription,
@@ -958,6 +1013,21 @@ mod tests {
         assert_eq!(gone["from"], "session");
         assert_eq!(gone["unavailable"], true);
         assert!(snapshot.view_for("s3", "/elsewhere").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_account_list_leaves_the_selected_account_unknown_not_unavailable() {
+        let snapshot = AccountsSnapshot {
+            views: Vec::new(),
+            views_known: false,
+            selections: AccountSelections {
+                project_defaults: Default::default(),
+                sessions: [("s1".to_string(), "subscription/claude/work".to_string())].into(),
+            },
+        };
+        let row = snapshot.view_for("s1", "/ws").unwrap();
+        assert_eq!(row["accountId"], "subscription/claude/work");
+        assert!(row["unavailable"].is_null());
     }
 
     #[test]

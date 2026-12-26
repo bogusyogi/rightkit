@@ -91,7 +91,8 @@ fn apply_patch<T>(
     let needs_restart = requires_engine_restart(&patch);
     let backend_before = (needs_restart && touches(&patch, &["asr_backend"])).then(asr_backend);
     let saved = commit(patch.clone())?;
-    run_surfaces(&patch)?;
+    // A failed surface is reported after the engine restart and sync, which the saved patch needs.
+    let surfaces = run_surfaces(&patch);
     if touches(&patch, &["ai_polish_enabled", "ai_polish_mode"]) {
         restart_sidecar_for_l3_env("ai_polish_enabled");
     }
@@ -106,7 +107,7 @@ fn apply_patch<T>(
         None => {}
     }
     sync_sidecar_runtime_snapshot_best_effort("settings_patch");
-    Ok(saved)
+    surfaces.map(|()| saved)
 }
 
 #[cfg(target_os = "macos")]

@@ -1,4 +1,5 @@
 {
   "acceptanceVersion": "rke2e-2026-10-24-v1",
-  "materialSha256": "1acbe8f727dfb4b388f7512b499f6967cb576f3162e8bf27bec1da5262b9183a"
+  "materialSha256": "1acbe8f727dfb4b388f7512b499f6967cb576f3162e8bf27bec1da5262b9183a",
+  "draft": false
 }

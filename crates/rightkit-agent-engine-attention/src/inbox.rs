@@ -321,7 +321,15 @@ pub fn raise_with(
         return Err("inbox item check id is empty".to_string());
     }
     let key = dedupe_key(&new.check_id, &new.fact_ids);
-    if let Some(existing) = items.iter().find(|i| i.dedupe_key == key) {
+    // An item that took in other findings keeps its own key, so a repeat of any finding it holds is
+    // recognised by its facts.
+    if let Some(existing) = items.iter().find(|i| {
+        i.dedupe_key == key
+            || (i.merge_key.is_some()
+                && i.check_id == new.check_id
+                && !new.fact_ids.is_empty()
+                && new.fact_ids.iter().all(|fact| i.fact_ids.contains(fact)))
+    }) {
         return Ok(if existing.state.is_terminal() {
             RaiseOutcome::Suppressed {
                 id: existing.id.clone(),
@@ -937,10 +945,9 @@ impl InboxStore for FileInboxStore {
                 ))
             }
         };
-        let before = serde_json::to_string(&items).map_err(|e| e.to_string())?;
+        let before = items.clone();
         let result = f(&mut items);
-        let after = serde_json::to_string(&items).map_err(|e| e.to_string())?;
-        if after != before {
+        if items != before {
             super::write_json(&path, &items)?;
         }
         Ok(result)
@@ -1113,28 +1120,41 @@ pub fn is_list_state(word: &str) -> bool {
 /// snoozed, `all` is every one, otherwise one state's word), sorts urgent first then newest first
 /// then by id, and cuts to `limit`. Returns the kept items and whether more were cut.
 pub fn list_view(
-    mut items: Vec<InboxItem>,
+    items: Vec<InboxItem>,
     which: &str,
     limit: usize,
     now: i64,
 ) -> (Vec<InboxItem>, bool) {
-    items.retain(|item| {
-        let state = state_at(item, now);
-        match which {
-            "all" => true,
-            "active" => matches!(state, InboxState::Open | InboxState::Snoozed),
-            other => state_word(state) == other,
-        }
-    });
-    items.sort_by(|a, b| {
+    list_page(&items, which, limit, now)
+}
+
+/// The page `list_view` returns, cloning only the items on it.
+pub fn list_page(
+    items: &[InboxItem],
+    which: &str,
+    limit: usize,
+    now: i64,
+) -> (Vec<InboxItem>, bool) {
+    let mut page: Vec<&InboxItem> = items
+        .iter()
+        .filter(|item| {
+            let state = state_at(item, now);
+            match which {
+                "all" => true,
+                "active" => matches!(state, InboxState::Open | InboxState::Snoozed),
+                other => state_word(state) == other,
+            }
+        })
+        .collect();
+    page.sort_by(|a, b| {
         b.urgent
             .cmp(&a.urgent)
             .then(b.created_at.cmp(&a.created_at))
             .then(a.id.cmp(&b.id))
     });
-    let truncated = items.len() > limit;
-    items.truncate(limit);
-    (items, truncated)
+    let truncated = page.len() > limit;
+    page.truncate(limit);
+    (page.into_iter().cloned().collect(), truncated)
 }
 
 /// The item with `id`, if the store holds one.
@@ -1944,6 +1964,10 @@ pub fn raise_human_request(
     request.check_create(policy.protected_kinds_enabled)?;
     request.transition(RequestState::Validated)?;
     request.transition(RequestState::Pending)?;
+    // Refused before the item is stored, so a retry is not answered by a half-made request.
+    if wants_link(&request.delivery) && entropy.iter().all(|b| *b == 0) {
+        return Err(HumanError::Entropy);
+    }
     let outcome = raise(
         items,
         NewInboxItem {
@@ -2464,6 +2488,10 @@ fn revise_inner(
     next.check_create(policy.protected_kinds_enabled)?;
     next.transition(RequestState::Validated)?;
     next.transition(RequestState::Pending)?;
+    // Refused before anything changes: a locator that cannot be minted must not leave a new revision.
+    if wants_link(&next.delivery) && entropy.iter().all(|b| *b == 0) {
+        return Err(HumanError::Entropy);
+    }
     let key = next.dedup_key.clone();
     rec.request = next;
     // The proof answered the earlier revision.
@@ -2783,6 +2811,18 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
     }
 }
 
+/// The answer a parked task is resumed with.
+#[cfg(feature = "host")]
+impl From<HumanWake> for rightkit_agent_task_journal::AnsweredWait {
+    fn from(wake: HumanWake) -> Self {
+        Self {
+            answer: serde_json::to_value(&wake.result).unwrap_or(serde_json::Value::Null),
+            request_id: wake.request_id,
+            task_id: wake.task_id,
+        }
+    }
+}
+
 #[cfg(test)]
 mod file_store_tests {
     use super::*;
@@ -2799,18 +2839,6 @@ mod file_store_tests {
             assert!(store.update(|items| items.len()).is_err());
         }
         assert_eq!(std::fs::read_to_string(&path).expect("kept"), "[{");
-    }
-}
-
-/// The answer a parked task is resumed with.
-#[cfg(feature = "host")]
-impl From<HumanWake> for rightkit_agent_task_journal::AnsweredWait {
-    fn from(wake: HumanWake) -> Self {
-        Self {
-            answer: serde_json::to_value(&wake.result).unwrap_or(serde_json::Value::Null),
-            request_id: wake.request_id,
-            task_id: wake.task_id,
-        }
     }
 }
 
@@ -2947,5 +2975,130 @@ mod revised_proof_tests {
         let report = commit_verified_human_receipt(&mut items, proof, &policy, 4_000)
             .expect("the new proof");
         assert_eq!(report.state, RequestState::Satisfied);
+    }
+}
+
+#[cfg(test)]
+mod merge_key_tests {
+    use super::*;
+
+    fn candidate(id: &str, facts: &[&str]) -> NewInboxItem {
+        NewInboxItem {
+            id: id.to_string(),
+            finding: "a finding".to_string(),
+            rule: "rule".to_string(),
+            check_id: "check".to_string(),
+            fact_ids: facts.iter().map(|f| f.to_string()).collect(),
+            evidence_ids: Vec::new(),
+            proposed_actions: Vec::new(),
+            confidence: None,
+            missing_information: Vec::new(),
+            urgent: false,
+            expires_at: None,
+        }
+    }
+
+    #[test]
+    fn a_repeat_of_any_merged_finding_is_not_a_second_item() {
+        let options = || RaiseOptions {
+            merge_key: Some("merge".to_string()),
+            ..RaiseOptions::default()
+        };
+        let mut items = Vec::new();
+        let first = raise_with(&mut items, candidate("one", &["f1"]), options(), 0);
+        assert_eq!(
+            first,
+            Ok(RaiseOutcome::Created {
+                id: "one".to_string()
+            })
+        );
+        let merged = raise_with(&mut items, candidate("two", &["f2"]), options(), 0);
+        assert_eq!(
+            merged,
+            Ok(RaiseOutcome::AlreadyOpen {
+                id: "one".to_string()
+            })
+        );
+        // Outside the merge window, only the facts can recognise a repeat.
+        for facts in [&["f1"][..], &["f2"], &["f1", "f2"]] {
+            let again = raise_with(
+                &mut items,
+                candidate("three", facts),
+                options(),
+                MERGE_WINDOW_SECS + 1,
+            );
+            assert_eq!(
+                again,
+                Ok(RaiseOutcome::AlreadyOpen {
+                    id: "one".to_string()
+                })
+            );
+        }
+        assert_eq!(items.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod refused_entropy_tests {
+    use super::*;
+    use rightkit_agent_task_contract::human_request::{
+        ActionBinding, DeliveryChannel, DeliveryPolicy, VersionedInputSchema,
+    };
+
+    #[test]
+    fn a_revision_that_cannot_mint_its_locator_changes_nothing() {
+        let context = HumanRequestContext {
+            tenant: "tenant".into(),
+            subject: PersonScope::new("person", None),
+            responder: "person".into(),
+            agent_id: "agent".into(),
+            task_id: "task".into(),
+            checkpoint_id: "checkpoint".into(),
+            step_id: "step".into(),
+            policy_epoch: 1,
+        };
+        let proposal = HumanRequestProposal {
+            kind: RequestKind::Question,
+            purpose: "Confirm".into(),
+            schema: VersionedInputSchema {
+                schema_id: "schema".into(),
+                version: 1,
+                fields: Vec::new(),
+            },
+            binding: ActionBinding {
+                operation_digest: None,
+                destination: None,
+                expected_revision: None,
+                resource: None,
+                effect_ref: None,
+            },
+            sensitivity: Sensitivity::Ordinary,
+            delivery: DeliveryPolicy {
+                channels: vec![DeliveryChannel::Inbox, DeliveryChannel::Email],
+                ..DeliveryPolicy::default()
+            },
+            expires_at_ms: 100_000,
+        };
+        let policy = HumanPolicy {
+            trusted_verifiers: vec!["adapter".into()],
+            ..HumanPolicy::default()
+        };
+        let mut items = Vec::new();
+        raise_human_request(
+            &mut items,
+            &context,
+            proposal,
+            "request".into(),
+            &[7; 32],
+            &policy,
+            1_000,
+        )
+        .expect("raise");
+        let refused =
+            revise_human_request(&mut items, "request", 200_000, &[0; 32], &policy, 3_000);
+        assert!(matches!(refused, Err(HumanError::Entropy)));
+        let rec = items[0].human.as_ref().expect("the request");
+        assert_eq!(rec.request.revision, 1);
+        assert_eq!(rec.request.state, RequestState::Pending);
     }
 }

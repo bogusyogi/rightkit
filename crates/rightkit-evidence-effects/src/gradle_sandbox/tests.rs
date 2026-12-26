@@ -359,6 +359,7 @@ fn gradle_bind_only_native_confinement() {
             sandbox: Some(SandboxReceipt {
                 id: auth.id,
                 network: auth.network,
+                network_enabled: auth.network_enabled,
                 filesystem_scope: auth.filesystem_scope,
             }),
             environment_allowlist: env.keys().cloned().collect(),

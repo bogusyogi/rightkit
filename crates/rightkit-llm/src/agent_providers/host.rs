@@ -216,7 +216,9 @@ impl ProviderHostOptions {
         surface_cut_tool_calls: false,
     };
 
-    /// Every option on, with the connection jitter CodeRight ships (`0.1`).
+    /// Every option on except the two that need the consumer's own guarantee
+    /// (`forward_malformed_tool_calls`, `surface_cut_tool_calls`), with the connection jitter
+    /// CodeRight ships (`0.1`).
     pub const ALL: Self = Self {
         status_retries: true,
         quota_errors: true,
@@ -242,8 +244,8 @@ impl ProviderHostOptions {
         ignore_keychain_disable_env: true,
         neutral_capacity_wording: true,
         lenient_policy_names: true,
-        forward_malformed_tool_calls: true,
-        surface_cut_tool_calls: true,
+        forward_malformed_tool_calls: false,
+        surface_cut_tool_calls: false,
     };
 }
 
@@ -333,6 +335,13 @@ mod tests {
         assert!(!set_codex_originator(""));
         assert!(!set_codex_originator("   "));
         assert_eq!(codex_originator(), None);
+    }
+
+    #[test]
+    fn all_preset_keeps_the_guarded_tool_call_options_off() {
+        let all = ProviderHostOptions::ALL;
+        assert!(!all.forward_malformed_tool_calls);
+        assert!(!all.surface_cut_tool_calls);
     }
 
     #[test]

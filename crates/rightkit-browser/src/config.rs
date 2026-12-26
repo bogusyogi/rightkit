@@ -59,7 +59,7 @@ pub struct LaunchOptions {
     /// When set, `upload` refuses files outside this root.
     pub upload_root: Option<PathBuf>,
     /// Gates every navigation, input, and script action before it has any effect.
-    /// `None` admits everything (trusted callers).
+    /// `None`, the default, admits everything: callers with untrusted input set a hook.
     pub admission: Option<AdmissionHook>,
     /// Network/SSRF policy. Default blocks loopback, link-local, private ranges,
     /// `localhost`, and `file:` unless allowed.
@@ -246,8 +246,8 @@ pub(crate) fn validate_profile_name(name: &str) -> Result<()> {
 }
 
 /// Environment variable naming an explicit Chrome for Testing executable. Present, and read,
-/// only with the cargo feature `host-env`: a default build reads no environment variable that
-/// selects an executable (release-switch class S3).
+/// only with the cargo feature `host-env`: a default build reads no RightKit variable that
+/// selects an executable (release-switch class S3); cache and `CHROME` variables are still read.
 #[cfg(feature = "host-env")]
 pub const CHROME_FOR_TESTING_ENV: &str = "RIGHTKIT_CHROME_FOR_TESTING";
 
@@ -507,6 +507,8 @@ fn chrome_headless_shell_candidates(chrome: &Path, managed_root: &Path) -> Vec<P
             .into_iter()
             .map(|dir| dir.join(HEADLESS_SHELL_WIN64)),
     );
+    // A relative root (no home) would make these resolve against the working directory.
+    out.retain(|p| p.is_absolute());
     out
 }
 
@@ -611,6 +613,8 @@ pub fn chrome_for_testing_candidates() -> Vec<PathBuf> {
             out.push(dir.join("chrome-linux64").join("chrome"));
         }
     }
+    // Without a home the default locations are relative and would resolve in the working directory.
+    out.retain(|p| p.is_absolute());
     out
 }
 

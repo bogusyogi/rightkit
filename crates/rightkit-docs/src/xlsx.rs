@@ -970,6 +970,33 @@ fn drop_element_naming(
             {
                 cut = Some((start, end));
             }
+            Event::Start(e)
+                if local(e.name().as_ref()) == el
+                    && attr(&e, key).is_some_and(|v| v.ends_with(value_ends_with)) =>
+            {
+                // Written as a start and an end tag: the cut runs through the matching end tag.
+                let mut depth = 1usize;
+                let close = loop {
+                    let (inner, _, inner_end) = walk.next()?;
+                    if matches!(inner, Event::Eof) {
+                        return Err(DocsError::Malformed(format!(
+                            "{part}: unclosed {}",
+                            String::from_utf8_lossy(el)
+                        )));
+                    }
+                    match inner {
+                        Event::Start(_) => depth += 1,
+                        Event::End(_) => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break inner_end;
+                            }
+                        }
+                        _ => {}
+                    }
+                };
+                cut = Some((start, close));
+            }
             _ => {}
         }
     }
@@ -1328,5 +1355,18 @@ mod tests {
             assert!(check_formula(bad).is_err(), "{bad}");
         }
         assert_eq!(check_formula("= SUM(A1)").unwrap(), "SUM(A1)");
+    }
+
+    #[test]
+    fn a_calc_chain_relationship_written_with_an_end_tag_is_dropped_too() {
+        let rels = br#"<Relationships><Relationship Id="rId1" Type="x" Target="styles.xml"/><Relationship Id="rId2" Type="calcChain" Target="calcChain.xml"></Relationship><Relationship Id="rId3" Type="y" Target="theme.xml"/></Relationships>"#;
+        let out =
+            drop_element_naming(rels, "rels", b"Relationship", "Target", "calcChain.xml").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("calcChain.xml"), "{text}");
+        assert!(
+            text.contains("styles.xml") && text.contains("theme.xml"),
+            "{text}"
+        );
     }
 }

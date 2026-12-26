@@ -118,6 +118,7 @@ pub fn open(ctx: &Context, w: &mut Value, p: &RentParams) -> GenResult<()> {
     let id = ledger_id(w);
     let mut db = store::open(ctx)?;
     ledger::reserve(&mut db, &id, attempt, p.budget)?;
+    archive_rental(w);
     w["rental"] = json!({
         "ledger_id": id, "attempt": attempt, "status": "renting",
         "reserved_usd": p.budget, "max_duration_min": p.max_min, "offer_id": p.offer_id, "reserved_at": store::now(),
@@ -125,6 +126,21 @@ pub fn open(ctx: &Context, w: &mut Value, p: &RentParams) -> GenResult<()> {
         "label": super::remote::rental_label(w),
     });
     Ok(())
+}
+
+/// Moves the current rental record into `rental_history` before a new attempt replaces it, so its
+/// settled facts (actual cost, overrun, teardown) stay in the worker record.
+fn archive_rental(w: &mut Value) {
+    let previous = std::mem::take(&mut w["rental"]);
+    if !previous.is_object() {
+        return;
+    }
+    if !w["rental_history"].is_array() {
+        w["rental_history"] = json!([]);
+    }
+    if let Some(history) = w["rental_history"].as_array_mut() {
+        history.push(previous);
+    }
 }
 
 /// Release the reservation (settle it at zero): nothing was, or provably can have been, rented.
@@ -1157,4 +1173,19 @@ pub fn list(ctx: &Context) -> GenResult<Value> {
         "now_epoch": now, "clock_overridden": false,
         "rentals": rentals, "enforcement": honest_limits(),
     }))
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_attempt_keeps_the_settled_one_in_history() {
+        let mut w = json!({"rental": {"attempt": 1, "actual_usd": 2.5}});
+        archive_rental(&mut w);
+        assert!(w["rental"].is_null());
+        assert_eq!(w["rental_history"][0]["actual_usd"], json!(2.5));
+        archive_rental(&mut w);
+        assert_eq!(w["rental_history"].as_array().map(Vec::len), Some(1));
+    }
 }

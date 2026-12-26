@@ -92,6 +92,12 @@ fn main() -> Result<(), String> {
     let mut rows = Vec::with_capacity(manifest.rows.len());
     for row in manifest.rows {
         let audio = read_wav(&row.clip)?;
+        if row.command_start > audio.len() {
+            return Err(format!(
+                "{}: command_start is past the clip end",
+                row.clip.display()
+            ));
+        }
         let mut end = row
             .command_start
             .saturating_add(MIN_PROBE_SAMPLES)

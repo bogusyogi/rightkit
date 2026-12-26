@@ -39,6 +39,8 @@ const HEADER_LINES_MAX: usize = 64;
 const CONNECTION_READ_BUDGET: Duration = Duration::from_secs(5);
 /// Most connections held open at once; further ones are closed at once.
 const MAX_PENDING: usize = 16;
+/// The listeners are non-blocking, so a wait re-checks its deadline and cancel between polls.
+/// Ten milliseconds bounds how late a new connection is seen.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const PAGE_COMPLETE: &str = "Authorization complete. You may close this window.";
 const PAGE_NOT_COMPLETED: &str = "Sign-in was not completed. You may close this window.";

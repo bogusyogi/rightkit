@@ -17,6 +17,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -588,12 +589,22 @@ impl Drop for TempRenders {
     }
 }
 
-fn render_path(output: &Path, index: usize) -> PathBuf {
+static RENDER_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// A token no other `normalize_file` call in this process shares.
+fn next_render_token() -> u64 {
+    RENDER_CALLS.fetch_add(1, Ordering::Relaxed)
+}
+
+fn render_path(output: &Path, token: u64, index: usize) -> PathBuf {
     let stem = output
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "output".into());
-    output.with_file_name(format!(".{stem}.norm-{}-{index}.wav", std::process::id()))
+    output.with_file_name(format!(
+        ".{stem}.norm-{}-{token}-{index}.wav",
+        std::process::id()
+    ))
 }
 
 /// Normalise `input` to `target` and encode it to `output`.
@@ -622,13 +633,14 @@ pub fn normalize_file(
     if source.is_silent() {
         return Err(LoudnessError::Silent);
     }
+    let token = next_render_token();
     let mut temps = TempRenders(Vec::new());
     let convergence = converge_gain(
         target.integrated_lufs,
         source.input_i,
         options,
         |index, gain| -> Result<f64, LoudnessError> {
-            let path = render_path(output, index);
+            let path = render_path(output, token, index);
             temps.0.push(path.clone());
             let mut cmd = FfmpegCommand::base("error");
             cmd.input(input)
@@ -640,7 +652,15 @@ pub fn normalize_file(
             Ok(measure_loudness(ffmpeg, &path, target, timeout, cancel)?.input_i)
         },
     )?;
-    let kept = render_path(output, convergence.best);
+    let kept = render_path(output, token, convergence.best);
+    // Only the render being encoded is kept on disk until the encode ends.
+    temps.0.retain(|path| {
+        if *path == kept {
+            return true;
+        }
+        let _ = fs::remove_file(path);
+        false
+    });
     let mut cmd = FfmpegCommand::base("error");
     cmd.progress_pipe()
         .input(&kept)
@@ -980,5 +1000,13 @@ mod tests {
             report.verify(&wide_with_ceiling),
             Err(LoudnessError::TruePeakExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn two_calls_never_share_a_render_path() {
+        let out = Path::new("out.m4a");
+        let first = render_path(out, next_render_token(), 0);
+        let second = render_path(out, next_render_token(), 0);
+        assert_ne!(first, second);
     }
 }

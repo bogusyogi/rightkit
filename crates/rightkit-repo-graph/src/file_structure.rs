@@ -119,11 +119,10 @@ pub fn structural_edges_for_file(
     let names: BTreeSet<&str> = TYPE_NAME
         .find_iter(text)
         .map(|found| found.as_str())
-        .take(MAX_NAMES)
         .collect();
     let mut nodes: Vec<GraphNode> = own_nodes.to_vec();
     let mut base_files: BTreeSet<String> = BTreeSet::new();
-    for name in names {
+    for name in names.into_iter().take(MAX_NAMES) {
         // `lower(name)` is the one name index the store has, so the folded term lets the lookup
         // seek it; the exact-case term keeps the answer, and its rowid order, equal to the
         // unindexed `name = ?1` scan this replaces (one full symbol walk per capitalised word).

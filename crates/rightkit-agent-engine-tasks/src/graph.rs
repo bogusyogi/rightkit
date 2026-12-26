@@ -201,16 +201,17 @@ impl TaskGraph {
         parent_id: &str,
         child_ids: &[&str],
     ) -> Result<(), TaskGraphError> {
-        let parent = self
-            .nodes
-            .get_mut(parent_id)
-            .ok_or_else(|| TaskGraphError::NotFound(parent_id.to_string()))?;
-        parent.state = TaskState::Split;
-        // Ensure all children exist before marking split.
+        if !self.nodes.contains_key(parent_id) {
+            return Err(TaskGraphError::NotFound(parent_id.to_string()));
+        }
+        // Ensure all children exist before marking split, so a refusal changes nothing.
         for child_id in child_ids {
             if !self.nodes.contains_key(*child_id) {
                 return Err(TaskGraphError::UnknownDependency(child_id.to_string()));
             }
+        }
+        if let Some(parent) = self.nodes.get_mut(parent_id) {
+            parent.state = TaskState::Split;
         }
         Ok(())
     }
@@ -219,12 +220,43 @@ impl TaskGraph {
     /// This is called when a task's work is consolidated into another task.
     /// The merged task transitions to Merged state and is marked terminal.
     /// The target task (into_id) receives the merged task's dependents if needed.
-    pub fn mark_merged(&mut self, merged_id: &str, _into_id: &str) -> Result<(), TaskGraphError> {
-        let node = self
-            .nodes
-            .get_mut(merged_id)
-            .ok_or_else(|| TaskGraphError::NotFound(merged_id.to_string()))?;
-        node.state = TaskState::Merged;
+    pub fn mark_merged(&mut self, merged_id: &str, into_id: &str) -> Result<(), TaskGraphError> {
+        if !self.nodes.contains_key(merged_id) {
+            return Err(TaskGraphError::NotFound(merged_id.to_string()));
+        }
+        if !self.nodes.contains_key(into_id) {
+            return Err(TaskGraphError::NotFound(into_id.to_string()));
+        }
+        // The target cannot wait on the task merged into it, directly or through another task.
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut waiting_on = vec![into_id];
+        while let Some(id) = waiting_on.pop() {
+            if id == merged_id {
+                return Err(TaskGraphError::Cycle(into_id.to_string()));
+            }
+            if seen.insert(id) {
+                if let Some(node) = self.nodes.get(id) {
+                    waiting_on.extend(node.deps.iter().map(String::as_str));
+                }
+            }
+        }
+        for node in self.nodes.values_mut() {
+            if !node.deps.iter().any(|dep| dep.as_str() == merged_id) {
+                continue;
+            }
+            let has_target = node.deps.iter().any(|dep| dep.as_str() == into_id);
+            if has_target {
+                node.deps.retain(|dep| dep.as_str() != merged_id);
+            } else {
+                for dep in node.deps.iter_mut().filter(|dep| dep.as_str() == merged_id) {
+                    *dep = into_id.to_string();
+                }
+            }
+        }
+        if let Some(node) = self.nodes.get_mut(merged_id) {
+            node.state = TaskState::Merged;
+        }
+        self.recompute_states();
         Ok(())
     }
 
@@ -361,6 +393,14 @@ mod tests {
     }
 
     #[test]
+    fn mark_split_with_a_missing_child_leaves_the_parent_open() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("parent", &[], TaskState::Open)).unwrap();
+        assert!(g.mark_split("parent", &["ghost"]).is_err());
+        assert_eq!(g.get("parent").unwrap().state, TaskState::Open);
+    }
+
+    #[test]
     fn mark_split_unknown_parent_errors() {
         let mut g = TaskGraph::new();
         g.add_task(task("child", &[], TaskState::Open)).unwrap();
@@ -392,6 +432,46 @@ mod tests {
     }
 
     #[test]
+    fn a_dependent_of_a_merged_task_unblocks_when_the_target_is_done() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("task_a", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_b", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_c", &["task_a"], TaskState::Open))
+            .unwrap();
+        g.recompute_states();
+        g.mark_merged("task_a", "task_b").unwrap();
+        assert_eq!(g.get("task_c").unwrap().state, TaskState::Blocked);
+        g.mark_done("task_b").unwrap();
+        assert_eq!(g.get("task_c").unwrap().state, TaskState::Open);
+    }
+
+    #[test]
+    fn a_target_that_waits_on_the_merged_task_through_another_is_refused() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("task_a", &[], TaskState::Open)).unwrap();
+        g.add_task(task("between", &["task_a"], TaskState::Open))
+            .unwrap();
+        g.add_task(task("task_b", &["between"], TaskState::Open))
+            .unwrap();
+        assert_eq!(
+            g.mark_merged("task_a", "task_b"),
+            Err(TaskGraphError::Cycle("task_b".into()))
+        );
+        assert_eq!(g.get("between").unwrap().deps, ["task_a"]);
+    }
+
+    #[test]
+    fn a_dependent_of_both_tasks_names_the_target_once() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("task_a", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_b", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_c", &["task_a", "task_b"], TaskState::Open))
+            .unwrap();
+        g.mark_merged("task_a", "task_b").unwrap();
+        assert_eq!(g.get("task_c").unwrap().deps, ["task_b"]);
+    }
+
+    #[test]
     fn mark_merged_unknown_task_errors() {
         let mut g = TaskGraph::new();
         g.add_task(task("task_b", &[], TaskState::Open)).unwrap();
@@ -409,7 +489,7 @@ mod tests {
             .unwrap();
         g.recompute_states();
         assert_eq!(g.get("parent").unwrap().state, TaskState::Split);
-        // Child should not be blocked by Split parent (Split is terminal).
+        // Child stays Blocked: Split is terminal but not Done, so the dependency is unmet.
         assert_eq!(g.get("child").unwrap().state, TaskState::Blocked);
     }
 

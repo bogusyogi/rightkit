@@ -41,6 +41,7 @@
 //! across the handoff boundary.
 
 use crate::cloud_endpoint::ExecutionTarget;
+use crate::lock_recover::lock_recover;
 use rightkit_agent_engine_history::session_package::SessionPackage;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -165,8 +166,12 @@ impl HandoffController {
         if source == destination {
             return Err(HandoffError::SameTarget);
         }
-        let mut map = registry().lock().unwrap();
-        if map.contains_key(session_id) {
+        let mut map = lock_recover(registry(), "handoff");
+        // A completed record no longer blocks a new handoff; is_in_flight agrees.
+        if map
+            .get(session_id)
+            .is_some_and(|state| state.phase != HandoffPhase::Completed)
+        {
             return Err(HandoffError::AlreadyInFlight);
         }
         let lease = HandoffLease {
@@ -188,7 +193,7 @@ impl HandoffController {
     /// stopped dispatching tool calls for `session_id`. `source` must match
     /// the target named in [`Self::begin`].
     pub fn confirm_quiesced(session_id: &str, source: ExecutionTarget) -> Result<(), HandoffError> {
-        let mut map = registry().lock().unwrap();
+        let mut map = lock_recover(registry(), "handoff");
         let state = map
             .get_mut(session_id)
             .ok_or(HandoffError::NoHandoffInFlight)?;
@@ -208,7 +213,7 @@ impl HandoffController {
         source: ExecutionTarget,
         lease: HandoffLease,
     ) -> Result<(), HandoffError> {
-        let mut map = registry().lock().unwrap();
+        let mut map = lock_recover(registry(), "handoff");
         let state = map
             .get_mut(session_id)
             .ok_or(HandoffError::NoHandoffInFlight)?;
@@ -235,7 +240,7 @@ impl HandoffController {
         destination: ExecutionTarget,
         package: &SessionPackage,
     ) -> Result<u64, HandoffError> {
-        let mut map = registry().lock().unwrap();
+        let mut map = lock_recover(registry(), "handoff");
         let state = map
             .get_mut(session_id)
             .ok_or(HandoffError::NoHandoffInFlight)?;
@@ -259,7 +264,7 @@ impl HandoffController {
         package: &SessionPackage,
         lease: HandoffLease,
     ) -> Result<u64, HandoffError> {
-        let mut map = registry().lock().unwrap();
+        let mut map = lock_recover(registry(), "handoff");
         let state = map
             .get_mut(session_id)
             .ok_or(HandoffError::NoHandoffInFlight)?;
@@ -282,7 +287,7 @@ impl HandoffController {
     /// e.g. once the destination has durably persisted its own resumed
     /// state. Idempotent: clearing a session with no record is a no-op.
     pub fn clear(session_id: &str) {
-        registry().lock().unwrap().remove(session_id);
+        lock_recover(registry(), "handoff").remove(session_id);
     }
 
     /// True if a handoff is currently in flight (not yet completed) for
@@ -290,7 +295,7 @@ impl HandoffController {
     /// dispatch on a session mid-handoff.
     pub fn is_in_flight(session_id: &str) -> bool {
         matches!(
-            registry().lock().unwrap().get(session_id),
+            lock_recover(registry(), "handoff").get(session_id),
             Some(state) if state.phase != HandoffPhase::Completed
         )
     }
@@ -377,6 +382,35 @@ mod tests {
         );
         assert_eq!(result, Err(HandoffError::AlreadyInFlight));
         HandoffController::clear(session_id);
+    }
+
+    #[test]
+    fn a_new_handoff_may_begin_after_the_last_one_completed() {
+        let session_id = "begin-after-completed";
+        HandoffController::clear(session_id);
+        HandoffController::begin(session_id, ExecutionTarget::Local, ExecutionTarget::Cloud)
+            .unwrap();
+        HandoffController::confirm_quiesced(session_id, ExecutionTarget::Local).unwrap();
+        HandoffController::resume_at_destination(
+            session_id,
+            ExecutionTarget::Cloud,
+            &sample_package(7),
+        )
+        .unwrap();
+        let again =
+            HandoffController::begin(session_id, ExecutionTarget::Local, ExecutionTarget::Cloud);
+        assert!(again.is_ok());
+        HandoffController::clear(session_id);
+    }
+
+    #[test]
+    fn a_poisoned_handoff_registry_keeps_answering() {
+        let _ = std::thread::spawn(|| {
+            let _guard = registry().lock().unwrap();
+            panic!("poison the handoff registry");
+        })
+        .join();
+        assert!(!HandoffController::is_in_flight("poisoned-registry"));
     }
 
     #[test]

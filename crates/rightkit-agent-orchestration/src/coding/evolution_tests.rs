@@ -142,4 +142,70 @@ mod tests {
         let result = router.route(&registry, &task, DurationBucket::Long);
         assert!(result.is_some());
     }
+
+    #[test]
+    fn duration_router_tie_keeps_the_inner_routers_choice() {
+        use crate::coding::registry::AgentDescriptor;
+        use rightkit_agent_engine_protocol::TaskState;
+
+        let mut registry = AgentRegistry::new();
+        registry.register(AgentDescriptor::new("coder-fast", "coder", "m"));
+        registry.register(AgentDescriptor::new("coder-slow", "coder", "m"));
+        let router = DurationAwareRouter::new();
+        let task = TaskNode {
+            id: "t1".into(),
+            title: "code something".into(),
+            deps: vec![],
+            done_when: String::new(),
+            done_when_predicates: vec![],
+            state: TaskState::Open,
+            category: "coding".into(),
+            estimated_duration: "short".into(),
+            assigned_role: "coder".into(),
+            escalation_path: String::new(),
+            open_questions: vec![],
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        };
+        let picked = router.route(&registry, &task, DurationBucket::Short);
+        assert_eq!(picked.map(|agent| agent.name.as_str()), Some("coder-fast"));
+    }
+
+    #[test]
+    fn a_failed_trace_write_keeps_the_entries_for_the_next_flush() {
+        let (_guard, traces) = test_traces_dir();
+        // The trace folder is a file, so the trace file cannot be appended to yet.
+        std::fs::write(&traces, b"not a folder").unwrap();
+        let mut tracer = HarnessTracer::new(&traces, "session-keep").with_flush_every(usize::MAX);
+        let result = crate::coding::conductor::WorkerResult {
+            task_id: "t1".into(),
+            agent: "coder".into(),
+            success: true,
+            output: "done".into(),
+            rollback_step: None,
+            failure_kind: None,
+            mop_fired: false,
+            input_tokens: 0,
+            agent_version: None,
+            outcome: crate::coding::conductor::WorkerOutcome::Complete,
+        };
+        for _ in 0..10 {
+            tracer.record(&result, None, 100);
+        }
+        tracer.flush_to_disk();
+        assert_eq!(tracer.buf.len(), 10);
+        std::fs::remove_file(&traces).unwrap();
+        tracer.flush_to_disk();
+        let written = std::fs::read_to_string(traces.join("session-keep.jsonl")).unwrap();
+        assert_eq!(written.lines().count(), 10);
+    }
+
+    #[test]
+    fn trace_timestamps_are_rfc_3339_utc() {
+        assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_utc(1_000_000_000), "2001-09-09T01:46:40Z");
+        let now = now_rfc3339_utc();
+        assert_eq!(now.len(), 20, "shape YYYY-MM-DDTHH:MM:SSZ: {now}");
+        assert!(now.ends_with('Z') && now.as_bytes()[10] == b'T');
+    }
 }

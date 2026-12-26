@@ -95,14 +95,19 @@ impl AvailabilityReason {
     /// material to cross the registry boundary into status/UI payloads.
     pub fn refused(detail: impl AsRef<str>) -> Self {
         let detail = detail.as_ref();
+        // The token after a `Bearer` word is redacted whatever its length or prefix.
+        let mut after_bearer = false;
         let redacted = detail
             .split_whitespace()
             .map(|part| {
-                if part.len() >= 16
-                    && (part.starts_with("sk-")
-                        || part.starts_with("ghp_")
-                        || part.starts_with("glpat-")
-                        || part.to_ascii_lowercase().starts_with("bearer"))
+                let token_after_bearer =
+                    std::mem::replace(&mut after_bearer, part.eq_ignore_ascii_case("bearer"));
+                if token_after_bearer
+                    || (part.len() >= 16
+                        && (part.starts_with("sk-")
+                            || part.starts_with("ghp_")
+                            || part.starts_with("glpat-")
+                            || part.to_ascii_lowercase().starts_with("bearer")))
                 {
                     "[redacted]"
                 } else {
@@ -350,6 +355,15 @@ pub fn from_route_and_capability(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bearer_token_is_redacted_in_a_refusal() {
+        let refused = AvailabilityReason::refused("auth failed Bearer eyJhbGciOiJIUzI1NiJ9abc");
+        let AvailabilityReason::Refused { detail } = refused else {
+            panic!("expected a refusal");
+        };
+        assert!(!detail.contains("eyJhbGci"), "{detail}");
+    }
 
     fn sample_route() -> ModelRoute {
         ModelRoute::new(

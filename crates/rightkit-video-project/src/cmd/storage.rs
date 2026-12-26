@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::ProjectError;
 
 use crate::engine::{bad, io_err, thumb_cache_root};
-use crate::project::default_project_home;
+use crate::project::{default_project_home, PROJECT_FILE};
 use rightkit_engine_host::env::Env;
 
 /// One cache directory in scope, in report order.
@@ -183,7 +183,7 @@ pub fn m_storage_status(
         "cache_bytes": total,
         // R16: where dropped-footage projects live when Settings › Storage ›
         // Project folder is unset. Never the user's footage folder.
-        "default_project_root": default_project_root(env, product_folder)?.display().to_string(),
+        "default_project_root": default_project_root(env, product_folder).ok().map(|p| p.display().to_string()),
     }))
 }
 
@@ -204,6 +204,15 @@ pub fn m_storage_clear(params: &Value, env: &Env, dry_run: bool) -> Result<Value
     }
     let p: P =
         serde_json::from_value(params.clone()).map_err(|e| bad(format!("invalid params: {e}")))?;
+    // Only a project folder named by an absolute path has its .cache cleared.
+    if let Some(d) = p.dir.as_deref() {
+        if !d.is_absolute() {
+            return Err(bad("dir must be an absolute path"));
+        }
+        if !d.join(PROJECT_FILE).is_file() {
+            return Err(ProjectError::NotAProject(d.display().to_string()));
+        }
+    }
     let scope = cache_scope(env, p.dir.as_deref())?;
     // A dry run sizes the managed roots without clearing them. A real clear reports the bytes
     // that rightkit-cache's own clear and clear_foreign returned.

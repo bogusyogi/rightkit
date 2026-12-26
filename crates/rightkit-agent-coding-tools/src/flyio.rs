@@ -236,6 +236,17 @@ fn build_request(
     args: &Value,
     org_slug: &str,
 ) -> Result<(HttpMethod, String, Option<Value>), ToolResult> {
+    // Each is one segment of an API path, so it must not be able to name another resource.
+    for name in ["app_name", "machine_id", "volume_id"] {
+        if let Some(value) = args.get(name).and_then(Value::as_str) {
+            if !value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
+                return Err(ToolResult::error(format!("Invalid {name}")));
+            }
+        }
+    }
     match action {
         "list_apps" => Ok((HttpMethod::Get, "apps".to_string(), None)),
         "create_app" => {
@@ -439,7 +450,9 @@ mod tests {
         );
         // A value from the model never adds a query.
         let args = json!({ "app_name": "x?force=true" });
-        assert!(!address("list_machines", args).contains('?'));
+        assert!(build_request("list_machines", &args, "my-org").is_err());
+        let url = request_url("list_machines", "apps/x?force=true/machines", "my-org");
+        assert_eq!(url.query(), None);
     }
 
     #[test]
