@@ -15,6 +15,10 @@
 - **Fixed** (not compiled): `init --write` ends with an error on a `.gitignore` it cannot read or that is not UTF-8; it treated it as empty and replaced it.
 
 - Requires `rightkit-evidence-application` 0.3.0.
+- A budget amendment proof written by legion contract seal is valid for five minutes instead of expiring when it is written. Not compiled.
+- A held freeze transaction lock is reported with its file name and the step to clear it. Not compiled.
+- legion run open refuses a version above 4294967295 instead of looking up a truncated budget. Not compiled.
+- State snapshots and verification hash surface files in streams, so memory no longer grows with file size. Not compiled.
 
 ## 0.2.1
 

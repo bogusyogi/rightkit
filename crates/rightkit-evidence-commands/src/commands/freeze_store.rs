@@ -290,7 +290,16 @@ mod platform {
                 .create_new(true)
                 .mode(0o600)
                 .open(&path)
-                .map_err(fail)?;
+                .map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        format!(
+                            "transaction lock {} is held: if no freeze is running, delete it and retry",
+                            path.display()
+                        )
+                    } else {
+                        fail(e)
+                    }
+                })?;
             self.held.store(true, Ordering::Release);
             Ok(StoreLock {
                 path,
@@ -376,7 +385,8 @@ mod platform {
             assert!(base.enroll("../escape", &0u64, &0u64).is_err());
             let s = base.enroll("freeze", &0u64, &1u64).unwrap();
             File::create(s.root.join("transaction.lock")).unwrap();
-            assert!(s.lock().is_err());
+            let err = s.lock().err().expect("a stale lock is refused");
+            assert!(err.contains("transaction.lock") && err.contains("delete it"));
             symlink(&s.root, temp.0.join("alias")).unwrap();
             let alias = ProtectedStore::at(temp.0.join("alias"), temp.0.clone(), base.expected_uid);
             assert!(alias.load_state::<u64>().is_err());

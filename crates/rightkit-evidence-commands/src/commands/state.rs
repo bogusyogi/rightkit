@@ -28,8 +28,20 @@ pub fn run(args: CommonArgs) -> CommandResult {
     }
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
+/// Streams the file through the hasher, so a large surface file is never held whole in memory.
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// Match node:path.resolve while still allowing an absent surface.
@@ -99,12 +111,11 @@ fn collect(root: &Path) -> Observed {
         }
     };
     if metadata.is_file() {
-        match std::fs::read(root) {
-            Ok(bytes) => {
-                observed.entries.insert(
-                    ".".into(),
-                    json!({"sha256":sha256(&bytes),"size":metadata.len()}),
-                );
+        match sha256_file(root) {
+            Ok(digest) => {
+                observed
+                    .entries
+                    .insert(".".into(), json!({"sha256":digest,"size":metadata.len()}));
             }
             Err(error) => observed
                 .unreadable
@@ -146,11 +157,11 @@ fn collect_dir(root: &Path, prefix: &Path, observed: &mut Observed) {
         if metadata.is_dir() {
             collect_dir(root, &relative, observed);
         } else if metadata.is_file() {
-            match std::fs::read(&full) {
-                Ok(bytes) => {
+            match sha256_file(&full) {
+                Ok(digest) => {
                     observed.entries.insert(
                         display_rel(&relative),
-                        json!({"sha256":sha256(&bytes),"size":metadata.len()}),
+                        json!({"sha256":digest,"size":metadata.len()}),
                     );
                 }
                 Err(error) => observed.unreadable.push(unreadable_entry(&relative, error)),
@@ -450,4 +461,19 @@ fn verify(args: &[String]) -> CommandResult {
     Ok(
         json!({"kind":"legion-state-verify","verdict":"breach","deltas":deltas,"unreadable":unknown}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streamed_digest_matches_the_whole_file_digest() {
+        let path = std::env::temp_dir().join(format!("legion-state-digest-{}", std::process::id()));
+        let bytes: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let streamed = sha256_file(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(streamed, hex::encode(Sha256::digest(&bytes)));
+    }
 }

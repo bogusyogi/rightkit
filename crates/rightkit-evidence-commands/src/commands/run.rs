@@ -391,7 +391,7 @@ fn open(a: &[String]) -> CommandResult {
         root.join(".audit/arcane/budget-governance"),
         budget_ring.clone(),
     )
-    .require(&c, v as u32)
+    .require(&c, budget_version(v)?)
     .map_err(|e| CommandError::incomplete(e.to_string()))?;
     let task_seal =
         TaskBudgetSealStore::new(root.join(".audit/arcane/task-budget-seals"), budget_ring)
@@ -633,6 +633,10 @@ fn lifecycle(action: &str, a: &[String]) -> CommandResult {
     };
     Ok(json!({"kind":"legion-contract-transition","receipt":r.map_err(CommandError::incomplete)?}))
 }
+fn budget_version(v: u64) -> Result<u32, CommandError> {
+    u32::try_from(v).map_err(|_| CommandError::usage("run open --version is too large"))
+}
+
 fn now() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -643,7 +647,7 @@ fn now() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::enforcement_health_for;
+    use super::{budget_version, enforcement_health_for};
 
     #[test]
     fn a_complete_close_with_evaluated_criteria_is_strong() {
@@ -659,5 +663,11 @@ mod tests {
     fn archive_is_not_applicable_and_an_unchecked_partial_close_is_degraded() {
         assert_eq!(enforcement_health_for("archive", 3), "not-applicable");
         assert_eq!(enforcement_health_for("partial", 0), "degraded");
+    }
+
+    #[test]
+    fn a_budget_version_above_u32_is_refused_not_truncated() {
+        assert_eq!(budget_version(7).ok(), Some(7));
+        assert!(budget_version(4_294_967_297).is_err());
     }
 }

@@ -16,10 +16,25 @@ use std::{
 };
 
 fn now() -> String {
-    let seconds = SystemTime::now()
+    iso_at(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+}
+
+/// Issue and expiry of an amendment proof: one clock read, five minutes apart, in the same
+/// ISO form the proof verifier compares as text.
+fn proof_window() -> (String, String) {
+    let issued = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    (iso_at(issued), iso_at(issued + 300))
+}
+
+fn iso_at(seconds: u64) -> String {
     let day = seconds / 86400;
     let rem = seconds % 86400;
     let z = day as i64 + 719468;
@@ -931,7 +946,8 @@ fn amendment_proof(
     let _ = ring
         .get(&derived)
         .map_err(|e| issue(e.code(), e.to_string()))?;
-    let u = json!({"schemaVersion":1,"kind":"arcane-authority-invocation-proof","invocationId":inv,"eventDigest":ed,"eventSequence":event["eventSequence"],"purpose":"budget-amendment","role":role,"sessionId":event["sessionId"],"runId":event["runId"],"taskId":task,"contractId":c["contractId"],"contractVersion":ver,"contractDigest":event["contractDigest"],"sourceRevision":event["sourceRevision"],"turnCorrelationDigest":event["turnCorrelationDigest"],"stopOrdinal":event["stopOrdinal"],"domain":format!("arcane-authority-proof:{role}:budget-amendment"),"issuedAt":now(),"expiresAt":now(),"nonce":ed});
+    let (issued_at, expires_at) = proof_window();
+    let u = json!({"schemaVersion":1,"kind":"arcane-authority-invocation-proof","invocationId":inv,"eventDigest":ed,"eventSequence":event["eventSequence"],"purpose":"budget-amendment","role":role,"sessionId":event["sessionId"],"runId":event["runId"],"taskId":task,"contractId":c["contractId"],"contractVersion":ver,"contractDigest":event["contractDigest"],"sourceRevision":event["sourceRevision"],"turnCorrelationDigest":event["turnCorrelationDigest"],"stopOrdinal":event["stopOrdinal"],"domain":format!("arcane-authority-proof:{role}:budget-amendment"),"issuedAt":issued_at,"expiresAt":expires_at,"nonce":ed});
     let a = sign_record(
         &u,
         ring,
@@ -1206,4 +1222,22 @@ pub fn run(args: CommonArgs) -> CommandResult {
     Ok(
         json!({"kind":"legion-contract-seal","contractId":r["contractId"],"version":r["version"],"contractDigest":r["contractDigest"],"sourceRevision":r["sourceRevision"],"sealedBy":r["sealedBy"],"created":created,"taskBudgetsSealed":count}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_times_match_the_unix_clock() {
+        assert_eq!(iso_at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_at(1_000_000_000), "2001-09-09T01:46:40Z");
+    }
+
+    #[test]
+    fn an_amendment_proof_expires_after_it_is_issued() {
+        let (issued, expires) = proof_window();
+        assert!(expires > issued);
+        assert_eq!(expires.len(), issued.len());
+    }
 }
