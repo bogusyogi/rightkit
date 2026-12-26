@@ -459,9 +459,8 @@ impl Document {
             used_fonts.dedup();
             used_fonts.retain(|f| font_ids[*f].is_some());
             let mut resources = String::from("<< ");
-            if let (Some(placed), Some(image_id)) = (&page.image, image_id) {
+            if let (Some(_), Some(image_id)) = (&page.image, image_id) {
                 resources.push_str(&format!("/XObject << /Im0 {image_id} 0 R >> "));
-                let _ = placed;
             }
             if !used_fonts.is_empty() {
                 let entries = used_fonts

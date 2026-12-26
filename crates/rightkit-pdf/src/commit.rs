@@ -387,7 +387,7 @@ impl FileIdentity {
 
 /// `true` when `a` and `b` name the same file, by [`FileIdentity`]. When either identity cannot be
 /// established the answer is `true`: the source recheck then runs, which is the safe direction.
-#[cfg(any(test, feature = "host"))]
+#[cfg(test)]
 pub(crate) fn same_file(a: &str, b: &str) -> bool {
     match (
         FileIdentity::try_of(Path::new(a)),
@@ -487,6 +487,30 @@ fn commit_with<R>(
 where
     R: FnOnce(&str) -> Result<Vec<u8>, PdfEditError>,
 {
+    commit_locked(
+        store,
+        token,
+        target,
+        read_source,
+        |path, _source, _result, bytes| publish(path, bytes),
+    )
+}
+
+/// The commit every staged save runs, for the app's own writer too: lock the destination, refuse a
+/// split over its source, recheck the source, let `replace` write the candidate under that lock,
+/// then invalidate the staged tokens of every file the write touched. `replace` gets the resolved
+/// destination, the source path, the consumed result and the candidate bytes.
+pub(crate) fn commit_locked<R, W>(
+    store: &PdfSaveTokenStore,
+    token: &str,
+    target: Option<&Path>,
+    read_source: R,
+    replace: W,
+) -> Result<PdfCommitResult, CommitError>
+where
+    R: FnOnce(&str) -> Result<Vec<u8>, PdfEditError>,
+    W: FnOnce(&Path, &str, &PdfCommitResult, &[u8]) -> Result<(), CommitError>,
+{
     // The destination is known before the token is touched: the explicit target, else the source
     // path the token was staged against. An unknown token has nothing to serialise on.
     let destination: PathBuf = match target {
@@ -515,7 +539,7 @@ where
         }
     }
 
-    let (_source, bytes, result) = resolve_commit_with(
+    let (source, bytes, result) = resolve_commit_with(
         store,
         token,
         target.map(|p| p.to_string_lossy().into_owned()),
@@ -526,7 +550,7 @@ where
         read_source,
     )?;
     // Replace the resolved file, never a symlink that points at it.
-    let published = publish(&identity.path, &bytes);
+    let published = replace(identity.path.as_path(), source.as_str(), &result, &bytes);
 
     // The destination now holds the candidate - also when only a step after the replacement failed
     // (`Replaced`). Any other token staged against bytes that are gone must not be able to commit

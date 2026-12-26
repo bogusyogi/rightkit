@@ -13,18 +13,18 @@
 //! ```
 //!
 //! `compose_candidate` validates every command's locator/digest against fresh `source` bytes (via
-//! `pdf_inspect.rs`'s `walk_page_graph`, lane B1), validates layout (§8), then applies one of the
+//! `inspect.rs`'s `walk_page_graph`, lane B1), validates layout (§8), then applies one of the
 //! three sparse strategies (§9.1-9.3) per command before returning composed candidate bytes plus
 //! the pages a caller must re-render. `compose_pdf_preview` (§9.4) is the memory-only Tauri command
 //! wrapping this function for committed-unsaved-edit preview re-render; `prepare_pdf_save` (§10.1,
-//! `pdf_save.rs`, lane C2) is expected to call `compose_candidate` too, but owns its own save/token
+//! `save.rs`, lane C2) is expected to call `compose_candidate` too, but owns its own save/token
 //! plumbing and is out of scope here.
 //!
 //! Wire/shared types (`PdfEditCommand`, `PdfEditError`, `ComposedCandidate`, `PdfFontResolver`,
 //! `PdfSourceLocator`, `PdfSourceSpan`, `PdfRect`, `PdfPoint`, `PdfTextAppearance`,
-//! `PdfTextEditState`, `ResolvedPdfFont`, `GlyphId`) live in `pdf_model.rs` (lane A1); page-graph
-//! re-inspection comes from `pdf_inspect.rs` (lane B1); font subsetting/embedding helpers
-//! (`subset_for_pdf`, `build_to_unicode_cmap`, `FontCatalog`) come from `pdf_font.rs` (lane B2).
+//! `PdfTextEditState`, `ResolvedPdfFont`, `GlyphId`) live in `model.rs` (lane A1); page-graph
+//! re-inspection comes from `inspect.rs` (lane B1); font subsetting/embedding helpers
+//! (`subset_for_pdf`, `build_to_unicode_cmap`, `FontCatalog`) come from `font.rs` (lane B2).
 //! This file only implements composition behavior against those.
 //!
 //! ## Deliberate scope/judgment calls (not fully pinned by §8/§9)
@@ -40,7 +40,7 @@
 //!   to `WriteStrategy::LocalTextObjectRewrite` (a catalog font). `AddText` always uses
 //!   `WriteStrategy::AppendTextStream`.
 //! - **Font reuse vs. embed.** [`PdfFontResolver`] (§7.2) resolves *catalog* fonts only — it has no
-//!   notion of "the font already used at this source location," and `pdf_inspect.rs`'s
+//!   notion of "the font already used at this source location," and `inspect.rs`'s
 //!   content-stream font decoder (`TextStateFont`) is a different, page-local abstraction this
 //!   composer never receives. So "reuse source PDF font" (§7.3 rule 1) is only achievable for the
 //!   `ExactOperandPatch` path, where the original operand bytes/font resource are never touched at
@@ -1881,7 +1881,7 @@ fn isolate_page_content(
 // -------------------------------------------------------------------------------------------
 
 /// Embeds a Type0/CIDFontType2/FontFile2/ToUnicode object graph (§7.4) for exactly the glyphs
-/// `text` needs, via `pdf_font.rs`'s [`subset_for_pdf`]. Returns the new Type0 font's object id
+/// `text` needs, via `font.rs`'s [`subset_for_pdf`]. Returns the new Type0 font's object id
 /// plus `text`'s per-character CID codes (`/CIDToGIDMap /Identity`, so CID == subset glyph id).
 ///
 /// The CID for each character is recomputed here (not read back from [`subset_for_pdf`], which
@@ -2377,7 +2377,7 @@ mod tests {
             font: &ResolvedPdfFont,
             text: &str,
         ) -> Result<Vec<GlyphId>, PdfEditError> {
-            // The mock shares `pdf_font.rs`'s real mapping so tests exercise the same
+            // The mock shares `font.rs`'s real mapping so tests exercise the same
             // MissingGlyph/UnsupportedEncoding behavior the production resolver has.
             crate::font::glyph_ids_for_text(&font.bytes, font.face_index, text)
         }

@@ -49,7 +49,7 @@ use crate::model::Matrix;
 
 /// Deepest chain of forms walked to measure an image. A form below this is not walked, and an
 /// image that only it lists is not resampled.
-pub const MAX_FORM_DEPTH: usize = 12;
+pub const MAX_FORM_DEPTH: usize = crate::scan::MAX_FORM_DEPTH;
 const MAX_INVOCATIONS: usize = 20_000;
 const MAX_Q_DEPTH: usize = 1 << 12;
 

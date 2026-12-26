@@ -64,6 +64,10 @@
 - Fixed: two non-Latin system families get different catalog ids and resolve to their own faces; ids saved before this still resolve. Non-Latin family ids change in the list. Not compiled.
 - Fixed: a `SaveHost` that implements only `write` refuses a save over its source instead of overwriting a file another program changed. **Breaking:** such a host must override `write_over`. Not compiled.
 - Fixed: a view the backend cannot release off the main thread stays tracked as parked and is not counted as released. Not compiled.
+- A save through the app's commit path now refuses a second save that would overwrite the first through a hard link. Not compiled.
+- Wrapping a long multiline form value no longer re-measures each line from its start. Not compiled.
+- The optimizer now follows nested form XObjects to 8 levels, as the text reader and the scanner do (it was 12). Not compiled.
+- An annotation whose rectangle holds a non-finite number is now treated as inside the marks and removed, instead of being kept. Not compiled.
 
 ## 0.3.10
 

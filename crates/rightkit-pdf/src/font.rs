@@ -4,11 +4,11 @@
 //!
 //! Owns everything the frozen `compose_candidate(source, commands, fonts: &dyn PdfFontResolver)`
 //! seam (`docs/PDF-EDITOR-DISPATCH.md`) needs on the font side: a concrete `PdfFontResolver`
-//! ([`FontCatalog`]) that `pdf_compose.rs` (lane C1) can construct and pass in, plus
-//! [`subset_for_pdf`], which `pdf_compose.rs` calls once it has decided (§7.3) that a selected
+//! ([`FontCatalog`]) that `compose.rs` (lane C1) can construct and pass in, plus
+//! [`subset_for_pdf`], which `compose.rs` calls once it has decided (§7.3) that a selected
 //! catalog font must be embedded rather than reused from the source PDF. Wire/shared types
 //! (`PdfFontCatalogEntry`, `PdfFontSource`, `ResolvedPdfFont`, `GlyphId`, `PdfFontResolver`,
-//! `PdfEditError`) live in `pdf_model.rs` (lane A1); this file only implements behavior against
+//! `PdfEditError`) live in `model.rs` (lane A1); this file only implements behavior against
 //! them.
 //!
 //! ## §7.1 dependency roles used here
@@ -17,7 +17,7 @@
 //! - `ttf-parser` reads metrics (`hmtx`), glyph indices (`cmap`), & the OS/2 `fsType` embedding/
 //!   subsetting permission bits (`Face::permissions`/`is_outline_embedding_allowed`/
 //!   `is_subsetting_allowed` — names verified against 0.25 docs per §7.1's note and used here
-//!   exactly as `pdf_model.rs`'s doc comments and §7.4's `subset_for_pdf` example show them).
+//!   exactly as `model.rs`'s doc comments and §7.4's `subset_for_pdf` example show them).
 //! - `subsetter` (`subsetter::subset` + `GlyphRemapper`) produces the actual PDF-oriented TrueType
 //!   glyph subset embedded as `FontFile2`.
 //!
@@ -51,7 +51,7 @@ struct BundledFontEntry {
 }
 
 /// Resolves the font catalog (§7.2): bundled fonts plus system fonts discovered via `fontdb`.
-/// Implements [`PdfFontResolver`] so `pdf_compose.rs` (lane C1) can build the frozen
+/// Implements [`PdfFontResolver`] so `compose.rs` (lane C1) can build the frozen
 /// `compose_candidate` seam against a real resolver.
 pub struct FontCatalog {
     db: fontdb::Database,
@@ -263,7 +263,7 @@ impl PdfFontResolver for FontCatalog {
 /// The one implementation of `text` → glyph ids through a font program's cmap: parse `bytes` at
 /// `face_index`, then map every char, failing with [`PdfEditError::MissingGlyph`] on the first char
 /// the font has no glyph for (the all-or-nothing contract §7.3 rule 3 relies on). `pub(crate)` so
-/// `pdf_compose.rs`'s test-only `PdfFontResolver` mocks share the real algorithm instead of
+/// `compose.rs`'s test-only `PdfFontResolver` mocks share the real algorithm instead of
 /// reimplementing — and silently drifting from — it.
 pub(crate) fn glyph_ids_for_text(
     bytes: &[u8],
@@ -413,14 +413,14 @@ fn discover_bundled_fonts() -> Vec<BundledFontEntry> {
 // -------------------------------------------------------------------------------------------
 
 /// One glyph's advance width for the embedded `/W` array, in `/1000` text-space units (matching
-/// every other width convention in this codebase — see `pdf_model.rs::TextState::glyph_quad`).
+/// every other width convention in this codebase — see `model.rs::TextState::glyph_quad`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PdfCidWidth {
     pub cid: u32,
     pub width_1000: f64,
 }
 
-/// Result of [`subset_for_pdf`]: everything `pdf_compose.rs` (lane C1) needs to emit §7.4's
+/// Result of [`subset_for_pdf`]: everything `compose.rs` (lane C1) needs to emit §7.4's
 /// `Type0`/`CIDFontType2`/`FontFile2`/`ToUnicode` object graph for one embedded font subset.
 ///
 /// This implementation assigns CIDs to equal the subset font's own new (post-subsetting) glyph
@@ -432,7 +432,7 @@ pub struct EmbeddedPdfFontSubset {
     /// Subset TrueType font program bytes for the `FontFile2` stream.
     pub font_program: Vec<u8>,
     /// `/W` array entries, one per CID actually used by `text`. Order matches first-appearance
-    /// order in `text`, not sorted — `pdf_compose.rs` is free to sort/compact before emitting.
+    /// order in `text`, not sorted — `compose.rs` is free to sort/compact before emitting.
     pub widths: Vec<PdfCidWidth>,
     /// `(cid, unicode)` pairs for the generated `ToUnicode` CMap — see [`build_to_unicode_cmap`].
     pub to_unicode: Vec<(u32, String)>,
@@ -548,7 +548,7 @@ pub fn subset_for_pdf(
         font_program,
         widths,
         to_unicode,
-        glyph_count: seen_glyphs.len() as u16 + 1, // +1 for glyph 0 (.notdef), always present
+        glyph_count: glyph_count_for(seen_glyphs.len()),
     })
 }
 
@@ -585,6 +585,12 @@ fn unicode_to_utf16be_hex(text: &str) -> String {
         hex.push_str(&format!("{unit:04X}"));
     }
     hex
+}
+
+/// Glyph count with .notdef, saturated rather than wrapped: a text with more distinct glyphs than
+/// u16 can count must not overflow.
+fn glyph_count_for(distinct: usize) -> u16 {
+    u16::try_from(distinct.saturating_add(1)).unwrap_or(u16::MAX)
 }
 
 #[cfg(test)]
@@ -953,5 +959,12 @@ mod system_family_tests {
             entry("Bundled Only", PdfFontSource::Bundled),
         ];
         assert_eq!(system_font_families(&entries), ["Alpha", "Beta", "zeta"]);
+    }
+
+    #[test]
+    fn the_glyph_count_saturates_instead_of_wrapping() {
+        assert_eq!(glyph_count_for(0), 1);
+        assert_eq!(glyph_count_for(65_534), u16::MAX);
+        assert_eq!(glyph_count_for(70_000), u16::MAX);
     }
 }

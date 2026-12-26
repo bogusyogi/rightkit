@@ -14,11 +14,11 @@
 //! ) -> Result<ComposedCandidate, PdfEditError>;
 //! ```
 //!
-//! That function itself is defined by `pdf_compose.rs` (Dispatch C, lane C1) — this module only
+//! That function itself is defined by `compose.rs` (Dispatch C, lane C1) — this module only
 //! provides the types its signature depends on, so downstream lanes can build and test against a
 //! stable contract before the real implementation lands. Likewise `inspect_pdf_page`'s stateful
 //! content walker (§5.2's `visit_text_show`, §5.3's `may_join`/painted-bounds inventory) is
-//! `pdf_inspect.rs` (lane B1); this module owns only the `Matrix`/`TextState`/`PositionedGlyph`
+//! `inspect.rs` (lane B1); this module owns only the `Matrix`/`TextState`/`PositionedGlyph`
 //! family of types that walker is built from.
 //!
 //! This file makes no filesystem or Tauri-state assumptions and defines no `#[tauri::command]` —
@@ -418,7 +418,7 @@ pub struct PdfSourceSpan {
 // ---------------------------------------------------------------------------------------------
 //
 // These types back `visit_text_show` and §5.3's island grouping, both implemented by
-// `pdf_inspect.rs` (lane B1). This module provides their concrete shapes plus generic matrix/text-
+// `inspect.rs` (lane B1). This module provides their concrete shapes plus generic matrix/text-
 // state algebra (matching PDF spec 9.4.2-9.4.4); font-specific decoding is abstracted behind
 // `TextStateFont` so this module stays independent of any particular font-parsing strategy.
 
@@ -501,7 +501,7 @@ pub struct DecodedGlyph {
 }
 
 /// Per-page active font handle used while walking a content stream (§5.2's `visit_text_show`).
-/// Implemented by whatever page-font resolver `pdf_inspect.rs` (lane B1) builds from a page's
+/// Implemented by whatever page-font resolver `inspect.rs` (lane B1) builds from a page's
 /// `/Resources/Font` — distinct from [`PdfFontResolver`] (§7.2), which resolves *catalog* fonts
 /// for composition/embedding, not content-stream decoding.
 pub trait TextStateFont: fmt::Debug {
@@ -705,7 +705,7 @@ impl TextState {
     }
 
     /// Device-space origin a `Tj`/`TJ` at the current text matrix would render at — where
-    /// `pdf_inspect.rs`'s `visit_text_show` records each glyph's `origin`.
+    /// `inspect.rs`'s `visit_text_show` records each glyph's `origin`.
     pub fn origin(&self) -> (f64, f64) {
         self.ctm.transform(self.text_matrix.origin())
     }
@@ -762,7 +762,7 @@ impl Default for TextState {
 /// island/run currently being evaluated, matching §8's `validate_layout` collision check
 /// (`item.unrelated && item.bounds.intersects(run.bounds)`).
 #[derive(Clone, Debug)]
-// pdf_inspect.rs (B1) ended up defining its own equivalent local `PaintedBoundsEntry` for its
+// inspect.rs (B1) ended up defining its own equivalent local `PaintedBoundsEntry` for its
 // walker's internal §8 collision bookkeeping rather than this frozen type — a lane deviation noted
 // for follow-up, not corrected here to avoid a late cross-module rework. Kept for its documented
 // §5.3/§8 role.
@@ -916,8 +916,8 @@ pub(crate) fn effective_pdf_edit_commands(commands: &[PdfEditCommand]) -> Vec<&P
 }
 
 /// Result of composing a source-command batch against fresh source bytes — the frozen
-/// `compose_candidate`'s success type (`PDF-EDITOR-DISPATCH.md`). `pdf_compose.rs` (lane C1)
-/// produces this; `pdf_save.rs` (lane C2) and the `compose_pdf_preview` command (§9.4) consume it —
+/// `compose_candidate`'s success type (`PDF-EDITOR-DISPATCH.md`). `compose.rs` (lane C1)
+/// produces this; `save.rs` (lane C2) and the `compose_pdf_preview` command (§9.4) consume it —
 /// `bytes` becomes candidate/preview bytes, `affected_pages` becomes `PreparedPdfSave.affected_pages`
 /// (§10.1) and the pages `compose_pdf_preview` tells the frontend to re-render.
 #[derive(Clone, Debug)]
@@ -970,14 +970,14 @@ pub struct ResolvedPdfFont {
 }
 
 /// One glyph identifier within a resolved font's own glyph index space, matching
-/// `ttf_parser::GlyphId`'s representation (a 16-bit glyph index) so `pdf_font.rs` (lane B2) and
-/// `pdf_compose.rs` (lane C1) can convert between the two without an extra newtype hop.
+/// `ttf_parser::GlyphId`'s representation (a 16-bit glyph index) so `font.rs` (lane B2) and
+/// `compose.rs` (lane C1) can convert between the two without an extra newtype hop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct GlyphId(pub u16);
 
 /// Resolves catalog font IDs to usable font data and maps text to glyphs (§7.2). Implemented by
-/// `pdf_font.rs` (lane B2); consumed by the frozen `compose_candidate` signature
-/// (`PDF-EDITOR-DISPATCH.md`) as `fonts: &dyn PdfFontResolver`, so `pdf_compose.rs` (lane C1) can
+/// `font.rs` (lane B2); consumed by the frozen `compose_candidate` signature
+/// (`PDF-EDITOR-DISPATCH.md`) as `fonts: &dyn PdfFontResolver`, so `compose.rs` (lane C1) can
 /// build and test against this trait before B2's real implementation lands.
 pub trait PdfFontResolver {
     fn resolve(&self, id: &str) -> Result<ResolvedPdfFont, PdfEditError>;

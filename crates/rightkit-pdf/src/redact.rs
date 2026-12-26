@@ -681,6 +681,20 @@ fn annotation_rect(doc: &Document, annot: &Object) -> Option<PdfRect> {
     bounds_of(&[(n[0], n[1]), (n[2], n[3])])
 }
 
+/// True when an annotation's Rect holds a number that is not finite: its place is unknown, so it
+/// counts as a hit rather than as nothing.
+fn annotation_rect_is_unknown(doc: &Document, annot: &Object) -> bool {
+    let Some(rect) = deref_obj(doc, annot)
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|dict| dict.get(b"Rect").ok())
+        .and_then(|o| deref_obj(doc, o))
+        .and_then(|o| o.as_array().ok())
+    else {
+        return false;
+    };
+    numbers(rect).iter().any(|n| !n.is_finite())
+}
+
 fn number_object(value: f64) -> Object {
     if value.fract().abs() < 1e-9 && value.abs() < 1e9 {
         Object::Integer(value.round() as i64)
@@ -812,8 +826,9 @@ fn plan_page(
         .and_then(|o| deref_obj(doc, o))
     {
         for (index, annot) in annots.iter().enumerate() {
-            let marked =
-                annotation_rect(doc, annot).is_some_and(|rect| hits_inclusive(rects, &rect));
+            let marked = annotation_rect(doc, annot)
+                .is_some_and(|rect| hits_inclusive(rects, &rect))
+                || annotation_rect_is_unknown(doc, annot);
             if marked {
                 plan.marked.push(index);
             }
@@ -1688,10 +1703,18 @@ fn unlisted_annotations(
         .filter_map(|(id, object)| {
             let dict = object.as_dict().ok()?;
             dict.get(b"Subtype").ok()?;
-            let rect = annotation_rect(doc, object)?;
+            let rect = annotation_rect(doc, object);
+            let unknown = rect.is_none() && annotation_rect_is_unknown(doc, object);
+            if rect.is_none() && !unknown {
+                return None;
+            }
             let on = dict.get(b"P").and_then(Object::as_reference).ok();
             let (page, _) = groups.iter().find(|(page, rects)| {
-                on.is_none_or(|on| pages.get(*page) == Some(&on)) && hits_inclusive(rects, &rect)
+                on.is_none_or(|on| pages.get(*page) == Some(&on))
+                    && (unknown
+                        || rect
+                            .as_ref()
+                            .is_some_and(|rect| hits_inclusive(rects, rect)))
             })?;
             Some((*id, *page))
         })
@@ -2280,6 +2303,23 @@ mod tests {
             .map(|i| i.text.as_str())
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    #[test]
+    fn an_annotation_with_a_non_finite_rect_has_no_known_place() {
+        let doc = Document::with_version("1.5");
+        let annot = Object::Dictionary(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![0.into(), 0.into(), Object::Real(f32::INFINITY), 10.into()],
+        });
+        assert!(annotation_rect(&doc, &annot).is_none());
+        assert!(annotation_rect_is_unknown(&doc, &annot));
+        let placed = Object::Dictionary(dictionary! {
+            "Subtype" => "Text",
+            "Rect" => vec![0.into(), 0.into(), 5.into(), 10.into()],
+        });
+        assert!(!annotation_rect_is_unknown(&doc, &placed));
     }
 
     #[test]

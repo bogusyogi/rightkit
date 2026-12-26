@@ -7,7 +7,7 @@
 //!
 //! Every wire/model type this file builds against (`PdfPageGraph`, `PdfTextIsland`,
 //! `PdfSourceLocator`, `PdfSourceSpan`, `Matrix`, `TextState`, `PositionedGlyph`,
-//! `TextStateFont`, digest helpers, `PdfEditError`) is owned by `pdf_model.rs` — this file only
+//! `TextStateFont`, digest helpers, `PdfEditError`) is owned by `model.rs` — this file only
 //! produces values of those types; it defines no new wire shape.
 //!
 //! Deliberate scope/judgment calls not fully pinned by §5.2/§5.3 (see final dispatch report for
@@ -234,6 +234,7 @@ pub(crate) fn load_pdf(bytes: &[u8]) -> Result<Document, lopdf::Error> {
 /// [`MAX_PAGE_CONTENT_BYTES`] and [`MAX_CONTENT_TOKENS_PER_PAGE`]). Every place that expands page
 /// content - inspection, composition, the isolation wrapper's balance count - charges one of these
 /// **before** it allocates, so repeated references to one stream cannot multiply the work.
+/// Callers make one per page, except the text reader, which keeps one for its whole document.
 #[derive(Debug)]
 pub(crate) struct ContentBudget {
     bytes: usize,
@@ -2290,7 +2291,7 @@ fn hex_to_unicode_string(tok: &str) -> String {
 /// local to this module (not [`crate::model::PaintedBounds`]'s exact shape, which is
 /// `pub(crate)`-visible but not part of the wire graph) since only [`may_join`]'s
 /// `has_intervening_painted_content` consumes it here; §8's layout-collision reuse of the same
-/// inventory belongs to `pdf_compose.rs`, which will build its own from the same walker inputs.
+/// inventory belongs to `compose.rs`, which will build its own from the same walker inputs.
 struct PaintedBoundsEntry {
     page: u32,
     bounds: PdfRect,

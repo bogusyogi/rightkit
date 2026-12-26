@@ -6,8 +6,8 @@
 //! all its pages, and one page has one font and text budget for itself and all its forms.
 use super::*;
 
-/// Deepest nesting of forms that is followed.
-const MAX_FORM_DEPTH: usize = 8;
+// Deepest nesting of forms that is followed; shared with the scanner and the optimizer.
+use crate::scan::MAX_FORM_DEPTH;
 /// Most times one page may paint a form.
 const MAX_FORMS_PER_PAGE: usize = 4096;
 

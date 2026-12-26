@@ -5,8 +5,8 @@
 //! candidate before ever handing it back (§10.1), the frontend independently renders/verifies it
 //! (§10.2, entirely frontend-side — nothing here), and only then does a short-lived, single-use
 //! token authorize one atomic disk write (§10.3). This file consumes the frozen
-//! `compose_candidate` seam (`pdf_compose.rs`, lane C1) and the shared wire types it depends on
-//! (`pdf_model.rs`, lane A1); it defines no new PDF-composition logic of its own.
+//! `compose_candidate` seam (`compose.rs`, lane C1) and the shared wire types it depends on
+//! (`model.rs`, lane A1); it defines no new PDF-composition logic of its own.
 //!
 //! ## Judgment calls this file had to make (§10/§4/§14.1 leave these open)
 //!
@@ -14,8 +14,8 @@
 //!   normal JSON because WKWebView cannot complete this command with Tauri's raw request body.
 //!   Candidate bytes return as a JSON byte array in the same response. This is larger than a raw
 //!   response but reliable in WKWebView, while the raw response path fails during stream decoding.
-//! - **No `AppState` exists in this codebase** (confirmed absent by `pdf_font.rs`'s and
-//!   `pdf_inspect.rs`'s own notes) — this module introduces [`PdfSaveTokenStore`] as the Tauri
+//! - **No `AppState` exists in this codebase** (confirmed absent by `font.rs`'s and
+//!   `inspect.rs`'s own notes) — this module introduces [`PdfSaveTokenStore`] as the Tauri
 //!   `.manage()`-registered state for in-flight save tokens; wiring that `.manage()` call belongs
 //!   to whichever lane owns `lib.rs`, out of this file's scope.
 //! - **"Document session" (§10.3: "at most two candidates per document session"; §10.3: "token
@@ -48,7 +48,7 @@
 //!   (via `pdf_inspect::walk_page_graph`, the same walker `inspect_pdf_page` uses) whose text
 //!   contains the expected substring. `ExpectedTextCheck` itself is a new type — §10.1 names the
 //!   field (`expected_text: Vec<ExpectedTextCheck>`) but never defines the type; this file defines
-//!   it as `{ page, text }`, the minimal shape `pdf_compose.rs` can populate per touched page and
+//!   it as `{ page, text }`, the minimal shape `compose.rs` can populate per touched page and
 //!   this recheck (and the frontend's `verifyPdfCandidate`, per §10.2) can check against.
 
 use std::collections::{HashMap, VecDeque};
@@ -301,7 +301,7 @@ fn random_save_token() -> String {
 /// Verifies a just-composed candidate is structurally sound and contains every expected-text
 /// assertion, then stages it in `store` under a fresh token. Separated from the `#[tauri::command]`
 /// wrapper so it is directly unit-testable against hand-built [`lopdf::Document`] fixtures with no
-/// filesystem/broker/IPC involved (mirrors `pdf_inspect.rs`'s `walk_page_graph`/`inspect_pdf_page`
+/// filesystem/broker/IPC involved (mirrors `inspect.rs`'s `walk_page_graph`/`inspect_pdf_page`
 /// split).
 ///
 /// `actual_source_sha256` is the freshly read source bytes' digest; `expected_source_sha256` is

@@ -709,11 +709,12 @@ struct FontInfo {
 impl FontInfo {
     /// Advance of `code` in 1000ths of a text-space unit.
     fn width(&self, code: u8) -> Option<f64> {
-        let index = i64::from(code) - self.first_char;
-        if index >= 0 {
-            if let Some(width) = self.widths.get(index as usize) {
-                return Some(*width);
-            }
+        // A FirstChar near the integer limit overflows the subtraction: no width is listed for it.
+        let index = i64::from(code)
+            .checked_sub(self.first_char)
+            .and_then(|index| usize::try_from(index).ok());
+        if let Some(width) = index.and_then(|index| self.widths.get(index)) {
+            return Some(*width);
         }
         standard14_width(&self.base_font, u32::from(code))
     }
@@ -842,22 +843,31 @@ fn real(v: f64) -> Object {
 
 /// Lines for a multiline value: hard breaks, then wrapping at spaces to `max_width` points.
 fn wrap_lines(text: &str, font: &FontInfo, size: f64, max_width: f64) -> Option<Vec<String>> {
+    // Widths add up code by code, so the line's running width extends by the new piece alone.
+    let measure = |start: f64, piece: &str| -> Option<f64> {
+        let codes = encode_text(piece, font.encoding).ok()?;
+        codes
+            .iter()
+            .try_fold(start, |sum, code| Some(sum + font.width(*code)?))
+    };
     let mut lines = Vec::new();
     for paragraph in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
         let mut line = String::new();
+        let mut line_units = 0.0_f64;
         for word in paragraph.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_string()
+            let (start, piece) = if line.is_empty() {
+                (0.0, word.to_string())
             } else {
-                format!("{line} {word}")
+                (line_units, format!(" {word}"))
             };
-            let codes = encode_text(&candidate, font.encoding).ok()?;
-            let width = font.text_width(&codes)? * size / 1000.0;
-            if width > max_width && !line.is_empty() {
+            let candidate_units = measure(start, &piece)?;
+            if candidate_units * size / 1000.0 > max_width && !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
                 line = word.to_string();
+                line_units = measure(0.0, word)?;
             } else {
-                line = candidate;
+                line.push_str(&piece);
+                line_units = candidate_units;
             }
         }
         lines.push(line);
@@ -1794,5 +1804,42 @@ mod tests {
         let outcome = set(&changed, "name", FieldValue::Text("Ada".into())).unwrap();
         assert_eq!(outcome.without_appearance, ["name"]);
         assert!(outcome.need_appearances);
+    }
+
+    fn helvetica(first_char: i64, widths: Vec<f64>) -> FontInfo {
+        FontInfo {
+            id: (1, 0),
+            name: b"F1".to_vec(),
+            encoding: Encoding::WinAnsi,
+            base_font: b"Helvetica".to_vec(),
+            first_char,
+            widths,
+        }
+    }
+
+    #[test]
+    fn a_first_char_at_the_integer_floor_falls_back_to_standard_widths() {
+        let font = helvetica(i64::MIN, vec![500.0]);
+        assert_eq!(
+            font.width(b'A'),
+            standard14_width(b"Helvetica", u32::from(b'A'))
+        );
+    }
+
+    #[test]
+    fn wrapping_breaks_only_where_a_line_would_pass_the_width() {
+        let font = helvetica(0, Vec::new());
+        assert_eq!(
+            wrap_lines("alpha beta gamma", &font, 10.0, 1000.0),
+            Some(vec!["alpha beta gamma".to_string()])
+        );
+        assert_eq!(
+            wrap_lines("alpha beta gamma", &font, 10.0, 30.0),
+            Some(vec![
+                "alpha".to_string(),
+                "beta".to_string(),
+                "gamma".to_string()
+            ])
+        );
     }
 }

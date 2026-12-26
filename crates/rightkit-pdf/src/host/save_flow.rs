@@ -8,6 +8,7 @@
 //! Diagnostics go to a [`Log`] sink as `(event, JSON detail)`. They carry command shape, byte
 //! counts, geometry and digest comparisons, never text or document paths.
 
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,14 +16,14 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::json;
 
+use crate::commit::{commit_locked, CommitError};
 use crate::compose::{compose_candidate, compose_candidate_on_base, ComposePdfPreviewRequest};
 use crate::font::FontCatalog;
 use crate::inspect::page_graph_from_bytes;
 use crate::model::{document_sha256, PdfEditCommand, PdfEditError, PdfPageGraph};
 use crate::save::{
-    expected_text_checks, resolve_commit_with, select_compose_base,
-    stage_prepared_save_against_base, PdfCommitResult, PdfSaveTokenStore,
-    PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
+    expected_text_checks, select_compose_base, stage_prepared_save_against_base, PdfCommitResult,
+    PdfSaveTokenStore, PreparePdfSaveRequestMeta, PreparedPdfSaveMeta,
 };
 
 /// Diagnostic sink: an event name and a JSON detail.
@@ -568,49 +569,65 @@ pub fn commit_save(
             return Err(PdfEditError::WriteConflict);
         }
     }
-    // The source is read only for a save onto it, and its digest was then found unchanged.
-    let mut replaced: Option<String> = None;
-    let (source_path, candidate_bytes, result) = resolve_commit_with(
+    // Set only for a save onto the source: the digest of the bytes read under the commit lock.
+    let replaced: RefCell<Option<String>> = RefCell::new(None);
+    let written_bytes = Cell::new(0usize);
+    let result = commit_locked(
         store,
         token,
-        target_path,
-        crate::commit::same_file,
+        target_path.as_deref().map(Path::new),
         |source_path| {
             let bytes = host.read_source(source_path)?;
-            replaced = Some(document_sha256(&bytes));
+            *replaced.borrow_mut() = Some(document_sha256(&bytes));
             Ok(bytes)
         },
-    )?;
-
-    let write_path = host
-        .authorize_write(&result.target_path)
-        .ok_or(PdfEditError::WriteConflict)?;
-    let written = match replaced.as_deref() {
-        Some(expected) => host.write_over(&write_path, &candidate_bytes, expected),
-        None => host.write(&write_path, &candidate_bytes),
-    };
-    if !written {
-        // A save over the source is also refused when the file no longer holds what was read.
-        let changed = replaced.as_deref().is_some_and(|expected| {
-            host.read_source(&source_path)
-                .is_ok_and(|now| document_sha256(&now) != expected)
-        });
-        return Err(if changed {
-            PdfEditError::ChangedElsewhere
-        } else {
-            PdfEditError::VerificationFailed
-        });
-    }
-    host.written(Path::new(&write_path));
-    store.invalidate_source(&source_path);
+        |_destination, source_path, result, candidate_bytes| {
+            let write_path = host
+                .authorize_write(&result.target_path)
+                .ok_or(PdfEditError::WriteConflict)?;
+            let expected: Option<String> = replaced.borrow().clone();
+            let written = match expected.as_deref() {
+                Some(expected) => host.write_over(&write_path, candidate_bytes, expected),
+                None => host.write(&write_path, candidate_bytes),
+            };
+            if !written {
+                // A save over the source is also refused when the file no longer holds what was read.
+                let changed = expected.as_deref().is_some_and(|expected| {
+                    host.read_source(source_path)
+                        .is_ok_and(|now| document_sha256(&now) != expected)
+                });
+                let error = if changed {
+                    PdfEditError::ChangedElsewhere
+                } else {
+                    PdfEditError::VerificationFailed
+                };
+                return Err(CommitError::Edit(error));
+            }
+            host.written(Path::new(&write_path));
+            written_bytes.set(candidate_bytes.len());
+            Ok(())
+        },
+    )
+    .map_err(save_error)?;
     record_timing(
         log,
         "pdf:save:commit-timing",
-        candidate_bytes.len(),
+        written_bytes.get(),
         started,
         true,
     );
     Ok(result)
+}
+
+/// The commit's refusal as the page sees it: an edit error as it is, a failed replacement as a
+/// failed verification.
+fn save_error(error: CommitError) -> PdfEditError {
+    match error {
+        CommitError::Edit(error) => error,
+        CommitError::Io(_) | CommitError::Refused(_) | CommitError::Replaced(_) => {
+            PdfEditError::VerificationFailed
+        }
+    }
 }
 
 #[cfg(test)]
@@ -664,7 +681,14 @@ mod tests {
             read(Path::new(source_path))
         }
         fn write(&self, path: &str, bytes: &[u8]) -> bool {
-            !self.fail_write && std::fs::write(path, bytes).is_ok()
+            if self.fail_write {
+                return false;
+            }
+            // Replaces the file under its name, as the production writer does: hard links keep the old bytes.
+            let temp = format!("{path}.{}.tmp", std::process::id());
+            std::fs::write(&temp, bytes)
+                .and_then(|()| std::fs::rename(&temp, path))
+                .is_ok()
         }
         fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
             if self.changed_elsewhere {
@@ -765,6 +789,45 @@ mod tests {
             commit_save(&store, &staged.token, None, &fixture.host, &silent),
             Err(PdfEditError::WriteConflict)
         ));
+    }
+
+    #[test]
+    fn a_token_staged_through_a_hard_link_dies_with_the_first_save() {
+        let fixture = Fixture::new("hard-link");
+        let store = PdfSaveTokenStore::default();
+        let sibling = fixture.source.with_file_name("sibling.pdf");
+        std::fs::hard_link(&fixture.source, &sibling).expect("hard link");
+        let through_source = fixture.stage(&store);
+        let request = PreparePdfSaveRequestMeta {
+            source_path: sibling.to_string_lossy().into_owned(),
+            expected_source_sha256: document_sha256(&fixture.original),
+            annotation_pdf_base64: "AA==".to_string(),
+            source_commands: Vec::new(),
+        };
+        let through_sibling =
+            prepare_save(&store, &sibling, &request, &[0], &silent).expect("stage sibling");
+        commit_save(
+            &store,
+            &through_source.token,
+            Some(sibling.to_string_lossy().into_owned()),
+            &fixture.host,
+            &silent,
+        )
+        .expect("first save");
+        assert!(matches!(
+            commit_save(
+                &store,
+                &through_sibling.token,
+                Some(fixture.source.to_string_lossy().into_owned()),
+                &fixture.host,
+                &silent,
+            ),
+            Err(PdfEditError::WriteConflict)
+        ));
+        assert_eq!(
+            std::fs::read(&fixture.source).expect("read source"),
+            fixture.original
+        );
     }
 
     #[test]

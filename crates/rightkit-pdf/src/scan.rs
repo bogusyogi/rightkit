@@ -55,7 +55,8 @@ pub(crate) fn mul(a: &Matrix6, b: &Matrix6) -> Matrix6 {
     ]
 }
 
-const MAX_FORM_DEPTH: usize = 8;
+/// Deepest nesting of forms that is followed; the text reader and the optimizer use the same limit.
+pub(crate) const MAX_FORM_DEPTH: usize = 8;
 const MAX_XOBJECT_INVOCATIONS: usize = 4096;
 const MAX_Q_DEPTH: usize = 1024;
 
