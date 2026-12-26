@@ -748,7 +748,12 @@ fn serve_forever(owner: &str) -> Result<(), String> {
         loop {
             let connected = match ConnectNamedPipe(current, None) {
                 Ok(()) => true,
-                Err(e) => (e.code().0 as u32) & 0xFFFF == 535,
+                Err(e) if (e.code().0 as u32) & 0xFFFF == 535 => true,
+                Err(e) => {
+                    log("failed", &format!("the pipe did not accept a client: {e}"));
+                    std::thread::sleep(Duration::from_millis(50));
+                    false
+                }
             };
             if !connected {
                 if let Err(error) = DisconnectNamedPipe(current) {
@@ -766,6 +771,7 @@ fn serve_forever(owner: &str) -> Result<(), String> {
                 }
             };
             let handed = SendHandle(current);
+            let raw = current;
             if WORKERS.fetch_add(1, Ordering::SeqCst) >= MAX_WORKERS {
                 WORKERS.fetch_sub(1, Ordering::SeqCst);
                 reply_busy(handed);
@@ -779,6 +785,17 @@ fn serve_forever(owner: &str) -> Result<(), String> {
             {
                 WORKERS.fetch_sub(1, Ordering::SeqCst);
                 log("failed", "could not start a connection thread");
+                // The thread never took the pipe: disconnect it and close it here.
+                // SAFETY: `raw` is the connected pipe handle; no thread took it, so it is closed once.
+                unsafe {
+                    if let Err(error) = DisconnectNamedPipe(raw) {
+                        log(
+                            "failed",
+                            &format!("the dropped connection did not disconnect: {error}"),
+                        );
+                    }
+                    drop(File::from_raw_handle(raw.0));
+                }
             }
             current = next;
         }
