@@ -25,8 +25,17 @@ pub(super) struct Snapshot {
     pub items: Vec<Item>,
 }
 
+const SEPARATORS: [char; 4] = ['.', '/', ':', '-'];
+
+/// A target matches when the prefix is all of it, ends in a separator or is followed by one, so
+/// `dev.app` never matches `dev.application`.
 fn starts_with_prefix(target: &str, prefix: &str) -> bool {
-    target.to_lowercase().starts_with(&prefix.to_lowercase())
+    match target.to_lowercase().strip_prefix(&prefix.to_lowercase()) {
+        Some(rest) => {
+            rest.is_empty() || prefix.ends_with(SEPARATORS) || rest.starts_with(SEPARATORS)
+        }
+        None => false,
+    }
 }
 
 fn key(item: &Item) -> (String, u32) {
@@ -35,7 +44,11 @@ fn key(item: &Item) -> (String, u32) {
 
 pub(super) fn prefix_ok(prefix: &str) -> bool {
     let p = prefix.trim();
-    p == prefix && !p.is_empty() && p.len() <= 128 && !p.contains(['*', '?', '\\', '/', '\0'])
+    p == prefix
+        && p.len() >= 8
+        && p.len() <= 128
+        && p.contains(SEPARATORS)
+        && !p.contains(['*', '?', '\\', '/', '\0'])
 }
 
 fn validate(prefix: &str, snapshot: &Snapshot) -> Result<()> {
@@ -293,4 +306,39 @@ pub(super) fn restore(prefix: &str, snapshot: &Snapshot) -> Result<usize> {
         }
     }
     Ok(snapshot.items.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prefix_matches_its_own_target_and_only_across_a_separator() {
+        assert!(starts_with_prefix("dev.rightkit.app", "dev.rightkit.app"));
+        assert!(starts_with_prefix(
+            "Dev.RightKit.App:token",
+            "dev.rightkit.app"
+        ));
+        assert!(starts_with_prefix(
+            "dev.rightkit.app-token",
+            "dev.rightkit.app"
+        ));
+        assert!(!starts_with_prefix(
+            "dev.rightkit.application",
+            "dev.rightkit.app"
+        ));
+        assert!(!starts_with_prefix("dev.rightkit.app2", "dev.rightkit.app"));
+        assert!(starts_with_prefix(
+            "dev.rightkit.app-token",
+            "dev.rightkit.app-"
+        ));
+    }
+
+    #[test]
+    fn a_short_or_separatorless_prefix_is_refused() {
+        assert!(prefix_ok("dev.rightkit.app"));
+        assert!(!prefix_ok("a.b"));
+        assert!(!prefix_ok("rightkitapp"));
+        assert!(!prefix_ok(" dev.rightkit.app"));
+    }
 }
