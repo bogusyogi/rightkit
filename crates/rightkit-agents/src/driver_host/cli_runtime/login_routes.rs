@@ -217,7 +217,7 @@ fn config_dir_variable(provider: &CliProviderId) -> Option<&'static str> {
 /// error; `None` means the text is safe to log or surface.
 fn find_credential_match(text: &str) -> Option<&'static str> {
     for prefix in CREDENTIAL_DENY_PREFIXES.iter() {
-        if occurs_at_token_start(text, *prefix) {
+        if occurs_at_token_start(text, prefix) {
             return Some(*prefix);
         }
     }
