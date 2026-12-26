@@ -1348,7 +1348,8 @@ impl SessionEngine {
     /// `start_marker` and `end_marker` with a summary message. The full sub-trajectory
     /// is archived to disk and retrievable via the archive ref.
     ///
-    /// Returns the number of messages folded, or 0 if folding is disabled or markers not found.
+    /// Returns the folded trajectory, or `Err(Disabled)` when folding is off, `Err(MarkersNotFound)`
+    /// when the markers are not in order, and other `ContextFoldError` variants when a limit trips.
     ///
     /// ## Prefix-cache discipline
     ///

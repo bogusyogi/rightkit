@@ -201,8 +201,7 @@ impl CompactorBreaker {
         }
     }
 
-    /// Force-resets the breaker. Used by `Compactor::reset_breaker()` and by
-    /// tests that want to clear state between assertions.
+    /// Force-resets the breaker, for tests that want to clear state between assertions.
     pub fn reset(&self) {
         self.consecutive_failures.store(0, AtomicOrdering::SeqCst);
     }

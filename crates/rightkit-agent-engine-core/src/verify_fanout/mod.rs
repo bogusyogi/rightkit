@@ -330,31 +330,11 @@ pub async fn run_verify_fanout(request: FanoutRequest<'_>) -> FanoutReport {
     // A host that sets `config_error_predating_edit_not_reported` reports only a config failure the
     // edit introduced or changed: a file that already failed to parse the same way before this
     // turn's edit is not this edit's fault.
-    if crate::host_options::config_error_predating_edit_not_reported() {
-        for outcome in outcomes.iter_mut() {
-            if outcome.verifier.0 != VerifierId::CONFIG || outcome.findings.is_empty() {
-                continue;
-            }
-            let Some(subject) = outcome.subject.clone() else {
-                continue;
-            };
-            let Some(previous) = normalized
-                .iter()
-                .find(|m| m.path == subject)
-                .and_then(|m| m.previous_content.as_deref())
-            else {
-                continue;
-            };
-            let now = std::fs::read_to_string(&subject).ok();
-            let before = verifiers::config_error_key(&subject, previous);
-            if before.is_some()
-                && before == now.and_then(|text| verifiers::config_error_key(&subject, &text))
-            {
-                outcome.status = VerifierStatus::Clean;
-                outcome.findings.clear();
-            }
-        }
-    }
+    mark_predating_config_errors(
+        &mut outcomes,
+        &normalized,
+        crate::host_options::config_error_predating_edit_not_reported(),
+    );
 
     let budget_exhausted = outcomes.iter().any(|o| o.verifier.0 == VerifierId::BUDGET);
     let raw_findings: Vec<VerifiedFinding> = outcomes
@@ -372,5 +352,82 @@ pub async fn run_verify_fanout(request: FanoutRequest<'_>) -> FanoutReport {
         discarded_stale,
         binding_errors,
         budget_exhausted,
+    }
+}
+
+/// With `config_error_predating_edit_not_reported` on, a config error already in the file before
+/// this turn and left unchanged by it is not reported: the outcome becomes optional and
+/// unavailable, never a clean verdict.
+fn mark_predating_config_errors(
+    outcomes: &mut [VerifierOutcome],
+    normalized: &[WorkspaceMutation],
+    enabled: bool,
+) {
+    if !enabled {
+        return;
+    }
+    for outcome in outcomes.iter_mut() {
+        if outcome.verifier.0 != VerifierId::CONFIG || outcome.findings.is_empty() {
+            continue;
+        }
+        let Some(subject) = outcome.subject.clone() else {
+            continue;
+        };
+        let Some(previous) = normalized
+            .iter()
+            .find(|m| m.path == subject)
+            .and_then(|m| m.previous_content.as_deref())
+        else {
+            continue;
+        };
+        let now = std::fs::read_to_string(&subject).ok();
+        let before = verifiers::config_error_key(&subject, previous);
+        if before.is_some()
+            && before == now.and_then(|text| verifiers::config_error_key(&subject, &text))
+        {
+            outcome.status = VerifierStatus::Unavailable {
+                reason: "config error predates this edit".into(),
+            };
+            outcome.requirement = VerifierRequirement::Optional;
+            outcome.findings.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod predating_config_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_broken_config_is_never_reported_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("verification.json");
+        let broken = "{ \"commands\": ";
+        std::fs::write(&path, broken).unwrap();
+        let finding = VerifiedFinding {
+            source: VerifierId::CONFIG.into(),
+            range: None,
+            severity: FindingSeverity::Error,
+            category: FindingCategory::Syntax,
+            message: "expected value".into(),
+            content_hash: None,
+            fixability: FindingFixability::Manual,
+            path: path.clone(),
+        };
+        let mut outcomes = vec![VerifierOutcome::failed(
+            VerifierId(VerifierId::CONFIG.into()),
+            Some(path.clone()),
+            "expected value".into(),
+            vec![finding],
+        )];
+        let normalized = vec![WorkspaceMutation {
+            path: path.clone(),
+            kind: rightkit_agent_coding_tools::WorkspaceMutationKind::Modified,
+            previous_content: Some(broken.into()),
+        }];
+        mark_predating_config_errors(&mut outcomes, &normalized, true);
+        assert_ne!(outcomes[0].status, VerifierStatus::Clean);
+        assert!(!outcomes[0].requirement.is_required());
+        assert!(outcomes[0].findings.is_empty());
     }
 }

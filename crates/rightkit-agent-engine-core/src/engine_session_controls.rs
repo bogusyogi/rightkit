@@ -1511,6 +1511,19 @@ impl SessionEngine {
                 built
             }
         });
+        // A tripped breaker halts automatic attempts; manual and overflow still run.
+        if matches!(
+            command_kind,
+            crate::compactor::CompactionCommandKindV1::Automatic
+        ) && compactor.breaker().is_open()
+        {
+            return Ok(CompactionOutcome {
+                compacted: false,
+                summary: String::new(),
+                dropped_count: 0,
+                archive: None,
+            });
+        }
         // P2-3 / CR-16: rolling observation decay is a READ-TIME projection
         // (`DecayingObservationProjection::project`) over canonical history, not
         // a live-transcript mutation. The `ObservationMasker::mask(&mut

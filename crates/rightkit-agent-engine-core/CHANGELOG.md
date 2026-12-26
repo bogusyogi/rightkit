@@ -61,6 +61,10 @@
 - Requires `rightkit-agent-config` 0.2.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - Requires `rightkit-hooks` 0.4.0.
+- The post-edit observation no longer reports a fan-out as clean when a required verifier produced no verdict, even when another verifier on the same file came back clean. Not compiled.
+- The designer prompt no longer has the agent fetch or install npm packages; uipro-cli and impeccable must already be on the host's PATH. Not compiled.
+- A tripped compaction breaker now stops automatic compaction attempts for the session; manual compaction still runs and a success clears it. Not compiled.
+- With the predating-config option set, a config file that was already broken and is still broken is listed as an optional unavailable check instead of a clean verdict. Not compiled.
 
 ## 0.2.8
 
