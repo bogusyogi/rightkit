@@ -285,6 +285,12 @@ impl PreferenceRecordV1 {
         let Some(category) = normalize_category(category) else {
             return Err(RecordError::UnknownCategory(category.to_string()));
         };
+        // A non-finite confidence is stored as the lowest value, so it is flagged for review.
+        let confidence = if confidence.is_finite() {
+            confidence.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let authority_effect = authority::classify_authority_effect(rule);
         let id = derive_preference_id(scope, category, rule);
         Ok(Self {
@@ -296,7 +302,7 @@ impl PreferenceRecordV1 {
             class,
             scope: scope.to_string(),
             scope_dimensions,
-            confidence: confidence.clamp(0.0, 1.0),
+            confidence,
             needs_review: confidence < 0.5,
             evidence_count: evidence_ids.len() as u32,
             source_evidence_ids: evidence_ids,

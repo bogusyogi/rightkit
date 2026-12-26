@@ -7,6 +7,10 @@
 - Fixed, not compiled: a rule such as "Never commit secrets to git" or "Never use --no-verify" was refused as security weakening. A prohibition of those acts is now restrictive and admitted; a rule that asks for them, or a prohibition followed by a weakening, is still refused.
 - Fixed, not compiled: `mine` returned no episodes and a contract error when a message such as "why did you miss the migration?" matched, because three detector families were named differently from the frozen catalog. They use the catalog names now. Not compiled.
 
+- Fix: the plan store is written whole through `rightkit_fs::atomic_write`, so a crash mid-write cannot truncate it. The check-then-write race between two processes is not closed here. Not compiled.
+- Fix: a candidate with a non-finite confidence is stored as 0.0 and flagged for review, not stored as NaN. Not compiled.
+- Performance: the correction-prefix and auth-category expressions are compiled once, not per call. Not compiled.
+
 ## 0.2.2
 
 - Additive: `delivery::select_delivery_candidates_matching` leaves out records whose rule shares no whole word with the query.
