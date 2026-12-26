@@ -59,8 +59,13 @@ pub fn content_hashes(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
 pub fn discard_stale_findings(findings: Vec<VerifiedFinding>) -> (Vec<VerifiedFinding>, usize) {
     let mut kept = Vec::with_capacity(findings.len());
     let mut discarded = 0usize;
+    // Each distinct file is read once, however many findings it has.
+    let mut current_by_path: HashMap<PathBuf, Option<String>> = HashMap::new();
     for finding in findings {
-        let current = content_hash(&finding.path);
+        let current = current_by_path
+            .entry(finding.path.clone())
+            .or_insert_with(|| content_hash(&finding.path))
+            .clone();
         let stale = match (&finding.content_hash, current) {
             // Bound hash no longer matches current content.
             (Some(bound), Some(current)) => bound != &current,

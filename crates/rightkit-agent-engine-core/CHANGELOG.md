@@ -1,6 +1,14 @@
 # Changelog
 ## 0.3.0
 
+- Fixed: an application that fails on the store or the authority is not kept as a receipt, so the same proposal can be retried; applications run one at a time. Not compiled.
+- Fixed: when the guidance store cannot be re-listed after a commit, every projection reports failed instead of regenerating from pre-mutation records. Not compiled.
+- Fixed: an assurance ledger that cannot be read opens as an error, not as an empty ledger; an empty repository scope allows no path. Not compiled.
+- Fixed: a refine or pinned fold keeps pinned messages in the transcript; preserved tool output has every closing `tool_output` tag escaped. Not compiled.
+- Fixed: transcript messages carry the time they were made, not the placeholder `t`. Not compiled.
+- Fixed: two tool calls with one id in one response no longer both run under that id; an identical repeat is dropped. Not compiled.
+- Changed: the interpreter for Python files is probed once per project root, and each file is hashed once per staleness check. Not compiled.
+
 - Fixed, not compiled: a tool result that is not stored within 30 s stops the turn instead of being sent to the provider; `Conduit::durable_settled` returns whether it settled; a summary keeps an obligation only by its whole id or its text.
 - **Fixed** (not compiled): the required test run has its own budget (10 min, `VerifyBudgets::per_test`; all units 11 min) instead of 15 s, and a host sets the budgets with `host_options::set_verify_budgets`.
 

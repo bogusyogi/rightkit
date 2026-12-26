@@ -189,7 +189,8 @@ fn dedupe_findings(findings: Vec<VerifiedFinding>) -> Vec<VerifiedFinding> {
     kept
 }
 
-/// What one run over a turn's edits would start. Assembling it reads the workspace and starts no process.
+/// What one run over a turn's edits would start. Assembling it reads the workspace and may start a
+/// Python probe per project root to find its interpreter; those probes are not in the turn budget.
 struct Assembled {
     workspace_root: PathBuf,
     budgets: VerifyBudgets,

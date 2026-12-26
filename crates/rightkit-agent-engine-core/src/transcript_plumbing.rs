@@ -307,6 +307,25 @@ pub(crate) fn drop_cross_turn_duplicate_tool_calls(
     let mut kept: Vec<ToolCall> = Vec::with_capacity(calls.len());
     let mut taken: HashSet<String> = HashSet::new();
     for mut call in calls.drain(..) {
+        // A second call with an id this response already used: an identical one is a replay,
+        // a different one gets a new id so its result pairs with it.
+        if let Some(same_id) = kept.iter().find(|c| c.id == call.id) {
+            if crate::mop::tool_call_shape(same_id) == crate::mop::tool_call_shape(&call) {
+                dropped.push(call);
+                continue;
+            }
+            let base = call.id.clone();
+            let mut n = 1usize;
+            call.id = loop {
+                let candidate = format!("{base}~{n}");
+                if !taken.contains(&candidate)
+                    && !prior_tool_calls(transcript, None).any(|c| c.id == candidate)
+                {
+                    break candidate;
+                }
+                n += 1;
+            };
+        }
         match resolve_reused_tool_call_id(&mut call, transcript, None, &taken) {
             ReusedId::Replay => dropped.push(call),
             ReusedId::Fresh | ReusedId::Rekeyed => {
@@ -393,5 +412,37 @@ mod tool_image_tests {
         assert!(text(&parts[0]).contains("not from the user"));
         assert_eq!(parts[1]["image_url"]["url"], URL);
         assert!(text(&parts[2]).starts_with("</untrusted_tool_images>"));
+    }
+}
+
+#[cfg(test)]
+mod duplicate_id_tests {
+    use super::*;
+
+    fn call(id: &str, args: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "shell".into(),
+            arguments_json: args.into(),
+        }
+    }
+
+    #[test]
+    fn two_calls_with_one_id_in_one_response_end_with_unique_ids() {
+        let transcript = Transcript::default();
+        let mut calls = vec![call("x", "{\"a\":1}"), call("x", "{\"a\":2}")];
+        let dropped = drop_cross_turn_duplicate_tool_calls(&mut calls, &transcript);
+        assert!(dropped.is_empty());
+        assert_eq!(calls.len(), 2);
+        assert_ne!(calls[0].id, calls[1].id);
+    }
+
+    #[test]
+    fn an_identical_repeat_in_one_response_is_dropped() {
+        let transcript = Transcript::default();
+        let mut calls = vec![call("x", "{}"), call("x", "{}")];
+        let dropped = drop_cross_turn_duplicate_tool_calls(&mut calls, &transcript);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(calls.len(), 1);
     }
 }
