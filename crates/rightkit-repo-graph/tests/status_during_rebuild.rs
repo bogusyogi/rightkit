@@ -113,13 +113,21 @@ fn status_answers_building_while_a_large_tree_builds_in_batches() {
         assert!(!state.is_empty(), "status names a state");
         if state == "building" {
             building += 1;
-            let mut search = request(&root, "rebuild-search", Operation::Search, 2_000);
+            // A long deadline: the build can publish between the status read and this search, and
+            // a search of the whole graph may then outlast an interactive one.
+            let mut search = request(&root, "rebuild-search", Operation::Search, 30_000);
             search.input["query"] = json!("f1");
+            let asked_at = Instant::now();
             let searched = native_blueprint_operation().dispatch(search, CancellationToken::new());
+            let search_took = asked_at.elapsed();
             if let Some(error) = searched.error.as_ref() {
                 assert_eq!(
                     error.code, "blueprint_construction_in_progress",
                     "a search during the build failed otherwise: {error:?}"
+                );
+                assert!(
+                    search_took <= ANSWER_WITHIN,
+                    "the refusal took {search_took:?}: the search waited for the build"
                 );
                 seed_refused += 1;
             } else {

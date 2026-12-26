@@ -339,7 +339,11 @@ fn edits_are_reported_stale_then_incremental_refresh_converges() {
     let stale = status(r);
     assert_eq!(stale["state"], "stale", "{stale}");
     let stale_paths = stale["freshnessReceipt"]["staleSources"]["paths"].to_string();
-    assert!(stale_paths.contains("src/lib.rs"), "{stale_paths}");
+    assert!(
+        stale_paths.contains("src/lib.rs"),
+        "{}",
+        stale["freshnessReceipt"]
+    );
 
     // Reads never mutate: the old symbols are still what's persisted.
     assert!(has_symbol(r, "compute_total"));
