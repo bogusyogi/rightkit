@@ -216,6 +216,13 @@ pub enum RecoveryError {
         live_protocol: String,
         recovery_hint: String,
     },
+    /// The binding could not be read because storage was busy or failed.
+    /// Nothing is known about its generation, so this is not a stale-session refusal.
+    StorageUnavailable {
+        binding_id: String,
+        detail: String,
+        recovery_hint: String,
+    },
 }
 
 impl RecoveryError {
@@ -227,6 +234,7 @@ impl RecoveryError {
             RecoveryError::ContextEpochStale { .. } => "context_epoch_stale",
             RecoveryError::SchemaMigrationRequired { .. } => "schema_migration_required",
             RecoveryError::ProtocolVersionMismatch { .. } => "protocol_version_mismatch",
+            RecoveryError::StorageUnavailable { .. } => "storage_unavailable",
         }
     }
 
@@ -239,7 +247,8 @@ impl RecoveryError {
             | RecoveryError::ExecutableDigestMismatch { recovery_hint, .. }
             | RecoveryError::ContextEpochStale { recovery_hint, .. }
             | RecoveryError::SchemaMigrationRequired { recovery_hint, .. }
-            | RecoveryError::ProtocolVersionMismatch { recovery_hint, .. } => recovery_hint,
+            | RecoveryError::ProtocolVersionMismatch { recovery_hint, .. }
+            | RecoveryError::StorageUnavailable { recovery_hint, .. } => recovery_hint,
         }
     }
 
@@ -315,6 +324,16 @@ impl RecoveryError {
             recovery_hint:
                 "The vendor protocol version changed. Re-qualify the provider before resuming."
                     .to_string(),
+        }
+    }
+
+    /// Construct the storage-unavailable variant; `detail` is the source text of the failure.
+    pub fn storage_unavailable(binding_id: impl Into<String>, detail: impl Into<String>) -> Self {
+        RecoveryError::StorageUnavailable {
+            binding_id: binding_id.into(),
+            detail: detail.into(),
+            recovery_hint: "The session record could not be read just now. Try again in a moment."
+                .to_string(),
         }
     }
 }
@@ -1033,6 +1052,21 @@ mod tests {
         for (error, expected) in cases {
             assert_eq!(error.code(), expected);
             assert!(!error.hint().is_empty());
+        }
+    }
+
+    #[test]
+    fn storage_failure_is_not_reported_as_a_generation_mismatch() {
+        let error = RecoveryError::storage_unavailable("binding-1", "database is locked");
+        assert_eq!(error.code(), "storage_unavailable");
+        match error {
+            RecoveryError::StorageUnavailable {
+                binding_id, detail, ..
+            } => {
+                assert_eq!(binding_id, "binding-1");
+                assert_eq!(detail, "database is locked");
+            }
+            other => panic!("expected StorageUnavailable, got {other:?}"),
         }
     }
 }

@@ -56,6 +56,20 @@ impl Default for CliDelegationPolicy {
     }
 }
 
+impl CliDelegationPolicy {
+    /// Wire names of the configured fields that resolution does not apply yet.
+    pub fn unapplied_fields(&self) -> Vec<&'static str> {
+        let mut fields = Vec::new();
+        if !self.role_routes.is_empty() {
+            fields.push("roleRoutes");
+        }
+        if !self.max_parallel_per_provider.is_empty() {
+            fields.push("maxParallelPerProvider");
+        }
+        fields
+    }
+}
+
 /// A pinned runtime selection that overrides a model hint. Either
 /// provider or backend must be set; both is allowed when the route
 /// names a specific provider and a specific account profile.
@@ -759,6 +773,25 @@ mod tests {
             .expect_err("codex is registered but not allowed; must reject");
         assert!(matches!(error, DelegationError::PolicyRejection { .. }));
         assert!(error.to_string().contains("allowed_child_providers"));
+    }
+
+    #[test]
+    fn fields_this_runtime_does_not_apply_are_named() {
+        assert!(CliDelegationPolicy::default().unapplied_fields().is_empty());
+        let policy = CliDelegationPolicy {
+            role_routes: BTreeMap::from([(
+                "coder".to_string(),
+                CliRuntimeSelection::Provider {
+                    provider_id: CliProviderId::new("codex"),
+                },
+            )]),
+            max_parallel_per_provider: BTreeMap::from([(CliProviderId::new("codex"), 2)]),
+            ..CliDelegationPolicy::default()
+        };
+        assert_eq!(
+            policy.unapplied_fields(),
+            vec!["roleRoutes", "maxParallelPerProvider"]
+        );
     }
 
     #[test]

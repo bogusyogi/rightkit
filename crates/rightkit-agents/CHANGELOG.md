@@ -2,6 +2,8 @@
 
 ## 0.4.1 (unpublished)
 
+- **Breaking:** `RecoveryError` gains a `StorageUnavailable` variant (code `storage_unavailable`, constructor `RecoveryError::storage_unavailable`) for a busy or failed storage read, which was reported as a stale generation. Not compiled.
+- `CliDelegationPolicy::unapplied_fields` names the configured fields resolution does not apply yet (`roleRoutes`, `maxParallelPerProvider`). Not compiled.
 - Fixed (not compiled): an attestation address with a `|` inside one of its fields no longer equals another input's address. Addresses for inputs without `|` are unchanged. Not compiled.
 - Changed (not compiled): a `CliProviderId` read from data is refused unless it is 1-64 ASCII letters, digits, `-`, `_` or `.`; unknown but well-formed ids still load. Not compiled.
 - **Breaking:** `RejectedHintReason` has a new variant `NotInRegistry`; an unregistered provider reports it instead of `NotInAllowedSet`. Not compiled.
