@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -163,3 +164,4 @@ extension LocalGitConflict {
     /// What a manual resolution starts from.
     public var manualStartText: String { ours ?? "" }
 }
+#endif

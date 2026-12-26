@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 @MainActor
@@ -90,3 +91,4 @@ public final class LocalRuntimeLifetimeCoordinator {
         }
     }
 }
+#endif

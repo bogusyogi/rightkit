@@ -7,6 +7,7 @@ final class SyncedAccountActionsTests: XCTestCase {
         let inner = InMemoryAppleCredentialBackend()
         var writeFailure: AppleCredentialError?
         var unreadable: Set<AppleCredentialScope> = []
+        var undeletable: Set<AppleCredentialScope> = []
 
         func status() -> Result<String?, AppleCredentialError> { inner.status() }
         func read(service: String, account: String, scope: AppleCredentialScope) -> Result<Data?, AppleCredentialError> {
@@ -21,7 +22,8 @@ final class SyncedAccountActionsTests: XCTestCase {
             return inner.write(data, service: service, account: account, scope: scope)
         }
         func delete(service: String, account: String, scope: AppleCredentialScope) -> Result<Void, AppleCredentialError> {
-            inner.delete(service: service, account: account, scope: scope)
+            if undeletable.contains(scope) { return .failure(.keychainStatus(-25308)) }
+            return inner.delete(service: service, account: account, scope: scope)
         }
     }
 
@@ -52,6 +54,22 @@ final class SyncedAccountActionsTests: XCTestCase {
         try reconciler.save(" \n", account: "k") { HostError(status: $0) }
         XCTAssertNil(try store.read("k", scope: .device).get())
         XCTAssertNil(try store.read("k", scope: .synced).get())
+    }
+
+    func testARemovalThatLeavesACopyBehindIsReported() throws {
+        let remove = { try self.reconciler.removeEverywhere("k") { HostError(status: $0) } }
+        try store.write("v", account: "k", scope: .device).get()
+        backend.undeletable = [.synced]
+        XCTAssertNoThrow(try remove(), "no synchronized copy is left behind")
+        XCTAssertNil(try store.read("k", scope: .device).get())
+
+        try store.write("v", account: "k", scope: .synced).get()
+        XCTAssertThrowsError(try remove()) { XCTAssertEqual($0 as? HostError, HostError(status: -25308)) }
+
+        backend.undeletable = [.device]
+        try store.write("v", account: "k", scope: .device).get()
+        XCTAssertThrowsError(try remove()) { XCTAssertEqual($0 as? HostError, HostError(status: -25308)) }
+        XCTAssertEqual(try store.read("k", scope: .device).get(), "v")
     }
 
     func testKeychainStatusBecomesTheHostsError() {

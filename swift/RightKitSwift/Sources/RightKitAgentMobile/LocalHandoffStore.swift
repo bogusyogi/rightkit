@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitTranscriptContent
@@ -145,3 +146,4 @@ extension LocalHandoffStore {
         destination != nil && !phase.isInFlight
     }
 }
+#endif

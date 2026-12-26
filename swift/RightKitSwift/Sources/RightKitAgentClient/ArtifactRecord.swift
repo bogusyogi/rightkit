@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct ArtifactRecord: Identifiable, Equatable, Codable, Sendable {
@@ -75,3 +76,4 @@ extension ArtifactRecord {
         return try? JSONDecoder().decode(ArtifactRecord.self, from: data)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // The push wake host of a device whose computers are its saved pairings.
 #if os(iOS)
 import RightKitAgentClient
@@ -22,4 +23,5 @@ extension PushWakeCoordinator.Host {
         )
     }
 }
+#endif
 #endif

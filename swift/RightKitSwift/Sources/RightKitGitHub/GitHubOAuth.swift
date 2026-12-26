@@ -22,13 +22,18 @@ public enum GitHubAuthError: LocalizedError, Equatable, Sendable {
 final class GitHubOAuth {
     init() {}
 
+    /// The system presenter of the device page exists only where UIKit does; a Mac connects with a token.
     func signIn(clientID: String) async throws -> GitHubOAuthCredential {
+        #if canImport(UIKit)
         do {
             let client = try DeviceCodeClient(config: .github(clientID: Self.trimmed(clientID)))
             return Self.credential(from: try await client.signIn(presenter: SystemDeviceCodePresenter()))
         } catch {
             throw Self.mapped(error)
         }
+        #else
+        throw GitHubOAuthFailure("GitHub login in the browser is not available on this Mac. Connect with a token.")
+        #endif
     }
 
     func refresh(clientID: String, refreshToken: String) async throws -> GitHubOAuthCredential {

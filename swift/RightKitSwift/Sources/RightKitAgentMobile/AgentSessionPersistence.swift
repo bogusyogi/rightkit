@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 
@@ -94,3 +95,4 @@ final class LocalSessionPersistence {
         !onScreen || !host.isAppActive()
     }
 }
+#endif

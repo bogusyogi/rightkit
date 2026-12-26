@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // State and rules of a screen that starts, resumes and forks on-device agent sessions.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -321,4 +322,5 @@ extension AgentSessionScreenModel {
         activeWorkspace.flatMap { $0.source == labels.generalChatSource ? nil : $0 }
     }
 }
+#endif
 #endif

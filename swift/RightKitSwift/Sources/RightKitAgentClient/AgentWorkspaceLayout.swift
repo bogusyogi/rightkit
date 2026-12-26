@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// Where an agent host keeps its files inside a workspace. The host names the data directory.
@@ -16,3 +17,4 @@ public struct AgentWorkspaceLayout: Equatable, Sendable {
     public func runtimeURL(in workspace: URL) -> URL { workspace.appendingPathComponent(runtimeDirectory) }
     public func skillsURL(in workspace: URL) -> URL { workspace.appendingPathComponent(skillsDirectory) }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitJobQueue
@@ -219,3 +220,4 @@ public final class SessionViewModel {
         }
     }
 }
+#endif

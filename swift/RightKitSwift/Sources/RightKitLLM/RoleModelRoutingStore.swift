@@ -136,10 +136,12 @@ public final class RoleModelRoutingStore<Role: Hashable & Codable & Sendable> {
         offsets.map { providers.accounts[$0] }.forEach { remove($0, from: providers) }
     }
 
-    /// Removes one account from both routing and the account store.
+    /// Removes one account from both routing and the account store, or from neither when its key could not
+    /// be deleted.
     public func remove(_ account: ProviderAccount, from providers: ProviderAccountStore) {
-        removeAccount(account.id)
         providers.remove(account)
+        guard !providers.accounts.contains(where: { $0.id == account.id }) else { return }
+        removeAccount(account.id)
     }
 
     /// Moves an account to another billing route and forgets the models of the route it had.

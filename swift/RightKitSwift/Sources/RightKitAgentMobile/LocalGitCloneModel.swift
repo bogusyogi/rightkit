@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitFS
@@ -116,3 +117,4 @@ private struct WorkspaceCreationFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
+#endif

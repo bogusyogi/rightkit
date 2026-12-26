@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public actor LocalTeamFleetBridge {
@@ -179,3 +180,4 @@ public actor LocalTeamFleetBridge {
         return value
     }
 }
+#endif

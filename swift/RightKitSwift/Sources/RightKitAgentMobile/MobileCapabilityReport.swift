@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct MobileCapabilityStatus: Codable, Identifiable, Sendable {
@@ -63,3 +64,4 @@ extension MobileCapabilityReport {
         capabilities.filter { $0.id != MobileCapabilityStatus.onDeviceInferenceID }
     }
 }
+#endif

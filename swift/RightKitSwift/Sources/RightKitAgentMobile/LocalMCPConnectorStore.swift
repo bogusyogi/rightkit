@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitCredentials
@@ -162,9 +163,10 @@ public final class LocalMCPConnectorStore {
         persist()
     }
 
+    /// Keeps the server when its credential could not be deleted.
     public func removeServer(serverId: String) {
+        guard (try? secrets.remove(serverId: serverId)) != nil else { return }
         servers.removeAll { $0.id == serverId }
-        try? secrets.remove(serverId: serverId)
         persist()
     }
 
@@ -180,3 +182,4 @@ public final class LocalMCPConnectorStore {
         return decoded
     }
 }
+#endif

@@ -149,8 +149,9 @@ public final class ProSessionCoordinator<Store: ProStorefront>: ProLicenseSource
         if claims != nil { bridgeGate.allow() }
     }
 
+    /// Changes nothing when the token could not be deleted: Pro would be back at the next launch.
     public func clear() {
-        _ = try? tokenItems().delete(names.tokenAccount)
+        guard (try? tokenItems().delete(names.tokenAccount)) != nil else { return }
         claims = nil
         removeLease()
     }

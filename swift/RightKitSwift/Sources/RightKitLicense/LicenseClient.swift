@@ -1411,6 +1411,7 @@ public final class LicenseController: ObservableObject {
     /// best-effort deactivate. With device state configured, the order is: suppress bridge
     /// consumption, queue the owed server removal durably, delete the local record (Pro ends
     /// immediately, even offline), then attempt delivery; an undelivered removal stays queued.
+    /// A record that could not be deleted stays in ``license``, and ``message`` says why.
     public func remove() async {
         // At the call, before queueing: the refresh in flight is superseded and its network wait
         // ends now, so removal does not sit behind a slow server and no refresh can undo it.
@@ -1422,7 +1423,12 @@ public final class LicenseController: ObservableObject {
     private func performRemove() async {
         isBusy = true; defer { isBusy = false }
         guard let pendingRemovals else {
-            try? await client.deactivate(); license = nil; message = messages.removed
+            do { try await client.deactivate() } catch {
+                message = error.localizedDescription
+                return
+            }
+            license = nil
+            message = messages.removed
             return
         }
         bridgeConsumption?.suppress()
@@ -1441,9 +1447,13 @@ public final class LicenseController: ObservableObject {
             return
         }
         if let owed { await pendingRemovals.enqueue(owed) }
-        try? await client.store.remove()
-        license = nil
-        message = messages.removed
+        do {
+            try await client.store.remove()
+            license = nil
+            message = messages.removed
+        } catch {
+            message = error.localizedDescription
+        }
         await deliverPendingRemovals()
     }
 

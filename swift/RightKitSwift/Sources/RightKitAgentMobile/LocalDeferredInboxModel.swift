@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -81,3 +82,4 @@ extension LocalDeferredInboxModel {
     public var canDeferWork: Bool { !isWorking && pendingID == nil }
     public var canResolveWork: Bool { !isWorking && pendingID != nil }
 }
+#endif

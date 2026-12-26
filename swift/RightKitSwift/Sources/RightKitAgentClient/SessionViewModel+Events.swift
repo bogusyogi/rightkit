@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 extension SessionViewModel {
@@ -185,3 +186,4 @@ extension SessionViewModel {
     }
 
 }
+#endif

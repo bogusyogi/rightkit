@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 import RightKitCloudProviders
@@ -45,3 +46,4 @@ extension LocalRuntime.Configuration {
         )
     }
 }
+#endif

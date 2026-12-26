@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitTranscriptContent
@@ -376,3 +377,4 @@ private enum PackageSanitizer {
         }
     }
 }
+#endif

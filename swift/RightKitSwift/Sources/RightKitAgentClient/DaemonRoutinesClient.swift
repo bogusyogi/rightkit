@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct RoutineRun: Codable, Identifiable, Equatable, Sendable {
@@ -194,3 +195,4 @@ public struct DaemonRoutinesClient: Sendable {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitCloudSync
@@ -122,3 +123,4 @@ public struct StaticActionPaletteProvider: CommandPaletteProvider {
             }
     }
 }
+#endif

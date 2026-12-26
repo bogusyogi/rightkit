@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -218,3 +219,4 @@ extension RoutineRunsModel {
     public var showsFirstLoad: Bool { isLoading && !didLoad }
     public var showsEmptyState: Bool { didLoad && runs.isEmpty && errorText == nil }
 }
+#endif

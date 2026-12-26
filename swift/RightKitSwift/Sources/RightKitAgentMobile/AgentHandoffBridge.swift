@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitCredentials
 import RightKitGitHub
@@ -416,3 +417,4 @@ extension AgentHandoffBridge {
         }
     }
 }
+#endif

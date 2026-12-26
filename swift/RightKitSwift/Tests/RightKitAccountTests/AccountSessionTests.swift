@@ -182,3 +182,24 @@ private let linkJSON = """
     #expect(AppleIdentity(identityToken: Data()) == nil)
     #expect(AppleIdentity(identityToken: Data("jwt".utf8))?.identityToken == "jwt")
 }
+
+private struct UndeletableKeyStore: AccountSessionKeyStoring {
+    func read() -> StoredAccountSession? { signedIn }
+    func write(_ session: StoredAccountSession) throws {}
+    func clear() {}
+}
+
+@Test func aSessionThatCouldNotBeDeletedIsNotReportedSignedOut() async {
+    let seen = Seen()
+    let store = AccountSessionStore(
+        client: client(FakeTransport([(200, "{}")])), keyStore: UndeletableKeyStore(), onChange: { seen.add($0.signedIn) })
+    await store.signOut()
+    #expect(seen.values == [true])
+}
+
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Bool] = []
+    func add(_ value: Bool) { lock.withLock { stored.append(value) } }
+    var values: [Bool] { lock.withLock { stored } }
+}

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Turns a launched session into an open conversation with a running engine.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -147,4 +148,5 @@ extension AgentSessionScreenModel {
         ) { await applyCurrentConfiguration(host: host) }
     }
 }
+#endif
 #endif

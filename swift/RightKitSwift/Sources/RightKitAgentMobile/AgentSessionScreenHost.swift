@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // What a session screen's model needs from its host: stores, engine functions and wording.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -199,4 +200,5 @@ public struct AgentSessionScreenLabels: Sendable {
         self.noTemplate = noTemplate
     }
 }
+#endif
 #endif

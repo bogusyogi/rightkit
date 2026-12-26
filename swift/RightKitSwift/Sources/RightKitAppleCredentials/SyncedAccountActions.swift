@@ -13,12 +13,10 @@ public extension SyncedCredentialReconciler {
         throw error
     }
 
-    /// Deletes both copies. With sync on, a failed deletion record or delete is thrown: the
-    /// credential may still be stored or be brought back. With sync off nothing is reported, and a
-    /// scope that cannot be deleted is left for the next removal.
+    /// Deletes both copies, or throws: the credential may still be stored or, with sync on, be
+    /// brought back. See ``removeCopies(_:)`` for what counts with sync off.
     func removeEverywhere(_ account: String, keychainError: (Int32) -> Error) throws {
-        let removed = write("", account: account)
-        guard isSyncEnabled, case let .failure(error) = removed else { return }
+        guard case let .failure(error) = write("", account: account) else { return }
         if case let .keychainStatus(status) = error { throw keychainError(status) }
         throw error
     }

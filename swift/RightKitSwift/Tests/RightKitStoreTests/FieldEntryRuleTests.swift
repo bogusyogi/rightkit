@@ -9,9 +9,11 @@ private struct Refused: LocalizedError {
 @Test func onlyTheFirstTapClaimsASubmission() {
     var submission = OneShotSubmission()
     #expect(!submission.isSubmitting)
-    #expect(submission.claim())
+    let first = submission.claim()
+    #expect(first)
     #expect(submission.isSubmitting)
-    #expect(!submission.claim())
+    let second = submission.claim()
+    #expect(!second)
 }
 
 @Test func aSecretFieldEmptiesOnceStoredAndKeepsItsTextWhenRefused() {

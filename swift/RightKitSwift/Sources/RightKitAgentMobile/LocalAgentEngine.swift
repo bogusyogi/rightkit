@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct LocalAgentEngine: Sendable {
@@ -222,3 +223,4 @@ public struct LocalAgentEngine: Sendable {
         return String(cString: pointer)
     }
 }
+#endif

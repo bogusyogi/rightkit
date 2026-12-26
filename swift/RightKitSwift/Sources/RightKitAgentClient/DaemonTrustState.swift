@@ -1,3 +1,4 @@
+#if !os(watchOS)
 /// Whether the connection to a paired runtime is encrypted by HTTPS or stays on the local network.
 public enum DaemonTrustState: Equatable, Sendable {
     case encrypted
@@ -21,3 +22,4 @@ public extension DaemonConfig {
         return usesTLS ? .https : .plainHTTP
     }
 }
+#endif

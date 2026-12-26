@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum LocalRuntimeBridgeError: Error, LocalizedError {
@@ -365,3 +366,4 @@ extension LocalAuditEvent {
         }
     }
 }
+#endif

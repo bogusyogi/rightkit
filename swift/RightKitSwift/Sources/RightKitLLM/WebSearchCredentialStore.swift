@@ -26,8 +26,9 @@ public final class WebSearchCredentialStore {
         tinyFishConfigured = true
     }
 
+    /// ``tinyFishConfigured`` stays true when the key could not be deleted.
     public func removeTinyFish() {
-        try? secrets.remove(kind: .toolAPIKey, id: Self.tinyFishID)
+        guard (try? secrets.remove(kind: .toolAPIKey, id: Self.tinyFishID)) != nil else { return }
         tinyFishConfigured = false
     }
 

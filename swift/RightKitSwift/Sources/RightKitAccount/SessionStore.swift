@@ -225,7 +225,8 @@ public actor AccountSessionStore {
     private func clearSession() {
         clearings &+= 1
         keyStore.clear()
-        onChange?(.signedOut)
+        // Read back: a session that could not be deleted is still there at the next launch.
+        onChange?(status())
     }
 
     private func persist(token: String, email: String?) throws {

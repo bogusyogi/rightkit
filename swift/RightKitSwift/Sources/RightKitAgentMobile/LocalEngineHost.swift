@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -105,3 +106,4 @@ public final class LocalEngineHost {
         isRunning = false
     }
 }
+#endif

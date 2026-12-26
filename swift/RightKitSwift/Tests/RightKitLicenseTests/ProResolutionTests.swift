@@ -122,3 +122,16 @@ private func resolver(_ record: StoredLicense?, purchase: FakePurchase, sync: Bo
     let owed = await license.retryPendingRemovals()
     #expect(owed.isEmpty)
 }
+
+@Test @MainActor func aLicenseThatCouldNotBeDeletedIsNotCalledRemoved() async {
+    let record = StoredLicense(status: "active", deviceId: "device-1")
+    let client = LicenseActivationClient(configuration: configuration(), store: UndeletableStore(record: record))
+    for license in [
+        LicenseController(client: client),
+        LicenseController(client: client, deviceState: InMemoryLicenseDeviceState(), messages: LicenseMessages()),
+    ] {
+        await license.remove()
+        #expect(license.license == record)
+        #expect(license.message == DeleteRefused().localizedDescription)
+    }
+}

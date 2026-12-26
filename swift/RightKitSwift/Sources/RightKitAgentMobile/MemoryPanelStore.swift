@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -161,3 +162,4 @@ public struct MemoryStorageFailure: LocalizedError {
 extension MemoryPanelStore {
     public var showsFirstLoad: Bool { isLoading && items.isEmpty }
 }
+#endif

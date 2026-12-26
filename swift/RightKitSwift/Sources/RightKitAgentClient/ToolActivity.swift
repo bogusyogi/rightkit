@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum ToolActivityStatus: Equatable, Codable, Sendable {
@@ -183,3 +184,4 @@ extension SubagentProgress {
         return budgetDisplay.map(budgetOnly)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public indirect enum LocalDeferredInboxJSONValue: Codable, Sendable {
@@ -144,3 +145,4 @@ public struct LocalDeferredInboxBridge: @unchecked Sendable {
         return String(cString: pointer)
     }
 }
+#endif

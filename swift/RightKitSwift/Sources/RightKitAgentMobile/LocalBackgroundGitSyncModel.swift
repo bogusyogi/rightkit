@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Network
 import Observation
@@ -241,3 +242,4 @@ private final class FinishedFlag: @unchecked Sendable {
         return true
     }
 }
+#endif

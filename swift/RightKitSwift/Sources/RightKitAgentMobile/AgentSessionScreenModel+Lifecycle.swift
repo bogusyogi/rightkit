@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Start, resume, reconfigure and fork rules of a session screen.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -300,4 +301,5 @@ extension AgentSessionScreenModel {
             keepUserTurns: priorTurns, followUp: prompt, host: host, opening: opening)
     }
 }
+#endif
 #endif

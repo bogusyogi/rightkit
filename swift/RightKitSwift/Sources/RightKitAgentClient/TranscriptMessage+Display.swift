@@ -1,3 +1,4 @@
+#if !os(watchOS)
 /// What an approval row asks for, read from the id of the event that opened it.
 public enum TranscriptApprovalKind: Sendable {
     case toolApproval
@@ -47,3 +48,4 @@ extension TranscriptMessage {
     /// Nil is the current text, the newest there is.
     public func canStepVersionForward(viewing index: Int?) -> Bool { index != nil }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 extension TranscriptMessage {
@@ -133,3 +134,4 @@ extension ToolInteractions {
         }
     }
 }
+#endif

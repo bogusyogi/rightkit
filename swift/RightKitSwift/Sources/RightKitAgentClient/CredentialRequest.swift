@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct CredentialRequestState: Identifiable, Sendable {
@@ -97,3 +98,4 @@ extension CredentialRequestState {
     /// A secret can be sent once anything at all is typed. It is not trimmed.
     public func canSupply(_ input: String) -> Bool { canSubmit && !input.isEmpty }
 }
+#endif

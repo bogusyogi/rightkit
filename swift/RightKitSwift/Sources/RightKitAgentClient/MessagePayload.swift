@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 struct SessionMessageBody: Encodable, Equatable {
@@ -10,3 +11,4 @@ struct SessionMessageBody: Encodable, Equatable {
         return SessionMessageBody(text: text, nonce: nonce, workspaceRoot: (trimmed?.isEmpty ?? true) ? nil : trimmed)
     }
 }
+#endif

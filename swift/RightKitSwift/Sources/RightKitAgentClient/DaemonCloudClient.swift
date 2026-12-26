@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct DaemonCloudClient: DaemonCloudClienting {
@@ -156,3 +157,4 @@ public struct DaemonCloudClient: DaemonCloudClienting {
         }
     }
 }
+#endif

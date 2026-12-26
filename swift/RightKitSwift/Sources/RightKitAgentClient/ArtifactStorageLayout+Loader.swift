@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 extension ArtifactStorageLayout {
@@ -7,3 +8,4 @@ extension ArtifactStorageLayout {
         return { record in content(in: workspace, directory: directory, id: record.id) }
     }
 }
+#endif

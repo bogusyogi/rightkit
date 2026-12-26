@@ -1,3 +1,4 @@
+#if !os(watchOS)
 /// Which argument sums up a tool call on one row.
 enum ToolInputSummary {
     /// The keys to try, in order, for the tool with this true name. A tool with a known argument is
@@ -17,3 +18,4 @@ enum ToolInputSummary {
         }
     }
 }
+#endif

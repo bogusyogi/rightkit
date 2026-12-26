@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct LocalRuntimeWebSearchConfiguration: Encodable, Sendable {
@@ -53,3 +54,4 @@ public struct LocalRuntimeMCPConfiguration: Encodable, Sendable {
         self.accessToken = accessToken
     }
 }
+#endif

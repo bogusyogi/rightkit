@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // What a session screen decides, apart from the engine it runs on.
 import Foundation
 import RightKitAgentClient
@@ -33,4 +34,5 @@ extension AgentSessionScreenModel {
         AgentSessionScreenRules.retryableRecord(currentSessionID: model.currentSessionId, sessions: sessions)
     }
 }
+#endif
 #endif

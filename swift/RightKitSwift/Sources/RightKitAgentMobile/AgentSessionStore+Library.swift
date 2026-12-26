@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 
@@ -83,3 +84,4 @@ extension AgentSessionRecord where Message == TranscriptMessage {
     /// The last message's text, or `empty` for a chat with none.
     public func lastLine(empty: String) -> String { messages.last?.text ?? empty }
 }
+#endif

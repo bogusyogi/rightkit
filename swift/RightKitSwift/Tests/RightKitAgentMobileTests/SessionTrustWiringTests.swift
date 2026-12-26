@@ -241,11 +241,14 @@ private struct Screen {
     let session: AgentSessionScreenModel
     let host: AgentSessionScreenHost
     let project: LocalWorkspace
+    let account: ProviderAccount
     let decisions: LocalWorkspaceTrustStore
     let wait: HostWait
     private let cleanup: [@MainActor () -> Void]
 
     init(trust: String) async throws {
+        // An unsigned test process may not use the Keychain (-34018): the stores keep their secrets in memory.
+        setenv("RIGHTKIT_NO_KEYCHAIN", "1", 1)
         scripted.reset()
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -283,6 +286,8 @@ private struct Screen {
         let decisions = LocalWorkspaceTrustStore(defaults: defaults)
         decisions.record(trust, for: project.id)
         let drafts = ComposerDraftStore(persistence: FolderDrafts(directory: folder))
+        // Nobody can answer a device prompt in a test: the owner has turned the lock off.
+        defaults.set(false, forKey: "lock")
         let lockGate = AppLockGate(requireBiometricsKey: "lock", defaults: defaults)
         let draftScope: (String) -> ComposerDraftScope = { ComposerDraftScope(daemonID: "d", sessionID: $0) }
         let settings = AgentSessionEngineSettings(
@@ -334,6 +339,7 @@ private struct Screen {
         self.session = session
         self.host = host
         self.project = project
+        self.account = account
         self.decisions = decisions
         self.wait = wait
         self.cleanup = cleanup

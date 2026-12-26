@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 /// A merge or rebase stopped part way, by the engine's name for it.
@@ -367,3 +368,4 @@ extension LocalGitService {
 struct LocalGitDiffValue: Decodable {
     let diff: String
 }
+#endif

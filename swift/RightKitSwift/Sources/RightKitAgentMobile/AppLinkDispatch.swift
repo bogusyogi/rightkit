@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Which part of an agent app an opened URL belongs to, in the order they are asked.
 #if os(iOS) || os(macOS)
 import Foundation
@@ -37,4 +38,5 @@ public enum AppLinkDispatch {
         }
     }
 }
+#endif
 #endif

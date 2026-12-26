@@ -1,3 +1,4 @@
+#if canImport(FileProvider)
 import FileProvider
 import Foundation
 
@@ -62,3 +63,4 @@ public struct FileProviderContainment {
         return NSFileProviderItemIdentifier(Self.encode(relativePath: relativePath))
     }
 }
+#endif

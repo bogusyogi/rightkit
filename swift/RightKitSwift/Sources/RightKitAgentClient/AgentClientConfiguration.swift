@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitApprovals
 
@@ -42,3 +43,4 @@ public struct AgentClientConfiguration: Sendable {
 public enum AgentClient {
     nonisolated(unsafe) public static var configuration = AgentClientConfiguration()
 }
+#endif

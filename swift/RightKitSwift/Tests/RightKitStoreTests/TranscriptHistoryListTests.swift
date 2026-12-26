@@ -10,20 +10,27 @@ private struct Row: TranscriptHistoryItem {
 
 @Test func onlyANewTranscriptIsAnnounced() {
     let start = Date(timeIntervalSince1970: 1_000)
-    func row(_ id: UUID = UUID(), _ text: String, at seconds: TimeInterval) -> TranscriptRow {
+    func row(_ id: UUID = UUID(), text: String, at seconds: TimeInterval) -> TranscriptRow {
         TranscriptRow(id: id, text: text, createdAt: start.addingTimeInterval(seconds), source: .iPhone, engine: "test")
     }
     let old = row(text: "old", at: -60)
     var watch = NewTranscriptWatch(since: start)
-    #expect(!watch.arrived(in: []))
-    #expect(!watch.arrived(in: [old]), "history loading is not a new transcript")
+    let empty = watch.arrived(in: [])
+    #expect(!empty)
+    let loading = watch.arrived(in: [old])
+    #expect(!loading, "history loading is not a new transcript")
     let id = UUID()
-    let new = row(id, "new", at: 5)
-    #expect(watch.arrived(in: [new, old]))
-    #expect(!watch.arrived(in: [row(id, "edited", at: 5), old]))
-    #expect(!watch.arrived(in: [row(id, "reloaded", at: 6), old]))
-    #expect(!watch.arrived(in: [old]), "a deletion is not a new transcript")
-    #expect(watch.arrived(in: [row(text: "next", at: 9), old]))
+    let new = row(id, text: "new", at: 5)
+    let added = watch.arrived(in: [new, old])
+    #expect(added)
+    let edited = watch.arrived(in: [row(id, text: "edited", at: 5), old])
+    #expect(!edited)
+    let reloaded = watch.arrived(in: [row(id, text: "reloaded", at: 6), old])
+    #expect(!reloaded)
+    let deleted = watch.arrived(in: [old])
+    #expect(!deleted, "a deletion is not a new transcript")
+    let next = watch.arrived(in: [row(text: "next", at: 9), old])
+    #expect(next)
 }
 
 @Test func aRecordingMadeBeforeLaunchIsAnnouncedWhenItArrivesAboveTheHistory() {
@@ -33,9 +40,12 @@ private struct Row: TranscriptHistoryItem {
     }
     let old = row(at: -60)
     var watch = NewTranscriptWatch(since: start)
-    #expect(!watch.arrived(in: [old]))
-    #expect(watch.arrived(in: [row(at: -30), old]))
-    #expect(!watch.arrived(in: [old]), "deleting it is not a new transcript")
+    let loading = watch.arrived(in: [old])
+    #expect(!loading)
+    let added = watch.arrived(in: [row(at: -30), old])
+    #expect(added)
+    let deleted = watch.arrived(in: [old])
+    #expect(!deleted, "deleting it is not a new transcript")
 }
 
 @Test func aChangedFilterDropsTheSelection() {
@@ -83,9 +93,9 @@ private struct Row: TranscriptHistoryItem {
 }
 
 @Test func aRowOffersSwipeToDeleteOnlyWhenItCanBeDeleted() {
-    #expect(TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: false), isSelecting: false))
-    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: true), isSelecting: false))
-    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(isReadOnly: false), isSelecting: true))
+    #expect(TranscriptHistoryList.allowsSwipeDelete(Row(text: "", isReadOnly: false), isSelecting: false))
+    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(text: "", isReadOnly: true), isSelecting: false))
+    #expect(!TranscriptHistoryList.allowsSwipeDelete(Row(text: "", isReadOnly: false), isSelecting: true))
 }
 
 @Test func anEditorClosesOnlyAfterASuccessfulSave() {

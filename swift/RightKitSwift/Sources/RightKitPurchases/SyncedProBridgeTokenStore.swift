@@ -19,8 +19,8 @@ public struct SyncedProBridgeTokenStore: ProBridgeTokenStoring {
         if case let .failure(error) = reconciler.writeSynced(token, account: account) { throw error }
     }
 
-    /// Removes the synchronized and device copies.
+    /// Removes the synchronized and device copies; throws when one may still be stored.
     public func delete() throws {
-        _ = reconciler.store.deleteEverywhere(account)
+        if case let .failure(error) = reconciler.removeCopies(account) { throw error }
     }
 }

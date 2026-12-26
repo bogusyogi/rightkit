@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 import RightKitAppleCredentials
@@ -218,3 +219,4 @@ public struct DaemonKeychainStore: Sendable {
         "daemon-token:\(base)"
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // What a session is doing, read from its transcript: waiting on the person, working or idle.
 public enum TranscriptActivity: Equatable, Sendable {
     case waiting(ApprovalInteractionState)
@@ -15,3 +16,4 @@ public enum TranscriptActivity: Equatable, Sendable {
         return active ? .working(lastText: messages.last?.text) : .idle
     }
 }
+#endif

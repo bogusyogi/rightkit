@@ -89,8 +89,13 @@ public struct LLMAgentKeyStore: Sendable {
         }
     }
 
-    public func remove(provider: String) {
-        _ = try? store?.delete(name(provider))
+    /// Throws when the key may still be stored.
+    public func remove(provider: String) throws {
+        guard let store else { throw LLMAgentKeyError(message: messages.unavailable) }
+        do { _ = try store.delete(name(provider)) } catch {
+            log(Self.event, "op=remove provider=\(provider) outcome=error \(Self.describe(error, other: describeOther))", true)
+            throw error
+        }
     }
 
     public func read(provider: String) -> String? {

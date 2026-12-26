@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitAgentClient
 import RightKitCloudProviders
@@ -174,3 +175,4 @@ extension LocalRuntime {
         drainEvents(as: ProtocolEvent.self)
     }
 }
+#endif

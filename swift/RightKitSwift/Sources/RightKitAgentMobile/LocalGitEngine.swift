@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Git operations over a host-supplied engine that takes a JSON request and returns a JSON envelope.
 import Foundation
 
@@ -14,3 +15,4 @@ public struct LocalGitEngine: Sendable {
         self.release = release
     }
 }
+#endif

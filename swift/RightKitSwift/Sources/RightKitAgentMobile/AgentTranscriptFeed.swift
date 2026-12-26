@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitAgentClient
@@ -112,3 +113,4 @@ final class LocalTranscriptFeed {
         }
     }
 }
+#endif

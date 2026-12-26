@@ -167,6 +167,8 @@ let package = Package(
         // The Swift side of crate rightkit-mesh-ffi (a phone's side of the device mesh). A host links that crate's static
         // library, so this is a product of its own and no test target depends on it.
         .target(name: "CRightKitMeshFFI", path: "swift/RightKitSwift/Sources/CRightKitMeshFFI"),
+        // Only for this package's tests: the app supplies the real symbols.
+        .target(name: "CRightKitMeshFFITestStub", dependencies: ["CRightKitMeshFFI"], path: "swift/RightKitSwift/Sources/CRightKitMeshFFITestStub"),
         .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], path: "swift/RightKitSwift/Sources/RightKitMeshLink", linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
         // RightKitAgentClient's link transport over the mesh. Links the mesh static library too, so its own product.
         .target(name: "RightKitAgentMeshLink", dependencies: ["RightKitAgentClient", "RightKitMeshLink"], path: "swift/RightKitSwift/Sources/RightKitAgentMeshLink"),
@@ -306,12 +308,12 @@ let package = Package(
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAppsClient"),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"], path: "swift/RightKitSwift/Sources/RightKitSettingsModel"),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitMeshClient"),
-        .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient", "RightKitApprovals"], path: "swift/RightKitSwift/Tests/RightKitMeshClientTests"),
-        .testTarget(name: "RightKitAssistantClientTests", dependencies: ["RightKitAssistantClient", "RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitAssistantClientTests"),
+        .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient", "RightKitApprovals", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitMeshClientTests"),
+        .testTarget(name: "RightKitAssistantClientTests", dependencies: ["RightKitAssistantClient", "RightKitPresentation", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitAssistantClientTests"),
         .testTarget(name: "RightKitDesignTests", dependencies: ["RightKitDesign"], path: "swift/RightKitSwift/Tests/RightKitDesignTests"),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitCredentials", "RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAssistantClient"),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitAgentLoop"),
-        .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop", "RightKitPresentation"], path: "swift/RightKitSwift/Tests/RightKitAgentLoopTests"),
+        .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop", "RightKitPresentation", "CRightKitMeshFFITestStub"], path: "swift/RightKitSwift/Tests/RightKitAgentLoopTests"),
         // The Mac clipboard history on disk: sealed files, their JSON form and retention (macOS only; empty elsewhere).
         .target(name: "RightKitClipboardStore", dependencies: ["RightKitAppleCredentials", "RightKitLauncher", "RightKitPresentation"], path: "swift/RightKitSwift/Sources/RightKitClipboardStore", swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "RightKitClipboardStoreTests", dependencies: ["RightKitClipboardStore", "RightKitAppleCredentials"], path: "swift/RightKitSwift/Tests/RightKitClipboardStoreTests"),

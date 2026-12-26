@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // A push that wakes a phone for a paired computer: what its payload says, where a tap goes and which
 // computers get the device token. The host names the keys and URL scheme and owns UIKit.
 import Foundation
@@ -233,3 +234,4 @@ public final class PushWakeNotificationDelegate: NSObject, UNUserNotificationCen
         await coordinator.open(eventID: target.eventID, session: target.session, computer: target.computer)
     }
 }
+#endif

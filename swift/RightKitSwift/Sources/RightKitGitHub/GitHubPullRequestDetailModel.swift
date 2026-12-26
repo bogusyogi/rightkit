@@ -1,3 +1,4 @@
+#if os(iOS) || os(macOS)
 import Foundation
 import Observation
 
@@ -219,3 +220,4 @@ public final class GitHubPullRequestDetailModel {
 extension GitHubPullRequestDetailModel {
     public var isBusy: Bool { isActing || isLoading }
 }
+#endif

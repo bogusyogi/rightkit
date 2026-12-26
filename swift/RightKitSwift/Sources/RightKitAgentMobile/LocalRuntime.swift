@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import RightKitCloudProviders
 
@@ -478,3 +479,4 @@ public struct LocalPendingCredential: Decodable, Sendable {
     public let provider: String
     public let reason: String
 }
+#endif

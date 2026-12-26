@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -375,3 +376,4 @@ extension CloudWorkspaceProvisioningViewModel {
         }
     }
 }
+#endif

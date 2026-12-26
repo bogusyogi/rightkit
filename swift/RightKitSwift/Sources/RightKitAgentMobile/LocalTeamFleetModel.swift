@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -125,3 +126,4 @@ public final class LocalTeamFleetModel {
         }
     }
 }
+#endif

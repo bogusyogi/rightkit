@@ -205,6 +205,17 @@ public struct SyncedCredentialReconciler: Sendable {
         return false
     }
 
+    /// Deletes the synchronized and device copies. A failure means a copy is, or may be, still
+    /// stored. With sync off a synchronized copy that cannot be reached is no failure (the app may
+    /// have no iCloud Keychain); one that is found is.
+    public func removeCopies(_ account: String) -> Result<Void, AppleCredentialError> {
+        let removed = store.deleteEverywhere(account)
+        guard !isSyncEnabled, case .failure = removed,
+              case .success(false) = store.exists(account, scope: .device) else { return removed }
+        if case .success(true) = store.exists(account, scope: .synced) { return removed }
+        return .success(())
+    }
+
     /// Writes through the policy. Blank input removes the credential everywhere.
     ///
     /// With sync on, a removal records the deletion first and removes nothing if that fails, and a
@@ -217,7 +228,7 @@ public struct SyncedCredentialReconciler: Sendable {
                case let .failure(error) = deletionRecords.write("deleted", account: account, scope: .synced) {
                 return .failure(error)
             }
-            return store.deleteEverywhere(account)
+            return removeCopies(account)
         }
         guard isSyncEnabled else { return store.write(trimmed, account: account, scope: .device) }
         let saved = store.write(trimmed, account: account, scope: .synced)

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitAgentClient
@@ -231,3 +232,4 @@ public struct AgentAskUserDraft: Equatable, Sendable {
         }
     }
 }
+#endif

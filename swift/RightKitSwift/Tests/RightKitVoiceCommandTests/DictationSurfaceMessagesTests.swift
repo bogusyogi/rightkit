@@ -25,7 +25,7 @@ final class DictationSurfaceMessagesTests: XCTestCase {
         check(labels.message(for: .spokenCommandCopy(preview: "", copied: false), phases: phases), "none", "noSpeech", 4, "")
         check(labels.message(for: .spokenCommandCopy(preview: "t", copied: true), phases: phases), "copied", "copied", 4, "t")
         check(labels.message(for: .spokenCommandCopy(preview: "t", copied: false), phases: phases), "ready", "ready", 4, "t")
-        check(labels.message(for: .noWords, phases: phases), "words", "noSpeech", 4)
+        check(labels.message(for: DictationCaptureEnding.noWords, phases: phases), "words", "noSpeech", 4)
         check(labels.message(for: .noAudio, phases: phases), "audio", "failed", 4)
         check(labels.message(for: .cancelled(initialSilence: true), phases: phases), "silence", "cancelled", 2)
         check(labels.message(for: .cancelled(initialSilence: false), phases: phases), "cancelled", "cancelled", 1.5)

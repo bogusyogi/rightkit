@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum ToolInteractions {
@@ -64,3 +65,4 @@ public enum ToolInteractions {
     }
 
 }
+#endif

@@ -4,6 +4,7 @@ import Testing
 
 private struct Unreadable: Error, Equatable {}
 
+@MainActor
 private func store(_ read: @escaping (String) throws -> String?) -> BYOKPolishKeyStore {
     BYOKPolishKeyStore(
         providerIDs: ["one"], selectedProviderKey: "selected", lastOutcomeKey: "outcome",

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -23,3 +24,4 @@ public final class LocalSessionRecap {
         }
     }
 }
+#endif

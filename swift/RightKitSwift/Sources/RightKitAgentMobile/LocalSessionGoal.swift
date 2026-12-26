@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 
@@ -67,3 +68,4 @@ public final class LocalSessionGoal {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }
+#endif

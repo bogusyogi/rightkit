@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 extension Sequence where Element == DiagnosticCheck {
@@ -197,3 +198,4 @@ public enum ConnectionDiagnosticsRunner {
         }
     }
 }
+#endif

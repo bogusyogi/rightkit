@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public struct LocalGitRemote: Codable, Equatable, Identifiable, Sendable {
@@ -164,3 +165,4 @@ extension LocalGitStash {
     /// Git's own name for the entry stands in when it has no message.
     public var label: String { message.isEmpty ? "stash@{\(index)}" : message }
 }
+#endif

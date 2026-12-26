@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 extension ProtocolEvent: SessionLifecycleEvent {}
@@ -18,3 +19,4 @@ public struct DaemonSessionLifecycleTransport: SessionLifecycleTransport {
         client.events(session: id, after: sequence)
     }
 }
+#endif

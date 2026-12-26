@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import RightKitAgentClient
 
 extension DaemonStore {
@@ -13,3 +14,4 @@ extension DaemonStore {
         return model
     }
 }
+#endif

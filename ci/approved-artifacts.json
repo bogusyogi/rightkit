@@ -1411,9 +1411,9 @@
       "registry": "swift",
       "name": "RightKitSwift",
       "version": "0.13.2",
-      "sha256": "0bdf6e609034d2269a3409f9f3559e708c3fdf65cd8342ba052e494608866291",
-      "reviewer": "Independent legion:oracle source review by two reviewers, with rechecks at 268a76f27. PASS on sampled Swift changes including HeardRight consumption. Nine test targets with missing module dependencies corrected in both manifests. Compilation and tests remain with publish-swift.yml.",
-      "reviewRef": "agent-review:oracle-rks-0.13.2-6a3411dae-268a76f27-PASS-2026-12-26"
+      "sha256": "5c1bd1107ba69772bfc5f12c1d3a10fb1ad70d3b95034a979bc0d9f75c866c06",
+      "reviewer": "Independent legion:oracle source review by three reviewers; the last reviewed 02a5a2efc against the published 0.12.0 and rechecked each fix to 71b17b91e. PASS on sampled Swift changes, conditional on a green Swift run at 71b17b91e, after failed credential deletes reported as success were fixed. ProSessionCoordinator.clear and ApprovalKeyStore.setRemembers have no test: both reach the real Keychain. The publishing workflow builds and tests again before the tag.",
+      "reviewRef": "agent-review:oracle-rks-0.13.2-02a5a2efc-71b17b91e-PASS-2026-12-26"
     }
   ]
 }

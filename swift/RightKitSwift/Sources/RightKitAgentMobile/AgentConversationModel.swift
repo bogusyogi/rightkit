@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Observation
 import RightKitAgentClient
@@ -696,3 +697,4 @@ extension AgentConversationModel {
         pinnedMessageIds = Set(entries.compactMap { ($0 as? [String: Any])?["message_id"] as? String })
     }
 }
+#endif

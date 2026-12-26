@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 
 public enum MessageRole: String, Sendable {
@@ -158,3 +159,4 @@ private func transcriptInteractionProjection(
     }
     return nil
 }
+#endif

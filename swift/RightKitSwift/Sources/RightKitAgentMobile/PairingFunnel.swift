@@ -1,3 +1,4 @@
+#if !os(watchOS)
 // Which onboarding funnel event each pairing outcome records.
 import RightKitAgentClient
 import RightKitDiagnostics
@@ -45,3 +46,4 @@ extension CloudPairingOutcome {
         funnel.record(funnelStep, properties: funnelProperties)
     }
 }
+#endif

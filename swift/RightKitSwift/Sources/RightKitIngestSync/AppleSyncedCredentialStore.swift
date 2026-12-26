@@ -176,7 +176,7 @@ public struct AppleSyncedCredentialStore {
     public func write(_ value: String, for account: SyncedCredentialAccount) throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            removeEverywhere(account)
+            try removeEverywhere(account)
             return
         }
         try writeItem(trimmed, account: account, scope: isSyncEnabled ? .synchronized : .deviceOnly)
@@ -184,16 +184,25 @@ public struct AppleSyncedCredentialStore {
 
     /// The user explicitly deleted this credential. This is the only path
     /// allowed to remove the synchronized copy, because Apple propagates that
-    /// deletion to their other devices.
-    public func removeEverywhere(_ account: SyncedCredentialAccount) {
-        _ = backend.delete(service: service, account: account.rawValue, scope: .synced)
-        _ = backend.delete(service: service, account: account.rawValue, scope: .device)
+    /// deletion to their other devices. Throws when a copy may still be stored; with sync off, a
+    /// synchronized copy counts only when it is found.
+    public func removeEverywhere(_ account: SyncedCredentialAccount) throws {
+        let synced = backend.delete(service: service, account: account.rawValue, scope: .synced)
+        let device = backend.delete(service: service, account: account.rawValue, scope: .device)
+        if case let .failure(error) = device { throw hostError(error) }
+        guard case let .failure(error) = synced else { return }
+        if !isSyncEnabled {
+            guard case .success(true) = backend.exists(service: service, account: account.rawValue, scope: .synced) else { return }
+        }
+        throw hostError(error)
     }
 
     /// Removes only this device's copy, leaving iCloud intact. Used when a
     /// device gives up its Pro seat.
-    public func removeLocalOnly(_ account: SyncedCredentialAccount) {
-        _ = backend.delete(service: service, account: account.rawValue, scope: .device)
+    public func removeLocalOnly(_ account: SyncedCredentialAccount) throws {
+        if case let .failure(error) = backend.delete(service: service, account: account.rawValue, scope: .device) {
+            throw hostError(error)
+        }
     }
 
     // MARK: - Internals
@@ -230,10 +239,13 @@ public struct AppleSyncedCredentialStore {
         ) {
         case .success:
             return
-        case let .failure(.keychainStatus(status)):
-            throw AppleSyncedCredentialError.securityStatus(status, message: keychainErrorMessage(status))
         case let .failure(error):
-            throw error
+            throw hostError(error)
         }
+    }
+
+    private func hostError(_ error: AppleCredentialError) -> Error {
+        guard case let .keychainStatus(status) = error else { return error }
+        return AppleSyncedCredentialError.securityStatus(status, message: keychainErrorMessage(status))
     }
 }

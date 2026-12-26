@@ -267,10 +267,13 @@ public final class AgentModel<Responses: AgentEntryRendering> {
         return nil
     }
 
-    public func removeKey(for kind: AgentProviderKind) async {
-        keys.remove(kind)
+    /// Nil once the key is gone; otherwise why it may still be stored. The agent stops either way.
+    public func removeKey(for kind: AgentProviderKind) async -> String? {
+        var failure: String?
+        do { try keys.remove(kind) } catch { failure = error.localizedDescription }
         stop()
         await refresh()
+        return failure
     }
 
     public func send(_ text: String, files: [AgentAttachment] = []) {

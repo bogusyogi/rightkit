@@ -31,8 +31,16 @@ function calls(text, kind) {
 const strings = (text) => [...text.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
 // A bracketed list argument (`name: [ ... ]`, nested parentheses allowed) or a string argument.
 const field = (args, name) => {
-  const m = args.match(new RegExp(`${name}:\\s*(\\[[^\\]]*(?:\\([^)]*\\)[^\\]]*)*\\]|"[^"]*")`));
-  return m ? m[1] : null;
+  const at = args.match(new RegExp(`(?:^|[\\s,(])${name}:\\s*(?=[\\["])`));
+  if (!at) return null;
+  const start = at.index + at[0].length;
+  if (args[start] === '"') return args.slice(start, args.indexOf('"', start + 1) + 1);
+  let depth = 0;
+  for (let i = start; i < args.length; i += 1) {
+    if (args[i] === "[") depth += 1;
+    else if (args[i] === "]" && --depth === 0) return args.slice(start, i + 1);
+  }
+  return null;
 };
 
 function parse(file) {
@@ -40,7 +48,8 @@ function parse(file) {
   const text = stripComments(raw);
   const products = [...calls(text, "library"), ...calls(text, "executable")].map((a) => ({ name: strings(a)[0], targets: strings(field(a, "targets") ?? "") }));
   const targets = [
-    ...calls(text, "target").map((args) => ({ kind: "target", args })),
+    // `.target(name:, condition:)` inside a dependency list is a reference, not a declaration.
+    ...calls(text, "target").filter((args) => !/^\s*name:\s*"[^"]*",\s*condition:/.test(args)).map((args) => ({ kind: "target", args })),
     ...calls(text, "testTarget").map((args) => ({ kind: "testTarget", args })),
     ...calls(text, "executableTarget").map((args) => ({ kind: "executableTarget", args })),
   ].map(({ kind, args }) => ({

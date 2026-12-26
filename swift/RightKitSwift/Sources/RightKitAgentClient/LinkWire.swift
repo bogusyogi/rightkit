@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Security
 
@@ -226,3 +227,4 @@ struct WireCompatibility: Equatable, Sendable {
         range.lowerBound == range.upperBound ? String(range.lowerBound) : "\(range.lowerBound) to \(range.upperBound)"
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import RightKitAgentClient
 import RightKitCredentials
 import RightKitLLM
@@ -26,3 +27,4 @@ extension DeviceDiagnosticsModel {
             modelCount: contact)
     }
 }
+#endif
