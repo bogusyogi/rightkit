@@ -26,6 +26,7 @@
 
 use serde_json::Value;
 
+use crate::driver_host::claude::saturating_u32;
 use crate::driver_host::{
     event_key, invalid, stable_event_key, DriverHostError, DriverKind, NormalizedEvent,
     NormalizedEventKind,
@@ -162,20 +163,20 @@ fn normalize_result(value: &Value) -> Result<NormalizedEventKind, DriverHostErro
                 prompt_tokens: usage
                     .get("input_tokens")
                     .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                    .map_or(0, saturating_u32),
                 completion_tokens: usage
                     .get("output_tokens")
                     .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                    .map_or(0, saturating_u32),
                 cache_read_tokens: usage
                     .get("cache_read_tokens")
                     .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                    .map_or(0, saturating_u32),
                 cache_creation_tokens: usage
                     .get("cache_creation_input_tokens")
                     .or_else(|| usage.get("cache_creation_tokens"))
                     .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                    .map_or(0, saturating_u32),
                 structured_output: None,
             },
             None => NormalizedEventKind::TurnCompleted,
@@ -293,6 +294,19 @@ mod tests {
         assert!(matches!(
             parse_agy_stream_line(no_usage, 1).unwrap().unwrap().kind,
             NormalizedEventKind::TurnCompleted
+        ));
+    }
+
+    #[test]
+    fn token_counts_above_u32_saturate() {
+        let line = r#"{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","usage":{"input_tokens":4294967296,"output_tokens":1}}}"#;
+        assert!(matches!(
+            parse_agy_stream_line(line, 1).unwrap().unwrap().kind,
+            NormalizedEventKind::TurnCompletedWithUsage {
+                prompt_tokens: u32::MAX,
+                completion_tokens: 1,
+                ..
+            }
         ));
     }
 

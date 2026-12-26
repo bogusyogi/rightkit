@@ -149,7 +149,8 @@ where
 pub fn classify_auth_mode(
     mode_hint: Option<CliAuthMode>,
     byok_flag_present: bool,
-    unknown_evidence: bool,
+    // Kept for the signature: absent evidence is `Unknown` whether or not the caller flags it.
+    _unknown_evidence: bool,
 ) -> Result<CliAuthMode, CliAuthError> {
     if let Some(mode) = mode_hint {
         if matches!(mode, CliAuthMode::ByokOrExternalApi) {
@@ -159,9 +160,6 @@ pub fn classify_auth_mode(
     }
     if byok_flag_present {
         return Err(CliAuthError::ByokOrExternalApiRejected);
-    }
-    if unknown_evidence {
-        return Ok(CliAuthMode::Unknown);
     }
     // Without any positive evidence we do **not** assume
     // `NativeCliAccount`. The unknown path forces the registry to

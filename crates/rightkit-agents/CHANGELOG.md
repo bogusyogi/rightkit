@@ -33,6 +33,8 @@
 - Cline reports signed out unless its auth status shows a signed-in account. Not compiled.
 - A CLI agent session stays usable after a turn that was dropped before it ended. Not compiled.
 - A Codex resume request now reopens the existing thread instead of starting a new one. Not compiled.
+- The agy host MCP entry is re-pointed when an existing entry launches a different executable. Not compiled.
+- Agy turns cap token counts at the 32-bit maximum instead of wrapping. Not compiled.
 
 ## 0.4.0
 

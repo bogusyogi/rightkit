@@ -107,8 +107,14 @@ pub fn scan_claude_account_usage(accounts: &[ClaudeAccountHome]) -> Vec<ClaudeAc
 /// is resolved when read, and deduplicated by its real path).
 fn transcript_files(projects: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
+    let mut seen_dirs = BTreeSet::new();
     let mut stack = vec![projects.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        // A directory symlink back to an ancestor would otherwise be walked again and again.
+        let real_dir = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if !seen_dirs.insert(real_dir) {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -183,5 +189,18 @@ mod tests {
         assert_eq!(rows[0].messages, 1);
         assert_eq!(rows[0].skipped_lines, 1);
         assert_eq!(rows[0].input_tokens, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_symlink_back_to_an_ancestor_is_walked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let projects = dir.path().join("projects");
+        let project = projects.join("p");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("s.jsonl"), b"").unwrap();
+        std::os::unix::fs::symlink(&projects, project.join("loop")).unwrap();
+
+        assert_eq!(transcript_files(&projects).len(), 1);
     }
 }

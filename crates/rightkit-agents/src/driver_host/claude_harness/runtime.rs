@@ -521,7 +521,7 @@ impl ClaudeRootRuntime {
     ///    only, run-scoped policy appended, no permission bypass, env
     ///    denial intact);
     /// 3. the managed vendor home is pinned via `HOME`/`CLAUDE_CONFIG_DIR`
-    ///    (never the ambient profile).
+    ///    (never the ambient profile; a linked profile pins only `CLAUDE_CONFIG_DIR`).
     pub fn start(&self, launch: &CliLaunchSpec) -> Result<SupervisedProcessInfo, HarnessError> {
         // Validate the lifecycle move before touching the vendor
         // process so a rejected start never respawns anything.
@@ -1060,21 +1060,22 @@ impl ClaudeRootRuntime {
                     let line = serde_json::to_string(&value)
                         .map_err(|error| HarnessError::InvalidState(error.to_string()))?;
                     let offset = self.read_offset.fetch_add(1, Ordering::SeqCst) + 1;
-                    let event = match crate::driver_host::parse_claude_stream_line(&line, offset) {
-                        Ok(event) => event,
-                        Err(error) => {
-                            // Fail closed on malformed or unknown-required
-                            // frames, matching the transport contract.
-                            return Err(HarnessError::from(error));
-                        }
-                    };
+                    // One parse yields the frame's event and its parallel-tool siblings.
+                    let (event, siblings) =
+                        match crate::driver_host::claude::parse_claude_stream_line_with_followups(
+                            &line, offset,
+                        ) {
+                            Ok(parsed) => parsed,
+                            Err(error) => {
+                                // Fail closed on malformed or unknown-required
+                                // frames, matching the transport contract.
+                                return Err(HarnessError::from(error));
+                            }
+                        };
                     let Some(event) = event else {
                         continue; // presentation bookkeeping: no projection
                     };
                     // Parallel tool calls: queue the second and later `tool_use` blocks of this line.
-                    let siblings =
-                        crate::driver_host::claude::claude_followup_events(&line, offset)
-                            .map_err(HarnessError::from)?;
                     if !siblings.is_empty() {
                         self.pending_events
                             .lock()
@@ -1260,7 +1261,8 @@ impl ClaudeRootRuntime {
     /// runs in the session cwd (which must sit inside the trusted
     /// workspace root); the vendor profile is pinned to the managed
     /// home recorded at open time via `HOME`/`CLAUDE_CONFIG_DIR`
-    /// (`managed_home` is mandatory), never the ambient host profile.
+    /// (`managed_home` is mandatory), never the ambient host profile; a linked profile pins
+    /// only `CLAUDE_CONFIG_DIR`.
     fn finalize_launch(&self, launch: &CliLaunchSpec) -> Result<CliLaunchSpec, HarnessError> {
         self.trust.admit_cwd(&launch.cwd)?;
         enforce_delegation_launch_policy(launch)

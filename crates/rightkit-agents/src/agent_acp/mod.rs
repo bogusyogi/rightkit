@@ -66,8 +66,8 @@ pub const METHOD_LOGOUT: &str = "logout";
 pub const METHOD_SESSION_REQUEST_PERMISSION: &str = "session/request_permission";
 pub const METHOD_SESSION_UPDATE: &str = "session/update";
 
-/// All agent-bound methods CR's stdio bridge answers. Used by tests and the
-/// `initialize` capability payload to keep the advertised surface honest.
+/// All agent-bound methods CR's stdio bridge answers. Only the tests read this list; the
+/// `initialize` payload does not, so nothing checks it against the dispatch table.
 pub const AGENT_METHODS: &[&str] = &[
     METHOD_INITIALIZE,
     METHOD_AUTHENTICATE,

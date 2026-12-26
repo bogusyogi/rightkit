@@ -277,17 +277,15 @@ impl std::fmt::Debug for StartedCliProcess {
 /// Implementations must be cloneable through [`CliProcessIo::clone_box`]
 /// so the session layer can attach a [`VendorSessionHandle`] to a
 /// process while keeping the supervisor as the sole owner of the
-/// underlying I/O state. The default blanket impl derives `Clone`
-/// when the implementer is `Clone`; transports that wrap non-`Clone`
-/// state must provide their own.
+/// underlying I/O state. Every implementer writes `clone_box` itself;
+/// there is no default impl.
 pub trait CliProcessIo: Send + Sync {
     fn write_line(&self, line: &str) -> Result<(), CliRuntimeError>;
     fn read_event(&self) -> Result<Option<serde_json::Value>, CliRuntimeError>;
     fn shutdown(&self) -> Result<(), CliRuntimeError>;
-    /// Clone this I/O handle into a new boxed instance. The default
-    /// impl works for types that derive `Clone`; transport-specific
-    /// implementations override only when they wrap non-`Clone` state
-    /// (e.g. a `tokio::ChildStdin`).
+    /// Clone this I/O handle into a new boxed instance. Required: a type
+    /// that derives `Clone` returns `Box::new(self.clone())`; one that
+    /// wraps non-`Clone` state (e.g. a `tokio::ChildStdin`) provides its own.
     fn clone_box(&self) -> Box<dyn CliProcessIo>;
 }
 

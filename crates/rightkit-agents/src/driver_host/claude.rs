@@ -47,7 +47,7 @@ impl ClaudeLaunchOptions {
     /// allowed (`--allowedTools` takes [`host_names::mcp_tool_scope`], `mcp__rightkit` for the
     /// default host and `mcp__coderight` for the host `CODERIGHT`), the run-scoped policy
     /// ([`host_names::run_scoped_policy`]) is appended, and the strict MCP config below is the
-    /// only MCP configuration the CLI may load.
+    /// launch's MCP configuration; [`ClaudeRunFlags::mcp_config`] may add servers on top.
     ///
     /// `env_remove` carries [`host_names::forbidden_byok_env_vars`] and, when the host turned on
     /// `rightkit_agent_coding_tools::shell::set_strip_parent_claude_session_env`, the variables
@@ -734,7 +734,7 @@ fn is_thinking_only(events: &[AgentEvent]) -> bool {
         })
 }
 
-fn saturating_u32(value: u64) -> u32 {
+pub(crate) fn saturating_u32(value: u64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
@@ -848,13 +848,18 @@ pub fn parse_claude_assistant_tool_uses(line: &str) -> Result<Vec<ClaudeToolUse>
     tool_uses_of(&events)
 }
 
-/// The events a line implies beyond the one [`parse_claude_stream_line`] yields.
-pub(crate) fn claude_followup_events(
+/// [`parse_claude_stream_line`] and the events the line implies beyond it, from one parse. The
+/// follow-ups are derived only when the line yields an event.
+pub(crate) fn parse_claude_stream_line_with_followups(
     line: &str,
     source_offset: u64,
-) -> Result<Vec<NormalizedEvent>, DriverHostError> {
+) -> Result<(Option<NormalizedEvent>, Vec<NormalizedEvent>), DriverHostError> {
     let (message_type, value, events) = parse_events(line)?;
-    followup_events(&message_type, &value, &events, source_offset)
+    let Some(event) = normalize(&message_type, &value, &events, source_offset)? else {
+        return Ok((None, Vec::new()));
+    };
+    let followups = followup_events(&message_type, &value, &events, source_offset)?;
+    Ok((Some(event), followups))
 }
 
 /// For an assistant line: the second and later tool calls, server tool results, thinking that
@@ -2225,11 +2230,20 @@ mod stream_tests {
         // The single-event parser keeps its original first-block behaviour.
         let first = parse_claude_stream_line(TWO_TOOLS, 5).unwrap().unwrap();
         assert_eq!(first.kind, events[0].kind);
-        // The extra-events helper the harness calls yields only the siblings.
+        // The extra-events helper yields only the siblings.
         let (message_type, value, parsed) = parse_events(TWO_TOOLS).unwrap();
         let extra = followup_events(&message_type, &value, &parsed, 5).unwrap();
         assert_eq!(extra.len(), 1);
         assert_eq!(extra[0], events[1]);
+        // The harness's one-parse form gives the same first event and the same siblings.
+        let (first_from_one_parse, siblings) =
+            parse_claude_stream_line_with_followups(TWO_TOOLS, 5).unwrap();
+        assert_eq!(
+            first_from_one_parse.map(|event| event.kind),
+            Some(first.kind)
+        );
+        assert_eq!(siblings.len(), 1);
+        assert_eq!(siblings[0], events[1]);
     }
 
     #[test]

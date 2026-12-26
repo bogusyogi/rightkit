@@ -6,8 +6,8 @@
 //! shared user state, so the registration is:
 //!
 //! - **uniquely named** (the host's server name, [`host_names::mcp_server_name`]) and
-//!   registered **idempotently**: a row with that name in `agy mcp list` is left untouched,
-//!   never rewritten;
+//!   registered **idempotently**: a row with that name that launches the host exe is left
+//!   untouched, and a row that launches another exe is removed and added again;
 //! - **argument-minimal**: `agy mcp add --type stdio <name> <host app
 //!   exe> -- mcp-server`. No `--workspace` is baked in — `agy` starts MCP
 //!   children in its own working directory, so the stdio server projects the
@@ -40,8 +40,8 @@ static REGISTERED: Mutex<BTreeSet<(PathBuf, PathBuf)>> = Mutex::new(BTreeSet::ne
 /// Ensure `agy`'s user-level MCP config contains a stdio server named
 /// [`host_names::mcp_server_name`] launching `host_exe mcp-server`.
 ///
-/// Idempotent: if `agy mcp list` already shows a row with that name the config
-/// is left alone (it may have been customized deliberately). Any probe
+/// Idempotent: if `agy mcp list` already shows a row with that name launching
+/// `host_exe`, the config is left alone; a row launching another exe is replaced. Any probe
 /// failure — binary missing, timeout, nonzero exit, add rejection — is a
 /// typed error; the caller decides whether MCP-less operation is acceptable.
 pub fn ensure_host_mcp_registered(agy_path: &Path, host_exe: &Path) -> Result<(), String> {
@@ -59,30 +59,55 @@ fn registered() -> MutexGuard<'static, BTreeSet<(PathBuf, PathBuf)>> {
 }
 
 fn register_once(agy_path: &Path, host_exe: &Path) -> Result<(), String> {
-    if host_mcp_is_registered(agy_path)? {
-        return Ok(());
-    }
     let name = host_names::mcp_server_name();
+    match host_mcp_registration(agy_path, &name, host_exe)? {
+        McpRegistration::Current => return Ok(()),
+        McpRegistration::Stale => {
+            run_agy_mcp(
+                agy_path,
+                &["mcp", "remove", name.as_str()],
+                &format!("agy mcp remove {name}"),
+            )?;
+        }
+        McpRegistration::Absent => {}
+    }
     let argv = super::launch::mcp_add_argv(&name, host_exe, &["mcp-server".to_string()]);
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let output = crate::discovery::run_bounded(agy_path, &argv, MCP_PROBE_TIMEOUT)
-        .ok_or_else(|| "agy mcp add timed out or could not be launched".to_string())?;
+    run_agy_mcp(agy_path, &argv, &format!("agy mcp add {name}"))
+}
+
+/// Run one `agy mcp` subcommand; a failure carries its status and stderr.
+fn run_agy_mcp(agy_path: &Path, argv: &[&str], action: &str) -> Result<(), String> {
+    let output = crate::discovery::run_bounded(agy_path, argv, MCP_PROBE_TIMEOUT)
+        .ok_or_else(|| format!("{action} timed out or could not be launched"))?;
     if output.status.success() {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(format!(
-            "agy mcp add {name} failed ({}): {}",
+            "{action} failed ({}): {}",
             output.status,
             stderr.trim()
         ))
     }
 }
 
-/// Whether `agy mcp list` already names the host's server. The table is
-/// whitespace-columned (`NAME TYPE STATUS COMMAND/URL`); the name column is
-/// the first token of each non-header row.
-fn host_mcp_is_registered(agy_path: &Path) -> Result<bool, String> {
+/// What `agy mcp list` says about the host's server.
+#[derive(Debug, PartialEq, Eq)]
+enum McpRegistration {
+    /// No row carries the host's name.
+    Absent,
+    /// The row with the host's name launches the host exe.
+    Current,
+    /// The row with the host's name launches something else.
+    Stale,
+}
+
+fn host_mcp_registration(
+    agy_path: &Path,
+    name: &str,
+    host_exe: &Path,
+) -> Result<McpRegistration, String> {
     let output = crate::discovery::run_bounded(agy_path, &["mcp", "list"], MCP_PROBE_TIMEOUT)
         .ok_or_else(|| "agy mcp list timed out or could not be launched".to_string())?;
     if !output.status.success() {
@@ -94,7 +119,84 @@ fn host_mcp_is_registered(agy_path: &Path) -> Result<bool, String> {
         ));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout
+    Ok(classify_mcp_list(
+        &stdout,
+        name,
+        &host_exe.to_string_lossy(),
+    ))
+}
+
+/// Classify the `agy mcp list` table (`NAME TYPE STATUS COMMAND/URL`) for one
+/// server. The name is the first token of a row; the command column is the rest.
+fn classify_mcp_list(listing: &str, name: &str, host_exe: &str) -> McpRegistration {
+    let row = listing
         .lines()
-        .any(|line| line.split_whitespace().next() == Some(host_names::mcp_server_name().as_str())))
+        .find(|line| line.split_whitespace().next() == Some(name));
+    match row {
+        None => McpRegistration::Absent,
+        Some(line) => {
+            let columns = line.trim_start().strip_prefix(name).unwrap_or_default();
+            if names_exe(columns, host_exe) {
+                McpRegistration::Current
+            } else {
+                McpRegistration::Stale
+            }
+        }
+    }
+}
+
+/// Whether `columns` holds `exe` as a whole token, bare or quoted.
+fn names_exe(columns: &str, exe: &str) -> bool {
+    !exe.is_empty()
+        && columns.match_indices(exe).any(|(at, _)| {
+            let before = columns[..at].chars().next_back();
+            let after = columns[at + exe.len()..].chars().next();
+            !matches!(before, Some(c) if !is_token_edge(c))
+                && !matches!(after, Some(c) if !is_token_edge(c))
+        })
+}
+
+fn is_token_edge(c: char) -> bool {
+    c.is_whitespace() || c == '"' || c == '\''
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_launching_another_exe_is_stale() {
+        let listing = "NAME TYPE STATUS COMMAND/URL\nrightkit-agent stdio connected /old/rightkit-agent mcp-server\n";
+        assert_eq!(
+            classify_mcp_list(listing, "rightkit-agent", "/new/rightkit-agent"),
+            McpRegistration::Stale
+        );
+    }
+
+    #[test]
+    fn a_row_launching_the_host_exe_is_current() {
+        let listing = "rightkit-agent stdio connected /new/rightkit-agent mcp-server\n";
+        assert_eq!(
+            classify_mcp_list(listing, "rightkit-agent", "/new/rightkit-agent"),
+            McpRegistration::Current
+        );
+    }
+
+    #[test]
+    fn a_longer_path_ending_in_the_host_exe_is_stale() {
+        let listing = "rightkit-agent stdio connected /b/x/rightkit-agent mcp-server\n";
+        assert_eq!(
+            classify_mcp_list(listing, "rightkit-agent", "/x/rightkit-agent"),
+            McpRegistration::Stale
+        );
+    }
+
+    #[test]
+    fn a_missing_name_is_absent() {
+        let listing = "other stdio connected /new/rightkit-agent mcp-server\n";
+        assert_eq!(
+            classify_mcp_list(listing, "rightkit-agent", "/new/rightkit-agent"),
+            McpRegistration::Absent
+        );
+    }
 }
