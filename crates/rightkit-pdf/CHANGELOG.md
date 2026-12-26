@@ -2,6 +2,7 @@
 
 ## 0.3.11
 
+- Security (not compiled): redaction read an annotation or soft-mask font it could not decode as no text and reported success. The check now refuses, naming the page and font (`RedactError::UnreadableFont`, a new variant).
 - Security (not compiled): redaction read a font whose dictionary has no `/Type` as no text, so a removed phrase drawn in it stayed in an annotation appearance. Its codes are read.
 - Security (not compiled): redaction kept only the name of a plain value such as `Jane <jane@example.com>`, so a field repeating the address passed. Markup is stripped from rich text only.
 - Known limit (feature `edit`): where one file has two names (hard links), two edits staged on the first and saved onto the second lose the first edit: `commit_save` drops only the saving token's own source.

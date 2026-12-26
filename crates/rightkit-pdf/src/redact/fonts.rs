@@ -993,6 +993,26 @@ pub(super) fn appearance_text(doc: &Document) -> Result<Vec<String>, RedactError
     text_of(doc, appearance_streams(doc))
 }
 
+/// The first page that shows the stream `id` through an annotation; the first page otherwise.
+fn page_showing(doc: &Document, id: ObjectId) -> u32 {
+    doc.get_pages()
+        .into_iter()
+        .find(|(_, page)| {
+            doc.get_object(*page)
+                .ok()
+                .and_then(dict_of)
+                .and_then(|page| deref_obj(doc, page.get(b"Annots").ok()?)?.as_array().ok())
+                .is_some_and(|annots| {
+                    annots.iter().any(|annot| {
+                        deref_obj(doc, annot)
+                            .and_then(|annot| annot.as_dict().ok())
+                            .is_some_and(|annot| appearances_of(doc, annot).contains(&id))
+                    })
+                })
+        })
+        .map_or(1, |(number, _)| number)
+}
+
 /// [`appearance_text`] of the streams in `queue` alone.
 pub(super) fn text_of(
     doc: &Document,
@@ -1027,6 +1047,8 @@ pub(super) fn text_of(
         let names = names(doc, holder);
         let mut spaced = String::new();
         let mut joined = String::new();
+        // A font whose codes read as nothing is not a font that writes nothing.
+        let mut unread: Option<ObjectId> = None;
         each_show(&mut ops, &names, |font, text| {
             let read: String = match font {
                 Some(font) => {
@@ -1034,6 +1056,9 @@ pub(super) fn text_of(
                         font_dict(doc, font)
                             .map_or((1, HashMap::new()), |dict| font_unicode(doc, dict))
                     });
+                    if map.is_empty() {
+                        unread.get_or_insert(font);
+                    }
                     text.chunks(*width)
                         .filter_map(|code| {
                             map.get(&code.iter().fold(0u32, |c, b| (c << 8) | u32::from(*b)))
@@ -1048,8 +1073,59 @@ pub(super) fn text_of(
             spaced.push(' ');
             joined.push_str(&read);
         });
+        if let Some(font) = unread {
+            return Err(RedactError::UnreadableFont {
+                page: page_showing(doc, id),
+                font: font_dict(doc, font)
+                    .and_then(|dict| dict.get(b"BaseFont").ok()?.as_name().ok())
+                    .map_or_else(
+                        || "without a name".to_string(),
+                        |name| String::from_utf8_lossy(name).into_owned(),
+                    ),
+            });
+        }
         out.push(spaced);
         out.push(joined);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod unread_font_tests {
+    use super::*;
+    use crate::test_fixtures::build_one_page_pdf;
+
+    #[test]
+    fn a_font_that_cannot_be_read_refuses_the_check() {
+        let mut doc = build_one_page_pdf(b"");
+        let page = *doc.get_pages().get(&1).unwrap();
+        // A Type0 font without a `ToUnicode` map: its codes read as nothing.
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Hidden",
+            "Encoding" => "Identity-H",
+        });
+        let look = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+                "Resources" => dictionary! { "Font" => dictionary! { "F0" => font } },
+            },
+            b"BT /F0 12 Tf <00410042> Tj ET".to_vec(),
+        ));
+        let annot = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Stamp",
+            "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            "AP" => dictionary! { "N" => look },
+        });
+        doc.get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![annot.into()]);
+        let refused = appearance_text(&doc).unwrap_err();
+        assert!(
+            matches!(&refused, RedactError::UnreadableFont { page: 1, font } if font == "Hidden"),
+            "{refused}"
+        );
+    }
 }

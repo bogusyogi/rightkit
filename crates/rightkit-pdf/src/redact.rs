@@ -184,6 +184,8 @@ pub enum RedactError {
     },
     #[error("page {page}: the copy could not be confirmed clean ({what}). Do not share it as redacted; print the document to PDF and redact that copy.")]
     VerificationFailed { page: u32, what: &'static str },
+    #[error("page {page}: the text written in the font \"{font}\" cannot be read, so the copy cannot be confirmed clean. Print the document to PDF and redact that copy.")]
+    UnreadableFont { page: u32, font: String },
     #[error("page {page}: the form field \"{field}\" still shows text you removed. Mark that field too, then redact again.")]
     FieldRepeats { page: u32, field: String },
     #[error("this check needs the removed text, so it cannot be made from the marks alone. Redact the original again.")]
