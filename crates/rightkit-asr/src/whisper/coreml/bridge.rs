@@ -245,6 +245,9 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
             copy_dir(&src, &dst)?;
         } else if ty.is_file() {
             std::fs::copy(&src, &dst).map_err(|e| format!("copy {}: {e}", src.display()))?;
+        } else {
+            // A link or other entry would install an incomplete model that fails later.
+            return Err(format!("{} is neither a file nor a folder", src.display()));
         }
     }
     Ok(())
