@@ -40,10 +40,25 @@ export function staleSigningAgentFiles({ home = os.userInfo().homedir, io = fs }
     return !io.readFileSync(installed).equals(io.readFileSync(new URL(`./${name}`, import.meta.url)));
   });
 }
-export function installSigningAgent({ home = os.userInfo().homedir, username = os.userInfo().username,
+// The running agent is stopped before its files are written. If anything fails after the stop, the agent is started again from its plist
+// (best effort), so that a failed install does not leave the machine without an agent.
+export function installSigningAgent(options = {}) {
+  const state = { stopped: false };
+  try { return installSigningAgentOnce(options, state); }
+  catch (error) {
+    if (!state.stopped) throw error;
+    const { home = os.userInfo().homedir, uid = process.getuid?.(), run = spawnSync } = options;
+    const again = run("/bin/launchctl", ["bootstrap", `gui/${uid}`, signingAgentPaths(home).plist], capture);
+    const restarted = !again.error && again.status === 0;
+    error.message = `${error.message}; the previous signing agent ${restarted ? "was started again" : "could not be started again: start it with right-release signing-agent install"}`;
+    throw error;
+  }
+}
+
+function installSigningAgentOnce({ home = os.userInfo().homedir, username = os.userInfo().username,
   uid = process.getuid?.(), platform = process.platform, run = spawnSync, io = fs, node = process.execPath,
   managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = [], health = requestSigningAgentSync,
-  now = Date.now, sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } = {}) {
+  now = Date.now, sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } = {}, state = { stopped: false }) {
   if (platform !== "darwin") throw new SigningAgentError("MAC_SIGNING_AGENT_PLATFORM", "Signing agent requires macOS");
   requireMacGuiSession({ run, uid });
   const paths = signingAgentPaths(home);
@@ -57,6 +72,21 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   if (found.error || found.status !== 0 || !path.isAbsolute(pnpm) || pnpm.includes("\n")) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Provisioned pnpm executable is unavailable");
   for (const root of cargoTargetDirs) {
     if (!isDedicatedRoot(root, home)) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Cargo target root must be a dedicated absolute directory");
+  }
+  // The running agent is stopped before its files are replaced: a failed stop must leave the old files in place.
+  const loaded = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
+  if (!loaded.error && loaded.status === 0) {
+    const stopped = run("/bin/launchctl", ["bootout", `gui/${uid}/${AGENT_LABEL}`], capture);
+    if (stopped.error || stopped.status !== 0) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Could not stop existing signing agent");
+    state.stopped = true;
+    const gone = now() + 10000;
+    let stillLoaded = true;
+    while (now() < gone) {
+      const still = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
+      if (still.error || still.status !== 0) { stillLoaded = false; break; }
+      sleepMs(100);
+    }
+    if (stillLoaded) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "The running signing agent did not stop within 10 s; its files were left in place");
   }
   for (const name of SIGNING_AGENT_RUNTIME_FILES) {
     const target = path.join(paths.runtime, name);
@@ -77,17 +107,6 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   ensurePrivateDirectory(path.dirname(paths.plist), { io, uid });
   if (io.existsSync(paths.plist)) privatePath(paths.plist, 0o600, { io, uid });
   io.writeFileSync(paths.plist, signingAgentPlist({ paths, node, home }), { mode: 0o600 });
-  const loaded = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
-  if (!loaded.error && loaded.status === 0) {
-    const stopped = run("/bin/launchctl", ["bootout", `gui/${uid}/${AGENT_LABEL}`], capture);
-    if (stopped.error || stopped.status !== 0) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Could not stop existing signing agent");
-    const gone = now() + 10000;
-    while (now() < gone) {
-      const still = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
-      if (still.error || still.status !== 0) break;
-      sleepMs(100);
-    }
-  }
   let boot = run("/bin/launchctl", ["bootstrap", `gui/${uid}`, paths.plist], capture);
   for (let attempt = 0; attempt < 20 && !boot.error && boot.status === 5; attempt++) {
     sleepMs(250);
@@ -115,10 +134,13 @@ export function signingAgentStatus({ home = os.userInfo().homedir, uid = process
   const installed = io.existsSync(paths.plist);
   let guiSession = false;
   try { requireMacGuiSession({ run, uid }); guiSession = true; } catch {}
+  // Loaded in launchd is asked apart from answering: an agent that is busy with its work is loaded and does not answer the health request in time.
+  const printed = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
+  const loaded = !printed.error && printed.status === 0;
   try {
     const report = health({ schema: 1, type: "health" }, { home, timeoutMs: 1500 });
-    return { schema: 1, installed, guiSession, running: true, pid: report.pid, socket: paths.socket };
-  } catch (error) { return { schema: 1, installed, guiSession, running: false, code: error.code, socket: paths.socket }; }
+    return { schema: 1, installed, guiSession, loaded, running: true, pid: report.pid, socket: paths.socket };
+  } catch (error) { return { schema: 1, installed, guiSession, loaded, running: false, code: error.code, socket: paths.socket }; }
 }
 export function uninstallSigningAgent({ home = os.userInfo().homedir, uid = process.getuid?.(), platform = process.platform, run = spawnSync, io = fs } = {}) {
   if (platform !== "darwin") throw new SigningAgentError("MAC_SIGNING_AGENT_PLATFORM", "Signing agent requires macOS");

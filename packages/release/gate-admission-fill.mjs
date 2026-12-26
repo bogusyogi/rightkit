@@ -19,7 +19,7 @@ const FULL_COMMIT = /^[0-9a-f]{40}$/;
 const FILL_STAGES = new Set(["compile", "build", "package"]);
 
 /** The sealed release folders of `repo` whose manifest is for `commit` (any commit when null) and has no gateAdmission yet: [{ sealedDir, manifestPath, signed }]. Reads files only. */
-export function unfilledSealedReleases({ repo, commit, readdir = fs.readdirSync, readFile = fs.readFileSync, exists = fs.existsSync }) {
+export function unfilledSealedReleases({ repo, commit, includeFilled = false, readdir = fs.readdirSync, readFile = fs.readFileSync, exists = fs.existsSync }) {
   const root = path.join(path.resolve(repo), ".right-release", "sealed");
   const found = [];
   if (!exists(root)) return found;
@@ -29,7 +29,7 @@ export function unfilledSealedReleases({ repo, commit, readdir = fs.readdirSync,
       const manifestPath = path.join(sealedDir, "release-manifest.json");
       let manifest;
       try { manifest = JSON.parse(String(readFile(manifestPath, "utf8"))); } catch { continue; }
-      if ((commit === null || manifest?.commit === commit) && manifest?.gateAdmission === undefined) {
+      if ((commit === null || manifest?.commit === commit) && (includeFilled || manifest?.gateAdmission === undefined)) {
         found.push({ sealedDir, manifestPath, signed: hasSignedSealEvidence(manifest) });
       }
     }
@@ -150,6 +150,10 @@ export function main(argv = process.argv.slice(2), { out = console.log, err = co
   const result = fillGateAdmission({ repo, commit, to, ...options });
   for (const dir of result.filled) out(`right-release admit-seal: wrote gateAdmission for ${commit} into ${dir}`);
   for (const p of result.problems) err(`right-release admit-seal: ${p}`);
+  if (!result.filled.length && !result.problems.length && !unfilledSealedReleases({ repo, commit, includeFilled: true }).length) {
+    err(`right-release admit-seal: there is no sealed release of ${commit} in ${repo}; seal the release for this commit first`);
+    return 1;
+  }
   if (!result.filled.length && !result.problems.length) out(`right-release admit-seal: no sealed release of ${commit} lacks gateAdmission; the gate was not asked`);
   return result.problems.length ? 1 : 0;
 }

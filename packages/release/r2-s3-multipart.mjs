@@ -111,7 +111,7 @@ function readPart(fd, position, length) {
   return buffer;
 }
 
-export async function uploadMultipart({ file, evidence, bucket, key, credentials, partBytes = R2_PART_BYTES, account, fetchImpl, sleep, conditions = {} }) {
+export async function uploadMultipart({ file, evidence, bucket, key, credentials, partBytes = R2_PART_BYTES, account, fetchImpl, sleep, conditions = {}, metadata = {} }) {
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
   const fd = openSync(file, "r");
   let uploadId;
@@ -119,7 +119,7 @@ export async function uploadMultipart({ file, evidence, bucket, key, credentials
     const size = fstatSync(fd).size;
     if (evidence.sizeBytes !== undefined && size !== evidence.sizeBytes) throw new PublicationError("PUBLICATION_SIZE_MISMATCH", `artifact size mismatch: ${file}`);
     const chunk = Math.max(partBytes, Math.ceil(size / MAX_PARTS));
-    const created = await client.send("POST", key, { query: [["uploads", ""]], payloadHash: sha256Hex("") });
+    const created = await client.send("POST", key, { query: [["uploads", ""]], payloadHash: sha256Hex(""), headers: metadata });
     uploadId = xmlText(await created.text(), "UploadId");
     if (!uploadId) throw new Error("CreateMultipartUpload returned no UploadId");
     const whole = createHash("sha256");
@@ -146,14 +146,14 @@ export async function uploadMultipart({ file, evidence, bucket, key, credentials
   } finally { closeSync(fd); }
 }
 
-export async function putObject({ body, evidence, bucket, key, credentials, account, fetchImpl, sleep, conditions = {} }) {
+export async function putObject({ body, evidence, bucket, key, credentials, account, fetchImpl, sleep, conditions = {}, metadata = {} }) {
   if (!Buffer.isBuffer(body)) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "putObject takes the verified bytes as a Buffer");
   if (body.length >= R2_MULTIPART_THRESHOLD_BYTES) throw new PublicationError("PUBLICATION_ROUTE_INVALID", `an object of ${body.length} bytes goes up as a multipart upload`);
   if (evidence.sizeBytes !== undefined && body.length !== evidence.sizeBytes) throw new PublicationError("PUBLICATION_SIZE_MISMATCH", `artifact size mismatch: ${key}`);
   const digest = sha256Hex(body);
   if (digest !== evidence.sha256) throw new PublicationError("PUBLICATION_HASH_MISMATCH", `artifact sha256 mismatch: ${key}`);
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
-  await client.send("PUT", key, { body, payloadHash: digest, headers: conditions });
+  await client.send("PUT", key, { body, payloadHash: digest, headers: { ...metadata, ...conditions } });
   return { sizeBytes: body.length };
 }
 
@@ -172,4 +172,27 @@ export async function streamObjectDigest({ bucket, key, credentials, account, fe
   const advertised = Number(response.headers.get("content-length"));
   if (Number.isFinite(advertised) && response.headers.has("content-length") && advertised !== sizeBytes) throw new Error(`GetObject stream ended at ${sizeBytes} of ${advertised} bytes`);
   return { sha256: hash.digest("hex"), sizeBytes };
+}
+
+/** A read-only question: how many objects (at most maxKeys) the bucket holds under a prefix. Signed like every other request here. */
+export async function listObjectsUnder({ bucket, prefix, credentials, account, fetchImpl, sleep, maxKeys = 1 }) {
+  const client = s3Client({ bucket, credentials, account, fetchImpl, sleep, retries: 1 });
+  const response = await client.send("GET", "", { query: [["list-type", "2"], ["max-keys", String(maxKeys)], ["prefix", prefix]], payloadHash: sha256Hex("") });
+  const text = await response.text();
+  return (text.match(/<Key>/g) ?? []).length;
+}
+
+// Every key under a prefix, first page only (a version's prefix holds a handful of objects).
+export async function listKeysUnder({ bucket, prefix, credentials, account, fetchImpl, sleep }) {
+  const client = s3Client({ bucket, credentials, account, fetchImpl, sleep, retries: 1 });
+  const response = await client.send("GET", "", { query: [["list-type", "2"], ["max-keys", "1000"], ["prefix", prefix]], payloadHash: sha256Hex("") });
+  const text = await response.text();
+  return [...text.matchAll(/<Key>([^<]*)<\/Key>/g)].map((match) => match[1]);
+}
+
+// One object's user metadata, read by HEAD: the value of x-amz-meta-<name>, or null when the object has none.
+export async function headObjectMetadata({ bucket, key, credentials, account, fetchImpl, sleep, name }) {
+  const client = s3Client({ bucket, credentials, account, fetchImpl, sleep, retries: 1 });
+  const response = await client.send("HEAD", key, { payloadHash: sha256Hex("") });
+  return response.headers.get(`x-amz-meta-${name}`);
 }

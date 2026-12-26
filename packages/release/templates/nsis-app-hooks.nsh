@@ -11,6 +11,9 @@
 !ifndef RK_APP_HOOKS_INCLUDED
 !define RK_APP_HOOKS_INCLUDED
 !define RK_TEMPLATES "${__FILEDIR__}"
+; The one deadline for every installer step that runs a child (nsExec without it waits forever). Copying hundreds of MB on a slow disk
+; takes minutes, so the deadline is 30 minutes. A step that reaches it leaves "timeout" in $0 and aborts the install by name.
+!define RK_STEP_TIMEOUT_MS 1800000
 !include LogicLib.nsh
 !include "WordFunc.nsh"
 !include FileFunc.nsh
@@ -128,6 +131,13 @@ Var RkInstalledExe
   System::Call 'kernel32::SetEnvironmentVariableW(w "${NAME}", w r0)'
 !macroend
 
+; Aborts the install, by name, when the step that was run last reached its deadline (its answer in $0 is "timeout").
+!macro RK_ABORT_IF_TIMED_OUT WHAT
+  ${If} $0 S== "timeout"
+    Abort "Timed out after ${RK_STEP_TIMEOUT_MS} ms: ${WHAT}"
+  ${EndIf}
+!macroend
+
 ; Runs one action of nsis-install.ps1 on ROOT and leaves its exit code in $0.
 !macro RK_INSTALL_STEP ACTION ROOT
   !insertmacro RK_PS_HOST
@@ -136,8 +146,9 @@ Var RkInstalledExe
   !insertmacro RK_ENV "RK_ROOT" "${ROOT}"
   System::Call 'kernel32::GetCurrentProcessId() i .r0'
   System::Call 'kernel32::SetEnvironmentVariableW(w "RK_SELF", w r0)'
-  nsExec::Exec `"$RkPs" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\rk-install.ps1" ${ACTION}`
+  nsExec::Exec /TIMEOUT=${RK_STEP_TIMEOUT_MS} `"$RkPs" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\rk-install.ps1" ${ACTION}`
   Pop $0
+  !insertmacro RK_ABORT_IF_TIMED_OUT "${ACTION} on ${ROOT}"
 !macroend
 
 ; Removes a whole folder this installer made or replaced. Its links are unmade first: RMDir /r may follow them into
@@ -396,11 +407,13 @@ rk_swapped:
 !macro RK_RUN_UNLESS_SETTING_FALSE CLI SETTING ARGS
   !insertmacro RK_PS_HOST
   !insertmacro RK_ENV "RK_ROOT" "$INSTDIR"
-  nsExec::Exec `"$RkPs" -NoProfile -NonInteractive -Command "$$s = & (Join-Path $$env:RK_ROOT '${CLI}') settings get ${SETTING} --json | ConvertFrom-Json; if ($$s.value -eq $$false) { exit 1 }; exit 0"`
+  nsExec::Exec /TIMEOUT=${RK_STEP_TIMEOUT_MS} `"$RkPs" -NoProfile -NonInteractive -Command "$$s = & (Join-Path $$env:RK_ROOT '${CLI}') settings get ${SETTING} --json | ConvertFrom-Json; if ($$s.value -eq $$false) { exit 1 }; exit 0"`
   Pop $0
+  !insertmacro RK_ABORT_IF_TIMED_OUT "settings get ${SETTING} of ${CLI}"
   StrCmp $0 "0" 0 rk_setting_off
-  nsExec::Exec '"$INSTDIR\${CLI}" ${ARGS}'
+  nsExec::Exec /TIMEOUT=${RK_STEP_TIMEOUT_MS} '"$INSTDIR\${CLI}" ${ARGS}'
   Pop $0
+  !insertmacro RK_ABORT_IF_TIMED_OUT "${CLI} ${ARGS}"
 rk_setting_off:
 !macroend
 

@@ -47,6 +47,26 @@ test("mac: mounts the sealed DMG read-only and not browsable at a throwaway root
   } finally { rmSync(sealedDir, { recursive: true, force: true }); rmSync(mount, { recursive: true, force: true }); }
 });
 
+test("mac: an attach that runs into its limit still detaches the image it mounted", () => {
+  const sealedDir = scratch();
+  const mount = scratch();
+  const dmg = path.join(sealedDir, "Demo.dmg");
+  writeFileSync(dmg, "sealed");
+  const info = `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>images</key><array><dict><key>image-path</key><string>${dmg}</string><key>system-entities</key><array><dict><key>mount-point</key><string>${mount}</string></dict></array></dict></array></dict></plist>`;
+  const calls = [];
+  const spawn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "attach") return { status: 124, stdout: "", stderr: "release child timed out after 900000 ms" };
+    if (args[0] === "info") return { status: 0, stdout: info, stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  try {
+    assert.throws(() => prepareInstalledArtifacts({ sealedDir, manifest: { files: [{ name: "Demo.dmg", sha256: SHA("a") }] }, platform: "mac", deps: { spawn, hostPlatform: "darwin", env: {} } }), /hdiutil attach failed/);
+    assert.ok(calls.some((call) => call[1] === "info"), "the mounted images are asked for");
+    assert.deepEqual(calls.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
+  } finally { rmSync(sealedDir, { recursive: true, force: true }); rmSync(mount, { recursive: true, force: true }); }
+});
+
 test("mac: a failed attach or an ambiguous DMG throws and leaves nothing mounted", () => {
   const sealedDir = scratch();
   const mount = scratch();

@@ -44,10 +44,13 @@ export function protectedSecretStoreCommand(name, platform = process.platform, {
   return null;
 }
 
-function readKeychainSecret({ service, account }) {
+// A time limit is given only by a caller that must not wait on a keychain window (the preflight); the publishing step gives none, since a
+// person may need time to answer the window.
+export function readKeychainSecret({ service, account, timeoutMs }) {
   const result = spawnSync("security", ["find-generic-password", "-a", account, "-s", service, "-w"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
+    ...(timeoutMs ? { timeout: timeoutMs } : {}),
   });
   if (result.error || result.status !== 0) return undefined;
   return result.stdout;

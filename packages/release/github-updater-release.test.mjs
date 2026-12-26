@@ -259,6 +259,8 @@ function fakeGh({ releaseExists = false, remoteLatest = null } = {}) {
       writeFileSync(path.join(args[args.indexOf("--dir") + 1], name), remote.get(name));
       return ok();
     }
+    if (args[0] === "release" && args[1] === "edit") return ok();
+    if (args[0] === "release" && args[1] === "list") return ok(JSON.stringify(exists ? [{ tagName: "v1.0.0", isDraft: false }] : []));
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
   return { run, calls, remote, createArgs };

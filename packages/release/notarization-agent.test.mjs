@@ -138,15 +138,21 @@ test("SSH/non-Aqua routing preserves seal receipt schema & final-byte digest; GU
   assert.equal(receipt.archive.sizeBytes, fs.statSync(f.file).size);
   assert.doesNotThrow(() => validateNotarizationReceipt({ archive: f.file, receiptPath, run: () => ({ status: 0 }) }));
   const localCalls = [];
+  let stapled = false;
   const run = (command, args) => {
     if (command === "/bin/launchctl") return { status: 0, stdout: "Aqua" };
     if (command === "/usr/bin/security") return { status: 0 };
     localCalls.push(args);
-    return { status: 0, stdout: args[0] === "notarytool" ? JSON.stringify({ id: submissionId, status: "Accepted" }) : "" };
+    if (args[0] === "stapler" && args[1] === "staple") stapled = true;
+    // Before stapling there is no ticket: validate says so, as the stapler does (an unstapled file is submitted).
+    const noTicket = args[0] === "stapler" && args[1] === "validate" && !stapled;
+    return { status: noTicket ? 65 : 0, stderr: noTicket ? "no ticket" : "", stdout: args[0] === "notarytool" ? JSON.stringify({ id: submissionId, status: "Accepted" }) : "" };
   };
   notarizeMacosArtifact({ archive: f.file, receiptPath, env: { ...env, SSH_CONNECTION: undefined }, run,
     request: () => assert.fail("GUI must keep local notarization") });
-  assert.ok(localCalls[0].includes("--key")); assert.ok(localCalls[0].includes(secret));
+  // A stapled-ticket check (stapler validate) now runs before the submission, so the submission is found by its command, not by position.
+  const submit = localCalls.find((args) => args[0] === "notarytool");
+  assert.ok(submit, "the notarization is submitted"); assert.ok(submit.includes("--key")); assert.ok(submit.includes(secret));
   notarizeMacosArtifact({ archive: f.file, receiptPath, env: {}, cwd: f.root, home: f.root, allowedRoots: [f.root], request,
     run: (_command, args) => ({ status: 0, stdout: args[0] === "managername" ? "Background" : "" }) });
   assert.equal(calls.length, 2);

@@ -64,3 +64,17 @@ export async function verifyCargoRegistry({ name, version, sha256 }, deps = {}) 
   }
   throw new PublicationError("PUBLICATION_REGISTRY_TIMEOUT", `${name}@${version} checksum was not visible at ${url} within ${timeoutMs}ms`);
 }
+
+/** What a crate's index file says about one version: "live", "yanked" or "missing". Reads the file the index serves, nothing else. */
+export function cargoIndexVersionState(indexText, version) {
+  let state = "missing";
+  for (const line of String(indexText).split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    if (record.vers !== version) continue;
+    if (!record.yanked) return "live";
+    state = "yanked";
+  }
+  return state;
+}

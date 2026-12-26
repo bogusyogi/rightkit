@@ -172,6 +172,7 @@ export const SCRIPT_TABLE = Object.freeze({
   "recipe-build.mjs": POLICY_TIERS.gateOnly,
   "registry-parity.mjs": POLICY_TIERS.readOnly,
   "release-dependencies-command.mjs": POLICY_TIERS.readOnly,
+  "release-child-runner.mjs": POLICY_TIERS.hostAdmitted,
   "release-qa-command.mjs": POLICY_TIERS.hostAdmitted,
   "release.mjs": POLICY_TIERS.gateOnly,
   "linux-guest.mjs": POLICY_TIERS.gateOnly,

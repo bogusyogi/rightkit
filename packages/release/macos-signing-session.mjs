@@ -7,6 +7,11 @@ import { requestSigningAgentSync, validateNotaryAgentReport } from "./signing-ag
 import { installSigningAgent, requireMacGuiSession } from "./signing-agent-install.mjs";
 import { signingAgentPaths, defaultSigningRoots, ensurePrivateDirectory, privatePath, within, NOTARIZATION_TIMEOUT_MS, MAX_NOTARIZATION_TIMEOUT_MS, AGENT_IDENTIFIER_PATTERN, CODESIGN_IDENTIFIER_SCHEMA } from "./rightkit-signing-agent.mjs";
 import { refuseManagedEnvSecrets } from "./managed-host-secrets.mjs";
+import { RELEASE_CHILD_TIMEOUT_MS } from "./release-child.mjs";
+
+// One codesign call's time limit: the same quick limit as the release's other short steps; a call past it is stopped and reported.
+export const CODESIGN_LIMIT_MS = RELEASE_CHILD_TIMEOUT_MS.quick;
+export const CODESIGN_TIMEOUT_EXIT = 124;
 
 export class MacSigningSessionError extends Error {
   constructor(code, message) {
@@ -234,8 +239,10 @@ export function runMacCodesignCommands(commands, options = {}) {
   if (session.guiRunner) return runMacGuiSigning({ ...options, kind: "codesign", commands });
   const results = [];
   for (const args of commands) {
-    const r = run("codesign", args, { cwd, env, encoding: "utf8", stdio: ["inherit", "pipe", "pipe"], shell: false });
-    results.push(r);
+    const r = run("codesign", args, { cwd, env, encoding: "utf8", stdio: ["inherit", "pipe", "pipe"], shell: false, timeout: CODESIGN_LIMIT_MS });
+    // A codesign that does not finish within its limit is stopped by the spawn; it is reported as status 124 with the reason named.
+    const timedOut = r.error?.code === "ETIMEDOUT" || (r.signal && r.status === null);
+    results.push(timedOut ? { ...r, status: CODESIGN_TIMEOUT_EXIT, stderr: `codesign did not finish within ${CODESIGN_LIMIT_MS / 1000} s and was stopped (${args[0]})` } : r);
     if (r.error || r.status !== 0) break;
   }
   return results;

@@ -4,8 +4,7 @@ import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { recordPublishedVersion } from "./artifact-storage.mjs";
-import { retainAfterPublish } from "./publish-retention.mjs";
+import { afterPublishR } from "./after-publish.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { verifyPublicationRelease, PublicationError, assertArtifactUnchanged, digestBytes } from "./publication-artifacts.mjs";
 import { verifyPlatformTrust } from "./github-release.mjs";
@@ -139,18 +138,20 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
     console.log(`publish-update: github-releases ${result.status} ${tag}${result.latestJsonUrl ? ` ${result.latestJsonUrl}` : ""}`);
   } else {
     const plan = planR2Publication({ config, platform, tier, sealed, routes, signatureFor, pipelineVersion: PIPELINE_VERSION });
-    const store = await openPublicationStore(plan, { dryRun });
+    const store = await openPublicationStore(plan, { dryRun, commit });
     const result = await publishR2(plan, {
-      store, dryRun, releaseId, sealSha256: sealedDigests[0],
+      store, dryRun, releaseId, sealSha256: sealedDigests[0], commit,
       stateDir: path.join(repoRoot, ".right-release", "state", releaseId, platformDir),
       lockDir: path.join(repoRoot, ".right-release", "publication"),
     });
     console.log(JSON.stringify(result));
   }
   if (!dryRun) {
-    recordPublishedVersion({ app: config.app, version: config.version, platform, configPath, releaseId });
-    try { retainAfterPublish({ root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) }); }
-    catch (error) { throw new Error(`published, but ${error.message}`); }
+    afterPublishR({
+      recordArgs: { app: config.app, version: config.version, platform, configPath, releaseId },
+      retainArgs: { root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) },
+      warn: (line) => console.error(`publish-update: ${line}`),
+    });
   }
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
-import { spawn } from "../background-process.mjs";
+import { spawnReleaseWrapper } from "../release-child.mjs";
 import { fileURLToPath } from "node:url";
 import { assertReleaseExecutionAllowed } from "../execution-policy.mjs";
 import { installSpawnLedger } from "../spawn-ledger.mjs";
@@ -218,7 +218,7 @@ if (first === "--version" || first === "-v") {
 
 function run(script, scriptArgs, { cwd = process.cwd() } = {}) {
   if (SIGN_SIDE_SCRIPTS.has(script)) armCompilerTripwire();
-  const child = spawn(process.execPath, [path.join(packageRoot, script), ...scriptArgs], {
+  const child = spawnReleaseWrapper(process.execPath, [path.join(packageRoot, script), ...scriptArgs], {
     cwd,
     env: process.env,
     stdio: "inherit",
@@ -232,7 +232,7 @@ function run(script, scriptArgs, { cwd = process.cwd() } = {}) {
 }
 
 function runBinary(cmd, cmdArgs) {
-  const child = spawn(cmd, cmdArgs, {
+  const child = spawnReleaseWrapper(cmd, cmdArgs, {
     cwd: process.cwd(),
     env: process.env,
     stdio: "inherit",
@@ -328,7 +328,7 @@ Commands:
                                                       Put the App Store Connect API key (stdin), key id and issuer into the login Keychain once, or check them; never a file (macOS)
   steps --qualification-plan --host <os> [--root <repo>] [--verify <file>]   Generate or verify source-bound gate and installed-QA obligations
   qa --stage installed --platform mac|win --release <id> [--qualification-plan <file>]   Run rightkit-qa (and the journeys lane when the config sets qa.journeys) and write the sealed QA receipt. Refused inside a QA run. The receipt must match the platform and release id, come from an approved runner digest, and show every release-critical journey passed
-                                                      Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: a missing or invalid installed PASS blocks publication in either mode.
+                                                      Admission is per app (installed = upload and publish; there is no source stage, GATE-CONTRACT GC-A07), in qa-admission-policy.json: a missing or invalid installed PASS is reported by publish-update, upload and github, and publication goes on (QA informs and never blocks publication).
   journeys-build [--manifest <journeys.toml>] --id <journey id>...   The gate's derived step (gate v0.6.7+; never written in an app .gate.toml): build the named adapter journeys (manifest build argv without rustright) and keep each listing + executables under $CARGO_TARGET_DIR/journeys/<id> for right-release qa
   windows-identity [--config <file>] [--dry-run] [--json]   Recipe prepare row (Windows): build, stamp and sign the identity MSIX the release config declares in windows.identity
   qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]            List installed QA status per release; exit 1 if an uploaded build lacks passing QA

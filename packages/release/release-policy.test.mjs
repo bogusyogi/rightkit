@@ -155,10 +155,10 @@ test("the Windows triple follows the host architecture, on any system", () => {
   assert.throws(() => windowsTargetTriple("ia32"), /no host Rust target/);
 });
 
-test("release preflight reports the policy, on every platform", (t) => {
+test("release preflight reports the policy, on every platform", async (t) => {
   const root = appRoot(t);
   const config = { app: "editor", version: "1.2.3", releasePolicy: { qa: { installKind: "payload-root" } } };
-  const checks = collectReleasePreflight({ config, appRoot: root, repoRoot: root, platform: "linux" });
+  const checks = await collectReleasePreflight({ config, appRoot: root, repoRoot: root, platform: "linux" });
   assert.equal(checks.find((check) => check.name === "release-policy")?.status, "fail");
 });
 

@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "./background-process.mjs";
+import { RELEASE_CHILD_TIMEOUT_MS, childFailureText, releaseChildSync } from "./release-child.mjs";
 import { backgroundAlias, dmgDSStore } from "./dmg-layout.mjs";
 import { readDmgSpec } from "./dmg-spec.mjs";
 import { detachWithRetrySync } from "./hdiutil-detach.mjs";
@@ -34,7 +34,7 @@ export function signBuiltDmg({ file, identifier, receipt }) {
     identity,
     signOne: (codesignArgs) => runMacCodesignCommands([codesignArgs])[0],
     inspect: (tool, args) => {
-      const result = spawnSync(tool, args, { encoding: "utf8" });
+      const result = releaseChildSync(tool, args, { encoding: "utf8" }, "quick");
       const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
       if (result.status !== 0) throw new Error(`${tool} ${args.join(" ")} failed: ${output.trim()}`);
       return output;
@@ -48,7 +48,7 @@ export function signBuiltDmg({ file, identifier, receipt }) {
 }
 
 export function buildDmg(input = {},
-{ platform = process.platform, run = spawnSync, makeAlias = backgroundAlias,
+{ platform = process.platform, run = releaseChildSync, makeAlias = backgroundAlias,
   log = (event) => console.error(JSON.stringify(event)), sleep, signDmg = signBuiltDmg, allowContentOnlyDevtools = false } = {}) { // the allowance is the release run's, never an option of `dmg build`
   if (platform !== "darwin") throw fail("DMG_NATIVE_HOST_REQUIRED", "DMG creation requires macOS");
   let { app, out, volname, background, iconSize = 128, appPosition = [158, 231],
@@ -88,14 +88,14 @@ export function buildDmg(input = {},
   const rw = path.join(work, "writable.dmg"), compressed = path.join(work, "compressed.dmg");
   let attached = false, attaching = false;
   const command = (tool, args) => {
-    const result = run(tool, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: false, timeout: 300000 });
-    if (result.error || result.status !== 0) throw fail("DMG_COMMAND_FAILED", `${tool} ${args[0]} failed: ${result.error?.message ?? result.stderr ?? result.status}`);
+    const result = run(tool, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: false, timeout: RELEASE_CHILD_TIMEOUT_MS.long });
+    if (result.error || result.status !== 0) throw fail("DMG_COMMAND_FAILED", `${tool} ${args[0]} failed: ${childFailureText(result)}`);
     return result;
   };
   const detach = () => {
     const outcome = detachWithRetrySync({ mount, log, ...(sleep ? { sleep } : {}),
-      detach: (args) => run("/usr/bin/hdiutil", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: false, timeout: 300000 }) });
-    if (!outcome.ok) throw fail("DMG_COMMAND_FAILED", `hdiutil detach failed after ${outcome.attempts} tries and -force: ${outcome.result?.error?.message ?? outcome.result?.stderr ?? outcome.result?.status}`);
+      detach: (args) => run("/usr/bin/hdiutil", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: false, timeout: RELEASE_CHILD_TIMEOUT_MS.quick }) });
+    if (!outcome.ok) throw fail("DMG_COMMAND_FAILED", `hdiutil detach failed after ${outcome.attempts} tries and -force: ${childFailureText(outcome.result)}`);
   };
   log({ event: "dmg-build-started", app, out, volname });
   try {
