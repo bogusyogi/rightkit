@@ -3,6 +3,7 @@
 ## 0.4.0
 
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
+- **Fixed**: `mark_split` with an unknown child id is refused without changing the parent. Not compiled.
 
 ## 0.3.0
 

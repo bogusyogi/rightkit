@@ -201,16 +201,17 @@ impl TaskGraph {
         parent_id: &str,
         child_ids: &[&str],
     ) -> Result<(), TaskGraphError> {
-        let parent = self
-            .nodes
-            .get_mut(parent_id)
-            .ok_or_else(|| TaskGraphError::NotFound(parent_id.to_string()))?;
-        parent.state = TaskState::Split;
-        // Ensure all children exist before marking split.
+        if !self.nodes.contains_key(parent_id) {
+            return Err(TaskGraphError::NotFound(parent_id.to_string()));
+        }
+        // Ensure all children exist before marking split, so a refusal changes nothing.
         for child_id in child_ids {
             if !self.nodes.contains_key(*child_id) {
                 return Err(TaskGraphError::UnknownDependency(child_id.to_string()));
             }
+        }
+        if let Some(parent) = self.nodes.get_mut(parent_id) {
+            parent.state = TaskState::Split;
         }
         Ok(())
     }
@@ -358,6 +359,14 @@ mod tests {
         g.add_task(task("child2", &[], TaskState::Open)).unwrap();
         g.mark_split("parent", &["child1", "child2"]).unwrap();
         assert_eq!(g.get("parent").unwrap().state, TaskState::Split);
+    }
+
+    #[test]
+    fn mark_split_with_a_missing_child_leaves_the_parent_open() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("parent", &[], TaskState::Open)).unwrap();
+        assert!(g.mark_split("parent", &["ghost"]).is_err());
+        assert_eq!(g.get("parent").unwrap().state, TaskState::Open);
     }
 
     #[test]
