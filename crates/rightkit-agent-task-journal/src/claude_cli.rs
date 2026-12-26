@@ -204,8 +204,34 @@ pub fn widened_path(program: &Path) -> Option<String> {
     }
 }
 
-/// Removes `run-*` folders in `root` older than an hour (left by a run that died). Never touches a
-/// fresh one.
+/// The file a live run keeps locked in its folder; a folder whose lock is free belongs to a dead run.
+pub const LIVE_MARK: &str = ".live";
+
+/// Opens the run's live mark and holds its lock for as long as the returned file lives.
+pub fn hold_live_mark(dir: &Path) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join(LIVE_MARK))?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn run_is_live(dir: &Path) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join(LIVE_MARK))
+    else {
+        return false;
+    };
+    file.try_lock().is_err()
+}
+
+/// Removes `run-*` folders in `root` older than an hour whose run no longer holds its live mark.
+/// Never touches a fresh one.
 pub fn sweep_stale_runs(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -217,7 +243,10 @@ pub fn sweep_stale_runs(root: &Path) {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age.as_secs() > 3600);
-        if old && entry.file_name().to_string_lossy().starts_with("run-") {
+        if old
+            && entry.file_name().to_string_lossy().starts_with("run-")
+            && !run_is_live(&entry.path())
+        {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }

@@ -355,11 +355,12 @@ pub(crate) fn bump_epoch(conn: &Connection) -> JobResult<u64> {
 }
 
 /// Tables that say how the journal works and hold nothing a person wrote: versions, counters, the owner epoch and the switches.
-/// `sqlite_sequence` is SQLite's own counter: event numbers must go on rising.
-const KEPT_BY_ERASE: [&str; 3] = [
+/// `sqlite_sequence` is SQLite's own counter: event numbers must go on rising. The spent mandate budget must not reset.
+const KEPT_BY_ERASE: [&str; 4] = [
     "pulse_journal_meta",
     rightkit_job_queue::OWNER_TABLE,
     "sqlite_sequence",
+    "pulse_mandate_reservations",
 ];
 
 /// Deletes every row but those of [`KEPT_BY_ERASE`], inside the caller's transaction. It goes by the tables the file has, so a table

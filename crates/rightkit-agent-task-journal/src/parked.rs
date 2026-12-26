@@ -7,11 +7,16 @@ use rightkit_agent_task_contract::responsibility::{
 };
 use serde_json::{json, Value};
 
-use crate::receipts::finished_calls;
+use crate::receipts::{finished_calls, receipts_readable};
 use crate::Journal;
 
 const PARTS: [&str; 4] = ["asked", "said", "answer", "sealed"];
 const SAID_MAX_CHARS: usize = 4000;
+
+/// The same rule as the owner thread's message ids: a task id is a file-name part and nothing more.
+fn plain_task(task_id: &str) -> bool {
+    crate::owner_thread::plain_message_id(task_id)
+}
 
 /// The parked files under `dir`; `warn` hears a write or removal that failed, as `(step, error)`.
 pub struct ParkedStore {
@@ -20,11 +25,18 @@ pub struct ParkedStore {
 }
 
 impl ParkedStore {
+    /// A task id that is not plain names no file: it maps to a name that no task uses.
     pub fn path(&self, task_id: &str, part: &str) -> PathBuf {
+        if !plain_task(task_id) {
+            return self.dir.join(format!("refused.{part}.json"));
+        }
         self.dir.join(format!("{task_id}.{part}.json"))
     }
 
     pub fn write(&self, task_id: &str, part: &str, value: &Value) -> bool {
+        if !plain_task(task_id) {
+            return false;
+        }
         let path = self.path(task_id, part);
         let written = match path.parent() {
             Some(dir) => rightkit_fs::ensure_private_dir(dir)
@@ -41,11 +53,17 @@ impl ParkedStore {
     }
 
     pub fn read(&self, task_id: &str, part: &str) -> Option<Value> {
+        if !plain_task(task_id) {
+            return None;
+        }
         let text = std::fs::read_to_string(self.path(task_id, part)).ok()?;
         serde_json::from_str(&text).ok()
     }
 
     pub fn remove(&self, task_id: &str, part: &str) {
+        if !plain_task(task_id) {
+            return;
+        }
         match std::fs::remove_file(self.path(task_id, part)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 (self.warn)("parked_remove_failed", error.to_string());
@@ -66,7 +84,7 @@ impl ParkedStore {
     }
 
     pub fn resumed(&self, task_id: &str) -> bool {
-        self.path(task_id, "answer").exists()
+        plain_task(task_id) && self.path(task_id, "answer").exists()
     }
 
     /// What a resumed run is told, as data: what it asked and said, the calls its receipts show finished, and the answer.
@@ -75,7 +93,11 @@ impl ParkedStore {
         Some(json!({
             "asked": self.read(task_id, "asked").map(|asked| asked["asked"].clone()),
             "saidWhenStopping": self.read(task_id, "said"),
-            "callsAlreadyMade": finished_calls(receipts, task_id),
+            "callsAlreadyMade": if receipts_readable(receipts) {
+                json!(finished_calls(receipts, task_id))
+            } else {
+                json!("unknown")
+            },
             "ownerAnswer": answer,
         }))
     }
@@ -108,7 +130,7 @@ impl ParkedStore {
         answered: impl FnOnce(),
         unpark_failed: impl FnOnce(&str),
     ) -> bool {
-        if !self.path(task, "asked").exists() {
+        if !plain_task(task) || !self.path(task, "asked").exists() {
             return false;
         }
         let status = match journal.status(task) {

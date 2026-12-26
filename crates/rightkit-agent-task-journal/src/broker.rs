@@ -388,6 +388,7 @@ pub fn shim_main(
         .with_max_stdio_frame_bytes(identity.max_line_bytes);
     if let Err(error) = host.serve_stdio_io() {
         serve_failed(error.to_string());
+        return 1;
     }
     0
 }
