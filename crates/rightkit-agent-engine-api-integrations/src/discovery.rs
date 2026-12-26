@@ -19,16 +19,50 @@ pub struct PluginDiscovery {
 }
 
 pub fn discover_plugin_report(dir: &Path) -> Result<PluginDiscovery, String> {
+    let (found, broken) = scan_plugins(dir)?;
+    Ok(PluginDiscovery {
+        plugins: found.into_iter().map(|(manifest, _)| manifest).collect(),
+        broken,
+    })
+}
+
+/// The plugins whose manifests parse. A broken manifest is skipped here and reported by
+/// [`discover_plugin_report`].
+pub fn discover_plugins(dir: &Path) -> Result<Vec<rightkit_agent_plugins::PluginManifest>, String> {
+    Ok(discover_plugin_report(dir)?.plugins)
+}
+
+pub fn plugin_manifests_with_roots(
+    dir: &Path,
+) -> Vec<(rightkit_agent_plugins::PluginManifest, PathBuf)> {
+    scan_plugins(dir)
+        .map(|(found, _)| found)
+        .unwrap_or_default()
+}
+
+/// The one walk both entry points use: hidden folders are skipped, the first folder in name
+/// order keeps each plugin id, and a folder whose manifest does not parse is reported.
+fn scan_plugins(
+    dir: &Path,
+) -> Result<
+    (
+        Vec<(rightkit_agent_plugins::PluginManifest, PathBuf)>,
+        Vec<BrokenPlugin>,
+    ),
+    String,
+> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(PluginDiscovery::default())
+            return Ok((Vec::new(), Vec::new()))
         }
         Err(error) => return Err(error.to_string()),
     };
-    let mut report = PluginDiscovery::default();
+    let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.path());
+    let mut found: Vec<(rightkit_agent_plugins::PluginManifest, PathBuf)> = Vec::new();
+    let mut broken: Vec<BrokenPlugin> = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|error| error.to_string())?;
         let root = entry.path();
         let hidden = entry.file_name().to_string_lossy().starts_with('.');
         if hidden || !root.is_dir() {
@@ -46,60 +80,23 @@ pub fn discover_plugin_report(dir: &Path) -> Result<PluginDiscovery, String> {
             });
         match parsed {
             Ok(manifest) => {
-                if report.plugins.iter().all(|plugin| plugin.id != manifest.id) {
-                    report.plugins.push(manifest);
+                if found.iter().all(|(plugin, _)| plugin.id != manifest.id) {
+                    found.push((manifest, root));
                 }
             }
-            Err(error) => report.broken.push(BrokenPlugin {
+            Err(error) => broken.push(BrokenPlugin {
                 path: manifest_path,
                 error,
             }),
         }
     }
-    report.plugins.sort_by(|left, right| {
+    found.sort_by(|(left, _), (right, _)| {
         left.id
             .cmp(&right.id)
             .then_with(|| left.version.cmp(&right.version))
     });
-    report
-        .broken
-        .sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(report)
-}
-
-/// The plugins whose manifests parse. A broken manifest is skipped here and reported by
-/// [`discover_plugin_report`].
-pub fn discover_plugins(dir: &Path) -> Result<Vec<rightkit_agent_plugins::PluginManifest>, String> {
-    Ok(discover_plugin_report(dir)?.plugins)
-}
-
-pub fn plugin_manifests_with_roots(
-    dir: &Path,
-) -> Vec<(rightkit_agent_plugins::PluginManifest, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut manifests = Vec::new();
-    for entry in entries.flatten() {
-        let root = entry.path();
-        if !root.is_dir() {
-            continue;
-        }
-        let manifest_path = root.join("plugin.json");
-        let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
-            continue;
-        };
-        let Ok(manifest) = rightkit_agent_plugins::PluginManifest::from_json(&raw) else {
-            continue;
-        };
-        manifests.push((manifest, root));
-    }
-    manifests.sort_by(|(left, _), (right, _)| {
-        left.id
-            .cmp(&right.id)
-            .then_with(|| left.version.cmp(&right.version))
-    });
-    manifests
+    broken.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok((found, broken))
 }
 
 pub fn provider_extension_documents(dir: &Path) -> Result<Vec<String>, String> {
@@ -110,7 +107,11 @@ pub fn provider_extension_documents(dir: &Path) -> Result<Vec<String>, String> {
         }
         let path = root.join("provider.json");
         if path.exists() {
-            documents.push(std::fs::read_to_string(path).map_err(|error| error.to_string())?);
+            // One unreadable document never hides the others (contract R10).
+            match std::fs::read_to_string(&path) {
+                Ok(document) => documents.push(document),
+                Err(error) => eprintln!("[plugin-discovery] skipped {}: {error}", path.display()),
+            }
         }
     }
     Ok(documents)
@@ -345,6 +346,54 @@ mod tests {
         std::fs::write(dir.join("broken").join("plugin.json"), "{ not json").unwrap();
         std::fs::create_dir_all(dir.join("no-manifest")).unwrap();
         assert!(plugin_manifests_with_roots(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn manifest_json(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","name":"{id}","version":"1.0.0","description":"d","entry":"index.js","enabled":true}}"#
+        )
+    }
+
+    #[test]
+    fn both_entry_points_see_the_same_plugins() {
+        let dir = scratch("same-set");
+        for (folder, id) in [
+            ("alpha", "alpha"),
+            ("alpha-copy", "alpha"),
+            (".hidden", "hidden"),
+            ("beta", "beta"),
+        ] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("plugin.json"), manifest_json(id)).unwrap();
+        }
+        let via_discover: Vec<String> = discover_plugins(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        let via_roots: Vec<String> = plugin_manifests_with_roots(&dir)
+            .into_iter()
+            .map(|(m, _)| m.id)
+            .collect();
+        assert_eq!(via_discover, ["alpha", "beta"]);
+        assert_eq!(via_roots, via_discover);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_unreadable_provider_document_hides_no_other() {
+        let dir = scratch("provider-docs");
+        for (folder, id) in [("good", "good"), ("bad", "bad")] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("plugin.json"), manifest_json(id)).unwrap();
+        }
+        std::fs::write(dir.join("good").join("provider.json"), "{\"ok\":true}").unwrap();
+        std::fs::write(dir.join("bad").join("provider.json"), [0xff_u8, 0xfe]).unwrap();
+        assert_eq!(
+            provider_extension_documents(&dir).unwrap(),
+            vec!["{\"ok\":true}".to_string()]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
