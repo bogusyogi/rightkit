@@ -1704,15 +1704,20 @@ async fn a_stop_ends_a_running_project_verifier() {
         "verifier-stopped",
         vec![completed(vec![two_writes().remove(0)])],
     );
-    // A child of the command leaves `started`, then `finished` three seconds later, so ending the command's
-    // own process alone is not enough.
+    // A child of the command leaves `started`, then `finished` once it is let go, so ending the
+    // command's own process alone is not enough. On Windows both are `cmd`, which starts at once
+    // inside the sandbox; the child waits for `go`, which is made only after the turn has ended.
     let slow: &[&str] = if cfg!(windows) {
-        &[
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "powershell -NoProfile -Command 'ni started; sleep 3; ni finished'",
-        ]
+        for (name, script) in [
+            ("parent.cmd", "@cmd /d /c .\\child.cmd\r\n"),
+            (
+                "child.cmd",
+                "@echo off\r\necho x> started\r\n:wait\r\nif not exist go goto wait\r\necho x> finished\r\n",
+            ),
+        ] {
+            std::fs::write(engine.workspace_root.join(name), script).expect("batch file");
+        }
+        &["cmd", "/d", "/c", ".\\parent.cmd"]
     } else {
         &[
             "sh",
@@ -1741,7 +1746,8 @@ async fn a_stop_ends_a_running_project_verifier() {
     stop.await.expect("stop sent");
     assert!(matches!(outcome, Err(EngineError::Interrupted)));
     assert!(observed(&engine).contains("pvf-stopped-"));
-    // Longer than the command takes: nothing of it is left to finish.
+    std::fs::write(root.join("go"), "go").expect("let go");
+    // Longer than the command then takes: nothing of it is left to finish.
     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     assert!(!root.join("finished").exists(), "the verifier ran on");
 }
