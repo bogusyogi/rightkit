@@ -12154,7 +12154,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "rightkit-app-settings",
  "rightkit-audio",
