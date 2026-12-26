@@ -5,7 +5,8 @@
 #
 # <prefix> is the static freetype, fribidi, harfbuzz and libass prefix that
 # `build-ffmpeg-macos.sh build --variant export-ass-zimg` leaves in <work>/<tag>/prefix.
-# <git> holds checkouts of libplacebo (with submodules) and mpv at the tags in libmpv-sources.json.
+# <git> holds checkouts of libplacebo (with submodules) and mpv at the commits in libmpv-sources.json; any other
+# commit is refused.
 # Needs meson, ninja, pkg-config and Xcode's swiftc on PATH.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -22,6 +23,16 @@ done
 test -n "$deps" && test -n "$tarball" && test -n "$work" && test -n "$git" || { echo "--deps, --ffmpeg, --work and --git are required" >&2; exit 2; }
 
 command -v git >/dev/null || { echo "git is required on PATH (it applies the mpv patch)" >&2; exit 1; }
+
+# The checkouts must be the pinned commits: a tag can be moved. libplacebo's submodules follow its commit.
+for name in libplacebo mpv; do
+  want="$("${PYTHON:-python3}" -c 'import json,sys; print(json.load(open(sys.argv[1]))["sources"][sys.argv[2]]["commit"])' "$here/libmpv-sources.json" "$name" | tr -d '\r')"
+  have="$(git -C "$git/$name" rev-parse HEAD)"
+  test "$have" = "$want" || { echo "$name checkout is at $have; libmpv-sources.json pins $want" >&2; exit 1; }
+done
+if git -C "$git/libplacebo" submodule status --recursive | grep -q '^[-+U]'; then
+  echo "libplacebo submodules are not at its pinned commits" >&2; exit 1
+fi
 
 prefix="$work/prefix" build="$work/build"
 rm -rf "$prefix" "$build"; mkdir -p "$build"; cp -R "$deps" "$prefix"

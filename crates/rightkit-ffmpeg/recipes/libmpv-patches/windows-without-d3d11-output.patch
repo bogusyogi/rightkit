@@ -7,7 +7,7 @@ index b15f310..6ae571c 100644
      sources += files('video/d3d.c',
                       'video/filter/vf_d3d11vpp.c')
 +    if not features['d3d11']
-+        sources += files('video/out/gpu/d3d11_helpers.c')  # scratch: the filter needs it without d3d11 output
++        sources += files('video/out/gpu/d3d11_helpers.c')  # the d3d11vpp filter needs it when d3d11 output is off
 +    endif
  endif
  
@@ -21,7 +21,7 @@ index bae7cc5..03c4ddb 100644
  #include "video/mp_image.h"
  
 -#if !HAVE_DXGI_DEBUG_D3D11
-+#if 0  // scratch: this mingw-w64 dxgidebug.h already defines it
++#if 0  // mingw-w64 15 dxgidebug.h already defines DXGI_DEBUG_D3D11
  DEFINE_GUID(DXGI_DEBUG_D3D11, 0x4b99317b, 0xac39, 0x4aa6, 0xbb, 0xb, 0xba, 0xa0, 0x47, 0x84, 0x79, 0x8f);
  #endif
  

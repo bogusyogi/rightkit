@@ -1,6 +1,6 @@
 {
   "sources": {
-    "libplacebo": { "version": "7.387.0", "git": "https://github.com/haasn/libplacebo.git", "tag": "v7.387.0", "licence": "LGPL-2.1-or-later" },
+    "libplacebo": { "version": "7.387.0", "git": "https://github.com/haasn/libplacebo.git", "tag": "v7.387.0", "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65", "licence": "LGPL-2.1-or-later" },
     "mpv": { "version": "0.42.0", "git": "https://github.com/mpv-player/mpv.git", "tag": "v0.42.0", "commit": "b0841e8c4d156b8403dc1876c4cbd9011eb583f3", "licence": "LGPL-2.1-or-later (built with -Dgpl=false)" }
   }
 }
