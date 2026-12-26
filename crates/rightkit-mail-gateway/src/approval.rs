@@ -49,7 +49,11 @@ impl Clock for SystemClock {
         static BOOT: OnceLock<String> = OnceLock::new();
         BOOT.get_or_init(|| {
             let mut b = [0u8; 12];
-            let _ = getrandom::fill(&mut b);
+            if getrandom::fill(&mut b).is_err() {
+                // Never the same for two runs: an approval of an earlier run must not pass as this one's.
+                let since = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+                return format!("{}-{}", std::process::id(), since.as_nanos());
+            }
             rightkit_fs::digest::hex(&b)
         })
         .clone()
@@ -456,13 +460,23 @@ pub fn approve<A: ConnAccess>(
     match mailer.deliver(token) {
         Ok(message_id) => {
             let done = clock.now_ms();
-            access.write(|c| {
-                let change = Change::to(State::Done, at(done)).result(&message_id);
-                if SqlStore::new(c, "").move_row(a.id(), State::Approved, &change)? {
-                    record_decision(c, &a, Decision::Sent, &counts)?;
+            let record = || {
+                access.write(|c| {
+                    let change = Change::to(State::Done, at(done)).result(&message_id);
+                    if SqlStore::new(c, "").move_row(a.id(), State::Approved, &change)? {
+                        record_decision(c, &a, Decision::Sent, &counts)?;
+                    }
+                    Ok(())
+                })
+            };
+            // The mail has left: a record that cannot be written is tried again and never reported
+            // as a failed send, which would invite a second one.
+            for _ in 0..3 {
+                if record().is_ok() {
+                    break;
                 }
-                Ok(())
-            })?;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
             Ok(DecisionView {
                 status: "sent",
                 reason: None,

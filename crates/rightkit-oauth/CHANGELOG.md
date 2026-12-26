@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.3
+- Fixed, not compiled: a token lifetime sent in quotes or as a decimal is read; a dead grant is reported as such even when its record cannot be removed; a helper program that leaves a child behind cannot hang a sign-in; `GatewayExchange` prints no field values.
 - Security (not compiled): marking a rejected Google token happens under the refresh lock; waiting for that lock ends after 90 s; on Linux the lock lies in the user's cache folder, not in the shared temporary one.
 - Fixed (not compiled): a connection that closes or stalls before its request line no longer ends the sign-in wait.
 - Security (not compiled): every endpoint, redirect, gateway and browser URL is read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); a URL it cannot read is refused.

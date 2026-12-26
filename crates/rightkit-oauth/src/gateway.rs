@@ -43,8 +43,9 @@ const STANDARD_FIELDS: &[&str] = &[
     "scope",
 ];
 
-/// A configured gateway endpoint.
-#[derive(Debug, Clone)]
+/// A configured gateway endpoint. Values in `extra` may be credentials, so `Debug` prints only their
+/// names.
+#[derive(Clone)]
 pub struct GatewayExchange {
     url: String,
     refresh_url: Option<String>,
@@ -52,6 +53,19 @@ pub struct GatewayExchange {
     timeout: Duration,
     /// The one non-loopback host the operator allowed over plain `http://` (exact match).
     insecure_host: Option<String>,
+}
+
+impl fmt::Debug for GatewayExchange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<_> = self.extra.iter().map(|(name, _)| name).collect();
+        f.debug_struct("GatewayExchange")
+            .field("url", &self.url)
+            .field("refresh_url", &self.refresh_url)
+            .field("extra_fields", &names)
+            .field("timeout", &self.timeout)
+            .field("insecure_host", &self.insecure_host)
+            .finish()
+    }
 }
 
 /// A gateway token response: the parsed [`TokenSet`] plus every other field the gateway

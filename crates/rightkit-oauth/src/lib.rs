@@ -1061,7 +1061,7 @@ pub(crate) fn parse_tokens(
             .to_string(),
         expires_in: v
             .get("expires_in")
-            .and_then(|x| x.as_u64())
+            .and_then(whole_seconds)
             .map(Duration::from_secs),
         refresh_token: refresh,
         scope: v.get("scope").and_then(|x| x.as_str()).map(String::from),
@@ -1133,6 +1133,15 @@ fn await_callback(
             Err(e) => return Err(e),
         }
     }
+}
+
+/// A lifetime as servers send it: a number, or a number in quotes. Read as absent, a token would
+/// count as one that never expires.
+fn whole_seconds(value: &serde_json::Value) -> Option<u64> {
+    let seconds = value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))?;
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds as u64)
 }
 
 /// Check a callback against the expected `state` and return its authorization code.

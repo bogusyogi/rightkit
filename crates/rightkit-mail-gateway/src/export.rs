@@ -254,17 +254,31 @@ pub fn store_with(
     let mut n = state.next;
     for _ in 0..NAME_TRIES {
         let name = format!("attachment-{n}{ext}");
-        match dir.write_new(&name, bytes) {
+        // Scanned under another name: a draft may read `name` as soon as it exists.
+        let incoming = format!("incoming-{name}");
+        match dir.write_new(&incoming, bytes) {
             Ok(()) => {
                 // The file exists inside the pinned folder; a failed scan removes it.
                 let discard = |e: ExportError| {
-                    let _ = dir.remove(&name);
+                    let _ = dir.remove(&incoming);
                     e
                 };
-                match scan(&dir.path().join(&name)) {
+                match scan(&dir.path().join(&incoming)) {
                     ScanVerdict::Clean => {}
                     ScanVerdict::Threat => return Err(discard(ExportError::Blocked)),
                     ScanVerdict::Incomplete => return Err(discard(ExportError::ScanIncomplete)),
+                }
+                match rightkit_fs::rename_exclusive(
+                    &dir.path().join(&incoming),
+                    &dir.path().join(&name),
+                ) {
+                    Ok(()) => {}
+                    Err(FsError::AlreadyExists(_)) => {
+                        let _ = dir.remove(&incoming);
+                        n = n.saturating_add(1);
+                        continue;
+                    }
+                    Err(_) => return Err(discard(ExportError::Io)),
                 }
                 return Ok(Stored {
                     path: root.join(agent_id).join(&name),
@@ -275,7 +289,7 @@ pub fn store_with(
             Err(FsError::AlreadyExists(_)) => n = n.saturating_add(1),
             Err(FsError::ReplacedButDirSyncFailed { .. }) => {
                 // Published but not durable: do not keep a file nobody was told about.
-                let _ = dir.remove(&name);
+                let _ = dir.remove(&incoming);
                 return Err(ExportError::Io);
             }
             Err(_) => return Err(ExportError::Io),
