@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_account_home_and_a_root_are_never_a_chat_folder() {
-        let home = super::account_home();
+        let home = crate::chat::account_home();
         assert!(is_home_or_root(&home));
         assert!(is_home_or_root(Path::new(if cfg!(windows) {
             "C:\\"

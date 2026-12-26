@@ -137,6 +137,7 @@ impl Tool for GitWriteTool {
             // The push runs off the executor; the repository comes back with its result.
             let deadline = Instant::now() + PUSH_DEADLINE;
             let github_token = ctx.github_token.clone();
+            let args = args.clone();
             let task = tokio::task::spawn_blocking(move || {
                 let result = push(&repo, &args, github_token.as_deref(), deadline);
                 (result, repo)
@@ -411,7 +412,7 @@ fn push(
 
 /// The nearest existing ancestor of `path` (or `path` itself), canonicalised. A dangling link
 /// counts as existing and fails to canonicalise.
-fn canonical_existing_ancestor(path: &Path) -> Option<std::path::PathBuf> {
+fn canonical_existing_ancestor(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let existing = path
         .ancestors()
         .find(|candidate| candidate.symlink_metadata().is_ok())?;
