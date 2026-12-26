@@ -42,11 +42,11 @@ impl ParakeetUnifiedModel {
         let encoder_path = Self::find_encoder(model_dir)?;
         let decoder_joint_path = Self::find_decoder_joint(model_dir)?;
 
-        let builder = Session::builder(rightkit_onnx::ort_environment()?)?;
+        let builder = Session::builder(crate::error::onnx_environment()?)?;
         let mut builder = exec_config.apply_to_session_builder(builder)?;
         let encoder = builder.commit_from_file(&encoder_path)?;
 
-        let builder = Session::builder(rightkit_onnx::ort_environment()?)?;
+        let builder = Session::builder(crate::error::onnx_environment()?)?;
         let mut builder = exec_config.decoder_config().apply_to_session_builder(builder)?;
         let decoder_joint = builder.commit_from_file(&decoder_joint_path)?;
 

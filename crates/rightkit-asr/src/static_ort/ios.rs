@@ -48,7 +48,7 @@ pub fn bind_static_runtime() -> Result<(), String> {
         // requested version, at least as long as ort's `OrtApi`.
         ort::set_api(unsafe { (*api).clone() })
     })?;
-    rightkit_onnx::ort_environment()
+    rightkit_onnx::checked_environment()
         .map(|_| ())
         .map_err(|error| format!("ONNX Runtime {version} environment: {error}"))
 }

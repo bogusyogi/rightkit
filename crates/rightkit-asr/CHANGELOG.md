@@ -5,6 +5,7 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
 
+- **Fixed** (not compiled): a refused ONNX Runtime is an `Err` from every model load; it would have panicked with `rightkit-onnx` 0.3.4.
 - **Fixed** (not compiled): CTC word times count the model's 80 ms step (they were 8 times too early); a keyword without a label keeps its first sign and reads word marks as spaces.
 - `parakeet_core::tdt_beam::carry_predictor_cache` is the one predictor-cache rule, used by both CoreML Parakeet decoders. Not compiled. (RightKit audit C1)
 - One CoreML Whisper decode: `whisper::coreml::greedy` (loop), `whisper::coreml::log_mel` and the logits filters are now the only copy, shared with `rightkit-dictation-inference`. The CoreML decoder here now reuses its input buffers between windows and builds mel faster (same output). `log_mel` returns an error below 201 samples, and ranking language logits no longer panics on NaN. An exact tie between two language logits now picks the first, not the last. Not compiled; needs an ASR parity run on macOS. (RightKit audit C1)

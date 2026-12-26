@@ -122,7 +122,7 @@ impl SessionOptions {
         shared_pool: bool,
     ) -> Result<rightkit_onnx::ort::session::Session> {
         let mut builder = rightkit_onnx::ort::session::Session::builder(
-            rightkit_onnx::ort_environment()
+            rightkit_onnx::checked_environment()
                 .map_err(|e| Error::Runtime(format!("ort environment: {e}")))?,
         )
         .map_err(|e| Error::Runtime(format!("session builder: {e}")))?;

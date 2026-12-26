@@ -75,6 +75,11 @@ impl Error {
 
 impl std::error::Error for Error {}
 
+/// The process ONNX Runtime environment. A refused runtime is an error here, never a panic.
+pub(crate) fn onnx_environment() -> Result<&'static ort::environment::Environment> {
+    rightkit_onnx::checked_environment().map_err(Error::Model)
+}
+
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error::Io(e)

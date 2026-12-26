@@ -145,7 +145,7 @@ fn static_batch_session(path: &Path, threads: usize) -> Result<Session> {
     if !path.is_file() {
         return Err(Error::Model(format!("load {}: no such file", path.display())));
     }
-    let env = environment::ort_environment()
+    let env = environment::checked_environment()
         .map_err(|e| Error::Model(format!("load {}: environment: {e}", path.display())))?;
     let mut builder = Session::builder(env).map_err(|e| fail("session builder", e))?;
     if environment::shared_pool_active() {
