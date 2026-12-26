@@ -669,3 +669,26 @@ async fn empty_corpus_cannot_produce_a_passing_report() {
         .unwrap_err();
     assert!(matches!(error, BakeoffError::EmptyCorpus));
 }
+
+#[tokio::test]
+async fn verifier_does_not_pass_an_empty_contract() {
+    let task = EvaluationTask::new(
+        TaskIdentity {
+            suite_namespace: "private-router-suite-v1",
+            private_corpus_secret: SECRET,
+            case_nonce: "case-empty-contract",
+        },
+        "PRIVATE PROMPT",
+        VerificationContract::default(),
+    )
+    .unwrap();
+    let verdict = ArtifactDigestVerifier
+        .verify(
+            &task.id,
+            &task.verification,
+            &record("anything", 0.0, &[], &[], 0),
+        )
+        .await
+        .unwrap();
+    assert!(!verdict.passed);
+}

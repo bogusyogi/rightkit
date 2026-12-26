@@ -92,25 +92,37 @@ impl FailureKind {
             return FailureKind::Timeout;
         }
         let lower = output.to_lowercase();
-        if lower.contains("maximum attempts") || lower.contains("max retries") {
+        if starts_word(&lower, "maximum attempts") || starts_word(&lower, "max retries") {
             FailureKind::MaxRetriesExhausted
-        } else if lower.contains("context") && lower.contains("exhaust") {
+        } else if starts_word(&lower, "context") && starts_word(&lower, "exhaust") {
             FailureKind::ContextExhausted
-        } else if lower.contains("provider") || lower.contains("network") || lower.contains("http")
+        } else if starts_word(&lower, "provider")
+            || starts_word(&lower, "network")
+            || starts_word(&lower, "http")
         {
             FailureKind::ProviderError
-        } else if lower.contains("destructive") || lower.contains("disallowed") {
+        } else if starts_word(&lower, "destructive") || starts_word(&lower, "disallowed") {
             FailureKind::DestructiveAction
-        } else if lower.contains("scope") || lower.contains("unauthorized") {
+        } else if starts_word(&lower, "scope") || starts_word(&lower, "unauthorized") {
             FailureKind::ScopeViolation
-        } else if lower.contains("panic") || lower.contains("crash") {
+        } else if starts_word(&lower, "panic") || starts_word(&lower, "crash") {
             FailureKind::WorkerPanic
-        } else if lower.contains("tool error") || lower.contains("tool call") {
+        } else if starts_word(&lower, "tool error") || starts_word(&lower, "tool call") {
             FailureKind::ToolError
         } else {
             FailureKind::Unknown
         }
     }
+}
+
+/// True when `needle` begins at a word boundary in `haystack`, so "microscope" is not "scope".
+fn starts_word(haystack: &str, needle: &str) -> bool {
+    haystack.match_indices(needle).any(|(index, _)| {
+        haystack[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    })
 }
 
 #[cfg(test)]
@@ -143,6 +155,22 @@ mod tests {
         assert_eq!(
             FailureKind::ContentPolicy.dimension(),
             FailureDimension::Safety
+        );
+    }
+
+    #[test]
+    fn raw_text_matches_only_at_word_starts() {
+        assert_eq!(
+            FailureKind::infer_from_output("microscope config missing", false, false),
+            FailureKind::Unknown
+        );
+        assert_eq!(
+            FailureKind::infer_from_output("https request failed", false, false),
+            FailureKind::ProviderError
+        );
+        assert_eq!(
+            FailureKind::infer_from_output("scope violation", false, false),
+            FailureKind::ScopeViolation
         );
     }
 }

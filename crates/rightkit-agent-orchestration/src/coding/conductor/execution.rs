@@ -229,7 +229,7 @@ pub fn synthesize_worker_outputs(
     const SYNTHESIS_INSTRUCTIONS: &str = "\n\nYou are the final routed-orchestration synthesizer. Review the independent drafts below, resolve conflicts, and return only the final answer required by the original task. Do not mention this evaluation or the drafts.\n";
 
     let mut fragments = BTreeMap::<(String, String), CanonicalFragment>::new();
-    for result in results {
+    for result in results.iter().filter(|result| result.success) {
         let normalized = normalize_synthesis_text(&result.output);
         let hash = rightkit_fs::digest::sha256_bytes(normalized.as_bytes());
         let key = (hash.clone(), normalized);
@@ -1002,6 +1002,27 @@ mod tests {
             shared.shares_conductor_cache_key(),
             "plan built with `with_conductor_identity` shares a conductor cache key"
         );
+    }
+
+    #[test]
+    fn synthesis_leaves_failed_drafts_out_of_the_payload() {
+        let ok = EchoWorkerResult {
+            task_id: "worker-a".into(),
+            agent: "A".into(),
+            output: "real finding".into(),
+        }
+        .result();
+        let mut failed = EchoWorkerResult {
+            task_id: "worker-b".into(),
+            agent: "B".into(),
+            output: "worker panicked".into(),
+        }
+        .result();
+        failed.success = false;
+        let payload = synthesize_worker_outputs("request", &[ok, failed], 256 * 1024)
+            .expect("bounded synthesis");
+        assert!(payload.contains("real finding"));
+        assert!(!payload.contains("worker panicked"));
     }
 }
 

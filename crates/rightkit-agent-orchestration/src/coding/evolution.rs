@@ -69,7 +69,7 @@ impl HarnessTracer {
             "turn_ms":       turn_millis,
             "agent_version": result.agent_version,
             "prompt_v":      prompt_version,
-            "ts":            chrono_now_iso(),
+            "ts":            now_rfc3339_utc(),
         });
         self.buf.push(entry);
         if self.buf.len() >= self.flush_every {
@@ -115,14 +115,36 @@ impl Drop for HarnessTracer {
     }
 }
 
-fn chrono_now_iso() -> String {
-    // Simple ISO timestamp without external deps.
+/// Current UTC time as RFC 3339, for example `2001-09-09T01:46:40Z`.
+fn now_rfc3339_utc() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    format!("{secs}")
+    rfc3339_utc(secs)
+}
+
+/// Formats Unix seconds as RFC 3339 UTC, using the proleptic Gregorian calendar.
+fn rfc3339_utc(secs: u64) -> String {
+    // Civil-from-days conversion (H. Hinnant's algorithm).
+    let days = i64::try_from(secs / 86_400).unwrap_or(i64::MAX);
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
 }
 
 // ─── DurationAwareRouter ────────────────────────────────────────────────────

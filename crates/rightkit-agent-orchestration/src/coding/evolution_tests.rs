@@ -171,4 +171,13 @@ mod tests {
         let written = std::fs::read_to_string(traces.join("session-keep.jsonl")).unwrap();
         assert_eq!(written.lines().count(), 10);
     }
+
+    #[test]
+    fn trace_timestamps_are_rfc_3339_utc() {
+        assert_eq!(rfc3339_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_utc(1_000_000_000), "2001-09-09T01:46:40Z");
+        let now = now_rfc3339_utc();
+        assert_eq!(now.len(), 20, "shape YYYY-MM-DDTHH:MM:SSZ: {now}");
+        assert!(now.ends_with('Z') && now.as_bytes()[10] == b'T');
+    }
 }

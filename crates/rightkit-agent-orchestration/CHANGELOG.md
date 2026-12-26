@@ -2,6 +2,11 @@
 
 ## 0.2.0
 
+- Fixed: the synthesis payload leaves out failed worker drafts. Not compiled.
+- **Breaking:** the trace `ts` field is RFC 3339 UTC text, no longer Unix seconds. Not compiled.
+- Fixed: an empty verification contract never passes an execution. Not compiled.
+- Fixed: failure kinds inferred from raw text match keywords only at a word start, so `microscope` is no longer a scope violation. Not compiled.
+- **Breaking:** a request's fingerprint includes its observed capability revision when one is set, so those requests get new fingerprints. Not compiled.
 - Fixed: the signoff agent's tool text names its real escalation target, `conductor`. Not compiled.
 - Fixed: the catalog budget counts characters, as documented, so non-ASCII descriptions no longer use more of it than intended. Not compiled.
 - Fixed: a broad request such as "Exchange the token store across services" no longer takes the small-edit path; the keyword must start a word. Not compiled.
