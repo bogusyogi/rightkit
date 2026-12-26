@@ -111,6 +111,9 @@ pub const OBSERVE_AX_DEPTH: u32 = 12;
 /// How long a history traversal waits for a navigation event before returning. A traversal
 /// that fires no navigation (bfcache restore, same-document entry) must not hang the caller.
 const HISTORY_NAVIGATION_WAIT: Duration = Duration::from_secs(10);
+/// Longest wait for a load to settle after `goto` or `reload`; a load that never settles must not
+/// hold the page lane forever.
+const LOAD_WAIT: Duration = Duration::from_secs(60);
 
 /// Longest accepted user-agent string, in bytes.
 pub const MAX_USER_AGENT_BYTES: usize = 1024;
@@ -841,7 +844,15 @@ impl BrowserPage {
                 self.intercept.summary()
             ))
         })?;
-        self.inner.wait_for_navigation().await.map_err(cdp)?;
+        match tokio::time::timeout(LOAD_WAIT, self.inner.wait_for_navigation()).await {
+            Ok(waited) => waited.map_err(cdp)?,
+            Err(_) => {
+                self.invalidate();
+                return Err(BrowserError::Timeout(format!(
+                    "navigate '{url}' did not finish loading"
+                )))
+            }
+        };
         self.invalidate();
         Ok(())
     }
@@ -850,7 +861,15 @@ impl BrowserPage {
         self.admit(ActionKind::Reload, None, None, None).await?;
         let _l = self.lane.lock().await;
         self.inner.reload().await.map_err(cdp)?;
-        self.inner.wait_for_navigation().await.map_err(cdp)?;
+        match tokio::time::timeout(LOAD_WAIT, self.inner.wait_for_navigation()).await {
+            Ok(waited) => waited.map_err(cdp)?,
+            Err(_) => {
+                self.invalidate();
+                return Err(BrowserError::Timeout(
+                    "reload did not finish loading".into(),
+                ))
+            }
+        };
         self.invalidate();
         Ok(())
     }
@@ -1205,7 +1224,7 @@ impl BrowserPage {
                 let script = ELEMENT_IDENTITY_JS
                     .replace("__ROLE__", ROLE_EXPR)
                     .replace("__SELECTOR__", &js(&entry.selector));
-                let sig = self.eval(&script).await?;
+                let sig = self.eval_internal(&script).await?;
                 let text = |k: &str| sig.get(k).and_then(Value::as_str);
                 let same_tag = text("tag") == Some(entry.tag.as_str());
                 let same_role = text("role") == Some(entry.role.as_str());
@@ -1529,16 +1548,34 @@ impl BrowserPage {
         .await?;
         *self.buttons.lock().unwrap() = 1;
         let steps = steps.max(1);
-        for i in 1..=steps {
-            let t = f64::from(i) / f64::from(steps);
-            self.mouse_event(
-                DispatchMouseEventType::MouseMoved,
-                x0 + (x1 - x0) * t,
-                y0 + (y1 - y0) * t,
-                MouseButton::Left,
-                0,
-            )
-            .await?;
+        let moved = async {
+            for i in 1..=steps {
+                let t = f64::from(i) / f64::from(steps);
+                self.mouse_event(
+                    DispatchMouseEventType::MouseMoved,
+                    x0 + (x1 - x0) * t,
+                    y0 + (y1 - y0) * t,
+                    MouseButton::Left,
+                    0,
+                )
+                .await?;
+            }
+            Ok::<(), BrowserError>(())
+        }
+        .await;
+        if let Err(error) = moved {
+            // A failed drag must not leave the left button held in the page.
+            *self.buttons.lock().unwrap() = 0;
+            let _ = self
+                .mouse_event(
+                    DispatchMouseEventType::MouseReleased,
+                    x0,
+                    y0,
+                    MouseButton::Left,
+                    1,
+                )
+                .await;
+            return Err(error);
         }
         *self.buttons.lock().unwrap() = 0;
         self.mouse_event(
@@ -1854,20 +1891,33 @@ impl BrowserPage {
 
     async fn press_locked(&self, spec: &str) -> Result<()> {
         let (mods, mod_keys, def) = keys::parse_chord(spec)?;
-        for (_, m) in &mod_keys {
-            self.key_event(DispatchKeyEventType::RawKeyDown, m, mods, false)
+        let pressed = async {
+            for (_, m) in &mod_keys {
+                self.key_event(DispatchKeyEventType::RawKeyDown, m, mods, false)
+                    .await?;
+            }
+            // Shortcut chords (Ctrl/Meta/Alt) carry no text.
+            let text = mods & (keys::CTRL | keys::META | keys::ALT) == 0;
+            let kind = if text && def.text.is_some() {
+                DispatchKeyEventType::KeyDown
+            } else {
+                DispatchKeyEventType::RawKeyDown
+            };
+            self.key_event(kind, &def, mods, text).await?;
+            self.key_event(DispatchKeyEventType::KeyUp, &def, mods, false)
                 .await?;
+            Ok::<(), BrowserError>(())
         }
-        // Shortcut chords (Ctrl/Meta/Alt) carry no text.
-        let text = mods & (keys::CTRL | keys::META | keys::ALT) == 0;
-        let kind = if text && def.text.is_some() {
-            DispatchKeyEventType::KeyDown
-        } else {
-            DispatchKeyEventType::RawKeyDown
-        };
-        self.key_event(kind, &def, mods, text).await?;
-        self.key_event(DispatchKeyEventType::KeyUp, &def, mods, false)
-            .await?;
+        .await;
+        if let Err(error) = pressed {
+            // A failed chord must not leave a modifier held in the page.
+            for (_, m) in mod_keys.iter().rev() {
+                let _ = self
+                    .key_event(DispatchKeyEventType::KeyUp, m, 0, false)
+                    .await;
+            }
+            return Err(error);
+        }
         for (_, m) in mod_keys.iter().rev() {
             self.key_event(DispatchKeyEventType::KeyUp, m, 0, false)
                 .await?;
@@ -2193,6 +2243,21 @@ async fn start_intercept_pump(
                                 }
                             }
                         };
+                        // A rewritten URL is a new request: the session policy checks it before it is sent.
+                        let decision = match decision {
+                            InterceptDecision::ContinueWith(o) => match o.url.clone() {
+                                Some(url) if url != e.request.url => {
+                                    match g.check_request(&url, &kind).await {
+                                        Ok(()) => InterceptDecision::ContinueWith(o),
+                                        Err(_) => InterceptDecision::Fail(
+                                            InterceptFailure::BlockedByClient,
+                                        ),
+                                    }
+                                }
+                                _ => InterceptDecision::ContinueWith(o),
+                            },
+                            other => other,
+                        };
                         let hook_failed = matches!(decision, InterceptDecision::Fail(_));
                         let (counter, result) = match command_for(e.request_id.clone(), decision) {
                             PausedCommand::Continue(p) => {
@@ -2393,7 +2458,7 @@ const OBSERVE_JS_TEMPLATE: &str = r#"(() => {
     })();
     return {
       role: __ROLE__,
-      name: (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || '').trim().slice(0, 160),
+      name: (el.getAttribute('aria-label') || el.innerText || (sensitive ? '' : el.value) || el.getAttribute('placeholder') || '').trim().slice(0, 160),
       tag: el.tagName.toLowerCase(), selector: selectorFor(el), visible,
       disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true', sensitive,
       bounds: {x: r.x, y: r.y, width: r.width, height: r.height}
@@ -2412,7 +2477,8 @@ fn observe_js() -> String {
 /// Reads the one element a ref's selector matches: its tag, role and name, as `observe` computes them.
 /// `null` when the selector no longer matches exactly one element.
 const ELEMENT_IDENTITY_JS: &str = r#"(()=>{const l=document.querySelectorAll(__SELECTOR__);if(l.length!==1)return null;const el=l[0];
-return {tag:el.tagName.toLowerCase(),role:__ROLE__,name:(el.getAttribute('aria-label')||el.innerText||el.value||el.getAttribute('placeholder')||'').trim().slice(0,160)}})()"#;
+const sensitive=(el instanceof HTMLInputElement&&el.type.toLowerCase()==='password')||/^(current|new)-password$/.test((el.getAttribute('autocomplete')||'').trim().toLowerCase());
+return {tag:el.tagName.toLowerCase(),role:__ROLE__,name:(el.getAttribute('aria-label')||el.innerText||(sensitive?'':el.value)||el.getAttribute('placeholder')||'').trim().slice(0,160)}})()"#;
 
 /// The `http` or `https` origin of `url` (scheme, host, non-default port; lower case; no userinfo, path,
 /// query or fragment), or `None` for any other kind of address.
@@ -2471,6 +2537,12 @@ impl BrowserPage {
         secret: &rightkit_crypto::Secret,
         clear: bool,
     ) -> Result<()> {
+        // A selector is matched again after the approval wait, so it can reach another origin's field.
+        if matches!(target, Target::Selector(_)) {
+            return Err(BrowserError::Denied(
+                "fill_secret takes a ref, not a selector".into(),
+            ));
+        }
         let text = std::str::from_utf8(secret.expose())
             .map_err(|_| BrowserError::Invalid("the secret is not text".into()))?;
         self.admit(

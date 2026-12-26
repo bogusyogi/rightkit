@@ -634,6 +634,12 @@ fn extract_zip(archive: &Path, staging: &Path, top: &str) -> Result<(), InstallE
                     .take(4097)
                     .read_to_string(&mut target)
                     .map_err(archive_err)?;
+                // One byte past the limit means the target was cut short: refuse, do not link the cut text.
+                if target.len() > 4096 {
+                    return Err(archive_err(format!(
+                        "symlink {name:?} has a target longer than 4096 bytes"
+                    )));
+                }
                 if !symlink_target_stays_inside(&relative, &target) {
                     return Err(archive_err(format!(
                         "symlink {name:?} points outside its folder: {target:?}"

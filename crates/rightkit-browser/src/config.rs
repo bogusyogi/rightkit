@@ -507,6 +507,8 @@ fn chrome_headless_shell_candidates(chrome: &Path, managed_root: &Path) -> Vec<P
             .into_iter()
             .map(|dir| dir.join(HEADLESS_SHELL_WIN64)),
     );
+    // A relative root (no home) would make these resolve against the working directory.
+    out.retain(|p| p.is_absolute());
     out
 }
 
@@ -611,6 +613,8 @@ pub fn chrome_for_testing_candidates() -> Vec<PathBuf> {
             out.push(dir.join("chrome-linux64").join("chrome"));
         }
     }
+    // Without a home the default locations are relative and would resolve in the working directory.
+    out.retain(|p| p.is_absolute());
     out
 }
 

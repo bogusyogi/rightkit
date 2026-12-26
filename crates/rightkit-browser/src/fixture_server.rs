@@ -96,7 +96,8 @@ impl FixtureServer {
                             connections.spawn(async move { serve_connection(stream, files).await });
                         }
                         Ok((_stream, _peer)) => {}
-                        Err(_) => break,
+                        // A transient accept error (fd pressure) must not end the server: back off and retry.
+                        Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
                     },
                     _ = connections.join_next(), if !connections.is_empty() => {}
                 }
