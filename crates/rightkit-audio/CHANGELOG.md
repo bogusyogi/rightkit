@@ -2,6 +2,8 @@
 
 ## 0.4.9
 
+- Fixed: a WAV whose header claims more data than the file holds reserves no more sample memory than the file's size. Not compiled.
+
 - Additive, moved from a host, not compiled: `setup::calibration_engine::require_engine`.
 - Fix: on macOS, memory could build up on long-lived threads that read or requested microphone permission. Those calls now drain their own autorelease pool. Not compiled.
 - A voice calibration recording left by a crash is removed at the next start, after a reboot too. `pcm_dir` must now be a folder only this computer writes. Not compiled.
