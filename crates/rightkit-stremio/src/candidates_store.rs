@@ -8,6 +8,9 @@ use url::Url;
 use crate::streams::random_id;
 use crate::{candidate_view, classify_stream, Candidate, Result, StremioError};
 
+/// Recommended cap passed to [`Candidates::make_room`] to bound resident memory across repeated stream listings.
+pub const DEFAULT_CANDIDATES_CAP: usize = 1000;
+
 /// A listed stream: what it plays, the add-on's own stream record and the add-on that listed it.
 pub struct Listed {
     pub candidate: Candidate,
@@ -29,7 +32,12 @@ impl Candidates {
     }
 
     /// Keep one stream as the add-on described it. Returns its id and the view the app gets, which carries no URL.
-    pub fn list(&mut self, addon_name: &str, addon_url: &Url, raw: Value) -> Result<(String, Value)> {
+    pub fn list(
+        &mut self,
+        addon_name: &str,
+        addon_url: &Url,
+        raw: Value,
+    ) -> Result<(String, Value)> {
         let candidate = classify_stream(&raw);
         let id = random_id()?;
         let view = candidate_view(&id, addon_name, &raw, &candidate);

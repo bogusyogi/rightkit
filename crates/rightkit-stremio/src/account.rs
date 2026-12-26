@@ -312,11 +312,9 @@ mod tests {
         let (account, rewrite) = restore(record("secret"), Some(&store), "session");
         assert_eq!(account.expect("signed in").auth_key, "secret");
         let rewrite = rewrite.expect("record is rewritten");
-        assert!(
-            !serde_json::to_string(&rewrite)
-                .expect("json")
-                .contains("secret")
-        );
+        assert!(!serde_json::to_string(&rewrite)
+            .expect("json")
+            .contains("secret"));
         let (account, again) = restore(rewrite, Some(&store), "session");
         assert_eq!(account.expect("still signed in").auth_key, "secret");
         assert!(again.is_none());

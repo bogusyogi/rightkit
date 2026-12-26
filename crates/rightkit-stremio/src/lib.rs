@@ -15,14 +15,16 @@ mod candidates_store;
 mod catalogues;
 mod env;
 mod map;
+mod meta_cache;
 mod streams;
 
 pub use account::{Account, AccountKeeper};
 pub use addons::{adoptable, parse_transport_url};
-pub use candidates_store::{Candidates, Listed};
+pub use candidates_store::{Candidates, Listed, DEFAULT_CANDIDATES_CAP};
 pub use catalogues::run_bounded;
 pub use env::{HostError, Storage, Web, WebLimits};
 pub use map::{candidate_view, classify_stream, merge_by_id, meta, preview, Candidate};
+pub use meta_cache::{MetaCache, DEFAULT_META_CACHE_CAP};
 pub use streams::resolve;
 
 /// A typed failure: a stable code for the app and a message for logs.
