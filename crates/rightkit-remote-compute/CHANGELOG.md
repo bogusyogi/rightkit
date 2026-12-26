@@ -3,6 +3,8 @@
 ## 0.3.0
 
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API.
+- **Fixed**: a confirmed-gone destroy keeps its record when settling it fails, instead of dropping it. Not compiled.
+- **Fixed**: a new rental attempt keeps the previous attempt's settled facts in `rental_history`. Not compiled.
 
 ## 0.2.2
 

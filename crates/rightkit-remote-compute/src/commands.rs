@@ -514,7 +514,15 @@ fn worker_action_locked(
                         })
                         .unwrap_or_default();
                     rental::destroyed_gone(&mut w, &iid, how);
-                    let settlement = rental::settle(ctx, &mut w)?;
+                    let settlement = match rental::settle(ctx, &mut w) {
+                        Ok(settlement) => settlement,
+                        Err(e) => {
+                            // The confirmed-gone record is kept even when settling fails.
+                            workers[idx] = w;
+                            save_workers(ctx, &workers)?;
+                            return Err(e);
+                        }
+                    };
                     worker_event(
                         &mut w,
                         "resolve_destroy",
