@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use super::rules::{
     check_record, check_settings, check_sources, checked_member_path, is_generated_record,
     on_network, project_relative, stage_once, validate_manifest, External, GeneratedSourceEntry,
-    Manifest, GENERATED_KIND, PROJECT_JSON, SCHEMA_VERSION, SETTINGS_JSON,
+    Manifest, GENERATED_KIND, NETWORK_PATH, PROJECT_JSON, SCHEMA_VERSION, SETTINGS_JSON,
 };
 use super::staging::{check_target, Staging};
 use super::{io, write_bytes, BundleError, BundleHost, MANIFEST};
@@ -24,7 +24,6 @@ use crate::{Access, Project, ProjectMeta};
 
 const SCHEMA_V1: u64 = 1;
 /// Why a file the manifest names was not looked at.
-const NETWORK_PATH: &str = "network_path";
 
 /// A generated-source record the bundle carries, read and checked before anything is written.
 struct GeneratedImport {

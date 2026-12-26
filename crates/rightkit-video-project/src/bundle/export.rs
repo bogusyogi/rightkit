@@ -14,10 +14,11 @@ use serde_json::{json, Value};
 use super::rules::{
     check_limits, checked_member_path, fold_name, left_out, External, GeneratedBinding,
     GeneratedSourceEntry, Manifest, Member, SettingsAsset, GENERATED_KIND, IMPORTS_PREFIX, MISSING,
-    PROJECT_JSON, PROJECT_PREFIX, SCHEMA_VERSION, SETTINGS_JSON,
+    NETWORK_PATH, PROJECT_JSON, PROJECT_PREFIX, SCHEMA_VERSION, SETTINGS_JSON,
 };
 use super::staging::{check_target, Staging};
 use super::{io, write_bytes, BundleError, BundleHost, MANIFEST};
+use crate::fsutil::on_network;
 use crate::source::{hash_file, verify_record};
 use crate::{Access, Project, ProjectError, SourceMode, SourceRecord};
 
@@ -175,7 +176,8 @@ fn plan_generated(
         let original = record.source_binding_path.clone();
         let source = PathBuf::from(&original);
         let job_id = record.manifest.job_id.clone();
-        let binding = if source.is_file() {
+        let networked = on_network(&original);
+        let binding = if !networked && source.is_file() {
             let (sha256, size) = sha256_file_with_len(&source)
                 .map_err(|e| io(format!("hashing {}", source.display()), e))?;
             let blake3 =
@@ -205,7 +207,7 @@ fn plan_generated(
                 path: original.clone(),
                 id: Some(job_id.clone()),
                 name: None,
-                status: Some(MISSING.into()),
+                status: Some(if networked { NETWORK_PATH } else { MISSING }.into()),
                 size: None,
                 blake3: None,
             });
@@ -241,6 +243,18 @@ fn plan_export(project: &Project, collected: bool) -> Result<ExportPlan, BundleE
     // pass hashes the bytes it writes) or listed as external dependencies.
     let mut meta = project.meta.clone();
     for record in &mut meta.sources {
+        if on_network(&record.path) {
+            external.push(External {
+                kind: "source".into(),
+                path: record.path.clone(),
+                id: Some(record.id.to_string()),
+                name: Some(record.name.clone()),
+                status: Some(NETWORK_PATH.into()),
+                size: Some(record.size),
+                blake3: Some(record.id.to_string()),
+            });
+            continue;
+        }
         let original = project.source_path(record);
         if collected {
             if !original.is_file() {
@@ -298,6 +312,18 @@ fn plan_export(project: &Project, collected: bool) -> Result<ExportPlan, BundleE
                 asset_paths(&v, &mut named);
             }
             for original in named {
+                if on_network(&original) {
+                    external.push(External {
+                        kind: "asset".into(),
+                        path: original,
+                        id: None,
+                        name: None,
+                        status: Some(NETWORK_PATH.into()),
+                        size: None,
+                        blake3: None,
+                    });
+                    continue;
+                }
                 let file = PathBuf::from(&original);
                 if !file.is_file() {
                     external.push(External {
@@ -392,7 +418,9 @@ pub(super) fn export(
     // A dry run reverifies collected sources up front; a real run hashes them as it copies.
     if dry_run && collected {
         for record in &project.meta.sources {
-            verify_record(&project, record)?;
+            if !on_network(&record.path) {
+                verify_record(&project, record)?;
+            }
         }
     }
     let plan = plan_export(&project, collected)?;

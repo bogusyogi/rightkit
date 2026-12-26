@@ -396,6 +396,11 @@ pub fn project_font(env: &Env, dir: &Path) -> Result<Option<PathBuf>, ProjectErr
     let Some(raw) = raw else {
         return Ok(title_font(env));
     };
+    if crate::fsutil::on_network(&raw) {
+        return Err(bad(format!(
+            "project font {raw} is on a network path, which is not opened"
+        )));
+    }
     let path = PathBuf::from(&raw);
     let is_font_file = path
         .extension()

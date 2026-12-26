@@ -62,6 +62,12 @@ pub fn choose(
         let record = project.source_record(&clip.source).ok_or_else(|| {
             ProjectError::BadInput(format!("caption placement source {} missing", clip.source))
         })?;
+        if crate::fsutil::on_network(&record.path) {
+            return Err(ProjectError::BadInput(format!(
+                "caption placement source {} is on a network path, which is not opened",
+                clip.source
+            )));
+        }
         let start = clip.source_in.to_units(1000);
         let duration = (clip.source_out.to_units(1000) - start).max(1);
         for fraction in [1, 2, 3] {
