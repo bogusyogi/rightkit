@@ -158,6 +158,7 @@ jobs:
         working-directory: ${{ inputs.package }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           set -euo pipefail
           # A read of the registry: its value and exit 0; exit 3 when the registry answers E404 or an empty value (not live); any other
@@ -181,6 +182,8 @@ jobs:
           tgz="$RUNNER_TEMP/packed/package.tgz"
           # The integrity npm stores for the archive: a version already live is done when it is this archive, refused otherwise.
           mine=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$tgz")
+          # Kept as the publication receipt once this step has passed: the registry then shows this integrity.
+          jq -n --arg name "$name" --arg version "$version" --arg integrity "$mine" --arg commit "$COMMIT" '{name: $name, version: $version, integrity: $integrity, commit: $commit}' > "$RUNNER_TEMP/packed/receipt.json"
           if live=$(npm_view "$name@$version" dist.integrity); then
             :
           else
@@ -230,6 +233,12 @@ jobs:
             sleep 15
           done
           echo "::error::$name@$version not visible on npm after publish"; exit 1
+      - name: Keep the publication receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: publication-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packed/receipt.json
+          if-no-files-found: error
   check:
     if: ${{ inputs.check_only }}
     name: "check (${{ inputs.package }}${{ inputs.system != 'linux' && format(', {0}', inputs.system) || '' }})"

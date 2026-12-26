@@ -113,7 +113,10 @@ export function assertCrateOwnerDoc(doc) {
   assert.doesNotMatch(JSON.stringify(check), /owner-upload/, "a check uploads nothing");
   const holders = stepsOf(publish).filter((s) => /secrets\./.test(JSON.stringify(s)));
   assert.equal(holders.length, 1);
-  assert.equal(holders[0], stepsOf(publish).at(-1));
+  assert.equal(holders[0], stepsOf(publish).at(-2));
+  const receipt = stepsOf(publish).at(-1);
+  assert.match(receipt.uses, /^actions\/upload-artifact@[0-9a-f]{40}$/, "only the receipt's upload follows the publication");
+  assert.equal(receipt.with.path, "${{ runner.temp }}/owner-publish/${{ matrix.crate }}.json");
   assert.equal(holders[0].run, UPLOAD_RUN, "only the uploader runs beside the token");
   assert.equal(holders[0].env?.CARGO_REGISTRY_TOKEN, "${{ secrets.CARGO_REGISTRY_TOKEN }}");
   // a) the plan's inputs and b) the branch rule
@@ -186,7 +189,7 @@ export function assertCrateOwnerDoc(doc) {
   const proof = stepNamed(publish, PROOF);
   assert.equal(proof.env?.RUNS, "${{ matrix.runs }}", "the publishing job keeps the run ids the plan named");
   assert.ok(!/publish-proof\.mjs/.test(proof.run), "the publishing job does not read the proof again");
-  assert.equal(stepNamed(publish, UPLOAD).name, stepsOf(publish).at(-1).name);
+  assert.equal(stepNamed(publish, UPLOAD).name, stepsOf(publish).at(-2).name);
   // The publishing job packs, checks the archive and uploads; it tests nothing. The tests, Chrome and the core-dump limit are the check's.
   const run = runOf(publish);
   const order = ["cargo package --locked", "cargo check --locked", "owner-upload.mjs"].map((s) => run.indexOf(s));

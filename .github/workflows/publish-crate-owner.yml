@@ -325,6 +325,13 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: node scripts/ci/owner-upload.mjs "$RUNNER_TEMP/owner-publish" "$CRATE"
+      # The archive's name, version and SHA-256, kept after the job log is gone; the step above proved the index shows them.
+      - name: Keep the publication receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: publication-receipt-${{ matrix.crate }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/owner-publish/${{ matrix.crate }}.json
+          if-no-files-found: error
   check:
     needs: plan
     if: ${{ inputs.check_only }}

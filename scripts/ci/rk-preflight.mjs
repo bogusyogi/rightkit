@@ -445,7 +445,9 @@ export async function main(argv, deps = {}) {
     err(`rk-preflight: tracked files are modified; the pre-flight proves a commit, not a working tree:\n${dirty}`);
     return 2;
   }
-  const loose = git("status", "--porcelain", "--untracked-files=all", "--", `crates/${opts.unit}`);
+  // Untracked and ignored files both: a build script may read either. Cargo's own target folder is output, not input.
+  const loose = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", `crates/${opts.unit}`)
+    .split("\n").filter((line) => line && !/^!! (.*\/)?target\/$/.test(line)).join("\n");
   if (loose) {
     err(`rk-preflight: crates/${opts.unit} holds files no commit has, so the hosted build would not see them:\n${loose}`);
     return 2;

@@ -208,6 +208,12 @@ jobs:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
       # rightkit-tts-qwen-sys builds ggml with Vulkan on Windows (ci/gate.config.json feature set "vulkan"): it needs
       # vulkan-1.lib and glslc, which the hosted runner lacks. The same pinned LunarG SDK as publish.yml (rk#2371).
+      - name: Restore the pinned Vulkan SDK installer
+        if: ${{ contains(matrix.tokens, 'rust:rightkit-tts') }}
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/vulkan-installer
+          key: vulkan-installer-baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd
       - name: Provision the pinned Vulkan SDK (rightkit-tts, rightkit-tts-qwen-sys, rightkit-tts-qwen)
         if: ${{ contains(matrix.tokens, 'rust:rightkit-tts') }}
         shell: bash
@@ -216,8 +222,9 @@ jobs:
           VULKAN_SDK_SHA256: "baaa4f7ca11ed3d82aa1c102b21208915485bbaa473068c763daa425cca468bd"
         run: |
           set -euo pipefail
-          installer="$RUNNER_TEMP/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
-          curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          installer="$RUNNER_TEMP/vulkan-installer/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
+          mkdir -p "$RUNNER_TEMP/vulkan-installer"
+          test -f "$installer" || curl --fail --silent --show-error --location --output "$installer" "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/windows/vulkansdk-windows-X64-${VULKAN_SDK_VERSION}.exe"
           echo "${VULKAN_SDK_SHA256}  ${installer}" | sha256sum --check --strict
           "$installer" install --accept-licenses --default-answer --confirm-command
           test -f "/c/VulkanSDK/${VULKAN_SDK_VERSION}/Lib/vulkan-1.lib"
