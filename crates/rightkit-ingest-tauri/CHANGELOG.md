@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+
+- Fixed: an engine Init that cannot be encoded is logged as an error saying the engine will not start. Not compiled.
 - **Breaking:** `Queue::snapshot` returns `Result<Vec<JobInfo>, String>`; `get_jobs` and `subscribe` return the error instead of an empty job list. Not compiled.
 - Fixed: `whisper_runtime_status` returns an error when the engine probe fails, instead of a status with no backend and no model. Not compiled.
 - Fixed: on Linux the sign-in and cookie-import browsers are found on PATH; before, none was ever found. Not compiled.
