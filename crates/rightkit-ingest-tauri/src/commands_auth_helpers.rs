@@ -145,6 +145,12 @@ pub(super) fn sanitize_subprocess_detail(raw: &str) -> String {
     )
 }
 
+/// instagram.com and its subdomains; look-alike hosts such as notinstagram.com are not.
+pub(super) fn is_instagram_domain(domain: &str) -> bool {
+    let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+    domain == "instagram.com" || domain.ends_with(".instagram.com")
+}
+
 /// The rows of a Netscape cookie file that belong to instagram.com. A browser export carries the
 /// sign-ins of every site, and only these are kept.
 pub(super) fn instagram_rows_only(text: &str) -> String {
@@ -157,8 +163,7 @@ pub(super) fn instagram_rows_only(text: &str) -> String {
         let Some((domain, _)) = row.split_once('\t') else {
             continue;
         };
-        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
-        if domain == "instagram.com" || domain.ends_with(".instagram.com") {
+        if is_instagram_domain(domain) {
             out.push_str(line);
             out.push('\n');
         }
@@ -185,7 +190,7 @@ pub(super) fn cookie_pairs_from_netscape(text: &str) -> Vec<String> {
     cookies
         .iter()
         .filter(|cookie| {
-            cookie.domain.contains("instagram.com")
+            is_instagram_domain(&cookie.domain)
                 && !cookie.name.is_empty()
                 && !cookie.value().is_empty()
                 && seen.insert(cookie.name.to_ascii_lowercase())
@@ -308,6 +313,16 @@ mod netscape_tests {
             cookie_pairs_from_netscape(&text),
             vec!["csrftoken=abc".to_string()]
         );
+    }
+
+    #[test]
+    fn look_alike_hosts_are_not_instagram_cookies() {
+        let text = format!(
+            "{HEADER}.notinstagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tn\n\
+             .instagram.com.example.org\tTRUE\t/\tTRUE\t0\tsessionid\te\n"
+        );
+        assert!(cookie_pairs_from_netscape(&text).is_empty());
+        assert!(!has_instagram_session_cookie(&text));
     }
 
     #[test]

@@ -27,6 +27,8 @@ use crate::queue::Queue;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 /// Sleep between polls of the engine receivers when nothing is queued.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// Pause between snapshot attempts while the engine is down.
+const RESYNC_RETRY: Duration = Duration::from_millis(500);
 
 /// Only the newest subscription forwards; an older one (a reloaded page) stops.
 static CURRENT_SUBSCRIPTION: AtomicU64 = AtomicU64::new(0);
@@ -96,7 +98,7 @@ impl JobCoalescer {
 /// 2. only then `snapshot` is taken, so nothing falls between the two,
 /// 3. held progress is discarded and a `Resync` carrying the snapshot is sent.
 ///
-/// If `snapshot` fails the resync stays pending and is retried on the next pass.
+/// If `snapshot` fails the resync stays pending and is retried after `resync_retry`.
 fn forward_loop<S, P, C>(
     mut events: Receiver<EngineEvent>,
     mut lifecycle: Receiver<EngineLifecycleEvent>,
@@ -104,6 +106,7 @@ fn forward_loop<S, P, C>(
     mut snapshot: P,
     mut keep_going: C,
     poll_interval: Duration,
+    resync_retry: Duration,
 ) where
     S: FnMut(StreamEvent) -> bool,
     P: FnMut() -> Option<SubscribeSnapshot>,
@@ -112,6 +115,7 @@ fn forward_loop<S, P, C>(
     let mut coalescer = JobCoalescer::default();
     let mut last_flush = Instant::now();
     let mut resync_pending = false;
+    let mut next_resync_attempt = Instant::now();
     loop {
         if !keep_going() {
             return;
@@ -167,7 +171,7 @@ fn forward_loop<S, P, C>(
                 }
             }
         }
-        if resync_pending && !closed {
+        if resync_pending && !closed && Instant::now() >= next_resync_attempt {
             // Ordering matters: re-attach first, snapshot second. Anything emitted
             // after the snapshot is then queued on the fresh receivers; anything
             // before it is already inside the snapshot.
@@ -183,10 +187,13 @@ fn forward_loop<S, P, C>(
                         return;
                     }
                 }
-                None => eprintln!(
-                    "[{}] engine stream resync snapshot failed; retrying",
-                    crate::shell_config::config().log_family
-                ),
+                None => {
+                    next_resync_attempt = Instant::now() + resync_retry;
+                    eprintln!(
+                        "[{}] engine stream resync snapshot failed; retrying",
+                        crate::shell_config::config().log_family
+                    );
+                }
             }
         }
         if closed || last_flush.elapsed() >= FLUSH_INTERVAL {
@@ -242,6 +249,7 @@ pub async fn subscribe(
                 },
                 move || CURRENT_SUBSCRIPTION.load(Ordering::SeqCst) == subscription,
                 POLL_INTERVAL,
+                RESYNC_RETRY,
             )
         })
         .map_err(|e| format!("spawn engine stream: {e}"))?;
@@ -364,6 +372,7 @@ mod tests {
                 passes.get() <= 2
             },
             Duration::ZERO,
+            Duration::ZERO,
         );
         drop((tx, life_tx));
         assert_eq!(snapshots.get(), 1, "exactly one snapshot per lag");
@@ -413,6 +422,7 @@ mod tests {
                 passes.get() <= 3
             },
             Duration::ZERO,
+            Duration::ZERO,
         );
         drop((tx, life_tx));
         assert_eq!(attempts.get(), 2);
@@ -422,6 +432,40 @@ mod tests {
                 .filter(|e| matches!(e, StreamEvent::Resync(_)))
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn a_down_engine_is_not_asked_for_a_snapshot_on_every_pass() {
+        crate::test_support::install_for_tests();
+        let (tx, rx) = tokio::sync::broadcast::channel::<EngineEvent>(1);
+        let (life_tx, life_rx) = tokio::sync::broadcast::channel::<EngineLifecycleEvent>(1);
+        for pct in 0..3u8 {
+            tx.send(EngineEvent::JobUpdate(event("a", Stage::Downloading, pct)))
+                .expect("receiver alive");
+        }
+        let attempts = std::cell::Cell::new(0u32);
+        let passes = std::cell::Cell::new(0u32);
+        forward_loop(
+            rx,
+            life_rx,
+            |_| true,
+            || {
+                attempts.set(attempts.get() + 1);
+                None
+            },
+            || {
+                passes.set(passes.get() + 1);
+                passes.get() <= 50
+            },
+            Duration::ZERO,
+            Duration::from_secs(3600),
+        );
+        drop((tx, life_tx));
+        assert_eq!(
+            attempts.get(),
+            1,
+            "a failed snapshot waits before the next try"
         );
     }
 }

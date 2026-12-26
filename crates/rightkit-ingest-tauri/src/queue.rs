@@ -285,21 +285,21 @@ impl Queue {
                 limit,
                 sort,
             })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     /// Slim reply: text preview plus the `variants` list.
     pub fn get_transcript(&self, id: String) -> Result<TranscriptDetail, String> {
         self.supervisor
             .call::<TranscriptDetail>(EngineRequest::GetTranscript { id })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     /// Every variant in one reply (export path).
     pub fn get_transcript_full(&self, id: String) -> Result<TranscriptDetail, String> {
         self.supervisor
             .call::<TranscriptDetail>(EngineRequest::GetTranscriptFull { id })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn transcript_variant(
@@ -311,32 +311,32 @@ impl Queue {
             .call::<rightkit_ingest_protocol::TranscriptVariant>(
                 EngineRequest::GetTranscriptVariant { id, kind },
             )
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn get_transcript_row(&self, id: String) -> Result<HistoryRow, String> {
         self.supervisor
             .call::<HistoryRow>(EngineRequest::GetTranscriptRow { id })
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn delete_transcript(&self, id: String) -> Result<(), String> {
         self.supervisor
             .call::<serde_json::Value>(EngineRequest::DeleteTranscript { id })
             .map(|_| ())
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn doctor(&self) -> Result<DoctorReport, String> {
         self.supervisor
             .call::<DoctorReport>(EngineRequest::Doctor)
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     pub fn whisper_runtime_status(&self) -> Result<WhisperRuntimeStatus, String> {
         self.supervisor
             .call::<WhisperRuntimeStatus>(EngineRequest::WhisperRuntimeStatus)
-            .map_err(|e| e.message)
+            .map_err(|e| engine_error_text(&e))
     }
 
     /// Stop sidecar plus any external tools it spawned during app teardown.

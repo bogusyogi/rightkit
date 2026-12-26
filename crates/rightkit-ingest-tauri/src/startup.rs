@@ -363,7 +363,10 @@ fn spawn_engine_init(
             let init = rightkit_ingest_protocol::InitPayload {
                 paths,
                 entitlements: crate::license::entitlements_snapshot(),
-                auth: commands::auth_state_snapshot("instagram").unwrap_or_default(),
+                auth: commands::auth_state_snapshot("instagram").unwrap_or_else(|error| {
+                    tracing::warn!(target: "rightkit_ingest_tauri::shell", %error, "cookie state unreadable at engine start");
+                    Default::default()
+                }),
                 settings,
             };
             if let Err(error) = supervisor

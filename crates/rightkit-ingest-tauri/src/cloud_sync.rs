@@ -131,14 +131,29 @@ struct Shared {
     /// Bumped around every toggle so a status read that raced one is dropped.
     epoch: AtomicU64,
     wake: crossbeam_channel::Sender<()>,
+    /// Set when the pump thread could not start; sync can then never answer.
+    no_pump: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+fn no_pump_status() -> CloudSyncServiceStatus {
+    CloudSyncServiceStatus {
+        enabled: false,
+        state: CloudSyncServiceState::Unavailable,
+        detail: Some("the sync thread could not start".into()),
+    }
+}
+
 impl Shared {
     fn apply(&self, status: CloudSyncServiceStatus) {
+        let status = if self.no_pump.load(Ordering::SeqCst) {
+            no_pump_status()
+        } else {
+            status
+        };
         self.pumping.store(status.enabled, Ordering::SeqCst);
         *lock(&self.status) = status;
     }
@@ -179,6 +194,7 @@ impl CloudSyncHandle {
             stop: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
             wake: wake_tx,
+            no_pump: AtomicBool::new(false),
         });
         let join = {
             let (shared, dir, link) = (shared.clone(), dir.clone(), link.clone());
@@ -190,6 +206,8 @@ impl CloudSyncHandle {
             Ok(join) => Some(join),
             Err(e) => {
                 tracing::warn!(target: "rightkit_ingest_tauri::cloud_sync", error = %e, "sync pump failed to spawn");
+                shared.no_pump.store(true, Ordering::SeqCst);
+                shared.apply(no_pump_status());
                 None
             }
         };
@@ -219,6 +237,10 @@ impl CloudSyncHandle {
     /// The second argument is the link the command surface holds; the handle
     /// already owns the link it started with.
     pub fn set_enabled(&self, enabled: bool, _link: Arc<dyn EngineLink>) {
+        if enabled && self.inner.no_pump.load(Ordering::SeqCst) {
+            self.inner.apply(no_pump_status());
+            return;
+        }
         self.inner.epoch.fetch_add(1, Ordering::SeqCst);
         if enabled {
             self.inner.pumping.store(true, Ordering::SeqCst);
@@ -550,6 +572,24 @@ mod tests {
         let (factory, builds, stops) = counting_factory();
         let handle = CloudSyncHandle::start_at(PathBuf::from("sync"), link.clone(), factory);
         (handle, builds, stops)
+    }
+
+    #[test]
+    fn a_missing_pump_never_reports_sync_on() {
+        let (wake, _wake_rx) = crossbeam_channel::bounded::<()>(1);
+        let shared = Shared {
+            status: Mutex::new(status(false)),
+            pumping: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
+            wake,
+            no_pump: AtomicBool::new(true),
+        };
+        shared.apply(status(true));
+        assert!(!shared.pumping.load(Ordering::SeqCst));
+        let reported = lock(&shared.status).clone();
+        assert!(!reported.enabled);
+        assert_eq!(reported.state, CloudSyncServiceState::Unavailable);
     }
 
     #[test]

@@ -246,12 +246,20 @@ fn import_auth_from_browser_blocking(
             "https://www.instagram.com/",
         ])
         .stdin(std::process::Stdio::null());
+    // A locked browser profile or an open Keychain prompt would otherwise hold this thread forever.
     let output = rightkit_child_process::run_command_capture(
         owned,
         None,
-        &rightkit_child_process::CaptureOptions::new(),
+        &rightkit_child_process::CaptureOptions::new().timeout(std::time::Duration::from_secs(60)),
     )
     .map_err(|e| format!("run yt-dlp cookie import: {e}"))?;
+    if output.timed_out {
+        return Err(crate::text()
+            .accounts
+            .browser_import_failed
+            .replace("{browser}", &browser)
+            .replace("{error}", "yt-dlp did not finish within 60 s"));
+    }
 
     let tmp_has_cookies = tmp_path.exists()
         && std::fs::metadata(&tmp_path)

@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.1.0 (unpublished)
+- Fixed: on Linux the sign-in and cookie-import browsers are found on PATH; before, none was ever found. Not compiled.
+- Fixed: when the sync thread cannot start, sync reports Unavailable and cannot be switched on. Not compiled.
+- Fixed: the yt-dlp cookie import gives up after 60 s and reports a failed import. Not compiled.
+- Fixed: cookies of look-alike hosts such as notinstagram.com are no longer sent to Instagram. Not compiled.
+- Fixed: a failed engine resync is retried at most every 500 ms, not on every poll. Not compiled.
+- Fixed: history and transcript errors keep their [code] prefix, so a stopped engine is not read as a bad id. Not compiled.
 - Security (not compiled): a Pro token is sent only to the update service's own domain over https; a missing helper program is never looked for in the temporary folder; a prepared file outside the playback cache is not shown to the page.
 - Security (not compiled): `/v1/%2e%2e/...` left the `/v1/` scope of the brand API command; the path is now read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
 - The package's own test programs load on Windows: a build script asks for Common Controls 6. A host app is not touched. Not compiled.

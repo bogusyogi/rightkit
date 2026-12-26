@@ -269,7 +269,16 @@ pub(crate) fn browser_kind_candidates(kind: &str) -> Vec<PathBuf> {
         "firefox" => "firefox",
         _ => return Vec::new(),
     };
-    vec![PathBuf::from(bin)]
+    find_on_path(bin, std::env::var_os("PATH").as_deref())
+        .into_iter()
+        .collect()
+}
+/// First file named `bin` in the `PATH` directories, as a full path that `exists()`.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn find_on_path(bin: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .map(|dir| dir.join(bin))
+        .find(|candidate| candidate.is_file())
 }
 
 // Chromium-family browsers only, Chrome first so the auth profile is Chrome when
@@ -348,6 +357,21 @@ www.instagram.com\tFALSE\t/p\tFALSE\t0\tcsrftoken\txyz\n\
         assert_eq!(cookies[1].name, "csrftoken");
         assert_eq!(cookies[1].path, "/p");
         assert_eq!(cookies[1].expires, None);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn bare_browser_names_resolve_to_a_file_on_path() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let bin = dir.path().join("google-chrome");
+        std::fs::write(&bin, b"").expect("write browser stub");
+        let path = std::env::join_paths([dir.path()]).expect("join path");
+        assert_eq!(
+            find_on_path("google-chrome", Some(path.as_os_str())),
+            Some(bin)
+        );
+        assert_eq!(find_on_path("firefox", Some(path.as_os_str())), None);
+        assert_eq!(find_on_path("google-chrome", None), None);
     }
 
     // The profile queries use the Windows process table, so this case runs on Windows only.
