@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Known limit: a destination sampled late (on Windows, at stop) still replaces the one taken at the hotkey, so the record can name the later window. Nothing is typed into it.
 - Additive, moved from a host, not compiled: `launch_notices::log_notice_reply` logs a notice its surface rejected or could not be asked to show.
 - Additive, moved from a host, not compiled: `settings_policy::{STANDARD_BACKEND_POLICY, AUTO_LANGUAGE}` and `settings_import::{STANDARD_IMPORT_KEYS, STANDARD_IMPORT_MAPS, STANDARD_SHORTCUT_PREFIX}`.
 - Tests: `UserHotkeys::register` and `apply_patch` of a gated set in a test or hidden session are refused before the settings are read; `tauri`'s `test` feature is a dev-dependency. Not compiled.
