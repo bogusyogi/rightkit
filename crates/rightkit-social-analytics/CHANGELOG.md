@@ -9,6 +9,7 @@
 - **Fixed:** listing observations reads each job's lineage once, and a metric import matches its rows through an index. Not compiled.
 
 - Requires `rightkit-social-publish` 0.3.0.
+- A publish record that cannot be read is recorded as a skipped job in the analytics pull instead of failing the whole pull. Not compiled.
 
 ## 0.3.1
 
