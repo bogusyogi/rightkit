@@ -274,7 +274,7 @@ Capabilities: 356 (57 with fingerprints, 299 declaration-only). Internal owners 
 | qa-dev-entry | `rightkit-qa-host` | none | declaration-only | 0 | rightkit-qa-host: published 0.1.0 (crates.io) |
 | qa-evidence | `@rightkit/qa` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/qa: published 0.7.0 (npm) |
 | reddit-reader | `rightkit-reddit-reader` | none | declaration-only | 0 | rightkit-reddit-reader: staged 0.1.0, not published |
-| release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.120-rc.47 (npm) |
+| release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.120-rc.48 (npm) |
 | remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.11 (crates.io) |
 | remote-compute | `rightkit-remote-compute` | none | declaration-only | 0 | rightkit-remote-compute: published 0.2.2 (crates.io) |
 | remote-run | `rightkit-remote-run` | none | declaration-only | 0 | rightkit-remote-run: staged 0.1.0, not published |

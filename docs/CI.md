@@ -353,6 +353,7 @@ check of the same code by the same scripts on every system the package is writte
    `node scripts/ci/check-systems.mjs --why <crate>` says which systems a crate needs and why.
    Small crates share a machine, each as a step with its own result; `--solo` gives every crate its own machine; it is
    needed with `--ref` on a branch whose publish-crate-owner.yml has no `batch` input, as GitHub refuses an input it does not know.
+   Wait with `node scripts/ci/watch-checks.mjs <run id>...`: it stops at once and prints a FLAG line when a job works over 10 minutes.
 2. List the passed runs, and the names that still lack one: `node scripts/ci/start-checks.mjs --runs <commit>`.
 3. Publish crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>"
    -f commit=<sha> -f proof_runs="<run> <run>"`, dependencies first. The plan proves every crate before the first upload and names
