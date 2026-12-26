@@ -20,7 +20,7 @@ function tree(t) {
   for (const entry of fs.readdirSync(release, { withFileTypes: true })) {
     if (entry.isFile()) fs.copyFileSync(path.join(release, entry.name), path.join(dir, "packages", "release", entry.name));
   }
-  fs.cpSync(path.join(REPO, "packages", "build-control-policy", "src"), path.join(dir, "packages", "build-control-policy", "src"), { recursive: true });
+  fs.cpSync(path.join(REPO, "packages", "build-control-policy", "src"), path.join(dir, "packages", "build-control-policy", "src"), { recursive: true, filter: (src) => !src.split(path.sep).includes("node_modules") });
   fs.mkdirSync(path.join(dir, "crates", "rightkit-ownership", "src"), { recursive: true });
   fs.copyFileSync(path.join(REPO, "crates", "rightkit-ownership", "src", "ownership-repositories.json"), path.join(dir, "crates", "rightkit-ownership", "src", "ownership-repositories.json"));
   fs.mkdirSync(path.join(dir, "crates", "rightkit-ownership", "catalog"), { recursive: true });
