@@ -44,7 +44,7 @@ export function systemsOfPackage(packageDir, root = ROOT) {
 
 
 function git(root, args) {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
+  const result = spawnSync("git", ["-C", root, ...args], { windowsHide: true, encoding: "utf8", maxBuffer: MAX_OUTPUT });
   if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${String(result.stderr).trim().slice(0, 300)}`);
   return result.stdout;
 }
@@ -166,6 +166,15 @@ export function packageReads(root, commit, packageDir) {
     }
   }
   return found;
+}
+
+// Cheap, necessary conditions for a proof. Only the publisher walks both dependency graphs and external imports.
+export function npmStartDifferences(root, head, commit, dirs) {
+  if (!COMMIT.test(head) || !COMMIT.test(commit)) throw new Error("expected two full commit SHAs");
+  for (const dir of dirs) if (!PACKAGE.test(dir)) throw new Error(`not a package folder: ${JSON.stringify(dir)}`);
+  if (head === commit) return [];
+  const files = git(root, ["diff", "--name-only", "-z", "--no-renames", head, commit, "--", ...COUNTING_FILES, ...COUNTING_FOLDERS, ...dirs]);
+  return files.split("\0").filter(Boolean);
 }
 
 /** The first difference that counts between two commits for one package, or null when nothing that counts differs. */
