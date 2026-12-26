@@ -875,7 +875,7 @@
     "rightkit-content-plan": "0.3.0",
     "rightkit-content-proof": "0.1.2",
     "rightkit-content-records": "0.1.0",
-    "rightkit-content-views": "0.1.0",
+    "rightkit-content-views": "0.1.1",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
     "rightkit-context-core": "0.3.0",
@@ -951,7 +951,7 @@
     "rightkit-ingest-protocol": "0.1.0",
     "rightkit-ingest-tauri": "0.1.0",
     "rightkit-instance": "0.2.0",
-    "rightkit-job-queue": "0.6.6",
+    "rightkit-job-queue": "0.6.7",
     "rightkit-launcher": "0.2.4",
     "rightkit-launcher-win": "0.2.2",
     "rightkit-library": "0.3.2",
@@ -975,9 +975,9 @@
     "rightkit-media-gen-models": "0.2.0",
     "rightkit-media-library": "0.1.0",
     "rightkit-media-pipeline": "0.3.0",
-    "rightkit-media-services": "0.3.0",
-    "rightkit-stream-server": "0.1.0",
-    "rightkit-stremio": "0.1.0",
+    "rightkit-media-services": "0.3.1",
+    "rightkit-stream-server": "0.1.1",
+    "rightkit-stremio": "0.1.1",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
     "rightkit-memory-core": "0.3.0",
@@ -1043,7 +1043,7 @@
     "rightkit-sync": "0.4.7",
     "rightkit-sync-keys": "0.1.1",
     "rightkit-sys": "0.1.0",
-    "rightkit-sysmem": "0.1.0",
+    "rightkit-sysmem": "0.1.1",
     "rightkit-system-monitor": "0.3.6",
     "rightkit-tauri-shell": "0.9.1",
     "rightkit-terminal-ui": "0.3.0",
@@ -2315,7 +2315,8 @@
       "0.6.1",
       "0.6.2",
       "0.6.3",
-      "0.6.4"
+      "0.6.4",
+      "0.6.6"
     ],
     "rightkit-jobs": [
       "0.2.1",
@@ -3121,6 +3122,21 @@
       "0.1.0"
     ],
     "rightkit-signal": [
+      "0.1.0"
+    ],
+    "rightkit-sysmem": [
+      "0.1.0"
+    ],
+    "rightkit-stremio": [
+      "0.1.0"
+    ],
+    "rightkit-content-views": [
+      "0.1.0"
+    ],
+    "rightkit-media-services": [
+      "0.3.0"
+    ],
+    "rightkit-stream-server": [
       "0.1.0"
     ]
   }

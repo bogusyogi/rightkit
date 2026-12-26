@@ -95,6 +95,11 @@ pub type TitleHook = Arc<dyn Fn(&str, String) + Send + Sync>;
 
 /// Called with a view key.
 pub type KeyHook = Arc<dyn Fn(&str) + Send + Sync>;
+/// Called with a view key and a boolean state (fullscreen or loading).
+pub type FlagHook = Arc<dyn Fn(&str, bool) + Send + Sync>;
+
+/// Default maximum time a `hide_until_loaded` view waits before revealing progressively.
+pub const DEFAULT_PROGRESSIVE_REVEAL: Duration = Duration::from_millis(1800);
 
 /// Callbacks a view reports through. `on_title` is called on the UI thread, so it must not wait for a lock; the others
 /// are called from the async runtime.
@@ -109,6 +114,10 @@ pub struct ViewHooks {
     pub on_still_running: KeyHook,
     /// A view was closed because its page's process died while it was out of sight. The next `create` makes it anew.
     pub on_gone: KeyHook,
+    /// An HTML5 fullscreen element inside the view entered (`true`) or exited (`false`) fullscreen (Windows WebView2).
+    pub on_fullscreen: FlagHook,
+    /// A non-`about:` document in the view started (`true`) or finished (`false`) loading.
+    pub on_loading: FlagHook,
 }
 
 impl Default for ViewHooks {
@@ -118,7 +127,31 @@ impl Default for ViewHooks {
             on_title: Arc::new(|_, _| {}),
             on_still_running: Arc::new(|_| {}),
             on_gone: Arc::new(|_| {}),
+            on_fullscreen: Arc::new(|_, _| {}),
+            on_loading: Arc::new(|_, _| {}),
         }
+    }
+}
+
+/// Optional cold-open behaviour for [`ContentViews::create_with`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CreateOptions {
+    /// Start the view at `about:blank`, strip host-injected scripts and IPC message handlers before
+    /// navigating to `ViewSpec::url`, and strip popup windows synchronously as they open.
+    pub strip_host_scripts: bool,
+    /// Keep a newly created view hidden until its first non-`about:` page finishes loading (or
+    /// `progressive_reveal` elapses), reporting progress via [`ViewHooks::on_loading`].
+    pub hide_until_loaded: bool,
+    /// Maximum wait before revealing a `hide_until_loaded` view progressively. Defaults to
+    /// [`DEFAULT_PROGRESSIVE_REVEAL`] when `None`.
+    pub progressive_reveal: Option<Duration>,
+}
+
+impl CreateOptions {
+    /// Effective progressive reveal deadline for a `hide_until_loaded` view.
+    pub fn effective_progressive_reveal(self) -> Duration {
+        self.progressive_reveal
+            .unwrap_or(DEFAULT_PROGRESSIVE_REVEAL)
     }
 }
 
@@ -300,6 +333,14 @@ struct Away {
     silenced: HashSet<String>,
     /// Views whose page process died.
     dead: HashSet<String>,
+    /// Newly created views kept hidden until their first page loads (or the progressive deadline fires).
+    cold_loading: HashSet<String>,
+    /// Profile slot (`store_id`) of each open view, by label. Used to avoid `TrySuspend` freezing
+    /// a shared WebView2 profile/site renderer while a sibling view in the same slot is visible.
+    profiles: HashMap<String, [u8; 16]>,
+    /// Parked views left running because a view of the same slot is visible: frozen when the last such view is
+    /// hidden or closed.
+    waiting: HashSet<String>,
 }
 
 impl Away {
@@ -314,6 +355,61 @@ impl Away {
         self.parked.remove(label);
         self.silenced.remove(label);
         self.dead.remove(label);
+        self.cold_loading.remove(label);
+        self.profiles.remove(label);
+        self.waiting.remove(label);
+    }
+
+    /// True when another non-hidden view shares this view's [`ProfileSlot`].
+    fn has_visible_profile_sibling(&self, label: &str) -> bool {
+        let Some(slot) = self.profiles.get(label) else {
+            return false;
+        };
+        self.profiles.iter().any(|(other, other_slot)| {
+            other != label && other_slot == slot && !self.hidden.contains(other)
+        })
+    }
+
+    /// Labels of parked siblings sharing `slot` (excluding `label`), moved from `parked` to `waiting`
+    /// while leaving them hidden, muted, and paused.
+    fn take_parked_profile_siblings(&mut self, label: &str, slot: [u8; 16]) -> Vec<String> {
+        let siblings: Vec<String> = self
+            .profiles
+            .iter()
+            .filter(|(other, other_slot)| {
+                other.as_str() != label
+                    && **other_slot == slot
+                    && self.parked.contains_key(other.as_str())
+            })
+            .map(|(other, _)| other.clone())
+            .collect();
+        for sibling in &siblings {
+            self.parked.remove(sibling);
+            self.waiting.insert(sibling.clone());
+        }
+        siblings
+    }
+
+    /// The waiting views of `slot` no visible view holds awake any more, each parked in a new turn.
+    fn park_waiting(&mut self, slot: [u8; 16]) -> Vec<(String, u64)> {
+        let ready: Vec<String> = self
+            .waiting
+            .iter()
+            .filter(|label| {
+                self.profiles.get(*label) == Some(&slot)
+                    && self.hidden.contains(*label)
+                    && !self.has_visible_profile_sibling(label)
+            })
+            .cloned()
+            .collect();
+        ready
+            .into_iter()
+            .map(|label| {
+                self.waiting.remove(&label);
+                let turn = self.park(&label);
+                (label, turn)
+            })
+            .collect()
     }
 }
 
@@ -337,6 +433,19 @@ impl<R: Runtime> Shared<R> {
         format!("{}{}", self.prefix, key)
     }
 
+    /// Drop what is known of a view that is gone, and freeze the parked siblings it kept awake.
+    fn forget(self: &Arc<Self>, label: &str) {
+        let slot = {
+            let mut away = self.away();
+            let slot = away.profiles.get(label).copied();
+            away.forget(label);
+            slot
+        };
+        if let Some(slot) = slot {
+            self.freeze_waiting(slot);
+        }
+    }
+
     fn turn_of(&self, label: &str) -> Option<u64> {
         self.away().parked.get(label).copied()
     }
@@ -355,17 +464,30 @@ impl<R: Runtime> Shared<R> {
     }
 
     /// Freeze the view under `key`, parked in `turn` and refused `tried` times. Not while it has a popup open (a
-    /// sign-in half way): the popup's closing asks again.
+    /// sign-in half way): the popup's closing asks again. Nor while a sibling view in the same [`ProfileSlot`] is
+    /// visible, so `TrySuspend` never stalls a shared Chromium site renderer or Service Worker: that view's hiding
+    /// or closing asks again.
     fn freeze(self: &Arc<Self>, key: String, turn: u64, tried: usize, closing: Option<&str>) {
         let label = self.label(&key);
         if self.turn_of(&label) != Some(turn) || self.popup_open(&key, closing) {
             return;
         }
+        {
+            let mut away = self.away();
+            if away.has_visible_profile_sibling(&label) {
+                away.waiting.insert(label);
+                return;
+            }
+        }
         let Some(wv) = self.app.get_webview(&label) else {
             return;
         };
         let (asked, told) = (Arc::clone(self), Arc::clone(self));
-        let wanted = move || asked.turn_of(&label) == Some(turn);
+        let wanted = move || {
+            let away = asked.away();
+            away.parked.get(&label).copied() == Some(turn)
+                && !away.has_visible_profile_sibling(&label)
+        };
         let answer = move |frozen: bool| {
             if !frozen {
                 told.refused(key, turn, tried);
@@ -373,6 +495,30 @@ impl<R: Runtime> Shared<R> {
         };
         if let Err(e) = engine::freeze(&wv, wanted, answer) {
             eprintln!("freeze {}: {e}", wv.label());
+        }
+    }
+
+    /// Thaw any parked sibling sharing `slot` before creating or showing `label` so a frozen
+    /// sibling cannot stall the shared profile's renderer or Service Worker. Siblings stay hidden,
+    /// muted, and paused.
+    fn thaw_profile_siblings(&self, label: &str, slot: [u8; 16]) {
+        let siblings = self.away().take_parked_profile_siblings(label, slot);
+        for sibling in siblings {
+            if let Some(wv) = self.app.get_webview(&sibling)
+                && let Err(e) = engine::thaw(&wv)
+            {
+                eprintln!("thaw sibling {sibling}: {e}");
+            }
+        }
+    }
+
+    /// A view of `slot` was hidden or closed: freeze the parked siblings it kept awake.
+    fn freeze_waiting(self: &Arc<Self>, slot: [u8; 16]) {
+        let ready = self.away().park_waiting(slot);
+        for (label, turn) in ready {
+            if let Some(key) = label.strip_prefix(self.prefix.as_str()) {
+                self.freeze(key.to_owned(), turn, 0, None);
+            }
         }
     }
 
@@ -426,7 +572,23 @@ impl<R: Runtime> Shared<R> {
         });
     }
 
-    fn close(&self, key: &str) -> Result<(), String> {
+    /// Reveal a `hide_until_loaded` view if it has not already been revealed or hidden by the host.
+    fn reveal_cold(&self, label: &str) {
+        let should_show = {
+            let mut away = self.away();
+            away.cold_loading.remove(label) && !away.hidden.contains(label)
+        };
+        if should_show && let Some(wv) = self.app.get_webview(label) {
+            if let Err(e) = wv.show() {
+                eprintln!("show {label}: {e}");
+            }
+            if let Err(e) = wv.set_focus() {
+                eprintln!("focus {label}: {e}");
+            }
+        }
+    }
+
+    fn close(self: &Arc<Self>, key: &str) -> Result<(), String> {
         let label = self.label(key);
         // The view goes first: a popup being built meanwhile is then either refused or in the list taken next.
         let view_closed = self
@@ -435,7 +597,7 @@ impl<R: Runtime> Shared<R> {
             .map_or(Ok(()), |wv| wv.close().map_err(|e| e.to_string()));
         backgrounds(&self.backgrounds).remove(&label);
         if view_closed.is_ok() {
-            self.away().forget(&label);
+            self.forget(&label);
         }
         let popups = self.popups.close(key);
         // Every popup is asked to close; the view's failure is reported before the first of theirs.
@@ -515,26 +677,100 @@ impl<R: Runtime> ContentViews<R> {
 
     /// Create the view inside `rect` and show it focused.
     pub fn create(&self, spec: ViewSpec, rect: Rect) -> Result<(), String> {
+        self.create_with(spec, rect, CreateOptions::default())
+    }
+
+    /// Create the view inside `rect` with optional cold-open script stripping and deferred reveal.
+    pub fn create_with(
+        &self,
+        spec: ViewSpec,
+        rect: Rect,
+        opts: CreateOptions,
+    ) -> Result<(), String> {
         let window = self.parent()?;
         let label = self.label(&spec.key);
+        let key = spec.key.clone();
         let background = spec.background;
-        let mut builder = self.builder(spec, label.clone());
+        let profile_slot = spec.profile.store_id;
+        let target_url = spec.url.clone();
+        let mut builder = self.builder(spec, label.clone(), opts.strip_host_scripts);
         if let Some(pair) = background {
             let theme = window.theme().map_err(|e| e.to_string())?;
             builder = builder.background_color(pair.of(theme));
         }
         // Nothing known of an earlier view under this label applies to the new one.
-        self.shared.away().forget(&label);
+        {
+            let mut away = self.shared.away();
+            away.forget(&label);
+            away.profiles.insert(label.clone(), profile_slot);
+            if opts.hide_until_loaded {
+                away.cold_loading.insert(label.clone());
+            }
+        }
+        self.shared.thaw_profile_siblings(&label, profile_slot);
         let webview = window
             .add_child(
                 builder,
                 LogicalPosition::new(rect.x, rect.y),
                 LogicalSize::new(rect.width, rect.height),
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                // A view that never opened must not count as a visible one.
+                self.shared.forget(&label);
+                e.to_string()
+            })?;
+        if opts.hide_until_loaded {
+            if let Err(e) = webview.hide() {
+                eprintln!("hide {label}: {e}");
+            }
+            let loading_hook = self.hooks.on_loading.clone();
+            let loading_key = key.clone();
+            tauri::async_runtime::spawn(async move { loading_hook(&loading_key, true) });
+            let shared_reveal = Arc::clone(&self.shared);
+            let label_reveal = label.clone();
+            let delay = opts.effective_progressive_reveal();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                shared_reveal.reveal_cold(&label_reveal);
+            });
+        }
         let (shared, watched) = (Arc::clone(&self.shared), label.clone());
         if let Err(e) = engine::watch(&webview, move || shared.died(&watched)) {
             eprintln!("watch {label}: {e}");
+        }
+        let fs_hook = self.hooks.on_fullscreen.clone();
+        let fs_key = key.clone();
+        if let Err(e) = engine::watch_fullscreen(&webview, move |full| {
+            let hook = fs_hook.clone();
+            let key = fs_key.clone();
+            tauri::async_runtime::spawn(async move { hook(&key, full) });
+        }) {
+            eprintln!("watch fullscreen {label}: {e}");
+        }
+        if opts.strip_host_scripts {
+            let nav_view = webview.clone();
+            let fallback_view = webview.clone();
+            let fallback_url = target_url.clone();
+            let keep = background.is_some().then_some(PLAIN_PAGE_WHITE);
+            let started = engine::strip_host_scripts(&webview, keep, move |outcome| {
+                if let Err(e) = outcome {
+                    eprintln!("strip host scripts: {e}");
+                }
+                // Spawn off `with_webview` so `navigate` never re-enters a synchronous macOS main-thread lock.
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = nav_view.navigate(target_url) {
+                        eprintln!("navigate clean view: {e}");
+                    }
+                });
+            });
+            if let Err(e) = started {
+                eprintln!("strip host scripts {label}: {e}");
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = fallback_view.navigate(fallback_url) {
+                        eprintln!("navigate fallback view: {e}");
+                    }
+                });
+            }
         }
         match background {
             Some(pair) => {
@@ -573,9 +809,16 @@ impl<R: Runtime> ContentViews<R> {
         });
     }
 
-    fn builder(&self, spec: ViewSpec, label: String) -> WebviewBuilder<R> {
+    fn builder(
+        &self,
+        spec: ViewSpec,
+        label: String,
+        strip_host_scripts: bool,
+    ) -> WebviewBuilder<R> {
         let hooks_title = self.hooks.clone();
+        let hooks_loading = self.hooks.clone();
         let key_title = spec.key.clone();
+        let key_loading = spec.key.clone();
         let guard = Arc::new(Guard {
             app: self.app.clone(),
             key: spec.key,
@@ -587,6 +830,7 @@ impl<R: Runtime> ContentViews<R> {
             popup_prefix: self.config.popup_prefix.clone(),
             max_popups: self.config.max_popups,
             popup_title: spec.popup_title,
+            strip_host_scripts,
             shared: Arc::clone(&self.shared),
         });
         let guard_popup = guard.clone();
@@ -596,7 +840,12 @@ impl<R: Runtime> ContentViews<R> {
         held(&held_labels).remove(&label);
         let shared = Arc::clone(&self.shared);
 
-        let mut builder = WebviewBuilder::new(label, WebviewUrl::External(spec.url))
+        let initial_url = if strip_host_scripts {
+            Url::parse("about:blank").unwrap_or(spec.url)
+        } else {
+            spec.url
+        };
+        let mut builder = WebviewBuilder::new(label, WebviewUrl::External(initial_url))
             .devtools(false)
             .focused(true)
             // macOS 14 and later; a view out of the window is suspended.
@@ -604,12 +853,24 @@ impl<R: Runtime> ContentViews<R> {
             .on_permission_request(|_wv, kind| permission(kind))
             .on_navigation(move |url| guard.before_load(url))
             .on_page_load(move |wv, page| {
+                let tracked = is_page_load_tracked(page.url());
                 if page.event() != PageLoadEvent::Started {
+                    if tracked {
+                        let hook = hooks_loading.on_loading.clone();
+                        let key = key_loading.clone();
+                        tauri::async_runtime::spawn(async move { hook(&key, false) });
+                        shared.reveal_cold(wv.label());
+                    }
                     if held(&held_labels).contains(wv.label()) && wv.eval(PAUSE_MEDIA).is_err() {
                         // A page that cannot be paused must not play unseen.
                         close_later(&guard_page.app, guard_page.view_label.clone());
                     }
                     return;
+                }
+                if tracked {
+                    let hook = hooks_loading.on_loading.clone();
+                    let key = key_loading.clone();
+                    tauri::async_runtime::spawn(async move { hook(&key, true) });
                 }
                 // A page that loads has a process again.
                 shared.away().dead.remove(wv.label());
@@ -636,7 +897,7 @@ impl<R: Runtime> ContentViews<R> {
         if let Some(ua) = spec.user_agent.as_deref() {
             builder = builder.user_agent(ua);
         }
-        if spec.background.is_some() {
+        if spec.background.is_some() && !strip_host_scripts {
             builder = builder.initialization_script(PLAIN_PAGE_WHITE);
         }
         builder
@@ -649,7 +910,16 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(rect.width, rect.height))
             .map_err(|e| e.to_string())?;
-        let silenced = self.shared.away().silenced.contains(wv.label());
+        let (silenced, profile_slot) = {
+            let away = self.shared.away();
+            (
+                away.silenced.contains(wv.label()),
+                away.profiles.get(wv.label()).copied(),
+            )
+        };
+        if let Some(slot) = profile_slot {
+            self.shared.thaw_profile_siblings(wv.label(), slot);
+        }
         engine::thaw(&wv)?;
         if silenced {
             engine::silence(&wv, false)?;
@@ -659,6 +929,7 @@ impl<R: Runtime> ContentViews<R> {
             let mut away = self.shared.away();
             away.hidden.remove(wv.label());
             away.parked.remove(wv.label());
+            away.waiting.remove(wv.label());
             away.silenced.remove(wv.label());
         }
         let pair = backgrounds(&self.shared.backgrounds)
@@ -689,11 +960,17 @@ impl<R: Runtime> ContentViews<R> {
     pub fn hide(&self, key: &str) -> Result<(), String> {
         let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
         wv.hide().map_err(|e| e.to_string())?;
-        let dead = {
+        let (dead, profile_slot) = {
             let mut away = self.shared.away();
             away.hidden.insert(wv.label().to_owned());
-            away.dead.contains(wv.label())
+            (
+                away.dead.contains(wv.label()),
+                away.profiles.get(wv.label()).copied(),
+            )
         };
+        if let Some(slot) = profile_slot {
+            self.shared.freeze_waiting(slot);
+        }
         if dead {
             self.shared.discard(wv.label().to_owned());
         }
@@ -730,7 +1007,11 @@ impl<R: Runtime> ContentViews<R> {
     /// Thaw a suspended view. It stays hidden, silent and paused until it is shown.
     pub fn resume(&self, key: &str) -> Result<(), String> {
         let wv = self.view(key).ok_or_else(|| format!("{key} is not open"))?;
-        self.shared.away().parked.remove(wv.label());
+        {
+            let mut away = self.shared.away();
+            away.parked.remove(wv.label());
+            away.waiting.remove(wv.label());
+        }
         engine::thaw(&wv)
     }
 
@@ -853,8 +1134,15 @@ mod engine {
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2, ICoreWebView2_3,
         ICoreWebView2_8,
     };
-    use webview2_com::{ProcessFailedEventHandler, TrySuspendCompletedHandler};
-    use windows_core::Interface;
+    use webview2_com::{
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler as Added,
+        ContainsFullScreenElementChangedEventHandler, ProcessFailedEventHandler,
+        TrySuspendCompletedHandler,
+    };
+    use windows_core::{BOOL, HSTRING, Interface};
+
+    /// More scripts than a Tauri app registers in one web view.
+    const SCRIPTS: u32 = 64;
 
     /// Hands the view's engine object to `with`, on the view's UI thread.
     fn on_view<R: Runtime>(
@@ -948,6 +1236,91 @@ mod engine {
             }
         })
     }
+
+    /// Calls `on_change` whenever an HTML5 fullscreen element enters or leaves fullscreen inside the view.
+    pub(super) fn watch_fullscreen<R: Runtime>(
+        view: &Webview<R>,
+        on_change: impl Fn(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        on_view(view, move |core| {
+            let Ok(core) = core else {
+                return;
+            };
+            let handler =
+                ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
+                    if let Some(core) = core {
+                        let mut full = BOOL(0);
+                        // SAFETY: live `ICoreWebView2` handed to its own event handler on the UI thread.
+                        if unsafe { core.ContainsFullScreenElement(&mut full) }.is_ok() {
+                            on_change(full.as_bool());
+                        }
+                    }
+                    Ok(())
+                }));
+            let mut token = 0i64;
+            // SAFETY: on the UI thread; the view keeps the handler for its own life.
+            if unsafe { core.add_ContainsFullScreenElementChanged(&handler, &mut token) }.is_err() {
+                eprintln!("a view's fullscreen state cannot be watched");
+            }
+        })
+    }
+
+    /// Disables the host web-message channel and removes host-registered document-created scripts
+    /// synchronously so popups are also clean before `window.open` navigates them.
+    pub(super) fn strip_host_scripts<R: Runtime>(
+        view: &Webview<R>,
+        keep: Option<&'static str>,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Result<(), String> {
+        on_view(view, move |core| {
+            let Ok(page) = core else {
+                done(Err("CoreWebView2 unavailable".into()));
+                return;
+            };
+            // SAFETY: COM calls on this view's live `ICoreWebView2` on the UI thread.
+            let removed = unsafe {
+                if let Err(e) = page
+                    .Settings()
+                    .and_then(|s| s.SetIsWebMessageEnabled(false))
+                {
+                    done(Err(e.to_string()));
+                    return;
+                }
+                (1..=SCRIPTS)
+                    .filter(|number| {
+                        page.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(
+                            number.to_string(),
+                        ))
+                        .is_ok()
+                    })
+                    .count()
+            };
+            let done_cell = Rc::new(Cell::new(Some(done)));
+            let done_cb = Rc::clone(&done_cell);
+            let checked = Added::create(Box::new(move |added, name: String| {
+                if let Some(cb) = done_cb.take() {
+                    cb(match (added, name.parse::<u32>()) {
+                        (Err(error), _) => Err(error.to_string()),
+                        (Ok(()), Ok(last)) if last <= SCRIPTS && removed > 0 => Ok(()),
+                        (Ok(()), _) => {
+                            Err(format!("{removed} scripts removed, the next is {name}"))
+                        }
+                    });
+                }
+                Ok(())
+            }));
+            // SAFETY: on the UI thread; WebView2 owns the completion handler until invoked.
+            if let Err(e) = unsafe {
+                page.AddScriptToExecuteOnDocumentCreated(
+                    &HSTRING::from(keep.unwrap_or("")),
+                    &checked,
+                )
+            } && let Some(cb) = done_cell.take()
+            {
+                cb(Err(e.to_string()));
+            }
+        })
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -998,6 +1371,69 @@ mod engine {
     ) -> Result<(), String> {
         Ok(())
     }
+
+    /// `WKWebView` handles HTML5 fullscreen in its own borderless fullscreen window on macOS.
+    pub(super) fn watch_fullscreen<R: Runtime>(
+        _view: &Webview<R>,
+        _on_change: impl Fn(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Removes host-injected user scripts and the `ipc` message handler from the view's
+    /// `WKUserContentController`, optionally re-adding `keep` at document start for the main frame.
+    pub(super) fn strip_host_scripts<R: Runtime>(
+        view: &Webview<R>,
+        keep: Option<&'static str>,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Result<(), String> {
+        use objc2::runtime::AnyClass;
+        use std::ffi::CString;
+
+        view.with_webview(move |platform| {
+            // SAFETY: on the main thread, `controller()` is the view's live `WKUserContentController`.
+            let controller = unsafe { platform.controller().cast::<AnyObject>().as_ref() };
+            let Some(controller) = controller else {
+                done(Err("content controller is missing".into()));
+                return;
+            };
+            // SAFETY: `WKUserContentController`, `NSString`, and `WKUserScript` are AppKit/WebKit
+            // Foundation classes invoked on the main thread with exact selector signatures.
+            unsafe {
+                let () = msg_send![controller, removeAllUserScripts];
+                if let Some(ns_string_cls) = AnyClass::get(c"NSString") {
+                    let ipc_name: *mut AnyObject =
+                        msg_send![ns_string_cls, stringWithUTF8String: c"ipc".as_ptr()];
+                    if !ipc_name.is_null() {
+                        let () = msg_send![controller, removeScriptMessageHandlerForName: ipc_name];
+                    }
+                    if let Some(source) = keep
+                        && let Ok(c_src) = CString::new(source)
+                        && let Some(script_cls) = AnyClass::get(c"WKUserScript")
+                    {
+                        let ns_src: *mut AnyObject =
+                            msg_send![ns_string_cls, stringWithUTF8String: c_src.as_ptr()];
+                        if !ns_src.is_null() {
+                            let alloc: *mut AnyObject = msg_send![script_cls, alloc];
+                            // WKUserScriptInjectionTimeAtDocumentStart = 0; forMainFrameOnly = true.
+                            let script: *mut AnyObject = msg_send![
+                                alloc,
+                                initWithSource: ns_src,
+                                injectionTime: 0isize,
+                                forMainFrameOnly: true
+                            ];
+                            if !script.is_null() {
+                                let () = msg_send![controller, addUserScript: script];
+                                let () = msg_send![script, release];
+                            }
+                        }
+                    }
+                }
+            }
+            done(Ok(()));
+        })
+        .map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -1026,6 +1462,22 @@ mod engine {
     ) -> Result<(), String> {
         Ok(())
     }
+
+    pub(super) fn watch_fullscreen<R: Runtime>(
+        _view: &Webview<R>,
+        _on_change: impl Fn(bool) + Send + 'static,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub(super) fn strip_host_scripts<R: Runtime>(
+        _view: &Webview<R>,
+        _keep: Option<&'static str>,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Result<(), String> {
+        done(Ok(()));
+        Ok(())
+    }
 }
 
 /// What a view and every popup opened from it are held to.
@@ -1040,6 +1492,7 @@ struct Guard<R: Runtime> {
     popup_prefix: String,
     max_popups: usize,
     popup_title: String,
+    strip_host_scripts: bool,
     shared: Arc<Shared<R>>,
 }
 
@@ -1143,6 +1596,16 @@ impl<R: Runtime> Guard<R> {
             // Messages ran during the build, so the view may be gone: its popup must not outlive it.
             Ok(window) => {
                 if self.app.get_webview(&self.view_label).is_some() && build.commit(label) {
+                    if self.strip_host_scripts
+                        && let Some(popup_wv) = self.app.get_webview(window.label())
+                        && let Err(e) = engine::strip_host_scripts(&popup_wv, None, |res| {
+                            if let Err(err) = res {
+                                eprintln!("strip popup host scripts: {err}");
+                            }
+                        })
+                    {
+                        eprintln!("strip popup host scripts: {e}");
+                    }
                     // A view parked while it was signing in is frozen once this window has gone.
                     let shared = Arc::clone(&self.shared);
                     let (key, opener) = (self.key.clone(), self.view_label.clone());
@@ -1231,6 +1694,11 @@ fn permission(kind: PermissionKind) -> PermissionResponse {
 
 fn allows_download(event: &DownloadEvent<'_>) -> bool {
     !matches!(event, DownloadEvent::Requested { .. })
+}
+
+/// Whether `url` should emit [`ViewHooks::on_loading`] transitions and trigger cold reveal.
+fn is_page_load_tracked(url: &Url) -> bool {
+    url.scheme() != "about"
 }
 
 /// Whether `url` passes the caller's rule. `about:` carries no content of its own. A `blob:` page
@@ -1405,5 +1873,70 @@ mod tests {
         assert!(!permits("blob:http://a.example/0b1c"));
         assert!(!permits("blob:null/0b1c"));
         assert!(!permits("blob:blob:https://a.example/0b1c"));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn create_options_defaults_and_page_load_tracking() {
+        let defaults = CreateOptions::default();
+        assert!(!defaults.strip_host_scripts);
+        assert!(!defaults.hide_until_loaded);
+        assert_eq!(
+            defaults.effective_progressive_reveal(),
+            DEFAULT_PROGRESSIVE_REVEAL
+        );
+
+        let custom = CreateOptions {
+            strip_host_scripts: true,
+            hide_until_loaded: true,
+            progressive_reveal: Some(Duration::from_millis(900)),
+        };
+        assert_eq!(
+            custom.effective_progressive_reveal(),
+            Duration::from_millis(900)
+        );
+        assert!(!is_page_load_tracked(&Url::parse("about:blank").unwrap()));
+        assert!(!is_page_load_tracked(&Url::parse("about:srcdoc").unwrap()));
+        assert!(is_page_load_tracked(
+            &Url::parse("https://example.com/").unwrap()
+        ));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn shared_profile_sibling_blocks_freeze_until_all_siblings_hidden() {
+        let mut away = Away::default();
+        let shared = store_id("google");
+        let other = store_id("prime");
+        away.profiles.insert("svc-yt".into(), shared);
+        away.profiles.insert("svc-ytm".into(), shared);
+        away.profiles.insert("svc-prime".into(), other);
+
+        // Parking yt while ytm is visible must see the visible shared-profile sibling.
+        away.hidden.insert("svc-yt".into());
+        away.park("svc-yt");
+        assert!(away.has_visible_profile_sibling("svc-yt"));
+        assert!(!away.has_visible_profile_sibling("svc-prime"));
+
+        // Showing ytm takes any parked shared-profile sibling out of `parked` for thaw.
+        assert_eq!(
+            away.take_parked_profile_siblings("svc-ytm", shared),
+            vec!["svc-yt".to_string()]
+        );
+        assert!(!away.parked.contains_key("svc-yt"));
+        assert!(away.park_waiting(shared).is_empty());
+
+        // Once both shared-profile siblings are hidden, freezing is safe again.
+        away.hidden.insert("svc-ytm".into());
+        assert!(!away.has_visible_profile_sibling("svc-yt"));
+        assert!(!away.has_visible_profile_sibling("svc-ytm"));
+
+        // The view that was woken for its sibling is parked again, once, in a new turn.
+        assert!(away.park_waiting(other).is_empty());
+        let parked = away.park_waiting(shared);
+        assert_eq!(parked.len(), 1);
+        assert_eq!(parked[0].0, "svc-yt");
+        assert_eq!(away.parked.get("svc-yt"), Some(&parked[0].1));
+        assert!(away.park_waiting(shared).is_empty());
     }
 }

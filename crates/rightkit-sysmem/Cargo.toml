@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-sysmem"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Safe API over the platform memory calls: return free allocator pages to the OS, read physical memory on Windows, and find a window's monitor colour profile."

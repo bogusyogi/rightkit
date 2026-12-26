@@ -8,6 +8,9 @@ use url::Url;
 use crate::streams::random_id;
 use crate::{candidate_view, classify_stream, Candidate, Result, StremioError};
 
+/// A limit for [`Candidates::make_room`] that bounds the memory repeated listings hold.
+pub const DEFAULT_CANDIDATES_CAP: usize = 1000;
+
 /// A listed stream: what it plays, the add-on's own stream record and the add-on that listed it.
 pub struct Listed {
     pub candidate: Candidate,

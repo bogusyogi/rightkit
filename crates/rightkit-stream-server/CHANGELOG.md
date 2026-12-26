@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- Additive: the feature `server` holds the sidecar itself (`server::main`, `ServerLimits`), from the Stream app. Off by default.
+- Changed from the app: an open that fails, is refused or runs out of time removes the torrent only when no lease and no other open holds it; before, a refused reopen deleted a file that was playing.
+- Changed from the app: a file the disk has no room for is refused with the code `no_space`, not `open_failed`; the application chooses how much stays free (`keep_free_bytes`); a file that is already playing is not asked for its room again.
+- Loopback connections send without delay (`TCP_NODELAY`) and copy through a 256 KiB buffer.
+
 ## 0.1.0
 
 - `StreamServer`, the sidecar supervisor and lease client, from the Stream app. Written, not compiled.

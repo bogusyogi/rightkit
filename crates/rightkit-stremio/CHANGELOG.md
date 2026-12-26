@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 (unpublished)
+## 0.1.1
+
+- Additive: `MetaCache`, a bounded cache of item metadata that drops the oldest entry, with `DEFAULT_META_CACHE_CAP`; and `DEFAULT_CANDIDATES_CAP` for `Candidates::make_room`. From the Stream app.
+
+## 0.1.0
 
 - A session key the credential store cannot keep is never written to a file: that sign-in lasts this run and `Account::session_only` says so. Sign-in holds its lock over both writes and puts the old key back when the record cannot be written.
 - Errors and `Debug` output name hosts only. Unsupported streams carry reason codes. A manifest preview bounds its texts, drops control and direction characters and takes a logo only on public https; `shown` is that cleaning, for names the app lists, and a candidate view uses it.

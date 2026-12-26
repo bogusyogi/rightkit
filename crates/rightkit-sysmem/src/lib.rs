@@ -51,6 +51,59 @@ pub fn total_physical_memory() -> Option<u64> {
     }
 }
 
+/// How short of memory the system says it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemoryPressure {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// The system's memory pressure now. macOS reports its own level. Windows has no such level, so it
+/// is read from the memory in use: `Warning` from 88 % used or under 1.5 GiB free, `Critical` from
+/// 94 % used or under 768 MiB free. `None` elsewhere, or when the call fails.
+pub fn memory_pressure() -> Option<MemoryPressure> {
+    #[cfg(windows)]
+    {
+        windows::status().map(|status| used_memory_pressure(status.memory_load, status.avail_phys))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::pressure_level().map(level_pressure)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// Whether the system is short of memory (`Warning` or `Critical`); `false` when it cannot be told.
+pub fn is_memory_low() -> bool {
+    memory_pressure().is_some_and(|pressure| pressure >= MemoryPressure::Warning)
+}
+
+#[cfg(any(windows, test))]
+fn used_memory_pressure(percent_used: u32, free_bytes: u64) -> MemoryPressure {
+    const MIB: u64 = 1024 * 1024;
+    if percent_used >= 94 || free_bytes < 768 * MIB {
+        MemoryPressure::Critical
+    } else if percent_used >= 88 || free_bytes < 1536 * MIB {
+        MemoryPressure::Warning
+    } else {
+        MemoryPressure::Normal
+    }
+}
+
+/// `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
+#[cfg(any(target_os = "macos", test))]
+fn level_pressure(level: i32) -> MemoryPressure {
+    match level {
+        4.. => MemoryPressure::Critical,
+        2..=3 => MemoryPressure::Warning,
+        _ => MemoryPressure::Normal,
+    }
+}
+
 /// The path of the ICC profile Windows has assigned to the monitor the calling thread's main window
 /// is on (the primary monitor when it has none), through the same colour-management settings as
 /// Settings ▸ Display ▸ Color management. Call it on the thread that owns the window. `None` off
@@ -252,11 +305,11 @@ mod windows_display {
 mod windows {
     /// `MEMORYSTATUSEX` (sysinfoapi.h).
     #[repr(C)]
-    struct MemoryStatusEx {
+    pub struct MemoryStatusEx {
         length: u32,
-        memory_load: u32,
+        pub memory_load: u32,
         total_phys: u64,
-        avail_phys: u64,
+        pub avail_phys: u64,
         total_page_file: u64,
         avail_page_file: u64,
         total_virtual: u64,
@@ -271,6 +324,10 @@ mod windows {
     }
 
     pub fn total_physical() -> Option<u64> {
+        status().map(|status| status.total_phys)
+    }
+
+    pub fn status() -> Option<MemoryStatusEx> {
         let mut status = MemoryStatusEx {
             length: u32::try_from(std::mem::size_of::<MemoryStatusEx>()).ok()?,
             memory_load: 0,
@@ -287,7 +344,7 @@ mod windows {
         // (`repr(C)`) struct whose `length` holds its size as the API requires, and keeps no
         // pointer after returning. A zero return means failure; then we report nothing.
         let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
-        (ok != 0 && status.total_phys > 0).then_some(status.total_phys)
+        (ok != 0 && status.total_phys > 0).then_some(status)
     }
 }
 
@@ -298,6 +355,15 @@ mod macos {
         /// libSystem malloc: release free memory of `zone` (all zones when null) back to the
         /// system, up to `goal` bytes (0 = as much as possible). Returns the bytes released.
         fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        /// libSystem: copies the value named by `name` into `old` (at most `*old_len` bytes, updated to
+        /// the bytes written); sets nothing when `new` is null. Zero on success.
+        fn sysctlbyname(
+            name: *const std::ffi::c_char,
+            old: *mut std::ffi::c_void,
+            old_len: *mut usize,
+            new: *mut std::ffi::c_void,
+            new_len: usize,
+        ) -> std::ffi::c_int;
     }
 
     pub fn release() -> usize {
@@ -307,5 +373,57 @@ mod macos {
         // memory we own, takes no pointers we must keep alive, and has no failure mode beyond
         // releasing 0 bytes.
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+    }
+
+    pub fn pressure_level() -> Option<i32> {
+        let mut level: i32 = 0;
+        let mut size = std::mem::size_of::<i32>();
+        // SAFETY: the name is a NUL-terminated literal. The call writes at most `size` bytes, the size
+        // of `level`, into `level`, a live, exclusively borrowed `i32`, and the count into `size`; it
+        // sets nothing (null `new`) and keeps no pointer.
+        let status = unsafe {
+            sysctlbyname(
+                c"kern.memorystatus_vm_pressure_level".as_ptr(),
+                (&raw mut level).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (status == 0 && size == std::mem::size_of::<i32>()).then_some(level)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    // rk-test: pure
+    #[test]
+    fn either_a_high_use_or_little_free_memory_is_pressure() {
+        assert_eq!(used_memory_pressure(45, 8 * GIB), MemoryPressure::Normal);
+        assert_eq!(used_memory_pressure(88, 8 * GIB), MemoryPressure::Warning);
+        assert_eq!(used_memory_pressure(50, GIB), MemoryPressure::Warning);
+        assert_eq!(used_memory_pressure(94, 8 * GIB), MemoryPressure::Critical);
+        assert_eq!(used_memory_pressure(50, GIB / 2), MemoryPressure::Critical);
+    }
+
+    // rk-test: pure
+    #[test]
+    fn the_macos_levels_are_read_as_the_kernel_numbers_them() {
+        assert_eq!(level_pressure(1), MemoryPressure::Normal);
+        assert_eq!(level_pressure(2), MemoryPressure::Warning);
+        assert_eq!(level_pressure(4), MemoryPressure::Critical);
+    }
+
+    // rk-test: contract
+    #[test]
+    fn the_system_answers_where_it_has_a_call() {
+        assert_eq!(
+            memory_pressure().is_some(),
+            cfg!(any(windows, target_os = "macos"))
+        );
     }
 }

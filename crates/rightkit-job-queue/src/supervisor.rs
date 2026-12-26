@@ -592,6 +592,7 @@ pub struct SupervisorConfig {
     handshake: Option<Arc<HandshakeFn>>,
     launch_frame: Option<Arc<LaunchFrameFn>>,
     defer_start_key: Option<String>,
+    lazy_start: bool,
 }
 
 impl SupervisorConfig {
@@ -627,6 +628,7 @@ impl SupervisorConfig {
             handshake: None,
             launch_frame: None,
             defer_start_key: None,
+            lazy_start: false,
         }
     }
     /// Deliver fresh secrets (for example provider API keys) to every engine generation before it
@@ -705,6 +707,13 @@ impl SupervisorConfig {
     /// default.
     pub fn defer_first_start(mut self, key: impl Into<String>) -> Self {
         self.defer_start_key = Some(key.into());
+        self
+    }
+    /// Boot the engine automatically on the first [`EngineSupervisor::call`] when it has never
+    /// been started yet (`generation == 0`, not shut down). Keeps idle hosts free of a resident
+    /// engine process until work arrives. Off by default.
+    pub fn with_lazy_start(mut self, lazy: bool) -> Self {
+        self.lazy_start = lazy;
         self
     }
     /// Report every abnormal engine exit (not an intentional shutdown) to `observer`, with the
@@ -1480,7 +1489,12 @@ enum StartPlan {
 
 /// Moves `Down` to `Booting` (fresh budget) and reports what the caller must do.
 fn begin_start(sh: &Arc<Shared>) -> StartPlan {
-    let mut g = sh.lock();
+    begin_start_locked(&mut sh.lock())
+}
+
+/// [`begin_start`] for a caller that holds the lock, so nothing (a shutdown) comes between its
+/// own check and the start.
+fn begin_start_locked(g: &mut State) -> StartPlan {
     match g.lifecycle {
         Lifecycle::Ready => StartPlan::Ready,
         Lifecycle::Booting | Lifecycle::Recovering => StartPlan::Wait,
@@ -1644,6 +1658,13 @@ fn ready_shared(sh: &Arc<Shared>) -> JobResult<(Arc<EngineClient>, u64)> {
             Lifecycle::Down => {
                 if g.shutting_down {
                     return Err(JobError::supervisor("down", "engine is shut down"));
+                }
+                if sh.cfg.lazy_start && g.generation == 0 && g.terminal.is_none() {
+                    let plan = begin_start_locked(&mut g);
+                    drop(g);
+                    run_start(sh, plan)?;
+                    g = sh.lock();
+                    continue;
                 }
                 if sh.cfg.restart.mode() == RestartMode::OnDemand && g.on_demand_pending {
                     let now = sh.now();
@@ -4736,5 +4757,26 @@ mod restored_supervisor_e2e_tests {
             assert_eq!(s.unreaped_children(), 0);
             assert_eq!(s.lifecycle(), Lifecycle::Down);
         }
+    }
+
+    // rk-test: contract
+    #[test]
+    fn lazy_start_boots_on_first_call_and_stays_down_before_demand() {
+        let (_d, cfg) = rig("ok");
+        let s = EngineSupervisor::new(cfg.with_lazy_start(true));
+        assert_eq!(s.lifecycle(), Lifecycle::Down);
+        assert_eq!(s.status().generation, 0);
+
+        let reply = s.call("ping", json!({})).expect("first call boots engine");
+        assert!(reply.is_object());
+        assert_eq!(s.lifecycle(), Lifecycle::Ready);
+        assert_eq!(s.status().generation, 1);
+
+        s.shutdown();
+        assert_eq!(s.lifecycle(), Lifecycle::Down);
+        let err = s
+            .call("ping", json!({}))
+            .expect_err("call after shutdown must not resurrect");
+        assert_eq!(err.code, "down");
     }
 }
