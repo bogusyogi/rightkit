@@ -18,16 +18,16 @@ const TARGET = "windows-x86_64";
 const URL_NEW = "https://downloads.example.test/" + KEY;
 const RELEASE_ID = "fixture-1.1.0-aaaaaaaa";
 
-function fixtureR2(dir) {
+function fixtureR2(dir, version = "1.1.0") {
   const file = path.join(dir, "new.exe");
   writeFileSync(file, NEW);
   const object = { bucket: "rightapps-downloads", key: KEY, immutable: false, sha256: sha(NEW), sizeBytes: NEW.length, artifact: { file, sha256: sha(NEW), sizeBytes: NEW.length } };
   const body = {
-    appKey: "fixture", version: "1.1.0", channel: "stable", platform: "windows",
-    manifest: { version: "1.1.0", tier: "patch", notes: "n", pub_date: "2026-12-26T00:00:00.000Z", platforms: { [TARGET]: { signature: "new-signature", url: URL_NEW } } },
+    appKey: "fixture", version, channel: "stable", platform: "windows",
+    manifest: { version, tier: "patch", notes: "n", pub_date: "2026-12-26T00:00:00.000Z", platforms: { [TARGET]: { signature: "new-signature", url: URL_NEW } } },
     artifacts: [], artifactManifest: {},
   };
-  return { app: "fixture", platform: "win", tier: "patch", bucket: "rightapps-downloads", version: "1.1.0", body, objects: [object], route: "/v1/admin/apps/patches" };
+  return { app: "fixture", platform: "win", tier: "patch", bucket: "rightapps-downloads", version, body, objects: [object], route: "/v1/admin/apps/patches" };
 }
 
 function storeR2(plan) {
@@ -36,7 +36,7 @@ function storeR2(plan) {
   const content = new Map([[KEY, { bytes: OLD, etag: '"etag-0"' }]]);
   const store = {
     content, registrations: [], feedDown: false, posted: null,
-    commit() { feedState.version = plan.version; feedState.latest = { tier: "patch", version: plan.version, platforms: { [TARGET]: { signature: "new-signature", url: URL_NEW } } }; },
+    commit(body = plan.body) { feedState.version = body.version; feedState.latest = { tier: "patch", version: body.version, platforms: body.manifest.platforms }; },
     async read(object, backupFile) {
       const item = content.get(object.key);
       if (!item) return null;
@@ -49,6 +49,7 @@ function storeR2(plan) {
       if (previous ? !item || item.etag !== previous.etag : item) throw new Error("precondition failed for " + object.key);
       etags += 1;
       content.set(object.key, { bytes: readFileSync(source.file), etag: `"etag-${etags}"` });
+      if (store.killAfterWrite) { store.killAfterWrite = false; throw new Error("process killed during the rollback"); }
     },
     async publicRead(object) { return store.read(object); },
     async feed() {
@@ -57,7 +58,7 @@ function storeR2(plan) {
     },
     async register(body) {
       store.registrations.push(body.version);
-      return store.onRegister({ attempt: store.registrations.length, commit: () => store.commit() });
+      return store.onRegister({ attempt: store.registrations.length, commit: () => store.commit(body) });
     },
     onRegister: () => { throw new Error("no answer scripted"); },
   };
@@ -150,7 +151,7 @@ test("when the feed cannot be read after a failed POST nothing is changed, the j
   const plan = fixtureR2(dir);
   const store = storeR2(plan);
   store.onRegister = () => { store.feedDown = true; throw status(500); };
-  await assert.rejects(run(plan, store, dir), (error) => /Nothing was changed and the journal is kept/.test(error.message)
+  await assert.rejects(run(plan, store, dir), (error) => /new files are already in place, so the old notice may still stand/.test(error.message)
     && /users may have no working update/.test(error.message)
     && error.message.includes(`right-release publish-update --release ${RELEASE_ID} --platform win --tier patch`));
   assert.deepEqual(store.content.get(KEY).bytes, NEW, "the new bytes are not rolled back when the state is unknown");
@@ -219,6 +220,137 @@ test("a registration that never comes: both looks name the old version, the obje
   await assert.rejects(run(plan, store, dir, { sleep: rec.sleep }), (error) => /two looks/.test(error.message) && /objects were restored/.test(error.message));
   assert.equal(rec.late(), 2, "one look before and one after the rollback");
   assert.deepEqual(store.content.get(KEY).bytes, OLD);
+});
+
+test("a run whose rollback was cut off finds the feed on the new version and finishes, without another POST", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  store.onRegister = () => { throw status(500); };
+  // A kill during the rollback's first write: the old bytes land, the process ends, and the journal stands in phase "restore".
+  const rec = recorder();
+  const file = journalOf(dir);
+  const sleep = async (ms) => {
+    await rec.sleep(ms);
+    if (ms === LATE_LOOK_MS && rec.late() === 1) store.killAfterWrite = true;
+  };
+  await assert.rejects(run(plan, store, dir, { sleep }), (error) => /process killed/.test(error.message));
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).phase, "restore", "the journal stands in phase restore");
+  store.commit();   // a registration lands after the kill
+  assert.deepEqual(store.content.get(KEY).bytes, OLD);
+  store.onRegister = () => { throw new Error("no POST expected"); };
+  const registrationsBefore = store.registrations.length;
+  const result = await run(plan, store, dir, { sleep: recorder().sleep });
+  assert.equal(result.status, "verified");
+  assert.equal(result.lateRegistration, true);
+  assert.deepEqual(store.content.get(KEY).bytes, NEW, "the sealed new objects are put in place, not the old ones restored");
+  assert.equal(store.registrations.length, registrationsBefore);
+  assert.ok(!existsSync(file), "the journal is removed once verified");
+});
+
+// After a rollback that followed an uncertain answer, a watch file keeps the app's last such release under watch: a registration
+// that lands later is found by the next publish command of that app and platform, which looks at the feed first.
+const watchOf = (dir) => path.join(dir, "locks", "fixture-win-patch.watch.json");
+const neverLands = async (plan, store, dir) => {
+  store.onRegister = () => { throw status(500); };
+  await assert.rejects(run(plan, store, dir, { sleep: recorder().sleep }), (error) => /Look again in ten minutes with: right-release publish-update --release fixture-1.1.0-aaaaaaaa --platform win --tier patch/.test(error.message));
+  assert.ok(existsSync(watchOf(dir)), "the watch is kept");
+  assert.ok(!existsSync(journalOf(dir)), "the journal of the rollback is replaced by the watch");
+};
+
+test("a registration that lands after the last late look is found by the next run of the same release, which puts the new files back", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.commit();
+  const registrationsBefore = store.registrations.length;
+  store.onRegister = () => { throw new Error("no POST expected"); };
+  const result = await run(plan, store, dir, { sleep: recorder().sleep });
+  assert.equal(result.status, "already-verified");
+  assert.equal(result.lateRegistration, true);
+  assert.deepEqual(store.content.get(KEY).bytes, NEW, "the new files are put back");
+  assert.equal(store.registrations.length, registrationsBefore, "no POST: the feed already names the new version");
+  assert.ok(!existsSync(watchOf(dir)), "the watch is removed");
+});
+
+test("another release of the app is refused, with the command that finishes the watched release, while the feed names the watched version", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.commit();
+  const registrationsBefore = store.registrations.length;
+  await assert.rejects(run(plan, store, dir, { releaseId: "fixture-1.1.0-bbbbbbbb" }), (error) => /landed after its rollback/.test(error.message)
+    && error.message.includes("right-release publish-update --release fixture-1.1.0-aaaaaaaa"));
+  assert.equal(store.registrations.length, registrationsBefore);
+});
+
+test("another release proceeds while the watch is young, and the watch stays", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.onRegister = ({ commit }) => { commit(); return "reg-other"; };
+  const result = await run(plan, store, dir, { releaseId: "fixture-1.1.0-bbbbbbbb" });
+  assert.equal(result.status, "verified");
+  assert.match(result.watching, /look again in ten minutes/);
+  assert.ok(existsSync(watchOf(dir)), "the watch stays until the feed closes it");
+});
+
+test("a watch the feed has not closed within an hour is dropped, and another release then proceeds", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  const watch = JSON.parse(readFileSync(watchOf(dir), "utf8"));
+  watch.watchSince = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  writeFileSync(watchOf(dir), JSON.stringify(watch, null, 2) + "\n");
+  store.onRegister = ({ commit }) => { commit(); return "reg-other"; };
+  const result = await run(plan, store, dir, { releaseId: "fixture-1.1.0-bbbbbbbb" });
+  assert.equal(result.status, "verified");
+  assert.equal(result.watching, undefined);
+  assert.ok(!existsSync(watchOf(dir)), "the stale watch is closed");
+});
+
+test("the same release's second try within the hour drops its watch and sends its own POST", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.onRegister = ({ commit }) => { commit(); return "reg-2"; };
+  const result = await run(plan, store, dir);
+  assert.equal(result.status, "verified");
+  assert.equal(store.registrations.length, REGISTER_TRIES + 1);
+  assert.ok(!existsSync(watchOf(dir)));
+});
+
+test("a higher release of the app settles a landed watched registration: it proceeds, and the watch closes once it is verified", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.commit();
+  const higher = fixtureR2(dir, "1.2.0");
+  store.onRegister = ({ commit }) => { commit(); return "reg-higher"; };
+  const result = await run(higher, store, dir, { releaseId: "fixture-1.2.0-cccccccc" });
+  assert.equal(result.status, "verified");
+  assert.match(result.settles, /^1\.1\.0, whose registration landed after its rollback, is replaced by 1\.2\.0/);
+  assert.deepEqual(store.content.get(KEY).bytes, NEW);
+  assert.ok(!existsSync(watchOf(dir)), "the watch closes once the higher release is verified");
+});
+
+test("an equal or lower release is refused while the feed names the landed watched version", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.commit();
+  const lower = fixtureR2(dir, "1.0.5");
+  const registrationsBefore = store.registrations.length;
+  await assert.rejects(run(lower, store, dir, { releaseId: "fixture-1.0.5-dddddddd" }), (error) => /landed after its rollback/.test(error.message));
+  assert.equal(store.registrations.length, registrationsBefore);
+  assert.ok(existsSync(watchOf(dir)), "the watch stays");
 });
 
 test("a definite rejection waits for no late look", async () => {

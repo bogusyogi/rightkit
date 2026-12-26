@@ -9,6 +9,13 @@ import { deriveR2S3Credentials, getObject, headObjectMetadata, listKeysUnder, pu
 
 // The store folder of each desktop platform name (the same map as the preflight store probe).
 export const STORE_FOLDERS = Object.freeze({ mac: "mac", win: "windows" });
+// Where each tier's objects live (the same rule as planR2Publication): patch in the downloads bucket under installers/, update in the
+// updates bucket under updates/.
+export const TIER_BUCKET = Object.freeze({ patch: "rightapps-downloads", update: "rightapps-updates" });
+export function storeArea(tier) {
+  if (!TIER_BUCKET[tier]) throw new Error("no store area for tier " + tier);
+  return tier === "patch" ? "installers" : "updates";
+}
 // The user metadata every object of a desktop release carries: the full commit the release was made from.
 export const COMMIT_METADATA = "x-amz-meta-commit";
 import { RIGHT_SUITE_API_ORIGIN, RIGHT_SUITE_PUBLIC_INSTALLER_BASE, RIGHT_SUITE_GATED_ARTIFACT_HOST } from "./suite-api.generated.mjs";
@@ -109,7 +116,7 @@ export function publicationStore(plan, { dryRun, credentials, releaseToken, fetc
     async otherCommit({ version, platform }) {
       const other = { mac: "win", win: "mac" }[platform];
       if (!other) throw new Error("no other desktop system for platform " + platform);
-      const prefix = `${plan.app}/installers/${STORE_FOLDERS[other]}/versions/${version}/`;
+      const prefix = `${plan.app}/${storeArea(plan.tier)}/${STORE_FOLDERS[other]}/versions/${version}/`;
       const [key] = await listKeysUnder({ bucket: plan.bucket, prefix, credentials, fetchImpl });
       if (!key) return { commit: null, reason: `no object of the other system is on the store for ${version}` };
       const stored = await headObjectMetadata({ bucket: plan.bucket, key, credentials, fetchImpl, name: COMMIT_METADATA.slice("x-amz-meta-".length) });

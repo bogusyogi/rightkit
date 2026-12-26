@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,13 @@ test("P195: a step that reaches its deadline aborts the install by name, in ever
   assert.ok(checks.length >= 3, `expected a check after each step, found ${checks.length}`);
 });
 
-test("P195: every nsExec::Exec in the installer template carries a /TIMEOUT", () => {
-  const unbounded = lines.flatMap((line, index) => /\bnsExec::Exec\b/.test(line) && !/\bnsExec::Exec\s+\/TIMEOUT=/.test(line) ? [`${index + 1}: ${line.trim().slice(0, 80)}`] : []);
-  assert.deepEqual(unbounded, [], "these installer steps would wait without a deadline");
+test("P195: every nsExec::Exec in every installer template carries a /TIMEOUT", () => {
+  const dir = path.join(here, "templates");
+  const files = readdirSync(dir).filter((name) => name.endsWith(".nsh"));
+  assert.ok(files.length >= 2, "the templates folder holds the installer templates");
+  for (const name of files) {
+    const text = readFileSync(path.join(dir, name), "utf8").replace(/\r\n/g, "\n");
+    const unbounded = text.split("\n").flatMap((line, index) => /\bnsExec::Exec\b/.test(line) && !/\bnsExec::Exec\s+\/TIMEOUT=/.test(line) ? [`${index + 1}: ${line.trim().slice(0, 80)}`] : []);
+    assert.deepEqual(unbounded, [], `${name}: these installer steps would wait without a deadline`);
+  }
 });

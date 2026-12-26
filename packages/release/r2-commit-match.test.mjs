@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -62,7 +62,7 @@ test("a second system from another commit is refused before anything is written 
 });
 
 test("the store reads the other system's object of the same version by HEAD, and names no commit for an older one", async () => {
-  const plan = { app: "demo", bucket: "rightapps-downloads", objects: [], route: "x" };
+  const plan = { app: "demo", tier: "patch", bucket: "rightapps-downloads", objects: [], route: "x" };
   const key = "demo/installers/windows/versions/1.2.3/demo-setup.exe";
   const found = standInFetch({ listing: listingOf(key), headers: { "x-amz-meta-commit": COMMIT_MAC } });
   const store = publicationStore(plan, { dryRun: false, credentials: CREDENTIALS, releaseToken: null, fetchImpl: found.fetchImpl, commit: COMMIT_WIN });
@@ -111,4 +111,33 @@ test("the signed request covers the commit header: the signature matches an inde
   assert.match(signed.authorization, new RegExp(`SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-meta-commit,`));
   assert.ok(signed.authorization.endsWith(`Signature=${signature}`));
   assert.equal(signed["x-amz-meta-commit"], COMMIT_MAC);
+});
+
+test("a receipt written before the commit was in the identity still matches on a dry run, and names another seal when it differs", async (t) => {
+  const { digestBytes } = await import("./publication-artifacts.mjs");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rk-r2-receipt-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const plan = { app: "demo", platform: "win", tier: "patch", bucket: "rightapps-downloads", version: "0.1.275", body: null, objects: [], route: "x" };
+  const releaseId = `demo-0.1.275-${COMMIT_WIN.slice(0, 8)}`;
+  const sealSha256 = "0".repeat(64);
+  // The identity as the earlier tool wrote it: no commit, and the registration of a release with no body.
+  const oldId = digestBytes(JSON.stringify({ provider: "r2", app: "demo", platform: "win", tier: "patch", bucket: "rightapps-downloads", version: "0.1.275", releaseId, sealSha256, objects: [], route: "x", registration: null }));
+  const store = { feed: async () => [], read: async () => null, write: () => { throw new Error("dry run writes nothing"); }, register: () => { throw new Error("dry run registers nothing"); }, publicRead: async () => null };
+  writeFileSync(path.join(dir, "verified-patch-r2.json"), JSON.stringify({ id: oldId }));
+  const dryRun = (id) => { writeFileSync(path.join(dir, "verified-patch-r2.json"), JSON.stringify({ id })); return publishR2(plan, { store, stateDir: dir, lockDir: dir, releaseId, sealSha256, commit: COMMIT_WIN, dryRun: true, warn: () => {} }); };
+  const result = await dryRun(oldId).catch((error) => error);
+  assert.doesNotMatch(String(result?.message ?? ""), /different seal or route/, "the old receipt matches");
+  const other = await dryRun("f".repeat(64)).catch((error) => error);
+  assert.match(String(other?.message ?? ""), /different seal or route/, "a receipt of another identity is still refused");
+});
+
+test("the other system is read in the tier's own bucket and area: patch under installers/, update under updates/", async () => {
+  for (const [tier, bucket, area] of [["patch", "rightapps-downloads", "installers"], ["update", "rightapps-updates", "updates"]]) {
+    const key = `demo/${area}/windows/versions/1.2.3/demo-setup.exe`;
+    const found = standInFetch({ listing: listingOf(key), headers: { "x-amz-meta-commit": COMMIT_MAC } });
+    const store = publicationStore({ app: "demo", tier, bucket, objects: [], route: "x" }, { dryRun: false, credentials: CREDENTIALS, releaseToken: null, fetchImpl: found.fetchImpl, commit: COMMIT_WIN });
+    assert.deepEqual(await store.otherCommit({ version: "1.2.3", platform: "mac" }), { commit: COMMIT_MAC, key }, tier);
+    assert.equal(found.requests[0].url.searchParams.get("prefix"), `demo/${area}/windows/versions/1.2.3/`, tier);
+    assert.equal(found.requests[1].url.pathname, `/${bucket}/${key}`, tier);
+  }
 });

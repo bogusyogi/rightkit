@@ -64,11 +64,13 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
     const stopped = run("/bin/launchctl", ["bootout", `gui/${uid}/${AGENT_LABEL}`], capture);
     if (stopped.error || stopped.status !== 0) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Could not stop existing signing agent");
     const gone = now() + 10000;
+    let stillLoaded = true;
     while (now() < gone) {
       const still = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
-      if (still.error || still.status !== 0) break;
+      if (still.error || still.status !== 0) { stillLoaded = false; break; }
       sleepMs(100);
     }
+    if (stillLoaded) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "The running signing agent did not stop within 10 s; its files were left in place");
   }
   for (const name of SIGNING_AGENT_RUNTIME_FILES) {
     const target = path.join(paths.runtime, name);

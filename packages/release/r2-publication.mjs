@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { acquireFileLock } from "./ios-lock.mjs";
@@ -80,6 +80,28 @@ async function restore(plan, store, journal, folder) {
   }
 }
 
+// Writes the sealed objects that are not in place yet, then reads every one back: the new files under the names the feed gives.
+async function putSealedObjects(plan, store) {
+  for (const object of plan.objects) {
+    const found = await store.read(object);
+    if (same(found, object)) continue;
+    await store.write(object, object.artifact, found);
+  }
+  for (const object of plan.objects) assert(same(object, await store.read(object)), "unverified upload: " + object.key);
+}
+
+// A watch is closed by the feed after this long without its registration landing.
+export const WATCH_MS = 60 * 60 * 1000;
+const versionParts = (v) => String(v).split(/[-+]/)[0].split(".").map(Number);
+const compareVersions = (a, b) => {
+  const x = versionParts(a), y = versionParts(b);
+  for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+};
+const watchFilesOf = (lockDir, app, platform) => existsSync(lockDir)
+  ? readdirSync(lockDir).filter((name) => name.startsWith(`${app}-${platform}-`) && name.endsWith(".watch.json")).map((name) => path.join(lockDir, name))
+  : [];
+
 export const REGISTER_TRIES = 3;
 // The pause before each late look at the feed, after an answer that did not come: a registration may still be made by then.
 export const LATE_LOOK_MS = 30000;
@@ -103,7 +125,9 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
   const objects = plan.objects.map(({ key, sha256, sizeBytes, immutable }) => ({ key, sha256, sizeBytes, immutable }));
   // Mac and Windows of one version come from one commit: the store's record of this version is read before anything is written.
   if (commit && !dryRun) await checkOtherSystemCommit({ store, commit, platform, version, warn });
-  const identity = { provider: "r2", app, platform, tier, bucket, version, releaseId, sealSha256, ...(commit ? { commit } : {}), objects, route: plan.route };
+  // The commit is not part of the identity: a receipt or journal written before the commit check existed must still match. The
+  // commit is checked against the other system before any write (checkOtherSystemCommit) and is written as object metadata.
+  const identity = { provider: "r2", app, platform, tier, bucket, version, releaseId, sealSha256, objects, route: plan.route };
   const id = digest({ ...identity, registration: body && { ...body, manifest: { ...body.manifest, pub_date: undefined } } });
   const receipt = path.join(stateDir, `verified-${tier}-r2.json`);
   const lane = path.join(lockDir, `${app}-${platform}-${tier}`);
@@ -115,6 +139,33 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       assert(journal.id === id && journal.schema === 1 && /^r2-[a-zA-Z0-9]{6}$/.test(journal.backup) && journal.before?.length === objects.length,
         "another or invalid R2 operation is pending at " + journalFile);
       if (body) body.manifest.pub_date = journal.pubDate;
+    }
+    // Watches: a rollback that followed an uncertain answer left a watch of the app's last such release. Its registration may
+    // have landed since: then the feed is read first and the files are put back by the same release, or the run says which
+    // release must finish. A watch the feed does not close is dropped after an hour, or at once by its own release's second try.
+    let watchRepaired = false;
+    const watching = [];
+    const settledWatches = [];
+    for (const file of watchFilesOf(lockDir, app, platform)) {
+      const watch = read(file);
+      const feedNow = await store.feed();
+      if (checkFeed({ tier: watch.tier, version: watch.version, body: { manifest: { platforms: watch.targets } } }, feedNow)) {
+        if (watch.id === id) {
+          if (dryRun) return { ...identity, status: "would-put-back" };
+          await putSealedObjects(plan, store);
+          rmSync(file, { force: true });
+          watchRepaired = true;
+        } else if (compareVersions(version, watch.version) > 0) {
+          // A higher release replaces the watched one for every user: it proceeds, and the watch is closed once it is verified.
+          settledWatches.push({ file, watch });
+        } else {
+          throw new Error(`the registration of ${watch.version} landed after its rollback, and its files were not put back. Finish that release first, with: ${watch.resume}`);
+        }
+      } else if (watch.id === id || Date.now() - Date.parse(watch.watchSince) > WATCH_MS) {
+        rmSync(file, { force: true });
+      } else {
+        watching.push(watch.version);
+      }
     }
     const feed = await store.feed();
     checkVersion(plan, feed);
@@ -141,7 +192,14 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       save(receipt, { schema: 1, ...identity, id, registrationId, verifiedAt: new Date().toISOString(),
         feed: verifiedFeed.map(({ target, status, latest }) => ({ target, status, anonymousManifestSha256: digest(latest) })) });
       if (journal) rmSync(journalFile);
-      return { ...identity, status: active ? "already-verified" : "verified", ...(journal?.lateRegistration && { lateRegistration: true, note: "the registration arrived after the rollback; the new objects were put back" }) };
+      for (const { file } of settledWatches) rmSync(file, { force: true });
+      return {
+        ...identity,
+        status: active ? "already-verified" : "verified",
+        ...((watchRepaired || journal?.lateRegistration) && { lateRegistration: true, note: "the registration arrived after the rollback; the new objects were put back" }),
+        ...(settledWatches.length && { settles: settledWatches.map(({ watch }) => `${watch.version}, whose registration landed after its rollback, is replaced by ${version} for every user`).join("; ") }),
+        ...(watching.length && { watching: `a registration of ${watching.join(", ")} may still land for ${app} ${platform}; look again in ten minutes with the command of that release` }),
+      };
     };
     if (active) return record(await verifyPublished(plan, store), previous?.id === id ? previous.registrationId : journal?.registrationId);
     if (!journal) {
@@ -167,8 +225,19 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       save(journalFile, journal);
     };
     if (journal.phase === "restore") {
-      await rollback();
-      throw new Error("previous restoration finished, retry the selected release");
+      // A rollback was cut off. The feed is read first: a registration that has landed names the new version, so the sealed
+      // objects go in place, and the run finishes. Only a feed still on the old version restores the old objects.
+      if (body && checkFeed(plan, await store.feed())) {
+        journal.lateRegistration = true;
+        journal.settledByFeed = true;
+        journal.sent = true;
+        await putSealedObjects(plan, store);
+        journal.phase = "verify";
+        save(journalFile, journal);
+      } else {
+        await rollback();
+        throw new Error("previous restoration finished, retry the selected release");
+      }
     }
     if (journal.phase === "upload") {
       try {
@@ -202,7 +271,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       const readFeed = async (error, after) => {
         try { return await store.feed(); }
         catch (readError) {
-          throw new Error(`registration of ${version} gave no answer (${error.message}) and the customer feed cannot be read (${readError.message})${after ? " after the objects were restored. The journal is kept" : ". Nothing was changed and the journal is kept"}. Until the same command is run again, users may have no working update. Run: ${resume}`);
+          throw new Error(`registration of ${version} gave no answer (${error.message}) and the customer feed cannot be read (${readError.message})${after ? " after the objects were restored. The journal is kept" : ". The new files are already in place, so the old notice may still stand. The journal is kept"}. Until the same command is run again, users may have no working update. Run: ${resume}`);
         }
       };
       const putNewObjects = async () => {
@@ -243,7 +312,10 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
             await putNewObjects();
             break;
           }
-          throw new Error(`registration of ${version} gave no answer after ${REGISTER_TRIES} tries and two looks ${LATE_LOOK_MS / 1000} s apart (${error.message}); the feed still names the previous version, so the replaced objects were restored. Run ${resume} to publish again.`);
+          // The journal of this rollback is replaced by a watch: a later run of any release of this app and platform looks at the feed first.
+          save(lane + ".watch.json", { schema: 1, phase: "watch", id, app, platform, tier, version, targets: body.manifest.platforms, resume, watchSince: new Date().toISOString() });
+          rmSync(journalFile, { force: true });
+          throw new Error(`registration of ${version} gave no answer after ${REGISTER_TRIES} tries and two looks ${LATE_LOOK_MS / 1000} s apart (${error.message}); the feed still names the previous version, so the replaced objects were restored. A registration may still land, and then users are served a notice for files that are not there until the new files are put back. Look again in ten minutes with: ${resume}`);
         }
       }
       journal.phase = "verify";

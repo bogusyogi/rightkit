@@ -181,7 +181,7 @@ export async function collectReleasePreflight({
     checks.push(...await lateStopChecks({
       appRoot, repoRoot: releaseSource?.mode === "snapshot" ? releaseSource.checkout : repoRoot, platform, app: config.app, config,
       sealedDir: repoRoot ? path.join(repoRoot, ".right-release", "sealed") : null,
-      freeGb: appRoot ? freeDiskGb(nearestExisting(appRoot) ?? appRoot) : null, deps: lateStopDeps,
+      freeGb: appRoot ? freeDiskGb(nearestExisting(appRoot) ?? appRoot) : null, commit, deps: lateStopDeps,
     }));
   }
   if (!["mac", "win"].includes(platform) || !target) return checks;
