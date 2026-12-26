@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: formatting tables split a cell at an escaped pipe (`\|`), adding an empty column, and rewrote tables written inside code blocks.
+
 ## 0.4.4
 
 - Uses `@rightkit/document-core` 0.4.0.

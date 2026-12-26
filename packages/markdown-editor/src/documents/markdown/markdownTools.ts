@@ -73,11 +73,14 @@ export function insertTableTemplate(rows = 3, cols = 3): string {
 export function formatMarkdownTables(source: string): string {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const out = [...lines];
+  // What a code block holds is its text, not a table of the document.
+  const code = codeBlockLines(lines);
+  const isRow = (i: number): boolean => !code.has(i) && isTableRow(lines[i]);
   for (let i = 0; i < lines.length; i++) {
-    if (!isTableDivider(lines[i])) continue;
-    const start = i > 0 && isTableRow(lines[i - 1]) ? i - 1 : i;
+    if (code.has(i) || !isTableDivider(lines[i])) continue;
+    const start = i > 0 && isRow(i - 1) ? i - 1 : i;
     let end = i;
-    while (end + 1 < lines.length && isTableRow(lines[end + 1])) end++;
+    while (end + 1 < lines.length && isRow(end + 1)) end++;
     const block = lines.slice(start, end + 1);
     const formatted = formatTableBlock(block);
     if (formatted) out.splice(start, block.length, ...formatted);
@@ -171,13 +174,42 @@ function isTableDivider(line: string): boolean {
   return splitTableRow(line).every((cell) => /^:?-{3,}:?$/.test(cell.trim()));
 }
 
+/** The indexes of the lines that open, close or lie inside a fenced code block. */
+function codeBlockLines(lines: string[]): Set<number> {
+  const inside = new Set<number>();
+  let fence: string | null = null;
+  lines.forEach((line, index) => {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      inside.add(index);
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = null;
+    } else if (mark) {
+      inside.add(index);
+      fence = mark;
+    }
+  });
+  return inside;
+}
+
+/** The cells of a row, split at pipes that are not escaped (`\|` is text of its cell). */
 function splitTableRow(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((cell) => cell.trim());
+  const text = line.trim().replace(/^\|/, "");
+  const cells: string[] = [];
+  let cell = "";
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      cell += text[i] + text[i + 1];
+      i += 1;
+    } else if (text[i] === "|") {
+      cells.push(cell);
+      cell = "";
+    } else {
+      cell += text[i];
+    }
+  }
+  // A row closes with a pipe; what follows the last one is a cell only when there is something.
+  if (cell !== "" || cells.length === 0) cells.push(cell);
+  return cells.map((value) => value.trim());
 }
 
 function formatTableBlock(lines: string[]): string[] | null {
