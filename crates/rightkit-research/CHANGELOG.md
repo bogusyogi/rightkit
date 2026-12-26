@@ -11,6 +11,7 @@
 - Security (not compiled): `registrable_domain` reads the host with the `url` crate, so a backslash cannot add an independent source and unicode or percent-encoded spellings count as one host.
 
 - `atomic_write_text` and `atomic_write_json` use `rightkit-fs`'s atomic replace (new dependency): two writers of one file no longer share a temp name, and a failed write leaves no temp file.
+- Saved research query files are written atomically, so a crash cannot leave a half-written query.md. Not compiled.
 
 ## 0.1.2 (unpublished)
 

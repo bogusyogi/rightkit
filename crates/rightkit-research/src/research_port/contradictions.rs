@@ -14,6 +14,11 @@ fn number_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| Regex::new(r"[-+]?\d[\d,]*(?:\.\d+)?%?").expect("valid number regex"))
 }
 
+fn bracket_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| Regex::new(r"\[[^\]]+\]").expect("valid bracket regex"))
+}
+
 fn target(claim: &Value) -> String {
     for key in ["stance_target", "metric"] {
         if let Some(value) = claim.get(key).filter(|value| !value.is_null()) {
@@ -30,9 +35,7 @@ fn target(claim: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_lowercase();
-    let without_brackets = Regex::new(r"\[[^\]]+\]")
-        .expect("valid bracket regex")
-        .replace_all(&text, " ");
+    let without_brackets = bracket_pattern().replace_all(&text, " ");
     let ignored = [
         "this", "that", "with", "from", "than", "into", "does", "have",
     ];

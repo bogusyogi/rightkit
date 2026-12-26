@@ -1,8 +1,6 @@
 //! Faithful Rust port of `src/lib/research-core/*.py` (packet P2-research).
 //!
-//! Owned entirely by this packet. See
-//! `full-P2-research.md` in a session scratch directory for the per-file
-//! port status table.
+//! Owned entirely by this packet. The Python source is `src/lib/research-core/*.py`.
 
 pub mod citecheck;
 pub mod common;

@@ -32,9 +32,9 @@ pub fn is_worker(tool: &str) -> bool {
     name.starts_with("mcp__") && name.split("__").any(|part| WORKER_NAMES.contains(&part))
 }
 
-/// `effects.is_external`. `tool_input` mirrors the Python's
-/// `tool_input.get("command", tool_input.get("cmd", ""))`, accepting either
-/// a plain string or a list of strings joined with spaces.
+/// `effects.is_external`. `command` is the Python's
+/// `tool_input.get("command", tool_input.get("cmd", ""))` as a plain string;
+/// the list form is not supported here.
 pub fn is_external(tool: &str, command: Option<&str>) -> bool {
     let name = normalized(tool);
     if EXTERNAL_NAMES.contains(&name.as_str()) {

@@ -89,7 +89,9 @@ pub fn atomic_write_text(path: &Path, text: &str) -> std::io::Result<()> {
 /// `common.atomic_write_json`: pretty-printed (2-space indent) JSON,
 /// trailing newline. Caller supplies an already-serializable value.
 pub fn atomic_write_json(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default() + "\n";
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
+        + "\n";
     atomic_write_text(path, &text)
 }
 
@@ -97,7 +99,9 @@ pub fn atomic_write_json(path: &Path, value: &serde_json::Value) -> std::io::Res
 pub fn append_jsonl(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
-    let line = serde_json::to_string(value).unwrap_or_default() + "\n";
+    let line = serde_json::to_string(value)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
+        + "\n";
     let mut f = fs::OpenOptions::new()
         .create(true)
         .append(true)
