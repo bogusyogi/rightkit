@@ -105,6 +105,8 @@ pub enum EventSpec {
         phase: EventPhase,
         effect_id: String,
         admitted: bool,
+        /// The gate that refused the step, when one did; a step that failed has none.
+        denied: Option<DenyReason>,
     },
     Stage {
         description: String,
@@ -417,20 +419,18 @@ impl Worker {
             return;
         }
         let Ok(rec) = self.rec.as_mut() else { return };
-        match rec.record_status() {
-            Ok(status) => {
-                if let Some(outcome) = status.outcome {
-                    self.taking = false;
-                    self.helper.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    (self.on_end)(Sealed {
-                        bundle_id: outcome.bundle_id,
-                        dir: outcome.dir,
-                        status: outcome.status,
-                        reason: outcome.reason,
-                    });
-                }
+        // After a transient status error the take is still running, so it stays open.
+        if let Ok(status) = rec.record_status() {
+            if let Some(outcome) = status.outcome {
+                self.taking = false;
+                self.helper.lock().unwrap_or_else(|e| e.into_inner()).take();
+                (self.on_end)(Sealed {
+                    bundle_id: outcome.bundle_id,
+                    dir: outcome.dir,
+                    status: outcome.status,
+                    reason: outcome.reason,
+                });
             }
-            Err(_) => self.taking = false,
         }
     }
 
@@ -479,17 +479,14 @@ impl Worker {
                 phase,
                 effect_id,
                 admitted,
+                denied,
             } => {
                 e.kind = EventKind::Input;
                 e.input_kind = Some(kind);
                 e.phase = Some(phase);
                 e.effect_id = Some(effect_id);
                 e.admitted = Some(admitted);
-                if !admitted {
-                    e.denied = Some(Denied {
-                        reason: DenyReason::PermissionDenied,
-                    });
-                }
+                e.denied = denied.map(|reason| Denied { reason });
             }
             EventSpec::Stage { description } => {
                 e.postcondition = Some(Postcondition {

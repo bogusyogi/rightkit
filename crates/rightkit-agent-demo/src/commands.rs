@@ -108,7 +108,8 @@ pub async fn demo_kill(host: Host<'_>) -> Result<(), CmdError> {
 
 #[tauri::command]
 pub async fn demo_bundle_reveal(host: Host<'_>, name: String) -> Result<(), CmdError> {
-    host.bundle_reveal(&name).map_err(err)
+    let h = host.inner().clone();
+    blocking(move || h.bundle_reveal(&name)).await?.map_err(err)
 }
 
 #[tauri::command]
