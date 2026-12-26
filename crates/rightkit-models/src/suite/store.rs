@@ -1865,6 +1865,14 @@ fn migration_nonce() -> u128 {
         .unwrap_or_else(|_| std::process::id() as u128)
 }
 
+/// Whether `inner` is `outer` or lies in it, with links resolved.
+fn contains(outer: &Path, inner: &Path) -> Result<bool, String> {
+    let real = |path: &Path| {
+        fs::canonicalize(path).map_err(|e| format!("resolve {}: {e}", path.display()))
+    };
+    Ok(real(inner)?.starts_with(real(outer)?))
+}
+
 fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
     for entry in fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))? {
@@ -1872,6 +1880,13 @@ fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
         let path = entry.path();
         let target = dest.join(entry.file_name());
         if path.is_dir() {
+            // A link back to a folder above would be copied into itself without end.
+            if path.is_symlink() && contains(&path, src)? {
+                return Err(format!(
+                    "copy {}: the link points at a folder that holds it",
+                    path.display()
+                ));
+            }
             copy_dir_recursive(&path, &target)?;
         } else {
             fs::copy(&path, &target)
@@ -2144,5 +2159,25 @@ mod retired_target_tests {
             fs::read(destination.join("weights.bin")).unwrap(),
             b"weights"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod copy_dir_tests {
+    use super::copy_dir_recursive;
+
+    #[test]
+    fn a_link_to_a_folder_above_is_refused_and_other_links_are_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::create_dir(dir.path().join("shared")).unwrap();
+        std::fs::write(dir.path().join("shared/weights"), "w").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("shared"), src.join("linked")).unwrap();
+        copy_dir_recursive(&src, &dir.path().join("one")).unwrap();
+        assert!(dir.path().join("one/linked/weights").is_file());
+
+        std::os::unix::fs::symlink(&src, src.join("sub/up")).unwrap();
+        assert!(copy_dir_recursive(&src, &dir.path().join("two")).is_err());
     }
 }
