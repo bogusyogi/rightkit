@@ -170,6 +170,8 @@ fn run(raw: Raw, op: &mut Op, write: bool, deadline: Instant) -> Outcome {
                     let err = io::Error::last_os_error();
                     return match cancel(raw, op) {
                         Outcome::Orphaned => Outcome::Orphaned,
+                        // The transfer finished during the race, so its bytes are reported.
+                        Outcome::Done(n) => Outcome::Done(n),
                         _ => Outcome::Failed(err),
                     };
                 }
