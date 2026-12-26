@@ -2,6 +2,7 @@
 
 ## 0.3.1
 
+- Fixed: files dropped or picked while an earlier batch was still being added were discarded with no message. The batch waits its turn.
 - **Fixed:** the Tauri host sends the preview's open, close, status and control one at a time, so a close cannot overtake an earlier play. Not built or run. (RightKit audit r12 V7)
 
 - **Fixed:** deleting words also removed the footage playing under an unlinked audio copy of the same source. Not built or run. (RightKit audit r12 V1)

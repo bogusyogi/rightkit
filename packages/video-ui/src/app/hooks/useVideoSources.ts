@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { videoAppHost } from "../../host.js";
+import { inTurn } from "../../lib/inTurn.js";
 import { assetUrl } from "../../lib/asset.js";
 import { engineCall, errorMessage, onEngineEvent, revealPath } from "../../lib/engine.js";
 import { mediaKind, useMediaPlaybackId } from "../../lib/mediaAdapters.js";
@@ -204,7 +205,8 @@ export function useVideoSources({ dir, onChanged }: { dir: string; onChanged: (d
     for (const listener of sourceListeners.get(token.dir) ?? []) listener(change);
     try { await onChanged(token.dir); } catch (e) { if (scope.current === token) setError(errorMessage(e)); }
   }, [onChanged]);
-  const importFiles = useCallback((files: string[]) => withAction("import", async (token) => {
+  // A batch dropped or picked while one is being added waits its turn; refused, its files were lost.
+  const importFiles = useCallback((files: string[]) => inTurn(`import:${dir}`, () => withAction("import", async (token) => {
     if (!files.length) return;
     updateWork(dir, (old) => ({ ...old, importing: old.importing + 1 }));
     setError(null);
@@ -226,7 +228,7 @@ export function useVideoSources({ dir, onChanged }: { dir: string; onChanged: (d
       await notifyChanged(token);
       updateWork(dir, (old) => ({ ...old, importing: old.importing - 1 }));
     }
-  }), [dir, notifyChanged, withAction]);
+  })), [dir, notifyChanged, withAction]);
   const importMedia = async () => { const token = scope.current; try { const files = await pickMedia(); if (scope.current === token) return await importFiles(files); } catch (e) { if (scope.current === token) setError(errorMessage(e)); } return false; };
   useEffect(() => {
     const token = scope.current;
