@@ -639,6 +639,8 @@ impl Ledger {
         budget_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ApprovedAudit>> {
+        // SQLite reads a negative LIMIT as no limit, which would load the whole table.
+        let limit = limit.max(0);
         let mut stmt = self.conn.prepare(
             "SELECT seq, at, action, budget_id, actor, detail FROM spend_approved_audit \
              WHERE (?1 IS NULL OR budget_id = ?1) ORDER BY seq DESC LIMIT ?2",

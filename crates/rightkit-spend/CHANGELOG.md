@@ -2,6 +2,9 @@
 
 ## 0.2.5
 
+- Fixed: a negative audit limit returns no rows instead of the whole audit table. Not compiled.
+- Fixed: a store that exists but cannot be stat'd is reported unreadable, not as a new store. Not compiled.
+- Fixed: invoice reconciliation reads only the provider's reservations from SQL. Not compiled.
 - Fixed (not compiled): a project allowance that expires without a final report stays booked at what was granted (billed, cost unknown); it was booked at what had been reported, so real spending was free again.
 
 - Additive, moved from an app, not compiled: `project_budgets::{EngineApproval, Unapproved, APPROVE_REQUEST_METHOD, APPROVE_OUTCOME_METHOD, APPROVE_COMMIT_METHOD}`, the budget command's side of the owner approval; the app words each `Unapproved`. `project-budgets` now also pulls `rightkit-app-cli`.
