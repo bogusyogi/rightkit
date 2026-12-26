@@ -414,8 +414,13 @@ fn package_cli(cwd: &Path, root: &Path, wanted: &NodePackage) -> Option<PathBuf>
                 .ok()
                 .and_then(|v| v["bin"][wanted.bin].as_str().map(str::to_string));
             if let Some(bin) = bin {
+                // Only a program of the package itself: `bin` is text the package wrote.
                 let cli = package.join(bin);
-                if cli.is_file() {
+                let own = std::fs::canonicalize(&package)
+                    .ok()
+                    .zip(std::fs::canonicalize(&cli).ok())
+                    .is_some_and(|(package, cli)| cli.starts_with(package));
+                if own && cli.is_file() {
                     return Some(cli);
                 }
             }

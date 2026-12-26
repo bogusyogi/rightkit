@@ -2,6 +2,7 @@
 
 ## 0.7.16
 
+- Fixed, not compiled: a message on Windows is sent only to a chat the window names by whole words (`Bob` was accepted in the window of `Bobby`); a failed screen capture no longer deletes the file that was at its path.
 - Security (not compiled), Windows: a requested window is addressed only when the requested process owns it.
 - Security (not compiled), Windows: a field whose password flag cannot be read is treated as a password field.
 - Security (not compiled): `origin_of_url`, which decides where a secret may be typed, reads the URL with the `url` crate (new dependency); unicode hosts are now punycode.

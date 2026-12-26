@@ -27,6 +27,9 @@ fn main() -> Result<(), String> {
     let input = required_path(&args, "--input")?;
     let output = required_path(&args, "--output")?;
     let input_file = File::open(&input).map_err(|error| format!("{}: {error}", input.display()))?;
+    if std::fs::canonicalize(&input).ok() == std::fs::canonicalize(&output).ok() {
+        return Err("--input and --output are the same file".into());
+    }
     let output_file =
         File::create(&output).map_err(|error| format!("{}: {error}", output.display()))?;
     let mut writer = BufWriter::new(output_file);

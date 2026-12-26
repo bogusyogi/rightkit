@@ -114,7 +114,8 @@ where
 /// file in between, the bytes written are exactly `value`'s, as before.
 ///
 /// A file that no longer parses is set aside first, as at load. A lock still busy after
-/// [`STORE_LOCK_WAIT`] is an error and nothing is written.
+/// [`STORE_LOCK_WAIT`], a file that cannot be read and changes that cannot be merged are errors, and
+/// nothing is written.
 pub(crate) fn write_shared_store<T>(path: &Path, label: &str, value: &T) -> Result<(), String>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
@@ -127,6 +128,12 @@ where
             .get(path)
             .cloned();
         // Read through `T`, so all three sides are in `T`'s own JSON form and compare exactly.
+        // A file that is there and cannot be read holds changes nobody has seen: nothing is written.
+        if let Err(error) = std::fs::read(path) {
+            if error.kind() != io::ErrorKind::NotFound {
+                return Err(format!("the store on disk could not be read: {error}"));
+            }
+        }
         let theirs =
             load_or_set_aside::<T>(path).and_then(|on_disk| serde_json::to_value(on_disk).ok());
         let merged = match theirs {
@@ -135,8 +142,9 @@ where
                 match serde_json::from_value::<T>(merged) {
                     Ok(merged) => Some(merged),
                     Err(error) => {
-                        tracing::warn!(file = %path.display(), %error, "changes of another process could not be merged into this store; saving this process's copy");
-                        None
+                        return Err(format!(
+                            "changes of another process could not be merged into this store: {error}"
+                        ));
                     }
                 }
             }

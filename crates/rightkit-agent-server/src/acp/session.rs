@@ -35,6 +35,16 @@ pub struct DaemonClient {
 pub(crate) fn require_session_id(session_id: &str) -> Result<(), acp::AcpError> {
     if session_id.trim().is_empty() {
         Err(acp::AcpError::invalid_params("sessionId must not be empty"))
+    } else if session_id == "."
+        || session_id == ".."
+        || session_id
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '?' | '#' | '%') || c.is_control())
+    {
+        // The id becomes one segment of a daemon address and must not be able to name another.
+        Err(acp::AcpError::invalid_params(
+            "sessionId is not a session's id",
+        ))
     } else {
         Ok(())
     }
