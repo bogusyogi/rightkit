@@ -506,7 +506,7 @@ fn lens_plan_for(lens: &str) -> Option<LensPlan> {
         "platform-parity" => LensPlan {
             lens: "platform-parity",
             question: "Does every per-OS branch cover every shipped OS with real behavior (not a stub/Empty/unimplemented!/silent Ok(())) behind a cross-platform claim, with matching per-OS CI coverage?",
-            applicability: Applicability::Conditional("cfg(target_os or usePlatform present"),
+            applicability: Applicability::Conditional("cfg(target_os) or usePlatform present"),
             excerpt_mode: ExcerptMode::Raw,
             report_schema: "audit.lens.platform-parity.v1",
             model_tier: ModelTier::Mechanical,

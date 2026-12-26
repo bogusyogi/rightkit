@@ -282,7 +282,10 @@ fn expired(value: &str, now: Option<&str>) -> bool {
     // Node uses Date.parse.  This accepts the canonical UTC forms used by
     // evidence receipts while remaining dependency-free in the audit crate.
     fn parse(raw: &str) -> Option<i64> {
-        let normalized = raw.strip_suffix('Z').unwrap_or(raw);
+        // UTC only: a time with another offset would be read hours off, so it is refused.
+        let normalized = raw
+            .strip_suffix('Z')
+            .or_else(|| raw.strip_suffix("+00:00"))?;
         let parts = normalized.split(['-', 'T', ':', '.']).collect::<Vec<_>>();
         if parts.len() < 6 {
             return None;
@@ -352,7 +355,14 @@ pub fn validate_refs(refs: Option<&Value>, authority: &Value) -> Vec<String> {
             }
         }
         let path = record.get("path").and_then(Value::as_str);
-        if let (Some(root), Some(path)) = (root, path) {
+        let inside = |path: &str| {
+            Path::new(path)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        };
+        if path.is_some_and(|path| !inside(path)) {
+            errors.push(format!("evidence-path-outside:{reference}"));
+        } else if let (Some(root), Some(path)) = (root, path) {
             let path = Path::new(root).join(path);
             match std::fs::read(path) {
                 Ok(bytes) => {

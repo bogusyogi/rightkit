@@ -63,6 +63,9 @@ mod chrono_like {
                 || bytes.get(4) != Some(&b'-')
                 || bytes.get(7) != Some(&b'-')
                 || bytes.get(10) != Some(&b'T') && bytes.get(10) != Some(&b' ')
+                // UTC only: a time with another offset would be read hours off.
+                || !(value.ends_with('Z') || value.ends_with("+00:00"))
+                || !value.is_ascii()
             {
                 return Err(());
             }

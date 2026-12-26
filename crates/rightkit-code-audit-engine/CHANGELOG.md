@@ -2,6 +2,7 @@
 
 ## 0.2.2
 
+- Fixed, not compiled: a waiver expiry must be an RFC 3339 UTC second; evidence and policy expiry with another UTC offset is refused instead of read hours off; an evidence path outside its root is an error; an obligation called inapplicable without host proof no longer leaves a run complete.
 - **Fixed** (not compiled): a variant ledger with entries and no `matched` count is refused; it closed the gap as if everything matched had been examined.
 
 - **Fixed** (not compiled): tracked source in folders named `target`, `node_modules`, `.audit` or `.legion-cache` is inventoried; it was dropped by name.

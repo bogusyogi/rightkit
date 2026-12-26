@@ -16,6 +16,7 @@ use rightkit_evidence_contracts::{Coverage, ReportStatus, ReportV1, ReportV2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::artifact_evidence::is_rfc3339_utc_second;
 use crate::error::AuditError;
 use crate::execution::ExecutionReport;
 use crate::plan::FrozenPlan;
@@ -235,7 +236,8 @@ impl Waiver {
                 "waiver requires a bound non-empty scope",
             ));
         }
-        if !self.expires_at.ends_with('Z') || !now_rfc3339_utc.ends_with('Z') {
+        // Compared as text below, which orders only times of this one form.
+        if !is_rfc3339_utc_second(&self.expires_at) || !is_rfc3339_utc_second(now_rfc3339_utc) {
             return Err(invalid(
                 format!("{path}.expiresAt"),
                 "waiver expiry and evaluation time must be RFC3339 UTC (...Z)",
@@ -950,7 +952,8 @@ pub fn summarize(profile: AuditProfile, obligations: &[ProductionObligation]) ->
         Completion::Complete
     } else if examined == 0 {
         Completion::NotExamined
-    } else if summary.unmet == 0 && summary.deferred == 0 && summary.waived == 0 {
+    } else if summary.unmet == 0 && summary.deferred == 0 && summary.waived == 0 && all_host_proven
+    {
         Completion::Complete
     } else {
         Completion::Partial
