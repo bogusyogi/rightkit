@@ -328,10 +328,6 @@ impl EngineRuntime {
         Ok(())
     }
 
-    /// Begin the transcribe. Async: the actual decode happens off-thread and
-    /// `finalize_transcript` is called with the result. Returns `Err` only on
-    /// illegal transitions; missing-model failures are reported via the
-    /// `WorkerEvent::StartFailed` channel.
     /// Destination the worker froze at the stop moment (first-write-wins),
     /// carried to the shell so a hands-free stop is delivered where the
     /// user was when they said it, not where focus is when the IPC lands.
@@ -341,6 +337,10 @@ impl EngineRuntime {
         self.focus.lock().captured_target()
     }
 
+    /// Begin the transcribe. Async: the actual decode happens off-thread and
+    /// `finalize_transcript` is called with the result. An illegal transition is
+    /// a no-op that returns `Ok`; missing-model failures are reported via the
+    /// `WorkerEvent::StartFailed` channel.
     pub fn begin_stop(
         &mut self,
         session_id: &str,

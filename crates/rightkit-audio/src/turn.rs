@@ -9,17 +9,22 @@
 //! one. A host that has one implements [`TurnModel`] and passes it to [`TurnTracker::new`].
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 /// Sample rate of the audio a tracker and a model see.
 pub const TURN_RATE: u32 = 16_000;
 /// RMS above which a chunk counts as voiced for [`is_voiced`].
 const VOICED_RMS: f32 = 0.02;
+/// How long a push waits for the model; past it the silence fallback decides.
+const MODEL_DEADLINE: Duration = Duration::from_millis(500);
 
 /// A model of whether a stretch of speech is a finished turn.
 pub trait TurnModel: Send {
     /// Probability from 0 to 1 that the speaker has finished, given the tail of the audio so far
     /// (mono, [`TURN_RATE`], at most [`TurnPolicy::tail_secs`] seconds). An error makes the tracker use
-    /// the silence fallback for this decision.
+    /// the silence fallback for this decision. So does an answer later than 500 ms: the model runs on
+    /// its own thread, never on the audio path.
     fn end_of_turn(&mut self, tail: &[f32]) -> Result<f32, String>;
 }
 
@@ -69,10 +74,44 @@ pub fn is_voiced(chunk: &[f32]) -> bool {
             >= VOICED_RMS
 }
 
+/// Milliseconds as samples at [`TURN_RATE`]: the one conversion every window uses.
+fn ms_to_samples(ms: u32) -> usize {
+    ms as usize * TURN_RATE as usize / 1_000
+}
+
+/// The model's thread: asks go in, answers come out, and at most one ask is unanswered at a time.
+struct ModelWorker {
+    asks: mpsc::Sender<Vec<f32>>,
+    answers: mpsc::Receiver<Result<f32, String>>,
+    /// An ask whose answer has not come back yet.
+    pending: bool,
+}
+
+/// Moves the model onto its own thread; `None` when no thread can start, so silence decides.
+fn spawn_worker(mut model: Box<dyn TurnModel>) -> Option<ModelWorker> {
+    let (asks, ask_rx) = mpsc::channel::<Vec<f32>>();
+    let (answer_tx, answers) = mpsc::channel::<Result<f32, String>>();
+    std::thread::Builder::new()
+        .name("turn-model".into())
+        .spawn(move || {
+            while let Ok(tail) = ask_rx.recv() {
+                if answer_tx.send(model.end_of_turn(&tail)).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some(ModelWorker {
+        asks,
+        answers,
+        pending: false,
+    })
+}
+
 /// Follows one utterance and says when its turn ends.
 pub struct TurnTracker {
     policy: TurnPolicy,
-    model: Option<Box<dyn TurnModel>>,
+    model: Option<ModelWorker>,
     tail: VecDeque<f32>,
     heard_voice: bool,
     silence_samples: usize,
@@ -84,7 +123,7 @@ impl TurnTracker {
     pub fn new(policy: TurnPolicy, model: Option<Box<dyn TurnModel>>) -> Self {
         Self {
             policy,
-            model,
+            model: model.and_then(spawn_worker),
             tail: VecDeque::new(),
             heard_voice: false,
             silence_samples: 0,
@@ -103,10 +142,6 @@ impl TurnTracker {
         self.heard_voice = false;
         self.silence_samples = 0;
         self.asked_at = None;
-    }
-
-    fn ms_to_samples(ms: u32) -> usize {
-        ms as usize * TURN_RATE as usize / 1_000
     }
 
     /// Feed the next chunk (mono, [`TURN_RATE`]) and whether voice activity found speech in it.
@@ -130,15 +165,15 @@ impl TurnTracker {
     }
 
     fn decide(&mut self) -> TurnDecision {
-        let fallback = Self::ms_to_samples(self.policy.fallback_silence_ms);
+        let fallback = ms_to_samples(self.policy.fallback_silence_ms);
         if self.model.is_none() {
             return Self::ended_if(self.silence_samples >= fallback);
         }
-        if self.silence_samples >= Self::ms_to_samples(self.policy.max_silence_ms) {
+        if self.silence_samples >= ms_to_samples(self.policy.max_silence_ms) {
             return TurnDecision::Ended;
         }
-        let first = Self::ms_to_samples(self.policy.ask_after_ms);
-        let step = Self::ms_to_samples(self.policy.ask_every_ms).max(1);
+        let first = ms_to_samples(self.policy.ask_after_ms);
+        let step = ms_to_samples(self.policy.ask_every_ms).max(1);
         let due = match self.asked_at {
             None => self.silence_samples >= first,
             Some(last) => self.silence_samples >= last + step,
@@ -148,14 +183,39 @@ impl TurnTracker {
         }
         self.asked_at = Some(self.silence_samples);
         let tail: Vec<f32> = self.tail.iter().copied().collect();
-        let answer = self
-            .model
-            .as_mut()
-            .map(|model| model.end_of_turn(&tail))
-            .unwrap_or_else(|| Err("no model".to_string()));
+        let answer = self.ask_model(tail);
         match answer {
             Ok(probability) => Self::ended_if(probability >= self.policy.threshold),
             Err(_) => Self::ended_if(self.silence_samples >= fallback),
+        }
+    }
+
+    /// Asks the model on its own thread and waits at most [`MODEL_DEADLINE`]. A late or busy model
+    /// is an error, so the silence fallback decides.
+    fn ask_model(&mut self, tail: Vec<f32>) -> Result<f32, String> {
+        let worker = self.model.as_mut().ok_or_else(|| "no model".to_string())?;
+        // An answer that came back after its deadline frees the model for this ask.
+        while worker.answers.try_recv().is_ok() {
+            worker.pending = false;
+        }
+        if worker.pending {
+            return Err("model still busy".to_string());
+        }
+        worker
+            .asks
+            .send(tail)
+            .map_err(|_| "model stopped".to_string())?;
+        worker.pending = true;
+        match worker.answers.recv_timeout(MODEL_DEADLINE) {
+            Ok(answer) => {
+                worker.pending = false;
+                answer
+            }
+            Err(RecvTimeoutError::Timeout) => Err("model deadline passed".to_string()),
+            Err(RecvTimeoutError::Disconnected) => {
+                worker.pending = false;
+                Err("model stopped".to_string())
+            }
         }
     }
 
@@ -232,7 +292,7 @@ impl BargeInDetector {
             return BargeInDecision::Quiet;
         }
         self.voiced_samples += chunk.len();
-        let needed = self.policy.min_voiced_ms as usize * TURN_RATE as usize / 1_000;
+        let needed = ms_to_samples(self.policy.min_voiced_ms);
         if self.voiced_samples >= needed {
             self.voiced_samples = 0;
             BargeInDecision::Interrupt
@@ -252,7 +312,7 @@ impl FollowUpWindow {
     /// A window that opens when the reply ends and lasts [`BargeInPolicy::follow_up_ms`].
     pub fn open(policy: BargeInPolicy) -> Self {
         Self {
-            remaining_samples: policy.follow_up_ms as usize * TURN_RATE as usize / 1_000,
+            remaining_samples: ms_to_samples(policy.follow_up_ms),
         }
     }
 
@@ -312,5 +372,48 @@ impl TurnScore {
     /// Slowest time to yield; `None` when there are none.
     pub fn worst_yield_ms(&self) -> Option<u32> {
         self.yields_ms.iter().copied().max()
+    }
+}
+
+#[cfg(test)]
+mod model_deadline_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// Answers only after `held` has passed, so a push that waits on it is slow.
+    struct SlowModel {
+        held: Duration,
+    }
+
+    impl TurnModel for SlowModel {
+        fn end_of_turn(&mut self, _tail: &[f32]) -> Result<f32, String> {
+            std::thread::sleep(self.held);
+            Ok(1.0)
+        }
+    }
+
+    #[test]
+    fn a_slow_model_does_not_hold_up_the_audio_path() {
+        let model = SlowModel {
+            held: Duration::from_secs(2),
+        };
+        let mut tracker = TurnTracker::new(TurnPolicy::default(), Some(Box::new(model)));
+        tracker.push(&[0.5f32; 1_600], true);
+        let quiet = [0.0f32; 1_600];
+        let mut decision = TurnDecision::Listening;
+        let mut slowest = Duration::ZERO;
+        for _ in 0..40 {
+            let started = Instant::now();
+            decision = tracker.push(&quiet, false);
+            slowest = slowest.max(started.elapsed());
+            if decision == TurnDecision::Ended {
+                break;
+            }
+        }
+        assert_eq!(decision, TurnDecision::Ended);
+        assert!(
+            slowest < Duration::from_millis(1_500),
+            "a push waited {slowest:?}"
+        );
     }
 }

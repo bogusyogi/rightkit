@@ -185,7 +185,7 @@ pub fn start(runtime: Arc<Mutex<EngineRuntime>>, role: HostRole) -> anyhow::Resu
     let listener = transport::listen(ctx.clone(), &endpoint, stop.clone())
         .map_err(|e| anyhow::anyhow!("speech service endpoint {endpoint}: {e}"))?;
     let pid = std::process::id();
-    files::write_record(
+    if let Err(error) = files::write_record(
         &root,
         &ServiceRecord {
             protocol_major: SERVICE_PROTOCOL_MAJOR,
@@ -198,7 +198,13 @@ pub fn start(runtime: Arc<Mutex<EngineRuntime>>, role: HostRole) -> anyhow::Resu
             endpoint: endpoint.clone(),
             engine_version: engine_version(),
         },
-    )?;
+    ) {
+        // A failed start must stop the accept loop too, as dropping a Service does.
+        stop.store(true, Ordering::SeqCst);
+        ctx.accepting.store(false, Ordering::SeqCst);
+        listener.wake();
+        return Err(error.into());
+    }
     let record = RecordGuard::new(root.clone(), pid);
     tracing::info!(event = "service_listening", ?role, pid, endpoint = %endpoint, "speech service listening");
     if role != HostRole::HeardRightShell {

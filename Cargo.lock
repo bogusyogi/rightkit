@@ -11122,7 +11122,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.9"
+version = "0.4.11"
 dependencies = [
  "block2",
  "cpal",
@@ -12119,7 +12119,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.2"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -12199,7 +12199,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-text-pipeline"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "chrono",
  "iana-time-zone",

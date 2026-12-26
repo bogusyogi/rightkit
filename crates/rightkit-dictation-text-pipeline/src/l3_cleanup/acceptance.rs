@@ -339,6 +339,23 @@ fn output_numeric_values(output: &str) -> Vec<String> {
     values
 }
 
+/// A comma joins digits only as digit grouping: three digits follow it ("1,500"), or groups of two
+/// that end in one of three ("1,50,000").
+fn comma_joins_group(chars: &[char], comma: usize) -> bool {
+    let mut at = comma + 1;
+    loop {
+        let digits = chars[at..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        match digits {
+            3 => return true,
+            2 if chars.get(at + 2) == Some(&',') => at += 3,
+            _ => return false,
+        }
+    }
+}
+
 /// Maximal runs of ASCII digits, tolerating an embedded ',', '.', or ':' only
 /// when both neighbors are digits -- this keeps sentence-final periods and
 /// stray punctuation out of the run while still joining "1,500", "2.1", and
@@ -355,9 +372,12 @@ pub(crate) fn numeric_literals(text: &str) -> Vec<String> {
             let start = i;
             let mut j = i;
             while j < n {
-                if chars[j].is_ascii_digit()
-                    || (matches!(chars[j], ',' | ':') && j + 1 < n && chars[j + 1].is_ascii_digit())
-                {
+                let joins = match chars[j] {
+                    ',' => comma_joins_group(&chars, j),
+                    ':' => j + 1 < n && chars[j + 1].is_ascii_digit(),
+                    digit => digit.is_ascii_digit(),
+                };
+                if joins {
                     j += 1;
                 } else if chars[j] == '.' {
                     let mut next = j + 1;

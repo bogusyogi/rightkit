@@ -39,9 +39,10 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     rightkit_dictation_inference::init_windows_ort()?;
 
-    let mut args = std::env::args();
+    // Raw arguments, so a non-UTF-8 one cannot panic; only the role name is read as text.
+    let mut args = std::env::args_os();
     let _bin = args.next();
-    let first = args.next();
+    let first = args.next().map(|arg| arg.to_string_lossy().into_owned());
     // One-shot roles get no launch frame: they calibrate Parakeet only.
     if matches!(first.as_deref(), Some("calibrate" | "calibrate-route")) {
         rightkit_dictation_inference::engine_paths::pin_parakeet_model_choice(
@@ -55,7 +56,7 @@ pub fn run() -> anyhow::Result<()> {
     if first.as_deref() == Some("calibrate") {
         let pcm = args.next().unwrap_or_default();
         // Explicit option from the shell: `calibrate <pcm> --collect-diagnostics`.
-        let collect_diagnostics = args.any(|arg| arg == "--collect-diagnostics")
+        let collect_diagnostics = args.any(|arg| arg.as_os_str() == "--collect-diagnostics")
             || crate::host::identity()
                 .calibration_diagnostics_env
                 .is_some_and(|name| std::env::var_os(name).is_some());
@@ -133,7 +134,7 @@ pub fn run() -> anyhow::Result<()> {
     }
     if first.as_deref() == Some("calibrate-route") {
         let pcm = args.next().unwrap_or_default();
-        let route = serde_json::from_str(&args.next().unwrap_or_default())?;
+        let route = serde_json::from_str(&args.next().unwrap_or_default().to_string_lossy())?;
         let bytes = std::fs::read(&pcm)?;
         if bytes.len() % 4 != 0 {
             return Err(anyhow::anyhow!("calibration PCM must be f32LE mono"));
@@ -219,7 +220,7 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 fn run_calibration_child(
-    pcm: &str,
+    pcm: &std::ffi::OsStr,
     route: &calibration::CalibrationRoute,
 ) -> calibration::CalibrationAttempt {
     let failed = |status: String| calibration::CalibrationAttempt {
@@ -372,8 +373,9 @@ fn install_launch_frame() -> anyhow::Result<()> {
             && (path.is_relative() || roots.iter().any(|root| path.starts_with(root)))
     };
     if let Some(dir) = &launch.coreml_model_dir {
+        // A relative path would resolve against the engine's working directory, not a root.
         anyhow::ensure!(
-            inside_roots(dir),
+            dir.is_absolute() && inside_roots(dir),
             "launch frame: model directory outside the models roots"
         );
     }

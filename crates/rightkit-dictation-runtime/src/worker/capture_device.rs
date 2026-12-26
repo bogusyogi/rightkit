@@ -97,7 +97,17 @@ impl CaptureDevice {
 
     fn prewarm_open(saved_device: Option<String>) -> Self {
         let capture_prewarm_started = Instant::now();
-        let (stream, route) = match open_capture_paused(saved_device.as_deref()) {
+        // WASAPI's resident path primes the running stream once. The first start
+        // flushes that audio before resuming. Core Audio already opens paused.
+        let opened = if cfg!(target_os = "windows") && crate::resident_capture() {
+            open_capture(saved_device.as_deref()).map(|(stream, route)| {
+                stream.pause();
+                (stream, route)
+            })
+        } else {
+            open_capture_paused(saved_device.as_deref())
+        };
+        let (stream, route) = match opened {
             Ok((c, route)) => {
                 let elapsed_ms = capture_prewarm_started.elapsed().as_millis();
                 let device = route
@@ -490,7 +500,9 @@ impl CaptureDevice {
             );
         }
         if let Some(cap) = self.stream.as_mut().filter(|_| !adopt_warmup) {
-            self.precise = start_attempt.map(|_| cap.begin_precise_epoch());
+            self.precise = super::worker_main::CapturePolicy::current()
+                .needs_epoch(start_attempt)
+                .then(|| cap.begin_precise_epoch());
             if let Err(error) = cap.resume() {
                 // A failed start must not pin subsequent attempts to this
                 // stream; reopen against current permissions/route next time.

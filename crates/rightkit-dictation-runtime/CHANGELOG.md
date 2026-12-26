@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.4
+
+- Hosts can reuse a resident microphone stream across recordings & drain the streaming samples on stop.
+- **Fixed:** a non-UTF-8 command-line argument no longer panics the engine. Not compiled.
+- **Fixed:** a relative `coreml_model_dir` in the launch frame is refused, as the models-root rule says. Not compiled.
+- **Fixed:** a file job waits at most 10 minutes for a dictation to end, then fails. Not compiled.
+- **Fixed:** the IPC server answers `busy` beyond 64 request threads, instead of spawning without limit. Not compiled.
+- **Fixed:** a `ReplaceRecentHistory` payload that does not decode is refused and leaves the recent list as it was. Not compiled.
+- **Fixed:** the diagnostic writer queue is bounded; jobs are dropped when it is full. Not compiled.
+- **Fixed:** a failed speech-service start stops its listener, as dropping the service does. Not compiled.
+- **Fixed:** the panic report logs the thread and location, not the panic message. Not compiled.
+- **Fixed** (not compiled): on macOS, a dictated transform whose selection had moved lost the words; they are now copied to the clipboard, as on Windows.
+
 ## 0.4.2
 
 - When a selection changes during a transform, macOS now copies the result to the clipboard like Windows. Neither platform requests Enter on this fallback. (K-064-1)

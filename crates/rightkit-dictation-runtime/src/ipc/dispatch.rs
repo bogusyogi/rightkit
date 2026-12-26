@@ -278,7 +278,8 @@ pub(crate) fn handle(
             // reply before it sends the key-gated stop. Only a worker that already exists is
             // asked (never spawned). Runs on its own request thread (the runtime lock is held
             // only to fetch the handle), so a busy worker never blocks the read loop.
-            let exact = release_edge.is_some();
+            // A resident stream uses its streaming timeline, not native epoch proof.
+            let exact = release_edge.is_some() && !crate::resident_capture();
             let handle = runtime.lock().existing_worker_handle();
             let status = match handle {
                 Some(handle) => handle
@@ -670,6 +671,9 @@ fn reload_before_file(
     handle: &crate::worker::WorkerHandle,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
+    // A dictation that never ends must not hold the file job forever.
+    const DICTATION_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+    let waited_since = std::time::Instant::now();
     let reply = loop {
         if cancel.load(Ordering::Acquire) {
             return Err(crate::worker::FILE_CANCELLED.to_string());
@@ -680,6 +684,9 @@ fn reload_before_file(
                 // Queued under the lock, so it is ahead of any later recording start.
                 break handle.request_reload_model()?;
             }
+        }
+        if waited_since.elapsed() >= DICTATION_WAIT_LIMIT {
+            return Err("a dictation did not end; the file job was not started".to_string());
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
@@ -798,7 +805,6 @@ pub(crate) fn respond_or_exit(writer: &Arc<Mutex<io::Stdout>>, id: u64, frame: &
     );
 }
 
-/// Requests answered at once with `accepted`; their result is reported as an id-less event.
 type PendingFileMap = std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>;
 
 /// Cancel flags of the file transcriptions this engine is running for the shell, by the id of the
@@ -864,13 +870,14 @@ pub(crate) fn cancel_file_transcription(request_id: &str) -> bool {
     }
 }
 
+/// Requests answered at once with `accepted`; their result is reported as an id-less event.
+/// The capture warm-up is not listed: the read loop answers it before this check.
 pub(crate) fn accepts_immediately(request: &Request) -> bool {
     matches!(
         request,
         Request::StopDictation { .. }
             | Request::CancelDictation { .. }
             | Request::UpdateRecordingContext { .. }
-            | Request::CaptureWarmup { .. }
     )
 }
 
@@ -975,6 +982,10 @@ mod accepted_tests {
             start_attempt: None
         }));
         assert!(!accepts_immediately(&Request::Health));
+        assert!(!accepts_immediately(&Request::CaptureWarmup {
+            start_attempt_id: 1,
+            revoke: false
+        }));
         assert!(!accepts_immediately(&Request::StartDictation {
             session_id: "s".into(),
             recording_target: None,

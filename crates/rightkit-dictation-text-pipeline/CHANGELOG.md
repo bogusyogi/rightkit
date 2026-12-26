@@ -1,14 +1,20 @@
 # Changelog
 
-## 0.3.0 (unpublished)
+## 0.3.2
+
+- Hosts can select the platform dictation prompt, timeout & same-provider backup.
+- Fixed: "rooms 1,2" no longer reads as the number 12; a comma joins digits only as a thousands group. Not compiled.
+- Fixed: a new recording drops the previous window's screen terms at once, not when its own harvest ends. Not compiled.
+- Fixed: skip traces from the L2 and L3 lanes carry their own product level. Not compiled.
+- Context from the macOS Passwords app is no longer sent to cloud cleanup. Not compiled.
+- Until the app first pushes its settings, a language set in the settings file is ignored and recognition uses auto. Not compiled.
+
+## 0.3.0
 
 - **Security** (not compiled): `diagnostics_enabled` follows the app's setting; it was always true, so command events and probe decisions were written with diagnostics off.
-
 - **Security** (not compiled): polish requests and answers are written to disk only while `set_polish_payload_log(true)` (the user's switch, off at every start), in owner-only files; files an earlier version wrote are removed.
-
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `SettingsBlob` and `app_data_root` are in the public API.
 - `host::{configure, HostSetup}`: the app-data root, settings, product terms, wire identity and brand homophone wiring in one call. Moved from a host app. Additive.
-
 - Requires `rightkit-llm` 0.9.0.
 
 ## 0.2.8

@@ -162,6 +162,7 @@ pub fn persist_recognition_route(route: &PersistedRecognitionRoute) -> Result<()
 static CALIBRATION_ROUTE: std::sync::RwLock<Option<(String, String)>> =
     std::sync::RwLock::new(None);
 
+/// Sets this process's calibration route: process-local, not an environment variable.
 pub fn apply_calibration_route_environment(route: &PersistedRecognitionRoute) {
     if let Ok(mut slot) = CALIBRATION_ROUTE.write() {
         *slot = Some((route.encoder_compute.clone(), route.decoder_compute.clone()));
@@ -379,9 +380,9 @@ pub fn asr_decoder_compute() -> String {
     asr_role_compute("decoder")
 }
 
-/// Per-stage compute for the encoder/decoder: the calibration process's env
-/// override, else the route chosen by onboarding or the Developer route test,
-/// else `"inherit"` (the global profile).
+/// Per-stage compute for the encoder/decoder: this process's calibration route,
+/// else the route chosen by onboarding or the Developer route test, else `"inherit"`
+/// (the global profile).
 fn asr_role_compute(role: &str) -> String {
     if let Some(value) = calibration_compute_override(role) {
         return compute_profile(Some(value), "inherit", true);
@@ -478,11 +479,14 @@ pub fn ai_polish_mode() -> String {
 
 /// Recognition language. `"auto"` = Parakeet auto-detect (free). A specific code
 /// = lock Whisper to that language (Pro; the shell already sanitized this to
-/// "auto" for non-Pro before pushing). Pushed setting / on-disk settings, else "auto".
+/// "auto" for non-Pro before pushing). The pushed setting, else "auto".
 pub fn dictation_language() -> String {
+    // Before the first push the on-disk value is not trusted: a language lock is a Pro setting.
+    let Some(blob) = runtime_config() else {
+        return "auto".to_string();
+    };
     // A language change in Settings (pushed via ReplaceEngineConfig) must reach the running engine.
-    load_settings()
-        .dictation_language
+    blob.dictation_language
         .map(|v| v.trim().to_lowercase())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "auto".to_string())

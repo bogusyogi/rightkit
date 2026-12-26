@@ -6241,7 +6241,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.9"
+version = "0.4.11"
 dependencies = [
  "block2",
  "cpal",

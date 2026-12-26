@@ -18,7 +18,7 @@ pub struct MonoAudio {
 /// Read any PCM/float WAV as mono `f32` (multichannel is averaged).
 pub fn read_wav_mono_f32(path: &Path) -> Result<MonoAudio, AudioError> {
     let reader = hound::WavReader::open(path).map_err(wav_err)?;
-    decode_mono_f32(reader, None)
+    decode_mono_f32(reader, None, file_len(path))
 }
 
 /// Read only the first `seconds` of a WAV as mono `f32` (#740). Decoding stops after
@@ -32,15 +32,22 @@ pub fn read_wav_mono_f32_prefix(path: &Path, seconds: f64) -> Result<MonoAudio, 
     }
     let reader = hound::WavReader::open(path).map_err(wav_err)?;
     let frames = (seconds * f64::from(reader.spec().sample_rate)).ceil() as u64;
-    decode_mono_f32(reader, Some(frames))
+    decode_mono_f32(reader, Some(frames), file_len(path))
+}
+
+/// The file's length in bytes (0 when unknown): a sample buffer never reserves more than this.
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
 /// Decode an opened reader to mono `f32`, at most `max_frames` frames when given. The
 /// sample buffer is sized from the header's data length (`reader.len()`, total samples across
-/// channels, capped at the limit), so it is filled in one pass without regrowth.
+/// channels, capped at the limit and at `file_bytes`), so a header that overstates its data
+/// reserves no more than the file holds.
 fn decode_mono_f32<R: std::io::Read>(
     mut reader: hound::WavReader<R>,
     max_frames: Option<u64>,
+    file_bytes: u64,
 ) -> Result<MonoAudio, AudioError> {
     let spec = reader.spec();
     let channels = usize::from(spec.channels.max(1));
@@ -51,7 +58,8 @@ fn decode_mono_f32<R: std::io::Read>(
                 .saturating_mul(channels)
         })
         .unwrap_or(usize::MAX);
-    let mut interleaved: Vec<f32> = Vec::with_capacity((reader.len() as usize).min(limit));
+    let cap = usize::try_from(file_bytes).unwrap_or(usize::MAX);
+    let mut interleaved: Vec<f32> = Vec::with_capacity((reader.len() as usize).min(limit).min(cap));
     match spec.sample_format {
         hound::SampleFormat::Float => {
             for s in reader.samples::<f32>().take(limit) {
@@ -90,7 +98,7 @@ pub fn read_wav_16k_mono(path: &Path) -> Result<Vec<f32>, AudioError> {
             spec.sample_rate, spec.channels
         )));
     }
-    Ok(decode_mono_f32(reader, None)?.samples)
+    Ok(decode_mono_f32(reader, None, file_len(path))?.samples)
 }
 
 /// Write mono `f32` samples as 16-bit PCM (clamped, scaled by 32767).
@@ -145,7 +153,7 @@ mod tests {
 
         let reader = hound::WavReader::open(&path).unwrap();
         assert_eq!(reader.len() as usize, pcm.len());
-        let decoded = decode_mono_f32(reader, None).unwrap();
+        let decoded = decode_mono_f32(reader, None, u64::MAX).unwrap();
         assert_eq!(decoded.samples.len(), pcm.len());
     }
 

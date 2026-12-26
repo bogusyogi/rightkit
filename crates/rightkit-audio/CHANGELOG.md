@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.11
+
+- Hosts can follow the system microphone without automatic headset substitution.
+- **Fixed**: `TurnTracker` runs its model on its own thread and waits at most 500 ms for an answer; past it the silence fallback decides, so a slow model no longer stalls the voice loop. Not compiled.
+- Fixed: a WAV whose header claims more data than the file holds reserves no more sample memory than the file's size. Not compiled.
+
 ## 0.4.9
 
 - Additive, moved from a host, not compiled: `setup::calibration_engine::require_engine`.

@@ -136,8 +136,8 @@ fn open_selected_paused(
         CaptureSession::open_paused(cfg).map_err(|error| capture_open_error(error.to_string()))?;
     if let Some(route) = &route {
         let reason = match (saved_device, route.uses_system_default) {
-            (Some(_), _) => "saved",
-            (None, true) => DefaultInputReason::SystemDefault.as_str(),
+            (_, true) => DefaultInputReason::SystemDefault.as_str(),
+            (Some(_), false) => "saved",
             (None, false) => DefaultInputReason::DefaultHeadsetReplaced.as_str(),
         };
         // Buses & form factors show why a headset was or was not replaced.

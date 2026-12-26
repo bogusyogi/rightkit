@@ -87,11 +87,11 @@ fn install_at(dir: PathBuf, native_capture: NativeCapture) {
     let mut config =
         CrashConfig::new(crash_identity().0, crash_identity().1, dir).with_sink(|report| {
             let field = |name: &str| report.get(name).and_then(|v| v.as_str()).unwrap_or("");
+            // The panic message can carry transcript or key text, so only the place is logged.
             tracing::error!(
-                "sidecar panic thread={} loc={} msg={:?}",
+                "sidecar panic thread={} loc={}",
                 field("thread"),
-                field("location"),
-                field("message")
+                field("location")
             );
         });
     config.native_capture = native_capture;

@@ -91,6 +91,15 @@ fn no_unsupported_numeric_value_accepts_equivalent_spoken_to_written_renderings(
 }
 
 #[test]
+fn a_list_of_numbers_is_not_joined_into_one_value() {
+    assert_eq!(numeric_literals("rooms 1,2"), vec!["1", "2"]);
+    assert_eq!(numeric_literals("about 1,500 users"), vec!["1,500"]);
+    assert_eq!(numeric_literals("about 1,50,000 users"), vec!["1,50,000"]);
+    assert_eq!(numeric_literals("rooms 10,20"), vec!["10", "20"]);
+    assert!(!no_unsupported_numeric_value("rooms 1,2", "12 rooms"));
+}
+
+#[test]
 fn no_unsupported_numeric_value_rejects_a_changed_value() {
     assert!(!no_unsupported_numeric_value("1,500 users", "15,000 users"));
     assert!(!no_unsupported_numeric_value("version 2.1", "version 2.2"));
@@ -499,6 +508,33 @@ fn context_safety_scrubs_secrets_and_keeps_normal_context() {
 }
 
 #[test]
+fn platform_polish_keeps_a_backup_and_uses_the_platform_deadlines() {
+    use super::ops::{platform_attempt_budget, platform_timeouts};
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let text = "é".repeat(1_000);
+    let (win_total, win_cap) = platform_timeouts(&text, true);
+    assert_eq!(win_total, ms(3_500));
+    assert_eq!(win_cap, win_total.mul_f32(0.67));
+    assert_eq!(platform_attempt_budget(ms(100), 1, win_cap, true), win_cap);
+    let (mac_total, mac_cap) = platform_timeouts(&text, false);
+    assert_eq!((mac_total, mac_cap), (ms(5_000), ms(2_500)));
+    assert_eq!(
+        platform_attempt_budget(ms(2_400), 2, mac_cap, false),
+        ms(1_200)
+    );
+    assert_eq!(platform_timeouts(&"z".repeat(4_000), true).0, ms(8_000));
+    for windows in [true, false] {
+        let mut specs = vec![groq_spec_fixture("primary"), groq_spec_fixture("backup")];
+        let (id, body) = super::prompts::platform_prompt(windows);
+        assert!(super::prompts::is_app_prompt_version(id));
+        assert_eq!(body.contains("When \"sorry\" immediately"), !windows);
+        super::lanes::apply_roster_policy(&mut specs, id, true);
+        assert_eq!(specs.len(), 2);
+    }
+}
+
+#[test]
 fn l1_dictation_has_no_same_provider_fallback_but_transforms_keep_it() {
     let roster = || {
         vec![
@@ -593,4 +629,24 @@ fn rejection_rule_names_the_first_failing_acceptance_rule() {
         rejection_rule(input, "We meet at ten tomorrow.", 1_200),
         "lane_filter"
     );
+}
+
+#[test]
+fn macos_passwords_app_context_is_dropped() {
+    let passwords = sanitize_context(&PolishContext {
+        app_name: Some("Passwords".to_string()),
+        field_text: Some("hunter2".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(passwords.app_name, None);
+    assert_eq!(passwords.field_text, None);
+}
+
+#[test]
+fn provider_spec_debug_never_prints_the_key() {
+    let mut spec = groq_spec_fixture("model-x");
+    spec.api_key = "gsk_probe_key_123".to_string();
+    let printed = format!("{spec:?}");
+    assert!(!printed.contains("gsk_probe_key_123"), "{printed}");
+    assert!(printed.contains("model-x"));
 }

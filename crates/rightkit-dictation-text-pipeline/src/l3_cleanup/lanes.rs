@@ -27,9 +27,8 @@ use super::wire::{
     sanitize_context,
 };
 
-// Test-only entry point for the shared transform machinery (provider fallback,
-// circuit breaker, cache). Not reachable from the product — the live lanes are
-// app_polish_outcome / prompt_polish_outcome / summarize_outcome.
+// The shared transform machinery (provider fallback, circuit breaker, cache) that the live
+// lanes below run through transform_outcome: app polish, prompt polish and summarize.
 
 pub fn app_polish_outcome(input: &str, context: &PolishContext) -> CleanupOutcome {
     app_polish_outcome_with_receipts(input, context, None, None)
@@ -118,7 +117,7 @@ where
     N: Fn(&str, &str) -> Option<String>,
     S: Fn(&str, &str),
 {
-    let input = match preflight_input(input) {
+    let input = match preflight_input(input, prompt_version) {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
@@ -151,7 +150,12 @@ where
         let circuit_open = provider_circuit_open(spec.provider);
         if circuit_open && !same_provider_fallback {
             record_skip();
-            trace_skip_with_operation(&operation_id, "provider_circuit_open", "open");
+            trace_skip_with_operation(
+                &operation_id,
+                "provider_circuit_open",
+                "open",
+                prompt_version,
+            );
             last_error = "circuit_open";
             continue;
         }
@@ -161,7 +165,16 @@ where
         // Reserve an equal share for every remaining candidate. This keeps
         // fallback latency useful after a primary timeout without exceeding
         // the operation's hard wall-clock deadline.
-        let attempt_budget = fair_attempt_budget(remaining, attempts_left, budget_cap);
+        let attempt_budget = if super::platform_polish() && is_dictation_lane(prompt_version) {
+            super::ops::platform_attempt_budget(
+                remaining,
+                attempts_left,
+                budget_cap,
+                cfg!(target_os = "windows"),
+            )
+        } else {
+            fair_attempt_budget(remaining, attempts_left, budget_cap)
+        };
         if attempt_budget.is_zero() {
             last_error = "timeout";
             break;
@@ -244,8 +257,8 @@ where
                 );
                 // The request was dispatched and its outcome is uncertain (it may have been
                 // processed and billed): another paid provider is not asked the same question.
-                // The one exception (Adrian, 2026-10-31) is the explicit "prompt" and
-                // "summarize" commands, which must produce output: they get ONE retry on the
+                // The explicit transforms & hosts requesting two-model dictation
+                // permit one retry on the
                 // Groq backup model, the same provider the user already pays.
                 if !failure.may_try_next_provider
                     && !uncertain_retry_on_backup_allowed(&providers, attempt_index, prompt_version)
@@ -289,30 +302,37 @@ where
     }
 }
 
-/// L1 dictation polish is one attempt on the primary route: a rejected or slow
+/// By default L1 dictation polish is one attempt on the primary route: a rejected or slow
 /// answer goes to local L0, never to a second model (that doubled the
 /// stop-to-paste wait). Fallback models stay for the explicit L2 prompt and L3
 /// summary transforms.
 pub(crate) fn limit_roster_for_lane(providers: &mut Vec<ProviderSpec>, prompt_version: &str) {
-    if is_dictation_lane(prompt_version) {
+    apply_roster_policy(providers, prompt_version, super::platform_polish());
+}
+
+pub(crate) fn apply_roster_policy(
+    providers: &mut Vec<ProviderSpec>,
+    prompt_version: &str,
+    platform_polish: bool,
+) {
+    if is_dictation_lane(prompt_version) && !platform_polish {
         providers.truncate(1);
     }
 }
 
 /// After an uncertain failure of attempt `attempt_index`, whether the loop may still run the
-/// next roster entry. Only the explicit L2 `prompt` and L3 `summarize` lanes, and only when that
-/// next entry is the same-provider backup model and the failed attempt was not already a retry.
-/// L1 dictation never reaches this (its roster is one attempt), and every other failure class
-/// keeps the existing rule.
+/// next roster entry. Only one retry on the same provider's backup is eligible.
+/// Ordinary dictation requires explicit opt-in from its host.
 pub(crate) fn uncertain_retry_on_backup_allowed(
     providers: &[ProviderSpec],
     attempt_index: usize,
     prompt_version: &str,
 ) -> bool {
-    let transform_lane =
-        prompt_version == PROMPT_POLISH_VERSION || prompt_version == SUMMARY_PROMPT_VERSION;
+    let allow_backup = prompt_version == PROMPT_POLISH_VERSION
+        || prompt_version == SUMMARY_PROMPT_VERSION
+        || (super::platform_polish() && is_dictation_lane(prompt_version));
     let next = attempt_index + 1;
-    transform_lane
+    allow_backup
         && attempt_index == 0
         && providers
             .get(next)
@@ -416,10 +436,13 @@ pub fn cleanup_enabled() -> bool {
     policy::cleanup_enabled()
 }
 
-pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
+pub(crate) fn preflight_input<'a>(
+    input: &'a str,
+    prompt_version: &'static str,
+) -> Result<&'a str, CleanupOutcome> {
     if input.trim().is_empty() {
         record_skip();
-        trace_skip("empty_input", "closed");
+        trace_skip("empty_input", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "empty_input",
             circuit_open: false,
@@ -427,7 +450,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     if !policy::cleanup_enabled() {
         record_skip();
-        trace_skip("disabled", "closed");
+        trace_skip("disabled", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "disabled",
             circuit_open: false,
@@ -435,7 +458,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     if !policy::cloud_consent() {
         record_skip();
-        trace_skip("missing_consent", "closed");
+        trace_skip("missing_consent", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "missing_consent",
             circuit_open: false,
@@ -443,7 +466,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     if input.chars().count() > max_input_chars() {
         record_skip();
-        trace_skip("input_too_large", "closed");
+        trace_skip("input_too_large", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "input_too_large",
             circuit_open: false,

@@ -3288,7 +3288,7 @@
       "pkId": "PK19",
       "id": "ci/consumers/rightkit-audio/src/main.rs",
       "files": {
-        "Cargo.toml": "e0ec2922abf544580f820b319dc1581eb1841cbf505f3ea87d86d141aa9024d6",
+        "Cargo.toml": "44dff41c01e5ef3c20edf137548c5cf3fc39e15a5b738d4f89fb2a093fbe2d79",
         "README.md": "df869ff38ab41ec3c708dd21b21dd19c0354f5ce3f0a15e75f65f557b6d23b08",
         "src/main.rs": "3137d2e7bfe3964b09dbda3956476a04a316652ea19a81373778e8b786450c87"
       }
@@ -4290,7 +4290,7 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "ae24811255d6e69003584ccd57e72a74712d591d097104dfc5ef13fac0e90bb1",
+        "Cargo.toml": "91d83f2de04502672d05f827bc88d2b095a0ee71f4c466c24cf0fdc9811b8a94",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
@@ -4309,7 +4309,7 @@
       "pkId": "PK147",
       "id": "ci/consumers/rightkit-dictation-text-pipeline/src/main.rs",
       "files": {
-        "Cargo.toml": "59357a625ba26612cbef8c871445121e9752904c6cde7d62d2454a0d67e71604",
+        "Cargo.toml": "279f39b0d018c3c2b570898a73544121ff245a44ddbab8bb56c11a7c0f48b002",
         "README.md": "80247396b7693d90c48ed5c0e13643617271a1083c3c0f30b3892c7874061261",
         "src/main.rs": "b8adb436ff86d623705d8b5a8244f5a334e3593ea689efac365b3760613f4dc3"
       }

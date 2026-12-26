@@ -518,7 +518,10 @@ fn cleanup_skips_oversized_input_before_provider_selection() {
     let _guard = global_state();
     push_config(false, Some(cloud_policy(true)));
     assert!(matches!(
-        preflight_input(&"x".repeat(4_001)),
+        preflight_input(
+            &"x".repeat(4_001),
+            crate::l3_cleanup::prompts::PROMPT_VERSION
+        ),
         Err(CleanupOutcome::Skipped {
             reason: "input_too_large",
             ..
@@ -531,7 +534,10 @@ fn cleanup_skips_oversized_input_before_provider_selection() {
 fn preflight_preserves_nonempty_source_bytes() {
     let _guard = global_state();
     push_config(false, Some(cloud_policy(true)));
-    assert_eq!(preflight_input("  raw source\n").unwrap(), "  raw source\n");
+    assert_eq!(
+        preflight_input("  raw source\n", crate::l3_cleanup::prompts::PROMPT_VERSION).unwrap(),
+        "  raw source\n"
+    );
     push_config(false, None);
 }
 

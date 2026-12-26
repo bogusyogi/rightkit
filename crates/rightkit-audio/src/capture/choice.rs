@@ -89,6 +89,9 @@ pub fn choose_default_input<'a>(
     devices: &'a [DeviceInfo],
     kept_default: Option<&str>,
 ) -> Option<(&'a DeviceInfo, DefaultInputReason)> {
+    if FOLLOW_SYSTEM.load(std::sync::atomic::Ordering::Acquire) {
+        return system_input(devices);
+    }
     choose(devices, kept_default, lid_closed(), input_data_source)
 }
 
@@ -189,8 +192,26 @@ impl Replacement {
 
 static REPLACEMENT: Mutex<Replacement> = Mutex::new(Replacement::new());
 
-/// [`choose_default_input`] with this process's record of failed replacements.
+/// A host may elect to follow the OS input exactly. Set this once at process startup,
+/// before opening the picker, setup meter, calibration or a recording.
+static FOLLOW_SYSTEM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn use_system_default_input() {
+    FOLLOW_SYSTEM.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn system_input(devices: &[DeviceInfo]) -> Option<(&DeviceInfo, DefaultInputReason)> {
+    devices
+        .iter()
+        .find(|device| device.is_default)
+        .map(|device| (device, DefaultInputReason::SystemDefault))
+}
+
+/// Apply the host's input policy and its record of failed replacements.
 pub fn default_input(devices: &[DeviceInfo]) -> Option<(&DeviceInfo, DefaultInputReason)> {
+    if FOLLOW_SYSTEM.load(std::sync::atomic::Ordering::Acquire) {
+        return system_input(devices);
+    }
     REPLACEMENT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -247,6 +268,15 @@ mod tests {
     fn chosen(devices: &[DeviceInfo]) -> (usize, DefaultInputReason) {
         let (device, reason) = choose(devices, None, false, |_| None).expect("a default");
         (device.id, reason)
+    }
+
+    #[test]
+    fn system_policy_keeps_the_selected_headset_even_with_a_built_in_mic() {
+        let devices = [headset(), device(1, BuiltIn, Microphone, false)];
+        let (input, reason) = system_input(&devices).expect("default headset");
+        assert_eq!((input.id, reason), (0, SystemDefault));
+        assert!(system_input(&devices[1..]).is_none());
+        assert_eq!(chosen(&devices), (1, DefaultHeadsetReplaced));
     }
 
     #[test]
