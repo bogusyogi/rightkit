@@ -210,13 +210,13 @@ public final class AppleCredentialStore: Sendable {
     }
 
     /// Explicit user deletion removes both copies. Callers must not use this for a sync toggle.
+    /// Both are attempted; the first failure is returned.
     public func deleteEverywhere(_ account: String) -> Result<Void, AppleCredentialError> {
         guard validAccount(account) else { return .failure(.invalidAccount) }
-        for scope in AppleCredentialScope.allCases {
-            if case let .failure(error) = backend.delete(service: service, account: account, scope: scope) {
-                return .failure(error)
-            }
+        let outcomes = AppleCredentialScope.allCases.map {
+            backend.delete(service: service, account: account, scope: $0)
         }
+        for case let .failure(error) in outcomes { return .failure(error) }
         return .success(())
     }
 

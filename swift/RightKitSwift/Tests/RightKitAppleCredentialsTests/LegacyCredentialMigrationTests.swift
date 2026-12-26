@@ -196,7 +196,8 @@ final class LegacyCredentialMigrationTests: XCTestCase {
         backend.failingWrites = [records]
         try reconciler.write("new", account: "api.one").get()
         backend.failingDeletes = [keys]
-        try remove()
+        XCTAssertThrowsError(try remove()) { XCTAssertEqual($0 as? HostError, HostError(status: -2)) }
+        XCTAssertEqual(reconciler.read("api.one"), "new")
         backend.failingDeletes = []
         try remove()
         XCTAssertFalse(try hasRecord())
