@@ -19,8 +19,13 @@ public struct AgentKeys: Sendable {
         }
     }
 
-    public func remove(_ kind: AgentProviderKind) {
-        core.remove(provider: kind.rawValue)
+    /// Throws when the key may still be stored.
+    public func remove(_ kind: AgentProviderKind) throws {
+        do {
+            try core.remove(provider: kind.rawValue)
+        } catch let error as LLMAgentKeyError {
+            throw AgentError.notReady(error.message)
+        }
     }
 
     public func read(_ kind: AgentProviderKind) -> String? {
