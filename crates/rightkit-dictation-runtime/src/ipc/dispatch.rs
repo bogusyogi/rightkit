@@ -670,6 +670,9 @@ fn reload_before_file(
     handle: &crate::worker::WorkerHandle,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
+    // A dictation that never ends must not hold the file job forever.
+    const DICTATION_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+    let waited_since = std::time::Instant::now();
     let reply = loop {
         if cancel.load(Ordering::Acquire) {
             return Err(crate::worker::FILE_CANCELLED.to_string());
@@ -680,6 +683,9 @@ fn reload_before_file(
                 // Queued under the lock, so it is ahead of any later recording start.
                 break handle.request_reload_model()?;
             }
+        }
+        if waited_since.elapsed() >= DICTATION_WAIT_LIMIT {
+            return Err("a dictation did not end; the file job was not started".to_string());
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
