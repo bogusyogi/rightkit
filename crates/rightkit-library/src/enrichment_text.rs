@@ -52,8 +52,8 @@ pub(super) fn find_containing_sentence(
     }
     // Fallback: return a window around the needle in the original text
     if let Some(pos) = original_text.find(needle) {
-        let start = pos.saturating_sub(80);
-        let end = (pos + needle.len() + 80).min(original_text.len());
+        let start = original_text.floor_char_boundary(pos.saturating_sub(80));
+        let end = original_text.ceil_char_boundary(pos + needle.len() + 80);
         return original_text[start..end].to_string();
     }
     String::new()
@@ -87,5 +87,17 @@ pub(super) fn regex_captures_iter<'a>(text: &'a str, pattern: &str) -> Vec<regex
     match cached_regex(pattern) {
         Some(re) => re.captures_iter(text).collect(),
         None => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_containing_sentence;
+
+    #[test]
+    fn a_window_in_text_with_long_letters_ends_between_letters() {
+        let text = format!("{}needle{}", "\u{0926}".repeat(40), "\u{0926}".repeat(40));
+        let window = find_containing_sentence(&format!("a{text}"), "needle", &[]);
+        assert!(window.contains("needle") && window.len() >= 80);
     }
 }

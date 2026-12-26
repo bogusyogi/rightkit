@@ -520,7 +520,7 @@ fn close(a: &[String]) -> CommandResult {
         for (k, v) in x.as_object().unwrap() {
             r[k] = v.clone()
         }
-        rs.append(&r);
+        rs.try_append(&r).map_err(CommandError::incomplete)?;
     }
     // "passed" only for a complete close whose acceptance criteria were
     // evaluated (the loop above returned early on any missing evidence). A
@@ -535,7 +535,7 @@ fn close(a: &[String]) -> CommandResult {
     };
     let enforcement_health = enforcement_health_for(&disp, acceptance_evaluated);
     let terminal = json!({"schemaVersion":1,"kind":"legion-run-close-receipt","runId":b["runId"],"taskId":b["taskId"],"contractId":b["contractId"],"contractVersion":b["contractVersion"],"contractDigest":b["contractDigest"],"sessionId":s,"finalClaimState":final_claim_state,"completionCode":completion_code,"enforcementHealth":enforcement_health,"deliveryDisposition":disp,"deliveryEvidence":ev,"closedAt":now()});
-    let stamp = rs.append(&terminal);
+    let stamp = rs.try_append(&terminal).map_err(CommandError::incomplete)?;
     release_delivery(d);
     let mut clear = b.as_object().cloned().unwrap_or_default();
     for k in [

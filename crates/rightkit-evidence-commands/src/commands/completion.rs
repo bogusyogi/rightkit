@@ -285,7 +285,7 @@ fn evidence(
     issuer
         .consume(&proof, Some(&digest))
         .map_err(CommandError::incomplete)?;
-    rs.append(&rec);
+    rs.try_append(&rec).map_err(CommandError::incomplete)?;
     Ok(json!({"evidenceId":rec["evidenceId"],"acceptanceId":aid}))
 }
 pub fn run(args: CommonArgs) -> CommandResult {

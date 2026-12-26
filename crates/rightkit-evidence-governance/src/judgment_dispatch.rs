@@ -67,7 +67,7 @@ impl JudgmentControlCapability {
 
     fn persist_findings(&self) {
         let records = self.finding_store.records();
-        let _ = self.receipt_store.append(&json!({
+        let _ = self.receipt_store.try_append(&json!({
             "kind": "arcane-governance-finding-state",
             "records": records,
             "recordedAt": millis_now(),

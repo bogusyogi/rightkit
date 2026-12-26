@@ -857,23 +857,6 @@ pub(crate) fn finalize_phase2_process(
     let selected_transform_bound_to_source = false;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let mut selected_transform_source = selected_transform_from_ax;
-    #[cfg(target_os = "macos")]
-    if selected_transform_from_ax {
-        let live = captured_field
-            .as_ref()
-            .is_some_and(|expected| focus.lock().captured_selection_matches_live(expected));
-        if !live {
-            // Never fall through to ordinary delivery: that pasted the literal
-            // command word over the user's selection (observed 2026-09-19).
-            tracing::warn!("selected_text_changed_before_transform");
-            trace_stop_to_engine_outcome(stop_started_at, "selected_transform_selection_changed");
-            return Ok(FinalizeCommit::outcome_only(
-                FinalizeOutcome::CommandFailed {
-                    message: "selection_changed".to_string(),
-                },
-            ));
-        }
-    }
     // Addressed (wake-started) recording that matched no command, no AI-transform tail and is not the bare
     // summarize trigger: it is a request to the agent, not dictation. It goes to Pulse and is never typed
     // (decision 5, `docs/contracts/voice.md`). The classifier above is the one that decides "no command".

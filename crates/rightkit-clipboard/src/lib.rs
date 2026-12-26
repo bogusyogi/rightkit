@@ -210,7 +210,8 @@ impl ConcealedGuard {
     }
 
     /// Clear `board` only if its current text still matches the hash of the last copied secret.
-    /// Always disarms the stored hash so a subsequent call is a no-op.
+    /// Disarms the stored hash so a subsequent call is a no-op, unless the platform step failed: the
+    /// secret may still be there, so a later call tries again.
     /// Serialized against [`Self::copy`]. The read and the clear are one platform step with no
     /// caller callbacks, so holding the serial lock across it cannot deadlock.
     pub fn clear_if_unchanged(&self, board: &Board) -> Result<bool, String> {
@@ -221,7 +222,13 @@ impl ConcealedGuard {
         let Some(expected) = self.disarm()? else {
             return Ok(false);
         };
-        imp::clear_if(board, |text| text.map(|t| self.digest(t)) == Some(expected))
+        let cleared = imp::clear_if(board, |text| text.map(|t| self.digest(t)) == Some(expected));
+        if cleared.is_err() {
+            if let Ok(mut slot) = self.last_hash.lock() {
+                slot.get_or_insert(expected);
+            }
+        }
+        cleared
     }
 
     /// Testable core for [`Self::clear_if_unchanged`]: disarms the stored keyed hash, reads current

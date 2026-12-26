@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Fixed, not compiled: enrichment of a text with letters of several bytes could end in a panic and lose that text.
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
 ## 0.3.1
