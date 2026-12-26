@@ -192,3 +192,37 @@ fn a_repeated_final_result_is_inserted_once() {
         [("said once".to_string(), DeliveryOutcome::Pasted)]
     );
 }
+
+#[test]
+fn a_late_start_sample_never_replaces_the_frozen_start_target() {
+    let mut app = recording("late-start");
+    let RuntimeApp::Engine(runtime) = &mut app;
+    let frozen = TargetSnapshot {
+        process_id: Some(10),
+        window_handle: Some(100),
+        process_name: Some("Frozen".into()),
+        ..TargetSnapshot::empty()
+    };
+    let late = TargetSnapshot {
+        process_id: Some(20),
+        window_handle: Some(200),
+        process_name: Some("Late".into()),
+        ..TargetSnapshot::empty()
+    };
+    let context = rightkit_dictation_core::engine::RecordingContext {
+        app_name: None,
+        window_title: None,
+        field_text: None,
+        selected_text: None,
+        state: rightkit_dictation_core::engine::RecordingContextState::NonEmpty,
+        request_attempted: false,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    runtime.start_target = Some(frozen.clone());
+    runtime.start_capture_rx = Some(rx);
+    tx.send((late, None, context, None)).expect("late sample");
+
+    runtime.drain_start_capture();
+
+    assert_eq!(runtime.start_target, Some(frozen));
+}

@@ -290,15 +290,24 @@ impl EngineRuntime {
         self.stop_focus_pin = pin;
     }
 
-    fn drain_start_capture(&mut self) {
+    pub(crate) fn drain_start_capture(&mut self) {
         if let Some(rx) = self.start_capture_rx.take() {
             if let Ok((target, pin, context, fingerprint)) = rx.try_recv() {
                 let context_state = context.state;
-                // A target sampled after recording began is metadata only. It
-                // cannot become an original destination without a hotkey-time
-                // identity, even when its later editor read succeeds.
-                if self.start_target.is_some() {
-                    self.start_target = Some(target);
+                // A late sample names the frozen window only as labels: it never replaces the
+                // hotkey-time destination.
+                if let Some(frozen) = self.start_target.as_mut() {
+                    let same_destination = frozen.process_id == target.process_id
+                        && frozen.window_handle == target.window_handle
+                        && frozen.foreground_target == target.foreground_target;
+                    if same_destination {
+                        if frozen.process_name.is_none() {
+                            frozen.process_name = target.process_name;
+                        }
+                        if frozen.window_title.is_none() {
+                            frozen.window_title = target.window_title;
+                        }
+                    }
                 }
                 self.start_context = Some(context);
                 self.start_focus_pin = pin;

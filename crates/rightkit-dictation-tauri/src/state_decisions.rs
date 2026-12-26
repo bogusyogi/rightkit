@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn non_terminal_states_do_not_trigger_clipboard_recovery() {
+    fn states_without_a_pending_recovery_transcript() {
         for state in [
             AppState::Armed,
             AppState::Recording {
