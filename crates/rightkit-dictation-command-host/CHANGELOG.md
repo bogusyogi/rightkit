@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
+- Fixed, Windows: the captured dictation target's field is read only while that app's window is in front, not to whichever app has focus. Not compiled.
 - `app_targets`: the default terminal, opaque-host and macOS streaming lists, `macos_app_policy` and `with_defaults` for a host's additions. Moved from a host app. Additive. Not compiled.
 - Fix: voice key commands were labelled wrongly, because the result carried only the command's description. The `key_sequence` detail now lists the chords as `chords=a|b`. Not compiled.
 
