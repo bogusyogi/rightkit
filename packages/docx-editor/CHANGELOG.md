@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Ctrl/Cmd+Enter in the AI response preview accepted an empty text while the result was still being made or after it failed, replacing the selection with nothing.
 - Fixed, **not built or tested**: a save with a header or footer still open no longer leaves the document marked unsaved.
 
 ## 0.2.3
