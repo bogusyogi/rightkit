@@ -12,7 +12,7 @@
 //! Log labels are this module's own, as in the rest of the package. The Tauri entry points stay in
 //! the application.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Instant;
 
 use crate::host::host;
@@ -311,13 +311,13 @@ fn spawn_l3_restart_watcher_if_needed() {
                 );
                 let gate =
                     crate::runtime_lock::BACKEND_TRANSITION_GATE.get_or_init(|| Mutex::new(()));
-                let Ok(_transition) = gate.try_lock() else {
+                let Some(_transition) = try_guard(gate) else {
                     continue;
                 };
                 let Some(Ok(runtime_mutex)) = APP.get() else {
                     continue;
                 };
-                let Ok(mut runtime) = runtime_mutex.try_lock() else {
+                let Some(mut runtime) = try_guard(runtime_mutex) else {
                     continue;
                 };
                 let mut restart = RESTART.lock().unwrap_or_else(|p| p.into_inner());
@@ -348,5 +348,31 @@ fn spawn_l3_restart_watcher_if_needed() {
             "sidecar_l3_env_restart_lock",
             &format!("watcher spawn: {error}"),
         );
+    }
+}
+
+/// The guard, or `None` while the lock is busy. A poisoned lock is taken, as `with_backend_transition` does.
+fn try_guard<T>(lock: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match lock.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_poisoned_lock_is_taken_not_treated_as_busy() {
+        let lock = std::sync::Arc::new(Mutex::new(7));
+        let poisoner = lock.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock();
+            panic!("poison the lock");
+        })
+        .join();
+        assert_eq!(*try_guard(&lock).expect("poisoned lock is taken"), 7);
     }
 }

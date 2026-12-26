@@ -253,7 +253,7 @@ pub fn watchdog_tick(since: &mut TranscribeWatchdogSince, emit_observed: impl Fn
     }
 
     let mut observed = Vec::new();
-    let _ = with_backend_transition(|| {
+    let recovered = with_backend_transition(|| {
         let mut runtime = runtime_lock()?;
         if revocation.is_some() {
             runtime.recover_to_armed_after_revocation(&session_id, |state| {
@@ -268,6 +268,12 @@ pub fn watchdog_tick(since: &mut TranscribeWatchdogSince, emit_observed: impl Fn
         }
         Ok(())
     });
+    if let Err(error) = recovered {
+        telemetry::log_message(
+            "transcribe_watchdog_recover_failed",
+            &format!("session={session_id} reason={error}"),
+        );
+    }
     emit_observed(&observed);
     telemetry::log_message(
         "transcribe_watchdog_recovered",
