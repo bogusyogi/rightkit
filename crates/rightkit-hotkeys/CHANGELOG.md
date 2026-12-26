@@ -2,6 +2,7 @@
 
 
 ## 0.1.10
+- **Breaking:** `windows::ptt_hook::KeyboardState::ptt_send` returns `bool`: `false` when the event was not queued (no live session, the slot busy with a begin or end, or the lane full). No caller in this repository. Not compiled.
 - Fixed (macOS): holding fn+Space no longer switches dictation on and off again and again; key repeats are swallowed and do nothing. Additive: `TapEvent::autorepeat`. Not compiled.
 - Fixed (Windows): after the lock screen the keyboard hub no longer believes the Windows key is still held, which left Alt chords dead until it was tapped. Not compiled.
 - `conflict_ask` (one question at a time about a held shortcut) and Windows `windows::hook_host` (refusing hook changes from inside a hook, handlers installed while needed, a shared mouse handler, the reinstall report, a group of global shortcuts with what another program holds). Moved from a host. Not compiled.

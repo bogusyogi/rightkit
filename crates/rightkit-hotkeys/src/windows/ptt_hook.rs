@@ -812,9 +812,10 @@ impl KeyboardState {
     }
 
     /// Queue one push-to-talk event as it is (no begin/end pairing; the hook's own `Start` and its
-    /// ends go through `fire_arm` and `ptt_end`).
-    pub fn ptt_send(&self, event: PttEvent) {
-        self.command_send(HookCommand::Ptt(event));
+    /// ends go through `fire_arm` and `ptt_end`). `false` when it was not queued: no live session,
+    /// the session slot busy with a begin or end, or the lane full. The host decides whether to retry.
+    pub fn ptt_send(&self, event: PttEvent) -> bool {
+        self.command_send(HookCommand::Ptt(event))
     }
 
     pub fn is_ptt_vk(&self, vk: u32) -> bool {
@@ -1844,6 +1845,14 @@ mod tests {
                 cancel_debounce_ms: 100,
             },
         )
+    }
+
+    #[test]
+    fn ptt_send_reports_an_event_it_could_not_queue() {
+        let state = state();
+        assert!(!state.ptt_send(PttEvent::Stop));
+        let _busy = state.session.lock().expect("session slot");
+        assert!(!state.ptt_send(PttEvent::Send));
     }
 
     const KEYS: [(&str, u32); 3] = [("lalt", LALT), ("ralt", RALT), ("rctrl", RCTRL)];
