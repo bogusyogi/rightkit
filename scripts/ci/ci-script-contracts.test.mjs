@@ -8,7 +8,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 // The workflows whose scripts are checked by the list: the two owner workflows and the live-consumer check.
 const WORKFLOWS = ["publish-crate-owner.yml", "publish-npm-owner.yml", "check-live-consumer.yml"];
 // Scripts that the owner runs directly, not through a workflow file.
-const DIRECT = ["start-checks.mjs", "publish-npm-batch.mjs"];
+const DIRECT = ["start-checks.mjs", "publish-crate-batch.mjs", "publish-npm-batch.mjs"];
 
 /** The test files named by the ci-script-contracts command in .gate.toml, which is what preflight runs. */
 function listedTests() {
