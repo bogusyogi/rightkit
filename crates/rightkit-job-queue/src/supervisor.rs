@@ -1489,7 +1489,12 @@ enum StartPlan {
 
 /// Moves `Down` to `Booting` (fresh budget) and reports what the caller must do.
 fn begin_start(sh: &Arc<Shared>) -> StartPlan {
-    let mut g = sh.lock();
+    begin_start_locked(&mut sh.lock())
+}
+
+/// [`begin_start`] for a caller that holds the lock, so nothing (a shutdown) comes between its
+/// own check and the start.
+fn begin_start_locked(g: &mut State) -> StartPlan {
     match g.lifecycle {
         Lifecycle::Ready => StartPlan::Ready,
         Lifecycle::Booting | Lifecycle::Recovering => StartPlan::Wait,
@@ -1655,8 +1660,9 @@ fn ready_shared(sh: &Arc<Shared>) -> JobResult<(Arc<EngineClient>, u64)> {
                     return Err(JobError::supervisor("down", "engine is shut down"));
                 }
                 if sh.cfg.lazy_start && g.generation == 0 && g.terminal.is_none() {
+                    let plan = begin_start_locked(&mut g);
                     drop(g);
-                    run_start(sh, begin_start(sh))?;
+                    run_start(sh, plan)?;
                     g = sh.lock();
                     continue;
                 }

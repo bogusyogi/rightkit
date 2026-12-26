@@ -309,7 +309,7 @@ Capabilities: 356 (57 with fingerprints, 299 declaration-only). Internal owners 
 | spreadsheet | `rightkit-docs` | none | declaration-only | 0 | rightkit-docs: published 0.1.8 (crates.io) |
 | sqlite-storage | `rightkit-db` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-db: published 0.5.13 (crates.io) |
 | stream-server | `rightkit-stream-server` | none | declaration-only | 0 | rightkit-stream-server: staged 0.1.0, not published |
-| stremio-addons | `rightkit-stremio` | none | declaration-only | 0 | rightkit-stremio: staged 0.1.0, not published |
+| stremio-addons | `rightkit-stremio` | none | declaration-only | 0 | rightkit-stremio: staged 0.1.1, not published |
 | structured-logging | `@rightkit/logs`, `rightkit-logs` | advise | fingerprinted | 8 (0 block, 8 advise) | @rightkit/logs: published 0.1.9 (npm); rightkit-logs: published 0.4.9 (crates.io) |
 | sync-key-management | `rightkit-sync-keys` | none | declaration-only | 0 | rightkit-sync-keys: published 0.1.0 (crates.io) |
 | sync-worker | `@rightkit/sync-worker` | none | declaration-only | 0 | @rightkit/sync-worker: none recorded |

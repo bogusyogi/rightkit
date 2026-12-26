@@ -14350,7 +14350,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-stremio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "http",
  "rightkit-credentials",
@@ -14412,7 +14412,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sysmem"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rightkit-system-monitor"

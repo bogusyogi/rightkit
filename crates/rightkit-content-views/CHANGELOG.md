@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-- Additive: `ViewHooks::on_fullscreen` (Windows WebView2 `ContainsFullScreenElementChanged`, no-op on macOS), `ViewHooks::on_loading` (non-`about:` page load start/finish), and `CreateOptions` + `ContentViews::create_with` for `about:blank` cold boot, synchronous host-script stripping on views and popups, and deferred progressive reveal.
+- Additive: `ViewHooks::on_fullscreen` (Windows WebView2 `ContainsFullScreenElementChanged`, no-op on macOS), `ViewHooks::on_loading` (non-`about:` page load start/finish), and `CreateOptions` + `ContentViews::create_with` for `about:blank` cold boot, synchronous host-script stripping on views and popups, and deferred progressive reveal. A host that lists every `ViewHooks` field adds the two new ones or ends with `..Default::default()`.
 
 ## 0.1.0
 

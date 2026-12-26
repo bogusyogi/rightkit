@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 (unpublished)
+## 0.1.1
+
+- Additive: `memory_pressure() -> Option<MemoryPressure>` and `is_memory_low()`: macOS's own pressure level, and on Windows a level read from the memory in use. From the Stream app.
+
+## 0.1.0
 
 - New crate (rightkit#1160). One owner for the platform memory calls the Ember, Pulse and `rightkit-fsindex` trees each carried as their own FFI copy:
   - `release_free_memory() -> usize`: macOS `malloc_zone_pressure_relief` over all zones, returns freed allocator pages; `0` elsewhere.
