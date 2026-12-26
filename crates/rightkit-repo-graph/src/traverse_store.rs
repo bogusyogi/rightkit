@@ -454,6 +454,20 @@ impl Default for TraverseOptions {
     }
 }
 
+/// The cursor binding of `neighbors`: the caps shape the ranked list a cursor offsets into.
+fn neighbors_parameters(depth: usize, options: &TraverseOptions) -> Value {
+    json!({"root": options.node_id, "direction": options.direction, "depth": depth,
+        "budget": options.budget, "maxNodes": options.max_nodes, "maxEdges": options.max_edges,
+        "policy": "ranked_neighborhood_v1"})
+}
+
+/// The cursor binding of `impact`, with the caps that shape its ranked list.
+fn impact_parameters(depth: usize, options: &TraverseOptions) -> Value {
+    json!({"root": options.node_id, "depth": depth, "budget": options.budget,
+        "maxNodes": options.max_nodes, "maxEdges": options.max_edges,
+        "policy": "ranked_upstream_impact_v1"})
+}
+
 fn binding_for(
     generation: &GraphGeneration,
     options: &TraverseOptions,
@@ -503,8 +517,7 @@ fn neighbors_page(
         generation,
         options,
         "neighbors",
-        json!({"root": options.node_id, "direction": options.direction, "depth": depth,
-            "budget": options.budget, "policy": "ranked_neighborhood_v1"}),
+        neighbors_parameters(depth, options),
     )?;
     let walk = indexed_neighbors(
         generation,
@@ -549,8 +562,7 @@ fn impact_page(
         generation,
         options,
         "impact",
-        json!({"root": options.node_id, "depth": depth, "budget": options.budget,
-            "policy": "ranked_upstream_impact_v1"}),
+        impact_parameters(depth, options),
     )?;
     let walk = indexed_neighbors(
         generation,
@@ -1158,5 +1170,27 @@ mod tabular_cell_tests {
             .collect();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].split('\t').count(), 5);
+    }
+}
+
+#[cfg(test)]
+mod cursor_binding_tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_binds_the_node_caps_that_shape_its_list() {
+        let ten = TraverseOptions {
+            max_nodes: 10,
+            ..TraverseOptions::default()
+        };
+        let twenty = TraverseOptions {
+            max_nodes: 20,
+            ..TraverseOptions::default()
+        };
+        assert_ne!(
+            neighbors_parameters(2, &ten),
+            neighbors_parameters(2, &twenty)
+        );
+        assert_ne!(impact_parameters(2, &ten), impact_parameters(2, &twenty));
     }
 }

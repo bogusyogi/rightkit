@@ -22,6 +22,7 @@ use rightkit_child_process::{
 use rightkit_db::rusqlite::{self, Connection};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -34,6 +35,7 @@ const DEFAULT_EXPLORE_TOKENS: usize = 2_000;
 const EXPLORE_SYMBOL_CAP: usize = 12;
 const EXPLORE_BODY_SYMBOLS: usize = 2;
 const EXPLORE_BODY_LINES: usize = 40;
+const MAX_READ_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const EXPLORE_EDGE_CAP: i64 = 3;
 // The only flags passed on to the search tool. `rg` and `git grep` have flags that run a program or
 // follow links, and git takes a shortened long name, so a name counts only when it is listed whole.
@@ -69,6 +71,25 @@ fn root_of(repo_root: &str) -> Result<PathBuf, BlueprintError> {
             "repository root is unavailable or escapes its scope",
         )
     })
+}
+
+/// The whole file, read no further than one byte past the cap, so a huge file is refused
+/// without being loaded.
+fn read_capped(path: &Path, relative: &str) -> Result<Vec<u8>, BlueprintError> {
+    let failed = |error: std::io::Error| {
+        BlueprintError::new("blueprint_read_failed", format!("{relative}: {error}"))
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_READ_FILE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(failed)?;
+    if bytes.len() as u64 > MAX_READ_FILE_BYTES {
+        return Err(BlueprintError::new(
+            "blueprint_read_too_large",
+            format!("{relative} is larger than {MAX_READ_FILE_BYTES} bytes"),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn confined(root: &Path, relative: &str) -> Result<PathBuf, BlueprintError> {
@@ -264,9 +285,7 @@ pub fn read(repo_root: &str, spec: &str) -> Result<Value, BlueprintError> {
         ));
     }
     let relative = relative_text(&root, &target);
-    let bytes = std::fs::read(&target).map_err(|error| {
-        BlueprintError::new("blueprint_read_failed", format!("{relative}: {error}"))
-    })?;
+    let bytes = read_capped(&target, &relative)?;
     let range = match symbol {
         Some(name) => {
             let conn = open_graph(&root).ok_or_else(|| {
@@ -778,7 +797,7 @@ pub fn explore(
         }
         if index < EXPLORE_BODY_SYMBOLS && !path.is_empty() {
             if let Ok(target) = confined(&root, path) {
-                if let Ok(bytes) = std::fs::read(&target) {
+                if let Ok(bytes) = read_capped(&target, path) {
                     let last = end.min(start + EXPLORE_BODY_LINES - 1);
                     let body = String::from_utf8_lossy(line_slice(&bytes, start, last));
                     for line in body.lines() {
@@ -889,5 +908,22 @@ mod secret_grep_tests {
         let root = dir.path().canonicalize().unwrap();
         let args = ["KEY".to_string(), ".env".to_string()];
         assert!(refused(&args, &root).is_err());
+    }
+}
+
+#[cfg(test)]
+mod read_cap_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_past_the_read_cap_is_refused_without_being_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.bin");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_READ_FILE_BYTES + 1)
+            .unwrap();
+        let refused = read_capped(&path, "huge.bin").err().map(|error| error.code);
+        assert_eq!(refused.as_deref(), Some("blueprint_read_too_large"));
     }
 }

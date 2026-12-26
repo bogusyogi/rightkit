@@ -225,7 +225,7 @@ fn byte_capped(
         end_line,
     } = span;
     let mut retained_bytes = 0usize;
-    let mut retained_end = end_line;
+    let mut retained_end = start_line - 1;
     for (index, line) in lines.iter().enumerate().take(end_line).skip(start_line - 1) {
         let line_bytes = line.len() + 1;
         if retained_bytes + line_bytes > max_bytes {
@@ -357,4 +357,17 @@ pub fn chunk_by_syntax(text: &str, spans: SymbolSpans, max_bytes: Option<usize>)
         chunk,
         original,
     )
+}
+
+#[cfg(test)]
+mod one_line_cap_tests {
+    use super::*;
+
+    #[test]
+    fn a_single_line_over_the_cap_is_dropped_with_a_receipt() {
+        let long = "x".repeat(300_000);
+        let trimmed = apply_trim_to_symbol(&[long.as_str()], 1, 1, None);
+        assert!(trimmed.text.len() <= MAX_RETAINED_BYTES);
+        assert!(trimmed.receipt.is_some());
+    }
 }

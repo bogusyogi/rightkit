@@ -6862,6 +6862,7 @@ pub(crate) fn store_error(error: StoreError) -> BlueprintError {
             "blueprint_store_missing"
         }
         StoreError::GenerationTooLarge { .. } => "blueprint_generation_too_large",
+        StoreError::Sqlite(inner) if sqlite_lock_contention(inner) => "blueprint_store_busy",
         StoreError::Sqlite(_)
         | StoreError::Migration(_)
         | StoreError::Json(_)
@@ -6873,4 +6874,34 @@ pub(crate) fn store_error(error: StoreError) -> BlueprintError {
         failure.details = Some(json!({"rows": rows, "limitRows": limit}));
     }
     failure
+}
+
+/// A lock another connection holds: the store is intact and the request can be retried.
+fn sqlite_lock_contention(error: &rightkit_db::rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rightkit_db::rusqlite::Error::SqliteFailure(failure, _)
+            if matches!(
+                failure.code,
+                rightkit_db::rusqlite::ErrorCode::DatabaseBusy
+                    | rightkit_db::rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
+#[cfg(test)]
+mod store_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_store_is_retryable_not_corrupt() {
+        let busy = rightkit_db::rusqlite::ffi::Error {
+            code: rightkit_db::rusqlite::ErrorCode::DatabaseBusy,
+            extended_code: 5,
+        };
+        let error = store_error(StoreError::Sqlite(
+            rightkit_db::rusqlite::Error::SqliteFailure(busy, None),
+        ));
+        assert_eq!(error.code, "blueprint_store_busy");
+    }
 }

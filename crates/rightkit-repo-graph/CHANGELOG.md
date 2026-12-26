@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Fixed**: a graph store locked past its busy timeout answers `blueprint_store_busy` (retryable) instead of `blueprint_store_corrupt`. Not compiled.
+
+- **Fixed**: `findings.get` names why a `baselineGeneration` could not be used in its `delta.reason`; `unknown` stays `true`. Not compiled.
+
+- **Fixed**: `read` refuses a file over 8 MiB with `blueprint_read_too_large`, and `explore` leaves the body of such a file out, instead of loading it whole. Not compiled.
+
+- **Fixed**: a single line over the byte cap is dropped and the truncation receipt is kept. Not compiled.
+
+- **Fixed**: `neighbors` and `impact` cursors bind `maxNodes` and `maxEdges`, so a cursor from another cap is refused; cursors issued before this change are refused too. Not compiled.
+
+- **Fixed**: export Mermaid labels are redacted, and an unparsable node is reported as a `malformed_node` omission. Not compiled.
+
+- **Fixed**: structural frontiers past 10,000 are counted in `frontiersOmitted`, and a long edge id keeps a distinct frontier id. Not compiled.
+
+- **Fixed**: duplicate findings of one import get distinct fingerprints; a baseline that held such a duplicate sees its second copy as new once. Not compiled.
+
+- **Breaking:** `StructuralIntelligenceSummary` has a new public field, `frontiers_omitted`; struct literals of it must add the field. Not compiled.
+
 - **Fixed** (doc truth): a flag or a `workspace` word after `pnpm`, `npm` or `yarn` no longer reports a missing script. Not compiled.
 
 - **Fixed** (gate): a language with no oracle fixture fails the edge gate instead of passing it. Not compiled.

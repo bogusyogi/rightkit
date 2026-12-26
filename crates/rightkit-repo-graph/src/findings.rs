@@ -120,6 +120,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
     }
     let mut cache: HashMap<String, Option<BTreeSet<String>>> = HashMap::new();
     let mut reexporting: HashSet<String> = HashSet::new();
+    let mut ordinals: HashMap<String, usize> = HashMap::new();
     let paths: Vec<String> = surfaces.keys().cloned().collect();
     for path in paths {
         context.check()?;
@@ -156,6 +157,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 continue;
             }
             let Some(target) = candidates.first() else {
+                let ordinal = next_ordinal(&mut ordinals, "BP002", &path, "", spec);
                 findings.push(make_finding(
                     "BP002",
                     &path,
@@ -166,6 +168,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                     vec![path.clone()],
                     &hashes,
                     "resolves to no file in the repository",
+                    ordinal,
                 ));
                 continue;
             };
@@ -220,6 +223,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
             } else {
                 format!("{verb} {{ {name} }} from \"{spec}\" — that module exports {{ {available}{suffix} }} only")
             };
+            let ordinal = next_ordinal(&mut ordinals, rule, &path, name, spec);
             findings.push(make_finding(
                 rule,
                 &path,
@@ -230,6 +234,7 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 vec![path.clone(), target.clone()],
                 &hashes,
                 &msg,
+                ordinal,
             ));
             let _ = surface;
         }
@@ -388,11 +393,7 @@ fn findings_get(
         .input
         .get("baselineGeneration")
         .and_then(Value::as_str)
-        .map(|n| {
-            baseline_delta(ctx, state, n, &out).unwrap_or_else(
-                |_| json!({"added":[],"persistent":[],"resolved":[],"changed":[],"unknown":true}),
-            )
-        });
+        .map(|n| baseline_delta(ctx, state, n, &out).unwrap_or_else(|error| unknown_delta(&error)));
     out["kind"] = json!("findings.get");
     out["root"] = json!(ctx.scope.repo_root);
     out["freshness"] = json!(if stale { "stale" } else { "current" });
@@ -562,6 +563,22 @@ fn baseline_list(
     Ok(out)
 }
 
+/// How many findings with this key came before, so duplicates keep distinct fingerprints.
+fn next_ordinal(
+    seen: &mut HashMap<String, usize>,
+    rule: &str,
+    path: &str,
+    name: &str,
+    spec: &str,
+) -> usize {
+    let count = seen
+        .entry(format!("{rule} {path} {name} {spec}"))
+        .or_insert(0);
+    let ordinal = *count;
+    *count += 1;
+    ordinal
+}
+
 #[allow(clippy::too_many_arguments)] // flat finding fields feed one JSON object; a wrapper struct would not simplify callers
 fn make_finding(
     rule: &str,
@@ -573,10 +590,15 @@ fn make_finding(
     evidence: Vec<String>,
     hashes: &BTreeMap<String, String>,
     message: &str,
+    ordinal: usize,
 ) -> Value {
-    let fp = rightkit_fs::digest::sha256_bytes(format!("{rule} {path} {name} {spec}").as_bytes())
-        [..16]
-        .to_string();
+    let key = format!("{rule} {path} {name} {spec}");
+    let key = if ordinal == 0 {
+        key
+    } else {
+        format!("{key} #{ordinal}")
+    };
+    let fp = rightkit_fs::digest::sha256_bytes(key.as_bytes())[..16].to_string();
     let own: BTreeMap<&String, &String> = hashes
         .iter()
         .filter(|(p, _)| evidence.contains(p))
@@ -670,6 +692,10 @@ fn safe_name(s: &str) -> Result<String, BlueprintError> {
     }
     Ok(s.into())
 }
+/// The delta reported when the baseline cannot be used; `reason` says which error it was.
+fn unknown_delta(error: &BlueprintError) -> Value {
+    json!({"added":[],"persistent":[],"resolved":[],"changed":[],"unknown":true,"reason":error.code})
+}
 fn baseline_delta(
     ctx: &RequestContext,
     state: &Path,
@@ -759,5 +785,56 @@ fn bound_response(v: &Value, c: &RequestContext) -> Result<(), BlueprintError> {
         ))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod unknown_delta_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_delta_names_why_the_baseline_was_unusable() {
+        let missing = unknown_delta(&BlueprintError::new(
+            "baseline_unknown",
+            "baseline not found",
+        ));
+        let corrupt = unknown_delta(&BlueprintError::new(
+            "baseline_corrupt",
+            "baseline is corrupt",
+        ));
+        assert_eq!(missing["unknown"], json!(true));
+        assert_eq!(missing["reason"], json!("baseline_unknown"));
+        assert_eq!(corrupt["reason"], json!("baseline_corrupt"));
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    fn fingerprint(ordinal: usize) -> String {
+        let finding = make_finding(
+            "BP001",
+            "a.ts",
+            3,
+            "x",
+            "./m",
+            "gen",
+            Vec::new(),
+            &BTreeMap::new(),
+            "msg",
+            ordinal,
+        );
+        finding["fingerprint"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn duplicate_findings_get_distinct_fingerprints_and_the_first_keeps_its_own() {
+        assert_ne!(fingerprint(0), fingerprint(1));
+        let first = rightkit_fs::digest::sha256_bytes(b"BP001 a.ts x ./m")[..16].to_owned();
+        assert_eq!(fingerprint(0), first);
     }
 }

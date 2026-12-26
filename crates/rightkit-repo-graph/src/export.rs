@@ -250,13 +250,10 @@ fn mermaid_projection(
         .min(context.bounds.max_paths as u64)
         .min(MAX_MERMAID_NODES as u64)
         .max(1) as usize;
-    let mut nodes = generation
-        .nodes
-        .iter()
-        .filter_map(|value| serde_json::from_value::<crate::model::GraphNode>(value.clone()).ok())
-        .collect::<Vec<_>>();
+    let (mut nodes, malformed) = parse_nodes(&generation.nodes);
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
-    let truncated = nodes.len() > limit;
+    let parsed = nodes.len();
+    let truncated = parsed > limit;
     nodes.truncate(limit);
     let ids = nodes
         .iter()
@@ -314,7 +311,7 @@ fn mermaid_projection(
             "  {}[\"{}:{}\"]",
             aliases[&node.id],
             node.kind,
-            escape_mermaid(&label.chars().take(80).collect::<String>())
+            redacted_mermaid_label(label)
         ));
     }
     for edge in &edges {
@@ -337,15 +334,44 @@ fn mermaid_projection(
         Value::from(generation.generation_id().unwrap_or("")),
     );
     result.insert("text".into(), Value::from(text));
-    result.insert(
-        "omissions".into(),
-        if truncated {
-            json!([{"reason":"node_cap","count":generation.nodes.len()-limit}])
-        } else {
-            json!([])
-        },
-    );
+    let mut omissions = Vec::new();
+    if truncated {
+        omissions.push(json!({"reason":"node_cap","count":parsed - limit}));
+    }
+    if malformed > 0 {
+        omissions.push(json!({"reason":"malformed_node","count":malformed}));
+    }
+    result.insert("omissions".into(), Value::Array(omissions));
     Ok(Value::Object(result))
+}
+
+/// The nodes that parse, and how many did not: a malformed node is reported, never dropped silently.
+fn parse_nodes(values: &[Value]) -> (Vec<crate::model::GraphNode>, usize) {
+    let mut malformed = 0usize;
+    let nodes = values
+        .iter()
+        .filter_map(|value| {
+            let parsed = serde_json::from_value::<crate::model::GraphNode>(value.clone());
+            if parsed.is_err() {
+                malformed += 1;
+            }
+            parsed.ok()
+        })
+        .collect();
+    (nodes, malformed)
+}
+
+/// A node label with token-shaped text redacted before it reaches the diagram.
+fn redacted_mermaid_label(label: &str) -> String {
+    let redacted = crate::lib_redaction::redact_for_egress(&Value::from(label), true);
+    escape_mermaid(
+        &redacted
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(80)
+            .collect::<String>(),
+    )
 }
 
 fn escape_mermaid(value: &str) -> String {
@@ -353,6 +379,7 @@ fn escape_mermaid(value: &str) -> String {
         .replace('\\', "/")
         .replace('"', "'")
         .replace('\n', " ")
+        .replace('\r', "")
 }
 fn string_field(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -391,7 +418,24 @@ pub(crate) fn ensure_response_bytes(
 
 #[cfg(test)]
 mod tests {
-    use super::sarif_uri;
+    use super::{parse_nodes, redacted_mermaid_label, sarif_uri};
+    use serde_json::json;
+
+    #[test]
+    fn a_malformed_node_is_counted_not_silently_dropped() {
+        let good = json!({"id": "a", "kind": "file"});
+        let bad = json!({"id": "b", "kind": "file", "labels": []});
+        let (nodes, malformed) = parse_nodes(&[good, bad]);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(malformed, 1);
+    }
+
+    #[test]
+    fn a_token_in_a_mermaid_label_is_redacted() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        let label = redacted_mermaid_label(&format!("load {token}"));
+        assert!(!label.contains(&token));
+    }
 
     #[test]
     fn a_sarif_location_is_a_uri_reference_with_each_segment_encoded() {
