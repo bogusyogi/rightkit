@@ -1183,7 +1183,7 @@ impl Store {
         let path = self.inbox_path(session);
         let _guard = self.lock(&path)?;
         let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
-        let entries = Self::read_lines(&path);
+        let entries: Vec<InboxEntry> = try_read_jsonl(&path)?;
         let newest = entries.iter().map(|e| e.seq).max().unwrap_or(cursor.read);
         // Acknowledgement advances the cursor across all entries, including a `since` filter.
         let acknowledged: Vec<String> = if ack {
@@ -2748,6 +2748,13 @@ pub(in crate::chat) mod read_fault_tests {
         assert!(store.read_inbox("s-2").is_empty(), "a line was appended");
         assert!(store.take_unread_ack("s-2", None, false).is_err());
         assert!(store.ack_inbox("s-2", 0).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_inbox_file_is_an_error_for_unread_messages() {
+        let (_scratch, store) = Scratch::new("inbox-unread");
+        unreadable(&store.inbox_path("s-3"));
+        assert!(store.take_unread_ack("s-3", None, true).is_err());
     }
 
     #[test]

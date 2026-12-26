@@ -65,6 +65,7 @@
 - Plugin folder discovery now agrees with plugin health: a plugin installed only from a marketplace folder is found, and a linked plugin list is ignored. Not compiled.
 - Linking a computer gives up after one 60-second wait across all its command candidates, not one wait per candidate. Not compiled.
 - A linked-computers list that cannot be read is logged instead of silently counting as no linked computers. Not compiled.
+- Reading unread chat messages now reports an unreadable inbox file as an error instead of as no messages. Not compiled. Not compiled.
 
 ## 0.2.17
 
