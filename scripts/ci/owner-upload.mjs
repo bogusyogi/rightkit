@@ -22,8 +22,10 @@ import { CRATES_PUBLISH_URL, CRATES_RATE_LIMIT_MAX_WAITS, buildCratePublishBody,
 const spawn = (command, args, options = {}) => spawnSync(command, args, { ...options, env: childEnv(options.env ?? process.env) });
 
 const OFFICIAL = "https://crates.io";
-const CRATES_API_URL = `${OFFICIAL}/api/v1/crates/`;
-const USER_AGENT = "rightkit-owner-approval";
+export const CRATES_API_URL = `${OFFICIAL}/api/v1/crates/`;
+export const USER_AGENT = "rightkit-owner-approval";
+// The version API is asked at most this often: one request, then a pause, so the planner and the wait stay within crates.io's rate.
+export const API_GAP_MS = 1000;
 const REGISTRY_ENV = "RK_CRATES_REGISTRY";
 const LOST_CHECKS = 6;
 const LOST_PAUSE_MS = 10_000;
@@ -178,6 +180,35 @@ async function ownerUploadOne(ctx, outDir, name, readMetadata) {
  * Uploads each named crate from `outDir` unless the registry already serves it. `registry`, `fetchImpl`, `wait`, `log`,
  * `readMetadata` and `readbackPause` (the pause between readback looks, in ms) are values for tests; the publishing command line never sets them.
  */
+/**
+ * The registry's version API as the planner and the wait read it: one request at a time, at least `gapMs` after the one before, with
+ * this module's User-Agent. `now` and `wait` are values for tests.
+ */
+export function apiClient({ fetchImpl = fetch, wait = sleep, now = Date.now, gapMs = API_GAP_MS } = {}) {
+  let last = null;
+  return async (url) => {
+    if (last !== null) {
+      const pause = last + gapMs - now();
+      if (pause > 0) await wait(pause);
+    }
+    last = now();
+    return fetchImpl(url, { headers: { accept: "application/json", "user-agent": USER_AGENT }, redirect: "error", signal: AbortSignal.timeout(30_000) });
+  };
+}
+
+/**
+ * The versions of a crate that the registry's API lists: [{ num, yanked }], or [] for a name crates.io does not hold (404 is an
+ * answer). Any other status, or a body that is not a crate document, throws: the caller then has no answer from the API.
+ */
+export async function crateVersions(name, fetchAt, base = CRATES_API_URL) {
+  const response = await fetchAt(`${base}${name}`);
+  if (response.status === 404) return [];
+  let doc;
+  try { doc = JSON.parse(await response.text()); } catch { doc = null; }
+  if (!response.ok || !Array.isArray(doc?.versions)) throw new Error(`HTTP ${response.status} from the crates.io API for ${name}; not read as a crate`);
+  return doc.versions.map((version) => ({ num: String(version.num), yanked: version.yanked === true }));
+}
+
 export async function ownerUpload({ outDir, crates, token, registry = OFFICIAL, fetchImpl = fetch, wait = sleep, log = defaultLog, readMetadata = packagedMetadata, readbackPause = READBACK_PAUSE_MS }) {
   const redact = (text) => String(text ?? "").split(token).join("<redacted>");
   const ctx = { token, redact, wait, log, readbackPause, fetchAt: (url, init) => fetchImpl(onRegistry(registry, url), init) };

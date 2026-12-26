@@ -641,3 +641,26 @@ test("the check job is read with the top-level env, without comments; a workflow
   assert.equal(normalisedCheckJob("name: no check\n"), null);
   assert.doesNotMatch(normalisedCheckJob(CHECK_WORKFLOW.replace("      - run: node scripts/ci/check-pack", "      # note\n      - run: node scripts/ci/check-pack")), /note/);
 });
+
+// The publish scripts of one-run batches (publish-batch.mjs, owner-upload.mjs) changed at the commit a publication names. The check
+// that the publication relies on was made at the tested commit; these are the two comparisons the proof makes for that.
+const PUBLISH_SCRIPTS = { "scripts/ci/publish-batch.mjs": "export const batch = 1;\n", "scripts/ci/owner-upload.mjs": "export const upload = 1;\n" };
+const publishChange = { "scripts/ci/publish-batch.mjs": "export const batch = 2;\n", "scripts/ci/owner-upload.mjs": "export const upload = 2;\n" };
+
+test("a publish-script change is compared with the tested commit by the code rule: refused and named while the test commit differs", async () => {
+  const { dir, sha: first } = repo(closureFiles(PUBLISH_SCRIPTS));
+  const second = commit(dir, publishChange);
+  await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(second, { title: first }) }, jobs: { 1: [job("check (x)")] } }), (error) => /scripts\/ci\/(?:publish-batch|owner-upload)\.mjs is outside every crate and package folder/.test(error.message));
+});
+
+test("a publish-script change keeps the pass when the check ran on that commit: its branch differs only in the publish scripts", async () => {
+  const { dir, sha: first } = repo(closureFiles(PUBLISH_SCRIPTS));
+  const second = commit(dir, publishChange);
+  assert.deepEqual(await attempt({ root: dir, commit: second, runs: { 1: run(first, { title: second }) }, jobs: { 1: [job("check (x)")] } }), { commit: second, proofs: { linux: "1" } });
+});
+
+test("a change of the check workflow file refuses the pass, and the workflow is named", async () => {
+  const { dir, sha: first } = repo({ ...base, ...crateFiles("x", { deps: X_DEPS }), ...PUBLISH_SCRIPTS });
+  const second = commit(dir, { [WORKFLOW]: "name: publish crate owner, changed\n" });
+  await assert.rejects(attempt({ root: dir, commit: second, runs: { 1: run(second, { title: first }) }, jobs: { 1: [job("check (x)")] } }), (error) => error.message.includes(WORKFLOW));
+});
