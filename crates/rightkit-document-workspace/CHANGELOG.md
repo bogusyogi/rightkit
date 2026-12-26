@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed: a legacy settings value that is not a JSON object is reported instead of being dropped without a word; everything else is imported. Not compiled.
+- Fixed: a Markdown folder index skips an unreadable subfolder instead of failing the whole index. Not compiled.
+- Fixed: Markdown resource inspection reads at most 16 MiB of text per call. Not compiled.
+- Fixed: saving view state keeps the recent list at 200 rows, and a view-state read failure no longer logs the document path. Not compiled.
+- Fixed: unwatching an explorer folder by the path the renderer passed stops its watch. Not compiled.
 - Fixed, **not compiled or tested**: a PDF over 150 MiB saves, and a save over the source is refused when another program changed it during the write. Needs the new `rightkit-docs` `write_pdf_bytes`.
 ## 0.4.1
 

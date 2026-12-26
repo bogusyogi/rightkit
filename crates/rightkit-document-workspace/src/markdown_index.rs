@@ -27,10 +27,6 @@ pub struct IndexedMarkdownFolderResult {
     pub truncated: bool,
 }
 
-/// Walk the document's parent directory and return metadata for every
-/// Markdown file under it (subject to the documented caps).
-///
-/// The directory walk (walkdir + per-file `metadata` + `read_to_string` title extraction) runs on a
 /// Index the Markdown files beside `document` (an already authorized, existing file): its parent
 /// folder, recursively to depth 8 when `recursive`, skipping hidden and build-output folders.
 /// Refused over 1 000 files, 20 MiB in total or 2 MiB for one file. Folder enumeration must be
@@ -57,8 +53,10 @@ pub fn index_markdown_folder(
         .filter_entry(|e| e.depth() == 0 || !(e.file_type().is_dir() && is_skipped_dir(e.path())));
 
     for entry in walker {
-        let entry =
-            entry.map_err(|error| WorkspaceError::Io(format!("walk markdown folder: {error}")))?;
+        // An unreadable entry is skipped, so one locked subfolder does not empty the whole index.
+        let Ok(entry) = entry else {
+            continue;
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -201,5 +199,21 @@ mod tests {
         let found = index_markdown_folder(&dir.join("a.md"), false).unwrap();
         assert_eq!(found.files.len(), 1);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_subfolder_does_not_empty_the_index() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), "# Alpha").unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("b.md"), "# Beta").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let found = index_markdown_folder(&dir.path().join("a.md"), true);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let found = found.unwrap();
+        assert!(found.files.iter().any(|file| file.relative_path == "a.md"));
     }
 }
