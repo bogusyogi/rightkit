@@ -49,6 +49,8 @@
 - Security: a path named by a caller is refused from its text when it is a network or device path (two leading slashes in any mix), before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. Covers `asset.import`, `asset.delete`, the avatar and lip-sync inputs, the voice clone, import, batch and export paths, the local Blender and local image inputs, and every upload to fal storage. A drive path in its long form (`\\?\C:\..`), as this crate itself returns on Windows, stays accepted.
 - New `caller_path`: the check, for crates that take paths for this one.
 - When ONNX Runtime cannot be configured, the music and lipsync errors now say why instead of only that it is not installed.
+- Upscaling no longer leaves an empty scratch folder in the temp folder after every run. Not compiled.
+- On Windows a resident process no longer keeps serving a library database that was replaced at the same path. Not compiled.
 
 ## 0.2.4
 

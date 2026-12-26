@@ -166,21 +166,14 @@ pub fn is_resident() -> bool {
     RESIDENT.load(Ordering::SeqCst)
 }
 
-/// Identity of a database file (device and inode on unix), so a handle to a file that was
+/// Identity of a database file (device and inode, or volume and file index on Windows), so a handle to a file that was
 /// deleted and recreated at the same path is not reused.
 type FileId = Option<(u64, u64)>;
 
 fn file_id(path: &Path) -> FileId {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
+    rightkit_fs::FileKey::of_path(path)
+        .ok()
+        .map(|key| (key.volume, key.index))
 }
 
 struct Resident {
@@ -899,12 +892,24 @@ pub fn get_asset(db: &Db, asset_id: &str) -> GenResult<Option<AssetRow>> {
 
 #[cfg(test)]
 mod tests {
-    use super::like_pattern;
+    use super::{file_id, like_pattern};
 
     #[test]
     fn asset_id_wildcards_match_literally() {
         assert_eq!(like_pattern("%"), "%\\%%");
         assert_eq!(like_pattern("a_b\\c"), "%a\\_b\\\\c%");
         assert_eq!(like_pattern("asset-1"), "%asset-1%");
+    }
+
+    #[test]
+    fn a_database_file_has_an_identity_on_every_platform() {
+        let dir =
+            std::env::temp_dir().join(format!("rightkit-media-gen-file-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("library.db");
+        std::fs::write(&path, b"x").expect("write");
+        let id = file_id(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(id.is_some());
     }
 }

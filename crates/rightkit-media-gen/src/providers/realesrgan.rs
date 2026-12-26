@@ -220,6 +220,15 @@ fn scale_of(req: &GenRequest) -> Result<u32, ProviderError> {
     }
 }
 
+/// Removes the folder at the end of a run; another run's output still in it keeps it.
+struct EmptyFolder<'a>(&'a Path);
+
+impl Drop for EmptyFolder<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(self.0);
+    }
+}
+
 impl Provider for RealEsrgan {
     fn id(&self) -> &'static str {
         ID
@@ -301,6 +310,7 @@ impl Provider for RealEsrgan {
                 true,
             )
         })?;
+        let _scratch = EmptyFolder(&scratch);
         let out = scratch.join(format!(
             "out-{}.png",
             rightkit_logs::identity::random_uuid()
