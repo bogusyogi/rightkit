@@ -6,7 +6,7 @@
 //! The host supplies every chord, timing, message, renderer event name and window action in a
 //! [`DictationHotkeyConfig`] and keeps one [`DictationHotkeys`] in a `static`. A required chord
 //! that cannot be registered becomes a conflict (emitted, kept for a late renderer and shown with
-//! the hub); the optional send chord only reports its own status.
+//! the hub); hosts may also choose independent registration for every chord.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -20,6 +20,36 @@ use crate::shell::Shell;
 use crate::telemetry;
 
 const OPTIONAL_CHORD_WARNING_EVENT: &str = "hotkey_legacy_register_warning";
+const TOGGLE_WARNING: &str = "hotkey_toggle_register_warning";
+const SEND_WARNING: &str = "hotkey_send_register_warning";
+const HUB_WARNING: &str = "hotkey_hub_register_warning";
+
+/// Only the opt-in host treats individual OS refusals as warnings. Malformed
+/// bindings and a failed dispatcher still fail registration.
+fn registration_policy(mut bindings: [Binding; 4], independent: bool) -> Vec<Binding> {
+    if independent {
+        for (binding, event) in bindings.iter_mut().zip([
+            TOGGLE_WARNING,
+            SEND_WARNING,
+            OPTIONAL_CHORD_WARNING_EVENT,
+            HUB_WARNING,
+        ]) {
+            binding.optional_warning_event = Some(event);
+        }
+    }
+    Vec::from(bindings)
+}
+
+fn add_unavailable(current: Option<HotkeyConflict>, chord: &str, message: &str) -> HotkeyConflict {
+    let mut conflict = current.unwrap_or_else(|| HotkeyConflict {
+        shortcuts: Vec::new(),
+        message: message.to_string(),
+    });
+    if !conflict.shortcuts.iter().any(|key| key == chord) {
+        conflict.shortcuts.push(chord.to_string());
+    }
+    conflict
+}
 
 /// Sends a chord status payload (`None`: no conflict) under an event name.
 pub type EmitStatus<R> = fn(&AppHandle<R>, &str, &Option<serde_json::Value>) -> Result<(), String>;
@@ -57,14 +87,13 @@ pub fn conflict_payload(conflict: &Option<HotkeyConflict>) -> Option<serde_json:
 }
 
 /// The one optional-chord report target of the process: the chord sink is a plain function.
-static OPTIONAL_CHORD_UNAVAILABLE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+type ReportUnavailable = Box<dyn Fn(&str) + Send + Sync>;
+static OPTIONAL_CHORD_UNAVAILABLE: OnceLock<ReportUnavailable> = OnceLock::new();
 
 fn chord_event_sink(event: &str, message: &str) {
     telemetry::log_message(event, message);
-    if event == OPTIONAL_CHORD_WARNING_EVENT {
-        if let Some(report) = OPTIONAL_CHORD_UNAVAILABLE.get() {
-            report();
-        }
+    if let Some(report) = OPTIONAL_CHORD_UNAVAILABLE.get() {
+        report(event);
     }
 }
 
@@ -84,6 +113,7 @@ pub(crate) fn run_on_main<R: Runtime>(app: &AppHandle<R>) -> RunOnMain {
 
 pub struct DictationHotkeys<R: Runtime> {
     config: DictationHotkeyConfig<R>,
+    independent: bool,
     conflict: ConflictState,
     optional_conflict: ConflictState,
     app: OnceLock<AppHandle<R>>,
@@ -93,10 +123,19 @@ impl<R: Runtime> DictationHotkeys<R> {
     pub const fn new(config: DictationHotkeyConfig<R>) -> Self {
         Self {
             config,
+            independent: false,
             conflict: ConflictState::new(),
             optional_conflict: ConflictState::new(),
             app: OnceLock::new(),
         }
+    }
+
+    /// Keep each available shortcut active if the OS refuses another one.
+    /// The optional status lists all refused chords, including toggle and send.
+    /// The host must use a message that applies to any combination.
+    pub const fn with_independent_chords(mut self) -> Self {
+        self.independent = true;
+        self
     }
 
     /// The current required-chord conflict.
@@ -123,13 +162,16 @@ impl<R: Runtime> DictationHotkeys<R> {
         );
     }
 
-    fn publish_optional_conflict(&self, unavailable: bool) {
+    fn publish_optional_conflict(&self, unavailable: Option<&str>) {
         let Some(app) = self.app.get() else {
             return;
         };
-        let conflict = unavailable.then(|| HotkeyConflict {
-            shortcuts: vec![self.config.optional_send_chord.to_string()],
-            message: self.config.optional_conflict_message.to_string(),
+        let conflict = unavailable.map(|chord| {
+            add_unavailable(
+                self.optional_conflict.snapshot(),
+                chord,
+                self.config.optional_conflict_message,
+            )
         });
         self.optional_conflict.publish(
             conflict,
@@ -156,7 +198,7 @@ impl<R: Runtime> DictationHotkeys<R> {
         let hub_app = app.clone();
         let on_send: tap_hold::Callback =
             Arc::new(move || wiring::on_send_hotkey(&shell(&send_app)));
-        vec![
+        let bindings = [
             Binding {
                 label: config.toggle_chord,
                 chord: config.toggle_chord,
@@ -199,18 +241,29 @@ impl<R: Runtime> DictationHotkeys<R> {
                     log: Some(("hotkey_open_hub", "pressed")),
                 },
             },
-        ]
+        ];
+        registration_policy(bindings, self.independent)
     }
 
     /// Register the set once ([`wiring::register_hotkeys_if_needed`]) and publish the result.
     pub fn register_if_needed(&'static self, app: &AppHandle<R>) -> Result<(), String> {
         self.app.get_or_init(|| app.clone());
-        OPTIONAL_CHORD_UNAVAILABLE
-            .get_or_init(|| Box::new(move || self.publish_optional_conflict(true)));
+        OPTIONAL_CHORD_UNAVAILABLE.get_or_init(|| {
+            Box::new(move |event| {
+                let chord = match event {
+                    TOGGLE_WARNING => self.config.toggle_chord,
+                    SEND_WARNING => self.config.send_chord,
+                    OPTIONAL_CHORD_WARNING_EVENT => self.config.optional_send_chord,
+                    HUB_WARNING => self.config.open_hub_chord,
+                    _ => return,
+                };
+                self.publish_optional_conflict(Some(chord));
+            })
+        });
         // Before the clear below, which would hide what has to be retried. A chord that is still
         // taken is reported again by this registration.
         reopen_for_optional_conflict(&self.optional_conflict);
-        self.publish_optional_conflict(false);
+        self.publish_optional_conflict(None);
         wiring::register_hotkeys_if_needed(
             || {
                 tap_hold::register(
@@ -242,6 +295,66 @@ impl<R: Runtime> DictationHotkeys<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retry_only_reports_chords_that_are_still_unavailable() {
+        let send = add_unavailable(None, "Ctrl+Alt+Space", "busy");
+        let both = add_unavailable(Some(send), "Ctrl+,", "busy");
+        assert_eq!(both.shortcuts, ["Ctrl+Alt+Space", "Ctrl+,"]);
+        assert_eq!(add_unavailable(Some(both.clone()), "Ctrl+,", "busy"), both);
+        let retry = add_unavailable(None, "Ctrl+,", "busy");
+        assert_eq!(retry.shortcuts, ["Ctrl+,"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn busy_chords_leave_earlier_and_later_windows_shortcuts_registered() {
+        use rightkit_hotkeys::parse_chord;
+        use rightkit_hotkeys::windows::{GlobalHotkeys, RegisterError};
+
+        let keys = [
+            "Ctrl+Alt+F21",
+            "Ctrl+Alt+F22",
+            "Ctrl+Alt+F23",
+            "Ctrl+Alt+F24",
+        ];
+        let chords = keys.map(|key| parse_chord(key).unwrap());
+        let owner = GlobalHotkeys::new(|_| {}).unwrap();
+        owner.register(&chords[1]).unwrap();
+        owner.register(&chords[3]).unwrap();
+        let bindings = keys.map(|chord| Binding {
+            label: chord,
+            chord,
+            optional_warning_event: None,
+            action: Action::Immediate {
+                run: Arc::new(|| {}),
+                log: None,
+            },
+        });
+        let run_on_main: RunOnMain = Arc::new(|job| {
+            job();
+            Ok(())
+        });
+        let host = || ChordHost {
+            event_sink: |_, _| {},
+            run_on_main: run_on_main.clone(),
+        };
+        let probe = GlobalHotkeys::new(|_| {}).unwrap();
+        assert!(tap_hold::register(registration_policy(bindings.clone(), false), host()).is_err());
+        probe.register(&chords[0]).unwrap();
+        probe.unregister(&chords[0]).unwrap();
+        tap_hold::register(registration_policy(bindings, true), host()).unwrap();
+        for index in [0, 2] {
+            assert!(matches!(
+                probe.register(&chords[index]),
+                Err(RegisterError::Conflict { .. })
+            ));
+        }
+        tap_hold::unregister(&run_on_main).unwrap();
+        for index in [0, 2] {
+            probe.register(&chords[index]).unwrap();
+        }
+    }
 
     #[test]
     fn a_taken_optional_chord_is_registered_again() {
