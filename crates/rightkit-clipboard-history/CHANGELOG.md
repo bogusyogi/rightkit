@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- **Breaking:** `host::t` returns `String` and `ClearScope::title` returns `String`; `t` no longer keeps every translation for the life of the process. Not compiled.
 - Security (not compiled): with excluded apps set, a copy whose source app cannot be identified is not kept.
 - **Fixed** (not compiled): a `boards.json` that is locked or does not parse gives `Status::Unreadable` and is not written; it counted as no boards and was overwritten, so their items lost protection.
 
