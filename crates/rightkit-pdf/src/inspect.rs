@@ -2216,6 +2216,13 @@ pub(crate) fn font_unicode(doc: &Document, font: &Dictionary) -> (usize, HashMap
     {
         return (2, to_unicode(doc, font).0);
     }
+    // lopdf reads the encoding only of a dictionary that names itself a font; a viewer does not ask.
+    let typed = (!font.has_type(b"Font")).then(|| {
+        let mut typed = font.clone();
+        typed.set("Type", Object::Name(b"Font".to_vec()));
+        typed
+    });
+    let font = typed.as_ref().unwrap_or(font);
     let Ok(encoding) = font.get_font_encoding_with_limit(doc, MAX_FONT_ENCODING_BYTES) else {
         return (1, HashMap::new());
     };
