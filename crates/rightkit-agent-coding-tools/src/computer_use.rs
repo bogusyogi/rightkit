@@ -107,20 +107,6 @@ fn screenshot_text(size: usize, geometry: &str) -> String {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::screenshot_text;
-
-    #[test]
-    fn the_screenshot_text_does_not_repeat_the_image() {
-        let text = screenshot_text(12, "1920x1080");
-        assert!(!text.contains("data_url"));
-        assert!(!text.contains("base64"));
-        assert!(text.contains("size: 12 bytes"));
-        assert!(text.contains("dimensions: 1920x1080"));
-    }
-}
-
 #[async_trait::async_trait]
 impl Tool for ComputerUseTool {
     fn name(&self) -> &str {
@@ -270,5 +256,19 @@ impl Tool for ComputerUseTool {
                 ToolResult::error(format!("{action} done; screenshot failed: {message}"))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screenshot_text;
+
+    #[test]
+    fn the_screenshot_text_does_not_repeat_the_image() {
+        let text = screenshot_text(12, "1920x1080");
+        assert!(!text.contains("data_url"));
+        assert!(!text.contains("base64"));
+        assert!(text.contains("size: 12 bytes"));
+        assert!(text.contains("dimensions: 1920x1080"));
     }
 }

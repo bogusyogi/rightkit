@@ -2811,6 +2811,18 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
     }
 }
 
+/// The answer a parked task is resumed with.
+#[cfg(feature = "host")]
+impl From<HumanWake> for rightkit_agent_task_journal::AnsweredWait {
+    fn from(wake: HumanWake) -> Self {
+        Self {
+            answer: serde_json::to_value(&wake.result).unwrap_or(serde_json::Value::Null),
+            request_id: wake.request_id,
+            task_id: wake.task_id,
+        }
+    }
+}
+
 #[cfg(test)]
 mod file_store_tests {
     use super::*;
@@ -2827,18 +2839,6 @@ mod file_store_tests {
             assert!(store.update(|items| items.len()).is_err());
         }
         assert_eq!(std::fs::read_to_string(&path).expect("kept"), "[{");
-    }
-}
-
-/// The answer a parked task is resumed with.
-#[cfg(feature = "host")]
-impl From<HumanWake> for rightkit_agent_task_journal::AnsweredWait {
-    fn from(wake: HumanWake) -> Self {
-        Self {
-            answer: serde_json::to_value(&wake.result).unwrap_or(serde_json::Value::Null),
-            request_id: wake.request_id,
-            task_id: wake.task_id,
-        }
     }
 }
 

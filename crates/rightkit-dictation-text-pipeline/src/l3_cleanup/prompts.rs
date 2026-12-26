@@ -2,6 +2,8 @@
 //! the bounded cloud semantic lanes (L1 app polish, L2 prompt polish, L3
 //! summary). Everything here is compile-time data; no runtime state.
 
+/// A version no lane sends; the tests use it as one.
+#[cfg(test)]
 pub(crate) const PROMPT_VERSION: &str = "l3c_v1";
 // One L1 prompt, no profile routing and no overlays.
 pub(crate) const APP_PROMPT_AI_VERSION: &str = "l1_app_polish_prompt_15";

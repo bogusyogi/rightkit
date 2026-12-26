@@ -205,13 +205,13 @@ fn published_post(row: PublishedRow) -> Result<Option<PublishedPost>, (String, S
         }))
 }
 
+/// The posts to read, and the job id and platform of each row that could not be read.
+type PublishedPosts = (Vec<PublishedPost>, Vec<(String, String)>);
+
 /// Published jobs in scope with a remote post id, oldest first. This order is the order of reads.
 /// A row whose stored remote record does not parse is returned apart, so the pull records it as
 /// skipped and still reads the others.
-fn published_posts(
-    store: &dyn AnalyticsStore,
-    scope: &Scope,
-) -> Result<(Vec<PublishedPost>, Vec<(String, String)>), Fail> {
+fn published_posts(store: &dyn AnalyticsStore, scope: &Scope) -> Result<PublishedPosts, Fail> {
     let mut posts = Vec::new();
     let mut unreadable = Vec::new();
     for row in store.published_rows(scope)? {

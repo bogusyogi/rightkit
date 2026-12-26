@@ -168,8 +168,8 @@ async fn update_attention_state_handler(
         .join(&config().state_dir)
         .join("notifications.json");
     let guard = lock_attention_state();
-    let mut rows: Vec<Value> = read_notification_rows(&notifications_path)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut rows: Vec<Value> =
+        read_for_update(&notifications_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut updated = false;
     for row in rows.iter_mut() {
         if row.get("id").and_then(Value::as_str) == Some(id.as_str()) {

@@ -360,208 +360,6 @@ fn cap_snapshot_block(mut block: String, max: usize) -> String {
     block
 }
 
-#[cfg(test)]
-mod snapshot_cap_tests {
-    use super::cap_snapshot_block;
-
-    #[test]
-    fn multibyte_names_at_the_cap_do_not_panic() {
-        let block = format!("x{}", "\u{e9}".repeat(3_000));
-        assert!(!block.is_char_boundary(4096));
-        let out = cap_snapshot_block(block, 4096);
-        assert!(out.ends_with("</session_start_snapshot>"));
-        assert!(out.contains("[session start snapshot truncated]"));
-    }
-}
-
-#[cfg(test)]
-mod session_posture_tests {
-    use super::{
-        duration_phrase, first_told_session_state, posture_block_text, reminder_text,
-        sandbox_phrase, seed_told_session_state, session_posture_block, told_session_state_at,
-        told_turn_key, ToldSessionState, TOLD_SESSION_STATE_KEY,
-    };
-    use rightkit_agent_policy::SandboxTier;
-
-    #[test]
-    fn the_cached_block_holds_only_what_cannot_change() {
-        let block = session_posture_block("cli", 16, None);
-        assert!(block.starts_with("<session_posture>") && block.ends_with("</session_posture>"));
-        assert!(block.contains("a person is normally attached"));
-        assert!(block.contains("at most 16 model rounds per turn"));
-        // The mode and the sandbox change mid-session, so neither value is in the prefix.
-        assert!(
-            !block.contains("auto-safe")
-                && !block.contains("strict (")
-                && !block.contains("network is blocked")
-        );
-    }
-
-    #[test]
-    fn a_scheduled_session_says_nobody_is_attached() {
-        assert!(session_posture_block("schedule", 8, None).contains("no person is attached"));
-        assert!(session_posture_block("webhook", 8, None).contains("no person is attached"));
-    }
-
-    #[test]
-    fn the_block_is_a_pure_function_of_its_inputs() {
-        assert_eq!(
-            session_posture_block("cli", 16, None),
-            session_posture_block("cli", 16, None)
-        );
-    }
-
-    #[test]
-    fn with_limits_stated_the_posture_names_the_quarter_round_and_the_time_limit() {
-        let plain = posture_block_text("schedule", 16, Some(120), false);
-        assert_eq!(
-            plain,
-            posture_block_text("schedule", 16, None, false),
-            "off: no time limit line"
-        );
-        assert!(!plain.contains("quarter"));
-        let stated = posture_block_text("schedule", 16, Some(120), true);
-        assert!(stated.contains(
-            "a round that only runs read-only tools and writes no text counts as a quarter"
-        ));
-        assert!(
-            stated.contains("Time limit: this run is stopped 2 min after it starts"),
-            "{stated}"
-        );
-        assert!(!posture_block_text("cli", 16, None, true).contains("Time limit"));
-    }
-
-    #[test]
-    fn durations_read_as_a_person_says_them() {
-        assert_eq!(duration_phrase(45), "45 s");
-        assert_eq!(duration_phrase(300), "5 min");
-        assert_eq!(duration_phrase(330), "5 min 30 s");
-        assert_eq!(duration_phrase(3600), "1 h");
-        assert_eq!(duration_phrase(3900), "1 h 5 min");
-    }
-
-    #[test]
-    fn the_first_told_state_is_the_one_with_the_smallest_sequence() {
-        let told = ToldSessionState {
-            last: None,
-            turns: [("seq:10", "later"), ("seq:9", "first")]
-                .into_iter()
-                .map(|(key, text)| (key.to_string(), text.to_string()))
-                .collect(),
-        };
-        seed_told_session_state("s-told-first", told);
-        assert_eq!(
-            first_told_session_state("s-told-first").as_deref(),
-            Some("first")
-        );
-        assert!(first_told_session_state("s-told-none").is_none());
-    }
-
-    #[test]
-    fn two_turns_in_the_same_second_keep_their_own_told_state() {
-        let told = ToldSessionState {
-            last: Some("Session state: B".into()),
-            turns: [
-                (told_turn_key(3), "Session state: B".to_string()),
-                (
-                    "2026-12-09T11:00:00Z".to_string(),
-                    "Session state: legacy".to_string(),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        };
-        seed_told_session_state("s-told-same-second", told);
-        assert_eq!(
-            told_session_state_at("s-told-same-second", 3, "2026-12-09T11:00:00Z").as_deref(),
-            Some("Session state: B")
-        );
-        assert_eq!(
-            told_session_state_at("s-told-same-second", 7, "2026-12-09T11:00:01Z"),
-            None
-        );
-        assert_eq!(
-            told_session_state_at("s-told-same-second", 4, "2026-12-09T11:00:00Z").as_deref(),
-            Some("Session state: legacy")
-        );
-    }
-
-    #[test]
-    fn a_resumed_session_rebuilds_each_turn_with_the_state_it_was_told() {
-        let told = ToldSessionState {
-            last: Some("Session state: permission mode plan; shell sandbox none.".into()),
-            turns: [
-                (
-                    "2026-12-09T10:00:00Z".to_string(),
-                    "Session state: A\n\n<session_start_git>\nx\n</session_start_git>".to_string(),
-                ),
-                (
-                    "2026-12-09T10:05:00Z".to_string(),
-                    "Session state: permission mode plan; shell sandbox none.".to_string(),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        };
-        let config = serde_json::json!({
-            "model": "m",
-            TOLD_SESSION_STATE_KEY: serde_json::to_string(&told).expect("encode"),
-        })
-        .to_string();
-        let loaded = ToldSessionState::from_config_json(&config);
-        assert_eq!(loaded.last, told.last);
-        assert_eq!(loaded.turns, told.turns);
-        seed_told_session_state("s-told-1", loaded);
-        assert_eq!(
-            told_session_state_at("s-told-1", 9, "2026-12-09T10:05:00Z").as_deref(),
-            Some("Session state: permission mode plan; shell sandbox none.")
-        );
-        assert_eq!(
-            told_session_state_at("s-told-1", 5, "2026-12-09T10:02:00Z"),
-            None
-        );
-        let rebuilt = super::user_turn_reminder_with_state_at(
-            "2026-12-09T10:00:00Z",
-            &[],
-            told_session_state_at("s-told-1", 1, "2026-12-09T10:00:00Z").as_deref(),
-        );
-        assert!(rebuilt.contains("<session_start_git>"), "{rebuilt}");
-        assert!(ToldSessionState::from_config_json("{}").last.is_none());
-        assert!(ToldSessionState::from_config_json("not json")
-            .turns
-            .is_empty());
-    }
-
-    #[test]
-    fn the_reminder_says_how_long_the_session_has_run_from_stored_times() {
-        let at = "2026-12-09T10:07:30Z";
-        let with = reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z"));
-        assert!(with.contains("Session running for 7 min 30 s."), "{with}");
-        assert_eq!(
-            with,
-            reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z")),
-            "rebuilds byte for byte"
-        );
-        let without = reminder_text(at, &[], None, None);
-        assert!(!without.contains("Session running"));
-        assert_eq!(
-            without,
-            super::user_turn_reminder_with_state_at(at, &[], None)
-        );
-        assert!(!reminder_text(at, &[], None, Some("not a time")).contains("Session running"));
-        assert!(
-            !reminder_text(at, &[], None, Some("2026-12-09T11:00:00Z")).contains("Session running")
-        );
-    }
-
-    #[test]
-    fn the_sandbox_phrase_says_what_network_does() {
-        assert!(sandbox_phrase(SandboxTier::Strict).contains("network is blocked"));
-        assert!(sandbox_phrase(SandboxTier::WorkspaceWrite).contains("network is allowed"));
-        assert!(sandbox_phrase(SandboxTier::Disabled).contains("network is allowed"));
-    }
-}
-
 fn workspace_manifests(workspace: &std::path::Path) -> Vec<&'static str> {
     [
         "Cargo.toml",
@@ -1170,6 +968,208 @@ pub(crate) fn resolved_shell() -> Option<String> {
     std::env::var_os("SHELL")
         .or_else(|| std::env::var_os("COMSPEC"))
         .map(|value| value.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod snapshot_cap_tests {
+    use super::cap_snapshot_block;
+
+    #[test]
+    fn multibyte_names_at_the_cap_do_not_panic() {
+        let block = format!("x{}", "\u{e9}".repeat(3_000));
+        assert!(!block.is_char_boundary(4096));
+        let out = cap_snapshot_block(block, 4096);
+        assert!(out.ends_with("</session_start_snapshot>"));
+        assert!(out.contains("[session start snapshot truncated]"));
+    }
+}
+
+#[cfg(test)]
+mod session_posture_tests {
+    use super::{
+        duration_phrase, first_told_session_state, posture_block_text, reminder_text,
+        sandbox_phrase, seed_told_session_state, session_posture_block, told_session_state_at,
+        told_turn_key, ToldSessionState, TOLD_SESSION_STATE_KEY,
+    };
+    use rightkit_agent_policy::SandboxTier;
+
+    #[test]
+    fn the_cached_block_holds_only_what_cannot_change() {
+        let block = session_posture_block("cli", 16, None);
+        assert!(block.starts_with("<session_posture>") && block.ends_with("</session_posture>"));
+        assert!(block.contains("a person is normally attached"));
+        assert!(block.contains("at most 16 model rounds per turn"));
+        // The mode and the sandbox change mid-session, so neither value is in the prefix.
+        assert!(
+            !block.contains("auto-safe")
+                && !block.contains("strict (")
+                && !block.contains("network is blocked")
+        );
+    }
+
+    #[test]
+    fn a_scheduled_session_says_nobody_is_attached() {
+        assert!(session_posture_block("schedule", 8, None).contains("no person is attached"));
+        assert!(session_posture_block("webhook", 8, None).contains("no person is attached"));
+    }
+
+    #[test]
+    fn the_block_is_a_pure_function_of_its_inputs() {
+        assert_eq!(
+            session_posture_block("cli", 16, None),
+            session_posture_block("cli", 16, None)
+        );
+    }
+
+    #[test]
+    fn with_limits_stated_the_posture_names_the_quarter_round_and_the_time_limit() {
+        let plain = posture_block_text("schedule", 16, Some(120), false);
+        assert_eq!(
+            plain,
+            posture_block_text("schedule", 16, None, false),
+            "off: no time limit line"
+        );
+        assert!(!plain.contains("quarter"));
+        let stated = posture_block_text("schedule", 16, Some(120), true);
+        assert!(stated.contains(
+            "a round that only runs read-only tools and writes no text counts as a quarter"
+        ));
+        assert!(
+            stated.contains("Time limit: this run is stopped 2 min after it starts"),
+            "{stated}"
+        );
+        assert!(!posture_block_text("cli", 16, None, true).contains("Time limit"));
+    }
+
+    #[test]
+    fn durations_read_as_a_person_says_them() {
+        assert_eq!(duration_phrase(45), "45 s");
+        assert_eq!(duration_phrase(300), "5 min");
+        assert_eq!(duration_phrase(330), "5 min 30 s");
+        assert_eq!(duration_phrase(3600), "1 h");
+        assert_eq!(duration_phrase(3900), "1 h 5 min");
+    }
+
+    #[test]
+    fn the_first_told_state_is_the_one_with_the_smallest_sequence() {
+        let told = ToldSessionState {
+            last: None,
+            turns: [("seq:10", "later"), ("seq:9", "first")]
+                .into_iter()
+                .map(|(key, text)| (key.to_string(), text.to_string()))
+                .collect(),
+        };
+        seed_told_session_state("s-told-first", told);
+        assert_eq!(
+            first_told_session_state("s-told-first").as_deref(),
+            Some("first")
+        );
+        assert!(first_told_session_state("s-told-none").is_none());
+    }
+
+    #[test]
+    fn two_turns_in_the_same_second_keep_their_own_told_state() {
+        let told = ToldSessionState {
+            last: Some("Session state: B".into()),
+            turns: [
+                (told_turn_key(3), "Session state: B".to_string()),
+                (
+                    "2026-12-09T11:00:00Z".to_string(),
+                    "Session state: legacy".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        seed_told_session_state("s-told-same-second", told);
+        assert_eq!(
+            told_session_state_at("s-told-same-second", 3, "2026-12-09T11:00:00Z").as_deref(),
+            Some("Session state: B")
+        );
+        assert_eq!(
+            told_session_state_at("s-told-same-second", 7, "2026-12-09T11:00:01Z"),
+            None
+        );
+        assert_eq!(
+            told_session_state_at("s-told-same-second", 4, "2026-12-09T11:00:00Z").as_deref(),
+            Some("Session state: legacy")
+        );
+    }
+
+    #[test]
+    fn a_resumed_session_rebuilds_each_turn_with_the_state_it_was_told() {
+        let told = ToldSessionState {
+            last: Some("Session state: permission mode plan; shell sandbox none.".into()),
+            turns: [
+                (
+                    "2026-12-09T10:00:00Z".to_string(),
+                    "Session state: A\n\n<session_start_git>\nx\n</session_start_git>".to_string(),
+                ),
+                (
+                    "2026-12-09T10:05:00Z".to_string(),
+                    "Session state: permission mode plan; shell sandbox none.".to_string(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let config = serde_json::json!({
+            "model": "m",
+            TOLD_SESSION_STATE_KEY: serde_json::to_string(&told).expect("encode"),
+        })
+        .to_string();
+        let loaded = ToldSessionState::from_config_json(&config);
+        assert_eq!(loaded.last, told.last);
+        assert_eq!(loaded.turns, told.turns);
+        seed_told_session_state("s-told-1", loaded);
+        assert_eq!(
+            told_session_state_at("s-told-1", 9, "2026-12-09T10:05:00Z").as_deref(),
+            Some("Session state: permission mode plan; shell sandbox none.")
+        );
+        assert_eq!(
+            told_session_state_at("s-told-1", 5, "2026-12-09T10:02:00Z"),
+            None
+        );
+        let rebuilt = super::user_turn_reminder_with_state_at(
+            "2026-12-09T10:00:00Z",
+            &[],
+            told_session_state_at("s-told-1", 1, "2026-12-09T10:00:00Z").as_deref(),
+        );
+        assert!(rebuilt.contains("<session_start_git>"), "{rebuilt}");
+        assert!(ToldSessionState::from_config_json("{}").last.is_none());
+        assert!(ToldSessionState::from_config_json("not json")
+            .turns
+            .is_empty());
+    }
+
+    #[test]
+    fn the_reminder_says_how_long_the_session_has_run_from_stored_times() {
+        let at = "2026-12-09T10:07:30Z";
+        let with = reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z"));
+        assert!(with.contains("Session running for 7 min 30 s."), "{with}");
+        assert_eq!(
+            with,
+            reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z")),
+            "rebuilds byte for byte"
+        );
+        let without = reminder_text(at, &[], None, None);
+        assert!(!without.contains("Session running"));
+        assert_eq!(
+            without,
+            super::user_turn_reminder_with_state_at(at, &[], None)
+        );
+        assert!(!reminder_text(at, &[], None, Some("not a time")).contains("Session running"));
+        assert!(
+            !reminder_text(at, &[], None, Some("2026-12-09T11:00:00Z")).contains("Session running")
+        );
+    }
+
+    #[test]
+    fn the_sandbox_phrase_says_what_network_does() {
+        assert!(sandbox_phrase(SandboxTier::Strict).contains("network is blocked"));
+        assert!(sandbox_phrase(SandboxTier::WorkspaceWrite).contains("network is allowed"));
+        assert!(sandbox_phrase(SandboxTier::Disabled).contains("network is allowed"));
+    }
 }
 
 #[cfg(test)]
