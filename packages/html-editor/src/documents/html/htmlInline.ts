@@ -51,8 +51,11 @@ export function dirOf(rel: string): string {
 }
 
 /** Join a base dir with a relative ref (the Rust side canonicalizes + containment-checks). */
+/** `url` without its ?query and #fragment: what names the file. */
+const filePart = (url: string): string => url.split(/[?#]/)[0];
+
 export function joinRel(dir: string, rel: string): string {
-  const r = rel.split(/[?#]/)[0]; // drop any ?query / #frag before hitting the filesystem
+  const r = filePart(rel); // before hitting the filesystem
   return dir ? `${dir}/${r}` : r;
 }
 
@@ -282,7 +285,7 @@ async function inlineCssUrls(
     const readPath = isLocalRelative(raw)
       ? joinRel(baseDir, raw)
       : siteRoot
-        ? siteRootRelativeReadPath(raw, docPath, siteRoot)
+        ? siteRootRelativeReadPath(filePart(raw), docPath, siteRoot)
         : null;
     if (queued.has(raw) || !readPath) continue;
     queued.add(raw);
@@ -350,9 +353,9 @@ export async function buildPreviewHtml(
       const src = img.getAttribute("src");
       const readPath = src
         ? isLocalRelative(src)
-          ? src.split(/[?#]/)[0]
+          ? filePart(src)
           : siteRoot
-            ? siteRootRelativeReadPath(src, docPath, siteRoot)
+            ? siteRootRelativeReadPath(filePart(src), docPath, siteRoot)
             : null
         : null;
       if (!src || !readPath) continue;
@@ -405,9 +408,9 @@ export async function buildPreviewHtml(
       const href = link.getAttribute("href");
       const readPath = href
         ? isLocalRelative(href)
-          ? href
+          ? filePart(href)
           : siteRoot
-            ? siteRootRelativeReadPath(href, docPath, siteRoot)
+            ? siteRootRelativeReadPath(filePart(href), docPath, siteRoot)
             : null
         : null;
       if (!href || !readPath) continue;

@@ -31,3 +31,10 @@ it("brings the page's own stylesheet and picture into the Safe frame", async () 
   expect([style.color, style.fontSize]).toEqual(["rgb(12, 34, 56)", "33px"]);
   expect(shown.querySelector("#pic")?.getAttribute("src")).toBe(`data:image/png;base64,${btoa("picture bytes")}`);
 });
+
+it("reads a stylesheet whose address carries a cache-buster", async () => {
+  const { buildPreviewHtml } = await import("../src/documents/html/htmlInline.js");
+  const page = `<!doctype html><html><head><link rel="stylesheet" href="style.css?v=3#top"></head><body></body></html>`;
+  const shown = await buildPreviewHtml(page, "/site/check.html");
+  expect(shown).toContain("font-size: 33px");
+});

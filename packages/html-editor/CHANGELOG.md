@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a stylesheet or picture whose address has a ?query or #fragment (a cache-buster) is read; the preview removed the stylesheet and showed the page unstyled.
 - The HTML theme reads CSS variables through `cssVar` from `@rightkit/react-shell`; needs the react-shell version that exports it. Written, not compiled.
 
 ## 0.3.7
