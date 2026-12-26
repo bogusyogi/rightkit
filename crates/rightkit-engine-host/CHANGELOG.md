@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.3
+- **Security (not compiled):** `call` sends every engine payload on stdin, never on the command line, where other local users can read it.
 - **Security (not compiled):** `Door::serve` takes the request's `params` and hands the engine only what the caller may set: a param `Door::owner_params` reserves for the owner's windows is removed for anyone else. `Request::{dispatch, device}` receive them; act on these, not on the params as received.
 - Additive, moved from a host, not compiled: `door::{Request, Door::serve}`, the order of one request's steps; `Door::identified`; `Door::without_owner_params`. `Door` (new in this version) gains `stream_method` and `owner_params`.
 - Additive, moved from an app, not compiled: `params::init`, the answer to `engine.init`.
