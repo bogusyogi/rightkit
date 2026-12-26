@@ -220,17 +220,25 @@ fn srt_time(ms: i64) -> String {
     )
 }
 
-/// SRT text for cues (blank text is skipped; numbering restarts at 1).
+/// SRT text for cues (blank text is skipped; numbering restarts at 1). A cue line that is blank
+/// would end the cue and `-->` would read as a timing line, so both are cleaned as the transcript writer does.
 pub fn srt_text(cues: &[CaptionCue]) -> String {
     let mut out = String::new();
     for (i, c) in cues.iter().enumerate() {
+        let body = c
+            .text
+            .lines()
+            .map(|l| l.replace('\r', "").replace("-->", "->"))
+            .filter(|l| !l.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         let _ = write!(
             out,
             "{}\n{} --> {}\n{}\n\n",
             i + 1,
             srt_time(c.start_ms),
             srt_time(c.end_ms),
-            c.text.trim()
+            body.trim()
         );
     }
     out
@@ -577,8 +585,7 @@ pub fn export_fcpxml(
     cues.extend(opts.extra_cues.iter().cloned());
     cues.sort_by_key(|c| (c.start_ms, c.end_ms));
 
-    let fcpxml_path = out_dir.join(format!("{name}.fcpxml"));
-    write_atomic(&fcpxml_path, x.as_bytes())?;
+    // The subtitle file goes first: if it fails, the earlier .fcpxml is still in place.
     let srt = if cues.is_empty() {
         None
     } else {
@@ -586,6 +593,8 @@ pub fn export_fcpxml(
         write_atomic(&p, srt_text(&cues).as_bytes())?;
         Some(p)
     };
+    let fcpxml_path = out_dir.join(format!("{name}.fcpxml"));
+    write_atomic(&fcpxml_path, x.as_bytes())?;
     Ok(Report {
         fcpxml: fcpxml_path,
         srt,
@@ -648,5 +657,15 @@ mod tests {
             text: "hi".into(),
         }]);
         assert_eq!(t, "1\n01:01:01,005 --> 01:01:02,000\nhi\n\n");
+    }
+
+    #[test]
+    fn srt_cue_text_cannot_end_the_cue_early() {
+        let t = srt_text(&[CaptionCue {
+            start_ms: 0,
+            end_ms: 1000,
+            text: "a\n\nb --> c".into(),
+        }]);
+        assert_eq!(t, "1\n00:00:00,000 --> 00:00:01,000\na\nb -> c\n\n");
     }
 }

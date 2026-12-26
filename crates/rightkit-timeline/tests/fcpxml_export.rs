@@ -242,6 +242,25 @@ fn unsupported_items_and_captions_are_reported() {
 }
 
 #[test]
+fn a_failed_subtitle_write_leaves_the_old_fcpxml() {
+    let tl = timeline();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("demo.fcpxml"), "old").unwrap();
+    std::fs::create_dir(dir.path().join("demo.srt")).unwrap();
+    let mut opts = ExportOptions::new("demo");
+    opts.extra_cues = vec![CaptionCue {
+        start_ms: 0,
+        end_ms: 500,
+        text: "first".into(),
+    }];
+    assert!(export_fcpxml(&tl, &media(), dir.path(), &opts).is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("demo.fcpxml")).unwrap(),
+        "old"
+    );
+}
+
+#[test]
 fn collecting_media_copies_files_next_to_the_xml() {
     let tl = timeline();
     let src_dir = tempfile::tempdir().unwrap();

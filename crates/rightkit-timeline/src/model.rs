@@ -290,8 +290,8 @@ impl SlotRect {
             && (0..=1000).contains(&self.y)
             && self.width >= 1
             && self.height >= 1
-            && self.x + self.width <= 1000
-            && self.y + self.height <= 1000;
+            && self.width <= 1000 - self.x
+            && self.height <= 1000 - self.y;
         if inside {
             Ok(())
         } else {
@@ -501,8 +501,8 @@ impl ClipVisualKeys {
                 && (0..=1000).contains(&c.y)
                 && c.width >= 1
                 && c.height >= 1
-                && c.x + c.width <= 1000
-                && c.y + c.height <= 1000;
+                && c.width <= 1000 - c.x
+                && c.height <= 1000 - c.y;
             if !inside {
                 return Err(bad("crop window outside the source frame"));
             }
@@ -768,7 +768,10 @@ impl Timeline {
 
     /// Total frames of the cards in one slot.
     pub fn card_frames(&self, slot: CardSlot) -> i64 {
-        self.cards_in(slot).map(|c| c.frames).sum()
+        // Saturates rather than wrapping; the caller's checked total refuses the result.
+        self.cards_in(slot)
+            .map(|c| c.frames)
+            .fold(0, i64::saturating_add)
     }
 
     pub fn source(&self, id: &SourceId) -> Option<&SourceInfo> {
@@ -989,13 +992,15 @@ impl Timeline {
                 }
                 if c.fade_in_frames < 0
                     || c.fade_out_frames < 0
-                    || c.fade_in_frames + c.fade_out_frames > c.frames
+                    || c.fade_in_frames > c.frames
+                    || c.fade_out_frames > c.frames - c.fade_in_frames
                 {
                     return Err(range_err(&c.id, "fades longer than the title"));
                 }
                 c.template.validate(&c.id)?;
             }
         }
+        let total = self.total_frames();
         for (id, c) in &self.corrections.captions {
             if !is_caption_key(id) {
                 return Err(TimelineError::InvalidSourceId(id.clone()));
@@ -1009,7 +1014,7 @@ impl Timeline {
                 || c.frames < 1
                 || c.start_frame
                     .checked_add(c.frames)
-                    .is_none_or(|e| e > self.total_frames())
+                    .is_none_or(|e| e > total)
             {
                 return Err(range_err(id, "caption span outside timeline"));
             }
@@ -1057,5 +1062,21 @@ impl Timeline {
             position.validate()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_rect_with_huge_width_is_refused_not_overflowed() {
+        let r = SlotRect {
+            x: 1,
+            y: 0,
+            width: i64::MAX,
+            height: 1,
+        };
+        assert!(r.validate("c").is_err());
     }
 }

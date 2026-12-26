@@ -288,7 +288,12 @@ pub fn compile(tl: &Timeline) -> Result<RenderPlan, TimelineError> {
     let fps = tl.fps;
     let head_frames = tl.card_frames(CardSlot::Opening);
     let tail_frames = tl.card_frames(CardSlot::Ending);
-    let total_frames = head_frames + programme_frames + tail_frames;
+    let total_frames = head_frames
+        .checked_add(programme_frames)
+        .and_then(|sum| sum.checked_add(tail_frames))
+        .ok_or_else(|| {
+            TimelineError::InvalidRange("cards".into(), "frame count overflows".into())
+        })?;
     // Programme time moves after the opening cards. Music moves with it unless an
     // opening card carries the bed, which then runs straight through the card.
     let shift = fps.frame_to_ticks(head_frames);
