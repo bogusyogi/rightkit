@@ -574,7 +574,7 @@ mod imp {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
-    use objc2_foundation::{ns_string, NSArray, NSData, NSString, NSURL};
+    use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
     const T_TEXT: &str = "public.utf8-plain-text";
     const T_HTML: &str = "public.html";
@@ -744,7 +744,6 @@ mod imp {
                 }
             }
         }
-        let _ = ns_string!("");
         Ok(out)
     }
 
