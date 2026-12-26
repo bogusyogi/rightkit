@@ -247,6 +247,8 @@ private struct Screen {
     private let cleanup: [@MainActor () -> Void]
 
     init(trust: String) async throws {
+        // An unsigned test process may not use the Keychain (-34018): the stores keep their secrets in memory.
+        setenv("RIGHTKIT_NO_KEYCHAIN", "1", 1)
         scripted.reset()
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
