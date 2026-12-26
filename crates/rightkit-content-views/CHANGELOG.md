@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- Fix, Windows: a parked view is not frozen while another view of the same `ProfileSlot` is visible, and one already frozen is woken (still hidden, muted and paused) before such a view opens or shows: freezing it stalled the shared renderer and left the visible page blank. It is frozen again once the last visible view of the slot is hidden or closed.
 - Additive: `ViewHooks::on_fullscreen` (Windows WebView2 `ContainsFullScreenElementChanged`, no-op on macOS), `ViewHooks::on_loading` (non-`about:` page load start/finish), and `CreateOptions` + `ContentViews::create_with` for `about:blank` cold boot, synchronous host-script stripping on views and popups, and deferred progressive reveal. A host that lists every `ViewHooks` field adds the two new ones or ends with `..Default::default()`.
 
 ## 0.1.0

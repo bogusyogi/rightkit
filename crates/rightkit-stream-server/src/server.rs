@@ -1,5 +1,5 @@
 //! The sidecar itself: the control channel on stdin and stdout, the torrent session and the leases. The HTTP
-//! side is in [`http`].
+//! side is in `http`.
 
 mod http;
 
