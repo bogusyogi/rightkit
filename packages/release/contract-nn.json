@@ -1,6 +1,6 @@
 {
   "schema": "rightkit.contract-nn/1",
-  "contractSha256": "c838c7bbbe6136d8c9ff7e886c30d7fc78cc69031e8824bed2268b2d42456206",
+  "contractSha256": "b9889f07aaf7cbc0cad5bacf8266e57db394909e1a81abd38a6bee6dda82523e",
   "runnerFiles": [
     "acceptance-callers.mjs",
     "acceptance-cases.mjs",
