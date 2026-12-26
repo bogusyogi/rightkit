@@ -352,9 +352,6 @@ fn encode_session_id(resume: bool, seed: &str) -> String {
     }
 }
 
-/// Hash a profile into the per-launch `profile_hash` the spec
-/// carries. Matches the Claude/Codex adapter's hashing so all three
-/// providers report profile swaps in a uniform shape.
 async fn probe_models(
     executable: &std::path::Path,
     profile: &CliAccountProfile,
@@ -484,18 +481,35 @@ async fn run_capture(
 }
 
 /// Decide whether the `cline auth status` output indicates the user
-/// has signed in. The wire format varies across Cline releases, so we
-/// pattern-match a few stable shapes: `signedIn:false`, the literal
-/// phrase `not signed in`, and an exit-non-zero status (which the
-/// caller has already converted to an error). Anything else — empty
-/// output, an opaque JSON `account` field, an HTTP-style 200 — counts
-/// as signed in.
+/// has signed in. Signed in only on a positive marker: a `signedIn` or
+/// `signed_in` flag, a non-empty `account`, or a sign-in phrase. Empty or
+/// unrecognised output, and any sign-out phrase, is signed out.
 fn signed_in_from_output(output: &str) -> bool {
-    if output.contains("\"signedIn\":false") || output.contains("\"signed_in\":false") {
+    let lower = output.to_lowercase();
+    if ["not signed in", "not logged in", "signed out", "logged out"]
+        .iter()
+        .any(|marker| lower.contains(marker))
+    {
         return false;
     }
-    let lower = output.to_lowercase();
-    !(lower.contains("not signed in") || lower.contains("signed out"))
+    // The capture joins stdout and stderr, so the object can have other lines around it.
+    let object = output
+        .find('{')
+        .zip(output.rfind('}'))
+        .and_then(|(start, end)| output.get(start..=end))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    let Some(serde_json::Value::Object(fields)) = object else {
+        return lower.contains("signed in") || lower.contains("logged in");
+    };
+    if let Some(serde_json::Value::Bool(flag)) = fields.get("signedIn").or(fields.get("signed_in"))
+    {
+        return *flag;
+    }
+    fields.get("account").is_some_and(|account| match account {
+        serde_json::Value::String(text) => !text.trim().is_empty(),
+        serde_json::Value::Object(map) => !map.is_empty(),
+        _ => false,
+    })
 }
 
 /// Derive a 16-hex-char account fingerprint from the auth-status
@@ -708,10 +722,8 @@ fn translate_session_update(
     };
     Ok(Some(NormalizedEvent {
         event_key: format!("cline:0:session/update:{update_kind}"),
-        // DriverKind only ships Codex and Claude today. Cline runs on
-        // ACP and shares the cursor adapter's choice; the open
-        // contract keys replay suppression on this enum so reusing
-        // Codex keeps the dedupe path consistent.
+        // Replay dedupe keys on binding and event_key, not on this label;
+        // the "cline:" prefix keeps Cline keys apart from other vendors.
         driver: crate::driver_host::contracts::DriverKind::Codex,
         source_offset: 0,
         vendor_method: "session/update".to_string(),
@@ -1227,8 +1239,13 @@ mod tests {
     fn signed_in_recognition_matches_documented_shapes() {
         assert!(!signed_in_from_output("{\"signedIn\":false}"));
         assert!(!signed_in_from_output("not signed in"));
+        assert!(!signed_in_from_output("Not logged in"));
         assert!(signed_in_from_output("{\"account\":\"alice@example.com\"}"));
-        assert!(signed_in_from_output(""));
+        assert!(signed_in_from_output(
+            "{\"signedIn\":true}\nupdate available"
+        ));
+        assert!(signed_in_from_output("Signed in as alice@example.com"));
+        assert!(!signed_in_from_output(""));
     }
 
     /// The harness requirements are internally consistent: the

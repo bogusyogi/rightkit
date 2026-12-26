@@ -319,6 +319,14 @@ pub fn resolve_child_runtime(
         // Even with max_depth > 1, a child may only spawn an
         // explicitly-allowed child.
         if let Some(runtime) = &request.requested {
+            if request.user_instruction.is_none() && !policy.permit_model_provider_hints {
+                return Err(DelegationError::PolicyRejection {
+                    reason: format!(
+                        "model emitted providerHint for {} but permit_model_provider_hints=false",
+                        runtime.provider_id
+                    ),
+                });
+            }
             return reject_or_honor(&runtime.provider_id, request, policy, registered);
         }
         // No requested CLI runtime: route the child through the
@@ -773,6 +781,26 @@ mod tests {
             .expect_err("codex is registered but not allowed; must reject");
         assert!(matches!(error, DelegationError::PolicyRejection { .. }));
         assert!(error.to_string().contains("allowed_child_providers"));
+    }
+
+    #[test]
+    fn child_model_hint_is_rejected_when_permit_model_provider_hints_is_false() {
+        let mut policy = claude_root_policy();
+        policy.permit_model_provider_hints = false;
+        let registered = claude_codex_registered();
+        let request = DelegateTaskRequest {
+            parent_kind: AgentKind::Child,
+            requested: Some(RequestedRuntime {
+                provider_id: CliProviderId::new("codex"),
+                model_id: None,
+                account_profile_id: "codex/default".into(),
+            }),
+            user_instruction: None,
+        };
+        let error = resolve_child_runtime(&request, &policy, &registered)
+            .expect_err("child model hint must honour permit_model_provider_hints");
+        assert!(matches!(error, DelegationError::PolicyRejection { .. }));
+        assert!(error.to_string().contains("permit_model_provider_hints"));
     }
 
     #[test]

@@ -193,8 +193,8 @@ impl CliAdapterRegistry {
     ///    inputs, then its `executable_sha256` matches
     ///    `current_executable_sha256` (the digest the registry just
     ///    computed against the on-disk binary);
-    /// 4. no mandatory probe failed (the row's `failed_probes` is
-    ///    empty);
+    /// 4. no probe failed, mandatory or optional (the row's
+    ///    `failed_probes` is empty);
     /// 5. the attestation is no older than [`ATTESTATION_MAX_AGE`].
     ///
     /// Any failure makes the provider non-launchable. There is no

@@ -407,10 +407,8 @@ pub fn fingerprint_of(account_label: &str) -> String {
     fingerprint_from_label(account_label)
 }
 
-/// Convenience: deny-list set used by the credential-leak assertion
-/// in [`crate::driver_host::cli_runtime::login_routes`]. Re-exported here so the
-/// profile store can document what it considers sensitive without
-/// reaching into the login layer.
+/// Deny-list of credential prefixes for a leak check. No code in this
+/// crate calls it; `login_routes` does not check for leaks.
 pub fn credential_deny_list() -> &'static BTreeSet<&'static str> {
     use std::sync::OnceLock;
     static DENY: OnceLock<BTreeSet<&'static str>> = OnceLock::new();

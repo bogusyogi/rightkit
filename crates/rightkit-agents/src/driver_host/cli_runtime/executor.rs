@@ -527,6 +527,26 @@ impl AuthenticatedCliExecutor {
             .ok_or_else(|| AgentRuntimeError::new("trace_missing", "binding has no turn trace"))
     }
 
+    /// Refuses an executable the registry holds no fresh attestation for.
+    fn require_attested_executable(
+        &self,
+        provider_id: &CliProviderId,
+        executable: &std::path::Path,
+    ) -> Result<(), AgentRuntimeError> {
+        let digest =
+            crate::driver_host::cli_runtime::recovery::compute_executable_digest(executable)
+                .map_err(|error| {
+                    AgentRuntimeError::new("executable_digest_failed", error.to_string())
+                })?;
+        if !self.registry.is_ready(provider_id, &digest) {
+            return Err(AgentRuntimeError::new(
+                "harness_verification_required",
+                "current binary lacks a matching fresh harness attestation",
+            ));
+        }
+        Ok(())
+    }
+
     fn provider_id_for_backend(
         backend: &AgentRuntimeBackend,
     ) -> Result<&CliProviderId, AgentRuntimeError> {
@@ -691,17 +711,7 @@ impl AuthenticatedCliExecutor {
             )
             .await?;
         let provider_id = Self::provider_id_for_backend(&state.backend)?;
-        let digest =
-            crate::driver_host::cli_runtime::recovery::compute_executable_digest(&spec.executable)
-                .map_err(|error| {
-                    AgentRuntimeError::new("executable_digest_failed", error.to_string())
-                })?;
-        if !self.registry.is_ready(provider_id, &digest) {
-            return Err(AgentRuntimeError::new(
-                "harness_verification_required",
-                "current binary lacks a matching fresh harness attestation",
-            ));
-        }
+        self.require_attested_executable(provider_id, &spec.executable)?;
         self.bridge
             .shutdown(&binding_id)
             .await
@@ -751,17 +761,7 @@ impl AuthenticatedCliExecutor {
                 Some(vendor_session_id),
             )
             .await?;
-        let digest =
-            crate::driver_host::cli_runtime::recovery::compute_executable_digest(&spec.executable)
-                .map_err(|error| {
-                    AgentRuntimeError::new("executable_digest_failed", error.to_string())
-                })?;
-        if !self.registry.is_ready(provider_id, &digest) {
-            return Err(AgentRuntimeError::new(
-                "harness_verification_required",
-                "current binary lacks a matching fresh harness attestation",
-            ));
-        }
+        self.require_attested_executable(provider_id, &spec.executable)?;
         let started = self
             .bridge
             .start(&binding_id, spec, DriverCursor::default())
@@ -856,17 +856,7 @@ impl AgentRuntimeExecutor for AuthenticatedCliExecutor {
                 None,
             )
             .await?;
-        let digest =
-            crate::driver_host::cli_runtime::recovery::compute_executable_digest(&spec.executable)
-                .map_err(|error| {
-                    AgentRuntimeError::new("executable_digest_failed", error.to_string())
-                })?;
-        if !self.registry.is_ready(provider_id, &digest) {
-            return Err(AgentRuntimeError::new(
-                "harness_verification_required",
-                "current binary lacks a matching fresh harness attestation",
-            ));
-        }
+        self.require_attested_executable(provider_id, &spec.executable)?;
         let started = self
             .bridge
             .start(&binding_id, spec, DriverCursor::default())
@@ -953,7 +943,7 @@ impl AgentRuntimeExecutor for AuthenticatedCliExecutor {
                     format!("bridge prompt failed: {error}"),
                 )
             })?;
-        let mut receiver = {
+        let receiver = {
             let mut guard = self.sessions.lock().map_err(|_| {
                 AgentRuntimeError::new("lock_poisoned", "cli executor session map poisoned")
             })?;
@@ -961,19 +951,21 @@ impl AgentRuntimeExecutor for AuthenticatedCliExecutor {
                 .remove(&binding_id)
                 .ok_or_else(|| AgentRuntimeError::new("session_closed", "no live event stream"))?
         };
+        let mut restore = SessionReceiverGuard {
+            sessions: self.sessions.clone(),
+            binding_id: binding_id.clone(),
+            receiver: Some(receiver),
+        };
         let mut trace = Vec::new();
         let result = fold_turn_result_with_identity(
-            &mut receiver,
+            restore
+                .receiver
+                .as_mut()
+                .expect("receiver is held until the guard drops"),
             Some(&mut trace),
             Some((self.active_turn_ids.clone(), binding_id.clone())),
         )
         .await;
-        self.sessions
-            .lock()
-            .map_err(|_| {
-                AgentRuntimeError::new("lock_poisoned", "cli executor session map poisoned")
-            })?
-            .insert(binding_id, receiver);
         self.traces
             .lock()
             .map_err(|_| AgentRuntimeError::new("lock_poisoned", "trace map poisoned"))?
@@ -982,6 +974,7 @@ impl AgentRuntimeExecutor for AuthenticatedCliExecutor {
             .lock()
             .map_err(|_| AgentRuntimeError::new("lock_poisoned", "turn id map poisoned"))?
             .remove(state.binding_id.as_deref().expect("open binding"));
+        drop(restore);
         let result = result?;
         if result.vendor_session_id.is_some() || result.vendor_turn_id.is_some() {
             let mut handles = self.handles.lock().map_err(|_| {
@@ -1075,6 +1068,23 @@ impl AgentRuntimeExecutor for AuthenticatedCliExecutor {
                 )
             })?;
         Ok(handle.clone())
+    }
+}
+
+/// Returns the event receiver to its session on every exit, including a dropped turn future.
+struct SessionReceiverGuard {
+    sessions: Arc<Mutex<HashMap<String, mpsc::Receiver<NormalizedEvent>>>>,
+    binding_id: String,
+    receiver: Option<mpsc::Receiver<NormalizedEvent>>,
+}
+
+impl Drop for SessionReceiverGuard {
+    fn drop(&mut self) {
+        if let Some(receiver) = self.receiver.take() {
+            if let Ok(mut sessions) = self.sessions.lock() {
+                sessions.insert(self.binding_id.clone(), receiver);
+            }
+        }
     }
 }
 
@@ -1587,5 +1597,18 @@ mod tests {
             error,
             crate::driver_host::cli_runtime::registry::RegistryError::InconsistentRequirements(_)
         ));
+    }
+
+    #[test]
+    fn dropped_turn_returns_the_event_receiver_to_its_session() {
+        let sessions: Arc<Mutex<HashMap<String, mpsc::Receiver<NormalizedEvent>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let (_tx, rx) = mpsc::channel(1);
+        drop(SessionReceiverGuard {
+            sessions: sessions.clone(),
+            binding_id: "binding-1".into(),
+            receiver: Some(rx),
+        });
+        assert!(sessions.lock().unwrap().contains_key("binding-1"));
     }
 }

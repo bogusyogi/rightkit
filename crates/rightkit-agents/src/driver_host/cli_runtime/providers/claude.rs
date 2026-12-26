@@ -152,6 +152,10 @@ impl CliProviderAdapter for ClaudeAdapter {
                 );
             }
         }
+        // MCP helper env (it carries the capability token) goes through the process
+        // environment, never into the --mcp-config argv, which any local process can list.
+        let mut env: Vec<(String, String)> = spec.env.into_iter().collect();
+        env.extend(request.mcp_server.env.iter().cloned());
         Ok(CliLaunchSpec {
             provider_id: self.provider_id.clone(),
             transport: TRANSPORT,
@@ -159,7 +163,7 @@ impl CliProviderAdapter for ClaudeAdapter {
             argv: spec.args,
             env_keep: Vec::new(),
             env_remove: spec.env_remove.into_iter().collect(),
-            env: spec.env.into_iter().collect(),
+            env,
             cwd: request.profile.managed_home.clone(),
             mcp_server: Some(request.mcp_server.clone()),
             profile_hash: crate::driver_host::cli_runtime::adapter::native_profile_hash(
@@ -347,13 +351,6 @@ fn serialize_mcp_config(
                 .collect(),
         ),
     );
-    if !spec.env.is_empty() {
-        let mut env_obj = serde_json::Map::new();
-        for (k, v) in &spec.env {
-            env_obj.insert(k.clone(), serde_json::Value::String(v.clone()));
-        }
-        entry.insert("env".into(), serde_json::Value::Object(env_obj));
-    }
     let mut servers = serde_json::Map::new();
     servers.insert(spec.name.clone(), serde_json::Value::Object(entry));
     let mut outer = serde_json::Map::new();
@@ -380,10 +377,6 @@ fn encode_session_id(resume: bool, seed: &str) -> String {
     }
 }
 
-/// Hash a profile into the per-launch `profile_hash` the spec
-/// carries. The hash is opaque; PR 6 uses a deterministic
-/// SHA-256-of-the-id prefix so the supervisor can detect a
-/// profile swap without exposing the underlying identifier.
 fn adapter_error_from_launch_error(
     provider_id: &CliProviderId,
     error: crate::driver_host::DriverHostError,
@@ -562,6 +555,19 @@ mod tests {
                 "adapter must strip {name}"
             );
         }
+    }
+
+    /// The MCP helper's env carries the capability token: it reaches the process env, never argv.
+    #[tokio::test]
+    async fn build_launch_keeps_mcp_env_out_of_argv() {
+        let adapter = ClaudeAdapter::new();
+        let mut request = sample_request(None, false);
+        request.mcp_server.env = vec![("GATEWAY_TOKEN".into(), "secret-value".into())];
+        let spec = adapter.build_launch(&request).await.expect("build_launch");
+        assert!(spec.argv.iter().all(|arg| !arg.contains("secret-value")));
+        assert!(spec
+            .env
+            .contains(&("GATEWAY_TOKEN".to_string(), "secret-value".to_string())));
     }
 
     /// A stream-event payload normalizes to the same `NormalizedEvent` kind as the launch

@@ -28,6 +28,11 @@
 - Fixed (not compiled): interrupting a child native agent returns `not_supported` instead of reporting success. Not compiled.
 - Fixed (not compiled): the login credential check matches a prefix only at the start of a token, and redaction removes every prefix. Not compiled.
 - Fixed (not compiled): the commandcode `models` probe is bounded by the same budget as the other probes. Not compiled.
+- A child agent's model-emitted provider hint is refused when permit_model_provider_hints is off, as it already is for root agents. Not compiled.
+- The Claude MCP helper token is no longer placed in the Claude process argument list. Not compiled.
+- Cline reports signed out unless its auth status shows a signed-in account. Not compiled.
+- A CLI agent session stays usable after a turn that was dropped before it ended. Not compiled.
+- A Codex resume request now reopens the existing thread instead of starting a new one. Not compiled.
 
 ## 0.4.0
 

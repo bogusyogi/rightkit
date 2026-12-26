@@ -93,8 +93,7 @@ impl CommandCodeAdapter {
     ///
     /// Until then the adapter stays experimental. The qualification
     /// runner reflects the gate by reporting every probe as failed
-    /// (see `qualification_suite` with
-    /// `is_activation_passed` guard).
+    /// (the gate is enforced in `built_in.rs`, not by `qualification_suite`).
     pub fn is_activation_passed() -> bool {
         false
     }
@@ -540,82 +539,6 @@ fn parse_auth_status_payload(payload: &str) -> Result<AuthStatusProbe, String> {
         account_label,
         account_fingerprint,
     })
-}
-
-async fn run_login_command(
-    executable: &PathBuf,
-    profile: &CliAccountProfile,
-) -> Result<(), String> {
-    let context = rightkit_sandbox::execution::ProcessLaunchContext {
-        workspace_root: profile.managed_home.to_string_lossy().into_owned(),
-        sandbox_profile: Some("commandcode-login".into()),
-        sandbox_required: true,
-        network_required: true,
-    };
-    let spec = rightkit_sandbox::execution::CommandLaunchSpec {
-        program: executable.display().to_string(),
-        argv: vec!["login".into()],
-        cwd: context.workspace_root.clone(),
-        context,
-        env: vec![
-            (
-                "HOME".into(),
-                profile.managed_home.to_string_lossy().into_owned(),
-            ),
-            (
-                "COMMANDCODE_HOME".into(),
-                profile.managed_home.to_string_lossy().into_owned(),
-            ),
-        ],
-    };
-    let adapter = rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter;
-    let mut child = rightkit_sandbox::execution::ProcessLaunchAdapter::spawn(&adapter, spec)
-        .await
-        .map_err(|e| format!("spawn error: {e:?}"))?;
-    let mut stdin = child
-        .take_stdin()
-        .ok_or_else(|| "login stdin unavailable".to_string())?;
-    let mut stdout = child
-        .take_stdout()
-        .ok_or_else(|| "login stdout unavailable".to_string())?;
-    let mut stderr = child
-        .take_stderr()
-        .ok_or_else(|| "login stderr unavailable".to_string())?;
-    let pump = async {
-        let mut terminal_in = tokio::io::stdin();
-        let mut terminal_out = tokio::io::stdout();
-        let mut terminal_err = tokio::io::stderr();
-        tokio::join!(
-            async {
-                let _ = tokio::io::copy(&mut terminal_in, &mut stdin).await;
-            },
-            async {
-                let _ = tokio::io::copy(&mut stdout, &mut terminal_out).await;
-            },
-            async {
-                let _ = tokio::io::copy(&mut stderr, &mut terminal_err).await;
-            },
-        );
-    };
-    tokio::pin!(pump);
-    let status = match tokio::time::timeout(Duration::from_secs(120), async {
-        tokio::select! {
-            result = child.wait() => result,
-            _ = &mut pump => child.wait().await,
-        }
-    })
-    .await
-    {
-        Ok(result) => result.map_err(|e| format!("login wait failed: {e:?}"))?,
-        Err(_) => {
-            let _ = child.cancel().await;
-            return Err("login timed out after 120s".to_string());
-        }
-    };
-    if status != 0 {
-        return Err(format!("login exited with status {status}"));
-    }
-    Ok(())
 }
 
 async fn probe_models(

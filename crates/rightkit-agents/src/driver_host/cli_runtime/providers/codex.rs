@@ -149,7 +149,7 @@ impl CliProviderAdapter for CodexAdapter {
             profile_hash: crate::driver_host::cli_runtime::adapter::native_profile_hash(
                 &request.profile,
             ),
-            session_id: request.session_id_seed.clone(),
+            session_id: encode_session_id(request.resume, &request.session_id_seed),
         })
     }
 
@@ -246,6 +246,15 @@ fn translate_request_to_legacy(request: &CliLaunchRequest) -> CodexLaunchOptions
     }
 }
 
+/// A resume is carried as `resume:<seed>`, which the host reads to call `load_session`.
+fn encode_session_id(resume: bool, seed: &str) -> String {
+    if resume {
+        format!("resume:{seed}")
+    } else {
+        seed.to_string()
+    }
+}
+
 fn find_binary(name: &str) -> Option<PathBuf> {
     // PATH split and PATHEXT probing are shared with the other vendor CLIs.
     crate::driver_host::binary_lookup::find_on_path(name)
@@ -279,9 +288,6 @@ async fn version(path: &std::path::Path) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-/// Hash a profile into the per-launch `profile_hash` the spec
-/// carries. Matches the Claude adapter's hashing so both providers
-/// report profile swaps in a uniform shape.
 fn adapter_error_from_launch_error(
     provider_id: &CliProviderId,
     error: crate::driver_host::DriverHostError,
@@ -366,6 +372,17 @@ mod tests {
             "Codex adapter argv must match the frozen snapshot byte-for-byte"
         );
         assert_eq!(spec.transport, CliTransportKind::CodexAppServer);
+    }
+
+    /// A resume request carries `resume:<seed>` so the host loads the thread instead of creating one.
+    #[tokio::test]
+    async fn build_launch_encodes_resume_in_session_id() {
+        let adapter = CodexAdapter::new();
+        let mut request = sample_request(None);
+        request.resume = true;
+        request.session_id_seed = "existing-thread".into();
+        let spec = adapter.build_launch(&request).await.expect("build_launch");
+        assert_eq!(spec.session_id, "resume:existing-thread");
     }
 
     /// Model override must precede the `app-server` subcommand and
