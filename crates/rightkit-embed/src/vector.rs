@@ -124,6 +124,7 @@ pub enum VectorError {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Nearest {
     pub key: String,
+    /// Cosine similarity from `nearest`; NaN from `get`, which has no query to compare with.
     pub score: f32,
     pub vector: Vec<f32>,
 }
@@ -243,7 +244,7 @@ impl VectorStore {
             })?;
             Ok(Nearest {
                 key: key.to_owned(),
-                score: 1.0,
+                score: f32::NAN,
                 vector,
             })
         })
@@ -592,4 +593,18 @@ fn decode(bytes: &[u8], dimension: usize) -> Result<Vec<f32>, ()> {
         return Err(());
     }
     Ok(vector)
+}
+
+#[cfg(test)]
+mod get_score_tests {
+    use super::VectorStore;
+
+    #[test]
+    fn get_reports_no_similarity_score() {
+        let store = VectorStore::in_memory(2).unwrap();
+        store.put("k", "model", &[1.0, 0.0]).unwrap();
+        let found = store.get("k").unwrap().unwrap();
+        assert_eq!(found.vector, vec![1.0, 0.0]);
+        assert!(found.score.is_nan());
+    }
 }

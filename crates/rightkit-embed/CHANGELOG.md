@@ -2,6 +2,8 @@
 
 ## 0.7.3
 
+- Fixed: `VectorStore::get` sets `Nearest::score` to NaN instead of a fixed 1.0, which was not a similarity. Not compiled.
+
 - **Fixed:** a cold Core ML function or ONNX graph is built outside the model lock, so warm embeds do not wait behind it. Not compiled.
 - **Fixed:** a Core ML install that fails midway removes its partial folder, and a bundle with a link or other non-file entry is refused. Not compiled.
 - **Fixed:** a Core ML output whose strides reach past its elements is refused before it is read. Not compiled.
