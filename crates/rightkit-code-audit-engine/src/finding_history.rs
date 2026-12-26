@@ -1322,26 +1322,26 @@ fn load_host_ledger(path: &Path) -> Result<Option<HostLedger>, AuditError> {
 }
 
 fn write_host_ledger(path: &Path, ledger: &HostLedger) -> Result<(), AuditError> {
+    use rightkit_fs::atomic::{
+        atomic_write_with_access_denied_retry, AccessDeniedRetry, AtomicOptions, RetryPolicy,
+    };
     use std::io::Write;
     let dir = path
         .parent()
         .ok_or_else(|| invalid("ledger has no parent"))?;
     std::fs::create_dir_all(dir).map_err(|e| invalid(e.to_string()))?;
     let bytes = serde_json::to_vec(ledger).map_err(|e| invalid(e.to_string()))?;
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        options.mode(0o600);
+        use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    let mut file = options.open(&tmp).map_err(|e| invalid(e.to_string()))?;
-    file.write_all(&bytes).map_err(|e| invalid(e.to_string()))?;
-    file.sync_all().map_err(|e| invalid(e.to_string()))?;
-    std::fs::rename(&tmp, path).map_err(|e| invalid(e.to_string()))
+    // Windows refuses a replace while a scanner holds the new file, so it is tried again.
+    let retry = AccessDeniedRetry::new(RetryPolicy::new(10, std::time::Duration::from_millis(50)));
+    atomic_write_with_access_denied_retry(path, AtomicOptions::private().into(), retry, |file| {
+        file.write_all(&bytes)
+    })
+    .map_err(|e| invalid(e.to_string()))
 }
 
 /// Compares the repository's finding store with the host-held ledger and, when

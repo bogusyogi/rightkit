@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.2
+- **Fixed**: the host's record of known findings is written with retries on Windows. A write refused for a moment left no record, and a findings store deleted later went unnoticed.
 - Changed (not compiled): on Windows the refusal says issuer enrollment is not available there; authenticated artifact evidence is still refused, fail-closed.
 - **Fixed** (not compiled): an imported evidence record or obligation evidence read from JSON never reports `authenticated: true`; only the importer's verification sets it. Not compiled.
 - **Fixed** (not compiled): an out-of-scope `--out` path with `..` parts after a folder name is refused. Not compiled.

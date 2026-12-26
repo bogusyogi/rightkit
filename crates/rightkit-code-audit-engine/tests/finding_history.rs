@@ -602,6 +602,14 @@ mod finalization {
         let mut report = clean_report(&root);
         apply_history_gate(&root, &mut report).unwrap();
         assert!(!report.gaps.iter().any(|g| g == GAP_STORE_MISSING));
+        assert!(
+            !report.gaps.iter().any(|g| {
+                g.starts_with("finding-history-ledger")
+                    || g.starts_with("finding-history-unreadable")
+            }),
+            "the ledger was not recorded: {:?}",
+            report.gaps
+        );
         // Attacker removes the repo-side store.
         std::fs::remove_file(store.path()).unwrap();
         let mut report = clean_report(&root);
