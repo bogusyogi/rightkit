@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- Fixed, not compiled: a store that cannot be read or parsed is kept as `<name>.damaged` instead of being overwritten.
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
 ## 0.1.5

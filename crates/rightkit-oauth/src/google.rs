@@ -614,6 +614,8 @@ impl GoogleSession {
     /// Google answered 401 for `token`: mark the stored access token spent so the next
     /// [`Self::access_token`] refreshes. A different, newer token is left alone.
     pub fn rejected(&self, token: &str) -> Result<(), OAuthError> {
+        // Under the refresh lock: another process may be storing newer tokens right now.
+        let _lock = self.resolver.lock()?;
         if let Some(mut tokens) = self.store.load(&self.account)? {
             if tokens.access_token() == token {
                 tokens.expires_in = Some(Duration::ZERO);

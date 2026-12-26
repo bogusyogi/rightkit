@@ -462,7 +462,8 @@ fn archive_dependency_output(
     fs::create_dir_all(&config.directory)?;
     if let Some(host_dir) = config.directory.parent() {
         let gitignore = host_dir.join(".gitignore");
-        if !gitignore.exists() {
+        // A link counts as present, a broken one too: writing would follow it out of the folder.
+        if fs::symlink_metadata(&gitignore).is_err() {
             fs::write(gitignore, "*\n")?;
         }
     }

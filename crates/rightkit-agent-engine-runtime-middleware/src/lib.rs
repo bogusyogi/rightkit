@@ -304,10 +304,18 @@ impl RuntimeMiddlewareRegistry {
 
     fn load_from_path(path: &Path) -> Self {
         let mut registry = Self::with_builtin_middleware();
-        let Ok(raw) = std::fs::read_to_string(path) else {
+        let read = std::fs::read_to_string(path);
+        if matches!(&read, Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
             return registry;
-        };
-        let Ok(snapshot) = serde_json::from_str::<PersistedRuntimeMiddleware>(&raw) else {
+        }
+        let Some(snapshot) = read
+            .ok()
+            .and_then(|raw| serde_json::from_str::<PersistedRuntimeMiddleware>(&raw).ok())
+        else {
+            // The next save writes a new file at this path: what is there is kept beside it.
+            let mut aside = path.as_os_str().to_owned();
+            aside.push(".damaged");
+            let _ = std::fs::rename(path, aside);
             return registry;
         };
         for persisted in snapshot.middleware {

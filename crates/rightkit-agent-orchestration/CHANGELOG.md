@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- Security (not compiled): the hand-off folder's `.gitignore` is not written through a link.
 - `SequenceAnomalyDetector::observe` counted an action but never the step that led to it, so observed runs stayed unknown to it. It now records the transition. Not compiled. (audit viewright-001-2)
 - One queued peer message the fleet manifest no longer admitted made every later `TeamRuntime::receive_for` for that peer fail. It is now logged, skipped and left unacknowledged, and the rest are delivered. Not compiled. (audit viewright-001-3)
 - Benchmark tasks tb-001, tb-003, tb-008, tb-009 and tb-010 recorded a correct answer as a failure, or an untouched one as a pass. Their setup files and checks now measure the answer. Not compiled. (audit viewright-001-6)
