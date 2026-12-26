@@ -96,6 +96,7 @@ pub(crate) fn read(
     let mut text = String::new();
     let mut markdown = String::new();
     let mut truncated = false;
+    let mut have = 0usize;
     let mut empty_pages = Vec::new();
     for p in wanted {
         let t = by_page.get(p as usize - 1).cloned().unwrap_or_default();
@@ -103,14 +104,16 @@ pub(crate) fn read(
             empty_pages.push(p);
         }
         if !truncated {
-            let have = text.chars().count();
-            if have + t.chars().count() > max_chars {
+            let n = t.chars().count();
+            if have + n > max_chars {
                 truncated = true;
             } else {
                 if !text.is_empty() {
                     text.push_str("\n\n");
                     markdown.push_str("\n\n");
+                    have += 2;
                 }
+                have += n;
                 text.push_str(&t);
                 markdown.push_str(&format!("## Page {p}\n\n{t}"));
                 out_pages.push(PdfPageText { page: p, text: t });

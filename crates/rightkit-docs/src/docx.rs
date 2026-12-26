@@ -921,22 +921,36 @@ fn patch_paragraph(
         text.push_str(&node.text[at..]);
         if let Some((ts, te)) = node.tag {
             let tag = String::from_utf8_lossy(&xml[ts..te]).into_owned();
-            if !tag.contains("xml:space=\"preserve\"") {
-                let new_tag = if let Some(i) = tag.find("xml:space=\"") {
-                    // Rewrite an existing xml:space value.
-                    let rest = &tag[i + 11..];
-                    let close = rest.find('"').unwrap_or(0);
-                    format!("{}xml:space=\"preserve{}", &tag[..i], &rest[close..])
-                } else {
-                    let end = tag.rfind('>').unwrap_or(tag.len());
-                    format!("{} xml:space=\"preserve\"{}", &tag[..end], &tag[end..])
-                };
+            let new_tag = with_space_preserve(&tag);
+            if new_tag != tag {
                 patches.push((ts, te, new_tag.into_bytes()));
             }
         }
         patches.push((node.inner.0, node.inner.1, esc_text(&text).into_bytes()));
     }
     matches.len()
+}
+
+/// A `w:t` start tag with `xml:space` set to `preserve`, in whatever quotes it was written.
+fn with_space_preserve(tag: &str) -> String {
+    let Some(i) = tag.find("xml:space") else {
+        let end = tag.rfind('>').unwrap_or(tag.len());
+        return format!("{} xml:space=\"preserve\"{}", &tag[..end], &tag[end..]);
+    };
+    let after = &tag[i + "xml:space".len()..];
+    let Some(open) = after.find(['"', '\'']) else {
+        return tag.to_string();
+    };
+    let quote = after.as_bytes()[open] as char;
+    let body = &after[open + 1..];
+    let Some(close) = body.find(quote) else {
+        return tag.to_string();
+    };
+    format!(
+        "{}xml:space={quote}preserve{quote}{}",
+        &tag[..i],
+        &body[close + 1..]
+    )
 }
 
 /// Replace `find` with `replace` across run boundaries in one WordprocessingML part. Returns the
@@ -1125,4 +1139,22 @@ pub(crate) fn replace_text(o: &Ooxml<'_>, find: &str, replace: &str) -> Result<E
         warnings,
         losses: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_space_is_set_once_whatever_the_quotes() {
+        assert_eq!(
+            with_space_preserve("<w:t xml:space='preserve'>"),
+            "<w:t xml:space=\"preserve\">"
+        );
+        assert_eq!(with_space_preserve("<w:t>"), "<w:t xml:space=\"preserve\">");
+        assert_eq!(
+            with_space_preserve("<w:t xml:space=\"default\">"),
+            "<w:t xml:space=\"preserve\">"
+        );
+    }
 }

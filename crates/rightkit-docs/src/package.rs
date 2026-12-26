@@ -107,13 +107,14 @@ fn active_content_type(content_type: &str) -> Option<&'static str> {
 /// Refuse by declaration, not filename: a `.rels` part naming an embedded-object or ActiveX
 /// relationship type (or a target the filename heuristics refuse once normalized), or a
 /// `[Content_Types].xml` entry with an active-content type.
-fn declared_active_content(name: &str, data: &[u8]) -> Option<&'static str> {
+/// `Err` for broken markup: a part that cannot be read is never taken as declaring nothing.
+fn declared_active_content(name: &str, data: &[u8]) -> Result<Option<&'static str>, String> {
     use quick_xml::events::Event;
     let lower = name.to_ascii_lowercase();
     let is_rels = lower.ends_with(".rels");
     let is_types = lower == "[content_types].xml";
     if !is_rels && !is_types {
-        return None;
+        return Ok(None);
     }
     let mut reader = quick_xml::Reader::from_reader(data);
     loop {
@@ -122,21 +123,22 @@ fn declared_active_content(name: &str, data: &[u8]) -> Option<&'static str> {
                 if is_rels {
                     if let Some(t) = crate::xmlutil::attr(&e, "Type") {
                         if let Some(what) = active_relationship(&t) {
-                            return Some(what);
+                            return Ok(Some(what));
                         }
                     }
                     if let Some(t) = crate::xmlutil::attr(&e, "Target") {
                         if let Some(what) = active_content(&normalize_target(&t)) {
-                            return Some(what);
+                            return Ok(Some(what));
                         }
                     }
                 } else if let Some(c) = crate::xmlutil::attr(&e, "ContentType") {
                     if let Some(what) = active_content_type(&c) {
-                        return Some(what);
+                        return Ok(Some(what));
                     }
                 }
             }
-            Ok(Event::Eof) | Err(_) => return None,
+            Ok(Event::Eof) => return Ok(None),
+            Err(e) => return Err(e.to_string()),
             _ => {}
         }
     }
@@ -243,8 +245,10 @@ impl<'a> Package<'a> {
             .filter(|e| !e.is_dir && is_xml_name(&e.name))
             .map(|e| e.name.clone())
             .collect();
+        // One central directory for every part, not one parse per part.
+        let mut zip = ZipArchive::new(Cursor::new(pkg.bytes)).map_err(map_zip)?;
         for name in names {
-            let data = pkg.read_bounded(&name)?;
+            let data = pkg.read_bounded_in(&mut zip, &name)?;
             actual_total = actual_total.saturating_add(data.len() as u64);
             if actual_total > limits.max_total_bytes {
                 return Err(DocsError::ArchiveLimit(format!(
@@ -255,8 +259,10 @@ impl<'a> Package<'a> {
             if let Some(what) = forbidden_xml(&data) {
                 return Err(DocsError::ForbiddenXml { part: name, what });
             }
-            if let Some(what) = declared_active_content(&name, &data) {
-                return Err(DocsError::ActiveContent { part: name, what });
+            match declared_active_content(&name, &data) {
+                Ok(Some(what)) => return Err(DocsError::ActiveContent { part: name, what }),
+                Ok(None) => {}
+                Err(why) => return Err(DocsError::Malformed(format!("part {name}: {why}"))),
             }
         }
         Ok(pkg)
@@ -272,6 +278,10 @@ impl<'a> Package<'a> {
 
     fn read_bounded(&self, name: &str) -> Result<Vec<u8>> {
         let mut zip = ZipArchive::new(Cursor::new(self.bytes)).map_err(map_zip)?;
+        self.read_bounded_in(&mut zip, name)
+    }
+
+    fn read_bounded_in(&self, zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>> {
         let f = zip.by_name(name).map_err(map_zip)?;
         let cap = self.limits.max_part_bytes;
         let mut out = Vec::new();
@@ -360,23 +370,37 @@ mod active_content_tests {
         assert_eq!(active_content("word/media/payload.bin"), None);
         assert_eq!(
             declared_active_content("word/_rels/document.xml.rels", rels),
-            Some("OLE object relationship")
+            Ok(Some("OLE object relationship"))
         );
         let pkg = br#"<Relationships><Relationship Type="HTTP://schemas.openxmlformats.org/officeDocument/2006/relationships/PACKAGE" Target="x"/></Relationships>"#;
-        assert!(declared_active_content("word/_rels/document.xml.rels", pkg).is_some());
+        assert!(declared_active_content("word/_rels/document.xml.rels", pkg)
+            .unwrap()
+            .is_some());
         let vba = br#"<Relationships><Relationship Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="a.bin"/></Relationships>"#;
-        assert!(declared_active_content("word/_rels/document.xml.rels", vba).is_some());
+        assert!(declared_active_content("word/_rels/document.xml.rels", vba)
+            .unwrap()
+            .is_some());
         let ok = br#"<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/a.png"/></Relationships>"#;
         assert_eq!(
             declared_active_content("word/_rels/document.xml.rels", ok),
-            None
+            Ok(None)
         );
     }
 
     #[test]
     fn normalized_targets_reach_filename_heuristics() {
         let rels = br#"<Relationships><Relationship Type="t/other" Target="../word/Media/../EMBEDDINGS/a.bin"/></Relationships>"#;
-        assert!(declared_active_content("word/_rels/document.xml.rels", rels).is_some());
+        assert!(
+            declared_active_content("word/_rels/document.xml.rels", rels)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_rels_part_that_cannot_be_read_is_refused_not_taken_as_empty() {
+        let cut = br#"<Relationships><Relationship Type="a""#;
+        assert!(declared_active_content("word/_rels/document.xml.rels", cut).is_err());
     }
 
     #[test]
@@ -391,12 +415,14 @@ mod active_content_tests {
                 r#"<Types><Override PartName="/word/media/payload.bin" ContentType="{ct}"/></Types>"#
             );
             assert!(
-                declared_active_content("[Content_Types].xml", xml.as_bytes()).is_some(),
+                declared_active_content("[Content_Types].xml", xml.as_bytes())
+                    .unwrap()
+                    .is_some(),
                 "{ct}"
             );
         }
         let ok = br#"<Types><Default Extension="png" ContentType="image/png"/></Types>"#;
-        assert_eq!(declared_active_content("[Content_Types].xml", ok), None);
+        assert_eq!(declared_active_content("[Content_Types].xml", ok), Ok(None));
     }
 
     #[test]

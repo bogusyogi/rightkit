@@ -6,6 +6,12 @@
 
 - Added, **not compiled or tested**: `files::write_pdf_bytes` and `files::MAX_PDF_BYTES` write and compare a PDF up to 8 GiB.
 - Fixed, not compiled: `write_raw_bytes_checked` and `write_raw_bytes` take a `.pdf` up to that limit too, so a save without a save plan is no longer refused past 150 MiB.
+- Fixed: a `w:t` whose `xml:space` is single-quoted gets one `xml:space="preserve"`, not a second attribute. Not compiled.
+- Fixed: a text file that grows after its size check is read only up to the text limit. Not compiled.
+- Fixed: a `.rels` part with broken markup is refused as malformed, not taken as declaring nothing. Not compiled.
+- Fixed: a package's zip directory is parsed once per open, not once per XML part. Not compiled.
+- Fixed: a PDF text read keeps a running character count instead of recounting every page. Not compiled.
+- Fixed: a calcChain relationship written with start and end tags is removed with its part. Not compiled.
 
 ## 0.1.9
 

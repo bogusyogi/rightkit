@@ -561,6 +561,19 @@ fn write_binary(
     })
 }
 
+/// Reads at most `limit` bytes; more is refused, so a file that grows after its size check is not read whole.
+fn read_capped(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err("text document is too large to open safely".into());
+    }
+    Ok(bytes)
+}
+
 /// Preserve the original binary without decoding it or allocating a document-sized IPC buffer.
 pub fn copy_document(source: &str, target: &str) -> Result<(), String> {
     if source == target {
@@ -571,7 +584,8 @@ pub fn copy_document(source: &str, target: &str) -> Result<(), String> {
     if !metadata.is_file() {
         return Err("source document is not a regular file".into());
     }
-    write_atomic(target, None, MAX_BINARY_BYTES, |target_file| {
+    // A copy keeps the original whatever its size, so no source cap applies here.
+    write_atomic(target, None, u64::MAX, |target_file| {
         let copied = std::io::copy(&mut source_file, target_file)?;
         if copied != metadata.len() || source_file.metadata()?.modified()? != metadata.modified()? {
             return Err(std::io::Error::other(
@@ -700,7 +714,10 @@ pub fn read(path: &str) -> Result<RawDocument, String> {
         // Decode UTF-8 fast, else detect + faithfully decode the legacy encoding. The original
         // encoding is preserved on save (see `write`), so a Windows-1252 file round-trips instead
         // of being silently rewritten as UTF-8.
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let bytes = read_capped(
+            std::fs::File::open(path).map_err(|e| e.to_string())?,
+            MAX_TEXT_BYTES,
+        )?;
         if looks_like_binary_text(&bytes) {
             return Err("file contains binary data rather than editable text".into());
         }
