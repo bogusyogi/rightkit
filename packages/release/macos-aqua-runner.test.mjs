@@ -29,7 +29,7 @@ test("aquaQaPlist renders Aqua Background LaunchAgent plist with --exec spec", (
     home: "/Users/adrian",
   });
   assert.match(plist, /<key>LimitLoadToSessionType<\/key><string>Aqua<\/string>/);
-  assert.match(plist, /<key>ProcessType<\/key><string>Background<\/string>/);
+  assert.match(plist, /<key>ProcessType<\/key><string>Standard<\/string>/);
   assert.match(plist, /<string>--exec<\/string><string>\/tmp\/spec\.json<\/string>/);
 });
 

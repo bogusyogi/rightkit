@@ -28,6 +28,7 @@ export function shouldUseAquaQaRunner({
   }
 }
 
+// ProcessType Standard: macOS slows a Background job's network and disk so far that an upload's re-read of the public files times out.
 export function aquaQaPlist({
   label,
   node = process.execPath,
@@ -43,7 +44,7 @@ export function aquaQaPlist({
 <key>Label</key><string>${xml(label)}</string>
 <key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(runnerScript)}</string><string>--exec</string><string>${xml(specPath)}</string></array>
 <key>LimitLoadToSessionType</key><string>Aqua</string>
-<key>ProcessType</key><string>Background</string>
+<key>ProcessType</key><string>Standard</string>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><false/>
 <key>Umask</key><integer>63</integer>
