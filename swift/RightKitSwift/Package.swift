@@ -162,6 +162,8 @@ let package = Package(
         // The Swift side of crate rightkit-mesh-ffi (a phone's side of the device mesh). A host links that crate's static
         // library, so this is a product of its own and no test target depends on it.
         .target(name: "CRightKitMeshFFI"),
+        // Only for this package's tests: the app supplies the real symbols.
+        .target(name: "CRightKitMeshFFITestStub", dependencies: ["CRightKitMeshFFI"]),
         .target(name: "RightKitMeshLink", dependencies: ["CRightKitMeshFFI", "RightKitCredentials"], linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]),
         // RightKitAgentClient's link transport over the mesh. Links the mesh static library too, so its own product.
         .target(name: "RightKitAgentMeshLink", dependencies: ["RightKitAgentClient", "RightKitMeshLink"]),
@@ -324,12 +326,12 @@ let package = Package(
         .target(name: "RightKitAppsClient", dependencies: ["RightKitEngineClient", "RightKitPresentation"]),
         .target(name: "RightKitSettingsModel", dependencies: ["RightKitHub", "RightKitEngineClient", "RightKitLLM", "RightKitPresentation", "RightKitSystem"]),
         .target(name: "RightKitMeshClient", dependencies: ["RightKitMeshLink", "RightKitApprovals", "RightKitPresentation"]),
-        .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient", "RightKitApprovals"]),
-        .testTarget(name: "RightKitAssistantClientTests", dependencies: ["RightKitAssistantClient", "RightKitPresentation"]),
+        .testTarget(name: "RightKitMeshClientTests", dependencies: ["RightKitMeshClient", "RightKitApprovals", "CRightKitMeshFFITestStub"]),
+        .testTarget(name: "RightKitAssistantClientTests", dependencies: ["RightKitAssistantClient", "RightKitPresentation", "CRightKitMeshFFITestStub"]),
         .testTarget(name: "RightKitDesignTests", dependencies: ["RightKitDesign"]),
         .target(name: "RightKitAssistantClient", dependencies: ["RightKitCredentials", "RightKitMeshClient", "RightKitNotifications", "RightKitPresentation"]),
         .target(name: "RightKitAgentLoop", dependencies: ["RightKitAssistantClient", "RightKitLLM", "RightKitMeshClient", "RightKitPresentation"]),
-        .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop", "RightKitPresentation"]),
+        .testTarget(name: "RightKitAgentLoopTests", dependencies: ["RightKitAgentLoop", "RightKitPresentation", "CRightKitMeshFFITestStub"]),
         .testTarget(name: "RightKitMonitorClientTests", dependencies: ["RightKitMonitorClient", "RightKitEngineClient", "RightKitHub"]),
         .testTarget(name: "RightKitAppsClientTests", dependencies: ["RightKitAppsClient"]),
         .testTarget(name: "RightKitInboxClientTests", dependencies: ["RightKitInboxClient", "RightKitEngineClient", "RightKitPresentation"]),
