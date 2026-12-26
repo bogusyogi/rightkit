@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -38,7 +38,7 @@ const FORMAT_STRING: c_int = 1;
 const API_MAJOR: u64 = 2;
 
 #[repr(C)]
-struct Event {
+pub(crate) struct Event {
     id: c_int,
     _error: c_int,
     _reply_userdata: u64,
@@ -67,12 +67,10 @@ struct EventClientMessage {
 pub(crate) type Handle = *mut c_void;
 
 macro_rules! api {
-    ($($field:ident = $symbol:literal : $signature:ty,)*) => {
+    ($($(#[$when:meta])? $field:ident = $symbol:literal : $signature:ty,)*) => {
         /// The libmpv functions this crate calls.
-        // The render functions are only called on macOS.
-        #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
         pub(crate) struct Api {
-            $(pub(crate) $field: $signature,)*
+            $($(#[$when])? pub(crate) $field: $signature,)*
         }
 
         impl Api {
@@ -82,6 +80,7 @@ macro_rules! api {
                     .map_err(|e| MpvError::Launch(format!("libmpv: {e}")))?;
                 let api = Self {
                     $(
+                        $(#[$when])?
                         // SAFETY: the signature is the one in libmpv's `client.h` and `render.h` for this symbol.
                         $field: *unsafe { library.get::<$signature>($symbol) }
                             .map_err(|e| MpvError::Launch(format!("libmpv: {e}")))?,
@@ -110,13 +109,19 @@ api! {
     wakeup = b"mpv_wakeup\0": unsafe extern "C" fn(Handle),
     terminate_destroy = b"mpv_terminate_destroy\0": unsafe extern "C" fn(Handle),
     error_string = b"mpv_error_string\0": unsafe extern "C" fn(c_int) -> *const c_char,
+    #[cfg(target_os = "macos")]
     render_create = b"mpv_render_context_create\0":
         unsafe extern "C" fn(*mut *mut c_void, Handle, *mut c_void) -> c_int,
+    #[cfg(target_os = "macos")]
     render_set_update_callback = b"mpv_render_context_set_update_callback\0":
         unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void), *mut c_void),
+    #[cfg(target_os = "macos")]
     render_update = b"mpv_render_context_update\0": unsafe extern "C" fn(*mut c_void) -> u64,
+    #[cfg(target_os = "macos")]
     render = b"mpv_render_context_render\0": unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
+    #[cfg(target_os = "macos")]
     render_report_swap = b"mpv_render_context_report_swap\0": unsafe extern "C" fn(*mut c_void),
+    #[cfg(target_os = "macos")]
     render_free = b"mpv_render_context_free\0": unsafe extern "C" fn(*mut c_void),
 }
 
@@ -237,8 +242,12 @@ pub struct EmbeddedMpv {
     core: Core,
     shared: Arc<Shared>,
     quit: Arc<AtomicBool>,
+    /// Held while `quit` is set and the event thread woken, and taken by that thread before it frees the player.
+    stopping: Arc<Mutex<()>>,
     alive: Arc<AtomicBool>,
-    events: Mutex<Option<thread::JoinHandle<()>>>,
+    events: Option<thread::JoinHandle<()>>,
+    /// Disconnects when the event thread ends.
+    events_done: std::sync::mpsc::Receiver<()>,
     #[cfg(target_os = "macos")]
     render: Option<render::Renderer>,
 }
@@ -307,18 +316,32 @@ impl EmbeddedMpv {
         let quit = Arc::new(AtomicBool::new(false));
         let alive = Arc::new(AtomicBool::new(true));
         let (thread_core, thread_shared) = (core.clone(), shared.clone());
+        let thread_core_end = core.clone();
         let (thread_quit, thread_alive) = (quit.clone(), alive.clone());
+        let stopping = Arc::new(Mutex::new(()));
+        let thread_stopping = stopping.clone();
+        let (done_tx, events_done) = std::sync::mpsc::channel::<()>();
         let events = thread::Builder::new()
             .name("rightkit-mpv-events".into())
-            .spawn(move || event_loop(thread_core, &thread_shared, &thread_quit, &thread_alive))
+            .spawn(move || {
+                // Dropped when the thread ends, which disconnects `events_done`.
+                let _done = done_tx;
+                event_loop(thread_core, &thread_shared, &thread_quit, &thread_alive);
+                drop(lock(&thread_stopping));
+                // SAFETY: `quit` is only set by `Drop`, after the renderer is gone and with `stopping` held until
+                // its last use of the handle; nothing uses the handle after this.
+                unsafe { (thread_core_end.api.terminate_destroy)(thread_core_end.handle) };
+            })
             .map_err(|e| MpvError::Launch(e.to_string()))?;
         guard.release();
         Ok(Self {
             core,
             shared,
             quit,
+            stopping,
             alive,
-            events: Mutex::new(Some(events)),
+            events: Some(events),
+            events_done,
             #[cfg(target_os = "macos")]
             render,
         })
@@ -367,14 +390,26 @@ impl Drop for EmbeddedMpv {
         // The renderer goes first: libmpv requires it to be freed before the player.
         #[cfg(target_os = "macos")]
         drop(self.render.take());
-        self.quit.store(true, Ordering::SeqCst);
-        // SAFETY: the handle lives until the event thread sees `quit`, which this wakes it to do.
-        unsafe { (self.core.api.wakeup)(self.core.handle) };
-        if let Some(events) = lock(&self.events).take() {
-            // Dropped from inside `on_state`, the event thread cannot wait for itself; it frees the player on return.
-            if events.thread().id() != thread::current().id() && events.join().is_err() {
-                self.alive.store(false, Ordering::SeqCst);
-            }
+        {
+            let _held = lock(&self.stopping);
+            self.quit.store(true, Ordering::SeqCst);
+            // SAFETY: the event thread cannot free the player while `stopping` is held.
+            unsafe { (self.core.api.wakeup)(self.core.handle) };
+        }
+        let Some(events) = self.events.take() else {
+            return;
+        };
+        // Dropped from inside `on_state`, the event thread cannot wait for itself; and a host that drops while
+        // holding a lock `on_state` wants must not hang. Either way the thread frees the player when it returns.
+        if events.thread().id() == thread::current().id() {
+            return;
+        }
+        let ended = matches!(
+            self.events_done.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        if ended && events.join().is_err() {
+            eprintln!("rightkit-mpv: the event thread panicked");
         }
     }
 }
@@ -446,11 +481,15 @@ fn event_loop(core: Core, shared: &Shared, quit: &AtomicBool, alive: &AtomicBool
         if msg == Incoming::Shutdown {
             alive.store(false, Ordering::SeqCst);
         }
-        shared.handle(&msg, &mut last_publish);
+        // A panic in the host's `on_state` must not leave a player that nothing can stop.
+        let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            shared.handle(&msg, &mut last_publish)
+        }));
+        if handled.is_err() {
+            eprintln!("rightkit-mpv: on_state panicked");
+        }
     }
     alive.store(false, Ordering::SeqCst);
-    // SAFETY: `quit` is only set by `Drop`, after the renderer is gone; nothing uses the handle after this.
-    unsafe { (core.api.terminate_destroy)(core.handle) };
 }
 
 /// # Safety

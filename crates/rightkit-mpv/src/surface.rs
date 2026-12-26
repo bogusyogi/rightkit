@@ -169,6 +169,7 @@ mod imp {
 mod mac {
     use std::collections::HashMap;
     use std::io;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
 
     use objc2::rc::{Allocated, Retained};
@@ -232,6 +233,8 @@ mod mac {
         context: Retained<AnyObject>,
         /// Width, height and a number that changes with every placement.
         size: Mutex<(i32, i32, u64)>,
+        /// A renderer is drawing into it.
+        claimed: AtomicBool,
     }
 
     // SAFETY: an `NSOpenGLContext` may be used from any one thread at a time; every use that can meet another
@@ -243,6 +246,15 @@ mod mac {
     impl Target {
         pub(crate) fn size(&self) -> (i32, i32, u64) {
             *lock(&self.size)
+        }
+
+        /// False when a renderer already has it.
+        pub(crate) fn claim(&self) -> bool {
+            !self.claimed.swap(true, Ordering::SeqCst)
+        }
+
+        pub(crate) fn release(&self) {
+            self.claimed.store(false, Ordering::SeqCst);
         }
 
         pub(crate) fn make_current(&self) {
@@ -327,6 +339,24 @@ mod mac {
         std::ptr::null_mut()
     }
 
+    /// AppKit calls `update` itself when the view is resized or its screen changes, which must not meet a frame
+    /// being drawn.
+    extern "C-unwind" fn update(view: *mut AnyObject, _command: Sel) {
+        // SAFETY: AppKit sends this to a live view, on the main thread.
+        unsafe {
+            let view = &*view;
+            let context: Option<Retained<AnyObject>> = msg_send![view, openGLContext];
+            let cgl: Option<*mut CglObject> = context.map(|c| msg_send![&*c, CGLContextObj]);
+            if let Some(cgl) = cgl {
+                CGLLockContext(cgl);
+            }
+            let () = msg_send![super(view, class!(NSOpenGLView)), update];
+            if let Some(cgl) = cgl {
+                CGLUnlockContext(cgl);
+            }
+        }
+    }
+
     fn view_class() -> io::Result<&'static AnyClass> {
         static CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
         CLASS
@@ -339,6 +369,7 @@ mod mac {
                         sel!(hitTest:),
                         no_hit as extern "C-unwind" fn(_, _, _) -> _,
                     );
+                    builder.add_method(sel!(update), update as extern "C-unwind" fn(_, _));
                 }
                 Some(builder.register())
             })
@@ -383,6 +414,7 @@ mod mac {
         let target = Arc::new(Target {
             context,
             size: Mutex::new((1, 1, 1)),
+            claimed: AtomicBool::new(false),
         });
         lock(views()).insert(handle, View { view, target });
         Ok(handle)

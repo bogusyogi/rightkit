@@ -69,13 +69,20 @@ impl Renderer {
     /// Returns once the render context exists.
     pub(super) fn start(core: Core, view: isize) -> Result<Self, MpvError> {
         let target = target(view).map_err(|e| MpvError::Launch(format!("video view: {e}")))?;
+        // One renderer per view: two would drive one OpenGL context from two threads.
+        if !target.claim() {
+            return Err(MpvError::Launch("the video view is already in use".into()));
+        }
         let quit = Arc::new(AtomicBool::new(false));
         let signal = Arc::new(Signal::default());
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (thread_quit, thread_signal) = (quit.clone(), signal.clone());
         let thread = thread::Builder::new()
             .name("rightkit-mpv-render".into())
-            .spawn(move || draw(&core, &target, &thread_quit, &thread_signal, &ready_tx))
+            .spawn(move || {
+                draw(&core, &target, &thread_quit, &thread_signal, &ready_tx);
+                target.release();
+            })
             .map_err(|e| MpvError::Launch(e.to_string()))?;
         let renderer = Self {
             quit,
@@ -174,12 +181,14 @@ fn draw(
     let mut drawn = 0;
     while !quit.load(Ordering::SeqCst) {
         signal.wait(Duration::from_millis(50));
+        // This thread has no run loop to drain what AppKit autoreleases.
+        objc2::rc::autoreleasepool(|_| {
         // SAFETY: a live render context, used only on this thread.
         let due = unsafe { (core.api.render_update)(context) } & UPDATE_FRAME != 0;
         let (width, height, generation) = target.size();
         // A moved or resized view is redrawn even while paused.
         if !due && generation == drawn {
-            continue;
+            return;
         }
         drawn = generation;
         let mut framebuffer = Framebuffer {
@@ -212,6 +221,7 @@ fn draw(
             target.flush();
             // SAFETY: a live render context, used only on this thread.
             unsafe { (core.api.render_report_swap)(context) };
+        });
         });
     }
     // SAFETY: freed once, on its own thread, with the context still current.

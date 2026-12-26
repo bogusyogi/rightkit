@@ -1,5 +1,5 @@
 //! mpv as a supervised helper process (gap G4), or, with the `libmpv` feature, inside the host process
-//! ([`EmbeddedMpv`]). The points below describe the helper; both take the same controls and report the same state.
+//! (`EmbeddedMpv`). The points below describe the helper; both take the same controls and report the same state.
 //!
 //! * One helper per [`Mpv`]: an owned child (`rightkit-child-process`), contained, killed with its tree, never orphaned.
 //! * Control is mpv's JSON IPC over a private per-launch channel: a Unix socket inside a fresh `0700` directory on
