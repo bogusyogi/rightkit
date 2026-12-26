@@ -2,6 +2,7 @@
 
 ## 0.6.0
 
+- Fixed: a second unreadable trust file is set aside as `.bad.1` (then `.bad.2`, ...) instead of replacing the first `.bad`, which held older owner decisions. Not compiled.
 - Fixed (not compiled): a paired device was listed twice under `trust.devices`, the second row saying it was seen now. The service's row is kept; an unlisted device's row says it was never seen.
 - Fixed, not compiled: a local-network device is bound to a paired device only when, besides the name and address match, it shows the certificate fingerprint that device sent over the authenticated device link (`share_identity` small item, new `LanSide::lan_fingerprint`); a stored binding made without one is not used and its Allow becomes Ask, so until both computers run this build their sends go over the device link. A trust, diverged or binding file that cannot be read is no longer written over.
 - Fixed (not compiled): on Windows a name from a peer such as `COM¹` was not treated as a device. Both name checks now use `rightkit_fs::names::is_windows_reserved_name`.
