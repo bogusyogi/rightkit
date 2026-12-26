@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Additive: `ViewHooks::on_fullscreen` (Windows WebView2 `ContainsFullScreenElementChanged`, no-op on macOS), `ViewHooks::on_loading` (non-`about:` page load start/finish), and `CreateOptions` + `ContentViews::create_with` for `about:blank` cold boot, synchronous host-script stripping on views and popups, and deferred progressive reveal.
+
 ## 0.1.0
 
 - A parked view is silenced before anything else (Windows: muted; macOS: all media playback suspended). Windows freezes it once a sign-in popup closes and tries a refused freeze again. A view whose page process dies out of sight is closed. `resume` no longer unmutes. `ViewHooks` has `on_still_running` and `on_gone`; `popup_open` and `process_gone` are new. The plain-page white is applied when the document is parsed. Not compiled or run.
