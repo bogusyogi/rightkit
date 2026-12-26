@@ -142,11 +142,16 @@ impl<T> SharedServiceRegistry<T> {
             });
         }
         if entries.len() >= self.max_instances {
-            let snapshot = entries
-                .iter()
-                .next()
-                .map(|(entry_key, entry)| entry.snapshot(entry_key.clone()))
-                .expect("nonzero max check requires a registry entry");
+            // A zero limit has no entry to describe, so the refusal names the requested key.
+            let snapshot = match entries.iter().next() {
+                Some((entry_key, entry)) => entry.snapshot(entry_key.clone()),
+                None => ResourceSnapshot {
+                    key: key.clone(),
+                    leases: 0,
+                    generation: 0,
+                    idle_for: Duration::ZERO,
+                },
+            };
             return Err(snapshot);
         }
         let entry = Arc::new(Entry {
@@ -213,5 +218,19 @@ impl<T> SharedServiceRegistry<T> {
             entries.remove(key);
         }
         evict
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_limit_refuses_instead_of_panicking() {
+        let registry = SharedServiceRegistry::<u8>::new(0);
+        let key = ServiceKey::new("kind", ServiceScope::Daemon, "fp");
+        let refused = registry.acquire(key.clone(), || 1);
+        assert!(refused.is_err());
+        assert_eq!(refused.err().unwrap().key, key);
     }
 }
