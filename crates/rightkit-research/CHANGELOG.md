@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3
+- Fixed: a run stopped inside discovery leaves its Discovering stage record `completed: false`; it was marked done. Not compiled.
 - Fixed: a command's reads refuse a source record over 8 MiB before reading it. Not compiled.
 - Fixed: contradiction priority ranks `high` above `low`; citecheck arrays classify as unbound or unsupported. Not compiled.
 - Fixed: a network command after a newline, parenthesis or wrapper word (`sudo`, `env`, `xargs`) counts as external. Not compiled.
