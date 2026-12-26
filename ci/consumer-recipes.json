@@ -2640,7 +2640,7 @@
       "pkId": "PK06",
       "id": "ci/consumers/rightkit-job-queue/src/main.rs",
       "files": {
-        "Cargo.toml": "70854af102356e8e29cea5604078db78956028df5deab1fce6adfa731f702ce7",
+        "Cargo.toml": "f55f59905670455050085fc5a5ec048f967631e39b6b60cd5095edd448e1a5af",
         "src/main.rs": "c55a5816820a8018a0f32724321c67f26c0dcfcf0f2cf3aad7d33cf26c61fe80"
       },
       "dependency": "rightkit-job-queue = { version = \"=0.6.6\", features = [\"supervisor\", \"input-file\"] }",
