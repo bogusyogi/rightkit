@@ -5383,7 +5383,7 @@
       "pkId": "PK300",
       "id": "ci/consumers/rightkit-mpv/src/main.rs",
       "files": {
-        "Cargo.toml": "549b9fa031b98936ff1ba71b0a472403e0c1d8d9590f193916c657f683b6b755",
+        "Cargo.toml": "b09c52245c0f1544f63bba82ef922b7e1085f6a4245cf04a7db5c2064f915f3f",
         "README.md": "913bd6889998fb309d3a2c22e46c59bb179680b3515219a372a07d692c5b88b3",
         "src/main.rs": "707a4cdfd6195f5d64ff70705e699887a3a146e6e32956f70da803f386b0b2e3"
       }
