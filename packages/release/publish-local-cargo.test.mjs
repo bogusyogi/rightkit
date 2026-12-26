@@ -27,7 +27,7 @@ test("on Windows the commit is unpacked with the system's own tar, and its messa
     return { status: 0, stdout: "" };
   };
   const options = { run, fetchImpl: async () => ({ status: 404, ok: false }), readStored: () => passing(), log: () => {}, platform: "win32", env: { SystemRoot: "C:\\Windows", Path: "C:\\Program Files\\Git\\usr\\bin" } };
-  await assert.rejects(publishLocalCargo(["--crate", name, "--commit", commit], options), /crate folder failed \(C:\\Windows\\System32\\tar\.exe\): tar: broken archive/);
+  await assert.rejects(publishLocalCargo(["--crate", name, "--commit", commit], options), /unpacking the commit failed \(C:\\Windows\\System32\\tar\.exe\): tar: broken archive/);
   assert.deepEqual(called, ["C:\\Windows\\System32\\tar.exe"]);
 });
 
@@ -51,4 +51,25 @@ test("publish asks the gate for the named crate's build at the commit and stops 
   const readStored = (q) => { asked.push(q); return passing({ ok: false, problems: ["`gate stored` exited 1"] }); };
   await assert.rejects(publishLocalCargo(["--crate", name, "--commit", commit], { run, fetchImpl, readStored, log: () => {} }), /gate holds no passing build of rightkit-dictation-command-host 0\.3\.8.*gate build \. --commit/);
   assert.deepEqual(asked.map((q) => [q.commit, q.to, q.workspace, q.requireOutputs]), [[commit, "build", name, false]]);
+});
+
+test("the whole commit is unpacked and the archive is built before upload, unless the crate's platforms leave this host out", async () => {
+  const packedOn = async (platform, rust) => {
+    const cargo = []; const archives = [];
+    const run = (cmd, args) => {
+      if (cmd === "cargo") { cargo.push(args); return { status: 1, stderr: "stopped here" }; }
+      if (cmd !== "git") return { status: 0, stdout: "" };
+      if (args[0] === "archive") archives.push(args);
+      if (args[0] === "rev-parse") return { status: 0, stdout: args.at(-1).endsWith("^{tree}") ? tree : commit };
+      if (args[0] === "show") return { status: 0, stdout: args[1].endsWith("ci/gate.config.json") ? JSON.stringify({ rust }) : `[package]\nname = "${name}"\nversion = "0.3.8"\n` };
+      return { status: 0, stdout: "" };
+    };
+    await assert.rejects(publishLocalCargo(["--crate", name, "--commit", commit], { run, fetchImpl: async () => ({ status: 404, ok: false }), readStored: () => passing(), log: () => {}, platform }), /cargo package failed: stopped here/);
+    assert.deepEqual(archives, [["archive", "--format=tar", commit]]);
+    assert.equal(cargo.length, 1);
+    return cargo[0];
+  };
+  assert.deepEqual((await packedOn("darwin", {})).slice(0, 4), ["package", "--locked", "-p", name]);
+  const elsewhere = { [name]: { platforms: ["win32"], platformsReason: "Windows only" } };
+  assert.deepEqual((await packedOn("darwin", elsewhere)).slice(0, 5), ["package", "--locked", "--no-verify", "-p", name]);
 });

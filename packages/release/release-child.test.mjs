@@ -56,7 +56,7 @@ test("P191: the failure text is the first non-empty of error, stderr, stdout, th
   assert.equal(childFailureText({ status: 0, stderr: "", stdout: "" }), "0");
 });
 
-test("P193: SIGTERM to the release wrapper ends its child and the child's grandchild", async (t) => {
+for (const signal of ["SIGTERM", "SIGHUP"]) test(`P193: ${signal} to the release wrapper ends its child and the child's grandchild`, async (t) => {
   if (process.platform === "win32") t.skip("POSIX signals");
   const moduleUrl = pathToFileURL(path.join(here, "release-child.mjs")).href;
   const source = `import { spawnReleaseWrapper } from ${JSON.stringify(moduleUrl)};
@@ -73,7 +73,7 @@ spawnReleaseWrapper("sh", ["-c", "sleep 30 & echo $!; wait"], { stdio: ["ignore"
   });
   assert.ok(Number.isInteger(grandchild) && grandchild > 0);
   assert.equal(isAlive(grandchild), true);
-  wrapper.kill("SIGTERM");
+  wrapper.kill(signal);
   await new Promise((resolve) => wrapper.once("exit", resolve));
   assert.equal(await waitGone(grandchild), true, "the grandchild of a terminated wrapper must not keep running");
 });

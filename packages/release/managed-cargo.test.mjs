@@ -194,3 +194,12 @@ test("only the gate's own executor takes an outer gate's cargo wrapper off PATH;
     assert.equal(child.env, undefined, "a child's executor (build-launch) keeps the wrapper first on PATH");
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
+
+test("P071: a lock write other than the pin updater's exact update does not run cargo directly", () => {
+  const env = { HOME: "/Users/x" };
+  const calls = [];
+  const spawn = (command) => { calls.push(command); return { status: 0, stdout: "", stderr: "" }; };
+  const result = runCargoSync(["generate-lockfile"], { env }, { platform: "darwin", exists: () => false, spawn });
+  assert.equal(result.error.code, "RK_BROKER_UNAVAILABLE");
+  assert.deepEqual(calls, []);
+});

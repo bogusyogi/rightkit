@@ -35,7 +35,7 @@ const limit = setTimeout(() => {
   stopProcessTree(child.pid, "SIGKILL");
 }, limitMs);
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => stopProcessTree(child.pid, signal));
 }
 

@@ -47,8 +47,8 @@ export function childFailureText(result) {
   return "no output";
 }
 
-// A wrapper around a child that runs for the whole release: the child leads its own process group, SIGINT and SIGTERM reach the whole
-// group, and what it left running is ended when it exits. The wrapper sets no deadline of its own, because the child it wraps is a whole
+// A wrapper around a child that runs for the whole release: the child leads its own process group, SIGINT, SIGTERM and SIGHUP (its terminal
+// closed) reach the whole group, and what it left running is ended when it exits. The wrapper sets no deadline of its own, because the child it wraps is a whole
 // release (its steps carry their own limits).
 export function spawnReleaseWrapper(command, args, options) {
   const posix = process.platform !== "win32";
@@ -58,12 +58,15 @@ export function spawnReleaseWrapper(command, args, options) {
   };
   const onInterrupt = () => forward("SIGINT");
   const onTerminate = () => forward("SIGTERM");
+  const onHangup = () => forward("SIGHUP");
   process.on("SIGINT", onInterrupt);
   process.on("SIGTERM", onTerminate);
+  process.on("SIGHUP", onHangup);
   child.once("exit", () => {
     if (posix) stopProcessTree(child.pid, "SIGKILL");
     process.off("SIGINT", onInterrupt);
     process.off("SIGTERM", onTerminate);
+    process.off("SIGHUP", onHangup);
   });
   return child;
 }

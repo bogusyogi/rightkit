@@ -145,7 +145,8 @@ export function main(argv = process.argv.slice(2), { out = console.log, err = co
   const opt = (name) => { const i = argv.indexOf(name); return i < 0 ? undefined : argv[i + 1]; };
   for (const a of argv) if (a.startsWith("--") && !["--commit", "--repo", "--to"].includes(a)) { err(`right-release admit-seal: unknown option ${a}`); return 64; }
   const repo = path.resolve(opt("--repo") ?? process.cwd());
-  const commit = opt("--commit") ?? String(spawnSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true }).stdout ?? "").trim();
+  const asked = opt("--commit") ?? "HEAD"; // a short id or a branch name is read as its full commit
+  const commit = String(spawnSync("git", ["-C", repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${asked}^{commit}`], { encoding: "utf8", windowsHide: true }).stdout ?? "").trim() || asked;
   const to = opt("--to") ?? null;
   const result = fillGateAdmission({ repo, commit, to, ...options });
   for (const dir of result.filled) out(`right-release admit-seal: wrote gateAdmission for ${commit} into ${dir}`);

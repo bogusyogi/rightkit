@@ -208,7 +208,9 @@ export function brokerClientRoute({ env = process.env, platform = process.platfo
   return { client, env: socket ? { ...env, RUSTRIGHT_BUILD_BROKER_SOCKET: socket } : env, mapUnavailable: platform === 'darwin' };
 }
 
-const NON_COMPILING_CARGO = new Set(['metadata', 'fetch', 'tree', 'locate-project', 'pkgid', 'verify-project', 'read-manifest', 'about', 'update', 'generate-lockfile']);
+// `update` serves only the pin updater (deps-cargo-lock.mjs): exact versions, primary checkout, no other file changed. Any other lock
+// write goes through the gate.
+const NON_COMPILING_CARGO = new Set(['metadata', 'fetch', 'tree', 'locate-project', 'pkgid', 'verify-project', 'read-manifest', 'about', 'update']);
 
 export function runCargoSync(args, options = {}, { platform = process.platform, exists = existsSync, spawn = spawnSync, fsOps } = {}) {
   const env = options.env ?? process.env;

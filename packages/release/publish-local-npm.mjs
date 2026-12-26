@@ -84,6 +84,8 @@ export function parseArgs(argv) {
   if (out.kind !== "npm") fail("publish-local supports npm; crates publish with publish-local cargo once it lands");
   if (!/^@rightkit\/[a-z0-9-]+$/.test(out.pkg ?? "")) fail("--package @rightkit/<name> is required");
   if (!/^[0-9a-f]{7,40}$/.test(out.commit ?? "")) fail("--commit <sha> is required");
+  // Only the gate's stored output proves what a finished archive was built from; any other package is packed here, from the commit.
+  if (out.pkg !== GATE_PACKAGE && out.archive) fail(`--archive is only for ${GATE_PACKAGE}: ${out.pkg} is packed here from its commit, so leave --archive out`);
   if (out.pkg === GATE_PACKAGE && !out.archive) fail(`--archive <the .tgz the gate stored> is required for ${GATE_PACKAGE}: it is published as the gate's own stored output and never packed here; \`gate stored <repo> --commit <sha> --to package --workspace ${RELEASE_PACKAGE_WORKSPACE}\` names the folder that holds it`);
   return out;
 }

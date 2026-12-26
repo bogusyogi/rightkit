@@ -31,6 +31,10 @@ function fakeHost({ packedManifest = manifest } = {}) {
     if (command === process.execPath) return { status: 0 };
     if (/(^|\\)tar(\.exe)?$/.test(command)) return { status: 0, stdout: JSON.stringify(packedManifest) };
     const inner = command.endsWith("cmd.exe") ? args.slice(3) : [command, ...args];
+    if (inner[0] === "pnpm" && inner[1] === "pack") {
+      fs.writeFileSync(path.join(inner[inner.indexOf("--pack-destination") + 1], "packed.tgz"), "packed bytes");
+      return { status: 0, stdout: "" };
+    }
     if (inner[0] === "npm" && inner[1] === "publish") {
       published = true;
       sha1 = sha1Of(fs.readFileSync(inner[2]));
@@ -40,6 +44,13 @@ function fakeHost({ packedManifest = manifest } = {}) {
     return { status: 0, stdout: "" };
   };
   return { run, calls };
+}
+// A checkout that was installed once, so its pnpm store is known.
+function installedRepo() {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "pln-repo-"));
+  fs.mkdirSync(path.join(repo, "node_modules"));
+  fs.writeFileSync(path.join(repo, "node_modules", ".modules.yaml"), '{ "storeDir": "/x/store/v10" }\n');
+  return repo;
 }
 const sha1Of = (bytes) => crypto.createHash("sha1").update(bytes).digest("hex");
 
@@ -57,10 +68,12 @@ test("on Windows npm and pnpm start through cmd.exe; elsewhere and for other pro
 });
 
 test("Windows publishes with the account's own npm sign-in file and never reads a token", () => {
-  const host = fakeHost();
+  const { host, run } = gateHost();
   let tokenRead = false;
-  const out = publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], {
-    run: host.run, log: () => {}, platform: "win32", npmrc: () => "C:\\Users\\someone\\.npmrc", exists: () => true,
+  const file = archive();
+  const admit = () => ({ ok: true, problems: [], facts: { archiveSha256: sha256Of(fs.readFileSync(file)), storedFile: file } });
+  const out = publishLocalNpm(GATE_ARGS(file), {
+    run, admit, log: () => {}, platform: "win32", npmrc: () => "C:\\Users\\someone\\.npmrc", exists: () => true,
     readToken: () => { tokenRead = true; return "secret"; }, verifyTries: 1, verifyDelaySeconds: 0,
   });
   assert.equal(tokenRead, false);
@@ -80,15 +93,21 @@ test("Windows without an npm sign-in, and any host other than the Mac or Windows
 });
 
 test("--archive must be the commit's package at its version", () => {
-  const host = fakeHost({ packedManifest: { name: "@rightkit/ci", version: "9.9.8" } });
-  assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], { run: host.run, log: () => {}, platform: "win32", npmrc: () => "x", exists: () => true }), /is @rightkit\/ci@9\.9\.8, not @rightkit\/ci@9\.9\.9/);
+  const { host, run } = gateHost("9.9.8");
+  assert.throws(() => publishLocalNpm(GATE_ARGS(archive()), win(run)), /is @rightkit\/release@9\.9\.8, not /);
   assert.ok(!host.calls.some((c) => c.args.includes("publish")));
 });
 
+test("--archive of a package the gate does not vouch for is refused before anything runs", () => {
+  const host = fakeHost();
+  assert.throws(() => publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], win(host.run)), /--archive is only for @rightkit\/release/);
+  assert.equal(host.calls.length, 0);
+});
+
 const GATE_ARGS = (file) => ["npm", "--package", "@rightkit/release", "--commit", SHA, "--archive", file];
-const gateHost = () => {
+const gateHost = (packedVersion = "9.9.9") => {
   const gate = { name: "@rightkit/release", version: "9.9.9" };
-  const host = fakeHost({ packedManifest: gate });
+  const host = fakeHost({ packedManifest: { ...gate, version: packedVersion } });
   const run = (command, args, options) => (command === "git" && args[0] === "show" && !args[1].endsWith(".gate.toml") ? { status: 0, stdout: JSON.stringify(gate) } : host.run(command, args, options));
   return { host, run };
 };
@@ -140,7 +159,7 @@ test("an archive that changes between the gate's admission and the publish is re
 
 test("a package other than the gate package still publishes without asking the gate", () => {
   const host = fakeHost();
-  const out = publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], { ...win(host.run), admit: () => { throw new Error("the gate must not be asked"); } });
+  const out = publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--repo", installedRepo()], { ...win(host.run), admit: () => { throw new Error("the gate must not be asked"); } });
   assert.equal(out.name, "@rightkit/ci");
 });
 
@@ -149,7 +168,7 @@ test("L306: the check before a publish names one workspace, never the whole repo
     const own = { name, version: "9.9.9" };
     const host = fakeHost({ packedManifest: own });
     const run = (command, args, options) => (command === "git" && args[0] === "show" && !args[1].endsWith(".gate.toml") ? { status: 0, stdout: JSON.stringify(own) } : host.run(command, args, options));
-    publishLocalNpm(["npm", "--package", name, "--commit", SHA, "--archive", archive()], win(run));
+    publishLocalNpm(["npm", "--package", name, "--commit", SHA, "--repo", installedRepo()], win(run));
     const asked = host.calls.filter((c) => c.command === process.execPath && c.args.includes("--to"));
     assert.equal(asked.length, 1);
     return asked[0].args.slice(1);
@@ -194,10 +213,10 @@ test("a pre-release publishes only under a named dist-tag that is not latest; th
 
   // A full release publishes with no --tag unless one is named, and a named one is passed through.
   const plain = fakeHost();
-  publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive()], win(plain.run));
+  publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--repo", installedRepo()], win(plain.run));
   assert.ok(!argvOf(plain).find((a) => a[1] === "publish").includes("--tag"));
   const next = fakeHost();
-  publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--archive", archive(), "--tag", "next"], win(next.run));
+  publishLocalNpm(["npm", "--package", "@rightkit/ci", "--commit", SHA, "--tag", "next", "--repo", installedRepo()], win(next.run));
   const nextPub = argvOf(next).find((a) => a[1] === "publish");
   assert.equal(nextPub[nextPub.indexOf("--tag") + 1], "next");
 

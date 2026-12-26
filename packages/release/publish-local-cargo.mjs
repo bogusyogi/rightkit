@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { directCargoPath } from "./managed-cargo.mjs";
 import { readGateStored } from "./gate-release-admission.mjs";
 import { archiveTar } from "./stage-sidecar.mjs";
+import { cargoPackageArgs } from "./local-publish.mjs";
 
 export const CARGO_KEYCHAIN_SERVICE = "cargo-registry:https://github.com/rust-lang/crates.io-index";
 const KEYCHAIN_READ_MS = 60_000;
@@ -102,15 +103,18 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rk-publish-local-cargo-"));
   try {
-    const archive = run("git", ["archive", "--format=tar", commit, "crates"], { cwd: o.repo, maxBuffer: 1 << 30 });
-    if (archive.status !== 0) fail(`git archive ${commit} crates failed`);
+    // The whole commit: crates inherit from the root Cargo.toml, share its Cargo.lock and use its [patch] folders.
+    const archive = run("git", ["archive", "--format=tar", commit], { cwd: o.repo, maxBuffer: 1 << 30 });
+    if (archive.status !== 0) fail(`git archive ${commit} failed`);
     // Git Bash puts GNU tar first on PATH, and that one reads `C:\…` as a remote host.
     const tar = archiveTar({ platform, env });
     const unpacked = run(tar, ["-x", "-C", work], { input: archive.stdout });
-    if (unpacked.status !== 0) fail(`unpacking the commit's crate folder failed (${tar}): ${String(unpacked.stderr ?? unpacked.error?.message ?? "").trim()}`);
+    if (unpacked.status !== 0) fail(`unpacking the commit failed (${tar}): ${String(unpacked.stderr ?? unpacked.error?.message ?? "").trim()}`);
     const manifestPath = path.join(work, dir, "Cargo.toml");
     const targetDir = path.join(work, "package-target");
-    const pkg = run("cargo", ["package", "--no-verify", "--locked", "--manifest-path", manifestPath, "--target-dir", targetDir], { encoding: "utf8", env: cargoEnv });
+    // Packing builds the archive as a consumer would, unless the crate's `platforms` leave this host out.
+    const packageArgs = cargoPackageArgs(name, true, JSON.parse(git(["show", `${commit}:ci/gate.config.json`])).rust?.[name], platform);
+    const pkg = run("cargo", [...packageArgs, "--manifest-path", manifestPath, "--target-dir", targetDir], { encoding: "utf8", env: cargoEnv, cwd: work, maxBuffer: 1 << 28 });
     if (pkg.status !== 0) fail(`cargo package failed: ${String(pkg.stderr ?? "").trim().split(/\r?\n/).slice(-3).join(" | ")}`);
     const crateFile = path.join(targetDir, "package", `${name}-${version}.crate`);
     const sha256 = crypto.createHash("sha256").update(fs.readFileSync(crateFile)).digest("hex");
@@ -125,6 +129,7 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
     }
     let pub = null;
     for (let i = 0; ; i += 1) {
+      // The archive was built above; building it again here would run build scripts beside the token.
       pub = run("cargo", ["publish", "--no-verify", "--locked", "--manifest-path", manifestPath, "--target-dir", targetDir], { encoding: "utf8", env: publishEnv, timeout: PUBLISH_CALL_MS });
       const wait = pub.status === 0 || i >= RATE_LIMIT_WAITS ? null : rateLimitWaitMs(pub.stderr);
       if (wait === null) break;
