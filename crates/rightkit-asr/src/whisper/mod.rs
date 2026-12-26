@@ -595,6 +595,9 @@ impl Whisper {
     /// code, `Detected` when `Auto` identified one.
     pub fn reported_language(&self, t: &WhisperTranscript) -> crate::decoder::ReportedLanguage {
         use crate::decoder::{LanguageSource, ReportedLanguage};
+        if t.language.is_empty() {
+            return ReportedLanguage::unknown();
+        }
         let src = match self.options.language {
             Language::Auto => LanguageSource::Detected,
             Language::Code(_) => LanguageSource::Forced,
@@ -729,7 +732,7 @@ impl Whisper {
                 })));
             }
         };
-        self.detected = Some(out.language.clone());
+        self.detected = Some(out.language.clone()).filter(|l| !l.is_empty());
         Ok(assemble_transcript(out, detection))
     }
 }

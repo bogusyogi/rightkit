@@ -5,6 +5,7 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
 
+- Fixed: a Whisper transcription under `Auto` names no language when nothing was decoded or detected, instead of `en`; the reported language is unknown. Not compiled.
 - Fixed: a short window, an empty hop or an odd FFT size in `stft` is refused with a config error instead of panicking. Not compiled.
 - Fixed: a tokenizer error during timestamped CTC decoding is returned, and token text is cut only on character boundaries. Not compiled.
 - Fixed: a CoreML cache directory that is not UTF-8 is refused instead of being renamed. Not compiled.

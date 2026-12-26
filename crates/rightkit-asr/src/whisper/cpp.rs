@@ -547,7 +547,7 @@ impl WindowDecoder for WhisperCpp {
         let id = unsafe { (self.lang_id)(self.ctx) };
         let used = match req.lang {
             Some(l) => l.to_string(),
-            None => self.lang_name(id).unwrap_or_else(|| "en".into()),
+            None => self.lang_name(id).unwrap_or_default(),
         };
         Ok(WindowOutput { segments: segs, words, language: used })
     }
