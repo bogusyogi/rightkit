@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Opt into a full clipboard receipt wait on Windows & editor readback after a receipt on macOS. Default delivery rules stay unchanged.
+
 ## 0.4.0 (unpublished)
 - `app_targets`: the default terminal, opaque-host and macOS streaming lists, `macos_app_policy` and `with_defaults` for a host's additions. Moved from a host app. Additive. Not compiled.
 - Fix: voice key commands were labelled wrongly, because the result carried only the command's description. The `key_sequence` detail now lists the chords as `chords=a|b`. Not compiled.

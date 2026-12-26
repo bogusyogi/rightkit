@@ -4252,7 +4252,7 @@
       "pkId": "PK141",
       "id": "ci/consumers/rightkit-dictation-command-host/src/main.rs",
       "files": {
-        "Cargo.toml": "62c1db417dfa5bc18f2ad712f3dc1f661b8fbfabfe2e0fb85bdd34d57d8bb2f2",
+        "Cargo.toml": "7387aa5e582481bb1d6e42537d82952e4b9ec3ed9ae91fcd09635e5c5ab43449",
         "README.md": "87bb5a18330267d23b7bacf026a37a70d5f5cb642dfb28ebd1ee1e89d8ea7f93",
         "src/main.rs": "bf1d1a83945e1844dc0a41762e23bb4a42794fcc0201041be7202d32a882f59d"
       },
