@@ -223,7 +223,7 @@ struct CorpusBakeoffResponse {
 struct CorpusRunArtifact {
     case_nonce: String,
     role: String,
-    /// `completed`, `aborted` or `deadline`.
+    /// `completed`, `aborted` or `budget`.
     classification: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_tokens: Option<u64>,
@@ -433,8 +433,8 @@ async fn run_corpus_bakeoff_handler(
     }))
 }
 
-/// Map the executor's per-run records to the response rows. `deadline` wins over `completed`;
-/// a run that neither completed nor hit its limit is `aborted`.
+/// Map the executor's per-run records to the response rows. `budget` wins over `completed`;
+/// a run that neither completed nor went over its budget is `aborted`.
 fn corpus_run_artifacts(
     runs: &[ExecutedRunArtifact],
     context_by_nonce: &BTreeMap<String, u64>,
@@ -453,8 +453,8 @@ fn corpus_run_artifacts(
             CorpusRunArtifact {
                 case_nonce: run.case_nonce.clone(),
                 role: run.role.clone(),
-                classification: if run.deadline {
-                    "deadline"
+                classification: if run.budget {
+                    "budget"
                 } else if run.completed {
                     "completed"
                 } else {
@@ -1098,4 +1098,52 @@ fn read_bounded_utf8(path: &Path, max: u64, label: &str) -> Result<String, Corpu
         )));
     }
     String::from_utf8(bytes).map_err(|_| CorpusLoadError::bad(format!("{label} must be UTF-8")))
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::*;
+
+    fn run(completed: bool, budget: bool) -> ExecutedRunArtifact {
+        ExecutedRunArtifact {
+            case_nonce: "case".into(),
+            role: "candidate".into(),
+            completed,
+            budget,
+            input_tokens: None,
+            cached_input_tokens: None,
+            output_tokens: None,
+            observed_cost_usd: None,
+            trace_path: None,
+        }
+    }
+
+    #[test]
+    fn a_run_over_its_budget_is_budget_and_a_run_that_did_not_complete_is_not_completed() {
+        let rows = corpus_run_artifacts(
+            &[run(false, true), run(false, false), run(true, false)],
+            &BTreeMap::new(),
+        );
+        let classes: Vec<&str> = rows.iter().map(|row| row.classification).collect();
+        assert_eq!(classes, ["budget", "aborted", "completed"]);
+    }
+
+    #[test]
+    fn a_run_whose_verifier_command_failed_does_not_pass_verification() {
+        let record = |body: &str| ExecutionRecord {
+            artifacts: vec![ExecutionArtifact {
+                name: VERIFIER_COMMAND_ARTIFACT.into(),
+                body: body.into(),
+                produced_by_tool_call_id: None,
+            }],
+            tool_calls: Vec::new(),
+            review_findings: Vec::new(),
+            observed_cost_usd: 0.0,
+            escalation_count: 0,
+            observability: ExecutionObservability::default(),
+            execution_failure: None,
+        };
+        assert!(coding_verifier_passed(&record("success")));
+        assert!(!coding_verifier_passed(&record("failure")));
+    }
 }

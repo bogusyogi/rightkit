@@ -300,22 +300,26 @@ pub(crate) async fn resolve_tool_approval(
     let mut project_patterns: Vec<String> = Vec::new();
     let mut project_rule: Option<ProjectAllowRule> = None;
     let mut not_remembered: Option<String> = None;
-    if remember == Some(RememberScope::Project) && body.decision.is_none() && body.approved {
-        match context.as_ref() {
-            Some(context) => {
-                match project_allow_rule(
-                    &context.tool_name,
-                    context.command.as_deref(),
-                    context.policy_source.as_deref(),
-                ) {
-                    Ok(rule) => {
-                        project_patterns = rule.patterns.clone();
-                        project_rule = Some(rule);
+    if remember == Some(RememberScope::Project) && body.approved {
+        if let Some(reason) = project_remember_refusal(body.decision.as_ref()) {
+            not_remembered = Some(reason.to_string());
+        } else {
+            match context.as_ref() {
+                Some(context) => {
+                    match project_allow_rule(
+                        &context.tool_name,
+                        context.command.as_deref(),
+                        context.policy_source.as_deref(),
+                    ) {
+                        Ok(rule) => {
+                            project_patterns = rule.patterns.clone();
+                            project_rule = Some(rule);
+                        }
+                        Err(reason) => not_remembered = Some(reason),
                     }
-                    Err(reason) => not_remembered = Some(reason),
                 }
+                None => not_remembered = Some("This request is no longer open.".to_string()),
             }
-            None => not_remembered = Some("This request is no longer open.".to_string()),
         }
     }
     let mut policy_rule = None;
@@ -592,6 +596,18 @@ async fn persist_project_rule(
         "description": rule.description,
         "stored": stored,
     }))
+}
+
+/// Why a "project" answer with this decision stores no standing rule. Only a plain approval (or
+/// none) can carry one; the other approvals install their own session grant, which must not be
+/// replaced.
+fn project_remember_refusal(
+    decision: Option<&rightkit_agent_engine_protocol::ReviewDecision>,
+) -> Option<&'static str> {
+    match decision {
+        None | Some(rightkit_agent_engine_protocol::ReviewDecision::Approved) => None,
+        Some(_) => Some("This decision is remembered for this session only."),
+    }
 }
 
 /// What a "session" answer remembered, in plain words, from the grant that was installed.
@@ -1297,6 +1313,17 @@ pub(crate) async fn resolve_tool_approval_with_device_proof(
 #[cfg(test)]
 mod pending_and_remember_tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_approval_may_store_a_project_rule_and_other_decisions_say_so() {
+        use rightkit_agent_engine_protocol::ReviewDecision;
+        assert_eq!(project_remember_refusal(None), None);
+        assert_eq!(
+            project_remember_refusal(Some(&ReviewDecision::Approved)),
+            None
+        );
+        assert!(project_remember_refusal(Some(&ReviewDecision::ApprovedForSession)).is_some());
+    }
 
     #[test]
     fn a_plain_shell_command_gets_a_prefix_rule_and_a_plain_sentence() {

@@ -120,6 +120,16 @@
 - A self-review whose provider call takes more than 5 minutes is dropped, and its log line no longer carries the provider's error text. Not compiled.
 - A skill verifier reply that is not JSON fails the verification instead of scoring 0.3. Not compiled.
 - Fine-tuning trajectories: a failed write is logged, and the export returns 500 on a database error instead of an empty file. Not compiled.
+- A stored account whose list could not be read shows its selected account with `unavailable: null` (unknown), not `true`. Not compiled.
+- Two comparisons finished in the same millisecond no longer replace each other: ids are UUIDv7, the store keeps 64 unjudged comparisons (the oldest is dropped), and a poisoned lock no longer panics. Not compiled.
+- **Breaking:** a benchmark run over its cost budget is classified `budget` (was `deadline`), and its per-run field is `budget` (was `deadline`); a run whose coding verifier failed is `aborted`, not `completed`. Not compiled.
+- The executed and corpus bakeoff OpenAPI schemas name `membraneComparison`, `runs` and `resourceMetrics`; the executed bakeoff workspace is documented as evaluated at committed HEAD. Not compiled.
+- **Breaking:** `GET /messages` returns the newest 100 rows by default (at most 500 with `limit`), with `total` and `nextOffset`; pass `offset` for the next page. Not compiled.
+- A storage error while reading a handoff answers 500, not `eventHighWaterMark: 0`, and the transcript route answers 500, not 404; a session's handoff is looked up by id. Not compiled.
+- A "project" answer with a decision other than a plain approval says why no rule was stored in `notRemembered`. Not compiled.
+- A failed import that cannot read its sequence removes the row it created, so a retry is not refused with 409. Not compiled.
+- Session list, patch, kill and delete no longer block the async worker on SQLite or the seen file; a kill whose status write fails answers 500 and stays live. Not compiled.
+- A fork reports `skippedEvents` for parent events it could not copy. Not compiled.
 
 ## 0.4.0
 

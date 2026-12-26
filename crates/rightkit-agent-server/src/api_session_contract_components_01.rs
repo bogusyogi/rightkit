@@ -114,6 +114,7 @@ pub(crate) fn insert_session_components_01(schemas: &mut Map<String, Value>) {
                 "workspaceRoot": {"type": "string"},
                 "status": {"type": "string"},
                 "copiedEvents": {"type": "integer", "minimum": 0},
+                "skippedEvents": {"type": "integer", "minimum": 0, "description": "Parent events that could not be parsed and were not copied."},
                 "session": {"$ref": "#/components/schemas/SessionRow"}
             },
             "additionalProperties": false

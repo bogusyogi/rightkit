@@ -643,6 +643,8 @@ pub(crate) fn record_new_session_account(
 /// Account names and selections read once, for rows of a session list.
 pub(crate) struct AccountsSnapshot {
     views: Vec<AccountView>,
+    /// False when the account list could not be read, so a missing row is unknown, not gone.
+    views_known: bool,
     selections: AccountSelections,
 }
 
@@ -658,14 +660,18 @@ pub(crate) fn invalidate_snapshot() {
 
 fn load_snapshot() -> AccountsSnapshot {
     let keys = os_keys();
-    let views = Ctx::live(&keys)
-        .and_then(|ctx| ctx.list_inner(false))
-        .unwrap_or_default();
+    let listed = Ctx::live(&keys).and_then(|ctx| ctx.list_inner(false));
+    let views_known = listed.is_ok();
+    let views = listed.unwrap_or_default();
     let selections = AccountStore::default_location()
         .and_then(|store| store.load())
         .map(|file| file.selections)
         .unwrap_or_default();
-    AccountsSnapshot { views, selections }
+    AccountsSnapshot {
+        views,
+        views_known,
+        selections,
+    }
 }
 
 /// A fresh read of the account list and selections. Call once per session-list request and pass
@@ -678,7 +684,8 @@ impl AccountsSnapshot {
     /// `{"accountId","label","provider","email","source","from"}` for the account this chat runs
     /// on: its own selection (`from: "session"`), else the project default (`from: "project"`),
     /// else `None`. A selected account that no longer exists keeps its id and provider, has
-    /// `label`, `email` and `source` null and `"unavailable": true`.
+    /// `label`, `email` and `source` null and `"unavailable": true`; when the account list could
+    /// not be read the flag is `null` (unknown).
     pub(crate) fn view_for(&self, session_id: &str, workspace_root: &str) -> Option<Value> {
         let (id, from) = match self.selections.sessions.get(session_id) {
             Some(id) => (id, "session"),
@@ -703,7 +710,7 @@ impl AccountsSnapshot {
                 "email": null,
                 "source": null,
                 "from": from,
-                "unavailable": true,
+                "unavailable": self.views_known.then_some(true),
             }),
         })
     }
@@ -998,6 +1005,7 @@ mod tests {
     #[test]
     fn the_view_names_the_account_a_chat_runs_on_and_where_the_choice_came_from() {
         let snapshot = AccountsSnapshot {
+            views_known: true,
             views: vec![AccountView {
                 id: "subscription/claude/work".into(),
                 kind: AccountKind::Subscription,
@@ -1025,6 +1033,21 @@ mod tests {
         assert_eq!(gone["from"], "session");
         assert_eq!(gone["unavailable"], true);
         assert!(snapshot.view_for("s3", "/elsewhere").is_none());
+    }
+
+    #[test]
+    fn an_unreadable_account_list_leaves_the_selected_account_unknown_not_unavailable() {
+        let snapshot = AccountsSnapshot {
+            views: Vec::new(),
+            views_known: false,
+            selections: AccountSelections {
+                project_defaults: Default::default(),
+                sessions: [("s1".to_string(), "subscription/claude/work".to_string())].into(),
+            },
+        };
+        let row = snapshot.view_for("s1", "/ws").unwrap();
+        assert_eq!(row["accountId"], "subscription/claude/work");
+        assert!(row["unavailable"].is_null());
     }
 
     #[test]

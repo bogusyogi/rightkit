@@ -344,7 +344,9 @@ pub(crate) async fn list_sessions(
             }
             None => Default::default(),
         };
-        let seen_at = seen_snapshot();
+        let seen_at = tokio::task::spawn_blocking(seen_snapshot)
+            .await
+            .unwrap_or_default();
         // Which account each chat runs on (a session's own choice, else its project's default).
         let accounts = tokio::task::spawn_blocking(crate::api_accounts::accounts_snapshot)
             .await
@@ -595,7 +597,17 @@ pub(crate) async fn delete_session_handler(
                 let reserved = live.conduit.current_high_water();
                 let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
                 let durable = loop {
-                    let durable = storage.lock().await.latest_seq(&live.id).ok();
+                    let durable = {
+                        let store = storage.clone();
+                        let session_id = live.id.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let guard = store.blocking_lock();
+                            guard.latest_seq(&session_id).ok()
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    };
                     if durable.is_some_and(|seq| seq >= reserved)
                         || tokio::time::Instant::now() >= deadline
                     {
@@ -1405,10 +1417,12 @@ async fn fork_session_once(
         // private until this returns, so nobody else writes to it.
         drop(store);
         let mut prepared: Vec<(String, String)> = Vec::new();
+        let mut skipped: usize = 0;
         for parent_event in parent_events {
             let Ok(mut payload) =
                 serde_json::from_str::<serde_json::Value>(&parent_event.payload_json)
             else {
+                skipped += 1;
                 continue;
             };
             let is_replay_fact = matches!(
@@ -1430,6 +1444,7 @@ async fn fork_session_once(
                 continue;
             }
             let Some(object) = payload.as_object_mut() else {
+                skipped += 1;
                 continue;
             };
             object.insert(
@@ -1441,6 +1456,7 @@ async fn fork_session_once(
                 object.insert("nonce".to_string(), serde_json::Value::Null);
             }
             let Ok(mut event) = serde_json::from_value::<ProtocolEvent>(payload) else {
+                skipped += 1;
                 continue;
             };
             event.canonicalize_identity(next_seq);
@@ -1458,11 +1474,11 @@ async fn fork_session_once(
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             }
         }
-        Ok::<_, StatusCode>((row, copied, cut_at, before_seq))
+        Ok::<_, StatusCode>((row, copied, skipped, cut_at, before_seq))
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let (row, copied, cut_at, before_seq) = match result {
+    let (row, copied, skipped, cut_at, before_seq) = match result {
         Ok(result) => result,
         Err(status) => {
             if status != StatusCode::CONFLICT {
@@ -1566,6 +1582,7 @@ async fn fork_session_once(
         "workspaceRoot": crate::api::api_workspace_root(&row.workspace_root),
         "status": row.status,
         "copiedEvents": copied,
+        "skippedEvents": skipped,
         "beforeSeq": before_seq,
         "session": {
             "id": row.id,
@@ -1816,12 +1833,16 @@ pub(crate) async fn kill_session(
     if let Some(store) = state.storage.clone() {
         let now = now_iso();
         let id_clone = id.clone();
-        tokio::spawn(async move {
-            let s = store.lock().await;
-            if let Err(e) = s.update_session_status(&id_clone, "dormant", &now) {
-                tracing::warn!(session_id = %id_clone, error = %e, "kill_session status update failed");
-            }
-        });
+        tokio::task::spawn_blocking(move || {
+            let s = store.blocking_lock();
+            s.update_session_status(&id_clone, "dormant", &now)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|e| {
+            tracing::warn!(session_id = %id, error = %e, "kill_session status update failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
     }
     lock_recover(&state.sessions, "sessions").remove(&id);
     // A killed session goes dormant; rehydrate never revives the config grant.
@@ -1843,15 +1864,18 @@ pub(crate) async fn patch_session(
         return Err(StatusCode::BAD_REQUEST);
     }
     let live_session = state.get_session(&id);
-    let persisted_row = if live_session.is_none() {
-        if let Some(store) = &state.storage {
-            let s = store.lock().await;
-            s.get_session(&id).ok().flatten()
-        } else {
-            None
+    let persisted_row = match (live_session.is_none(), state.storage.clone()) {
+        (true, Some(store)) => {
+            let id_clone = id.clone();
+            tokio::task::spawn_blocking(move || {
+                let s = store.blocking_lock();
+                s.get_session(&id_clone).ok().flatten()
+            })
+            .await
+            .ok()
+            .flatten()
         }
-    } else {
-        None
+        _ => None,
     };
     if live_session.is_none() && persisted_row.is_none() {
         return Err(StatusCode::NOT_FOUND);

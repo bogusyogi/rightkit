@@ -35,6 +35,7 @@ const MAX_VERIFIER_ARGS: usize = 32;
 const MAX_VERIFIER_ARG_BYTES: usize = 4 * 1024;
 const VERIFIER_TIMEOUT_SECONDS: u64 = 120;
 const RESPONSE_ARTIFACT_NAME: &str = "response";
+const VERIFIER_COMMAND_ARTIFACT: &str = "verifier-command";
 const RESPONSE_DEFECT_ID: &str = "response_mismatch";
 
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -134,7 +135,8 @@ pub(crate) struct ExecutedRunArtifact {
     pub(crate) case_nonce: String,
     pub(crate) role: String,
     pub(crate) completed: bool,
-    pub(crate) deadline: bool,
+    /// The run's observed cost went over the request's cost limit.
+    pub(crate) budget: bool,
     pub(crate) input_tokens: Option<u64>,
     pub(crate) cached_input_tokens: Option<u64>,
     pub(crate) output_tokens: Option<u64>,
@@ -1080,8 +1082,8 @@ async fn record_run_artifact(
     let artifact = ExecutedRunArtifact {
         case_nonce: case_nonce.clone(),
         role: role.to_string(),
-        completed: !matches!(record.execution_failure, Some(FailureKind::Aborted)),
-        deadline: request.cost_limit_usd.is_some_and(|limit| cost > limit),
+        completed: record.execution_failure.is_none() && coding_verifier_passed(record),
+        budget: request.cost_limit_usd.is_some_and(|limit| cost > limit),
         input_tokens: tokens(input),
         cached_input_tokens: tokens(cached),
         output_tokens: tokens(output),
@@ -1090,6 +1092,14 @@ async fn record_run_artifact(
     };
     lock_recover(&config.run_artifacts, "bakeoff.run_artifacts")
         .insert((case_nonce, role.to_string()), artifact);
+}
+
+/// False when the run's coding verifier command reported a failure; a run without one passes.
+fn coding_verifier_passed(record: &ExecutionRecord) -> bool {
+    !record
+        .artifacts
+        .iter()
+        .any(|artifact| artifact.name == VERIFIER_COMMAND_ARTIFACT && artifact.body != "success")
 }
 
 /// Streams one run's raw events into its trace file as they are read. The file is created new
@@ -1438,7 +1448,7 @@ async fn execution_artifacts(
         Err(_) => false,
     };
     let mut artifacts = vec![ExecutionArtifact {
-        name: "verifier-command".to_string(),
+        name: VERIFIER_COMMAND_ARTIFACT.to_string(),
         body: if passed { "success" } else { "failure" }.to_string(),
         produced_by_tool_call_id: None,
     }];
@@ -1718,11 +1728,12 @@ pub(crate) fn insert_executed_bakeoff_openapi_components(schemas: &mut Map<Strin
             "required": ["suiteNamespace", "workspaceRoot", "candidateRoles", "baselineRole", "tasks"],
             "properties": {
                 "suiteNamespace": {"type": "string", "minLength": 1, "maxLength": 128},
-                "workspaceRoot": {"type": "string", "minLength": 1},
+                "workspaceRoot": {"type": "string", "minLength": 1, "description": "Git workspace. Each candidate and baseline is evaluated at its committed HEAD; uncommitted edits are not evaluated."},
                 "candidateRoles": {"type": "array", "minItems": 2, "maxItems": 4, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64}},
                 "baselineRole": {"type": "string", "minLength": 1, "maxLength": 64},
                 "tasks": {"type": "array", "minItems": 1, "maxItems": MAX_TASKS, "items": {"$ref": "#/components/schemas/ExecutedBakeoffTask"}},
                 "gate": {"$ref": "#/components/schemas/ExecutedBakeoffGate"},
+                "membraneComparison": {"type": ["object", "null"], "description": "Optional exact host bindings for the membrane projection. Absent means the membrane comparison is refused."},
                 "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECONDS, "default": DEFAULT_TIMEOUT_SECONDS}
             },
             "additionalProperties": false
@@ -1732,8 +1743,10 @@ pub(crate) fn insert_executed_bakeoff_openapi_components(schemas: &mut Map<Strin
         "ExecutedBakeoffResponse".to_string(),
         json!({
             "type": "object",
-            "required": ["report", "decision"],
+            "required": ["report", "decision", "membraneComparison", "runs"],
             "properties": {
+                "membraneComparison": {"description": "Membrane projection of the executed runs, or a refused or unavailable status object."},
+                "runs": {"type": "array", "items": {"type": "object"}, "description": "One artifact per executed (task, role), with its completed and budget flags."},
                 "report": {
                     "type": "object",
                     "description": format!("Sanitized {app}.executed-bakeoff.v1 report. It omits prompts, expected digests, and artifact bodies.", app = crate::host_identity::app())
@@ -1751,4 +1764,35 @@ pub(crate) fn insert_executed_bakeoff_openapi_components(schemas: &mut Map<Strin
             "additionalProperties": false
         }),
     );
+}
+
+#[cfg(test)]
+mod openapi_contract_tests {
+    use super::*;
+
+    #[test]
+    fn the_executed_bakeoff_schemas_name_every_field_the_daemon_reads_and_writes() {
+        let mut schemas = serde_json::Map::new();
+        insert_executed_bakeoff_openapi_components(&mut schemas);
+        let request = &schemas["ExecutedBakeoffRequest"]["properties"];
+        for field in [
+            "suiteNamespace",
+            "workspaceRoot",
+            "candidateRoles",
+            "baselineRole",
+            "tasks",
+            "gate",
+            "membraneComparison",
+            "timeoutSeconds",
+        ] {
+            assert!(request.get(field).is_some(), "request schema lacks {field}");
+        }
+        let response = &schemas["ExecutedBakeoffResponse"]["properties"];
+        for field in ["report", "decision", "membraneComparison", "runs"] {
+            assert!(
+                response.get(field).is_some(),
+                "response schema lacks {field}"
+            );
+        }
+    }
 }

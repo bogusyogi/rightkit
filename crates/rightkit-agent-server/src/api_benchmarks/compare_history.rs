@@ -40,6 +40,32 @@ async fn run_compare_handler(
 
 const MAX_COMPARE_MODELS: usize = 8;
 
+/// Unjudged comparisons kept at once; the oldest is dropped first.
+const MAX_PENDING_COMPARISONS: usize = 64;
+
+/// A comparison id that cannot collide with one finished in the same millisecond.
+fn new_comparison_id() -> String {
+    format!("cmp-{}", rightkit_agent_engine_protocol::uuid_v7())
+}
+
+/// Hold a comparison until it is judged. Ids are time-ordered, so the smallest is the oldest.
+fn keep_comparison(
+    comparisons: &mut std::collections::HashMap<
+        String,
+        rightkit_agent_orchestration::coding::BlindComparison,
+    >,
+    id: String,
+    comparison: rightkit_agent_orchestration::coding::BlindComparison,
+) {
+    while comparisons.len() >= MAX_PENDING_COMPARISONS {
+        let Some(oldest) = comparisons.keys().min().cloned() else {
+            break;
+        };
+        comparisons.remove(&oldest);
+    }
+    comparisons.insert(id, comparison);
+}
+
 /// Legacy model-based blind comparison using OpenRouter.
 async fn run_model_compare(
     state: &DaemonState,
@@ -69,16 +95,16 @@ async fn run_model_compare(
         });
     }
 
-    let id = format!("cmp-{}", now_millis());
+    let id = new_comparison_id();
     let seed = now_millis() as u64;
     let comparison =
         rightkit_agent_orchestration::coding::BlindComparison::new(&id, &prompt, candidates, seed);
     let entries = serde_json::to_value(comparison.blinded()).unwrap_or(serde_json::Value::Null);
-    state
-        .comparisons
-        .lock()
-        .unwrap()
-        .insert(id.clone(), comparison);
+    keep_comparison(
+        &mut lock_recover(&state.comparisons, "state.comparisons"),
+        id.clone(),
+        comparison,
+    );
     Ok(Json(serde_json::json!({
         "id": id,
         "prompt": prompt,
@@ -139,16 +165,16 @@ async fn run_agent_compare(
         },
     ];
 
-    let id = format!("cmp-{}", now_millis());
+    let id = new_comparison_id();
     let seed = now_millis() as u64;
     let comparison =
         rightkit_agent_orchestration::coding::BlindComparison::new(&id, &task, candidates, seed);
     let entries = serde_json::to_value(comparison.blinded()).unwrap_or(serde_json::Value::Null);
-    state
-        .comparisons
-        .lock()
-        .unwrap()
-        .insert(id.clone(), comparison);
+    keep_comparison(
+        &mut lock_recover(&state.comparisons, "state.comparisons"),
+        id.clone(),
+        comparison,
+    );
 
     Ok(Json(serde_json::json!({
         "id": id,
@@ -400,5 +426,41 @@ mod verify_output_tests {
                 .unwrap();
         assert_ne!(status, 0);
         assert!(stderr.contains("boom"));
+    }
+}
+
+#[cfg(test)]
+mod comparison_store_tests {
+    use super::*;
+    use rightkit_agent_orchestration::coding::{BlindComparison, Candidate};
+
+    fn comparison(id: &str) -> BlindComparison {
+        let candidates = vec![
+            Candidate {
+                model_id: "model-a".into(),
+                output: "first".into(),
+            },
+            Candidate {
+                model_id: "model-b".into(),
+                output: "second".into(),
+            },
+        ];
+        BlindComparison::new(id, "task", candidates, 7)
+    }
+
+    #[test]
+    fn comparisons_finished_in_the_same_millisecond_are_both_kept_and_the_store_is_bounded() {
+        assert_ne!(new_comparison_id(), new_comparison_id());
+        let mut map = std::collections::HashMap::new();
+        keep_comparison(&mut map, "cmp-a".into(), comparison("cmp-a"));
+        keep_comparison(&mut map, "cmp-b".into(), comparison("cmp-b"));
+        assert!(map.contains_key("cmp-a") && map.contains_key("cmp-b"));
+        for n in 0..MAX_PENDING_COMPARISONS {
+            let id = format!("cmp-z{n:03}");
+            keep_comparison(&mut map, id.clone(), comparison(&id));
+        }
+        assert_eq!(map.len(), MAX_PENDING_COMPARISONS);
+        assert!(!map.contains_key("cmp-a"));
+        assert!(map.contains_key("cmp-b"));
     }
 }

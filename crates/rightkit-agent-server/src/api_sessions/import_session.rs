@@ -206,10 +206,14 @@ pub(crate) async fn import_session_handler(
         store
             .create_session(&row)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let first_seq = store
-            .latest_seq(&body.id)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            + 1;
+        let latest = match store.latest_seq(&body.id) {
+            Ok(seq) => seq,
+            Err(_) => {
+                let _ = store.delete_session_tree(&body.id);
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        };
+        let first_seq = latest + 1;
         let events = import_events(&body.id, &body.messages, first_seq, &now);
         let count = events.len();
         for (kind, payload) in &events {

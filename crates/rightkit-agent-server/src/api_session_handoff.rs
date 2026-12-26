@@ -393,24 +393,22 @@ async fn session_handoff_metadata(
     };
     let storage2 = storage.clone();
     let id2 = id.to_string();
-    let row = tokio::task::spawn_blocking(move || {
+    let stored = tokio::task::spawn_blocking(move || -> Result<_, StatusCode> {
         let store = storage2.blocking_lock();
+        let Some(row) = store
+            .get_session(&id2)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        else {
+            return Ok(None);
+        };
         let high_water_mark = store
-            .all_events(&id2)
-            .ok()
-            .and_then(|events| events.iter().map(|event| event.seq).max())
-            .unwrap_or(0);
-        store
-            .list_sessions()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|row| row.id == id2)
-            .map(|row| (row, high_water_mark))
+            .latest_seq(&id2)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(Some((row, high_water_mark)))
     })
     .await
-    .map_err(|_| StatusCode::NOT_FOUND)?
-    .ok_or(StatusCode::NOT_FOUND)?;
-    let (row, high_water_mark) = row;
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    let (row, high_water_mark) = stored.ok_or(StatusCode::NOT_FOUND)?;
     let cfg: serde_json::Value =
         serde_json::from_str(&row.config_json).unwrap_or(serde_json::Value::Null);
     let updated_at = if row.updated_at.is_empty() {

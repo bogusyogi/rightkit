@@ -186,7 +186,7 @@ fn insert_corpus_bakeoff_openapi_components(schemas: &mut Map<String, Value>) {
             "properties": {
                 "caseNonce": {"type": "string"},
                 "role": {"type": "string"},
-                "classification": {"type": "string", "enum": ["completed", "aborted", "deadline"]},
+                "classification": {"type": "string", "enum": ["completed", "aborted", "budget"]},
                 "contextTokens": {"type": "integer", "minimum": 0},
                 "inputTokens": {"type": "integer", "minimum": 0, "description": "Absent when the provider reported no usage."},
                 "cachedInputTokens": {"type": "integer", "minimum": 0, "description": "Absent when the provider reported no usage."},
@@ -222,7 +222,7 @@ fn insert_corpus_bakeoff_openapi_components(schemas: &mut Map<String, Value>) {
         "CorpusBakeoffResponse".to_string(),
         json!({
             "type": "object",
-            "required": ["schemaVersion", "manifestSha256", "taskCount", "sources", "report", "decision", "systemPromptSha256", "runs"],
+            "required": ["schemaVersion", "manifestSha256", "taskCount", "sources", "report", "decision", "systemPromptSha256", "runs", "resourceMetrics"],
             "properties": {
                 "schemaVersion": {"type": "string", "const": CORPUS_REPORT_SCHEMA_VERSION.as_str()},
                 "manifestSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Corpus snapshot digest bound to manifest bytes, resolved instructions, verifier expectations, and clean workspace Git HEAD/subdirectory identity."},
@@ -259,7 +259,8 @@ fn insert_corpus_bakeoff_openapi_components(schemas: &mut Map<String, Value>) {
                     "type": "array",
                     "description": "Every repetition's report in order (the first is also `report`). Present only with a measurement block.",
                     "items": {"type": "object"}
-                }
+                },
+                "resourceMetrics": {"type": "object", "description": "Daemon resource snapshot in the resource-metrics.v1 shape, captured when the report is produced."}
             },
             "additionalProperties": false
         }),
