@@ -20,6 +20,7 @@
 - Security (not compiled), Windows: a field whose password flag cannot be read is treated as a password field.
 - Security (not compiled): `origin_of_url`, which decides where a secret may be typed, reads the URL with the `url` crate (new dependency); unicode hosts are now punycode.
 - Security: `origin_of_url` ends the host at a backslash, as a browser does; `https://evil.example\@good.example/` was read as `good.example`. Not compiled. (audit 022-1)
+- A paste whose clipboard write fails puts the previous text back instead of leaving the clipboard empty. Not compiled.
 
 ## 0.7.15
 - Additive, moved from a host, not compiled: `win::shown_chat::TypingPlan::CLAUDE_DESKTOP`.

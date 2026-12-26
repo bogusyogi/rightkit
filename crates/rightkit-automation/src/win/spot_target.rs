@@ -98,6 +98,7 @@ fn process_names(pid: u32, image_path: fn(u32) -> Option<String>) -> Vec<String>
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    const MAX_CACHED_PATHS: usize = 256;
     let path = image_path(pid).unwrap_or_default();
     if path.is_empty() {
         return Vec::new();
@@ -111,6 +112,10 @@ fn process_names(pid: u32, image_path: fn(u32) -> Option<String>) -> Vec<String>
     let mut names = vec![file.strip_suffix(".exe").unwrap_or(file).to_string()];
     names.extend(version_strings(&path, &["FileDescription", "ProductName"]));
     if let Ok(mut map) = cache.lock() {
+        // Bounded: past the limit the cache starts afresh, so a long run keeps a fixed size.
+        if map.len() >= MAX_CACHED_PATHS {
+            map.clear();
+        }
         map.insert(key, names.clone());
     }
     names
