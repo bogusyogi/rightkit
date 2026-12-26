@@ -8,10 +8,10 @@
 //!
 //! Linux (X11) only for now. The source speaks XDND version 5 directly over the X connection: the
 //! pointer moves through XTest, the target answers `XdndStatus` and `XdndFinished`, and the target
-//! reads the files through the `XdndSelection` like any other drop. The [`DropReport`] keeps the
+//! reads the files through the `XdndSelection` like any other drop. The `DropReport` keeps the
 //! target's own answers, so a drop that never reached the system has no `XdndStatus` and cannot pass.
 //! Windows (`DoDragDrop`) and macOS (`beginDraggingSession`) are queued as native handoffs; on those
-//! systems [`drop_on`] returns an error and drags nothing.
+//! systems `drop_on` returns an error and drags nothing.
 //!
 //! Only fixture files are offered: every path must be a regular file under the system temp
 //! directory, where a run's root lives. The report and its errors name files by file name only.

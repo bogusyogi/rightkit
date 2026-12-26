@@ -1042,7 +1042,7 @@ pub mod windows {
 
     /// True when the foreground window covers the whole of its monitor (a full-screen game,
     /// video or presentation). The desktop and the shell do not count. Feed the result to
-    /// [`FullScreenPolicy::shows`].
+    /// [`FullScreenPolicy::shows`](crate::FullScreenPolicy::shows).
     pub fn foreground_fills_monitor() -> bool {
         unsafe {
             let foreground = GetForegroundWindow();

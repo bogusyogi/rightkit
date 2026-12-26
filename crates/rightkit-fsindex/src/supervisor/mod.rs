@@ -290,7 +290,7 @@ pub trait Host: Send + Sync {
     /// Called first on each thread that holds index memory.
     fn index_thread(&self) {}
     fn thread_name(&self) -> &str;
-    /// What the reasons call this process, as in "<label> CPU above 100% for 10 min".
+    /// What the reasons call this process, as in `"<label> CPU above 100% for 10 min"`.
     fn process_label(&self) -> &str;
     fn empty_scope_note(&self) -> String;
     fn off_note(&self, trips: u32, reason: &str) -> String;

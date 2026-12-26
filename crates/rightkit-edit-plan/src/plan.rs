@@ -829,9 +829,9 @@ mod tests {
         let head = p.store.head_hash();
 
         plan.ops = vec![op("v3")];
-        let refused = apply_plan(&PROFILE, &mut p, &plan, false, Utc::now())
-            .err()
-            .expect("another document under a landed id");
+        let Err(refused) = apply_plan(&PROFILE, &mut p, &plan, false, Utc::now()) else {
+            panic!("another document under a landed id was accepted");
+        };
         assert_eq!(refused.code(), "plan_id_conflict");
         assert_eq!(p.store.head_hash(), head);
     }

@@ -1,5 +1,5 @@
 //! The digest rules: input checks, the plan (free slots and entries in order), and the apply sequence. Every
-//! read and write goes through [`DigestStore`], which extends the host's [`CalendarStore`]. The calendar calls
+//! read and write goes through [`DigestStore`], which extends the host's `CalendarStore`. The calendar calls
 //! are `rightkit-content-plan`'s, unchanged.
 //!
 //! - `put` stores a digest once. The same id with the same content is a no-op; different content is

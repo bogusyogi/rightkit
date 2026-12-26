@@ -65,7 +65,7 @@ pub struct Branch {
     /// [`fork_session`] validation.
     pub label: String,
     pub created_at_ns: u128,
-    /// The parent journal's [`Journal::last_sequence`] at the moment this
+    /// The parent journal's `Journal::last_sequence` at the moment this
     /// branch was taken. Rollback and future replay both anchor on this.
     pub fork_sequence: u64,
     /// Frozen `checkpoint_json` blob (opaque to this module; see the module

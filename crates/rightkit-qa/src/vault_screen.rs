@@ -1,5 +1,5 @@
 //! The steps a person takes in a vault app's window: create the vault, save a login, lock, and import a file. The app
-//! passes every selector, option label and notice in a [`VaultScreen`]; the app makes every change itself.
+//! passes every selector, option label and notice in a `VaultScreen`; the app makes every change itself.
 
 use std::path::Path;
 use std::time::{Duration, Instant};

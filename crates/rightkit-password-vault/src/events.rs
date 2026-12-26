@@ -1,6 +1,6 @@
 //! What the owner did with the vault, without its content. An event is a kind, a time, whether it worked and an optional
 //! count. The log is kept in the vault's local records; this crate does not stop a synced copy of the vault file from
-//! carrying them. Events that happen while the vault is locked wait in a [`Pending`] queue until a flush can write them.
+//! carrying them. Events that happen while the vault is locked wait in a `Pending` queue until a flush can write them.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};

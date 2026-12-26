@@ -211,7 +211,7 @@ fn require_qa(path: &Path) -> Result<()> {
     }
 }
 
-/// True when the file contains [`QA_CONTROL_MARKER`] as Latin-1/UTF-8 bytes or as UTF-16LE (Windows
+/// True when the file contains `QA_CONTROL_MARKER` as Latin-1/UTF-8 bytes or as UTF-16LE (Windows
 /// wide string). Streamed in chunks, so a large executable is never held in memory.
 pub fn has_qa_marker(path: &Path) -> std::io::Result<bool> {
     use std::io::Read;
@@ -648,7 +648,7 @@ impl From<LaunchRefusal> for Error {
 
 /// Re-hash `path` and refuse it unless it is the file the build recorded: a regular file (not a
 /// link), not an installed app, with SHA-256 `expected_sha256`, and, when `require_marker`,
-/// carrying [`QA_CONTROL_MARKER`]. The digest is checked before the marker, so a swapped file is
+/// carrying `QA_CONTROL_MARKER`. The digest is checked before the marker, so a swapped file is
 /// reported as a mismatch whatever it contains.
 pub fn check_launch(
     path: &Path,

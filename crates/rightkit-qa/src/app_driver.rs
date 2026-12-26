@@ -2,7 +2,7 @@
 //! waits, the health and stop checks, and the first-run legal gate. It runs no page script. Every selector and word comes
 //! from the caller.
 //!
-//! Page text is kept out of error messages unless the caller asks for it ([`AppDriver::page_text_in_errors`]), so a wait
+//! Page text is kept out of error messages unless the caller asks for it (`AppDriver::page_text_in_errors`), so a wait
 //! that fails while a secret is on screen does not print it.
 
 /// Reads, presses, waits, pointer, window-frame and control-layout helpers on a `RunningApp`.

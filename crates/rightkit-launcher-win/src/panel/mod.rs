@@ -1,7 +1,7 @@
 //! The launcher panel: a layered window with a query field, a sectioned result list, a command
 //! output view, an answer view and a note editor. The application supplies the colours and
-//! metrics ([`Theme`]), its texts ([`Words`]), and the result list and its actions
-//! ([`ListHost`]).
+//! metrics (`Theme`), its texts (`Words`), and the result list and its actions
+//! (`ListHost`).
 
 mod draw;
 mod input;
