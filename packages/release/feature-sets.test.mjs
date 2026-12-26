@@ -170,7 +170,7 @@ test("no-change proof: rustCratePlan equals the pre-scoping formula for every ex
     }
   }
   assert.ok(compared > 100, `compared ${compared} crate plans`);
-  assert.deepEqual(Object.entries(config).filter(([name, own]) => hasHostScopedSets(own, name)).map(([name]) => name).sort(), ["rightkit-bench", "rightkit-credentials", "rightkit-db", "rightkit-tauri-shell", "rightkit-transcript-library", "rightkit-tts", "rightkit-tts-qwen", "rightkit-tts-qwen-sys"]);
+  assert.deepEqual(Object.entries(config).filter(([name, own]) => hasHostScopedSets(own, name)).map(([name]) => name).sort(), ["rightkit-bench", "rightkit-credentials", "rightkit-db", "rightkit-mail-store", "rightkit-tauri-shell", "rightkit-transcript-library", "rightkit-tts", "rightkit-tts-qwen", "rightkit-tts-qwen-sys"]);
 });
 
 test("no-change proof: planScans rows of existing crates come from the configured array sets exactly", () => {
