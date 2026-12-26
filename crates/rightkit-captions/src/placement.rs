@@ -11,7 +11,8 @@ pub fn band_edges(gray: &[u8], width: usize, height: usize) -> Option<[f64; 2]> 
     let score = |start: usize, end: usize| {
         let mut sum = 0u64;
         let mut count = 0u64;
-        for y in start..end {
+        // Row 0 has no row above it, so a band that starts there (heights 10 to 14) begins at row 1.
+        for y in start.max(1)..end {
             for x in width / 10..width * 9 / 10 {
                 let i = y * width + x;
                 sum += gray[i].abs_diff(gray[i - 1]) as u64;
@@ -118,4 +119,15 @@ pub fn band_text_rows(rgb: &[u8], width: usize, height: usize) -> Option<[usize;
         }
     }
     Some(result)
+}
+
+#[cfg(test)]
+mod band_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_frame_returns_its_bands_without_panicking() {
+        assert!(band_edges(&[0u8; 100], 10, 10).is_some());
+        assert!(band_edges(&[0u8; 14 * 10], 10, 14).is_some());
+    }
 }

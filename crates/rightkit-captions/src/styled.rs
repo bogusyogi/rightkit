@@ -449,9 +449,10 @@ pub fn styled_caption_filters_with_font(
         if lines.iter().all(|l| l.trim().is_empty()) {
             continue;
         }
-        let start = frame(cue.start_ms);
+        // An overlapping cue starts when the previous one ends: its text is shown, not dropped.
+        let start = frame(cue.start_ms).max(prev_end);
         let end = frame(cue.end_ms).max(start + 1);
-        if start >= target.total_frames || start < prev_end {
+        if start >= target.total_frames {
             continue;
         }
         let end = end.min(target.total_frames);
