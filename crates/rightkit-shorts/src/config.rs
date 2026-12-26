@@ -254,6 +254,25 @@ impl ShortsProfile {
         {
             return bad("llm rules out of range");
         }
+        // The pacing score divides by these; a zero span or an inverted band is a step, not a decay.
+        let pc = &self.pacing;
+        if !(pc.decay_span_wps > 0.0 && pc.decay_span_wps.is_finite())
+            || !pc.ideal_min_wps.is_finite()
+            || !pc.ideal_max_wps.is_finite()
+            || pc.ideal_min_wps > pc.ideal_max_wps
+        {
+            return bad("pacing needs a positive decay span and ideal_min_wps <= ideal_max_wps");
+        }
+        let vs = &self.visual_support;
+        let visual = [
+            vs.confidence_weight,
+            vs.coverage_weight,
+            vs.variety_weight,
+            vs.motion_weight,
+        ];
+        if visual.iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return bad("visual_support weights must be finite and non-negative");
+        }
         let a = &self.audio;
         if !(0.0..=1.0).contains(&a.max_adjustment)
             || !(0.0..=1.0).contains(&a.laughter_weight)
@@ -267,5 +286,45 @@ impl ShortsProfile {
             return bad("title.max_chars too small");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    fn profile_with(
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> Result<ShortsProfile, ShortsError> {
+        let mut value: serde_json::Value = serde_json::from_str(DEFAULT_JSON).unwrap();
+        edit(&mut value);
+        ShortsProfile::from_json(value.to_string().as_bytes())
+    }
+
+    #[test]
+    fn the_shipped_profile_passes_the_new_checks() {
+        assert!(profile_with(|_| {}).is_ok());
+    }
+
+    #[test]
+    fn a_zero_pacing_decay_span_is_refused() {
+        let result = profile_with(|v| v["pacing"]["decay_span_wps"] = serde_json::json!(0.0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn an_inverted_pacing_band_is_refused() {
+        let result = profile_with(|v| {
+            v["pacing"]["ideal_min_wps"] = serde_json::json!(4.0);
+            v["pacing"]["ideal_max_wps"] = serde_json::json!(3.0);
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_negative_visual_support_weight_is_refused() {
+        let result =
+            profile_with(|v| v["visual_support"]["motion_weight"] = serde_json::json!(-0.1));
+        assert!(result.is_err());
     }
 }

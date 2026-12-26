@@ -2,6 +2,10 @@
 
 ## 0.3.0
 
+- Fixed: a proposal with an empty clip range is refused instead of running to the end of the source. Not compiled.
+- Fixed: a saved profile with a zero pacing decay span, an inverted pacing band or a negative visual-support weight is refused on load. Not compiled.
+- Fixed: a proposal id that is not a plain file stem (for example `../x`) is refused before it becomes a render file name. Not compiled.
+- Fixed: a cue matches only its own inflections, so "secret" no longer matches "secretary" in the hook, payoff, proof and brand scores. Not compiled.
 - New, additive (feature `engine-commands`): `cmd::batch`, the renders and QA of one durable batch output: the main timeline through the host's `render` and `qa.run`, a saved variant rendered from and judged against its own timeline. Moved from CutRight. The feature now pulls `rightkit-review`'s `engine-commands`. Not compiled.
 - Breaking: `cmd::shorts::ShortFinish` is `rightkit_video_project::render::RenderFinish` under its old name, and `ShortsHost::speech_windows` is removed: the render ducks music under `rightkit_video_project::captions::music_duck_windows`. Not compiled.
 - New, additive (feature `engine-commands`): `cmd::shorts::{render_variant, VariantRender, VariantFile}`, the render of any saved variant, which `shorts.accept` now uses. Not compiled.
