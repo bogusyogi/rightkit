@@ -265,8 +265,6 @@ impl LicenseHostService {
         }
     }
 
-    /// Ask for a trial key by e-mail. An address that is empty, too long or holds a control
-    /// character is answered `accepted: false` without a client call.
     /// Issue a link code on this device. No input to check.
     pub fn link_request(&self) -> Result<LinkRequestOutcome, LicenseError> {
         self.ops.link_request()
@@ -290,6 +288,8 @@ impl LicenseHostService {
         self.ops.link_redeem(code, device_label)
     }
 
+    /// Ask for a trial key by e-mail. An address that is empty, too long or holds a control
+    /// character is answered `accepted: false` without a client call.
     pub fn request_trial(&self, email: &str) -> Result<TrialView, LicenseError> {
         if !plausible(email, MAX_EMAIL_CHARS) {
             return Ok(TrialView {

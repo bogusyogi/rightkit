@@ -1,6 +1,6 @@
 //! Window creation and lifecycle helpers: hardened builders, reveal / toggle, secondary windows.
 //!
-//! Mechanisms: host `os_shell/windows` (bounded labels and dimensions, app-relative URLs only,
+//! Mechanisms: host `os_shell/windows` (bounded labels and minimum dimensions, app-relative URLs only,
 //! lifecycle event), host `hub_window` (reveal = show + unminimize + focus; macOS needs
 //! `app.show()` first), host (hidden-until-first-paint).
 
