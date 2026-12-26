@@ -141,6 +141,20 @@ fn aad(stem: &str, expires: &[u8]) -> Vec<u8> {
 }
 
 fn read_record(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, ServerAuthError> {
+    let Some((bytes, _)) = read_head(path, MAX_RECORD_BYTES + 1)? else {
+        return Ok(None);
+    };
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        return Err(ServerAuthError::Storage);
+    }
+    Ok(Some(bytes))
+}
+
+/// Read at most `limit` bytes of a record, and return the record's whole length with them.
+fn read_head(
+    path: &Path,
+    limit: u64,
+) -> Result<Option<(Zeroizing<Vec<u8>>, u64)>, ServerAuthError> {
     #[cfg(unix)]
     let opened = super::store::open_existing_private_file(path);
     #[cfg(not(unix))]
@@ -160,14 +174,11 @@ fn read_record(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, ServerAuthErro
     if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
         return Err(ServerAuthError::Storage);
     }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(meta.len() as usize));
-    file.take(MAX_RECORD_BYTES + 1)
+    let mut bytes = Zeroizing::new(Vec::with_capacity(meta.len().min(limit) as usize));
+    file.take(limit)
         .read_to_end(&mut bytes)
         .map_err(|_| ServerAuthError::Storage)?;
-    if bytes.len() as u64 > MAX_RECORD_BYTES {
-        return Err(ServerAuthError::Storage);
-    }
-    Ok(Some(bytes))
+    Ok(Some((bytes, meta.len())))
 }
 
 fn create_exclusive(path: &Path) -> Result<File, ServerAuthError> {
@@ -227,9 +238,11 @@ impl PendingStateStore for FilePendingStateStore {
             if !name.ends_with(EXT) {
                 continue;
             }
-            let keep = match read_record(&path) {
-                Ok(Some(bytes)) => {
-                    bytes.len() >= HEADER + TAG
+            // Only the header is needed to judge expiry; the whole length still decides validity.
+            let keep = match read_head(&path, HEADER as u64) {
+                Ok(Some((bytes, len))) => {
+                    len >= (HEADER + TAG) as u64
+                        && bytes.len() >= HEADER
                         && bytes.starts_with(MAGIC)
                         && u64::from_be_bytes(bytes[5..13].try_into().unwrap_or([0; 8])) > now_secs
                 }

@@ -9,6 +9,7 @@
 - Security (not compiled): every endpoint, redirect, gateway and browser URL is read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); a URL it cannot read is refused.
 
 - Security (not compiled): `http://localhost:80@evil.example` passed as loopback and opened in the browser over cleartext.
+- A stray local request with a wrong or missing state no longer aborts a loopback sign-in; the wait goes on to its deadline. Not compiled.
 
 ## 0.11.2
 - Fixed: a refresh token of only spaces is refused again; the earlier one is kept.
