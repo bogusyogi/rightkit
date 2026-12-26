@@ -262,9 +262,10 @@ impl VectorStore {
         }
         let mut stmt = self.conn.prepare(
             "SELECT key, dimensions, vector FROM rightkit_vectors
-             WHERE model_id=?1 ORDER BY key",
+             WHERE model_id=?1 AND dimensions=?2 ORDER BY key",
         )?;
-        let rows = stmt.query_map(params![model_id], |row| {
+        // Rows of another width are skipped, not fatal to every query of the model.
+        let rows = stmt.query_map(params![model_id, self.dimension as i64], |row| {
             let key: String = row.get(0)?;
             let dimensions: i64 = row.get(1)?;
             let bytes: Vec<u8> = row.get(2)?;
@@ -542,10 +543,12 @@ pub fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
     if left.len() != right.len() || left.is_empty() {
         return 0.0;
     }
-    let mut dot = 0.0;
-    let mut left_norm = 0.0;
-    let mut right_norm = 0.0;
+    // f64 so that large unnormalised components cannot overflow to NaN.
+    let mut dot = 0.0f64;
+    let mut left_norm = 0.0f64;
+    let mut right_norm = 0.0f64;
     for (&a, &b) in left.iter().zip(right) {
+        let (a, b) = (f64::from(a), f64::from(b));
         dot += a * b;
         left_norm += a * a;
         right_norm += b * b;
@@ -553,7 +556,7 @@ pub fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {
     if left_norm == 0.0 || right_norm == 0.0 {
         0.0
     } else {
-        dot / (left_norm.sqrt() * right_norm.sqrt())
+        (dot / (left_norm.sqrt() * right_norm.sqrt())) as f32
     }
 }
 
