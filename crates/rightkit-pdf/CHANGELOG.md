@@ -2,6 +2,7 @@
 
 ## 0.3.11
 
+- Security (not compiled): redaction kept only the name of a plain value such as `Jane <jane@example.com>`, so a field repeating the address passed. Markup is stripped from rich text only.
 - Known limit (feature `edit`): where one file has two names (hard links), two edits staged on the first and saved onto the second lose the first edit: `commit_save` drops only the saving token's own source.
 - Fixed (not compiled): a width or box number given by reference inside an array is read; it was dropped, moving every later letter width.
 - Security (not compiled): a PDF protected only by an owner password is refused as encrypted by every editing, merging, redacting and rendering entry, not only by the text reader.

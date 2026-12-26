@@ -28,9 +28,16 @@ fn name_of<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'
     deref_obj(doc, dict.get(key).ok()?)?.as_name().ok()
 }
 
-/// Rich text without its markup.
+/// Whether `text` is XML, as rich text is: it starts with a tag or a declaration and closes one.
+fn is_rich(text: &str) -> bool {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    text.starts_with('<') && text.ends_with('>') && (text.contains("</") || text.ends_with("/>"))
+}
+
+/// Rich text without its markup; anything else as it is. A plain value may hold `<` and `>`
+/// (`Jane <jane@example.com>`), and cutting those out would lose the very text to remove.
 fn plain(text: &str) -> String {
-    if !text.contains('<') {
+    if !is_rich(text) {
         return text.to_string();
     }
     let mut out = String::new();
