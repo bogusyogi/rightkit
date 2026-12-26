@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Fixed: a failing change query is a store error, so a push no longer reports a failing store as reached. Not compiled.
 - Fixed: two processes on one run-start breaker file can no longer both admit past the burst or hourly limit; the admit takes an inter-process file lock. Not compiled.
 - Fixed: the MCP shim exits nonzero when its stdio server fails, instead of 0. Not compiled.
 - Fixed: a run's scratch folder is kept while the run holds its live mark, even when it stays quiet for an hour. Not compiled.
