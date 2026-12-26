@@ -22,6 +22,18 @@ export function executable(versionDir, key) {
   if (key.startsWith("mac")) return path.join(dir, "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing");
   return path.join(dir, key.startsWith("win") ? "chrome.exe" : "chrome");
 }
+/**
+ * The managed root a default build of the crates reads on a system (rightkit-browser config.rs, without host-env): the application data
+ * folder of the system, then Orthic Labs/shared/chrome-for-testing. macOS: ~/Library/Application Support; Windows: %LOCALAPPDATA%; Linux:
+ * $XDG_DATA_HOME, or ~/.local/share when that is unset.
+ */
+export function managedRoot({ platform = process.platform, home = os.homedir(), env = process.env } = {}) {
+  let appData;
+  if (platform === "darwin") appData = path.join(home, "Library", "Application Support");
+  else if (platform === "win32") appData = env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+  else appData = env.XDG_DATA_HOME || path.join(home, ".local", "share");
+  return path.join(appData, "Orthic Labs", "shared", "chrome-for-testing");
+}
 
 export const shellExecutable = (versionDir, key) => path.join(versionDir, `chrome-headless-shell-${key}`, key.startsWith("win") ? "chrome-headless-shell.exe" : "chrome-headless-shell");
 export const shellDownloadUrl = (version, key) => `${PREFIX}${version}/${key}/chrome-headless-shell-${key}.zip`;

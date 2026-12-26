@@ -345,15 +345,19 @@ only for a Linux-container origin (Adrian, 2026-11-25). The gate package `@right
 acceptance run admitted (`publish-local npm --archive`, GATE-CONTRACT NN31). Credentials, steps and who does what:
 `docs/PUBLISHING-CREDENTIALS.md`.
 
-**CI, only when Adrian asks for it: two workflows started by hand on `main`.** Each publishes what it names from one
-commit on `main`, after that package's own checks; neither waits for a green ci run (GC-T23b).
-- npm: `gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/<name> -f commit=<sha>`
-- crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>" -f commit=<sha>`,
-  dependencies first. One job per crate, one at a time: clippy with warnings refused, tests, `cargo package`, a check of the packed
-  archive on each Linux feature row, then the upload and the index readback. It compiles on Linux only: publish crates
-  whose macOS and Windows shards were green in a `ci.yml` run. The workflow does not enforce that (GC-T23b).
-  **Broken today for every crate, never run:** it looks for the archive in `crates/<name>/target/package`, but the one Cargo
-  workspace writes it to `target/package`.
+**CI, only when Adrian asks for it: check first, then publish what was checked.** Two workflows do both; neither waits for a
+green ci run (GC-T23b). A check runs from any branch and holds no key. A publication runs from `main` only, and only with a passed
+check of the same code by the same scripts on every system the package is written for.
+1. Check: `node scripts/ci/start-checks.mjs <linux|macos|windows> <commit> <width> [crate...]` and
+   `node scripts/ci/start-checks.mjs npm <commit> [@rightkit/name...]`. Without names it takes every package whose version is not live.
+   `node scripts/ci/check-systems.mjs --why <crate>` says which systems a crate needs and why.
+2. List the passed runs, and the names that still lack one: `node scripts/ci/start-checks.mjs --runs <commit>`.
+3. Publish crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>"
+   -f commit=<sha> -f proof_runs="<run> <run>"`, dependencies first. The plan proves every crate before the first upload and names
+   those without proof. The publishing job tests nothing again: it packs once, compiles the packed file against the registry on each
+   Linux feature row, uploads it and reads the index back. The same line continues a run that stopped.
+4. Publish npm packages: `node scripts/ci/publish-npm-batch.mjs`, one after another, in the order they need each other.
+5. Build what the registries now hold: `check-live-consumer.yml`. `measure-build.yml` times a build and publishes nothing.
 
 `publish.yml` needs a qualification receipt that no command writes for a hosted run any more, so the two routes described further
 down publish nothing today. They are kept as history.

@@ -21,13 +21,15 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | ci.yml | ownership, publish-route | Source copies, frozen content, publication route tests and recipe checks | Runner evidence of ownership and authorized publication route |
 | ci.yml | mark-green-windows, mark-green-macos, summary | Exact plan and runner command regression, summary and green marker contracts | Complete same-attempt reports, artifacts and green-marker writes |
 | android.yml | cargo-ndk-check | Manifest and lock references | NDK build and Android toolchain |
+| check-live-consumer.yml | consume | Live consumer contract tests | A stranger's project built from the live registries |
 | chrome-native-diagnostic.yml | diagnostic | Workflow inventory | Native Chrome execution |
 | chrome-pins.yml | record | Workflow inventory | Chrome download, hash and recording |
 | ffmpeg-windows.yml | build | Workflow inventory | Windows binary production |
+| measure-build.yml | plan, measure | Build measurement contract tests | Times of real builds; publishes nothing |
 | publish-app.yml | retired, publish | Workflow inventory | Actual route refusal or authorized publication |
 | publish-direct.yml | upload | Receipt contract tests | Actual baseline and upload |
-| publish-crate-owner.yml | plan, publish | Owner route contract tests | Linux lint, tests and package of each crate, registry and credentials |
-| publish-npm-owner.yml | publish | Owner route and manifest contracts | Registry, credentials and provenance |
+| publish-crate-owner.yml | plan, publish, check | Owner route contract tests | Lint, tests and package of each crate on its systems; the proof, the packed file, registry and credentials |
+| publish-npm-owner.yml | proof, publish, check | Owner route and manifest contracts | Tests and install of each package on its systems; the proof, registry, credentials and provenance |
 | publish-owner.yml | verify, publish | Publish-route checks | Independent verification, owner authorization and publication |
 | publish-relay.yml | relay | Workflow inventory | Scheduled or completed-run event and relay |
 | publish-reviewed.yml | seal-check, upload | Reviewed workflow and route contracts | Actual seal, authorized upload and registry result |

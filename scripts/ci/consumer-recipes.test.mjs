@@ -16,7 +16,7 @@ const manifest = fs.readFileSync(path.join(committedRoot, "ci/consumers/rightkit
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-pk-recipe-"))); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, "ci/consumers/rightkit-logs"); fs.mkdirSync(path.dirname(dir), { recursive: true });
-  fs.cpSync(path.join(committedRoot, "ci/consumers/rightkit-logs"), dir, { recursive: true });
+  fs.cpSync(path.join(committedRoot, "ci/consumers/rightkit-logs"), dir, { recursive: true, filter: (src) => !src.split(path.sep).includes("node_modules") });
   fs.copyFileSync(path.join(committedRoot, "ci/consumer-recipes.json"), path.join(root, "ci/consumer-recipes.json"));
   return { root, dir };
 }

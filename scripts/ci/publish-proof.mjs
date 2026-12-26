@@ -1,0 +1,365 @@
+#!/usr/bin/env node
+// Whether one crate may be published from one commit: every system the crate is written for needs a passed check of that crate, read
+// job by job from GitHub. A check run is started from a branch, so it has two commits: the one it tested (named in its title) and the
+// branch it was started from (head_sha). A run counts only when nothing that counts differs from the wanted commit: the code of the
+// tested commit, and the check files of the branch.
+//   publish-proof.mjs <commit> <crate> <run-id>...   prints { "commit", "proofs": { "<system>": "<run-id>" } }; refuses with the reason
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { systemsFor } from "./check-systems.mjs";
+import { gitFile, readWorkspace, redKeys, resolveCommit } from "./publish-batch.mjs";
+import { githubGet } from "./github-read.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const WORKFLOW = ".github/workflows/publish-crate-owner.yml";
+const CRATE_NAME = /^[A-Za-z0-9_-]+$/;
+const SYSTEMS = ["linux", "macos", "windows"];
+const CHECK_JOB = /^check \(([A-Za-z0-9_-]+)(?:, (macos|windows))?\)$/;
+// The title of a check run starts "publish-crate-owner check @ <commit>: ", the commit being the one it tested.
+// GitHub cuts a title at 512 characters, so only its start is read: the commit it tested. The crates come from the jobs' names.
+const CHECK_TITLE = /^publish-crate-owner check @ ([0-9a-f]{40}): /;
+// The Linux-only checks, and the files they read from outside scripts/ci (by import, followed through imports, and by the explicit reads
+// in TESTED_INPUTS). A change to any of them between the tested commit and the wanted one counts for every crate. The check takes only
+// scripts/ci (and its workflow) from its own branch; everything else comes from the tested commit.
+export const TESTED_ENTRIES = ["scripts/ci/linux-feature-rows.mjs", "scripts/ci/run-rows.mjs", "scripts/ci/check-pack.mjs"];
+// Every file of these folders counts as an input of the tests: the release package's closure of imports is large, and any change in it can change a row.
+export const TESTED_INPUT_DIRS = ["packages/release/"];
+export function isTestedInput(file, tested = TESTED_INPUTS) {
+  return tested.includes(file) || TESTED_INPUT_DIRS.some((dir) => file.startsWith(dir));
+}
+export const TESTED_INPUTS = [".cargo/config.toml", "clippy.toml", "rust-toolchain.toml", "Cargo.toml", ".gate.toml", "package.json", "pnpm-lock.yaml", "ci/gate.config.json", "ci/asset-gated.json", "packages/release/feature-sets.mjs"];
+const IMPORT = /\b(?:from|import)\s*\(?\s*"(\.[^"]+)"/g;
+
+/** Every file outside scripts/ci that the entries import, directly or through other imports, relative to the repository root. */
+export function outsideImports(root, entries) {
+  const found = new Set();
+  const seen = new Set();
+  const stack = [...entries];
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!fs.existsSync(path.join(root, file))) continue;
+    for (const match of fs.readFileSync(path.join(root, file), "utf8").matchAll(IMPORT)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1]));
+      if (!target.startsWith("scripts/ci/")) found.add(target);
+      stack.push(target);
+    }
+  }
+  return [...found].sort();
+}
+
+/** The outside imports that the list does not name. */
+export function untrackedImports(root, entries, tested = TESTED_INPUTS) {
+  return outsideImports(root, entries).filter((file) => !isTestedInput(file, tested));
+}
+const MAX_OUTPUT = 512 * 1024 * 1024;
+
+/** The name of the job that checks one crate on one system: linux has the plain name, the others carry their system. */
+export function checkJobName(crate, system) {
+  if (!CRATE_NAME.test(crate)) throw new Error(`not a crate name: ${JSON.stringify(crate)}`);
+  if (!SYSTEMS.includes(system)) throw new Error(`unknown system "${system}": use linux, macos or windows`);
+  return system === "linux" ? `check (${crate})` : `check (${crate}, ${system})`;
+}
+
+/** The inverse of checkJobName: { crate, system } for a job name it makes, null for any other name. */
+export function parseCheckJobName(name) {
+  const match = CHECK_JOB.exec(name);
+  return match ? { crate: match[1], system: match[2] ?? "linux" } : null;
+}
+
+const github = (api, token, route, fetchImpl) => githubGet(api, token, route, fetchImpl);
+
+/** The jobs of a run's latest attempt, all pages: a job that ran again is read as its last run. */
+async function allJobs(api, token, repo, runId, fetchImpl) {
+  const jobs = [];
+  for (let page = 1; ; page += 1) {
+    const body = await github(api, token, `/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100&page=${page}`, fetchImpl);
+    jobs.push(...body.jobs);
+    if (body.jobs.length === 0 || jobs.length >= body.total_count) return jobs;
+  }
+}
+
+function changedFiles(root, from, to) {
+  const result = spawnSync("git", ["-C", root, "diff", "--name-only", "--no-renames", from, to], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
+  if (result.status !== 0) throw new Error(`git diff ${from} ${to} failed: ${String(result.stderr).trim().slice(0, 300)}`);
+  return result.stdout.split("\n").filter(Boolean);
+}
+
+/** The names of the crate and of every workspace crate it needs, directly or through others, path dependencies of any kind. */
+function closureOf(workspace, crate) {
+  const names = new Set([crate]);
+  const stack = [crate];
+  while (stack.length) {
+    const name = stack.pop();
+    for (const need of workspace.get(name)?.needs ?? []) {
+      if (!names.has(need.name)) { names.add(need.name); stack.push(need.name); }
+    }
+  }
+  return names;
+}
+
+/** Map "name version" -> { name, text, deps } for each [[package]] entry of a Cargo.lock. */
+export function lockEntries(text) {
+  const entries = new Map();
+  if (text === null) return entries;
+  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
+    const name = /^name = "([^"]+)"/m.exec(block)?.[1];
+    const version = /^version = "([^"]+)"/m.exec(block)?.[1];
+    if (!name || !version) continue;
+    const listed = /^dependencies = \[([\s\S]*?)\]/m.exec(block)?.[1] ?? "";
+    const deps = [...listed.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    entries.set(`${name} ${version}`, { name, text: block.trim(), deps });
+  }
+  return entries;
+}
+
+/** The keys of the lock entries that the named crates resolve to, through their dependencies. */
+function resolvedKeys(entries, names) {
+  const byName = new Map();
+  for (const [key, entry] of entries) byName.set(entry.name, [...(byName.get(entry.name) ?? []), key]);
+  const seen = new Set();
+  const stack = [...names].flatMap((name) => byName.get(name) ?? []);
+  while (stack.length) {
+    const key = stack.pop();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const dep of entries.get(key).deps) {
+      const [name, version] = dep.split(" ");
+      const candidates = version && !version.startsWith("(") ? [`${name} ${version}`] : byName.get(name) ?? [];
+      stack.push(...candidates.filter((candidate) => entries.has(candidate)));
+    }
+  }
+  return seen;
+}
+
+/** The entry of ci/known-red.json that names this crate, under every system it is listed for, as text. */
+function redEntryOf(root, commit, crate) {
+  const text = gitFile(root, commit, "ci/known-red.json");
+  if (text === null) return "";
+  const doc = JSON.parse(text);
+  return JSON.stringify(Object.entries(doc).flatMap(([system, keys]) => Object.entries(keys ?? {}).filter(([key]) => redKeys(crate).includes(key)).map(([key, reason]) => [system, key, reason])));
+}
+
+/** The files under one folder at a commit, as git lists them. */
+function treeFiles(root, commit, dir) {
+  const result = spawnSync("git", ["-C", root, "ls-tree", "-r", "--name-only", commit, "--", dir], { encoding: "utf8", maxBuffer: MAX_OUTPUT });
+  if (result.status !== 0) throw new Error(`git ls-tree ${commit} ${dir} failed: ${String(result.stderr).trim().slice(0, 300)}`);
+  return result.stdout.split("\n").filter(Boolean);
+}
+
+/** The text of every file under one folder at each of the commits (a file missing at one of them reads as empty). */
+function folderTexts(root, commits, dir) {
+  const texts = [];
+  for (const commit of commits) {
+    for (const file of treeFiles(root, commit, dir)) texts.push(gitFile(root, commit, file) ?? "");
+  }
+  return texts;
+}
+
+/** The folder a file lies in: crates/<name> or packages/<name>, or null for a file outside every such folder. */
+function folderOf(file) {
+  return /^((?:crates|packages)\/[^/]+)\//.exec(file)?.[1] ?? null;
+}
+
+/**
+ * Whether a changed file outside every crate and package folder counts for every crate. Docs, the markdown files at the root and the
+ * workflows other than the check's own do not: a test may read any other file outside its folder (a fixture at the repository root).
+ */
+function countsForEvery(file) {
+  if (file.startsWith("docs/")) return false;
+  if (!file.includes("/") && file.endsWith(".md")) return false;
+  if (file.startsWith(".github/workflows/") && file !== WORKFLOW) return false;
+  return true;
+}
+
+const STRING_LITERAL = /"((?:[^"\\\n]|\\.)*)"/g;
+
+/**
+ * Whether the sources of a crate name a path that leads into `folder`: a string literal read from the crate's files (a relative path such
+ * as "../x/data", a workspace path, or the join of CARGO_MANIFEST_DIR with one; include_str! and include_bytes! take such strings).
+ * Every string is read as a path both from the crate's folder and from the repository root, so the test is conservative.
+ */
+function namesFolder(texts, crateDir, folder) {
+  for (const text of texts) {
+    for (const match of text.matchAll(STRING_LITERAL)) {
+      for (const candidate of [path.posix.join(crateDir, match[1]), match[1].replace(/^\/+/, "")]) {
+        const named = path.posix.normalize(candidate);
+        if (named === "." || named.startsWith("..")) continue;
+        if (named === folder || named.startsWith(`${folder}/`) || folder.startsWith(`${named}/`)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** What differs between two commits in the code this crate is built from, or null: its own crate and the crates it needs, the root steering files, its Cargo.lock entries, and the files outside every folder or in another folder its sources name. */
+function codeDifference(root, from, to, crate) {
+  const before = readWorkspace(root, from);
+  const after = readWorkspace(root, to);
+  const names = new Set([...closureOf(before, crate), ...closureOf(after, crate)]);
+  const dirs = [...names].map((name) => after.get(name)?.dir ?? before.get(name)?.dir ?? `crates/${name}`);
+  dirs.push(`crates/${crate}`);
+  let sources = null;
+  for (const file of changedFiles(root, from, to)) {
+    const dir = dirs.find((candidate) => file.startsWith(`${candidate}/`));
+    if (dir) return `${file} is in ${dir}, the crate or a crate it needs`;
+    if (isTestedInput(file)) return `${file} is an input of the tests`;
+    if (file === "ci/known-red.json") {
+      if (redEntryOf(root, from, crate) !== redEntryOf(root, to, crate)) return `${file}: the entry of ${crate} differs`;
+      continue;
+    }
+    if (/^ci\/[^/]+\.json$/.test(file)) return `${file} is configuration of the tests`;
+    if (file === "Cargo.lock") {
+      const old = lockEntries(gitFile(root, from, "Cargo.lock"));
+      const next = lockEntries(gitFile(root, to, "Cargo.lock"));
+      const keys = [...new Set([...resolvedKeys(old, names), ...resolvedKeys(next, names)])];
+      const changed = keys.filter((key) => old.get(key)?.text !== next.get(key)?.text).sort();
+      if (changed.length) return `Cargo.lock: entries ${crate} resolves to differ: ${changed.join(", ")}`;
+      continue;
+    }
+    const folder = folderOf(file);
+    if (folder === null) {
+      if (countsForEvery(file)) return `${file} is outside every crate and package folder, so it counts for every crate`;
+      continue;
+    }
+    sources ??= folderTexts(root, [from, to], `crates/${crate}`);
+    if (namesFolder(sources, `crates/${crate}`, folder)) return `${file} is in ${folder}, which the sources of ${crate} name`;
+  }
+  return null;
+}
+
+/** What differs between the branch and the wanted commit in the check itself, or null: its workflow and its scripts. */
+function checkDifference(root, from, to) {
+  for (const file of changedFiles(root, from, to)) {
+    if (file === WORKFLOW) return `${file} is the check's workflow`;
+    if (file.startsWith("scripts/ci/")) return `${file} is the check's own script`;
+  }
+  return null;
+}
+
+/** The reason a difference check refuses, or null when it passes; a commit this checkout lacks is a reason too. */
+function reasonOf(check) {
+  try {
+    return check();
+  } catch (error) {
+    return error.message;
+  }
+}
+
+/**
+ * The proof for one crate from one commit: for each system it is written for, the id of a named run with a passed job of this crate on
+ * that system. Refuses with the system or the file that lacks it.
+ */
+export async function proveCrate({ root = ROOT, commit, crate, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch, cache = new Map() }) {
+  if (!CRATE_NAME.test(crate)) throw new Error(`not a crate name: ${JSON.stringify(crate)}`);
+  if (runIds.length === 0 || runIds.some((id) => !/^\d+$/.test(id))) throw new Error(`run ids must be numbers: ${JSON.stringify(runIds)}`);
+  if (!token) throw new Error("no GitHub token: set GITHUB_TOKEN, which reads the checks");
+  if (!repo) throw new Error("no repository: set GITHUB_REPOSITORY");
+  const sha = resolveCommit(root, commit);
+  const systems = systemsFor(crate, root);
+  if (systems.length === 0) throw new Error(`${crate}: no system to prove: its platforms list names none`);
+  const proofs = {};
+  const problems = Object.fromEntries(systems.map((system) => [system, []]));
+  // A run is read once for the whole publication: its record and all its job pages, shared by every crate through the cache.
+  const readRun = (runId) => {
+    if (!cache.has(runId)) {
+      cache.set(runId, (async () => ({
+        info: await github(api, token, `/repos/${repo}/actions/runs/${runId}`, fetchImpl),
+        jobs: await allJobs(api, token, repo, runId, fetchImpl),
+      }))());
+    }
+    return cache.get(runId);
+  };
+  for (const runId of runIds) {
+    const { info, jobs } = await readRun(runId);
+    if (info.repository?.full_name !== repo) throw new Error(`run ${runId} belongs to ${info.repository?.full_name ?? "no repository"}, not ${repo}`);
+    if (info.path !== WORKFLOW) throw new Error(`run ${runId} runs ${info.path}, not ${WORKFLOW}`);
+    const title = CHECK_TITLE.exec(String(info.display_title ?? ""));
+    if (!title) throw new Error(`run ${runId} has the title ${JSON.stringify(String(info.display_title ?? "").slice(0, 200))}, not publish-crate-owner check @ <commit>: `);
+    const publishing = jobs.find((job) => job.name.startsWith("publish") && job.conclusion !== "skipped");
+    if (jobs.length === 0 || publishing) throw new Error(`run ${runId} would publish or has no jobs: ${publishing ? `job "${publishing.name}" is ${publishing.conclusion ?? "not finished"}` : "no jobs"}`);
+    const named = [...new Set(jobs.map((job) => parseCheckJobName(job.name)?.crate).filter(Boolean))];
+    if (!named.includes(crate)) {
+      // A publication names several runs, one per system or part: a run that does not check this crate is the reason for the systems still open.
+      for (const system of systems) if (!proofs[system]) problems[system].push(`run ${runId} does not check ${crate} (its check jobs name ${named.join(" ") || "no crate"})`);
+      continue;
+    }
+    const tested = title[1] === sha ? null : reasonOf(() => codeDifference(root, resolveCommit(root, title[1]), sha, crate));
+    const checked = info.head_sha === sha ? null : reasonOf(() => checkDifference(root, resolveCommit(root, info.head_sha), sha));
+    const reason = [tested, checked].filter(Boolean).join("; ") || null;
+    for (const system of systems) {
+      if (proofs[system]) continue;
+      const name = checkJobName(crate, system);
+      const matching = jobs.filter((job) => job.name === name);
+      if (matching.length === 0) { problems[system].push(`run ${runId}: no job ${name}`); continue; }
+      const red = matching.find((job) => job.conclusion !== "success");
+      if (red) { problems[system].push(`run ${runId}: job ${name} is ${red.conclusion ?? "not finished"}`); continue; }
+      if (reason) { problems[system].push(`run ${runId} (tested ${title[1]}, started from ${info.head_sha}): ${reason}`); continue; }
+      proofs[system] = runId;
+    }
+  }
+  const missing = systems.filter((system) => !proofs[system]);
+  if (missing.length) {
+    throw new Error(missing.map((system) => `${crate}: no passed check on ${system} (${checkJobName(crate, system)}): ${problems[system].join("; ") || "no run named"}`).join("\n"));
+  }
+  return { commit: sha, proofs };
+}
+
+/**
+ * The proof for every crate of one publication, read in one process: each named run and its job pages are read once. A crate without
+ * proof is named with its reason; then nothing is proved, and the refusal lists every crate that lacks it.
+ * Returns { commit, crates: { <crate>: { <system>: <run id> } }, runs: { <crate>: "<run id> ..." } }.
+ */
+export async function proveCrates({ root = ROOT, commit, crates, runIds, repo, api = "https://api.github.com", token, fetchImpl = fetch }) {
+  if (crates.length === 0) throw new Error("no crate named");
+  const cache = new Map();
+  const proofs = {};
+  const refusals = [];
+  for (const crate of crates) {
+    try {
+      const { proofs: found } = await proveCrate({ root, commit, crate, runIds, repo, api, token, fetchImpl, cache });
+      proofs[crate] = found;
+    } catch (error) {
+      refusals.push(error.message);
+    }
+  }
+  if (refusals.length) {
+    const lacking = crates.filter((crate) => !proofs[crate]);
+    throw new Error(`no proof for ${lacking.length} of ${crates.length} crates (${lacking.join(", ")}); nothing is published\n${refusals.join("\n")}`);
+  }
+  const sha = resolveCommit(root, commit);
+  const runs = Object.fromEntries(crates.map((crate) => [crate, [...new Set(Object.values(proofs[crate]))].join(" ")]));
+  return { commit: sha, crates: proofs, runs };
+}
+
+/**
+ * The command: prints the proof, or names the refusal. Returns the exit code. Two forms: `<commit> <crate> <run-id>...` proves one crate;
+ * `<commit> <crate>... -- <run-id>...` proves every crate of a publication in one read.
+ */
+export async function main(args, { env = process.env, root = ROOT, fetchImpl = fetch, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+  const usage = "usage: publish-proof.mjs <commit> <crate> <run-id>...  or  publish-proof.mjs <commit> <crate>... -- <run-id>...\n";
+  const separator = args.indexOf("--");
+  const common = { root, repo: env.GITHUB_REPOSITORY ?? "", api: env.GITHUB_API_URL ?? "https://api.github.com", token: env.GITHUB_TOKEN ?? "", fetchImpl };
+  try {
+    if (separator >= 0) {
+      const [commit, ...crates] = args.slice(0, separator);
+      const runIds = args.slice(separator + 1);
+      if (!commit || crates.length === 0 || runIds.length === 0) { err(usage); return 2; }
+      out(`${JSON.stringify(await proveCrates({ ...common, commit, crates, runIds }), null, 2)}\n`);
+      return 0;
+    }
+    const [commit, crate, ...runIds] = args;
+    if (!commit || !crate || runIds.length === 0) { err(usage); return 2; }
+    const result = await proveCrate({ ...common, commit, crate, runIds });
+    out(`${JSON.stringify(result, null, 2)}\n`);
+    return 0;
+  } catch (error) {
+    err(`publish-proof: ${error.message}\n`);
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2));
