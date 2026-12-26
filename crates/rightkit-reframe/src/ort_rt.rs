@@ -80,7 +80,11 @@ pub fn build_session(model: &Path) -> Result<(Session, EpReport)> {
         requested,
         used: ExecutionProvider::from_rightkit(built.provider),
         fallback_reason: built.fallback,
-        ort_dylib: dylib.display().to_string(),
+        // The file name only: plan artifacts carry no install directory.
+        ort_dylib: dylib
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     };
     Ok((built.session, report))
 }

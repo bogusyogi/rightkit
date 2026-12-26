@@ -78,6 +78,8 @@ pub(crate) fn parse_probe(text: &str) -> Result<VideoInfo> {
     })
 }
 
+const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub fn probe(tools: &Tools, media: &Path) -> Result<VideoInfo> {
     let mut cmd = FfmpegCommand::new();
     cmd.texts([
@@ -91,8 +93,9 @@ pub fn probe(tools: &Tools, media: &Path) -> Result<VideoInfo> {
         "json",
     ])
     .path(media);
-    // No deadline and no cancel flag today (old `output()` had neither); kill grace zero.
-    let opts = RunOptions::unbounded(CancellationToken::new()).with_kill_grace(Duration::ZERO);
+    // A corrupt or stalled file must not block the caller forever.
+    let opts =
+        RunOptions::new(PROBE_TIMEOUT, CancellationToken::new()).with_kill_grace(Duration::ZERO);
     let out = run_capture_with(
         &rightkit_ffmpeg::verify_ffprobe_handle(
             &tools.ffprobe,
@@ -103,7 +106,12 @@ pub fn probe(tools: &Tools, media: &Path) -> Result<VideoInfo> {
         &cmd,
         opts,
     )
-    .map_err(run_error)?;
+    .map_err(|e| match e {
+        RunError::TimedOut(limit) => {
+            ReframeError::Ffprobe(format!("ffprobe timed out after {}s", limit.as_secs()))
+        }
+        other => run_error(other),
+    })?;
     if !out.status.success() {
         return Err(ReframeError::Ffprobe(out.stderr.trim().to_string()));
     }

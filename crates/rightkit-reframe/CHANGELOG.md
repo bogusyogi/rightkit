@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.1
+- Fixed: `probe` gives up after 120 s with an `Ffprobe` error instead of blocking on a hung file; the plan's `ort_dylib` carries the runtime file name, not its install folder; `RenderOptions::default` names libx264 off macOS and Windows instead of a Windows-only encoder. Not compiled.
 - Fixed: a face head whose objectness values are shorter than its class values yields no faces instead of panicking. Not compiled.
 - Fixed: a span that decodes no frames no longer aborts the sample when another span decoded. Not compiled.
 - Fixed: `render` refuses an output that is the source, and a plan with no keyframes, as `Invalid`. Not compiled.

@@ -25,27 +25,31 @@ pub struct RenderOptions {
     pub verify_source: bool,
 }
 
-/// The host system's own H.264 encoder at high quality, with no check that this ffmpeg
-/// lists it. The engine replaces these with the encoder its selection point resolves.
+/// A high-quality H.264 encoder the platform's ffmpeg usually lists, with no check that it
+/// does. The engine replaces these with the encoder its selection point resolves.
 fn host_video_args() -> &'static [&'static str] {
-    if cfg!(target_os = "macos") {
-        &[
+    host_video_args_for(std::env::consts::OS)
+}
+
+fn host_video_args_for(os: &str) -> &'static [&'static str] {
+    match os {
+        "macos" => &[
             "-c:v",
             "h264_videotoolbox",
             "-profile:v",
             "high",
             "-q:v",
             "80",
-        ]
-    } else {
-        &[
+        ],
+        "windows" => &[
             "-c:v",
             "h264_mf",
             "-rate_control",
             "quality",
             "-quality",
             "95",
-        ]
+        ],
+        _ => &["-c:v", "libx264", "-preset", "slow", "-crf", "18"],
     }
 }
 
@@ -435,7 +439,7 @@ mod tests {
 
 #[cfg(test)]
 mod command_file_tests {
-    use super::command_file_name;
+    use super::{command_file_name, host_video_args_for};
 
     #[test]
     fn an_output_name_cannot_add_a_filter() {
@@ -455,5 +459,13 @@ mod command_file_tests {
         assert!(same_existing_file(&source, &source));
         assert!(!same_existing_file(&source, &other));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn default_video_args_name_only_the_encoder_of_their_platform() {
+        assert!(!host_video_args_for("linux").contains(&"h264_mf"));
+        assert!(!host_video_args_for("macos").contains(&"h264_mf"));
+        assert!(host_video_args_for("linux").contains(&"libx264"));
+        assert!(host_video_args_for("windows").contains(&"h264_mf"));
     }
 }
