@@ -199,8 +199,10 @@ public struct AppleSyncedCredentialStore {
 
     /// Removes only this device's copy, leaving iCloud intact. Used when a
     /// device gives up its Pro seat.
-    public func removeLocalOnly(_ account: SyncedCredentialAccount) {
-        _ = backend.delete(service: service, account: account.rawValue, scope: .device)
+    public func removeLocalOnly(_ account: SyncedCredentialAccount) throws {
+        if case let .failure(error) = backend.delete(service: service, account: account.rawValue, scope: .device) {
+            throw hostError(error)
+        }
     }
 
     // MARK: - Internals
