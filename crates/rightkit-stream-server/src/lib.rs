@@ -1,5 +1,6 @@
-//! The supervisor and lease client of an on-demand loopback stream-server sidecar. The sidecar binary is the
-//! application's own; this crate holds none of it.
+//! The supervisor and lease client of an on-demand loopback stream-server sidecar, and with the feature `server` the
+//! sidecar itself (`server::main`), which plays one file of a torrent over loopback HTTP. The sidecar binary is the
+//! application's own; its `main` calls `server::main`.
 //!
 //! [`StreamServer`] runs nothing until the first [`StreamServer::lease`]. The sidecar is an owned child
 //! (`rightkit-child-process`): contained, killed with its tree, never orphaned. It is spoken to over JSON lines on its
@@ -44,6 +45,8 @@
 #![forbid(unsafe_code)]
 
 mod client;
+#[cfg(feature = "server")]
+pub mod server;
 
 pub use client::{ClientLimits, Lease, StreamError, StreamServer};
 

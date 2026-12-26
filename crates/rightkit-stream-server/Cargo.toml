@@ -1,9 +1,9 @@
 [package]
 name = "rightkit-stream-server"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
-description = "Supervisor and lease client for an on-demand loopback stream-server sidecar that the application supplies."
+description = "Supervisor and lease client for an on-demand loopback stream-server sidecar, and the sidecar's torrent server behind a feature."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
@@ -19,11 +19,34 @@ path = "src/lib.rs"
 name = "sidecar"
 harness = false
 
+[features]
+# The sidecar itself (`server::main`). The application that only supervises one leaves it off.
+server = [
+    "dep:anyhow",
+    "dep:fs4",
+    "dep:librqbit",
+    "dep:rightkit-crypto",
+    "dep:rightkit-fs",
+    "dep:tokio",
+    "rightkit-sidecar/tokio",
+]
+
 [dependencies]
 rightkit-child-process = { version = "0.5.21", path = "../rightkit-child-process" }
 rightkit-sidecar = { version = "0.3.5", path = "../rightkit-sidecar" }
 serde_json = "1"
+anyhow = { version = "1", optional = true }
+# Free disk space, asked before a file is downloaded.
+fs4 = { version = "1.1.1", default-features = false, features = ["sync"], optional = true }
+# rust-tls: rustls on aws-lc-rs for trackers and SHA-1, no OpenSSL anywhere.
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"], optional = true }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto", optional = true }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "sync", "time", "macros"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [package.metadata.rightkit]
 continuous = true
-continuous_reason = "Sidecar answer reader and idle-reaper threads."
+continuous_reason = "Sidecar answer reader and idle-reaper threads, and in the sidecar an HTTP accept loop and a torrent session."
