@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.3.2
+- Fixed: one event's configuration error is recorded as `deferred` with its reason, and the sweep goes on to the other events. Not compiled.
+- Fixed: a delivery's `event_count` counts the events actually stored, not repeats of a platform id. Not compiled.
+- **Breaking:** `inbox.set_state` with a state outside the list returns `bad_input`, not `invalid_transition`. Not compiled.
 - Fixed: an opted-out person gets no draft and no reply, even for a comment with no keyword; the outcome is `skipped` with reason `opted_out`. Not compiled.
 
 - **Fixed** (not compiled): an automatic direct message reply is posted to `{base}/<version>/<account>/messages`, as every other Graph call is; the address carried the platform and the account before the version.

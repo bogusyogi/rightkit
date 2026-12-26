@@ -961,7 +961,11 @@ fn sweep(
     let mut results: Vec<Value> = Vec::new();
     let mut stopped: Option<String> = None;
     for id in &ids {
-        let result = process_event(store, transport, id, &cx)?;
+        // One event's refusal is recorded as deferred; the other events still get their turn.
+        let result = match process_event(store, transport, id, &cx) {
+            Ok(result) => result,
+            Err((code, _)) => deferred(id, code, None, None),
+        };
         let outcome = result
             .get("outcome")
             .and_then(Value::as_str)
@@ -1122,8 +1126,11 @@ mod reply_address_tests {
         }
     }
 
-    /// One open comment on one bound account, with one rule that matches it.
-    struct OneComment;
+    /// Two open comments on one bound account, both matched by one rule.
+    /// `linked` gives that rule a tracked link.
+    struct OneComment {
+        linked: bool,
+    }
     /// Set once the one claim of the one test is finished.
     static FINISHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1206,16 +1213,18 @@ mod reply_address_tests {
             }))
         }
         fn prev_by_event(&self, _: &str) -> Result<Option<DmPrev>, Fail> {
-            // No row before the claim is finished, the finished one after.
-            Ok(FINISHED
-                .load(std::sync::atomic::Ordering::SeqCst)
-                .then(|| DmPrev {
-                    outcome: "sent".to_string(),
-                    reason: None,
-                    rule_id: Some("r".to_string()),
-                    link_id: None,
-                    remote_id: Some("m1".to_string()),
-                }))
+            // No row before the claim is finished, the finished one after; the linked fake never claims.
+            Ok(
+                (!self.linked && FINISHED.load(std::sync::atomic::Ordering::SeqCst)).then(|| {
+                    DmPrev {
+                        outcome: "sent".to_string(),
+                        reason: None,
+                        rule_id: Some("r".to_string()),
+                        link_id: None,
+                        remote_id: Some("m1".to_string()),
+                    }
+                }),
+            )
         }
         fn prev_by_key(
             &self,
@@ -1251,7 +1260,7 @@ mod reply_address_tests {
                 platform: "instagram".to_string(),
                 keyword: "hello".to_string(),
                 reply_text: "hi".to_string(),
-                link_id: None,
+                link_id: self.linked.then(|| "L1".to_string()),
                 created_at: String::new(),
                 updated_at: String::new(),
             }])
@@ -1278,7 +1287,7 @@ mod reply_address_tests {
             Ok((0, None))
         }
         fn unprocessed_comment_ids(&self, _: &Scope, _: i64) -> Result<Vec<String>, Fail> {
-            unimplemented!()
+            Ok(vec!["e1".to_string(), "e2".to_string()])
         }
         fn outcome_rows(&self, _: &Scope, _: Option<&str>, _: i64) -> Result<Vec<Value>, Fail> {
             unimplemented!()
@@ -1297,7 +1306,13 @@ mod reply_address_tests {
         let input = json!({
             "event_id": "e1", "token": "t", "now": "2026-12-26T00:01:00Z",
         });
-        dispatch(&OneComment, &transport, "dm.process", input).expect("processed");
+        dispatch(
+            &OneComment { linked: false },
+            &transport,
+            "dm.process",
+            input,
+        )
+        .expect("processed");
         let version = rightkit_social_publish::api_versions::pinned("facebook")
             .map(|p| p.version)
             .unwrap_or("v25.0");
@@ -1305,5 +1320,24 @@ mod reply_address_tests {
             *transport.0.borrow(),
             vec![format!("https://graph.example/{version}/acct-1/messages")]
         );
+    }
+
+    #[test]
+    fn one_events_missing_link_base_does_not_end_the_sweep() {
+        let input = json!({
+            "scope": { "venture": "v", "channel": "c", "account": "a" },
+            "token": "t", "now": "2026-12-26T00:01:00Z",
+        });
+        let out = dispatch(
+            &OneComment { linked: true },
+            &Recorder::default(),
+            "dm.sweep",
+            input,
+        )
+        .expect("sweep");
+        let results = out["results"].as_array().expect("results");
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| r["reason"] == "link_base_missing"));
+        assert_eq!(out["stopped"], Value::Null);
     }
 }
