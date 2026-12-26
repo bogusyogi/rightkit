@@ -115,8 +115,17 @@ impl Fixture {
     }
 
     fn state(&self) -> Vec<AdmitPairing> {
-        admit_state_load(&self.dir, "admit.json")
+        admit_state_read(&self.dir, "admit.json").unwrap()
     }
+}
+
+#[test]
+fn a_damaged_admit_state_is_kept_and_the_open_is_refused() {
+    let f = fixture();
+    let path = f.dir.join("admit.json");
+    std::fs::write(&path, b"{").unwrap();
+    assert!(f.apply(&f.minter, &open(1), NOW).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
 }
 
 #[test]
@@ -182,6 +191,17 @@ fn an_expired_link_is_refused_and_dropped() {
     f.file().publish(&f.link, &list, NOW + 500);
     assert!(f.state().is_empty());
     assert!(!std::fs::read_to_string(list).unwrap().contains(&boot(1)));
+}
+
+#[test]
+fn a_guest_is_refused_while_the_registry_cannot_be_read() {
+    let f = fixture();
+    std::fs::write(f.dir.join("registry.json"), b"not json").unwrap();
+    let params = guest(&f, 1, &f.removed, 1);
+    assert!(matches!(
+        f.apply(&f.minter, &params, NOW),
+        Err(ApplyError::Refused(AdmitRefusal::Revoked))
+    ));
 }
 
 #[test]

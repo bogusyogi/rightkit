@@ -431,6 +431,24 @@ pub fn admit_state_load(root: &Path, file_name: &str) -> Vec<AdmitPairing> {
         .unwrap_or_default()
 }
 
+/// The state file under `root`: a missing file is empty, but one that cannot be read or parsed is
+/// an error, so a save never replaces the other guests' keys with an empty list.
+pub fn admit_state_read(root: &Path, file_name: &str) -> Result<Vec<AdmitPairing>, StateError> {
+    match std::fs::read(root.join(file_name)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| StateError {
+            code: "malformed",
+            message: e.to_string(),
+            retryable: false,
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(StateError {
+            code: "state_unavailable",
+            message: e.to_string(),
+            retryable: true,
+        }),
+    }
+}
+
 /// Save the state file under `root`, owner-only and atomically.
 pub fn admit_state_save(
     root: &Path,

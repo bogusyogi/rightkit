@@ -716,7 +716,9 @@ fn admin_script_ok(text: &str) -> bool {
 }
 
 #[cfg(unix)]
-const ADMIN_SHELLS: [&str; 5] = ["sh", "bash", "dash", "ksh", "zsh"];
+const ADMIN_SHELLS: [&str; 10] = [
+    "sh", "bash", "dash", "ksh", "mksh", "yash", "zsh", "csh", "tcsh", "fish",
+];
 
 #[cfg(unix)]
 const ADMIN_INDIRECT: [&str; 26] = [

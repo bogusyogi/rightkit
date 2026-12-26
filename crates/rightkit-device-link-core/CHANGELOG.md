@@ -2,6 +2,16 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: a circle outbox that cannot be read or parsed is kept, and a push or remove reports it instead of replacing the file with one entry. Not compiled.
+- Fixed: the relay admission state that cannot be read refuses the open and is kept, not overwritten with the other guests' keys removed. `admit_state_read` is new; `admit_state_load` is unchanged. Not compiled.
+- Fixed: a relay admission whose paired-device registry cannot be read refuses a revoked guest key (fail closed), as `publish` does. Not compiled.
+- Fixed: a registry lock that fails for a reason other than contention is reported as that error, not as busy. Not compiled.
+- Fixed: a relay learned while a kept relay was being saved is not cleared with it. Not compiled.
+- Fixed: after a valid accept, the joiner's reveal must arrive within the first-message wait, not the whole pairing session. Not compiled.
+- Fixed: the local tunnel's token read ends at the accept deadline. Not compiled.
+- Fixed: the Linux guest install command's curl has a connect timeout and a total time limit. Not compiled.
+- Fixed: `tcsh`, `csh`, `fish`, `mksh` and `yash` scripts are pinned like the other shells. Not compiled.
+
 - Security (not compiled): unpairing a phone ends the admin command it approved, as switching its admin access off does (`Phone::unpaired`).
 
 - Fixed (not compiled): a waiting circle message, a removal notice among them, is kept when the registry cannot be read; it was deleted as if the device were gone. `PumpHost::record` and `build` now return `Result`.

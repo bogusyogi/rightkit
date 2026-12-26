@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde_json::Value;
 
 use crate::host_support::{
-    AdmitPairing, StateError, admit_state_load, admit_state_save, write_group_readable,
+    AdmitPairing, StateError, admit_state_read, admit_state_save, write_group_readable,
 };
 use crate::link::DeviceLink;
 use crate::registry::PairedDevice;
@@ -67,7 +67,8 @@ impl AdmitFile<'_> {
         }
         let minted_by = caller.device.device_id.as_str();
         let _io = lock(self.io);
-        let mut state: Vec<AdmitPairing> = admit_state_load(self.root, self.state_file);
+        let mut state: Vec<AdmitPairing> =
+            admit_state_read(self.root, self.state_file).map_err(ApplyError::State)?;
         state.retain(|p| p.live(now));
         match op {
             "close" => {
@@ -93,12 +94,13 @@ impl AdmitFile<'_> {
                         signature: text("signature"),
                     }),
                 };
-                let revoked = |key: &str| {
-                    link.registry().is_ok_and(|r| {
-                        r.devices
-                            .iter()
-                            .any(|d| d.public_key == key && !d.is_unrevoked())
-                    })
+                // A registry that cannot be read counts every key as revoked (fail closed).
+                let revoked = |key: &str| match link.registry() {
+                    Ok(r) => r
+                        .devices
+                        .iter()
+                        .any(|d| d.public_key == key && !d.is_unrevoked()),
+                    Err(_) => true,
                 };
                 register(&mut state, &claim, now, bounds, revoked).map_err(ApplyError::Refused)?;
             }
@@ -121,7 +123,15 @@ impl AdmitFile<'_> {
                 };
             }
         };
-        let mut state = admit_state_load(self.root, self.state_file);
+        let mut state = match admit_state_read(self.root, self.state_file) {
+            Ok(state) => state,
+            Err(error) => {
+                return Published {
+                    state_error: Some(error),
+                    list: Err(io::Error::other("the admit state could not be read")),
+                };
+            }
+        };
         let mut state_error = None;
         if prune_admitted(&mut state, &devices, now) {
             state_error = admit_state_save(self.root, self.state_file, &state).err();

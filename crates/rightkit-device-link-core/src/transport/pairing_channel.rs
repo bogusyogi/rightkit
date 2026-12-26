@@ -324,7 +324,9 @@ fn host_session(
     wire.set_deadline(expires)?;
     wire.write(&Frame::HostNonce(nonce))?;
 
-    wire.set_deadline(expires)?;
+    // The joiner's reveal is machine-timed: a silent connection must not hold the offer.
+    let reveal_by = expires.min(now_ms().saturating_add(FIRST_MESSAGE_WAIT.as_millis() as u64));
+    wire.set_deadline(reveal_by)?;
     let Frame::Reveal(reveal) = wire.read()? else {
         return Err(ChannelError::Protocol("expected reveal"));
     };

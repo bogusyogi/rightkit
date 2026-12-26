@@ -136,8 +136,14 @@ impl RegistryStore {
             poll: Duration::from_millis(20),
             label: "device-registry".into(),
         };
-        rightkit_fs::FileLock::acquire(&self.path.with_extension("lock"), &options)
-            .map_err(|_| LinkError::Store("the registry is busy in another process".to_string()))
+        rightkit_fs::FileLock::acquire(&self.path.with_extension("lock"), &options).map_err(|e| {
+            match e {
+                rightkit_fs::FsError::Locked { .. } | rightkit_fs::FsError::LockTimeout { .. } => {
+                    LinkError::Store("the registry is busy in another process".to_string())
+                }
+                other => LinkError::Store(other.to_string()),
+            }
+        })
     }
 
     /// A guest's successful call: renews its idle window and "last seen" in the host app > Guests.
@@ -251,6 +257,17 @@ mod tests {
         let store = RegistryStore::new(temp_dir().join("registry.json"));
         assert!(store.load().unwrap().devices.is_empty());
         assert!(store.load().unwrap().devices.is_empty());
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_taken_is_not_reported_as_busy() {
+        let store = RegistryStore::new(temp_dir().join("registry.json"));
+        std::fs::create_dir_all(store.path.with_extension("lock")).unwrap();
+        let message = match store.update(|_| Ok(())) {
+            Err(LinkError::Store(message)) => message,
+            _ => panic!("the update did not fail on the lock"),
+        };
+        assert!(!message.contains("busy"), "{message}");
     }
 
     #[test]

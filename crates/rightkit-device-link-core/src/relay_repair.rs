@@ -47,7 +47,11 @@ pub fn retry(
     };
     match keep(&repair.relay) {
         Ok(_) => {
-            *lock(slot) = None;
+            // Clear only the relay that was kept: a join may have held another one meanwhile.
+            let mut held = lock(slot);
+            if held.as_ref().is_some_and(|r| r.relay == repair.relay) {
+                *held = None;
+            }
             Retried::Saved {
                 failures: repair.failures,
                 source: repair.source,
@@ -95,5 +99,32 @@ pub fn status(slot: &Mutex<Option<RelayRepair>>) -> Value {
             "state": "retrying",
         }),
         None => Value::Null,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(relay: &str) -> RelayRepair {
+        RelayRepair {
+            relay: relay.to_string(),
+            failures: 0,
+            source: "join",
+        }
+    }
+
+    #[test]
+    fn a_relay_learned_while_the_kept_one_was_saved_is_not_dropped() {
+        let slot = Mutex::new(Some(held("relay-a")));
+        let retried = retry(&slot, |_| {
+            *lock(&slot) = Some(held("relay-b"));
+            Ok(true)
+        });
+        assert!(matches!(retried, Retried::Saved { .. }));
+        assert_eq!(
+            lock(&slot).as_ref().map(|r| r.relay.clone()),
+            Some("relay-b".to_string())
+        );
     }
 }
