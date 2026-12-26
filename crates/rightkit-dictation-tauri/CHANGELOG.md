@@ -1,11 +1,15 @@
 # Changelog
 
-## 0.6.0
+## 0.6.1
 
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - Fixed: a poisoned backend or runtime lock no longer leaves a deferred engine restart unrun. Not compiled.
 - Fixed: polling the engine info while the engine is down starts one restart at a time. Not compiled.
 - Fixed: a failed surface after a saved settings patch still restarts and syncs the engine, then reports the error. Not compiled.
 - Fixed: a failed watchdog recovery is logged as `transcribe_watchdog_recover_failed`. Not compiled.
+
+## 0.6.0
+
 - Known limit: a destination sampled late (on Windows, at stop) still replaces the one taken at the hotkey, so the record can name the later window. Nothing is typed into it.
 - Additive, moved from a host, not compiled: `launch_notices::log_notice_reply` logs a notice its surface rejected or could not be asked to show.
 - Additive, moved from a host, not compiled: `settings_policy::{STANDARD_BACKEND_POLICY, AUTO_LANGUAGE}` and `settings_import::{STANDARD_IMPORT_KEYS, STANDARD_IMPORT_MAPS, STANDARD_SHORTCUT_PREFIX}`.

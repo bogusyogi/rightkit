@@ -12,6 +12,7 @@
 - Fixed: a package's zip directory is parsed once per open, not once per XML part. Not compiled.
 - Fixed: a PDF text read keeps a running character count instead of recounting every page. Not compiled.
 - Fixed: a calcChain relationship written with start and end tags is removed with its part. Not compiled.
+- Requires `rightkit-pdf` 0.4.0. Not compiled.
 
 ## 0.1.9
 

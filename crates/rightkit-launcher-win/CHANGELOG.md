@@ -13,6 +13,7 @@
 - Windows now also depends on `rightkit-a11y-win`, `rightkit-notch-ui`, `rightkit-overlay` and `rightkit-overlay-win`.
 - Added `app_keys::sync` (per-program global shortcuts) and `apps::{Running, running, focus, toggle, open}`, moved from a launcher panel.
 - Windows now also depends on `rightkit-child-process` and `rightkit-win-ui`.
+- Requires `rightkit-clipboard-history` 0.5.0. Not compiled.
 
 ## 0.2.1
 

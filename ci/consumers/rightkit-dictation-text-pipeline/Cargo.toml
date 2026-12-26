@@ -7,6 +7,6 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-dictation-text-pipeline = { version = "=0.3.0" }
+rightkit-dictation-text-pipeline = { version = "=0.3.1" }
 rightkit-app-settings = "=0.4.2"
 rightkit-dictation-core = "=0.4.0"

@@ -35,6 +35,7 @@
 - Computer tool results no longer repeat the screenshot as base64 text; the image is attached once. Not compiled.
 - git_diff reports files over 1 MiB as binary instead of loading them into the diff. Not compiled.
 - LFS object IDs must be lowercase hex, as the LFS spec requires; uppercase IDs are refused. Not compiled.
+- Requires `rightkit-pdf` 0.4.0. Not compiled.
 
 ## 0.3.1
 - Security fixed, not compiled: the destructive-input guard of `process` `input` judges what the agent typed since its last line end together with the new input, again when input held for a typing person is written, and a refused call writes nothing. A key is no longer refused by itself, so editor and pager keys go through (rule and limits: README, "Typed input guard"). Not compiled.

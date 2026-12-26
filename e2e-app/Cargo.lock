@@ -6218,7 +6218,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "half",
  "hound",
@@ -6241,7 +6241,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "block2",
  "cpal",
@@ -6559,7 +6559,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-hotkeys"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "rightkit-automation",
  "windows-sys 0.61.2",
@@ -6795,7 +6795,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-pdf"
-version = "0.3.11"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "fontdb 0.24.0",
@@ -6926,7 +6926,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-search"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "rusqlite",
 ]
@@ -6951,7 +6951,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-sidecar"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "libc",
  "serde",

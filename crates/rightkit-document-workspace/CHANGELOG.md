@@ -12,6 +12,7 @@
 - Fixed, **not compiled or tested**: a PDF over 150 MiB saves, and a save over the source is refused when another program changed it during the write. Needs the new `rightkit-docs` `write_pdf_bytes`.
 - **Breaking:** the site-root, relative-file, revoke and file-watch commands run off the interface thread, so a slow disk no longer freezes the window; their JavaScript calls are unchanged. Not compiled.
 - **Breaking:** toggle_pin and record_recent no longer declare the unused format argument; JavaScript calls that still send it are unaffected. Not compiled.
+- Requires `rightkit-pdf` 0.4.0. Not compiled.
 
 ## 0.4.1
 

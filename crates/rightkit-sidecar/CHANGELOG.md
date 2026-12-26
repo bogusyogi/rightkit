@@ -1,9 +1,13 @@
 # Changelog
 
-## 0.3.5
+## 0.3.6
 
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - Fixed (Windows): when a wait fails after the transfer finished, the bytes already moved are reported, not dropped with the error. Not compiled.
 - Fixed: an oversized frame's call id is its top-level `id`, not a nested `id` that comes first; the call no longer waits for its timeout. Not compiled.
+
+## 0.3.5
+
 - `windows-sys` now asks for the shared RightKit feature list, which is longer. `tokio` still asks for `io-util` only. No source change.
 
 ## 0.3.4

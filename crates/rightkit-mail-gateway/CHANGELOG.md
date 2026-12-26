@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1
+## 0.3.0
 - **Breaking:** `DraftFailure::Unimplemented` (reason `internal`) is what the default `forward`, `modify` and `fetch_attachment` return, instead of `no_credentials`. Not compiled.
 
 - Fixed, not compiled: a mail that has left is never reported as failed because its record could not be written; an exported attachment gets its name only after the scan; without a host no raw markup reaches an agent; `store_failed` is reported by that name.

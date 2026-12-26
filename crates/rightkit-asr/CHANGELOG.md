@@ -3,8 +3,9 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
-## Unreleased
+## 0.6.1
 
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - Fixed: a Whisper transcription under `Auto` names no language when nothing was decoded or detected, instead of `en`; the reported language is unknown. Not compiled.
 - Fixed: a short window, an empty hop or an odd FFT size in `stft` is refused with a config error instead of panicking. Not compiled.
 - Fixed: a tokenizer error during timestamped CTC decoding is returned, and token text is cut only on character boundaries. Not compiled.
@@ -12,6 +13,14 @@ version is `0.x`, a minor bump may carry breaking changes.
 - Fixed: a keyword spotter with an enabled fricative onset estimator refuses settings it cannot honour, and a 100 Hz-class sample rate is refused instead of panicking. Not compiled.
 - Fixed: a failed encoder chunk is retried instead of skipped, since the stream position moves only after the decode succeeds. Not compiled.
 - Fixed: the overlap limit between padded windows counts characters, as documented. Not compiled.
+- Fixed: a compiled Whisper Core ML model that holds a link is refused instead of installed without it. Not compiled.
+- The keyword trace keeps its rolling step buffer in linear time. Not compiled.
+- A window whose tokens do not match its text drops only its own timings; earlier windows keep theirs. Not compiled.
+- The Parakeet CTC loader refuses a config.json whose vocab_size or pad_token_id differs from the built-in values. Not compiled.
+- Transcribing a file accepts 24-bit integer WAV files. Not compiled.
+
+## 0.6.0
+
 - **Fixed** (not compiled): a refused ONNX Runtime is an `Err` from every model load; it would have panicked with `rightkit-onnx` 0.3.4.
 - **Fixed** (not compiled): CTC word times count the model's 80 ms step (they were 8 times too early); a keyword without a label keeps its first sign and reads word marks as spaces.
 - `parakeet_core::tdt_beam::carry_predictor_cache` is the one predictor-cache rule, used by both CoreML Parakeet decoders. Not compiled. (RightKit audit C1)
@@ -22,20 +31,9 @@ version is `0.x`, a minor bump may carry breaking changes.
 - The numpy log-mel oracle of the CoreML front end and its filter bank move into `scripts/` from a host app. Not part of the published package.
 - German and Portuguese transcripts lost the word "um" ("Ich treffe dich um fünf"). Only "uh" is now removed unless the speech is known to be English (`strip_mandatory_fillers_text_for`, additive); Parakeet has no language, so English speakers will see "um" again there. Not compiled.
 - Custom vocabulary with letters outside English ASCII ("Müller", "François", Cyrillic) boosted unrelated sounds or nothing. Such letters now stay in their word, composed (NFC) and lowercased. New dependency: `unicode-normalization`. Not compiled.
-
 - Add `static_ort` (the one place the statically linked ONNX Runtime API is installed; a refused installation is an error) and export the CoreML array functions from `whisper::coreml`, with `ml_f32`; `f16_set` and `i32_set` now panic on a wrong element type or an index past the end. Not compiled here.
 - BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
-- Fixed: a compiled Whisper Core ML model that holds a link is refused instead of installed without it. Not compiled.
-- The keyword trace keeps its rolling step buffer in linear time. Not compiled.
-- A window whose tokens do not match its text drops only its own timings; earlier windows keep theirs. Not compiled.
-- The Parakeet CTC loader refuses a config.json whose vocab_size or pad_token_id differs from the built-in values. Not compiled.
-- Transcribing a file accepts 24-bit integer WAV files. Not compiled. Not compiled.
-
-## 0.6.0
-
 - Encoder audio context: `DecodeQuality::audio_ctx` (`0` keeps the full 30 s context).
-
-- BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
 
 ## 0.5.5
 

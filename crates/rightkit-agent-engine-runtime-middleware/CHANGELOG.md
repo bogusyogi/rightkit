@@ -1,11 +1,15 @@
 # Changelog
 
-## 0.1.6
+## 0.1.7
 
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - Fixed, not compiled: a store that cannot be read or parsed is kept as `<name>.damaged` instead of being overwritten.
-- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 - A span or observation recorded inside the one-second write limit is now saved when the runtime middleware registry is dropped. Not compiled.
 - Runtime middleware store eviction now drops the first-recorded entries and no longer sorts the store on each write when the journal is off. Not compiled.
+
+## 0.1.6
+
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
 ## 0.1.5
 

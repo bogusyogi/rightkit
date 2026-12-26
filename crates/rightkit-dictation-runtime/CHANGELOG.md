@@ -1,11 +1,8 @@
 # Changelog
 
-## 0.4.2
+## 0.4.3
 
-- When a selection changes during a transform, macOS now copies the result to the clipboard like Windows. Neither platform requests Enter on this fallback. (K-064-1)
-
-## 0.4.1
-
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - **Fixed:** a non-UTF-8 command-line argument no longer panics the engine. Not compiled.
 - **Fixed:** a relative `coreml_model_dir` in the launch frame is refused, as the models-root rule says. Not compiled.
 - **Fixed:** a file job waits at most 10 minutes for a dictation to end, then fails. Not compiled.
@@ -15,6 +12,13 @@
 - **Fixed:** a failed speech-service start stops its listener, as dropping the service does. Not compiled.
 - **Fixed:** the panic report logs the thread and location, not the panic message. Not compiled.
 - **Fixed** (not compiled): on macOS, a dictated transform whose selection had moved lost the words; they are now copied to the clipboard, as on Windows.
+
+## 0.4.2
+
+- When a selection changes during a transform, macOS now copies the result to the clipboard like Windows. Neither platform requests Enter on this fallback. (K-064-1)
+
+## 0.4.1
+
 - **Changed:** `windows_audio_lifecycle` is now a re-export of `rightkit_audio::lifecycle`, which had the same code. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C4)
 
 ## 0.4.0

@@ -21,7 +21,7 @@ rightkit-code-audit-engine = { version = "0.2.2", path = "../rightkit-code-audit
 rightkit-evidence-application = { version = "0.3.0", path = "../rightkit-evidence-application" }
 rightkit-evidence-contracts = { version = "0.1.0", path = "../rightkit-evidence-contracts" }
 rightkit-evidence-decisions = { version = "0.1.0", path = "../rightkit-evidence-decisions" }
-rightkit-evidence-governance = { version = "0.1.0", path = "../rightkit-evidence-governance" }
+rightkit-evidence-governance = { version = "0.1.2", path = "../rightkit-evidence-governance" }
 rightkit-policy-rules = { version = "0.1.0", path = "../rightkit-policy-rules" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

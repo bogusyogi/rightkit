@@ -808,8 +808,8 @@
     "rightkit-agent-engine-history": "0.1.7",
     "rightkit-agent-engine-mobile-runtime": "0.2.0",
     "rightkit-agent-engine-protocol": "0.5.1",
-    "rightkit-agent-engine-runtime-middleware": "0.1.6",
-    "rightkit-agent-engine-runtime-resources": "0.1.3",
+    "rightkit-agent-engine-runtime-middleware": "0.1.7",
+    "rightkit-agent-engine-runtime-resources": "0.1.4",
     "rightkit-agent-engine-storage": "0.4.0",
     "rightkit-agent-engine-tasks": "0.4.0",
     "rightkit-agent-gateway": "0.4.1",
@@ -841,9 +841,9 @@
     "rightkit-app-update": "0.2.2",
     "rightkit-apple-ops": "0.2.1",
     "rightkit-approvals": "0.2.5",
-    "rightkit-asr": "0.6.0",
+    "rightkit-asr": "0.6.1",
     "rightkit-assist": "0.1.3",
-    "rightkit-audio": "0.4.9",
+    "rightkit-audio": "0.4.10",
     "rightkit-autoedit": "0.2.3",
     "rightkit-automation": "0.7.16",
     "rightkit-autostart": "0.1.3",
@@ -858,7 +858,7 @@
     "rightkit-chat-bridge": "0.3.0",
     "rightkit-child-process": "0.5.22",
     "rightkit-clipboard": "0.1.3",
-    "rightkit-clipboard-history": "0.4.3",
+    "rightkit-clipboard-history": "0.5.0",
     "rightkit-code-audit-commands": "0.3.0",
     "rightkit-code-audit-engine": "0.2.2",
     "rightkit-code-audit-provider-sdk": "0.1.2",
@@ -897,17 +897,17 @@
     "rightkit-device-link-host": "0.1.0",
     "rightkit-device-link-types": "0.1.5",
     "rightkit-dictation-app-runtime": "0.4.0",
-    "rightkit-dictation-command-host": "0.4.0",
+    "rightkit-dictation-command-host": "0.4.1",
     "rightkit-dictation-core": "0.4.0",
-    "rightkit-dictation-engine": "0.4.0",
+    "rightkit-dictation-engine": "0.4.1",
     "rightkit-dictation-ffi": "0.2.4",
-    "rightkit-dictation-inference": "0.3.0",
+    "rightkit-dictation-inference": "0.3.1",
     "rightkit-dictation-models": "0.4.0",
     "rightkit-dictation-pill": "0.4.0",
-    "rightkit-dictation-runtime": "0.4.1",
-    "rightkit-dictation-tauri": "0.6.0",
+    "rightkit-dictation-runtime": "0.4.3",
+    "rightkit-dictation-tauri": "0.6.1",
     "rightkit-dictation-telemetry": "0.3.0",
-    "rightkit-dictation-text-pipeline": "0.3.0",
+    "rightkit-dictation-text-pipeline": "0.3.1",
     "rightkit-disk-cleanup": "0.2.9",
     "rightkit-docs": "0.1.10",
     "rightkit-doctor": "0.2.0",
@@ -925,7 +925,7 @@
     "rightkit-evidence-contracts": "0.1.1",
     "rightkit-evidence-decisions": "0.1.1",
     "rightkit-evidence-effects": "0.1.5",
-    "rightkit-evidence-governance": "0.1.1",
+    "rightkit-evidence-governance": "0.1.2",
     "rightkit-evidence-report": "0.1.1",
     "rightkit-feed": "0.1.0",
     "rightkit-feedback": "0.1.0",
@@ -938,7 +938,7 @@
     "rightkit-google-identity": "0.4.0",
     "rightkit-gpu": "0.1.2",
     "rightkit-hooks": "0.4.1",
-    "rightkit-hotkeys": "0.1.10",
+    "rightkit-hotkeys": "0.1.11",
     "rightkit-http": "0.4.5",
     "rightkit-i18n": "0.1.1",
     "rightkit-identity": "0.1.4",
@@ -957,7 +957,7 @@
     "rightkit-mail": "0.1.5",
     "rightkit-mail-agent-cli": "0.1.1",
     "rightkit-mail-engine": "0.2.0",
-    "rightkit-mail-gateway": "0.2.1",
+    "rightkit-mail-gateway": "0.3.0",
     "rightkit-mail-store": "0.4.1",
     "rightkit-mail-tauri": "0.3.0",
     "rightkit-mcp": "0.11.1",
@@ -994,7 +994,7 @@
     "rightkit-ownership": "0.4.10",
     "rightkit-passkeys": "0.2.5",
     "rightkit-password-vault": "0.3.5",
-    "rightkit-pdf": "0.3.11",
+    "rightkit-pdf": "0.4.0",
     "rightkit-pipeline": "0.2.1",
     "rightkit-platform-rules": "0.2.0",
     "rightkit-playback": "0.3.3",
@@ -1003,7 +1003,7 @@
     "rightkit-presence": "0.1.3",
     "rightkit-preview": "0.1.0",
     "rightkit-privileged-helper": "0.3.0",
-    "rightkit-profile": "0.1.3",
+    "rightkit-profile": "0.1.4",
     "rightkit-prompt-recipes": "0.3.0",
     "rightkit-pty": "0.1.4",
     "rightkit-qa": "0.11.1",
@@ -1022,13 +1022,13 @@
     "rightkit-roots": "0.3.6",
     "rightkit-sandbox": "0.7.3",
     "rightkit-scheduler": "0.4.0",
-    "rightkit-search": "0.4.8",
+    "rightkit-search": "0.4.9",
     "rightkit-send": "0.6.0",
     "rightkit-shorts": "0.3.0",
-    "rightkit-sidecar": "0.3.5",
+    "rightkit-sidecar": "0.3.6",
     "rightkit-signal": "0.1.1",
     "rightkit-social-analytics": "0.3.2",
-    "rightkit-social-inbox": "0.3.2",
+    "rightkit-social-inbox": "0.4.0",
     "rightkit-social-publish": "0.3.0",
     "rightkit-social-store": "0.1.0",
     "rightkit-social-triggers": "0.1.0",
@@ -1043,7 +1043,7 @@
     "rightkit-tauri-shell": "0.9.1",
     "rightkit-terminal-ui": "0.3.0",
     "rightkit-text-gate": "0.1.0",
-    "rightkit-text-polish": "0.1.5",
+    "rightkit-text-polish": "0.1.6",
     "rightkit-theme": "0.1.2",
     "rightkit-time": "0.1.6",
     "rightkit-timeline": "0.1.3",
@@ -1501,11 +1501,13 @@
     ],
     "rightkit-agent-engine-runtime-middleware": [
       "0.1.4",
-      "0.1.5"
+      "0.1.5",
+      "0.1.6"
     ],
     "rightkit-agent-engine-runtime-resources": [
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-agent-engine-storage": [
       "0.3.0",
@@ -1698,7 +1700,8 @@
       "0.3.0",
       "0.5.2",
       "0.5.3",
-      "0.5.4"
+      "0.5.4",
+      "0.6.0"
     ],
     "rightkit-assist": [
       "0.1.1",
@@ -1725,7 +1728,8 @@
       "0.4.5",
       "0.4.6",
       "0.4.7",
-      "0.4.8"
+      "0.4.8",
+      "0.4.9"
     ],
     "rightkit-autoedit": [
       "0.2.0",
@@ -2042,7 +2046,8 @@
       "0.3.5",
       "0.3.6",
       "0.3.7",
-      "0.3.8"
+      "0.3.8",
+      "0.4.0"
     ],
     "rightkit-dictation-core": [
       "0.3.1",
@@ -2058,7 +2063,8 @@
     "rightkit-dictation-engine": [
       "0.2.1",
       "0.3.0",
-      "0.3.1"
+      "0.3.1",
+      "0.4.0"
     ],
     "rightkit-dictation-ffi": [
       "0.2.0",
@@ -2068,7 +2074,8 @@
     "rightkit-dictation-inference": [
       "0.2.3",
       "0.2.4",
-      "0.2.5"
+      "0.2.5",
+      "0.3.0"
     ],
     "rightkit-dictation-models": [
       "0.3.0",
@@ -2096,7 +2103,8 @@
       "0.2.10",
       "0.3.0",
       "0.3.1",
-      "0.3.2"
+      "0.3.2",
+      "0.4.2"
     ],
     "rightkit-dictation-tauri": [
       "0.3.1",
@@ -2108,7 +2116,8 @@
       "0.4.1",
       "0.4.2",
       "0.4.3",
-      "0.4.4"
+      "0.4.4",
+      "0.6.0"
     ],
     "rightkit-dictation-telemetry": [
       "0.2.0",
@@ -2122,7 +2131,8 @@
       "0.2.5",
       "0.2.6",
       "0.2.7",
-      "0.2.8"
+      "0.2.8",
+      "0.3.0"
     ],
     "rightkit-disk-cleanup": [
       "0.2.0",
@@ -2266,7 +2276,8 @@
       "0.1.5",
       "0.1.6",
       "0.1.8",
-      "0.1.9"
+      "0.1.9",
+      "0.1.10"
     ],
     "rightkit-http": [
       "0.1.0",
@@ -2640,7 +2651,8 @@
     "rightkit-profile": [
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-prompt-recipes": [
       "0.2.1"
@@ -2798,7 +2810,8 @@
       "0.2.1",
       "0.4.0",
       "0.4.5",
-      "0.4.6"
+      "0.4.6",
+      "0.4.8"
     ],
     "rightkit-secrets": [
       "0.1.0",
@@ -2838,7 +2851,8 @@
       "0.2.0",
       "0.2.1",
       "0.3.0",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "rightkit-social-analytics": [
       "0.3.0",
@@ -2934,7 +2948,8 @@
       "0.1.1",
       "0.1.2",
       "0.1.3",
-      "0.1.4"
+      "0.1.4",
+      "0.1.5"
     ],
     "rightkit-theme": [
       "0.1.0",
@@ -3110,6 +3125,9 @@
     ],
     "rightkit-signal": [
       "0.1.0"
+    ],
+    "rightkit-evidence-governance": [
+      "0.1.1"
     ]
   }
 }

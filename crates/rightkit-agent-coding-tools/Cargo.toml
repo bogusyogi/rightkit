@@ -65,7 +65,7 @@ git2 = { version = "0.21.0", default-features = false, features = ["vendored-lib
 ignore = "0.4"
 globset = "0.4"
 regex = "1"
-rightkit-pdf = { version = "0.3.10", path = "../rightkit-pdf", default-features = false }
+rightkit-pdf = { version = "0.4.0", path = "../rightkit-pdf", default-features = false }
 rightkit-browser = { version = "0.3.17", path = "../rightkit-browser", optional = true }
 rightkit-ocr = { version = "0.3.0", path = "../rightkit-ocr", default-features = false, features = ["native"], optional = true }
 rightkit-ffmpeg = { version = "0.3.6", path = "../rightkit-ffmpeg", features = ["agent_media"], optional = true }

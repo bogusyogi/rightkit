@@ -1,15 +1,19 @@
 # Changelog
 
+## 0.1.4
+
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
+- A synced profile row that the profile file would refuse is no longer accepted, so it cannot make the profile unreadable. Not compiled.
+- Status and card calls no longer race an owner's answer when they save stale marks. Not compiled.
+- A profile confirmation that the profile refuses no longer uses up the owner's approval. Not compiled.
+
 ## 0.1.3
+
 - Changed before publication, so not breaking against 0.1.2: `ServiceConfig` takes `owner: OwnerSurfaces` (hub, notch and phone labels) in place of `answer_labels` and `reject_labels`, and decides who may answer and who may reject.
 - Additive, from a host: `synced`. Written, not compiled.
 - Data loss fixed: `Service::sync_rows` is refused while the profile may not be used. It answered an empty list, which sync took for the deletion of every entry on every computer.
 - `cli`: the `profile card` and `profile propose` options as request params, from the app; written, not compiled.
-
 - Additive, from Prana. The `service` module: the `profile.*` methods, sync rows and card text over an app's profile folder. The app implements `Host` (folder, switches, owner approval, specialist grants) and passes its wording, client labels and interview questions (`ServiceConfig`).
-- A synced profile row that the profile file would refuse is no longer accepted, so it cannot make the profile unreadable. Not compiled.
-- Status and card calls no longer race an owner's answer when they save stale marks. Not compiled.
-- A profile confirmation that the profile refuses no longer uses up the owner's approval. Not compiled.
 
 ## 0.1.2
 

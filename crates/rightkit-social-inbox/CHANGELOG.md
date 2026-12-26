@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.2
+## 0.4.0
 - Fixed: one event's configuration error is recorded as `deferred` with its reason, and the sweep goes on to the other events. Not compiled.
 - Fixed: a delivery's `event_count` counts the events actually stored, not repeats of a platform id. Not compiled.
 - **Breaking:** `inbox.set_state` with a state outside the list returns `bad_input`, not `invalid_transition`. Not compiled.

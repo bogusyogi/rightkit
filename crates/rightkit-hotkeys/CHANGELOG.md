@@ -1,13 +1,17 @@
 # Changelog
 
 
-## 0.1.10
+## 0.1.11
+
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - Additive (Windows): `windows::ptt_hook::KeyboardState::try_ptt_send` reports `false` when the event was not queued (no live session, the slot busy with a begin or end, or the lane full). Not compiled.
+
+## 0.1.10
+
 - Fixed (macOS): holding fn+Space no longer switches dictation on and off again and again; key repeats are swallowed and do nothing. Additive: `TapEvent::autorepeat`. Not compiled.
 - Fixed (Windows): after the lock screen the keyboard hub no longer believes the Windows key is still held, which left Alt chords dead until it was tapped. Not compiled.
 - `conflict_ask` (one question at a time about a held shortcut) and Windows `windows::hook_host` (refusing hook changes from inside a hook, handlers installed while needed, a shared mouse handler, the reinstall report, a group of global shortcuts with what another program holds). Moved from a host. Not compiled.
 - `single` (`SingleHotkey`, `SingleRegistrar`, Windows `GlobalSingle`): one global shortcut kept in step with what a host wants, from Prana. Not compiled here.
-
 - New modules `slots` (`ChordSlots`: a list of global shortcuts kept in step with what a host wants) and `portable` (the stored `ctrl+opt+key` spelling and the `id=shortcut` list of changed ones), from Prana. Not compiled here.
 - `windows::HeldChord`: one global shortcut a host registers only while it wants it. Moved from a host. Not compiled.
 - `windows::hub::check_alive`: finds a low-level hook that stopped receiving events and reinstalls it, for a host to call on a slow timer. Not compiled here.

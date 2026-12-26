@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.4.9
+## 0.4.10
 
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
 - **Fixed**: `TurnTracker` runs its model on its own thread and waits at most 500 ms for an answer; past it the silence fallback decides, so a slow model no longer stalls the voice loop. Not compiled.
-
 - Fixed: a WAV whose header claims more data than the file holds reserves no more sample memory than the file's size. Not compiled.
+
+## 0.4.9
 
 - Additive, moved from a host, not compiled: `setup::calibration_engine::require_engine`.
 - Fix: on macOS, memory could build up on long-lived threads that read or requested microphone permission. Those calls now drain their own autorelease pool. Not compiled.
