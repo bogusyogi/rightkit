@@ -299,12 +299,16 @@ where
                 )
             }
         };
+        // The file is digested again: a writer to its directory may have swapped it during the run.
+        let executable_unchanged = identity.still_matches_digest();
         let process_state = if !output.kill_succeeded
             || !output.process_tree.started
             || !output.process_tree.terminated
             || !output.process_tree.reaped
         {
             ExecutionState::KillFailed
+        } else if !executable_unchanged {
+            ExecutionState::UnsealedExecutable
         } else if output.output_limited {
             ExecutionState::OutputLimited
         } else if output.timed_out {
@@ -320,6 +324,9 @@ where
             ExecutionState::Failed
         };
         let mut gaps = Vec::new();
+        if !executable_unchanged {
+            gaps.push("executable_changed_during_run".into());
+        }
         if process_state != ExecutionState::Completed && process_state != ExecutionState::KillFailed
         {
             gaps.push(process_state.as_str().into());
@@ -593,6 +600,95 @@ mod exact_version_gate_tests {
         assert!(!marker.exists());
         fs::remove_dir_all(root).unwrap();
     }
+    struct SwapPlatform {
+        executable: PathBuf,
+    }
+
+    impl PlatformProcess for SwapPlatform {
+        fn run<'a>(&'a self, _launch: ProcessLaunch) -> ProcessFuture<'a> {
+            let executable = self.executable.clone();
+            Box::pin(async move {
+                // A writer replaces the tool while its command runs.
+                fs::write(executable, b"replaced after resolve").unwrap();
+                Ok(ProcessOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    exit_code: Some(0),
+                    signal: None,
+                    timed_out: false,
+                    cancelled: false,
+                    output_limited: false,
+                    kill_succeeded: true,
+                    process_tree: ProcessTreeEvidence {
+                        started: true,
+                        terminated: true,
+                        hard_killed: false,
+                        reaped: true,
+                        detail: None,
+                    },
+                    started_at_ms: 1,
+                    completed_at_ms: 2,
+                })
+            })
+        }
+    }
+
+    #[test]
+    fn executable_replaced_during_the_run_is_not_sealed() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "rightkit-effects-swap-{}-{nonce}",
+            std::process::id()
+        ));
+        let artifacts = root.join("artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let executable = root.join("tool");
+        fs::write(&executable, b"sealed fixture executable").unwrap();
+        let expected_digest = format!(
+            "sha256:{}",
+            hex::encode(Sha256::digest(b"sealed fixture executable"))
+        );
+        let executor = EffectExecutor::new(
+            SwapPlatform {
+                executable: executable.clone(),
+            },
+            ArtifactWriter::new(&artifacts),
+            StaticPolicy {
+                decision: PolicyDecision {
+                    allowed: true,
+                    policy_id: "test".into(),
+                    policy_version: 1,
+                    policy_digest: "sha256:test".into(),
+                    reason: None,
+                },
+            },
+        );
+        let request = ExternalToolRequest {
+            request_id: "request-swap".into(),
+            provider_id: "legacy.quality.test".into(),
+            plan_id: "plan-test".into(),
+            policy_id: "test".into(),
+            executable: executable.to_string_lossy().into_owned(),
+            args: vec!["run".into()],
+            cwd: root.to_string_lossy().into_owned(),
+            expected_digest: Some(expected_digest),
+            skip_version_probe: true,
+            ..ExternalToolRequest::default()
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let receipt = runtime.block_on(executor.execute(&request));
+        assert_eq!(receipt.state, ExecutionState::UnsealedExecutable);
+        assert!(!receipt.complete);
+        assert!(receipt
+            .gaps
+            .iter()
+            .any(|gap| gap == "executable_changed_during_run"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
     fn skip_probe_launches(
         tag: &str,
         configure: impl FnOnce(&mut ExternalToolRequest, String),

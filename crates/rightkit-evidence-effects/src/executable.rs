@@ -86,6 +86,15 @@ impl ExecutableIdentity {
         self.version = probe;
         self
     }
+    /// Whether the file at the canonical path still has the digest sealed at resolve.
+    pub fn still_matches_digest(&self) -> bool {
+        match (self.canonical_path.as_deref(), self.digest.as_deref()) {
+            (Some(path), Some(expected)) => {
+                file_digest(path).is_ok_and(|hex| format!("sha256:{hex}") == expected)
+            }
+            _ => false,
+        }
+    }
     pub fn sealed(&self) -> bool {
         self.digest.is_some() && matches!(self.digest_state, DigestState::Sealed)
     }

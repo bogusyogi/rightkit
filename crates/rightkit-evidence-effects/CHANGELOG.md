@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.5
+- Fixed: a tool file replaced while its command runs is no longer sealed: the receipt is unsealed with the gap `executable_changed_during_run`. Not compiled.
 
 - Fixed: an artifact path with a drive prefix, a backslash traversal or a `..` component is refused on every platform. Not compiled.
 - Fixed: an executable's digest is computed in chunks, not by loading the whole file. Not compiled.
