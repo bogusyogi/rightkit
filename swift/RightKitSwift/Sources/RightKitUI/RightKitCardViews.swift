@@ -1,6 +1,8 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+#endif
+#if !os(watchOS)
 import UniformTypeIdentifiers
 #endif
 

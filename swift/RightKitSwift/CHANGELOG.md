@@ -4,6 +4,7 @@
 
 ## 0.13.2 - 2026-12-26
 
+- Fixed, not compiled (bogusyogi/rightkit#2960): `RightKitUI` failed to build for iOS (the drag and drop types lacked their import) and `RightKitLicense` for 32-bit watches (the no-expiry limit did not fit an `Int`).
 - Fixed, not compiled (bogusyogi/rightkit#2960): `RightKitGitHub` failed to build for macOS, where the system device-code presenter does not exist. There `GitHubAccountStore.signInWithGitHub()` now throws and names the token sign-in; iOS is unchanged.
 - Fixed, not compiled (bogusyogi/rightkit#2960): new files used types their platform does not have. `RightKitClaudeChatMirror` is macOS only and `StoreSyncHost` iOS only; `RightKitAgentClient`, `RightKitAgentMobile` and `RightKitGitHub` declare nothing on watchOS.
 - Security, not compiled (bogusyogi/rightkit#2960): `WebKitRenderBridge` (`RightKitToolHosts`) rendered `http://localhost./` and `http://printer.local./`; a trailing dot no longer passes the loopback or private-host check.
