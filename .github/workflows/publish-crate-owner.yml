@@ -149,10 +149,26 @@ jobs:
           for crate in "${crates[@]}"; do
             manifest="crates/$crate/Cargo.toml"
             test -f "$manifest" || { echo "::error::$manifest does not exist at this commit"; exit 1; }
-            package=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | jq -c --arg n "$crate" '.packages[] | select(.name == $n)')
+          done
+          # One scan of the requested systems and one read of the root workspace per matrix.
+          # Match the absolute manifest as well as the name. An excluded workspace still gets its own read.
+          systems_by_crate=$(node scripts/ci/check-systems.mjs "${crates[@]}")
+          members="$RUNNER_TEMP/plan-members.json"
+          echo '{}' > "$members"
+          if [ "${#crates[@]}" -gt 1 ] && [ -f Cargo.toml ]; then
+            cargo metadata --no-deps --format-version 1 --manifest-path Cargo.toml |
+              jq -c --arg all "$CRATES" '($all | split(" ") | INDEX(.)) as $named |
+                [.packages[] | select($named[.name]) | {name, manifest_path, version, publish, dependencies: [.dependencies[] | {name, kind}]}] | INDEX(.name)' > "$members"
+          fi
+          for crate in "${crates[@]}"; do
+            manifest="crates/$crate/Cargo.toml"
+            package=$(jq -c --arg n "$crate" --arg path "$PWD/$manifest" '.[$n] | select(.manifest_path == $path)' "$members")
+            if [ -z "$package" ]; then
+              package=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | jq -c --arg n "$crate" '.packages[] | select(.name == $n)')
+            fi
             test -n "$package" || { echo "::error::$manifest does not declare $crate"; exit 1; }
             jq -e '.publish == null or (.publish | index("crates-io"))' <<< "$package" >/dev/null || { echo "::error::$crate is not publishable"; exit 1; }
-            systems=$(node scripts/ci/check-systems.mjs "$crate" | jq -c --arg c "$crate" '.[$c]')
+            systems=$(jq -ce --arg c "$crate" '.[$c]' <<< "$systems_by_crate")
             # A publication is not asked for linux: its proof is read for the systems the crate is written for (publish-proof.mjs). A crate
             # with no linux is packed without building by the publishing job, which says so in its log.
             linux=true
