@@ -464,9 +464,7 @@ fn install_key_monitor(
                 alt_key: flags.contains(NSEventModifierFlags::Option),
                 shift_key: flags.contains(NSEventModifierFlags::Shift),
             };
-            if !inner.hooks.claim_key(&payload) {
-                return event.as_ptr();
-            }
+            // Only keys typed in the PDF view are claimed; a webview's keys never reach the hook.
             let current = {
                 let table = lock(&inner);
                 table.get(&id).is_some_and(|record| {
@@ -483,12 +481,11 @@ fn install_key_monitor(
                     }
                 })
             };
-            if current {
-                inner.hooks.deliver_key(&window, payload);
-                std::ptr::null_mut()
-            } else {
-                event.as_ptr()
+            if !current || !inner.hooks.claim_key(&payload) {
+                return event.as_ptr();
             }
+            inner.hooks.deliver_key(&window, payload);
+            std::ptr::null_mut()
         });
     unsafe {
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)

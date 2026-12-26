@@ -160,6 +160,21 @@ impl PdfSaveTokenStore {
         let token = random_save_token();
         let mut inner = self.lock();
 
+        // Expired records are dropped on every insert, with their candidate bytes and queue entries.
+        let expired: Vec<String> = inner
+            .tokens
+            .iter()
+            .filter(|(_, record)| record.created_at.elapsed() > TOKEN_TTL)
+            .map(|(token, _)| token.clone())
+            .collect();
+        for token in &expired {
+            inner.tokens.remove(token);
+        }
+        for queue in inner.by_source.values_mut() {
+            queue.retain(|queued| !expired.contains(queued));
+        }
+        inner.by_source.retain(|_, queue| !queue.is_empty());
+
         let mut evicted = Vec::new();
         {
             let queue = inner.by_source.entry(source_path.to_string()).or_default();
@@ -768,6 +783,38 @@ mod tests {
         assert!(matches!(err, PdfEditError::WriteConflict));
         // Expiry still consumes the token (single-use is unconditional — see module doc comment).
         assert!(store.peek(&token).is_err());
+    }
+
+    #[test]
+    fn expired_tokens_are_swept_on_the_next_insert() {
+        let store = PdfSaveTokenStore::default();
+        {
+            let mut inner = store.inner.lock().unwrap();
+            for n in 0..1_000 {
+                let token = format!("expired-{n}");
+                let source = format!("/doc-{n}.pdf");
+                inner
+                    .by_source
+                    .entry(source.clone())
+                    .or_default()
+                    .push_back(token.clone());
+                inner.tokens.insert(
+                    token,
+                    SaveTokenRecord {
+                        source_path: source,
+                        source_sha256: String::new(),
+                        candidate_bytes: Vec::new(),
+                        created_at: Instant::now() - TOKEN_TTL - Duration::from_secs(1),
+                        new_file_only: false,
+                    },
+                );
+            }
+        }
+
+        store.insert("/fresh.pdf", "sha", Vec::new());
+        let inner = store.inner.lock().unwrap();
+        assert_eq!(inner.tokens.len(), 1);
+        assert_eq!(inner.by_source.len(), 1);
     }
 
     #[test]

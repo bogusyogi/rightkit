@@ -2,6 +2,22 @@
 
 ## 0.3.11
 
+- Fixed: a commit whose target has a name that is not valid UTF-8 (a hard link) refuses a source another program changed after staging, instead of overwriting it. Not compiled.
+- Fixed: Add Text refuses an anchor, size or colour that cannot be stored as a PDF number, instead of writing an infinite operand. Not compiled.
+- Fixed: Add Text on a page with no content stream works; the page is blank, not malformed. Not compiled.
+- Fixed: a replacement that needs a gap inside a quote operator is reported as unsupported, not as a missing space glyph. Not compiled.
+- Fixed: a system font listed by the picker resolves back to its own face when its first family name is not English. Not compiled.
+- Fixed: a JPEG in a CMYK or palette colour space is refused before decoding; an image whose soft mask cannot be decoded is refused, not drawn opaque. Not compiled.
+- Fixed: rotating a page by a very large multiple of 90 degrees no longer overflows. Not compiled.
+- Fixed: a font with more than 65535 distinct glyphs in one write is refused instead of writing malformed codes. Not compiled.
+- Fixed: a malformed /W entry marks the font's widths incomplete, so later widths are not treated as read. Not compiled.
+- Fixed: redaction keeps the indirect number, boolean and name entries of a marked-content property list; entries that can hold text are still removed. Not compiled.
+- Fixed: the searchable-layer check confirms the layer itself, not only the font name in the page. Not compiled.
+- Fixed: save-flow diagnostics no longer carry the text of an edit. Not compiled.
+- Fixed: a key typed in a webview is no longer passed to the claim hook. Not compiled.
+- Fixed: a page whose lenient parse follows a failed strict parse uses its token budget once. Not compiled.
+- Fixed: expired save tokens are removed on the next save, so candidate bytes do not accumulate. Not compiled.
+- Changed: scanned-page classification, page selection, glyph numbering, image downsampling, font listing and form filling no longer do quadratic work or hold extra copies of the document. Not compiled.
 - Security (not compiled): the text a redaction removed is dropped from memory once the saved file is checked.
 - Known limit: the check after a redaction refuses a font whose codes all read as nothing; a font that reads some of the codes it shows and not others is still read in part.
 - Security (not compiled): redaction read an annotation or soft-mask font it could not decode as no text and reported success. The check now refuses, naming the page and font (`RedactError::UnreadableFont`, a new variant).

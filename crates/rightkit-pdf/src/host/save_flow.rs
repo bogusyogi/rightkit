@@ -227,7 +227,7 @@ pub fn compose_preview(
             record(
                 log,
                 "pdf:save:preview-compose-error",
-                json!({"errorCode": error.code(), "error": format!("{error:?}")}),
+                json!({"errorCode": error.code()}),
             );
             return Err(error);
         }
@@ -330,7 +330,7 @@ pub fn prepare_save(
             record(
                 log,
                 "pdf:save:prepare-compose-error",
-                json!({"errorCode": error.code(), "error": format!("{error:?}")}),
+                json!({"errorCode": error.code()}),
             );
             return Err(error);
         }
@@ -365,7 +365,7 @@ pub fn prepare_save(
         record(
             log,
             "pdf:save:prepare-stage-error",
-            json!({"errorCode": error.code(), "error": format!("{error:?}")}),
+            json!({"errorCode": error.code()}),
         );
     } else {
         record(log, "pdf:save:prepare-staged", json!({"ok": true}));

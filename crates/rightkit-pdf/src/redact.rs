@@ -1145,12 +1145,24 @@ fn plan_page(
                         if removed > 0 {
                             plan.hidden_text += removed;
                             let mut operands = op.operands.clone();
-                            // Content cannot refer to objects.
+                            // Content cannot refer to objects, so a referenced number, boolean or
+                            // name is inlined. Anything that can hold text is left out: it was not
+                            // checked for what the redaction removes.
                             let mut written = Dictionary::new();
                             for (key, value) in cleaned.iter() {
-                                if value.as_reference().is_err() {
-                                    written.set(key.clone(), value.clone());
-                                }
+                                let inlined = match value {
+                                    Object::Reference(id) => match doc.get_object(*id) {
+                                        Ok(
+                                            target @ (Object::Integer(_)
+                                            | Object::Real(_)
+                                            | Object::Boolean(_)
+                                            | Object::Name(_)),
+                                        ) => target.clone(),
+                                        _ => continue,
+                                    },
+                                    other => other.clone(),
+                                };
+                                written.set(key.clone(), inlined);
                             }
                             operands[1] = Object::Dictionary(written);
                             all_actions[stream_index].insert(

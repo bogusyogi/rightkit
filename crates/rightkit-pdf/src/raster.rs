@@ -19,7 +19,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::inspect::{deref_obj, load_pdf, object_number, resolve_rotation};
 use crate::scan::{
-    classify_page_doc, cmyk_to_rgb, mul, page_box, page_id_of, walk_page, Event, Matrix6,
+    classify_page_id, cmyk_to_rgb, mul, page_box, page_id_of, walk_page, Event, Matrix6,
     RasterError, IDENTITY,
 };
 
@@ -249,10 +249,10 @@ pub fn rasterize_scanned_pages(
     if crate::inspect::is_protected(&doc) {
         return Err(RasterError::Encrypted);
     }
-    let numbers: Vec<u32> = doc.get_pages().keys().copied().collect();
+    let pages = doc.get_pages();
     let mut out = Vec::new();
-    for n in numbers {
-        if classify_page_doc(&doc, n).is_ok_and(|p| p.is_scanned()) {
+    for (&n, &id) in &pages {
+        if classify_page_id(&doc, n, id).is_ok_and(|p| p.is_scanned()) {
             out.push(rasterize_page_doc(&doc, n, options)?);
         }
     }
@@ -592,6 +592,15 @@ fn decode_image(
     }
 
     let plane = if filters.last() == Some(&&b"DCTDecode"[..]) {
+        // A JPEG is painted as gray or RGB; a CMYK or palette JPEG is refused, not converted.
+        if let Ok(cs_obj) = dict.get(b"ColorSpace") {
+            if matches!(
+                parse_cs(doc, cs_obj, resources, 0)?,
+                Cs::Cmyk | Cs::Indexed { .. }
+            ) {
+                return Err(unsupported("JPEG in a CMYK or indexed colour space"));
+            }
+        }
         let data = if filters.len() == 1 {
             stream.content.clone()
         } else {
@@ -625,15 +634,16 @@ fn decode_image(
 
     let mut alpha = None;
     if allow_smask && !is_mask {
+        // A soft mask that cannot be read is refused: drawing the image without it is wrong.
         if let Ok(Object::Reference(sm)) = dict.get(b"SMask") {
-            if let Ok(Decoded {
-                width: sw,
-                height: sh,
-                plane: Plane::Gray(a),
-                ..
-            }) = decode_image(doc, *sm, resources, false)
-            {
-                alpha = Some((sw, sh, a));
+            match decode_image(doc, *sm, resources, false) {
+                Ok(Decoded {
+                    width: sw,
+                    height: sh,
+                    plane: Plane::Gray(a),
+                    ..
+                }) => alpha = Some((sw, sh, a)),
+                _ => return Err(unsupported("soft mask that cannot be decoded")),
             }
         }
     }
@@ -927,6 +937,58 @@ mod tests {
         for p in [r.pixels[0], r.pixels[36 * 72 + 36], r.pixels[71 * 72 + 71]] {
             assert!((i16::from(p) - 128).abs() <= 3, "got {p}");
         }
+    }
+
+    #[test]
+    fn a_soft_mask_that_cannot_be_decoded_is_refused_not_dropped() {
+        let image = Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
+                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+            },
+            vec![255; 64],
+        );
+        let mut doc = scan_doc(FULL, image, vec![]);
+        // `scan_doc` adds the image first, so it is the first object of the document.
+        let image_id: ObjectId = (1, 0);
+        let bad_mask = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
+                "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                "Filter" => "CCITTFaxDecode",
+            },
+            vec![0; 64],
+        ));
+        if let Ok(Object::Stream(stream)) = doc.get_object_mut(image_id) {
+            stream.dict.set("SMask", Object::Reference(bad_mask));
+        }
+        assert!(matches!(
+            rasterize_page_doc(&doc, 1, &opts(72.0, PixelFormat::Gray8)),
+            Err(RasterError::UnsupportedImage(_))
+        ));
+    }
+
+    #[test]
+    fn a_jpeg_in_a_cmyk_colour_space_is_refused_before_decoding() {
+        use image::{ExtendedColorType, ImageEncoder};
+        let gray = vec![128u8; 8 * 8];
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100)
+            .write_image(&gray, 8, 8, ExtendedColorType::L8)
+            .unwrap();
+        let image = Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
+                "ColorSpace" => "DeviceCMYK", "BitsPerComponent" => 8,
+                "Filter" => "DCTDecode",
+            },
+            jpeg,
+        );
+        let doc = scan_doc(FULL, image, vec![]);
+        assert!(matches!(
+            rasterize_page_doc(&doc, 1, &opts(72.0, PixelFormat::Gray8)),
+            Err(RasterError::UnsupportedImage(_))
+        ));
     }
 
     #[test]

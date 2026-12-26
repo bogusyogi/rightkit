@@ -887,31 +887,33 @@ fn downsample(
 ) -> Vec<u8> {
     let columns = axis_weights(width, new_width);
     let rows = axis_weights(height, new_height);
-    // Horizontal pass: height rows of new_width pixels.
-    let mut middle = vec![0.0f32; new_width * height * components];
-    for y in 0..height {
-        let row = &source[y * width * components..(y + 1) * width * components];
-        for (x, (first, weights)) in columns.iter().enumerate() {
-            for c in 0..components {
-                let mut sum = 0.0f32;
-                for (k, w) in weights.iter().enumerate() {
-                    sum += *w * f32::from(row[(first + k) * components + c]);
+    let row_len = new_width * components;
+    // One filtered source row at a time, so the intermediate is a row, not the whole image.
+    let mut filtered = vec![0.0f32; row_len];
+    let mut out = vec![0u8; new_height * row_len];
+    for (y_out, (first, weights)) in rows.iter().enumerate() {
+        let mut acc = vec![0.0f32; row_len];
+        for (k, w) in weights.iter().enumerate() {
+            let y = first + k;
+            let row = &source[y * width * components..(y + 1) * width * components];
+            for (x, (col_first, col_weights)) in columns.iter().enumerate() {
+                for c in 0..components {
+                    let mut sum = 0.0f32;
+                    for (j, cw) in col_weights.iter().enumerate() {
+                        sum += *cw * f32::from(row[(col_first + j) * components + c]);
+                    }
+                    filtered[x * components + c] = sum;
                 }
-                middle[(y * new_width + x) * components + c] = sum;
+            }
+            for (a, f) in acc.iter_mut().zip(&filtered) {
+                *a += *w * *f;
             }
         }
-    }
-    // Vertical pass.
-    let mut out = vec![0u8; new_width * new_height * components];
-    for (y, (first, weights)) in rows.iter().enumerate() {
-        for x in 0..new_width {
-            for c in 0..components {
-                let mut sum = 0.0f32;
-                for (k, w) in weights.iter().enumerate() {
-                    sum += *w * middle[((first + k) * new_width + x) * components + c];
-                }
-                out[(y * new_width + x) * components + c] = sum.round().clamp(0.0, 255.0) as u8;
-            }
+        for (dst, a) in out[y_out * row_len..(y_out + 1) * row_len]
+            .iter_mut()
+            .zip(&acc)
+        {
+            *dst = a.round().clamp(0.0, 255.0) as u8;
         }
     }
     out

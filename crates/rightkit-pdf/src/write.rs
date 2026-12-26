@@ -644,7 +644,7 @@ impl Document {
     /// Subset every used font once, over all its text in page and call order.
     #[cfg(feature = "fonts")]
     fn build_fonts(&self) -> Result<Vec<Option<BuiltFont>>, WriteError> {
-        use std::collections::BTreeMap;
+        use std::collections::{BTreeMap, HashMap};
         let mut out: Vec<Option<BuiltFont>> = Vec::with_capacity(self.fonts.len());
         for (font_index, entry) in self.fonts.iter().enumerate() {
             let mut all_text = String::new();
@@ -673,17 +673,25 @@ impl Document {
 
             // CID == new glyph id, numbered in first-appearance order starting at 1, the same
             // rule `subset_for_pdf` documents (and `compose::embed_type0_font` recomputes).
-            let mut seen: Vec<u16> = Vec::new();
+            // A CID is four hex digits, so one font holds at most 65535 distinct glyphs.
+            const MAX_CIDS: usize = 0xFFFF;
+            let mut cids: HashMap<u16, usize> = HashMap::new();
             let mut codes: BTreeMap<(usize, usize), String> = BTreeMap::new();
             for (key, text) in &run_keys {
                 let mut hex_codes = String::with_capacity(text.chars().count() * 4);
                 for c in text.chars() {
                     let old = face.glyph_index(c).ok_or(WriteError::MissingGlyph(c))?.0;
-                    let cid = match seen.iter().position(|g| *g == old) {
-                        Some(pos) => pos + 1,
+                    let cid = match cids.get(&old) {
+                        Some(cid) => *cid,
                         None => {
-                            seen.push(old);
-                            seen.len()
+                            let cid = cids.len() + 1;
+                            if cid > MAX_CIDS {
+                                return Err(WriteError::FontUnusable(format!(
+                                    "more than {MAX_CIDS} distinct glyphs in one font"
+                                )));
+                            }
+                            cids.insert(old, cid);
+                            cid
                         }
                     };
                     hex_codes.push_str(&format!("{cid:04X}"));

@@ -668,7 +668,6 @@ fn write_pieces(
         );
     }
     // Gaps need a TJ array. `'` and `"` carry a line move with them, so they cannot be split.
-    let cannot_split = || PdfEditError::MissingGlyphs(vec![' ']);
     let op = content
         .operations
         .get_mut(slot.operator_index as usize)
@@ -679,7 +678,7 @@ fn write_pieces(
             Some(Object::String(bytes, format)) => (bytes.clone(), *format),
             _ => return Err(PdfEditError::SourceDigestMismatch),
         },
-        _ => return Err(cannot_split()),
+        _ => return Err(PdfEditError::UnsupportedEncoding),
     };
     let (start, end) = (range.0 as usize, range.1 as usize);
     if start > end || end > bytes.len() {
@@ -1330,6 +1329,19 @@ fn measure_advance_1000(resolved: &ResolvedPdfFont, text: &str) -> f64 {
 // §9.3 — Add Text
 // -------------------------------------------------------------------------------------------
 
+/// Refuses an anchor, size or colour that cannot be written as a PDF number before anything is
+/// written. A value finite as f64 can still become infinite once it is stored as f32.
+fn validate_add_text(anchor: PdfPoint, appearance: &PdfTextAppearance) -> Result<(), PdfEditError> {
+    let fits_f32 = |value: f64| (value as f32).is_finite();
+    if !(fits_f32(anchor.x) && fits_f32(anchor.y))
+        || !(fits_f32(appearance.size_pt) && appearance.size_pt > 0.0)
+        || !is_finite_color(appearance.color)
+    {
+        return Err(PdfEditError::MalformedContent);
+    }
+    Ok(())
+}
+
 fn apply_add_text(
     doc: &mut Document,
     page: u32,
@@ -1341,6 +1353,7 @@ fn apply_add_text(
     if crate::inspect::is_protected(doc) {
         return Err(PdfEditError::EncryptedDocument);
     }
+    validate_add_text(anchor, appearance)?;
     let page_id = pages_lookup(doc, page)?;
 
     let resolved = fonts.resolve(&appearance.font_id)?;
@@ -1794,10 +1807,10 @@ fn isolate_page_content(
         .map_err(|_| PdfEditError::MalformedContent)?;
 
     // `/Contents` may be an indirect reference to an array of streams; expand it so the new page
-    // array lists streams, never the array object itself.
+    // array lists streams, never the array object itself. A page without `/Contents` is blank.
     let ids: Vec<ObjectId> = match page_dict.get(b"Contents") {
         Ok(contents) => content_stream_ids(doc, contents)?,
-        Err(_) => return Err(PdfEditError::MalformedContent),
+        Err(_) => Vec::new(),
     };
 
     // Nesting balance of the original content: the lowest point it reaches below its start
@@ -2726,6 +2739,48 @@ mod tests {
     }
 
     #[test]
+    fn add_text_on_a_page_without_contents_writes_the_text() {
+        let mut doc = build_pdf(b"");
+        let page_id = *doc.get_pages().get(&1).expect("page 1 exists");
+        if let Ok(Object::Dictionary(dict)) = doc.get_object_mut(page_id) {
+            dict.remove(b"Contents");
+        }
+        let source = doc_bytes(&doc);
+
+        let resolver = test_resolver();
+        let command = PdfEditCommand::AddText {
+            id: "add-blank".to_string(),
+            page: 1,
+            anchor: PdfPoint { x: 100.0, y: 100.0 },
+            text: "Hi".to_string(),
+            appearance: appearance("test-font", 18.0),
+        };
+
+        let candidate = compose_candidate(&source, &[command], &resolver)
+            .expect("add text on a blank page composes");
+        let (_, graph) = reinspect(&candidate, 1);
+        assert!(graph.islands.iter().any(|isl| isl.text == "Hi"));
+    }
+
+    #[test]
+    fn add_text_with_an_anchor_outside_f32_range_is_refused() {
+        let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
+        let source = doc_bytes(&doc);
+        let resolver = test_resolver();
+        let command = PdfEditCommand::AddText {
+            id: "add-huge".to_string(),
+            page: 1,
+            anchor: PdfPoint { x: 1e39, y: 100.0 },
+            text: "Hi".to_string(),
+            appearance: appearance("test-font", 18.0),
+        };
+
+        let err = compose_candidate(&source, &[command], &resolver)
+            .expect_err("an anchor that is infinite as f32 must refuse");
+        assert!(matches!(err, PdfEditError::MalformedContent), "{err:?}");
+    }
+
+    #[test]
     fn add_text_missing_glyph_rejects_before_any_mutation() {
         let doc = build_pdf(b"BT /F1 12 Tf 72 700 Td (Existing) Tj ET");
         let source = doc_bytes(&doc);
@@ -3538,6 +3593,37 @@ mod tests {
     // -----------------------------------------------------------------------------------
     // Astra read of 0.2.1, 2026-10-11: findings 2, 4, 5, 6, 7, 8 (composition side)
     // -----------------------------------------------------------------------------------
+
+    #[test]
+    fn a_gap_inside_a_quote_operator_is_refused_as_unsupported_not_a_missing_space() {
+        let mut content = Content {
+            operations: vec![Operation {
+                operator: "'".to_string(),
+                operands: vec![Object::String(b"abc".to_vec(), StringFormat::Literal)],
+            }],
+        };
+        let slot = GlyphSourceAddress {
+            stream_ref: (1, 0),
+            contents_index: 0,
+            operator_index: 0,
+            operand_index: 0,
+            glyph_start: 0,
+            glyph_end: 3,
+        };
+        let result = write_pieces(
+            &mut content,
+            &slot,
+            (0, 3),
+            &[b"abc".to_vec(), b"de".to_vec()],
+            &[-100.0],
+        );
+        let error = result.expect_err("a quote operator cannot take a gap");
+        assert!(
+            matches!(error, PdfEditError::UnsupportedEncoding),
+            "{error:?}"
+        );
+        assert!(error.missing_chars().is_none());
+    }
 
     fn rect(width: f64) -> PdfRect {
         PdfRect {

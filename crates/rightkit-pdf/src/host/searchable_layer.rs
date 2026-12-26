@@ -155,6 +155,7 @@ pub fn add_text_layer(
     let page_ids = doc.get_pages();
     let original_count = page_ids.len();
     let mut report = SearchableReport::default();
+    let mut layers: Vec<(u32, String)> = Vec::new();
 
     for page in pages {
         let page_id = *page_ids
@@ -183,6 +184,7 @@ pub fn add_text_layer(
         }
         ensure_font(&mut doc, page_id, page.page)?;
         append_layer(&mut doc, page_id, page.page, &operators)?;
+        layers.push((page.page, layer_body(&operators)));
         report.lines_written += written;
         report.pages.push(page.page);
     }
@@ -193,7 +195,7 @@ pub fn add_text_layer(
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes)
         .map_err(|e| SearchableError::Write(e.to_string()))?;
-    verify_written(&bytes, original_count, &report.pages)?;
+    verify_written(&bytes, original_count, &layers)?;
     Ok(SearchableOutcome { bytes, report })
 }
 
@@ -470,7 +472,7 @@ fn append_layer(
         .into_iter()
         .map(Object::Reference)
         .collect();
-    let body = format!("q\n{operators}Q\n");
+    let body = layer_body(operators);
     let layer_id = doc.add_object(Stream::new(Dictionary::new(), body.into_bytes()));
     contents.push(Object::Reference(layer_id));
     let dict = doc
@@ -484,11 +486,16 @@ fn append_layer(
     Ok(())
 }
 
-/// Reads the written bytes back: same page count, and the layer present on each written page.
+/// The content stream that carries one page's layer.
+fn layer_body(operators: &str) -> String {
+    format!("q\n{operators}Q\n")
+}
+
+/// Reads the written bytes back: same page count, and each written page ends with its own layer.
 fn verify_written(
     bytes: &[u8],
     original_count: usize,
-    pages: &[u32],
+    layers: &[(u32, String)],
 ) -> Result<(), SearchableError> {
     let doc = load_pdf(bytes).map_err(|e| SearchableError::Verification(e.to_string()))?;
     let page_ids = doc.get_pages();
@@ -497,19 +504,18 @@ fn verify_written(
             "the page count changed".to_string(),
         ));
     }
-    let needle = format!("/{FONT_NAME} ");
-    for page in pages {
+    for (page, body) in layers {
         let page_id = page_ids.get(page).ok_or_else(|| {
             SearchableError::Verification(format!("page {page} is missing after writing"))
         })?;
-        let found = doc.get_page_contents(*page_id).iter().any(|id| {
-            doc.get_object(*id)
-                .ok()
-                .and_then(|o| o.as_stream().ok())
-                .and_then(|s| s.get_plain_content().ok())
-                .is_some_and(|content| contains(&content, needle.as_bytes()))
-        });
-        if !found {
+        // The layer is appended last, so it is the page's final content stream.
+        let last = doc
+            .get_page_contents(*page_id)
+            .last()
+            .and_then(|id| doc.get_object(*id).ok())
+            .and_then(|o| o.as_stream().ok())
+            .and_then(|s| s.get_plain_content().ok());
+        if last.as_deref() != Some(body.as_bytes()) {
             return Err(SearchableError::Verification(format!(
                 "page {page} has no text layer after writing"
             )));
@@ -518,8 +524,20 @@ fn verify_written(
     Ok(())
 }
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::build_one_page_pdf_bytes;
+
+    #[test]
+    fn a_page_already_using_the_font_name_still_needs_its_own_layer() {
+        // The page's content uses the font name, but no layer was appended after it.
+        let bytes = build_one_page_pdf_bytes(b"BT /RkSearchHelv 12 Tf 72 700 Td (Old) Tj ET");
+        let body = layer_body("BT /RkSearchHelv 12.000 Tf (Hi) Tj ET\n");
+        let result = verify_written(&bytes, 1, &[(1, body)]);
+        assert!(
+            matches!(result, Err(SearchableError::Verification(_))),
+            "{result:?}"
+        );
+    }
 }

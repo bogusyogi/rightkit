@@ -1167,12 +1167,20 @@ pub fn set_values(
     let mut regenerated: Vec<String> = Vec::new();
     let mut without_appearance: Vec<String> = Vec::new();
 
+    // Counted once per name: a lookup per requested value would scan every field each time.
+    let mut by_name: HashMap<&str, (usize, &Terminal)> = HashMap::new();
+    for t in &terminals {
+        by_name
+            .entry(t.name.as_str())
+            .and_modify(|entry| entry.0 += 1)
+            .or_insert((1, t));
+    }
     for (name, value) in values {
-        let mut matching = terminals.iter().filter(|t| &t.name == name);
-        let terminal = matching
-            .next()
+        let (count, terminal) = by_name
+            .get(name.as_str())
+            .copied()
             .ok_or_else(|| FormError::FieldNotFound(name.clone()))?;
-        if matching.next().is_some() {
+        if count > 1 {
             return Err(FormError::AmbiguousName(name.clone()));
         }
         let field = describe(&doc, terminal);
@@ -1463,10 +1471,15 @@ pub fn reset_fields(
 /// Reads the written file back and compares what it holds with what was requested.
 fn verify_written(bytes: &[u8], expectations: &[(String, Expect)]) -> Result<(), FormError> {
     let fields = list_fields(bytes).map_err(|e| FormError::Verification(e.to_string()))?;
+    // The first field with a name wins, as a linear search would find it.
+    let mut by_name: HashMap<&str, &FormField> = HashMap::new();
+    for field in &fields {
+        by_name.entry(field.name.as_str()).or_insert(field);
+    }
     for (name, expect) in expectations {
-        let field = fields
-            .iter()
-            .find(|f| &f.name == name)
+        let field = by_name
+            .get(name.as_str())
+            .copied()
             .ok_or_else(|| FormError::Verification(format!("field {name:?} is gone")))?;
         let ok = match expect {
             Expect::Text(text) => field.value.as_deref() == Some(text.as_str()),

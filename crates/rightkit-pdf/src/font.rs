@@ -56,6 +56,8 @@ struct BundledFontEntry {
 pub struct FontCatalog {
     db: fontdb::Database,
     bundled: Vec<BundledFontEntry>,
+    // System rows are read from the font files once; the database never changes after this.
+    system_rows: OnceLock<Vec<PdfFontCatalogEntry>>,
 }
 
 impl FontCatalog {
@@ -65,7 +67,11 @@ impl FontCatalog {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         let bundled = discover_bundled_fonts();
-        FontCatalog { db, bundled }
+        FontCatalog {
+            db,
+            bundled,
+            system_rows: OnceLock::new(),
+        }
     }
 
     /// Process-wide cached catalog for `list_pdf_fonts` — `fontdb::Database::load_system_fonts`
@@ -97,6 +103,19 @@ impl FontCatalog {
             });
         }
 
+        entries.extend(
+            self.system_rows
+                .get_or_init(|| self.system_entries())
+                .iter()
+                .cloned(),
+        );
+        entries
+    }
+
+    /// The system rows, grouped by family. Built once per catalog by `list_entries`.
+    fn system_entries(&self) -> Vec<PdfFontCatalogEntry> {
+        let mut entries: Vec<PdfFontCatalogEntry> = Vec::new();
+
         // Group system faces by family so `styles` aggregates every style fontdb reports for that
         // family instead of duplicating one catalog row per face.
         let mut by_family: BTreeMap<String, (String, Option<String>, Vec<String>)> =
@@ -104,13 +123,7 @@ impl FontCatalog {
         let mut first_id_by_family: BTreeMap<String, fontdb::ID> = BTreeMap::new();
 
         for face in self.db.faces() {
-            let Some((family, _)) = face
-                .families
-                .iter()
-                .find(|(_, lang)| *lang == fontdb::Language::English_UnitedStates)
-                .or_else(|| face.families.first())
-                .cloned()
-            else {
+            let Some(family) = display_family(face) else {
                 continue;
             };
             let style = format_style(face.style, face.weight, face.stretch);
@@ -183,7 +196,7 @@ impl PdfFontResolver for FontCatalog {
         // System lookup mirrors `list_entries`' id scheme (`system_font_id(family)`), so a catalog
         // id round-trips back to the first face fontdb reports for that family.
         for face in self.db.faces() {
-            let Some((family, _)) = face.families.first().cloned() else {
+            let Some(family) = display_family(face) else {
                 continue;
             };
             if system_font_id(&family) != id {
@@ -274,6 +287,16 @@ fn format_style(style: fontdb::Style, weight: fontdb::Weight, stretch: fontdb::S
     } else {
         parts.join(" ")
     }
+}
+
+/// The family a system face is listed and resolved under: its English name, else its first.
+/// Listing and resolving both use this, so a listed id always resolves back to its face.
+fn display_family(face: &fontdb::FaceInfo) -> Option<String> {
+    face.families
+        .iter()
+        .find(|(_, lang)| *lang == fontdb::Language::English_UnitedStates)
+        .or_else(|| face.families.first())
+        .map(|(family, _)| family.clone())
 }
 
 /// Stable catalog id for a system family. Deliberately not the raw family string (§7.2: "Font ID,
@@ -538,7 +561,11 @@ mod tests {
     /// bytes instead of whatever happens to be installed on the host running the test.
     impl FontCatalog {
         fn from_parts(db: fontdb::Database, bundled: Vec<BundledFontEntry>) -> FontCatalog {
-            FontCatalog { db, bundled }
+            FontCatalog {
+                db,
+                bundled,
+                system_rows: std::sync::OnceLock::new(),
+            }
         }
     }
 
@@ -789,6 +816,35 @@ mod tests {
         assert_eq!(system_font_id("Arial"), "system-arial");
         assert_eq!(system_font_id("Source Serif 4"), "system-source-serif-4");
         assert_eq!(system_font_id("Arial"), system_font_id("Arial"));
+    }
+
+    #[test]
+    fn a_listed_system_font_resolves_back_to_its_own_face() {
+        // The first name is not English, so the listed id must come from the English name.
+        let mut db = fontdb::Database::new();
+        db.push_face_info(fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::Binary(std::sync::Arc::new(vec![0u8; 16])),
+            index: 0,
+            families: vec![
+                ("Nombre".to_string(), fontdb::Language::Spanish_Argentina),
+                ("Arial".to_string(), fontdb::Language::English_UnitedStates),
+            ],
+            post_script_name: "Arial-Regular".to_string(),
+            style: fontdb::Style::Normal,
+            weight: fontdb::Weight::NORMAL,
+            stretch: fontdb::Stretch::Normal,
+            monospaced: false,
+        });
+        let catalog = FontCatalog::from_parts(db, Vec::new());
+        let listed = catalog
+            .list_entries()
+            .into_iter()
+            .find(|entry| entry.source == PdfFontSource::System)
+            .expect("the system face is listed");
+        assert_eq!(listed.id, "system-arial");
+        let resolved = catalog.resolve(&listed.id).expect("a listed id resolves");
+        assert_eq!(resolved.id, listed.id);
     }
 }
 

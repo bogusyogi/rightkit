@@ -692,10 +692,8 @@ impl TextState {
     }
 
     /// Device-space glyph quad for `glyph` shown at `text_matrix` under this state's `ctm`. Uses
-    /// `glyph.bbox` when the font decoder supplied one; otherwise approximates an em-box from this
-    /// state's font size and the font's advance width for `glyph.cid` — a placeholder good enough
-    /// for construction/serialization tests, refined by `pdf_inspect.rs` (B1) once real font
-    /// metrics (§7.2) are threaded through.
+    /// `glyph.bbox` when the decoder supplied one. The inspector never does, so production quads
+    /// are the fixed em box (advance wide, -0.25 to 0.75 em tall), not the glyph's real extent.
     pub fn glyph_quad(
         &self,
         glyph: &DecodedGlyph,

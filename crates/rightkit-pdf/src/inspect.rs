@@ -1862,6 +1862,8 @@ fn parse_cid_widths_within(
             let mut i = 0usize;
             'entries: while i < items.len() {
                 if object_number(items[i]).is_none() {
+                    // A malformed entry drops every later width, so the table is not complete.
+                    complete = false;
                     break;
                 }
                 if i + 1 >= items.len() {
@@ -1896,9 +1898,11 @@ fn parse_cid_widths_within(
                             break;
                         }
                         let Some(c_last) = object_number(items[i + 1]) else {
+                            complete = false;
                             break;
                         };
                         let Some(wv) = object_number(items[i + 2]) else {
+                            complete = false;
                             break;
                         };
                         // `c_first c_last w`: clamp the range to the CID space (at most 65 536
@@ -3197,7 +3201,6 @@ fn build_spans(run: &[PositionedGlyph]) -> Vec<PdfSourceSpan> {
             {
                 last.glyph_end = addr.glyph_end;
                 last.expected_text.push_str(&glyph.unicode);
-                last.expected_digest = expected_text_digest(&last.expected_text);
                 continue;
             }
         }
@@ -3209,8 +3212,12 @@ fn build_spans(run: &[PositionedGlyph]) -> Vec<PdfSourceSpan> {
             glyph_start: addr.glyph_start,
             glyph_end: addr.glyph_end,
             expected_text: glyph.unicode.clone(),
-            expected_digest: expected_text_digest(&glyph.unicode),
+            expected_digest: String::new(),
         });
+    }
+    // Hashed once per span: hashing while merging would cost the square of a long run.
+    for span in &mut spans {
+        span.expected_digest = expected_text_digest(&span.expected_text);
     }
     spans
 }
@@ -4754,6 +4761,26 @@ mod tests {
             60_000,
             "the CIDs 0..60000 are the only ones in the array"
         );
+    }
+
+    #[test]
+    fn a_malformed_w_entry_makes_the_widths_incomplete() {
+        // `2 /Bad` is not a range: the widths after it are dropped, so the table is not complete.
+        let doc = Document::with_version("1.7");
+        let font = cid_font_with_w(vec![
+            Object::Integer(1),
+            Object::Array(vec![Object::Integer(500)]),
+            Object::Integer(2),
+            Object::Name(b"Bad".to_vec()),
+            Object::Integer(3),
+            Object::Integer(4),
+            Object::Integer(600),
+        ]);
+        let (_, widths, complete, _) =
+            parse_cid_widths_within(&doc, &font, MAX_CID_WIDTH_ASSIGNMENTS);
+        assert!(!complete);
+        assert_eq!(widths.get(&1), Some(&500.0));
+        assert!(!widths.contains_key(&3));
     }
 
     #[test]
