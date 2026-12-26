@@ -30,19 +30,28 @@ impl AttestationInputs {
     /// Storage validates a 64-character lowercase digest, so truncation would
     /// make every qualification result impossible to persist.
     pub fn address(&self) -> String {
-        let canonical = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        let fields: [&str; 10] = [
             self.provider_id.as_str(),
-            self.executable_sha256,
-            self.binary_version,
-            self.protocol_version,
-            self.profile_hash,
-            self.policy_hash,
-            self.tool_schema_hash,
-            self.operating_system,
-            self.architecture,
+            self.executable_sha256.as_str(),
+            self.binary_version.as_str(),
+            self.protocol_version.as_str(),
+            self.profile_hash.as_str(),
+            self.policy_hash.as_str(),
+            self.tool_schema_hash.as_str(),
+            self.operating_system.as_str(),
+            self.architecture.as_str(),
             self.isolation_mode.label(),
-        );
+        ];
+        // Pipe-free inputs keep their existing addresses; a '|' inside a field gets length prefixes.
+        let canonical = if fields.iter().any(|field| field.contains('|')) {
+            fields
+                .iter()
+                .map(|field| format!("{}|{}", field.len(), field))
+                .collect::<Vec<_>>()
+                .join("|")
+        } else {
+            fields.join("|")
+        };
         let mut h = rightkit_fs::digest::Sha256Hasher::new();
         h.update(canonical.as_bytes());
         let digest = h.finalize_bytes();
@@ -113,5 +122,16 @@ mod tests {
         let mut other2 = sample_inputs();
         other2.isolation_mode = HarnessIsolationMode::NativeReadOnlyCompatibility;
         assert_ne!(sample_inputs().address(), other2.address());
+    }
+
+    #[test]
+    fn address_does_not_move_across_a_pipe_in_a_field() {
+        let mut a = sample_inputs();
+        a.binary_version = "0.1.0|acp/1".into();
+        a.protocol_version = "x".into();
+        let mut b = sample_inputs();
+        b.binary_version = "0.1.0".into();
+        b.protocol_version = "acp/1|x".into();
+        assert_ne!(a.address(), b.address());
     }
 }

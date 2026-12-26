@@ -2,6 +2,10 @@
 
 ## 0.4.1 (unpublished)
 
+- Fixed (not compiled): an attestation address with a `|` inside one of its fields no longer equals another input's address. Addresses for inputs without `|` are unchanged. Not compiled.
+- Changed (not compiled): a `CliProviderId` read from data is refused unless it is 1-64 ASCII letters, digits, `-`, `_` or `.`; unknown but well-formed ids still load. Not compiled.
+- **Breaking:** `RejectedHintReason` has a new variant `NotInRegistry`; an unregistered provider reports it instead of `NotInAllowedSet`. Not compiled.
+
 - Security (not compiled): a profile label is checked when a profile is read; only an `allow_*` answer approves; a Claude tool rule cannot be an option of the program.
 - Security (not compiled): a Claude launch passes `--setting-sources ""` unless the host names sources, and the delegation policy refuses a launch without it. The CLI's default loads the project's own settings, hooks included. A host that relied on the user's own Claude settings must now name the source (`setting_sources: ["user"]`).
 

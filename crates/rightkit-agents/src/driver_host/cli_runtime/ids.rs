@@ -26,9 +26,29 @@ use serde::{Deserialize, Serialize};
 /// A vendor CLI identifier. Persisted as a string so future providers
 /// (for example GitHub Copilot CLI) can be added without a schema
 /// migration.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct CliProviderId(String);
+
+impl<'de> Deserialize<'de> for CliProviderId {
+    /// Unknown but well-formed ids are kept; only the shape of the text is checked, since it
+    /// names profiles and adapter lookups.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        let well_formed = !value.is_empty()
+            && value.len() <= 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+        if well_formed {
+            Ok(Self(value))
+        } else {
+            Err(<D::Error as serde::de::Error>::custom(
+                "invalid CLI provider id: 1-64 ASCII letters, digits, '-', '_' or '.'",
+            ))
+        }
+    }
+}
 
 impl CliProviderId {
     pub fn new(value: impl Into<String>) -> Self {
@@ -413,5 +433,18 @@ impl HarnessAttestation {
     /// mandatory probe disqualifies the provider outright.
     pub fn passed(&self) -> bool {
         self.failed_probes.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod provider_id_tests {
+    use super::CliProviderId;
+
+    #[test]
+    fn provider_id_refuses_separators_and_spaces_on_deserialize() {
+        assert!(serde_json::from_str::<CliProviderId>("\"a/b c\"").is_err());
+        assert!(serde_json::from_str::<CliProviderId>("\"\"").is_err());
+        let kept: CliProviderId = serde_json::from_str("\"some-new-cli\"").unwrap();
+        assert_eq!(kept.as_str(), "some-new-cli");
     }
 }

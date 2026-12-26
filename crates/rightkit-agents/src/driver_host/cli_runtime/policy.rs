@@ -117,6 +117,7 @@ pub struct RejectedRuntimeHint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectedHintReason {
+    NotInRegistry,
     NotInAllowedSet,
     NotReady,
     HintsDisabled,
@@ -449,7 +450,7 @@ fn reject_or_honor(
     if !registered.contains(provider_id) {
         let hint = RejectedRuntimeHint {
             requested: provider_id.clone(),
-            reason: RejectedHintReason::NotInAllowedSet,
+            reason: RejectedHintReason::NotInRegistry,
         };
         return Err(DelegationError::PolicyRejection {
             reason: format!(
@@ -758,5 +759,23 @@ mod tests {
             .expect_err("codex is registered but not allowed; must reject");
         assert!(matches!(error, DelegationError::PolicyRejection { .. }));
         assert!(error.to_string().contains("allowed_child_providers"));
+    }
+
+    #[test]
+    fn unregistered_provider_is_reported_as_not_in_registry() {
+        let policy = claude_root_policy();
+        let registered = claude_codex_registered();
+        let request = DelegateTaskRequest {
+            parent_kind: AgentKind::Root,
+            requested: Some(RequestedRuntime {
+                provider_id: CliProviderId::new("unlisted-provider"),
+                model_id: None,
+                account_profile_id: "unlisted-provider/default".into(),
+            }),
+            user_instruction: None,
+        };
+        let error = resolve_child_runtime(&request, &policy, &registered)
+            .expect_err("unlisted provider must be rejected");
+        assert!(error.to_string().contains("NotInRegistry"));
     }
 }
