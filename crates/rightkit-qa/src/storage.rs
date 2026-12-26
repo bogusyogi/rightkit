@@ -253,7 +253,7 @@ pub fn set_run_outcome(run_root: &Path, outcome: RunOutcome) -> Result<()> {
 }
 
 pub fn finish(run: &ManagedRun) -> Result<RunMarker> {
-    let mut marker = read_marker(&run.root.join(RUN_MARKER))
+    let marker = read_marker(&run.root.join(RUN_MARKER))
         .ok_or_else(|| crate::util::Error("QA run marker is missing or malformed".into()))?;
     if let Some(home) = owned_app_root(&run.root, &marker)? {
         for name in ["evidence", "captures"] {
@@ -274,11 +274,14 @@ pub fn finish(run: &ManagedRun) -> Result<RunMarker> {
             }
         }
     }
-    marker.owner_pid = 0;
-    marker.lease_until = 0;
-    marker.completed_at = Some(now_ms());
-    write_marker(&run.root, &marker)?;
-    Ok(marker)
+    // Re-read: a keep or outcome change made while the evidence was copied must survive this write.
+    let mut latest = read_marker(&run.root.join(RUN_MARKER))
+        .ok_or_else(|| crate::util::Error("QA run marker is missing or malformed".into()))?;
+    latest.owner_pid = 0;
+    latest.lease_until = 0;
+    latest.completed_at = Some(now_ms());
+    write_marker(&run.root, &latest)?;
+    Ok(latest)
 }
 
 /// Use short internal temp paths on macOS: launchd needs internal storage &
@@ -1722,6 +1725,24 @@ impl Drop for LockGuard {
     }
 }
 
+/// Whether the lock directory at `lock` belongs to a dead owner, or has no owner file and is old.
+fn lock_abandoned(lock: &Path) -> bool {
+    let pid = fs::read_to_string(lock.join("owner.json"))
+        .ok()
+        .and_then(|x| serde_json::from_str::<serde_json::Value>(&x).ok())
+        .and_then(|x| x.get("pid").and_then(|v| v.as_u64()))
+        .and_then(|x| u32::try_from(x).ok())
+        .filter(|p| *p > 0);
+    match pid {
+        Some(pid) => !pid_live(pid),
+        None => fs::metadata(lock)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= OWNERLESS_LOCK_GRACE),
+    }
+}
+
 /// Take the lock, waiting up to `wait`. `None` means a live owner still held it.
 /// A lock whose owner process is dead, or that never got an owner file, is recovered.
 pub(crate) fn try_lock(app_root: &Path, wait: Duration) -> Result<Option<LockGuard>> {
@@ -1743,22 +1764,21 @@ pub(crate) fn try_lock(app_root: &Path, wait: Duration) -> Result<Option<LockGua
                 return Ok(Some(guard));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let pid = fs::read_to_string(&owner)
-                    .ok()
-                    .and_then(|x| serde_json::from_str::<serde_json::Value>(&x).ok())
-                    .and_then(|x| x.get("pid").and_then(|v| v.as_u64()))
-                    .and_then(|x| u32::try_from(x).ok())
-                    .filter(|p| *p > 0);
-                let abandoned = match pid {
-                    Some(pid) => !pid_live(pid),
-                    None => fs::metadata(&lock)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age >= OWNERLESS_LOCK_GRACE),
-                };
-                if abandoned {
-                    let _ = fs::remove_dir_all(&lock);
+                if lock_abandoned(&lock) {
+                    // Move the stale lock aside and judge what was moved: a fresh lock another
+                    // starter created meanwhile is put back, never removed.
+                    let aside = app_root.join(format!(
+                        ".retention-lock-stale-{}-{}",
+                        std::process::id(),
+                        now_ms()
+                    ));
+                    if fs::rename(&lock, &aside).is_ok() {
+                        if lock_abandoned(&aside) {
+                            let _ = fs::remove_dir_all(&aside);
+                        } else {
+                            let _ = fs::rename(&aside, &lock);
+                        }
+                    }
                     continue;
                 }
                 if std::time::Instant::now() >= deadline {

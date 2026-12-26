@@ -44,6 +44,7 @@ use super::build_record::{
     self, ArtifactSpec, BuildPlan, BuildRecord, CurrentInputs, MarkerPolicy, RawBuild,
     RecordRequest, BUILD_RECORD_FILE, STORE_DIR,
 };
+use super::manifest::wild_match;
 use super::manifest::{
     self, AdapterDecl, ArtifactRef, Journey, Manifest, MANIFEST_FILE, PLATFORMS, TIERS,
 };
@@ -1235,15 +1236,6 @@ fn last_env<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
             }
         })
         .map(|(_, v)| v.as_str())
-}
-
-fn wild_match(p: &[u8], t: &[u8]) -> bool {
-    match p.split_first() {
-        None => t.is_empty(),
-        Some((b'*', rest)) => (0..=t.len()).any(|i| wild_match(rest, &t[i..])),
-        Some((b'?', rest)) => !t.is_empty() && wild_match(rest, &t[1..]),
-        Some((c, rest)) => t.first() == Some(c) && wild_match(rest, &t[1..]),
-    }
 }
 
 fn files_matching(dir: &Path, pattern: &str) -> Vec<PathBuf> {

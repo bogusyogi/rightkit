@@ -1060,7 +1060,18 @@ pub fn committed_at_head(file: &Path) -> Result<bool> {
     let out = cmd
         .output()
         .map_err(|e| Error(format!("cannot run git cat-file: {e}")))?;
-    Ok(out.status.success())
+    if !out.status.success() {
+        return Ok(false);
+    }
+    // The bytes that run are the committed bytes: the working file, after git's clean filter, must hash to the blob.
+    let Some(text) = name.to_str() else {
+        return Ok(false);
+    };
+    let spec = format!("HEAD:./{text}");
+    let path_arg = format!("--path={text}");
+    let committed = git_text(dir, &["rev-parse", spec.as_str()]);
+    let working = git_text(dir, &["hash-object", path_arg.as_str(), "--", text]);
+    Ok(matches!((committed, working), (Ok(a), Ok(b)) if a == b))
 }
 
 fn diff_digest(top: &Path) -> Result<String> {
@@ -1875,5 +1886,59 @@ impl BuildRecord {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod committed_at_head_tests {
+    use super::committed_at_head;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ran = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ran, "git {args:?} failed");
+    }
+
+    #[test]
+    fn an_edited_committed_file_is_not_committed() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("rk-committed-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("test directory");
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "qa@example.invalid"]);
+        git(&dir, &["config", "user.name", "qa"]);
+        let file = dir.join("scenario.json");
+        std::fs::write(&file, b"{\"step\":1}").expect("write scenario");
+        git(&dir, &["add", "scenario.json"]);
+        git(
+            &dir,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "scenario",
+            ],
+        );
+        let before = committed_at_head(&file).unwrap_or(false);
+        std::fs::write(&file, b"{\"step\":2}").expect("edit scenario");
+        let after = committed_at_head(&file).unwrap_or(true);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(before, "the committed file must be committed");
+        assert!(
+            !after,
+            "an edited committed file must not count as committed"
+        );
     }
 }

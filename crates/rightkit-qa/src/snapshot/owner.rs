@@ -418,6 +418,8 @@ fn operate_with<T>(
     }
     let token_file = owner.token_file.as_ref().unwrap();
     let auth = token::write_file(token_file)?;
+    // Removes the bearer token on every path out of the start, including an early error below.
+    let _token_guard = TokenFile(token_file.as_path());
     // The owner's stderr goes to an owner-only file beside the token (the snapshot directory is private): the owner mode prints only its
     // own redacted refusal lines (no panic text, no payload), and a launch that ends before authenticated health is otherwise unexplained.
     let stderr_file = token_file.with_file_name(OWNER_STDERR_FILE);
@@ -463,8 +465,16 @@ fn operate_with<T>(
     } else {
         result
     };
-    let _ = fs::remove_file(token_file);
     result
+}
+
+/// Deletes the owner token file when dropped.
+struct TokenFile<'a>(&'a std::path::Path);
+
+impl Drop for TokenFile<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0);
+    }
 }
 
 #[cfg(test)]

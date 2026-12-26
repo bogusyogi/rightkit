@@ -100,6 +100,16 @@ fn is_cli_log(path: &Path) -> bool {
         .is_some_and(|n| n.ends_with("-cli.log") || (n.contains("-seed-") && n.ends_with(".log")))
 }
 
+/// Every string value inside `value`, unescaped, appended to `out`.
+fn string_leaves(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(items) => items.iter().for_each(|v| string_leaves(v, out)),
+        serde_json::Value::Object(map) => map.values().for_each(|v| string_leaves(v, out)),
+        _ => {}
+    }
+}
+
 /// The first form of `secret` found in `haystack`, limited to the `wanted` groups. The encodings,
 /// including the base64 forms at every stream alignment, come from [`secret_forms`]; the SHA-256
 /// digest is checked here.
@@ -182,11 +192,15 @@ pub(super) fn run_with(scope: &Scope, p: &Map<String, Value>) -> Result<Value> {
                 "secret_absent: no saved step result named `{name}`"
             ))
         })?;
-        let text = value.to_string();
-        if let Some(form) = leaked_form(text.as_bytes(), &needle, &wanted) {
-            return err(format!(
-                "the secret ({form} form) appears in the saved result `{name}`"
-            ));
+        // The JSON text escapes quotes and backslashes, so each string inside is searched too.
+        let mut texts = vec![value.to_string()];
+        string_leaves(value, &mut texts);
+        for text in &texts {
+            if let Some(form) = leaked_form(text.as_bytes(), &needle, &wanted) {
+                return err(format!(
+                    "the secret ({form} form) appears in the saved result `{name}`"
+                ));
+            }
         }
     }
 

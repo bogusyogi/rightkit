@@ -142,11 +142,30 @@ fn exchange(name: &str, saved: Option<&String>) -> Result<String> {
     let mut input = child.stdin.take().ok_or_else(failed)?;
     let sent = input.write_all(saved.map_or(&[][..], |s| s.as_bytes()));
     drop(input);
-    let output = child.wait_with_output().map_err(|_| failed())?;
-    let value = String::from_utf8(output.stdout).map_err(|_| failed())?;
+    // Bounded: a script that never ends is killed and the step fails, not left blocking the restore.
+    let mut stdout_pipe = child.stdout.take().ok_or_else(failed)?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout_pipe, &mut bytes);
+        bytes
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|_| failed())? {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failed());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let stdout = reader.join().unwrap_or_default();
+    let value = String::from_utf8(stdout).map_err(|_| failed())?;
     let value = value.trim();
     if sent.is_err()
-        || !output.status.success()
+        || !status.success()
         || value.is_empty()
         || (value != "absent" && base64_decode(value).is_none())
     {

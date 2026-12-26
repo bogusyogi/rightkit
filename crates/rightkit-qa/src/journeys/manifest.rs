@@ -942,14 +942,19 @@ fn collect_rust_sources(root: &Path, dir: &Path, out: &mut Vec<lint::SourceFile>
             }
             collect_rust_sources(root, &path, out)?;
         } else if name.ends_with(".rs") {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push(lint::SourceFile { path: rel, text });
-            }
+            // An unreadable source would be unlinted, so the check fails rather than skips it.
+            let text = std::fs::read_to_string(&path).map_err(|e| {
+                crate::util::Error(format!(
+                    "cannot read {} as UTF-8 source, so the static lint cannot check it: {e}",
+                    path.display()
+                ))
+            })?;
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push(lint::SourceFile { path: rel, text });
         }
     }
     Ok(())
@@ -1061,15 +1066,31 @@ fn scenario_files(root: &Path, entry: &str, what: &str, issues: &mut Vec<String>
         .collect()
 }
 
-/// `*` (any run of characters) and `?` (one character), matched over the whole name.
-fn wild_match(pat: &[u8], s: &[u8]) -> bool {
-    match (pat.first().copied(), s.first().copied()) {
-        (None, None) => true,
-        (Some(b'*'), _) => wild_match(&pat[1..], s) || (!s.is_empty() && wild_match(pat, &s[1..])),
-        (Some(b'?'), Some(_)) => wild_match(&pat[1..], &s[1..]),
-        (Some(p), Some(c)) if p == c => wild_match(&pat[1..], &s[1..]),
-        _ => false,
+/// `*` (any run of characters) and `?` (one character), matched over the whole name. Iterative
+/// with one backtrack point, so a pattern with many `*` takes polynomial time.
+pub(super) fn wild_match(pat: &[u8], s: &[u8]) -> bool {
+    let (mut p, mut i) = (0usize, 0usize);
+    // The last `*` seen, and the input position it currently absorbs up to.
+    let mut star: Option<(usize, usize)> = None;
+    while i < s.len() {
+        if p < pat.len() && pat[p] == b'*' {
+            star = Some((p, i));
+            p += 1;
+        } else if p < pat.len() && (pat[p] == b'?' || pat[p] == s[i]) {
+            p += 1;
+            i += 1;
+        } else if let Some((sp, si)) = star {
+            p = sp + 1;
+            i = si + 1;
+            star = Some((sp, si + 1));
+        } else {
+            return false;
+        }
     }
+    while p < pat.len() && pat[p] == b'*' {
+        p += 1;
+    }
+    p == pat.len()
 }
 
 /// Look up a journey by id.
@@ -1158,4 +1179,24 @@ pub fn canonical_json(v: &serde_json::Value) -> String {
 pub fn change_hash(id: &str, before: &serde_json::Value, after: &serde_json::Value) -> String {
     let v = serde_json::json!({"id": id, "before": before, "after": after});
     sha256_hex(canonical_json(&v).as_bytes())
+}
+
+#[cfg(test)]
+mod wild_match_tests {
+    use super::wild_match;
+
+    #[test]
+    fn globs_match_the_whole_name() {
+        assert!(wild_match(b"*", b""));
+        assert!(wild_match(b"*", b"anything"));
+        assert!(wild_match(b"a?c", b"abc"));
+        assert!(!wild_match(b"a?c", b"ac"));
+        assert!(wild_match(b"*a*b", b"xaxxb"));
+        assert!(wild_match(b"j*-*.rs", b"journey-7.rs"));
+        assert!(!wild_match(b"j*.rs", b"journey.rs.bak"));
+        assert!(!wild_match(
+            b"*a*a*b",
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ));
+    }
 }

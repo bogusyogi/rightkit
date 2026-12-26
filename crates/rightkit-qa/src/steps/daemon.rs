@@ -302,6 +302,8 @@ fn launch(l: &Launch) -> Result<(Running, u16)> {
             .map_err(|e| Error(format!("create {}: {e}", path.display())))
     };
     let stderr = open(&stderr_log)?;
+    // Opened before the daemon starts: a daemon whose stdout cannot be logged is not started.
+    let stdout_file = open(&stdout_log)?;
     let mut cmd = Command::new(&l.engine.binary);
     cmd.args(l.argv);
     for name in l.env_remove {
@@ -334,13 +336,8 @@ fn launch(l: &Launch) -> Result<(Running, u16)> {
     // scenario, a closed pipe cannot make the engine's later print panic, and every byte reaches the
     // log whether or not a step reads the lines.
     let (sender, lines) = channel::<String>();
-    let log_path = stdout_log.clone();
     std::thread::spawn(move || {
-        let mut log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-            .ok();
+        let mut log = Some(stdout_file);
         let mut reader = BufReader::new(stdout);
         loop {
             let mut raw = Vec::new();

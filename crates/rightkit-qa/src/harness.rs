@@ -673,6 +673,18 @@ impl Harness {
         started: Instant,
     ) {
         let ms = started.elapsed().as_millis() as u64;
+        details["ms"] = json!(ms);
+        details["tier"] = json!(tier);
+        let evidence = dir.join("evidence.json");
+        let written = self.write_bundle(name, status, details.clone(), arts, &evidence);
+        // A pass whose evidence bundle cannot be written is not a pass: nothing can re-check it.
+        let status = match (status, &written) {
+            (CheckStatus::Passed, Err(e)) => {
+                println!("{} evidence for {name} not written: {e}", self.prefix);
+                CheckStatus::Failed
+            }
+            _ => status,
+        };
         match status {
             CheckStatus::Passed => self.ran.store(true, Ordering::Release),
             CheckStatus::Failed => {
@@ -700,13 +712,6 @@ impl Harness {
         match &reason {
             Some(r) => println!("{} {word} {name}: {r}", self.prefix),
             None => println!("{} {word} {name} ({ms} ms)", self.prefix),
-        }
-        details["ms"] = json!(ms);
-        details["tier"] = json!(tier);
-        let evidence = dir.join("evidence.json");
-        let written = self.write_bundle(name, status, details, arts, &evidence);
-        if let Err(e) = &written {
-            println!("{} evidence for {name} not written: {e}", self.prefix);
         }
         let line = json!({
             "name": name, "tier": tier, "status": status, "reason": reason, "ms": ms,
@@ -889,4 +894,40 @@ pub fn read_summary(evidence_root: &Path) -> Result<Vec<Value>> {
         .filter(|l| !l.trim().is_empty())
         .map(|l| Ok(serde_json::from_str(l)?))
         .collect()
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_whose_evidence_cannot_be_written_fails_the_run() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("rk-finish-{}-{nanos}", std::process::id()));
+        let dir = base.join("check");
+        // A directory where the bundle file goes makes the bundle write fail.
+        fs::create_dir_all(dir.join("evidence.json")).expect("test directory");
+        let harness = Harness::with_parts_in_managed_root(
+            "finish-test",
+            base.clone(),
+            Settings::from_pairs(Vec::<(String, String)>::new()),
+            base.join("managed"),
+        );
+        harness.finish(
+            "check",
+            "tier",
+            &dir,
+            CheckStatus::Passed,
+            json!({}),
+            &[],
+            Instant::now(),
+        );
+        let failed = harness.failed.load(Ordering::Acquire);
+        drop(harness);
+        let _ = fs::remove_dir_all(&base);
+        assert!(failed, "a pass without its evidence must fail the run");
+    }
 }

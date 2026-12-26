@@ -792,7 +792,18 @@ fn env_key_issues(keys: &[String], switches: Option<&str>) -> Vec<String> {
 /// against `switches.json`. For an input with none of those, the result equals [`validate`].
 pub fn validate_app(input: &AppContract) -> Vec<String> {
     let mut issues = validate(&input.contract);
-    let conf: Option<Value> = input.tauri_conf.and_then(|t| serde_json::from_str(t).ok());
+    let conf: Option<Value> = match input.tauri_conf {
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value) => Some(value),
+            Err(e) => {
+                issues.push(format!(
+                    "tauri.conf.json does not parse as JSON, so its devUrl, custom-protocol and window label cannot be checked: {e}"
+                ));
+                None
+            }
+        },
+        None => None,
+    };
     let dev_url = conf.as_ref().and_then(dev_url_of);
     if let Some(url) = &dev_url {
         issues.extend(custom_protocol_issue(input.contract.cargo_toml, url));
@@ -999,6 +1010,29 @@ rightkit-qa = { version = "0.10", features = ["control"] }
             issues
                 .iter()
                 .any(|issue| issue.contains("must be optional")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn a_tauri_conf_that_does_not_parse_is_an_issue_not_a_pass() {
+        let scripts = BTreeMap::new();
+        let env: Vec<String> = Vec::new();
+        let input = AppContract {
+            contract: ContractInput {
+                cargo_toml: ONE_BUILD_CARGO,
+                rust_source: "fn run() { rightkit_control::serve(); }",
+                package_scripts: &scripts,
+                backend: Backend::Control,
+            },
+            tauri_conf: Some(r#"{ "build": { "devUrl": "http://localhost:1420", } }"#),
+            declared_window_label: None,
+            declared_env_keys: &env,
+            switches: None,
+        };
+        let issues = validate_app(&input);
+        assert!(
+            issues.iter().any(|issue| issue.contains("tauri.conf.json")),
             "{issues:?}"
         );
     }

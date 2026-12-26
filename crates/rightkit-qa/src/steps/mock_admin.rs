@@ -64,6 +64,12 @@ pub(super) fn run_with(port: u16, p: &Map<String, Value>) -> Result<Value> {
         &["id", "method", "path", "body", "timeout_s"],
     )?;
     let method = text(p, "method")?.unwrap_or_else(|| "GET".to_string());
+    // The method is written into the request line, so it must not carry a space or a line break.
+    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+        return err(format!(
+            "mock_admin `method` {method} must be upper-case letters"
+        ));
+    }
     let path = required(p, "mock_admin", "path")?;
     if !path.starts_with("/__admin/")
         || path.contains("..")
@@ -89,4 +95,22 @@ pub(super) fn run_with(port: u16, p: &Map<String, Value>) -> Result<Value> {
     )?;
     let parsed = serde_json::from_str::<Value>(response.text().trim()).unwrap_or(Value::Null);
     Ok(json!({ "status": response.status, "json": parsed }))
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::run_with;
+    use serde_json::{json, Map, Value};
+
+    #[test]
+    fn a_method_with_a_line_break_is_refused_before_anything_is_sent() {
+        let p: Map<String, Value> = json!({
+            "method": "GET /__admin/x HTTP/1.1",
+            "path": "/__admin/x"
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(run_with(9, &p).is_err());
+    }
 }

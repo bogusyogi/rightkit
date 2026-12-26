@@ -100,6 +100,25 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The length of `bytes` without a trailing UTF-8 sequence that its next bytes still complete.
+fn complete_utf8_len(bytes: &[u8]) -> usize {
+    let n = bytes.len();
+    for back in 1..=n.min(3) {
+        let b = bytes[n - back];
+        if (b & 0xC0) == 0x80 {
+            continue;
+        }
+        let need = match b {
+            0xF0..=0xFF => 4,
+            0xE0..=0xEF => 3,
+            0xC0..=0xDF => 2,
+            _ => 1,
+        };
+        return if need > back { n - back } else { n };
+    }
+    n
+}
+
 struct Held {
     label: String,
     pid: u32,
@@ -501,12 +520,16 @@ impl Held {
                     }
                 }
                 "any" if !self.pending.is_empty() => {
-                    let all = std::mem::take(&mut self.pending);
-                    return Ok(json!({
-                        "text": String::from_utf8_lossy(&all),
-                        "eof": false,
-                        "timed_out": false
-                    }));
+                    // A character split across two reads waits for its remaining bytes.
+                    let keep = complete_utf8_len(&self.pending);
+                    if keep > 0 {
+                        let all: Vec<u8> = self.pending.drain(..keep).collect();
+                        return Ok(json!({
+                            "text": String::from_utf8_lossy(&all),
+                            "eof": false,
+                            "timed_out": false
+                        }));
+                    }
                 }
                 _ => {}
             }
@@ -609,4 +632,30 @@ impl Held {
 /// The path text a spawn result reports for a log, for tests and callers that read it back.
 pub fn log_path(value: &Value, key: &str) -> Option<PathBuf> {
     value.get(key).and_then(Value::as_str).map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod utf8_split_tests {
+    use super::*;
+
+    #[test]
+    fn a_character_split_across_reads_is_handed_over_whole() {
+        let (sender, receiver) = channel::<Vec<u8>>();
+        let mut held = Held {
+            label: "test".into(),
+            pid: 0,
+            owned: None,
+            stdin: None,
+            out: Some(receiver),
+            pending: Vec::new(),
+            eof: false,
+            exit: None,
+        };
+        sender.send(vec![0xC3]).expect("first chunk");
+        sender.send(vec![0xA9]).expect("second chunk");
+        let request = json!({ "until": "any", "timeout_ms": 2000 });
+        let request = request.as_object().cloned().unwrap_or_default();
+        let reply = held.read(&request).expect("read");
+        assert_eq!(reply["text"], "\u{e9}");
+    }
 }

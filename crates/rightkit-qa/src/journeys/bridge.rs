@@ -194,7 +194,7 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 }
 
 /// Strict `YYYY-MM-DD` with a real calendar day.
-fn parse_day(text: &str) -> Result<(u32, u32, u32)> {
+pub(super) fn parse_day(text: &str) -> Result<(u32, u32, u32)> {
     let shape = text.len() == 10
         && text.bytes().enumerate().all(|(i, c)| {
             if i == 4 || i == 7 {

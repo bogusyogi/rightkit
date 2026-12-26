@@ -2,6 +2,24 @@
 
 ## 0.11.1
 
+- Fix: a `tauri.conf.json` that does not parse is a contract issue, not a silent pass. Not compiled.
+- Fix: a pass whose evidence bundle cannot be written is recorded as a failure. Not compiled.
+- Fix: a committed scenario edited in the work tree is not committed; its bytes must hash to HEAD. Not compiled.
+- Fix: `lint::is_iso_date` refuses a day past the end of its month, as the bridge does. Not compiled.
+- Fix: a `.rs` file that cannot be read fails `journeys check` instead of being skipped. Not compiled.
+- Fix: journey globs use one linear-time matcher in `run` and `manifest`. Not compiled.
+- Fix: an unreadable scenario directory fails discovery. Not compiled.
+- Fix: capture names (`ui_screenshot`, `ui_focus_ring`) must be plain file names. Not compiled.
+- Fix: `ui_eval_in_frame` refuses a frame entry that is not a non-negative integer. Not compiled.
+- Fix: a schema-1 marker's snapshot location is checked before its early return. Not compiled.
+- Fix: the owner token file is removed on every path out of an owner start. Not compiled.
+- Fix: the preference exchange is bounded to 60 s. Not compiled.
+- Fix: the daemon's stdout log is opened before the daemon starts. Not compiled.
+- Fix: `engine_log` and `secret_absent` also find a secret in its JSON-escaped form. Not compiled.
+- Fix: `mock_admin` refuses a method that is not upper-case letters. Not compiled.
+- Fix: a plugin read keeps a UTF-8 character split across pipe reads until it is whole. Not compiled.
+- Fix: `finish` re-reads the run marker before its final write, and a stale retention lock is moved aside before it is judged. Not compiled.
+
 ## 0.11.0
 - Fix, not compiled or run: the Windows `models-cache` is rebuilt when the store changed under the same names or the app under test wrote into the cache (`models-cache.key` records both).
 - Security, not compiled or run: `LoopbackOrigin::parse` reads the origin with the `url` crate (new dependency of `browser`).
