@@ -45,6 +45,9 @@ function scrollIntoViewIfNeeded(el: HTMLElement): void {
 export function useVisualLineNavigation({ pagesContainerRef }: VisualLineNavigationOptions) {
   const stickyXRef = useRef<number | null>(null);
   const lastVisualLineIndexRef = useRef<number>(-1);
+  // What this handler last left. The line and column it remembers hold only while the selection and
+  // the document are still that: a click, an edit or an undo moves the caret with no key seen here.
+  const leftRef = useRef<{ doc: unknown; head: number } | null>(null);
 
   /**
    * Get the client X coordinate of the caret at a PM position.
@@ -263,11 +266,16 @@ export function useVisualLineNavigation({ pagesContainerRef }: VisualLineNavigat
       );
       if (allLines.length === 0) return false;
 
-      const { from, anchor } = view.state.selection;
+      const { head, anchor } = view.state.selection;
+      const left = leftRef.current;
+      if (!left || left.doc !== view.state.doc || left.head !== head) {
+        stickyXRef.current = null;
+        lastVisualLineIndexRef.current = -1;
+      }
 
       // Set sticky X from current caret position if not already set
       if (stickyXRef.current === null) {
-        const clientX = getCaretClientX(from);
+        const clientX = getCaretClientX(head);
         if (clientX === null) return false;
         stickyXRef.current = clientX;
       }
@@ -277,7 +285,7 @@ export function useVisualLineNavigation({ pagesContainerRef }: VisualLineNavigat
       if (lastVisualLineIndexRef.current >= 0 && lastVisualLineIndexRef.current < allLines.length) {
         currentIndex = lastVisualLineIndexRef.current;
       } else {
-        const currentLine = findLineElementAtPosition(from);
+        const currentLine = findLineElementAtPosition(head);
         if (!currentLine) return false;
         currentIndex = allLines.indexOf(currentLine);
         if (currentIndex === -1) return false;
@@ -315,6 +323,8 @@ export function useVisualLineNavigation({ pagesContainerRef }: VisualLineNavigat
           : TextSelection.near($newPos);
         dispatch(state.tr.setSelection(sel));
       }
+
+      leftRef.current = { doc: view.state.doc, head: view.state.selection.head };
 
       // Scroll the target line into view so the cursor stays visible across pages
       scrollIntoViewIfNeeded(targetLine);
