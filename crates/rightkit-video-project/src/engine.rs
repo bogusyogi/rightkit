@@ -523,6 +523,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_project_font_on_a_network_path_is_refused_before_it_is_looked_at() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join("settings.json"),
+            r#"{"font":"//192.0.2.1/share/a.ttf","font_blake3":"00"}"#,
+        )
+        .unwrap();
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-font").unwrap();
+        let env = Env::new("linux", None, suite.app_root("app").unwrap(), None);
+        let error = project_font(&env, temp.path()).unwrap_err();
+        assert!(error.to_string().contains("network path"), "{error}");
+    }
+
+    #[test]
     fn a_cancel_needs_a_job_and_says_whether_it_was_running() {
         let reply = cancel_job(&json!({"job": "r1"}), |job| job == "r1").expect("a reply");
         assert_eq!(reply, json!({"job": "r1", "cancelled": true}));
