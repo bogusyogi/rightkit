@@ -68,6 +68,7 @@ mod onnx_beam;
 mod model_unified;
 mod nemotron;
 pub mod platform;
+pub mod static_ort;
 // HF tokenizer users (CTC, EOU, Cohere, Whisper CoreML) are gated behind the
 // `whisper-tokenizers` feature so the Parakeet CoreML / ONNX TDT paths build
 // without the tokenizers C dependency.

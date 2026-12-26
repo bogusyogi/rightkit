@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::io::AsyncReadExt;
 
-use crate::api::{lock_recover, parse_workspace_trust_label, DaemonState};
+use crate::api::DaemonState;
 use crate::api_permissions::enforce_trusted_source_authority;
 
 pub fn environments_routes() -> Router<DaemonState> {
@@ -1177,9 +1177,18 @@ pub(crate) async fn run_managed_process_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<ManagedProcessOutput, String> {
     use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchContext};
-    let adapter = crate::main_runtime::governed_child_process_launcher()
+    // An agent in the workspace can replace the folder with a link at any moment. Resolved once, the
+    // working directory and the sandbox stay with the same folder, and a later link is refused.
+    let workspace = rightkit_fs::canonicalize_plain(workspace_root)
+        .map_err(|error| format!("managed process workspace {workspace_root}: {error}"))?;
+    let workspace_root = workspace.to_string_lossy();
+    let sandbox_root = managed_sandbox_root(&workspace_root);
+    let mut folders = vec![std::path::PathBuf::from(&sandbox_root)];
+    if !workspace.starts_with(&sandbox_root) {
+        folders.push(workspace.clone());
+    }
+    let adapter = crate::main_runtime::governed_child_process_launcher_settled(folders, None)
         .map_err(|error| format!("managed process launch policy unavailable: {error}"))?;
-    let sandbox_root = managed_sandbox_root(workspace_root);
     let mut child = adapter
         .spawn(CommandLaunchSpec {
             program: program.to_string(),
@@ -1258,14 +1267,7 @@ fn state_workspace_trust(state: &DaemonState, workspace_root: &str) -> Environme
             rightkit_agent_policy::WorkspaceTrust::Untrusted => EnvironmentTrustLevel::Untrusted,
         };
     }
-    // Rule 60: the nearest recorded ancestor decides.
-    let trust = {
-        let store = lock_recover(&state.workspace_trust_store, "state.workspace_trust_store");
-        rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
-            .and_then(|record| parse_workspace_trust_label(&record.trust))
-    }
-    .unwrap_or(rightkit_agent_policy::WorkspaceTrust::Untrusted);
-    match trust {
+    match state.workspace_trust_for(workspace_root) {
         rightkit_agent_policy::WorkspaceTrust::Trusted => EnvironmentTrustLevel::Trusted,
         rightkit_agent_policy::WorkspaceTrust::Sandboxed => EnvironmentTrustLevel::Sandboxed,
         rightkit_agent_policy::WorkspaceTrust::Locked => EnvironmentTrustLevel::Locked,
@@ -1495,4 +1497,37 @@ fn now_iso() -> String {
         .map(|d| d.as_secs())
         .unwrap_or_default();
     format!("unix:{secs}")
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn an_environment_reads_the_trust_file_again() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let root = scratch.path().canonicalize().expect("canonical");
+        let root = root.to_str().expect("utf-8 path");
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.workspace_trust_store_path = scratch.path().join("workspace-trust.json");
+        crate::api_stores::upsert_workspace_trust_record(
+            &state.workspace_trust_store_path,
+            crate::api::workspace_trust_key(root),
+            crate::api_stores::WorkspaceTrustRecord {
+                trust: "trusted".to_string(),
+                approved_by: Some("user".to_string()),
+                updated_at: String::new(),
+            },
+        )
+        .expect("write store");
+        assert_eq!(
+            state_workspace_trust(&state, root),
+            EnvironmentTrustLevel::Trusted
+        );
+        std::fs::remove_file(&state.workspace_trust_store_path).expect("remove");
+        assert_eq!(
+            state_workspace_trust(&state, root),
+            EnvironmentTrustLevel::Untrusted
+        );
+    }
 }

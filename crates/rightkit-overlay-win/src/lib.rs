@@ -70,7 +70,6 @@ mod geometry;
 mod hover;
 mod paint;
 mod path;
-mod squircle;
 mod text;
 mod window;
 
@@ -85,6 +84,8 @@ pub mod display_color;
 pub mod icons;
 pub mod layer_cache;
 pub mod lease_banner;
+#[cfg(all(windows, feature = "takeover-loop"))]
+pub mod lease_runner;
 #[cfg(windows)]
 pub mod lease_window;
 pub mod raster;
@@ -94,8 +95,12 @@ pub mod splash_card;
 pub mod splash_progress;
 pub mod takeover_layout;
 pub mod takeover_request;
+#[cfg(all(windows, feature = "takeover-loop"))]
+pub mod takeover_runner;
 #[cfg(windows)]
 pub mod takeover_window;
+#[cfg(all(windows, feature = "uia"))]
+pub mod uia;
 
 pub use anim::{Animation, Easing, FrameInfo};
 pub use color::Rgba;

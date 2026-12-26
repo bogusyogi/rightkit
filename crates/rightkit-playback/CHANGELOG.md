@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 (unpublished)
+
+- The FFmpeg of `compatibility_copy` ends with the process that started it, also when that process is killed or quits without cleaning up (macOS and Linux; Windows already did). Test: `tests/killed_host.rs`.
+
 ## 0.3.2
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.3.1 requires 0.4.9. The 0.3.1 manifest on crates.io stays as published; this version carries the new requirements.

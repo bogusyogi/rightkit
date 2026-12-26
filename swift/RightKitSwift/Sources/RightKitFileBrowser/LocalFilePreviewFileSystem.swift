@@ -62,6 +62,17 @@ public actor LocalFilePreviewFileSystem: FilePreviewFileSystem {
         log = Logger(subsystem: logSubsystem, category: "file-preview")
     }
 
+    /// Where a host keeps `file`: under its folder in Application Support, or in the temporary directory when
+    /// there is none.
+    public static func cacheURL(appFolder: String, file: String) -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return support
+            .appendingPathComponent(appFolder, isDirectory: true)
+            .appendingPathComponent("FilePreview", isDirectory: true)
+            .appendingPathComponent(file, isDirectory: false)
+    }
+
     private struct Snapshot: Codable {
         var treeCache: [String: FileTreeResponse]
         var latestCache: [String: FileContentPayload]
@@ -124,7 +135,9 @@ public actor LocalFilePreviewFileSystem: FilePreviewFileSystem {
             throw FilePreviewError.staleRevision(expected: expected, actual: actual)
         }
         let data = Data(request.content.utf8)
-        guard data.count <= 2_000_000 else { throw FilePreviewError.fileTooLarge(limit: 2_000_000) }
+        guard data.count <= FilePreviewLimits.fileBytes else {
+            throw FilePreviewError.fileTooLarge(limit: FilePreviewLimits.fileBytes)
+        }
         do {
             try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
@@ -158,7 +171,7 @@ public actor LocalFilePreviewFileSystem: FilePreviewFileSystem {
     public func saveRevision(path: String, etag: String, content: String) async throws {
         loadPersistenceIfNeeded()
         var values = revisions[path, default: []]
-        guard !values.contains(where: { $0.etag == etag }) else { return }
+        values.removeAll { $0.etag == etag }
         values.insert(
             CachedFileRevision(
                 path: path,
@@ -168,7 +181,7 @@ public actor LocalFilePreviewFileSystem: FilePreviewFileSystem {
             ),
             at: 0
         )
-        revisions[path] = Array(values.prefix(20))
+        revisions[path] = Array(values.prefix(FilePreviewLimits.revisions))
         persist()
     }
 

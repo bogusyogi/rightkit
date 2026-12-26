@@ -27,7 +27,7 @@ vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
     fingerprint: { mtimeMs: 9, size: 12 },
   })),
   writeDocument: vi.fn(async () => "UTF-8"),
-  writeDocumentBytes: vi.fn(async () => {}),
+  writeDocumentBytes: vi.fn(async () => ({ sourceSha256: "written" })),
   saveFileDialog: vi.fn(async () => "D:\\docs\\saved.txt"),
   regrantSavedTarget: vi.fn(async (target: string) => target),
   fileFingerprint: vi.fn(async () => ({ mtimeMs: 2, size: 5 })),
@@ -159,6 +159,7 @@ describe("lifecycle routes — shared block-draft contract", () => {
           clearImageDirty,
           writeImagePayload,
           releaseReplacedBackingPath,
+          hasOpenEdits: () => false,
           withTabKey,
           blockDrafts: registry,
         });

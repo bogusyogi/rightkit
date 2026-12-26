@@ -106,7 +106,7 @@ pub fn upsert_account(conn: &Connection, email: &str) -> Result<(), String> {
     conn.execute(
         "INSERT INTO accounts(id, display_name, color, created_at)
          VALUES(?1, ?2, ?3, ?4)
-         ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name",
+         ON CONFLICT(id) DO NOTHING",
         rightkit_db::rusqlite::params![email, display, color, now_ms()],
     )
     .map_err(|e| format!("upsert account: {e}"))?;
@@ -207,7 +207,8 @@ pub fn set_thread_read(conn: &Connection, account_id: &str, thread_id: &str) -> 
         params![account_id, thread_id],
     )
     .map_err(|e| format!("mark thread read: {e}"))?;
-    Ok(())
+    // The UNREAD view lists by label, and a rollup rebuild reads the messages' labels.
+    local_drop_label(conn, account_id, thread_id, "UNREAD")
 }
 /// Mark every message in a thread unread (local state).
 pub fn set_thread_unread(
@@ -225,7 +226,7 @@ pub fn set_thread_unread(
         params![account_id, thread_id],
     )
     .map_err(|e| format!("mark thread unread: {e}"))?;
-    Ok(())
+    local_add_label(conn, account_id, thread_id, "UNREAD")
 }
 /// Marks a reply of a muted thread that Gmail has in the inbox and this store keeps out; the
 /// row's value is the thread id. `<prefix><account>:<message>`.
@@ -434,9 +435,14 @@ pub fn count_threads_with_label(
     label: &str,
 ) -> Result<i64, String> {
     conn.query_row(
-        "SELECT count(*) FROM thread_labels
-         WHERE label = ?1 AND (?2 IS NULL OR account_id = ?2)",
-        params![label, account],
+        "SELECT count(*) FROM thread_labels tl
+         WHERE tl.label = ?1 AND (?2 IS NULL OR tl.account_id = ?2)
+           AND NOT EXISTS(
+             SELECT 1 FROM snoozes s
+             WHERE s.account_id = tl.account_id AND s.thread_id = tl.thread_id
+               AND s.until_ms > ?3
+           )",
+        params![label, account, now_ms()],
         |r| r.get(0),
     )
     .map_err(|e| format!("count label: {e}"))
@@ -476,15 +482,19 @@ pub fn list_label_catalog(conn: &Connection, account_id: &str) -> Result<Vec<Lab
         conn,
         "SELECT l.id, l.name, l.type,
            (SELECT COUNT(*) FROM thread_labels tl
-              WHERE tl.account_id = l.account_id AND tl.label = l.id) AS total,
+              WHERE tl.account_id = l.account_id AND tl.label = l.id
+                AND NOT EXISTS(SELECT 1 FROM snoozes s WHERE s.account_id = tl.account_id
+                  AND s.thread_id = tl.thread_id AND s.until_ms > ?2)) AS total,
            (SELECT COUNT(*) FROM thread_labels tl
               JOIN threads t ON t.account_id = tl.account_id AND t.id = tl.thread_id
-              WHERE tl.account_id = l.account_id AND tl.label = l.id AND t.unread = 1) AS unread,
+              WHERE tl.account_id = l.account_id AND tl.label = l.id AND t.unread = 1
+                AND NOT EXISTS(SELECT 1 FROM snoozes s WHERE s.account_id = tl.account_id
+                  AND s.thread_id = tl.thread_id AND s.until_ms > ?2)) AS unread,
            l.color
          FROM labels l
          WHERE l.account_id = ?1
          ORDER BY l.name",
-        [account_id],
+        params![account_id, now_ms()],
         "label catalog",
         |r| {
             Ok(LabelRow {

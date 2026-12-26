@@ -29,6 +29,23 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
     #expect(try reopened.pending().isEmpty)
 }
 
+@Test func drainKeepsAStagedFileUntilTheHandlerHasStoredIt() throws {
+    let cfg = config()
+    let staged = cfg.rootOverride!.appendingPathComponent("shared.m4a")
+    try Data("audio".utf8).write(to: staged)
+    let queue = SharedImportQueue(configuration: cfg)
+    let payload = PendingSharePayload(text: nil, fileURL: staged.absoluteString, typeIdentifier: "public.audio")
+    try queue.enqueue(payload)
+
+    queue.drain(file: { _, _ in false }, text: { _ in true })
+    #expect(FileManager.default.fileExists(atPath: staged.path))
+    #expect(try queue.pending().map(\.id) == [payload.id])
+
+    queue.drain(file: { _, _ in true }, text: { _ in true })
+    #expect(!FileManager.default.fileExists(atPath: staged.path))
+    #expect(try queue.pending().isEmpty)
+}
+
 @Test func legacyDefaultsQueueMigratesOnceWithStableIdsAndCorruptFileIsNotSkipped() throws {
     let cfg = config(legacyKey: "legacy.queue")
     // A pre-`id` payload: its identity must derive from content so a repeat migration is idempotent.
@@ -74,6 +91,37 @@ private func config(legacyKey: String? = nil, maxFileBytes: Int = 1_000) -> Shar
     let textItem = NSExtensionItem()
     textItem.attachments = [text]
     #expect(await extractor.extractFirst(from: [textItem])?.text == "shared words")
+}
+
+@MainActor
+@Test func queueAllCountsWhatWasLostAndWhatTheHostDoesNotAccept() async throws {
+    func provider(_ name: String, bytes: Int, type: UTType = .pdf) throws -> NSItemProvider {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
+        try Data(repeating: 7, count: bytes).write(to: url)
+        return NSItemProvider(contentsOf: url, contentType: type)
+    }
+    let cfg = config(maxFileBytes: 100)
+    let queue = SharedImportQueue(configuration: cfg)
+    let extractor = ShareItemExtractor(configuration: cfg, accepted: .documentsAndMedia)
+    let item = NSExtensionItem()
+    item.attachments = [
+        try provider("small.pdf", bytes: 50), try provider("big.pdf", bytes: 500), try provider("a.zip", bytes: 5, type: .zip),
+    ]
+    let outcome = await extractor.queueAll(from: [item], into: queue)
+    #expect(outcome == ShareIntakeOutcome(queued: 1, failed: 1, unsupported: 1) && !outcome.isComplete)
+    #expect(try queue.pending().count == 1)
+    #expect(!ShareIntakeOutcome(queued: 1, unsupported: 1).isComplete && ShareIntakeOutcome(queued: 1).isComplete)
+
+    // The queue folder's place is taken by a file, so nothing can be queued and nothing stays staged.
+    let blocked = config()
+    try Data().write(to: blocked.rootOverride!.appendingPathComponent(blocked.queueDirectoryName))
+    let lost = NSExtensionItem()
+    lost.attachments = [try provider("lost.pdf", bytes: 50)]
+    let refused = await ShareItemExtractor(configuration: blocked, accepted: .documentsAndMedia)
+        .queueAll(from: [lost], into: SharedImportQueue(configuration: blocked))
+    #expect(refused == ShareIntakeOutcome(queued: 0, failed: 1))
+    let staging = blocked.rootOverride!.appendingPathComponent(blocked.stagingDirectoryName)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
 }
 
 @Test func stagedWriteIsDurableAndAnyFailedStepLeavesNoPartialFile() throws {

@@ -53,6 +53,7 @@ public final class DeviceAppLock {
     }
 
     public var methodName: String { SystemOwnerAuthentication.biometryKind.systemName }
+    public var methodSymbolName: String { SystemOwnerAuthentication.biometryKind.symbolName }
 
     public func didEnterBackground() {
         coordinator.didEnterBackground()

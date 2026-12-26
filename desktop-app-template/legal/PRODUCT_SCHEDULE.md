@@ -8,6 +8,8 @@ RightApp offers a 14-day window to request a refund of a paid license. Email hel
 
 A refund revokes the affected paid key.
 
+Card payments are taken by Damned Ventures LLC.
+
 Nothing here limits a statutory refund, withdrawal, conformity, repair or replacement right that cannot lawfully be waived.
 
 ## Contact

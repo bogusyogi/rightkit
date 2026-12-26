@@ -30,15 +30,21 @@ server = ["dep:rightkit-http"]
 # `browser_source::BrowserFrameSource`: a `render::FrameSource` over a managed Chrome page (rightkit-browser) that
 # loads a `project_server` composition: runtime seek, paint wait, CDP PNG capture (alpha with omit-background).
 browser-source = ["encode", "server", "dep:rightkit-browser", "dep:tokio"]
-# Engine command handlers (`cmd`): `media.thumbnail` and `contactsheet.make` over a video project.
-engine-commands = ["dep:rightkit-engine-host", "rightkit-video-project/engine-commands", "dep:rightkit-ffmpeg", "dep:rightkit-cache", "dep:rightkit-fs", "dep:chrono"]
+# Engine command handlers (`cmd`): `media.thumbnail`, `contactsheet.make`, `motion.score` and `motion.storyboard` over a
+# video project.
+engine-commands = ["dep:rightkit-engine-host", "rightkit-video-project/engine-commands", "dep:rightkit-ffmpeg", "dep:rightkit-cache", "dep:rightkit-fs", "dep:rightkit-timeline", "dep:chrono"]
+# HTML composition project (`project`): template scaffold with one-pass parameter fill, a tolerant tag scanner and the
+# render plan (size 16-7680, fps 1-120). Scaffold writes through `rightkit-fs` atomic writes; scaffold and plan
+# read and write the project folder.
+project = ["dep:rightkit-fs", "rightkit-fs/fs"]
 
 [dependencies]
 rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
-rightkit-video-project = { version = "0.1.3", path = "../rightkit-video-project", optional = true }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
+rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "blake3"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"], optional = true }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -47,7 +53,7 @@ rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-feat
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 rightkit-http = { version = "0.4.0", path = "../rightkit-http", default-features = false, optional = true }
 rightkit-browser = { version = "0.3.9", path = "../rightkit-browser", optional = true }
-tokio = { version = "1", default-features = false, features = ["rt", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"

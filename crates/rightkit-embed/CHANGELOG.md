@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3
+
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.7.2
 
 Compiled and clippy-clean on Linux with the `vector` feature (stable, ignoring the 1.98 floor); not installed, no journey run. Additive: the existing `rightkit_vectors` table and every method on it are unchanged.

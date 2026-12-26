@@ -1,0 +1,12 @@
+[package]
+name = "rightkit-reddit-reader-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-reddit-reader = { version = "=0.1.0" }
+rightkit-social-publish = { version = "=0.2.2" }
+serde_json = "1"

@@ -440,6 +440,31 @@ fn a_failed_pre_send_claim_means_no_network_call() {
 }
 
 #[test]
+fn a_send_or_schedule_that_cannot_take_the_local_copy_queues_and_sends_nothing() {
+    use super::drafts::{LOCAL_GET, LOCAL_PUT};
+    let (ctx, fake) = setup(FakeSend::new());
+    let key = json!({ "account_id": ACCT, "id": "7" });
+    let put = json!({ "account_id": ACCT, "id": "7", "draft": "typed text" });
+    call(&ctx, LOCAL_PUT, put).unwrap();
+    ctx.write(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER keep_copy BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let send = json!({ "req": req("you@example.com"), "local_draft_id": "7" });
+    let res = call(&ctx, SEND_EMAIL, send);
+    assert!(format!("{res:?}").contains("not queued"), "{res:?}");
+    let due = crate::db::now_ms() + 60_000;
+    let later = json!({ "req": req("you@example.com"), "send_at": due, "local_draft_id": "7" });
+    assert!(call(&ctx, SCHEDULE_SEND, later).is_err());
+    assert!(outbox(&ctx).is_empty(), "a queued row would go as well");
+    assert_eq!(fake.sends(), 0);
+    assert_eq!(call(&ctx, LOCAL_GET, key).unwrap(), json!("typed text"));
+}
+
+#[test]
 fn a_crash_after_the_send_leaves_the_row_sending_and_no_drain_resends_it() {
     use crate::sync::OutboxFilter;
     let (ctx, fake) = setup(FakeSend::new());

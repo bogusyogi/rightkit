@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Fixed (not compiled), Unix: a descendant in a session of its own that keeps a pipe open no longer keeps `run` from returning.
+- Security (not compiled), Windows: arguments of a `.cmd` or `.bat` are quoted by `cmd.exe`'s rules; one holding a line break or NUL is refused.
+- `tokio` and `windows-sys` are the workspace's requirements. No code change. Not compiled.
+
 ## 0.1.4
 
 - Security (macOS, not compiled): a confined command could write a `.command` file and `open` it, send an Apple event or submit a launchd job, and so run outside the profile. All profiles deny `lsopen`, `appleevent-send` and `job-creation`.

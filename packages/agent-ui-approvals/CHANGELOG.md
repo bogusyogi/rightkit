@@ -1,6 +1,19 @@
 # Changelog
 
+## Unreleased
+- Security fixed, not compiled: the text shown for a shell approval was the command alone, so a person approved without seeing that it keeps running in the background or in which folder it runs. The settings the call asks for (`run_in_background`, `workdir` and the others) are now listed above the command. Not compiled.
+- `useAgentsSettingsModel()` gives `limits`, the file limits in megabytes.
+- Written, not compiled. The agent settings model gives `pairing.nameMaxLength`, the agent registry's limit of 80.
+- Added `approvalPolicySource`, moved from the desktop app. Not compiled.
+- Written, not compiled. Additive: `useQueuedApprovalCardModel`, the card model's `dialog` policy (`APPROVAL_DIALOG`), `AGENT_EXPORT_FILE_MAX` and `AGENT_EXPORT_DIR_MAX`, the agent settings model's `canManage`, `tone` and `searchText` (words: `agentSearchText`, `accountSearchText`); `setProfile` ignores a value that is not a profile.
+
 ## 0.3.1
+
+- Added `vendorApprovalWords`, `approvalCardTitle`, `approvalChangesFact` and `approvalHunkText` to `approvals/lib/toolApproval`. Not compiled.
+- The `@rightkit/mail-ui` peer is `>=0.3.0 <0.6.0`.
+- Added middlewareDecisionOutcome, which reads a middleware decision as deny, allow or neutral.
+- Security: `approvalDisplayDetail` goes by the tool's true name. A `command` the model added to `write_file` was shown instead of the path; a tool that is neither a shell nor a file tool now shows all its arguments, and `apply_patch` shows its patch, not a `path` beside it.
+- Fix: a second click on "Load more" in the agents audit no longer adds the same page twice. (bogusyogi/mailright#81)
 
 - Add `describeApprovalRequest` to `approvals/lib/toolApproval`.
 

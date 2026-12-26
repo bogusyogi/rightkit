@@ -2,7 +2,10 @@
 //! Fixture embeddings isolate admission policy from model availability/inference.
 
 use rightkit_context_runtime::cortex_lifecycle::{agent_memory_push, resolve_memory};
-use rightkit_context_runtime::store::provenance_support_count;
+use rightkit_context_runtime::store::{
+    provenance_support_count, MemoryLifecycleOperation, MemoryLifecycleOperationV1,
+    VerifiedMemoryActor,
+};
 use rightkit_context_runtime::{ApprovedProposalAdmissionV1, MemDb, MemoryStore};
 use rightkit_db::rusqlite;
 use rightkit_memory_core::{Embedder, HashEmbedder, MemoryTier};
@@ -367,4 +370,272 @@ fn merged_agent_pushes_recover_each_original_body_byte_for_byte() {
         )
         .unwrap();
     assert_eq!(sources, 2);
+}
+
+/// One changed word at the end of a text this long leaves the two 0.92 alike by their words.
+fn retention(days: u32) -> String {
+    format!(
+        "The nightly job copies every table of the main store to the second disk, checks each copy \
+         by reading it back, writes the result to the log and then removes all copies older than \
+         {days}"
+    )
+}
+
+fn hash_store() -> (tempfile::TempDir, MemoryStore) {
+    open(Arc::new(HashEmbedder::new()))
+}
+
+#[test]
+fn a_text_that_differs_only_in_a_detail_is_kept_in_quarantine_not_dropped() {
+    for (original, incoming) in [
+        (retention(30), retention(60)),
+        (
+            "Call loadCache first.".to_owned(),
+            "Call loadcache first.".to_owned(),
+        ),
+    ] {
+        let (_dir, store) = hash_store();
+        let id = put(&store, "original", &original, SCOPE, &[]);
+        let error = store
+            .try_put("changed", &incoming, SCOPE, MemoryTier::Semantic)
+            .expect_err("not stored");
+        assert!(error.contains(&id), "{error}");
+        assert_eq!(count(&store, "memories"), 1);
+        assert_eq!(count(&store, "memory_quarantine"), 1);
+
+        // A person who restores it wants both.
+        let changed = format!("{SCOPE}/changed");
+        assert!(store.restore_quarantined(&changed).unwrap());
+        assert_eq!(count(&store, "memories"), 2);
+        assert_eq!(count(&store, "memory_quarantine"), 0);
+    }
+}
+
+#[test]
+fn a_text_joins_the_memory_that_says_the_same_even_beside_a_closer_conflict() {
+    let (_dir, store) = hash_store();
+    let thirty = put(&store, "thirty", &retention(30), SCOPE, &[]);
+    store
+        .try_put("sixty", &retention(60), SCOPE, MemoryTier::Semantic)
+        .expect_err("a conflict");
+    let sixty = format!("{SCOPE}/sixty");
+    assert!(store.restore_quarantined(&sixty).unwrap());
+    assert_eq!(put(&store, "again", &retention(30), SCOPE, &[]), thirty);
+    assert_eq!(put(&store, "again", &retention(60), SCOPE, &[]), sixty);
+}
+
+#[test]
+fn a_push_of_the_same_text_names_the_memory_it_joined() {
+    let (_dir, store) = hash_store();
+    let push = |request: &str, text: &str| {
+        agent_memory_push(&store, "repo", SCOPE, request, "agent", text).unwrap()
+    };
+    let first = push("first", ORIGINAL);
+    assert_eq!(first["status"], "stored");
+    assert_eq!(first["dedup"]["joinedTo"], Value::Null);
+    let second = push("second", ORIGINAL);
+    assert_eq!(second["status"], "already-stored");
+    assert_eq!(second["dedup"]["joinedTo"], first["memoryId"]);
+    let third = push("third", &ORIGINAL.to_uppercase());
+    assert_eq!(third["status"], "deduplicated");
+    assert_eq!(third["dedup"]["joinedTo"], first["memoryId"]);
+}
+
+#[test]
+fn texts_of_one_name_wait_in_quarantine_side_by_side_and_each_comes_back_whole() {
+    let (_dir, store) = hash_store();
+    put(&store, "original", &retention(30), SCOPE, &[]);
+    for days in [60, 90, 90] {
+        store
+            .try_put("changed", &retention(days), SCOPE, MemoryTier::Semantic)
+            .expect_err("a conflict");
+    }
+    let waiting = store.quarantined_ids();
+    assert_eq!(waiting.len(), 2, "{waiting:?}");
+    for id in &waiting {
+        assert!(store.restore_quarantined(id).unwrap());
+    }
+    assert_eq!(count(&store, "memories"), 3);
+    assert_eq!(count(&store, "memory_quarantine"), 0);
+}
+
+#[test]
+fn a_restore_never_replaces_another_text_of_the_same_name() {
+    let (_dir, store) = hash_store();
+    put(&store, "original", &retention(30), SCOPE, &[]);
+    store
+        .try_put("changed", &retention(60), SCOPE, MemoryTier::Semantic)
+        .expect_err("a conflict");
+    let changed = put(&store, "changed", PARAPHRASE, SCOPE, &[]);
+    assert!(store.restore_quarantined(&changed).is_err());
+    assert_eq!(count(&store, "memories"), 2);
+    assert_eq!(count(&store, "memory_quarantine"), 1);
+}
+
+#[test]
+fn an_approved_proposal_admitted_twice_leaves_its_memory_as_it_is() {
+    let (_dir, store) = hash_store();
+    let admit = || {
+        store
+            .admit_approved_proposal(
+                "proposal",
+                &json!({"text":ORIGINAL,"scopeId":SCOPE}).to_string(),
+            )
+            .unwrap()
+    };
+    let ApprovedProposalAdmissionV1::Admitted { memory_id } = admit() else {
+        panic!("admitted");
+    };
+    let name = memory_id.rsplit('/').next().unwrap();
+    assert_eq!(put(&store, name, PARAPHRASE, SCOPE, &[]), memory_id);
+    assert!(matches!(
+        admit(), ApprovedProposalAdmissionV1::Duplicate { existing_id } if existing_id == memory_id
+    ));
+    let text: String = store
+        .db()
+        .lock()
+        .query_row("SELECT content FROM memories", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(text, PARAPHRASE);
+}
+
+#[test]
+fn a_conflicting_text_with_a_secret_is_refused_and_never_waits_in_quarantine() {
+    let (_dir, store) = fixture();
+    put(&store, "original", ORIGINAL, SCOPE, &[]);
+    let text = format!("Never {PARAPHRASE} password={}", "Zx9Qv7Lm2Rt8Wb4Kd6");
+    let error = store
+        .try_put("changed", &text, SCOPE, MemoryTier::Semantic)
+        .expect_err("refused");
+    assert!(error.starts_with("memory_secret_refused"), "{error}");
+    assert_eq!(count(&store, "memories"), 1);
+    assert_eq!(count(&store, "memory_quarantine"), 0);
+}
+
+fn lifecycle(store: &MemoryStore, operation: MemoryLifecycleOperation, id: &str) {
+    let actor =
+        VerifiedMemoryActor::from_execution_context("human", "A1", "manifest", "session", "trace")
+            .unwrap();
+    store
+        .execute_lifecycle_operation(
+            &MemoryLifecycleOperationV1 {
+                operation,
+                memory_id: id.to_owned(),
+                replacement_id: None,
+                scope_id: None,
+                expected_content_sha256: None,
+                reason_ref: "review".to_owned(),
+                content: None,
+                tier: None,
+            },
+            &actor,
+        )
+        .expect("lifecycle operation");
+}
+
+fn record_of(store: &MemoryStore, id: &str) -> (String, String, String) {
+    store
+        .db()
+        .lock()
+        .query_row(
+            "SELECT artifact_family, producer, record_type FROM memories WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_restore_from_quarantine_gives_back_what_the_record_was() {
+    let (_dir, store) = hash_store();
+    let id = put(&store, "insight", ORIGINAL, SCOPE, &[]);
+    store
+        .db()
+        .lock()
+        .execute(
+            "UPDATE memories SET artifact_family='adapt', producer='adapt_native',
+                    record_type='insight_issue' WHERE id=?1",
+            [&id],
+        )
+        .unwrap();
+    let before = record_of(&store, &id);
+    lifecycle(&store, MemoryLifecycleOperation::Quarantine, &id);
+    assert!(store.restore_quarantined(&id).unwrap());
+    assert_eq!(record_of(&store, &id), before);
+}
+
+fn standing_of(store: &MemoryStore, id: &str) -> (String, String) {
+    store
+        .db()
+        .lock()
+        .query_row(
+            "SELECT authority, content FROM memories WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_rewrite_keeps_the_authority_and_kind_of_the_record() {
+    let (_dir, store) = hash_store();
+    let plain = put(&store, "plain", "The release ships today.", SCOPE, &[]);
+    let sealed = put(&store, "sealed", "Reviewers met yesterday.", SCOPE, &[]);
+    store
+        .db()
+        .lock()
+        .execute_batch(
+            "UPDATE memories SET authority='A1';
+             UPDATE memories SET record_type='note' WHERE content LIKE 'The release%';
+             UPDATE memories SET artifact_family='adapt', record_type='taste_preference'
+              WHERE content LIKE 'Reviewers%';",
+        )
+        .unwrap();
+
+    store.dream_now("2026-12-24").unwrap();
+
+    assert_eq!(standing_of(&store, &sealed).1, "Reviewers met yesterday.");
+    let (authority, content) = standing_of(&store, &plain);
+    assert_eq!(authority, "A1");
+    assert!(!content.contains("today"), "{content}");
+    assert_eq!(record_of(&store, &plain).2, "note");
+
+    put(&store, "plain", PARAPHRASE, SCOPE, &[]);
+    assert_eq!(
+        standing_of(&store, &plain),
+        ("A1".into(), PARAPHRASE.into())
+    );
+}
+
+fn indexed(store: &MemoryStore, id: &str) -> i64 {
+    store
+        .db()
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM cortex_fts5 WHERE record_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_memory_that_leaves_the_store_leaves_the_text_index() {
+    let (_dir, store) = hash_store();
+    let deleted = put(&store, "deleted", ORIGINAL, SCOPE, &[]);
+    let parked = put(&store, "parked", &retention(30), SCOPE, &[]);
+    assert_eq!(
+        (indexed(&store, &deleted), indexed(&store, &parked)),
+        (1, 1)
+    );
+
+    assert!(store.try_delete(&deleted).unwrap());
+    lifecycle(&store, MemoryLifecycleOperation::Quarantine, &parked);
+    assert_eq!(
+        (indexed(&store, &deleted), indexed(&store, &parked)),
+        (0, 0)
+    );
+
+    assert!(store.restore_quarantined(&parked).unwrap());
+    assert_eq!(indexed(&store, &parked), 1);
 }

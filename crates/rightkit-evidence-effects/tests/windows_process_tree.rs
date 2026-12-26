@@ -301,3 +301,36 @@ fn fixture_child() {
         _ => {}
     }
 }
+
+#[tokio::test]
+async fn a_command_shim_argument_cannot_start_a_second_command() {
+    let root = std::env::temp_dir().join(format!("rightkit shim args {}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let shim = root.join("echo.cmd");
+    // `%1` keeps its quotes, so the script itself adds no second reading.
+    fs::write(&shim, "@echo off\r\necho [%1]\r\n").unwrap();
+    let ran = WindowsProcess
+        .run(ProcessLaunch {
+            executable: shim.to_string_lossy().into_owned(),
+            args: vec!["a\" & echo INJECTED".into()],
+            cwd: root.to_string_lossy().into_owned(),
+            environment: std::env::vars().collect(),
+            stdout_limit: 4096,
+            stderr_limit: 4096,
+            timeout_ms: 5_000,
+            termination_grace_ms: 250,
+            cancellation: CancellationToken::new(),
+        })
+        .await;
+    fs::remove_dir_all(&root).unwrap();
+    // Refusing the argument is fine; running it is not.
+    if let Ok(output) = ran {
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !text
+                .lines()
+                .any(|line| line.trim_start().starts_with("INJECTED")),
+            "{text}"
+        );
+    }
+}

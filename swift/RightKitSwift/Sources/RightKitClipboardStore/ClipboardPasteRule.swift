@@ -18,15 +18,17 @@ extension ClipHistoryEngine {
                       used: () -> Void = {},
                       send: (_ restore: @escaping @MainActor () -> Void) -> Void) -> Bool {
         let effectivePlain = plainDefault ? !plain : plain
-        let saved = restores && pastes ? RightKitPasteboardRestore.snapshot() : nil
+        let pasteboard = configuration.pasteboard
+        let saved = restores && pastes ? RightKitPasteboardRestore.snapshot(of: pasteboard) : nil
         guard write(item, plain: effectivePlain && item.kind != .image) else { return false }
-        let written = NSPasteboard.general.changeCount
+        let written = pasteboard.changeCount
         markUsed(item.id)
         used()
         guard pastes else { return true }
         send {
             if let saved {
-                RightKitPasteboardRestore.restore(saved, ifChangeCount: written) { [weak self] in
+                RightKitPasteboardRestore.restore(saved, ifChangeCount: written,
+                                                  on: pasteboard) { [weak self] in
                     self?.noteOwnWrite()
                 }
             }

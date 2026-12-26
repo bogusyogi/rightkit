@@ -2,6 +2,9 @@
 
 ## 0.4.9
 
+- Additive, moved from a host, not compiled: `setup::calibration_engine::require_engine`.
+- Fix: on macOS, memory could build up on long-lived threads that read or requested microphone permission. Those calls now drain their own autorelease pool. Not compiled.
+- A voice calibration recording left by a crash is removed at the next start, after a reboot too. `pcm_dir` must now be a folder only this computer writes. Not compiled.
 - While a Mac laptop's lid is closed, its own microphone, which the closed lid switches off, no longer replaces a Bluetooth default headset: a microphone in the headphone jack, a wired or a USB one does, else the headset stays.
 - With the default input setting, a Bluetooth default microphone gives way to a built-in, USB or wired one (`capture::default_input`); dictation routes, the level meter and calibration use it, and it falls back to the default if it does not open, errors or delivers no frames; a finished recording of nothing but zeros counts against it for the next one. Windows hands-free endpoints are now recognized as Bluetooth and `INTELAUDIO` microphones as built-in. `MicDeviceView` gains `used_for_default`. A failed replacement is retried after a device change or five minutes; macOS Continuity microphones are never chosen.
 - End-to-end test of `playback::play_once` (#413).

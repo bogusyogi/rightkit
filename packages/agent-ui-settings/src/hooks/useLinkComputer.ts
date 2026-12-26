@@ -38,5 +38,6 @@ export function useLinkComputer(active: boolean, failedLabel = "Could not link t
     error,
     linked,
     link,
+    canLink: !busy && Boolean(code.trim()),
   };
 }

@@ -118,7 +118,7 @@ pub fn sanitize_component(raw: &str) -> String {
     if trimmed.is_empty() {
         return "file".to_string();
     }
-    if cfg!(windows) && is_windows_device(&trimmed) {
+    if cfg!(windows) && rightkit_fs::names::is_windows_reserved_name(&trimmed) {
         // CON, NUL, COM1 … name devices on Windows, with or without an extension.
         trimmed.insert(0, '_');
     }
@@ -137,19 +137,6 @@ pub fn sanitize_component(raw: &str) -> String {
     } else {
         format!("{cut}{ext}")
     }
-}
-
-/// A reserved Windows device name (`NUL`, `com1.txt`, …).
-fn is_windows_device(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or("").trim_end();
-    let upper = stem.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-        && upper.len() == 4
-        && upper.as_bytes()[3].is_ascii_digit()
-        && upper.as_bytes()[3] != b'0')
 }
 
 /// A sender's `fileName` as safe components below the save folder. `..`, `.`,
@@ -345,6 +332,18 @@ mod tests {
         assert_eq!(sanitize_component("a/b"), "a_b");
         assert_eq!(sanitize_component(" ... "), "file");
         assert_eq!(sanitize_component("C:evil"), "C_evil");
+    }
+
+    #[test]
+    fn device_names_are_prefixed_on_windows() {
+        for name in ["COM\u{b9}", "lpt\u{b3}.txt", "CONIN$", "conout$.log"] {
+            let want = if cfg!(windows) {
+                format!("_{name}")
+            } else {
+                name.to_string()
+            };
+            assert_eq!(sanitize_component(name), want, "{name}");
+        }
     }
 
     #[test]

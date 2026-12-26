@@ -34,6 +34,18 @@ public enum RightKitResidentState: Equatable, Sendable {
     case stalled
     case running
     case idle
+
+    /// The state as a host publishes it to other processes, which read these words.
+    public var published: String {
+        switch self {
+        case .failed(.start(let reason)): "failed: \(reason)"
+        case .failed(.exhausted(let restarts)): "failed: the engine did not stay running after \(restarts) starts"
+        case .paused(let seconds): "paused: engine paused after crashes, retrying in \(seconds) s"
+        case .stalled: "stalled: the engine is not answering"
+        case .running: "running"
+        case .idle: "not-registered"
+        }
+    }
 }
 
 /// Keeps one resident engine running as this process's child. The engine holds a claim: when it

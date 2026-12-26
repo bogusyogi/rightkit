@@ -1,10 +1,28 @@
 # Changelog
 
 ## 0.1.3
+- Fix, not compiled: `google::found` takes `rightkit_google_apis::discovery::Checked` (from `discover_checked`), not `Discovery`. It dropped `unread`, `left_out` and `listing_full`, so mail a reconcile did not read was passed over with no record.
+- Additive, moved from an app, not compiled: feature `host`, `host_errors::job_error`, an `ApiError` or `ReplayRefusal` as the job error a host answers with. Adds `rightkit-job-queue` with that feature.
+
+- Additive, moved from a host, not compiled: `rule_admin::call_job` (feature `journal`).
+
+- Additive, moved from a host, not compiled: `rule_admin::{call, MethodHost, Capability, capabilities, ExampleWords, examples}`, `rule_runner::{engine_prompt, PromptWords}`, the `rule.propose`, `rule.disable` and `rule.remove` names in `methods`, and feature `journal` with `rule_admin::JournalQueue`.
+- Moved from a host, not compiled: `owner_api::call` and `host_pass::{replay_signal, ReplayRun, ReplayRefusal, ReplayWords}`. The host supplies the refusal sentences.
+- Changed before its first release: `host_pass::reported_pass` takes `ready` and `duty` first and does nothing unless both allow. Its lock, state folder, clock (`fn() -> i64`) and sign-in code are passed as `host_pass::PassRun`. Not compiled.
+- Additive, written, not compiled: `methods` (the `assist.*`, `duty.*`, `schedule.*` and `rule.*` names, `changes_things`, `owner_ui_only`) and `rule_runner::{raise_run, FinishedRun}`.
+- Additive, moved from a host, not compiled: `cli`, the `assist` command (dispatch, engine methods, answer reading, the two-step brief, the tool each subcommand is admitted as).
+- Additive, from a host: `google`, `host_pass`, and additions to `rule_admin`, `rule_runner` and `synced`. Written, not compiled.
+- Additive: `cli_request`, command-line words read into schedule, rule, sender, brief, signal and fact params; written, not compiled.
+- `synced`: a mail cursor that could not be saved is offered again, and one that cannot be read no longer stops the family's sync for good.
+- Additive, from a host: the engine-run checks and Inbox items in `rule_runner` (`check_run_submit`, `brief_items`, `prepared_item`). Written, not compiled.
 - Additive: `noticing` (`run_pass`, `replay`, `Recheck`, `spawn`), `calendar::organizer_is_self` and `PollState::calls_on`. New dependency `rightkit-wait`.
 - Additive: feature `sync`, module `synced` (`FactRows`, `InstructionRows`, `CursorRows`): these records as `rightkit-sync` families, same row ids and bodies.
 
 - Additive: `owner_api`, the reads of signals and facts and the edits of the sender lists and owner addresses from a client's JSON params.
+- Fixed: a failed reconcile no longer drops the mail cursor; a message given up after repeated fetch failures (not one the source says is gone) is kept as a `triage_failed` signal; `last_ok_at` moves only on a complete pass; a recovery through `PollHost::reconcile` lists up to 500 messages, not 25.
+- Fixed: a mail that cannot be read is kept in `PollState::pending` (at most 1000, local to the computer) and the cursor moves on; `Found` carries `unread`, `left_out` and `listing_full`; a full listing is read again through `PollHost::reconcile` with the limit doubling from 500 to 8000 and the cursor held. The synced cursor row now holds the last complete pass that left nothing pending.
+- Not fixed: a host that sets none of the new `Found` fields still loses what its own reconcile does not list. A host without `reconcile` (also after a stale cursor, which starts it from a baseline), or a listing still full at 8000, leaves older mail unread; `unlisted_since_ms` records it, is cleared only by a later recovery that lists everything since it, and is not synced. Admitted signals are not synced, so a computer that takes over can handle a mail again unless `holds_claim` refuses it. A pending mail whose claim another computer holds stays pending, because the crate cannot learn that it was handled; while it does, no row is synced, and it counts toward the 1000.
+- Source change: `Counts` has a new field, `incomplete`; `Found` and `PollState` have new fields (build `Found` with `..Found::default()`).
 - Additive: `rule_admin`, proposing, approving, disabling and removing standing instructions, what an approval covers, the holdback check and the log-only and brief-key files (same names and shapes).
 - Written, not compiled.
 

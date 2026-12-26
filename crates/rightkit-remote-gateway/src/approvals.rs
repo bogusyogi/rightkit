@@ -31,6 +31,7 @@ use rightkit_approvals::rules::{self, Decision, Limits};
 use rightkit_approvals::{
     Binding, Error, Grant, MemoryStore, Origin as Asker, Record, Request, Retention, State, Store,
 };
+use rightkit_owner_approvals::phone_challenge::{ANSWERS, ONE_TIME_ANSWERS, answer_word};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -84,9 +85,36 @@ pub struct Item {
     pub detail: Value,
 }
 
+/// A character that would make what an owner reads differ from what is typed or run: a control, a
+/// direction override or isolate, or one that draws nothing.
+pub(crate) fn hides_in_display(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                // FE0E and FE0F are left: they choose how an emoji is drawn.
+                | '\u{fe00}'..='\u{fe0d}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 fn clean_summary(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hides_in_display(c) { ' ' } else { c })
         .take(SUMMARY_MAX)
         .collect()
 }
@@ -380,6 +408,42 @@ pub fn request_digest(kind: &str, scope: &str, origin: &str, bind: &str, summary
         ..Request::default()
     }
     .display_digest(REQUEST_DOMAIN)
+}
+
+/// The request an owner's click is about, exactly as the list showed it to them.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct ShownRequest {
+    pub kind: String,
+    pub scope: String,
+    pub origin: String,
+    pub bind: String,
+    pub summary: String,
+}
+
+impl ShownRequest {
+    /// [`ShownRequest::answer`] to an unlock request: an approval always carries the PIN field,
+    /// empty when none was typed.
+    pub fn unlock_answer(&self, id: &str, approve: bool, pin: Option<&str>) -> Value {
+        self.answer(id, approve, Some(pin.unwrap_or_default()))
+    }
+
+    /// The parameters of the owner's answer to request `id`, bound to what was shown. The PIN goes
+    /// with an approval only.
+    pub fn answer(&self, id: &str, approve: bool, pin: Option<&str>) -> Value {
+        let digest = request_digest(
+            &self.kind,
+            &self.scope,
+            &self.origin,
+            &self.bind,
+            &self.summary,
+        );
+        let mut params = json!({ "id": id, "approve": approve, "digest": digest });
+        if let Some(pin) = pin.filter(|_| approve) {
+            params["method"] = json!("pin");
+            params["pin"] = json!(pin);
+        }
+        params
+    }
 }
 
 fn is_unlock(r: &Request) -> bool {
@@ -782,6 +846,30 @@ pub fn serve_request(
     .map(|id| json!({ "id": id }))
 }
 
+/// [`serve_request`] for a session grant of `family` for the current client; returns the
+/// request's id, empty when the answer has none.
+pub fn serve_session_request(origin: Origin, family: &str, summary: &str) -> Result<String> {
+    let answer = serve_request(
+        "",
+        &current_client(),
+        origin,
+        "session",
+        family,
+        "",
+        summary,
+    )?;
+    Ok(request_id(&answer))
+}
+
+fn request_id(answer: &Value) -> String {
+    answer["id"].as_str().unwrap_or_default().to_string()
+}
+
+/// The state of the request `id` ([`Outcome::state`]).
+pub fn outcome_state(id: &str) -> Result<String> {
+    outcome(id).map(|outcome| outcome.state)
+}
+
 /// The requests waiting for the owner, from engine memory, for the owner's interface. Engine only.
 pub fn pending_held() -> Result<Vec<Item>> {
     if !is_engine() {
@@ -808,6 +896,73 @@ pub fn pending_held() -> Result<Vec<Item>> {
             }
         })
         .collect())
+}
+
+/// The pending requests as an owner surface reads them: `{"items":[..]}`, each with the `digest`
+/// a decision must quote, and `detail` only when the request has one.
+pub fn pending_rows() -> Result<Value> {
+    let rows: Vec<Value> = pending_held()?
+        .iter()
+        .map(|item| {
+            let mut row = json!({
+                "id": item.id, "kind": item.kind, "scope": item.scope, "origin": item.origin,
+                "client": item.client, "bind": item.bind, "summary": item.summary, "state": item.state,
+                "created": item.created, "decided": item.decided, "lastUsed": item.last_used,
+                "digest": item_digest(item),
+            });
+            if !item.detail.is_null() {
+                row["detail"] = item.detail.clone();
+            }
+            row
+        })
+        .collect();
+    Ok(json!({ "items": rows }))
+}
+
+/// Whether `client` names an agent this computer runs: `agent`, an `agent:` key
+/// (`unlock::client_key`), or a name containing `act_mark`.
+pub fn is_agent_client(client: &str, act_mark: &str) -> bool {
+    client == "agent" || client.starts_with("agent:") || client.contains(act_mark)
+}
+
+/// Denies every pending request an agent raised ([`is_agent_client`]) and counts those denied. A
+/// list that cannot be read withdraws nothing.
+pub fn withdraw_agent_requests(act_mark: &str) -> usize {
+    let Ok(items) = pending_held() else {
+        return 0;
+    };
+    let mut withdrawn = 0usize;
+    for item in items {
+        if !is_agent_client(&item.client, act_mark) {
+            continue;
+        }
+        if decide_held(&item.id, false, &item_digest(&item)).unwrap_or(false) {
+            withdrawn += 1;
+        }
+    }
+    withdrawn
+}
+
+/// Denies the pending request `id`, named by what it was filed with.
+pub fn decline_held(
+    kind: &str,
+    scope: &str,
+    origin: Origin,
+    bind: &str,
+    summary: &str,
+    id: &str,
+) -> Result<()> {
+    let shown = request_digest(kind, scope, origin.as_str(), bind, summary);
+    decide_held(id, false, &shown).map(|_| ())
+}
+
+/// Whether this computer can prove its owner: an enrolled approver or owner-check key, or a PIN.
+pub fn local_proof() -> bool {
+    let key = super::approval_sig::status().is_ok_and(|status| {
+        status["enrolled"].as_bool() == Some(true)
+            || status["ownerCheck"]["enrolled"].as_bool() == Some(true)
+    });
+    key || super::unlock::pin_is_set().unwrap_or(false)
 }
 
 /// The engine's `remote.approvals.decide`: records the owner's answer to the pending request `id`
@@ -1202,4 +1357,205 @@ pub fn serve_revoke(family: &str) -> Result<usize> {
         super::unlock::forget_all_tokens()?;
     }
     Ok(removed)
+}
+
+// ---- the owner's approval list and answers, for a host's own client ---------------------------------------
+
+/// The class of an act's scope, by the words in it.
+pub fn owner_class(scope: &str) -> &'static str {
+    if scope.contains("send") {
+        "send"
+    } else if scope.contains("publish") {
+        "publish"
+    } else if scope.contains("delete") {
+        "delete"
+    } else if scope == "owner.run" {
+        "run"
+    } else if scope.contains("pay") {
+        "payment"
+    } else {
+        "act"
+    }
+}
+
+/// `wide` is an ALLOW list: a scope outside it is approved each time.
+fn scope_barred(wide: &[&str], scope: &str) -> bool {
+    !wide.contains(&scope)
+}
+
+/// The digest a decision on `item` must quote.
+pub fn item_digest(item: &Item) -> String {
+    request_digest(
+        &item.kind,
+        &item.scope,
+        &item.origin,
+        &item.bind,
+        &item.summary,
+    )
+}
+
+fn waiting_acts() -> Result<Vec<Item>> {
+    Ok(pending_held()?
+        .into_iter()
+        .filter(|item| item.kind == "act")
+        .collect())
+}
+
+/// The waiting acts, each with its class, digest and the answers it takes.
+pub fn owner_list(wide: &[&str]) -> Result<Value> {
+    let rows: Vec<Value> = waiting_acts()?
+        .iter()
+        .map(|item| {
+            let barred = scope_barred(wide, &item.scope);
+            json!({
+                "id": item.id,
+                "scope": item.scope,
+                "class": owner_class(&item.scope),
+                "origin": item.origin,
+                "summary": item.summary,
+                "created": item.created,
+                "digest": item_digest(item),
+                "detail": item.detail,
+                "answers": if barred { json!(ONE_TIME_ANSWERS) } else { json!(ANSWERS) },
+            })
+        })
+        .collect();
+    Ok(json!({ "approvals": rows }))
+}
+
+/// Answers the waiting act `id` (already checked as a plain id by the host) from `{digest, answer|grant,
+/// method?, pin?, sig?}`. `wide` are the scopes that may be allowed for longer and `wide_refused` is what an
+/// attempt to allow another one is told. Returns `{id, state, applied}` once the decision is recorded.
+pub fn owner_answer(id: &str, params: &Value, wide: &[&str], wide_refused: &str) -> Result<Value> {
+    let digest = params
+        .get("digest")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| Refusal::new("bad_input", "digest is required"))?;
+    let answer = answer_word(params);
+    if !ANSWERS.contains(&answer) {
+        return Err(Refusal::new(
+            "bad_answer",
+            "answer must be once, conversation, always or deny",
+        ));
+    }
+    let item = waiting_acts()?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| Refusal::new("not_found", "that request is gone, answered or expired"))?;
+    if item_digest(&item) != digest {
+        return Err(Refusal::new(
+            "digest_changed",
+            "the request changed after it was shown, so the answer is void; review it again",
+        ));
+    }
+    if answer != "deny" && answer != "once" && scope_barred(wide, &item.scope) {
+        return Err(Refusal::new("scope_wide_refused", wide_refused));
+    }
+    let approve = answer != "deny";
+    let method = params.get("method").and_then(Value::as_str);
+    let pin = params.get("pin").and_then(Value::as_str);
+    let sig = params.get("sig");
+    let decided = if answer == "conversation" || answer == "always" {
+        decide_wide(id, answer == "always", digest, method, pin, sig)
+    } else {
+        decide_signed(id, approve, digest, method, pin, sig)
+    }?;
+    if !decided {
+        return Err(Refusal::new(
+            "not_found",
+            "that request is gone, answered or expired",
+        ));
+    }
+    Ok(json!({
+        "id": id,
+        "state": if approve { "approved" } else { "denied" },
+        "applied": answer,
+    }))
+}
+
+fn scope_param(params: &Value) -> Result<&str> {
+    params
+        .get("scope")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Refusal::new("bad_input", "scope is required"))
+}
+
+/// Revokes the standing grants of `{scope}`.
+pub fn owner_revoke(params: &Value) -> Result<Value> {
+    let scope = scope_param(params)?;
+    let revoked = revoke_act_grants(scope)?;
+    Ok(json!({ "scope": scope, "revoked": revoked }))
+}
+
+/// Whether `{scope}` holds a standing grant.
+pub fn owner_check(params: &Value) -> Result<Value> {
+    let scope = scope_param(params)?;
+    let granted = act_granted(scope)?;
+    Ok(json!({ "scope": scope, "granted": granted }))
+}
+
+#[cfg(test)]
+mod display_tests {
+    #[test]
+    fn a_summary_cannot_be_reordered_or_carry_unseen_characters() {
+        assert_eq!(
+            super::clean_summary("rm a\u{202e}txt\u{2066}b\u{200b}c\nd \u{e9}"),
+            "rm a txt b c d \u{e9}"
+        );
+        assert_eq!(
+            super::clean_summary("a\u{e0041}b\u{3164}c\u{e0100}d \u{2764}\u{fe0f}"),
+            "a b c d \u{2764}\u{fe0f}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_never_carries_the_pin() {
+        let shown = ShownRequest {
+            kind: "act".into(),
+            scope: "files.patch".into(),
+            origin: "door".into(),
+            bind: "b".into(),
+            summary: "s".into(),
+        };
+        let digest = request_digest("act", "files.patch", "door", "b", "s");
+        assert_eq!(
+            shown.answer("7", false, Some("1234")),
+            json!({ "id": "7", "approve": false, "digest": digest })
+        );
+        assert_eq!(
+            shown.answer("7", true, Some("1234")),
+            json!({ "id": "7", "approve": true, "digest": digest, "method": "pin", "pin": "1234" })
+        );
+        assert_eq!(
+            shown.answer("7", true, None),
+            json!({ "id": "7", "approve": true, "digest": digest })
+        );
+        assert_eq!(
+            shown.unlock_answer("7", true, None),
+            json!({ "id": "7", "approve": true, "digest": digest, "method": "pin", "pin": "" })
+        );
+        assert_eq!(
+            shown.unlock_answer("7", false, None),
+            json!({ "id": "7", "approve": false, "digest": digest })
+        );
+    }
+}
+
+#[cfg(test)]
+mod session_id_tests {
+    use super::*;
+
+    #[test]
+    fn the_id_of_a_filed_request_is_read_and_a_missing_one_is_empty() {
+        assert_eq!(request_id(&json!({ "id": "a1" })), "a1");
+        assert_eq!(request_id(&json!({ "id": 4 })), "");
+        assert_eq!(request_id(&json!({})), "");
+    }
 }

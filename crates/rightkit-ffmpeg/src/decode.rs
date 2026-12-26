@@ -68,7 +68,7 @@ impl DecodeOptions {
 
 /// Sample layout the decoder asks FFmpeg for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sample {
+pub(crate) enum Sample {
     /// `f32le`, the layout of [`decode_pcm_f32`].
     F32,
     /// `pcm_s16le`, the layout of [`decode_pcm_s16`].
@@ -76,7 +76,11 @@ enum Sample {
 }
 
 /// Shared input selection, output duration, rate & channel policy for both layouts.
-fn decode_command(input: &Path, options: &DecodeOptions, sample: Sample) -> FfmpegCommand {
+pub(crate) fn decode_command(
+    input: &Path,
+    options: &DecodeOptions,
+    sample: Sample,
+) -> FfmpegCommand {
     let mut cmd = FfmpegCommand::base("error");
     cmd.input(input);
     if let Some(index) = options.audio_stream_index {

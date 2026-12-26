@@ -1,7 +1,7 @@
 //! Who a paired device may be, for the chat link: the receiving computer decides per call from the
 //! caller's registry record.
 
-use rightkit_device_link_types::{DevicePlatform, EffectClass, MemberRole, PairedDevice, Registry};
+use rightkit_device_link_types::{EffectClass, MemberRole, PairedDevice, Registry};
 
 use super::circle::CheckKeyExt;
 
@@ -56,10 +56,7 @@ impl OwnerPairedExt for PairedDevice {
         if !self.is_active() || self.is_guest() {
             return false;
         }
-        if matches!(
-            self.device.platform,
-            DevicePlatform::Ios | DevicePlatform::Android
-        ) {
+        if is_phone(self) {
             return rightkit_owner_approvals::admin_sig::enrolled_for(
                 admin_root,
                 &self.device.device_id,
@@ -167,6 +164,28 @@ pub fn verify_owner_paired_origin(
     }
 }
 
+/// Whether a platform word names a paired phone.
+pub fn is_phone_platform(platform: &str) -> bool {
+    matches!(platform, "ios" | "android")
+}
+
+/// Whether `record` is a paired phone.
+pub fn is_phone(record: &PairedDevice) -> bool {
+    is_phone_platform(&super::guest_duty::platform_word(&record.device.platform))
+}
+
+/// Whether `record` is a computer of the owner's kind: neither a guest nor a phone. It says nothing
+/// about what the computer may do; [`authorize`] does.
+pub fn is_own_computer(record: &PairedDevice) -> bool {
+    !record.is_guest() && !is_phone(record)
+}
+
+/// Whether `rule`, as [`authorize`] answered it for `record`, is the owner's and the record holds
+/// `role` in the circle.
+pub fn is_owner_role(record: &PairedDevice, rule: &str, role: MemberRole) -> bool {
+    rule == "owner" && record.member_role() == role
+}
+
 /// Whether the paired computer `record` may use chat here, and by which rule. Ok("owner"): the
 /// owner's own computer, one the owner check admitted (`admit`, a trusted owner-check key, an
 /// endorsement) or joined through an owner-check token (`grant_pair`), and the owner has not taken `admit` from it. Ok("grant"): an unexpired `reversible`
@@ -191,4 +210,64 @@ pub fn authorize(record: &PairedDevice, now_ms: u64) -> Result<&'static str, Str
          admitted and holds no reversible grant (the app's device settings)"
             .to_string(),
     )
+}
+
+// ---- the owner's phone --------------------------------------------------------------------------------------
+
+/// A phone the owner paired (its approval key is enrolled here).
+pub fn owner_phone(record: &PairedDevice, admin_root: &std::path::Path) -> bool {
+    is_phone(record) && record.is_owner_paired(admin_root)
+}
+
+/// The check before an owner-only phone method: phones are served here (`door_on`) and this is the owner's
+/// phone. `Err` is the refusal code with the host's message.
+pub fn owner_phone_gate<'a>(
+    door_on: bool,
+    record: &PairedDevice,
+    admin_root: &std::path::Path,
+    off_message: &'a str,
+    forbidden_message: &'a str,
+) -> Result<(), (&'static str, &'a str)> {
+    if !door_on {
+        return Err(("phone_off", off_message));
+    }
+    if !owner_phone(record, admin_root) {
+        return Err(("forbidden", forbidden_message));
+    }
+    Ok(())
+}
+
+/// Removes from `hello.methods` the methods only the owner's phone is served: names that start with one of
+/// `prefixes` or are in `names`.
+pub fn trim_owner_phone_hello(
+    mut hello: serde_json::Value,
+    record: &PairedDevice,
+    admin_root: &std::path::Path,
+    prefixes: &[&str],
+    names: &[&str],
+) -> serde_json::Value {
+    if !owner_phone(record, admin_root)
+        && let Some(methods) = hello
+            .get_mut("methods")
+            .and_then(serde_json::Value::as_array_mut)
+    {
+        methods.retain(|m| {
+            m.as_str().is_none_or(|name| {
+                !(prefixes.iter().any(|p| name.starts_with(p)) || names.contains(&name))
+            })
+        });
+    }
+    hello
+}
+
+/// Whether `phone_id` is in this computer's own registry as the owner's phone: active, not a guest, a phone,
+/// and owner-paired. A registry that cannot be read is "no".
+pub fn owner_phone_listed(admin_root: &std::path::Path, phone_id: &str) -> bool {
+    let Ok(registry) = crate::RegistryStore::new(admin_root.join("registry.json")).load() else {
+        return false;
+    };
+    registry
+        .devices
+        .iter()
+        .any(|d| d.device.device_id == phone_id && owner_phone(d, admin_root))
 }

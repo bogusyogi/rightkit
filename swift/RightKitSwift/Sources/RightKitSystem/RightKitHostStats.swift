@@ -21,6 +21,29 @@ public enum RightKitHostStats {
         }
     }
 
+    /// The busy share between one reading and the next; the first counts from boot.
+    public struct CPUMeter: Sendable {
+        public enum Reading: Equatable, Sendable {
+            /// The kernel gave no counters.
+            case unavailable
+            /// No time passed since the last reading.
+            case unchanged
+            case busy(Double)
+        }
+
+        private var previous = CPUTicks(busy: 0, idle: 0)
+
+        public init() {}
+
+        public mutating func sample(_ now: CPUTicks? = RightKitHostStats.cpuTicks()) -> Reading {
+            guard let now else { return .unavailable }
+            let base = previous
+            previous = now
+            guard let busy = now.busyFraction(since: base) else { return .unchanged }
+            return .busy(min(max(busy, 0), 1))
+        }
+    }
+
     public enum Pressure: Sendable {
         case normal, warning, critical, unknown
     }
@@ -62,11 +85,13 @@ public enum RightKitHostStats {
 
     /// Memory in use as a share of the whole, from the kernel's free level when it gives one.
     public static func memoryFraction(used: Int64?) -> Double? {
-        if let level = sysctl("kern.memorystatus_level") { return 1 - Double(level) / 100 }
+        if let level = sysctl("kern.memorystatus_level") { return unitFraction(1 - Double(level) / 100) }
         let total = Int64(ProcessInfo.processInfo.physicalMemory)
         guard let used, total > 0 else { return nil }
-        return Double(used) / Double(total)
+        return unitFraction(Double(used) / Double(total))
     }
+
+    static func unitFraction(_ value: Double) -> Double { min(max(value, 0), 1) }
 
     public static func memoryPressure() -> Pressure {
         switch sysctl("kern.memorystatus_vm_pressure_level") {

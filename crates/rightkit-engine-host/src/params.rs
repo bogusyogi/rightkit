@@ -63,3 +63,26 @@ pub fn out<T: Serialize>(result: Result<T, String>) -> Reply {
 pub fn plain<T: Serialize>(value: T) -> Reply {
     serde_json::to_value(value).map_err(|e| Failure::Engine(e.to_string()))
 }
+
+/// The answer to [`INIT_METHOD`](crate::wire::INIT_METHOD): its params are an object or absent.
+pub fn init(params: &Value) -> Reply {
+    match params {
+        Value::Object(_) | Value::Null => Ok(serde_json::json!({})),
+        _ => Err(Failure::Params("params must be a JSON object".into())),
+    }
+}
+
+#[cfg(test)]
+mod init_tests {
+    use super::*;
+
+    #[test]
+    fn init_takes_an_object_or_nothing() {
+        for params in [Value::Null, serde_json::json!({ "a": 1 })] {
+            assert!(matches!(init(&params), Ok(reply) if reply == serde_json::json!({})));
+        }
+        for params in [serde_json::json!([]), serde_json::json!("x")] {
+            assert!(matches!(init(&params), Err(Failure::Params(_))));
+        }
+    }
+}

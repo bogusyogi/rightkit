@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 (unpublished)
+
+- Security (not compiled): a Claude launch passes `--setting-sources ""` unless the host names sources, and the delegation policy refuses a launch without it. The CLI's default loads the project's own settings, hooks included. A host that relied on the user's own Claude settings must now name the source (`setting_sources: ["user"]`).
+
+- Fixed (not compiled): the text of a file attached to an ACP prompt is passed to the agent; only its address was.
+
+- Security: the approval pipe's name and key come from the system's random source, not the time-based id generator. Not compiled.
+- `vendor_mcp_pipe` also works on macOS and Linux (a Unix socket in a folder only this user can enter), and reads its variable names from the host's prefix (default `RIGHTKIT`, as before). `VendorMcpHandler::pipe_app` names the Windows pipe (default `coderight`, as before). Moved from `rightkit-agent-server`, which now uses it. Not compiled.
+
 ## 0.4.0
 
 - rk#2407: a Claude reply's `redacted_thinking` and server tool blocks were dropped, and a line holding only one reached the host as an empty reply. Redacted thinking is now a thinking event with no text, and server or MCP connector calls and their results are tool calls and tool results (the encrypted fields left out). Not compiled.

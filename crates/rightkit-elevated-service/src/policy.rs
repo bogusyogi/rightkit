@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf};
 
 use rightkit_fs::digest::{Sha256Hasher, sha256_reader};
@@ -11,12 +11,17 @@ use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
 };
 use windows::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, RevertToSelf,
+    SECURITY_IMPERSONATION_LEVEL, SecurityImpersonation, TOKEN_QUERY, TokenImpersonationLevel,
 };
 use windows::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_SHARE_READ, GetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, VOLUME_NAME_DOS, VOLUME_NAME_GUID,
 };
+use windows::Win32::System::Pipes::ImpersonateNamedPipeClient;
+use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::config;
@@ -37,8 +42,8 @@ pub struct Resolved {
     pub argv: Vec<String>,
     pub cwd: String,
     pub program_id: String,
-    /// The program and every pinned file, open without write or delete sharing. Keep it until the
-    /// process has ended: while it lives nobody can change, delete or rename those files.
+    /// The working folder, the program and every pinned file, open without write or delete sharing. Keep it until
+    /// the process has ended: while it lives nobody can change, delete or rename them.
     pub held: Vec<File>,
 }
 
@@ -163,6 +168,11 @@ fn handle_id(file: &File) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
+    object_id(file)
+}
+
+/// The volume and file numbers of what `file` is open on, a folder included.
+fn object_id(file: &File) -> Option<String> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle belongs to `file`, which is open for the whole call; `info` is a local.
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info).ok()? };
@@ -380,17 +390,149 @@ struct Pin {
 /// Opens a file for reading and shares it for reading only, so that while the handle lives nobody
 /// can write, delete or rename it. `CreateProcess` still starts an image held this way: it asks to
 /// read and execute, which read sharing allows. Fails if someone already has it open for writing.
-fn hold(path: &Path) -> Option<File> {
-    std::fs::OpenOptions::new()
+/// This thread under the pipe caller's token until dropped. The service runs as SYSTEM: what it looks up for a
+/// caller's text it looks up with the caller's rights, so a share sees the caller, and a file the caller cannot read
+/// is neither read nor digested for them.
+pub struct AsCaller;
+
+impl Drop for AsCaller {
+    fn drop(&mut self) {
+        // SAFETY: ends this thread's impersonation.
+        if unsafe { RevertToSelf() }.is_err() {
+            // A thread left under a caller's token must not serve on.
+            std::process::abort();
+        }
+    }
+}
+
+/// Who a caller's path is first looked up as.
+#[derive(Clone, Copy)]
+pub enum LookUp {
+    /// The program at the other end of this pipe, after data has been read from it.
+    Pipe(isize),
+    #[cfg(test)]
+    Oneself,
+}
+
+impl LookUp {
+    pub fn act(self) -> Result<Option<AsCaller>, Refusal> {
+        let pipe = match self {
+            LookUp::Pipe(pipe) => pipe,
+            #[cfg(test)]
+            LookUp::Oneself => return Ok(None),
+        };
+        // SAFETY: a handle that is not the connected server end of a pipe this thread has read from makes the call
+        // fail, which is refused.
+        unsafe { ImpersonateNamedPipeClient(HANDLE(pipe as *mut c_void)) }.map_err(|_| {
+            refuse(
+                "caller_unknown",
+                "the service cannot act as the program that asked, so it opens nothing for it",
+            )
+        })?;
+        let caller = AsCaller;
+        if !may_open_as_thread() {
+            return Err(refuse(
+                "caller_identification_only",
+                "the program that asked connected so that the service may only name it, not look files up as it: it must open the pipe at the impersonation level",
+            ));
+        }
+        Ok(Some(caller))
+    }
+}
+
+/// Whether this thread's impersonation is deep enough to open files with.
+fn may_open_as_thread() -> bool {
+    let mut token = HANDLE::default();
+    // SAFETY: the pseudo handle of this thread; `token` is a local. Opened as the process, which a caller's token of
+    // a low level could not do.
+    if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token) }.is_err() {
+        return false;
+    }
+    // SAFETY: `token` was just opened and is owned by nobody else.
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let mut level = SECURITY_IMPERSONATION_LEVEL::default();
+    let mut size = 0u32;
+    // SAFETY: `level` is a local of the size given.
+    let read = unsafe {
+        GetTokenInformation(
+            HANDLE(token.as_raw_handle()),
+            TokenImpersonationLevel,
+            Some(std::ptr::addr_of_mut!(level).cast()),
+            size_of::<SECURITY_IMPERSONATION_LEVEL>() as u32,
+            &mut size,
+        )
+    };
+    read.is_ok() && level.0 >= SecurityImpersonation.0
+}
+
+/// Opens a file or a folder for reading, held so that nobody can delete or rename it meanwhile, nor write a file.
+/// A folder still takes writes: refusing them would stop renames into it, in System32 too, for as long as a run lasts.
+fn hold(path: &Path, is_dir: bool, flags: u32) -> Option<File> {
+    let (folder, share) = if is_dir {
+        (
+            FILE_FLAG_BACKUP_SEMANTICS.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+    } else {
+        (0, FILE_SHARE_READ)
+    };
+    let file = std::fs::OpenOptions::new()
         .read(true)
-        .share_mode(FILE_SHARE_READ.0)
+        .share_mode(share.0)
+        .custom_flags(flags | folder)
         .open(path)
-        .ok()
+        .ok()?;
+    (file.metadata().ok()?.is_dir() == is_dir).then_some(file)
+}
+
+/// The path of what `file` is open on, as the system names it.
+fn final_path(file: &File, form: GETFINALPATHNAMEBYHANDLE_FLAGS) -> Option<String> {
+    let mut text = vec![0u16; 32_768];
+    // SAFETY: the handle belongs to `file`; the buffer's length goes with it.
+    let length = unsafe { GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), &mut text, form) }
+        as usize;
+    if length == 0 || length >= text.len() {
+        return None;
+    }
+    String::from_utf16(&text[..length]).ok()
+}
+
+/// What a command names, held by the service's own handle, and its path as the service names it.
+struct Held {
+    file: File,
+    path: PathBuf,
+}
+
+/// Looks `typed` up with the caller's rights, then opens the same object again as the service by the volume it is
+/// on. The caller's drive letters are its own and can differ from the service's, so after the first look neither the
+/// caller's text nor its letters name anything. `None` when it cannot be found, is not on a local volume, or is not
+/// the same object the second time.
+fn find(who: LookUp, typed: &Path, is_dir: bool) -> Option<Held> {
+    let (volume_path, id, _theirs) = {
+        let _caller = who.act().ok()?;
+        if !stays_local(typed) {
+            return None;
+        }
+        let theirs = hold(typed, is_dir, 0)?;
+        let id = object_id(&theirs)?;
+        (final_path(&theirs, VOLUME_NAME_GUID)?, id, theirs)
+    };
+    let file = hold(
+        Path::new(&volume_path),
+        is_dir,
+        FILE_FLAG_OPEN_REPARSE_POINT.0,
+    )?;
+    if object_id(&file)? != id || file.metadata().ok()?.file_attributes() & ATTR_REPARSE_POINT != 0
+    {
+        return None;
+    }
+    let path = plain(Path::new(&final_path(&file, VOLUME_NAME_DOS)?))?;
+    Some(Held { file, path })
 }
 
 /// The identity and hash are read through the handle that is kept, so they are of the held file.
-fn pin_file(path: &Path) -> Option<Pin> {
-    let mut file = hold(path)?;
+fn pin(held: Held) -> Option<Pin> {
+    let Held { mut file, path } = held;
     if file.metadata().ok()?.len() > HASH_MAX {
         return None;
     }
@@ -443,36 +585,96 @@ fn same_spelling(a: &Path, b: &Path) -> bool {
     trim(a) == trim(b)
 }
 
-fn pin_existing(typed: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
-    let canonical = typed
-        .canonicalize()
-        .ok()
-        .and_then(|p| plain(&p))
-        .ok_or_else(|| {
-            not_locked("a path in the command cannot be resolved to an existing local file")
-        })?;
-    if !same_spelling(&canonical, &lexical(typed)) {
-        return Err(not_locked(
-            "a path in the command goes through a link, a short name or a .. that leaves its folder",
-        ));
+/// `path`, as written, may be opened by the service without reaching another computer: a drive path, with no link on
+/// the way that leads anywhere else. Asked before the first filesystem call on a caller's text. A share would see the
+/// sign-in of whoever opens it, and a name Windows reads differently would get past what is looked at here.
+fn stays_local(path: &Path) -> bool {
+    // A device or verbatim name, before `plain` would drop its prefix.
+    if path.to_string_lossy().replace('/', "\\").starts_with(r"\\") {
+        return false;
     }
-    if canonical.is_dir() {
+    let mut path = path.to_path_buf();
+    // A chain of links longer than this is not followed.
+    'link: for _ in 0..16 {
+        let Some(drive) = plain(Path::new(&path.to_string_lossy().replace('/', "\\"))) else {
+            return false;
+        };
+        // Windows drops a trailing dot or space when it opens a name, so another name would be opened.
+        if drive
+            .to_string_lossy()
+            .split('\\')
+            .any(|part| !matches!(part, "." | "..") && part.ends_with(['.', ' ']))
+        {
+            return false;
+        }
+        let drive = lexical(&drive);
+        let mut walked = PathBuf::new();
+        let mut parts = drive.components();
+        while let Some(part) = parts.next() {
+            walked.push(part);
+            if !std::fs::symlink_metadata(&walked).is_ok_and(|m| m.file_type().is_symlink()) {
+                continue;
+            }
+            let Ok(target) = std::fs::read_link(&walked) else {
+                return false;
+            };
+            // A rooted name outside any drive, such as `\RPC Control`: joined to the link's folder it would read
+            // as a folder of that drive.
+            if target.has_root()
+                && !matches!(target.components().next(), Some(Component::Prefix(_)))
+            {
+                return false;
+            }
+            path = walked
+                .parent()
+                .unwrap_or(&walked)
+                .join(target)
+                .join(parts.as_path());
+            continue 'link;
+        }
+        return true;
+    }
+    false
+}
+
+/// Pins the file `typed` names and answers with its path as the service names it.
+fn pin_existing(who: LookUp, typed: &Path, pins: &mut Vec<Pin>) -> Result<String, Refusal> {
+    let unresolved =
+        || not_locked("a path in the command cannot be resolved to an existing local file");
+    // A folder is told apart here so that it gets its own reason; `find` opens only what it is asked for.
+    let is_dir = {
+        let _caller = who.act()?;
+        if !stays_local(typed) {
+            return Err(not_locked(
+                "a path in the command does not stay on this computer's drives",
+            ));
+        }
+        std::fs::metadata(typed).map_err(|_| unresolved())?.is_dir()
+    };
+    if is_dir {
         return Err(not_locked(
             "a folder is refused: what is in it is not pinned; name the files instead",
         ));
     }
-    if !locked_down(&canonical, false) {
+    let held = find(who, typed, false).ok_or_else(unresolved)?;
+    if !same_spelling(&held.path, &lexical(typed)) {
+        return Err(not_locked(
+            "a path in the command goes through a link, a short name or a .. that leaves its folder",
+        ));
+    }
+    if !locked_down(&held.path, false) {
         return Err(not_locked(
             "every file the command names must be one only Administrators, SYSTEM and TrustedInstaller can change (for example under C:\\Windows or C:\\Program Files): the agent could change it after the owner approves, and the new contents would run as administrator",
         ));
     }
-    let pin = pin_file(&canonical).ok_or_else(|| {
+    let text = held.path.to_str().ok_or_else(unresolved)?.to_string();
+    let pin = pin(held).ok_or_else(|| {
         not_locked(
             "a file the command names cannot be read, is open for writing, or is over 256 MB, so it cannot be pinned",
         )
     })?;
     pins.push(pin);
-    Ok(())
+    Ok(text)
 }
 
 const PATH_MAX: usize = 260;
@@ -606,20 +808,26 @@ fn no_attached_file(switch: &str, cwd: &Path) -> Result<(), Refusal> {
 }
 
 /// Accepts an argument only if it is proven not to be a path, or is a pinned administrator-only
-/// file.
-fn prove_argument(arg: &str, cwd: &Path, pins: &mut Vec<Pin>) -> Result<(), Refusal> {
+/// file. A path is answered with the pinned file's own path, which the program is given in its place.
+fn prove_argument(
+    who: LookUp,
+    arg: &str,
+    cwd: &Path,
+    pins: &mut Vec<Pin>,
+) -> Result<Option<String>, Refusal> {
     match shape(arg)? {
-        Shape::Absolute(path) => pin_existing(Path::new(&path), pins),
-        Shape::Relative(path) => pin_existing(&cwd.join(path), pins),
+        Shape::Absolute(path) => pin_existing(who, Path::new(&path), pins).map(Some),
+        Shape::Relative(path) => pin_existing(who, &cwd.join(path), pins).map(Some),
         Shape::Word => {
             if arg.starts_with('-') {
                 no_attached_file(arg, cwd)?;
             }
+            // A name in the working folder, which the program is started in: the word itself stays.
             let here = cwd.join(arg);
             if std::fs::symlink_metadata(&here).is_ok() {
-                pin_existing(&here, pins)?;
+                pin_existing(who, &here, pins)?;
             }
-            Ok(())
+            Ok(None)
         }
         Shape::SlashName => Err(not_locked(
             "a /name argument is refused: it is also a path from the root of the drive",
@@ -644,7 +852,12 @@ fn holds_launcher(arg: &str) -> bool {
     })
 }
 
-pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> {
+/// An argument that would have the program start something nobody pinned.
+fn starts_something(arg: &str, verb: bool) -> bool {
+    arg.starts_with('@') || (!verb && holds_launcher(arg)) || arg.contains("://")
+}
+
+pub fn resolve(argv: &[String], cwd: Option<&str>, who: LookUp) -> Result<Resolved, Refusal> {
     let folder_unsafe = || {
         refuse(
             "folder_unsafe",
@@ -667,16 +880,16 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         ));
     }
 
+    // A program that may not be acted for is told so, not that its folder is unsafe.
+    drop(who.act()?);
     let folder = match cwd {
         None | Some("") => system_root().join("System32"),
         Some(cwd) => PathBuf::from(cwd),
     };
-    let folder = folder
-        .canonicalize()
-        .ok()
-        .and_then(|p| plain(&p))
-        .filter(|p| p.is_dir())
-        .ok_or_else(folder_unsafe)?;
+    let Held {
+        file: folder_held,
+        path: folder,
+    } = find(who, &folder, true).ok_or_else(folder_unsafe)?;
     if !locked_down(&folder, true) {
         return Err(folder_unsafe());
     }
@@ -734,11 +947,13 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
             )
         })?
     };
-    let program = candidate
-        .canonicalize()
-        .ok()
-        .and_then(|p| plain(&p))
-        .ok_or_else(|| refuse("program_unknown", "the program does not exist"))?;
+    let found = find(who, &candidate, false).ok_or_else(|| {
+        refuse(
+            "program_unknown",
+            "the program does not exist, or the program that asked cannot read it",
+        )
+    })?;
+    let program = found.path.clone();
     let is_exe = program
         .extension()
         .and_then(|e| e.to_str())
@@ -752,7 +967,7 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
     if !locked_down(&program, false) {
         return Err(program_unsafe());
     }
-    let program_pin = pin_file(&program).ok_or_else(program_unsafe)?;
+    let program_pin = pin(found).ok_or_else(program_unsafe)?;
     let program_text = program
         .to_str()
         .ok_or_else(|| refuse("program_unsafe", "the program's name is not text"))?
@@ -765,40 +980,61 @@ pub fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> 
         return Err(interpreter());
     }
     let rest = &argv[1..];
+    let cannot_pin = || {
+        refuse(
+            "unsupported_interpreter",
+            &format!(
+                "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
+                config().app_name
+            ),
+        )
+    };
     let mut run = vec![program_text];
     let mut pins: Vec<Pin> = Vec::new();
     let row = allowed_command(&program, &folder, rest);
     for (at, arg) in rest.iter().enumerate() {
         let verb = at == 0 && row.is_some_and(|row| row.first_is_verb);
-        if arg.starts_with('@') || (!verb && holds_launcher(arg)) || arg.contains("://") {
-            return Err(refuse(
-                "unsupported_interpreter",
-                &format!(
-                    "this program may not be given a response file (@file), another interpreter or program to start, or a web address: {} cannot pin what it would then run",
-                    config().app_name
-                ),
-            ));
+        if starts_something(arg, verb) {
+            return Err(cannot_pin());
         }
     }
     // A row fixes every argument to something that is not a path, so there is nothing to prove.
+    let mut given: Vec<String> = rest.to_vec();
     if row.is_none() {
         if table_program(&program) {
             return Err(not_locked(
                 "this program runs only as one of the exact commands in the service's table, from System32",
             ));
         }
-        for arg in rest {
-            prove_argument(arg, &folder, &mut pins)?;
+        for (arg, given) in rest.iter().zip(&mut given) {
+            if let Some(path) = prove_argument(who, arg, &folder, &mut pins)? {
+                // `run` reads this path back as the argument: what it would refuse there is refused now, before the
+                // owner is asked.
+                if starts_something(&path, false) {
+                    return Err(cannot_pin());
+                }
+                shape(&path)?;
+                *given = path;
+            }
         }
     }
-    run.extend(rest.iter().cloned());
+    run.extend(given);
+    if !run.iter().all(|a| text_ok(a)) {
+        return Err(refuse(
+            "invalid",
+            "a control or invisible character in a path of the command",
+        ));
+    }
     pins.sort_by(|a, b| a.path.cmp(&b.path));
     pins.dedup_by(|a, b| a.path == b.path && a.id == b.id && a.hash == b.hash);
     let program_id = pins_digest(&program_pin, &pins);
     let cwd = folder.to_str().ok_or_else(folder_unsafe)?.to_string();
-    let held = std::iter::once(program_pin)
-        .chain(pins)
-        .filter_map(|pin| pin.held)
+    let held = std::iter::once(folder_held)
+        .chain(
+            std::iter::once(program_pin)
+                .chain(pins)
+                .filter_map(|pin| pin.held),
+        )
         .collect();
     Ok(Resolved {
         argv: run,
@@ -1063,12 +1299,47 @@ mod tests {
         assert_eq!(plain(Path::new(r"relative\x")), None);
     }
 
+    #[test]
+    fn only_a_path_on_a_local_drive_is_opened() {
+        assert!(stays_local(Path::new(r"C:\Windows\System32")));
+        assert!(stays_local(Path::new("C:/Windows/missing")));
+        for elsewhere in [
+            r"\\server\share\x",
+            "//server/share/x",
+            r"\\?\UNC\server\share",
+            r"C:relative",
+            r"relative\x",
+            r"\\?\C:\Windows",
+            "//?/C:/Windows",
+            r"\\.\C:\Windows",
+            r"\\.\pipe\x",
+            r"C:\Windows \System32",
+            r"C:\Windows.\System32",
+            r"C:\Windows\System32 ",
+            r"C:\Windows\System32.",
+        ] {
+            assert!(!stays_local(Path::new(elsewhere)), "{elsewhere}");
+        }
+        assert!(stays_local(Path::new(r"C:\Windows\..\Windows\.\System32")));
+        // Making a symlink needs developer mode or an administrator; without it this part has nothing to check.
+        let link = std::env::temp_dir().join(format!("rk-elevated-link-{}", std::process::id()));
+        if std::os::windows::fs::symlink_dir(r"\\localhost\missing", &link).is_ok() {
+            assert!(!stays_local(&link.join("x")));
+            std::fs::remove_dir(&link).unwrap();
+        }
+    }
+
     /// Proves one argument against System32 with the answer about the drive root given.
     fn prove(arg: &str, _root_closed: bool) -> Result<Vec<Pin>, Refusal> {
         crate::install_test_config();
         let mut pins = Vec::new();
-        prove_argument(arg, Path::new(&system32()), &mut pins)?;
+        prove_argument(LookUp::Oneself, arg, Path::new(&system32()), &mut pins)?;
         Ok(pins)
+    }
+
+    /// As the service resolves for a caller, with the test process itself as the caller.
+    fn resolve(argv: &[String], cwd: Option<&str>) -> Result<Resolved, Refusal> {
+        super::resolve(argv, cwd, LookUp::Oneself)
     }
 
     fn assert_refused_even_with_a_closed_root(inputs: &[&str]) {
@@ -1161,7 +1432,7 @@ mod tests {
         crate::install_test_config();
         let mut pins = Vec::new();
         let exe = std::env::current_exe().unwrap();
-        let result = pin_existing(&exe, &mut pins);
+        let result = pin_existing(LookUp::Oneself, &exe, &mut pins);
         assert!(matches!(result, Err(ref r) if r.code == "argument_not_locked_down"));
         assert!(pins.is_empty());
     }
@@ -1171,7 +1442,7 @@ mod tests {
         crate::install_test_config();
         let mut pins = Vec::new();
         let cmd = PathBuf::from(system32()).join("cmd.exe");
-        pin_existing(&cmd, &mut pins).unwrap_or_else(|r| panic!("{}", r.message));
+        pin_existing(LookUp::Oneself, &cmd, &mut pins).unwrap_or_else(|r| panic!("{}", r.message));
         assert_eq!(pins.len(), 1);
         assert!(pins[0].path.ends_with(r"\system32\cmd.exe"));
         assert_eq!(pins[0].id.len(), 25);
@@ -1184,9 +1455,10 @@ mod tests {
         let id = file_id(&cmd).expect("cmd.exe has a file identity");
         assert_eq!(id.len(), 25);
         assert_eq!(file_id(&cmd), Some(id));
-        let hash = pin_file(&cmd).expect("cmd.exe can be pinned").hash;
+        let pinned = |path: &Path| find(LookUp::Oneself, path, false).and_then(pin);
+        let hash = pinned(&cmd).expect("cmd.exe can be pinned").hash;
         assert_eq!(hash.len(), 64);
-        assert_eq!(pin_file(&cmd).map(|pin| pin.hash), Some(hash));
+        assert_eq!(pinned(&cmd).map(|pin| pin.hash), Some(hash));
     }
 
     #[test]
@@ -1195,7 +1467,7 @@ mod tests {
         assert_eq!(file_id(&folder), None);
         let missing = Path::new(r"C:\f10-missing\none.exe");
         assert_eq!(file_id(missing), None);
-        assert!(pin_file(missing).is_none());
+        assert!(find(LookUp::Oneself, missing, false).is_none());
     }
 
     #[test]
@@ -1204,7 +1476,7 @@ mod tests {
             identity_stem(&PathBuf::from(system32()).join("cmd.exe")),
             Some("cmd")
         );
-        let hosts = PathBuf::from(system_root())
+        let hosts = system_root()
             .join("System32")
             .join("drivers")
             .join("etc")
@@ -1525,7 +1797,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("f10-held-{}", std::process::id()));
         let other = path.with_extension("moved");
         std::fs::write(&path, "a").unwrap();
-        let held = hold(&path).unwrap();
+        let held = hold(&path, false, 0).unwrap();
         assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
         assert!(std::fs::rename(&path, &other).is_err());
         assert!(std::fs::remove_file(&path).is_err());
@@ -1535,9 +1807,35 @@ mod tests {
     }
 
     #[test]
+    fn a_held_folder_still_takes_writes_but_stays_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("f10-held-dir-{}", std::process::id()));
+        let outside = dir.with_extension("outside");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&outside, "a").unwrap();
+        let held = hold(&dir, true, 0).unwrap();
+        std::fs::write(dir.join("new"), "a").unwrap();
+        std::fs::rename(&outside, dir.join("moved-in")).unwrap();
+        assert!(std::fs::rename(&dir, dir.with_extension("moved")).is_err());
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_check_answers_is_accepted_again_as_run_sends_it() {
+        crate::install_test_config();
+        let first = resolve(&args(&["hostname", r"drivers\etc\hosts"]), None)
+            .unwrap_or_else(|r| panic!("{}", r.message));
+        assert!(Path::new(&first.argv[1]).is_absolute(), "{}", first.argv[1]);
+        let again =
+            resolve(&first.argv, Some(&first.cwd)).unwrap_or_else(|r| panic!("{}", r.message));
+        assert_eq!(again.argv, first.argv);
+        assert_eq!(again.program_id, first.program_id);
+    }
+
+    #[test]
     fn a_held_program_still_starts() {
         let program = PathBuf::from(system32()).join("whoami.exe");
-        let held = hold(&program).unwrap();
+        let held = hold(&program, false, 0).unwrap();
         let status = std::process::Command::new(&program)
             .stdout(std::process::Stdio::null())
             .status()
@@ -1559,6 +1857,148 @@ mod tests {
                     "{argv:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_letter_the_caller_defined_never_reaches_the_command() {
+        crate::install_test_config();
+        let drive: PathBuf = system_root().components().take(2).collect();
+        let Some(letter) = ('P'..='Y')
+            .map(|l| format!("{l}:"))
+            .find(|l| !Path::new(&format!(r"{l}\")).exists())
+        else {
+            return;
+        };
+        let subst = |args: &[&str]| {
+            let tool = Path::new(&system32()).join("subst.exe");
+            std::process::Command::new(tool)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(subst(&[&letter, drive.to_str().unwrap()]));
+        let program = format!(r"{letter}\Windows\System32\whoami.exe");
+        let run = resolve(&args(&[&program, "/all"]), None);
+        let argument = prove(
+            &format!(r"{letter}\Windows\System32\drivers\etc\hosts"),
+            true,
+        );
+        assert!(subst(&[&letter, "/d"]));
+        let run = run.unwrap_or_else(|r| panic!("{}", r.message));
+        let real = Path::new(&system32()).join("whoami.exe");
+        assert!(
+            same_spelling(Path::new(&run.argv[0]), &real),
+            "{}",
+            run.argv[0]
+        );
+        assert_eq!(
+            argument.err().map(|r| r.code),
+            Some("argument_not_locked_down")
+        );
+    }
+
+    #[test]
+    fn a_program_files_program_is_held_with_its_folder() {
+        crate::install_test_config();
+        let exe = r"C:\Program Files\Windows Defender\MpCmdRun.exe";
+        if !Path::new(exe).is_file() {
+            return;
+        }
+        let run = resolve(&args(&[exe]), None).unwrap_or_else(|r| panic!("{}", r.message));
+        assert!(same_spelling(Path::new(&run.argv[0]), Path::new(exe)));
+        assert_eq!(run.held.len(), 2);
+    }
+
+    /// A junction whose target is a name outside every drive, which `mklink` cannot write.
+    fn junction(link: &Path, target: &str) {
+        use windows::Win32::System::IO::DeviceIoControl;
+        std::fs::create_dir(link).unwrap();
+        let folder = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(link)
+            .unwrap();
+        let name: Vec<u16> = target.encode_utf16().collect();
+        let bytes = (name.len() * 2) as u16;
+        // The mount point tag, the data's length, a reserved word, where the two names lie, then the names.
+        let mut data = 0xA000_0003u32.to_le_bytes().to_vec();
+        for field in [bytes + 12, 0, 0, bytes, bytes + 2, 0] {
+            data.extend(field.to_le_bytes());
+        }
+        data.extend(name.iter().flat_map(|c| c.to_le_bytes()));
+        data.extend([0; 4]);
+        // SAFETY: the folder is open for the call; `data` is the length given.
+        unsafe {
+            DeviceIoControl(
+                HANDLE(folder.as_raw_handle()),
+                0x0009_00A4, // FSCTL_SET_REPARSE_POINT
+                Some(data.as_ptr().cast()),
+                data.len() as u32,
+                None,
+                0,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+    }
+
+    #[test]
+    fn a_junction_to_a_name_outside_every_drive_is_not_followed() {
+        let link = std::env::temp_dir().join(format!("rk-elevated-rpc-{}", std::process::id()));
+        junction(&link, r"\RPC Control");
+        let followed = stays_local(&link.join("x"));
+        std::fs::remove_dir(&link).unwrap();
+        assert!(!followed);
+    }
+
+    #[test]
+    fn a_client_that_only_lets_itself_be_named_gets_its_own_reason() {
+        use std::io::{Read, Write};
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows::Win32::System::Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_WAIT,
+        };
+        // SECURITY_IDENTIFICATION, then SECURITY_IMPERSONATION.
+        for (level, expected) in [
+            (0x0001_0000u32, Err("caller_identification_only")),
+            (0x0002_0000, Ok(())),
+        ] {
+            let name = format!(r"\\.\pipe\rk-elevated-test-{}-{level}", std::process::id());
+            let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+            // SAFETY: a NUL-terminated name and no security attributes.
+            let server = unsafe {
+                CreateNamedPipeW(
+                    PCWSTR(wide.as_ptr()),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_WAIT,
+                    1,
+                    64,
+                    64,
+                    0,
+                    None,
+                )
+            };
+            assert!(!server.is_invalid());
+            let mut client = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .security_qos_flags(level)
+                .open(&name)
+                .unwrap();
+            // SAFETY: the server handle just made. The client is connected already, which this reports as an error.
+            unsafe { ConnectNamedPipe(server, None) }.ok();
+            client.write_all(b"x").unwrap();
+            // SAFETY: the handle is owned by nobody else; the file closes it.
+            let mut server_file = unsafe { File::from_raw_handle(server.0) };
+            server_file.read_exact(&mut [0]).unwrap();
+            let seen = LookUp::Pipe(server.0 as isize)
+                .act()
+                .map(drop)
+                .map_err(|r| r.code);
+            assert_eq!(seen, expected);
         }
     }
 }

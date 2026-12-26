@@ -1,7 +1,22 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Additive, moved from an app, not compiled: `answer_run::answer_kept`, `answer_once` that keeps the exchange and words `no_provider` with the host's setup text.
+- Moved from a host, not compiled: `suite::{check_submit, Submit}`, with `Runs::{check_request, check_act, check_ask, check_engine, check_relay}` (every `Runs` implementer adds them), and `SwitchedWork::{record_wait, record_answered}`.
+- Additive, moved from a host, not compiled: `require_on` (the `agent_off` refusal) and `text_result`.
+- Additive, moved from a host, not compiled: `SwitchedWork`, the work store behind the host's switch and path.
+- Additive, from a host, written, not compiled: `FinishedSinks::keep_answer` (`finished` calls it first for a task that succeeded) and `task_methods` (feature `engine-methods`: `METHODS`, the method names, `MethodHost`, `call`), the task, agent and thread methods as an engine serves them. `call` takes the host's `gate::Gate` and its journal if it has one, and itself refuses a read-only engine and an engine without a journal; which programs may call stays with the door (`access::may_call`).
+- Additive: `suite` (`KINDS`, `KindSpec`, `execute`, `Runs`, `finished`, `FinishedSinks`, `resume_agents`, `agent_state`, `RegistryPath`, `ask_over_routes`, the breaker and queue limits), an assistant engine's task kinds, and `OwnerThread::keep_fresh_exchange`. Written, not compiled.
+- `Carrier` no longer stops for good on a record sealed under a lost, replaced sync key: it skips it, counts it and never writes over it, and counts each local change to that name it does not send. The names are dropped with the zone that held them. A record under a newer key still ends the round. Written, not compiled.
+- `JournalService::resume_answered` hands an answer on again for a task that is `waiting-device` or `cancel-requested`; only `accepted`, `leased`, `running` and `waiting-user` hold it back. Written, not compiled.
+- Additive: `Journal::erase`, for the wipe of a revoked computer: every task, record and event of the open journal, and their traces in its files. Only link requests that have not expired keep their row of ids, so none runs twice. Written, not compiled.
 
+- **Behaviour:** when the paired devices cannot be read, `Carrier::round` ends with `SyncError::Persistence` and moves no cursor past what was not carried; before, records were skipped for good. The same holds when the journal's database fails: `JournalRecordStore::put` answers `MeshError::Store` for it, and `Malformed` only for a refused record. Not compiled, not tested.
+- **Breaking**, from a host: `KindFacts` has `background_wait_secs` and `FinishedTask` has `journal`. `JournalHost::yields` follows the kind's facts by default. `rightkit-time` is no longer optional. Written, not compiled.
+- Additive, from a host: `owner_question` (`OwnerQuestions`: posting a typed question as a task, its result, the answers kept in the thread), `answer_run` (feature `cli-run`: a question answered with every tool off, behind `AnswerHost`), `JournalService::resume_answered` over `ResumeHost`, `KindFacts::{new, settles_when_lost, lost_run_is_clean, yields}`, `RunBreaker::admit_run`, `OwnerThread::{keep_reply, keep_phone_question, keep_exchange, require_not_stopped}`. Written, not compiled.
+- Additive, from a host: `ParkedStore::seal_holds`/`resume`, `parked::{Leftovers, answer_wait}`, `check_ask`, `with_routing`, `ask_queue_full`, `relay_body` (`RelayRequest`), `run_relay_task`, `job_error`, and `From<JobError>` and `From<AcceptError>` for `TaskError`. Written, not compiled.
+- Additive, from a host: `Journal::emergency_stop` and `AutomationStop::to_json`. Written, not compiled.
+- `Journal` is a device-link `RequestJournal` with `link-replay` (written, not compiled).
 - **Breaking:** requires `rightkit-device-link-core` 0.2; with `link-replay`, its `ReplayStore` is in the public API. `tool-broker` requires `rightkit-mcp` 0.11.
 - Additive, from Prana: `effect_ledger::EffectLedger` over the host's `EffectRules`. Written, not compiled.
 - Additive, from Prana: feature `cli-run`, module `agent_cli` (`resolve_claude`, `resolve_codex`, `answer_only_spec`, `codex_no_tools_spec`, `tool_server_spec`, `RunScratch`, `PreparedRun`, `run_once`, `map_cli` over the host's `CliWords`). Module `run_gate` (`RunGate`, `Refusal`, `Watch`, `WaitBounds`) under `tool-broker`; `receipts::append_audit` and `audit_files`; `owner_thread::derived_message_id` and `is_uuid`. Written, not compiled.

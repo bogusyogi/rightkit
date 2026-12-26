@@ -176,6 +176,12 @@ pub trait Elevator: Send + Sync + 'static {
     ) -> Result<AdminOutcome, AdminFailure> {
         self.run(request, secret)
     }
+    /// The phone was switched off: ends a command of it that runs outside this process, and keeps
+    /// one it asked for from starting there. Returns once none of it is left; an error means one may
+    /// still be running. Nothing to do where the cancel flag already ends the command.
+    fn switch_off(&self, _phone_id: &str) -> Result<(), PhoneError> {
+        Ok(())
+    }
     fn ready(&self) -> Result<(), PhoneError> {
         Ok(())
     }
@@ -234,6 +240,7 @@ fn sudo_once(
     cwd: &str,
     secret: &mut Secret,
     max: Duration,
+    cancel: &AtomicBool,
 ) -> Result<SudoRun, AdminFailure> {
     use std::io::{Read, Write};
     use std::process::Stdio;
@@ -329,8 +336,10 @@ fn sudo_once(
             Ok(None) => {}
             Err(_) => break None,
         }
-        if started.elapsed() >= max {
-            timed_out = true;
+        // Too long, or the owner switched the phone's administrator access off meanwhile.
+        let expired = started.elapsed() >= max;
+        if expired || cancel.load(Ordering::SeqCst) {
+            timed_out |= expired;
             match stopping {
                 None => {
                     if let Some(pid) = std::num::NonZeroU32::new(child.id())
@@ -385,20 +394,23 @@ fn sudo_once(
 pub struct SudoElevator(pub &'static PhoneNames);
 
 #[cfg(unix)]
-impl Elevator for SudoElevator {
-    fn mode(&self) -> &'static str {
-        "sudo"
-    }
-
-    fn needs_password(&self) -> bool {
-        true
-    }
-
-    fn run(
+impl SudoElevator {
+    /// [`Elevator::run`], asking `cancel` before each step and while the command runs.
+    fn run_until(
         &self,
         request: &AdminRequest,
         secret: Option<Secret>,
+        cancel: &AtomicBool,
     ) -> Result<AdminOutcome, AdminFailure> {
+        let revoked = |what: &str| {
+            AdminFailure::Failed(PhoneError::new(
+                "revoked",
+                format!("the owner switched this phone's administrator access off; {what}"),
+            ))
+        };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(revoked("nothing ran"));
+        }
         let fail = |code: &str, message: &str| AdminFailure::Failed(PhoneError::new(code, message));
         let mut secret = secret.ok_or_else(|| fail("password_required", "no password was sent"))?;
         let names = self.0;
@@ -419,6 +431,7 @@ impl Elevator for SudoElevator {
             "/",
             &mut secret,
             ADMIN_LIST_MAX,
+            cancel,
         )?;
         if listing.timed_out {
             return Err(fail("sudo_timeout", "sudo did not answer; nothing ran"));
@@ -459,7 +472,21 @@ impl Elevator for SudoElevator {
         let mut args = vec!["--".to_string()];
         args.extend(request.argv.iter().cloned());
         let cwd = request.cwd.as_deref().unwrap_or("/");
-        let mut run = sudo_once(names, &askpass, &args, cwd, &mut secret, ADMIN_RUN_MAX)?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(revoked("nothing ran"));
+        }
+        let mut run = sudo_once(
+            names,
+            &askpass,
+            &args,
+            cwd,
+            &mut secret,
+            ADMIN_RUN_MAX,
+            cancel,
+        )?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(revoked("the command was stopped and may have run in part"));
+        }
         if run.refused() {
             return Err(AdminFailure::WrongPassword);
         }
@@ -473,6 +500,34 @@ impl Elevator for SudoElevator {
             truncated: run.truncated,
             timed_out: run.timed_out,
         })
+    }
+}
+
+#[cfg(unix)]
+impl Elevator for SudoElevator {
+    fn mode(&self) -> &'static str {
+        "sudo"
+    }
+
+    fn needs_password(&self) -> bool {
+        true
+    }
+
+    fn run(
+        &self,
+        request: &AdminRequest,
+        secret: Option<Secret>,
+    ) -> Result<AdminOutcome, AdminFailure> {
+        self.run_until(request, secret, &AtomicBool::new(false))
+    }
+
+    fn run_bound(
+        &self,
+        request: &AdminRequest,
+        bound: &AdminBinding,
+        secret: Option<Secret>,
+    ) -> Result<AdminOutcome, AdminFailure> {
+        self.run_until(request, secret, &bound.cancel)
     }
 }
 
@@ -528,6 +583,36 @@ pub(crate) struct Admin {
 }
 
 impl Admin {
+    /// Cancels the running commands the phone approved, under this pairing or under any, and ends
+    /// one that runs outside this process. An error means a command may still be running.
+    pub(crate) fn switch_off(
+        &self,
+        elevator: &dyn Elevator,
+        device_id: &str,
+        pairing_id: Option<&str>,
+    ) -> Result<(), PhoneError> {
+        for entry in lock(&self.entries).iter() {
+            if matches!(entry.state, AdminState::Running)
+                && entry
+                    .approver
+                    .as_ref()
+                    .is_some_and(|(d, p)| d == device_id && pairing_id.is_none_or(|one| p == one))
+            {
+                entry.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+        // Asked also with no entry: a command outlives the process that handed it over.
+        elevator.switch_off(device_id).map_err(|error| {
+            PhoneError::new(
+                "stop_unconfirmed",
+                format!(
+                    "no new command will run, but one this phone had started could not be stopped and may still be running: {}",
+                    error.message
+                ),
+            )
+        })
+    }
+
     pub(crate) fn audit(
         &self,
         entry: &AdminEntry,
@@ -1439,5 +1524,129 @@ impl Phone {
                 "id": id, "state": "failed", "code": code, "message": message,
             }),
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod switched_off_tests {
+    use super::*;
+    use crate::chat_confirm::ConfirmConfig;
+
+    static NAMES: PhoneNames = PhoneNames {
+        app: "Test",
+        enable_setting: "setting",
+        enrol_command: "enrol",
+        helper: "helper",
+        methods: &[],
+        confirm: ConfirmConfig {
+            payload_tag: "payload",
+            operation_tag: "operation",
+            audit_file: "audit.jsonl",
+        },
+        command_hash_tag: "hash",
+        askpass_env: "TEST_ASKPASS",
+        askpass_tag: "test",
+        askpass_program: "no-such-program",
+        script_name: "script",
+        admin_thread: "thread",
+    };
+
+    struct Unreachable;
+
+    impl Elevator for Unreachable {
+        fn mode(&self) -> &'static str {
+            "test"
+        }
+        fn needs_password(&self) -> bool {
+            true
+        }
+        fn run(
+            &self,
+            _request: &AdminRequest,
+            _secret: Option<Secret>,
+        ) -> Result<AdminOutcome, AdminFailure> {
+            Err(AdminFailure::WrongPassword)
+        }
+        fn switch_off(&self, _phone_id: &str) -> Result<(), PhoneError> {
+            Err(PhoneError::new("service_unreachable", "no answer"))
+        }
+    }
+
+    #[test]
+    fn a_switch_off_the_service_cannot_confirm_is_not_reported_as_off() {
+        let error = Admin::default()
+            .switch_off(&Unreachable, "phone", None)
+            .unwrap_err();
+        assert_eq!(error.code, "stop_unconfirmed");
+        assert!(error.message.contains("may still be running"));
+        assert!(
+            Admin::default()
+                .switch_off(&SudoElevator(&NAMES), "phone", Some("pairing"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unpairing_cancels_the_phone_s_commands_of_every_pairing() {
+        let admin = Admin::default();
+        let cancels: Vec<_> = [("phone", "old"), ("phone", "new"), ("other", "new")]
+            .into_iter()
+            .map(|(device, pairing)| {
+                let cancel = Arc::new(AtomicBool::new(false));
+                lock(&admin.entries).push(running(device, pairing, cancel.clone()));
+                cancel
+            })
+            .collect();
+        let error = admin.switch_off(&Unreachable, "phone", None).unwrap_err();
+        assert_eq!(error.code, "stop_unconfirmed");
+        let cancelled: Vec<_> = cancels.iter().map(|c| c.load(Ordering::SeqCst)).collect();
+        assert_eq!(cancelled, [true, true, false]);
+    }
+
+    fn running(device: &str, pairing: &str, cancel: Arc<AtomicBool>) -> AdminEntry {
+        AdminEntry {
+            id: format!("{device}-{pairing}"),
+            request: AdminRequest {
+                argv: vec!["true".into()],
+                cwd: None,
+                reason: String::new(),
+                agent: String::new(),
+            },
+            machine: "machine".into(),
+            display: "true".into(),
+            hash: "hash".into(),
+            program: "program".into(),
+            approver: Some((device.into(), pairing.into())),
+            key: None,
+            cancel,
+            created: Instant::now(),
+            created_ms: 0,
+            tries: 0,
+            last_error: None,
+            state: AdminState::Running,
+            settled: None,
+        }
+    }
+
+    #[test]
+    fn a_command_switched_off_between_the_steps_does_not_go_on() {
+        let request = AdminRequest {
+            argv: vec!["true".into()],
+            cwd: None,
+            reason: String::new(),
+            agent: String::new(),
+        };
+        let bound = AdminBinding {
+            id: "id".into(),
+            machine: "machine".into(),
+            program: "program".into(),
+            hash: "hash".into(),
+            created_ms: 0,
+            cancel: Arc::new(AtomicBool::new(true)),
+            approval: None,
+        };
+        let secret = Some(Secret::from_text("password"));
+        let refused = SudoElevator(&NAMES).run_bound(&request, &bound, secret);
+        assert!(matches!(refused, Err(AdminFailure::Failed(e)) if e.code == "revoked"));
     }
 }

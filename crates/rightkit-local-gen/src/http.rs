@@ -11,7 +11,9 @@
 //! - **Public addresses only**, except literal loopback hosts (the bundled local runtimes
 //!   and the e2e mock servers) and hosts a caller names with [`Http::for_host`] (a rented
 //!   worker the user configured).
-//! - **Proxy environment variables are honoured** (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`).
+//! - **Proxy environment variables are honoured** (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`),
+//!   except for loopback hosts: a proxy cannot reach the server on this machine. The first
+//!   address decides for the whole call, redirects included.
 //! - **One time budget per call**: `total` bounds the whole exchange.
 
 use std::cell::Cell;
@@ -32,6 +34,8 @@ const MAX_REDIRECTS: u32 = 10;
 #[derive(Clone)]
 pub struct Http {
     client: Client,
+    /// For [`LOOPBACK_HOSTS`]: the same client without a proxy.
+    direct: Client,
 }
 
 impl Http {
@@ -61,14 +65,25 @@ impl Http {
         let mut config = config(connect, total, policy());
         config.response_timeout = Some(response);
         config.recv_body_timeout = Some(body);
+        Self::with_config(config)
+    }
+
+    fn build(connect: Duration, total: Duration, policy: AddressPolicy) -> Self {
+        Self::with_config(config(connect, total, policy))
+    }
+
+    fn with_config(config: ClientConfig) -> Self {
         Self {
+            direct: Client::new(config.clone().proxy(ProxyMode::None)),
             client: Client::new(config),
         }
     }
 
-    fn build(connect: Duration, total: Duration, policy: AddressPolicy) -> Self {
-        Self {
-            client: Client::new(config(connect, total, policy)),
+    fn client_for(&self, url: &str) -> &Client {
+        if is_loopback_url(url) {
+            &self.direct
+        } else {
+            &self.client
         }
     }
 
@@ -79,11 +94,14 @@ impl Http {
         let seen = Arc::new(Mutex::new(None::<Delivery>));
         let sink = Arc::clone(&seen);
         // A per-call clone carries the observer, so concurrent calls never share a record.
-        let client = self.client.clone().on_attempt_outcome(move |o| {
-            let d = Delivery::from(o.delivery);
-            let mut slot = sink.lock().unwrap_or_else(|p| p.into_inner());
-            *slot = Some(slot.map_or(d, |prev| prev.max(d)));
-        });
+        let client = self
+            .client_for(&req.url)
+            .clone()
+            .on_attempt_outcome(move |o| {
+                let d = Delivery::from(o.delivery);
+                let mut slot = sink.lock().unwrap_or_else(|p| p.into_inner());
+                *slot = Some(slot.map_or(d, |prev| prev.max(d)));
+            });
         let result = client.send_any(&once(req));
         let observed = *seen.lock().unwrap_or_else(|p| p.into_inner());
         LAST_DELIVERY.with(|c| c.set(observed));
@@ -92,7 +110,7 @@ impl Http {
 
     /// Send once and return a body reader; a non-2xx status is an error here.
     pub fn stream(&self, req: Request) -> Result<rightkit_http::StreamResponse, HttpError> {
-        self.client.stream(&once(req))
+        self.client_for(&req.url).stream(&once(req))
     }
 }
 
@@ -126,6 +144,12 @@ thread_local! {
 /// means no transport hop was observed (a refusal before anything was sent).
 pub fn take_delivery() -> Option<Delivery> {
     LAST_DELIVERY.with(|c| c.take())
+}
+
+/// Whether `url` names one of [`LOOPBACK_HOSTS`].
+fn is_loopback_url(url: &str) -> bool {
+    // The host as the client reads it; an unreadable URL is not loopback.
+    rightkit_http::parse_url_target(url).is_ok_and(|target| LOOPBACK_HOSTS.contains(&target.host()))
 }
 
 fn policy() -> AddressPolicy {
@@ -173,4 +197,60 @@ pub fn retryable(err: &HttpError) -> bool {
         err,
         HttpError::Transport { .. } | HttpError::Timeout { .. } | HttpError::Stream(_)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_call_to_this_machine_does_not_go_through_the_proxy() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let answer = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut seen = [0u8; 1024];
+            let read = stream.read(&mut seen).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&seen[..read]).into_owned()
+        });
+        // Nothing listens on port 1, so a call through this proxy fails.
+        let limit = Duration::from_secs(5);
+        let http = Http::with_config(
+            config(limit, limit, policy()).proxy(ProxyMode::Explicit("http://127.0.0.1:1".into())),
+        );
+        let reply = http.send(Request::get(format!("http://127.0.0.1:{port}/ready")));
+        assert_eq!(reply.expect("the server answered").status, 204);
+        assert!(answer.join().unwrap().starts_with("GET /ready "));
+    }
+
+    #[test]
+    fn only_a_loopback_host_skips_the_proxy() {
+        for url in [
+            "http://127.0.0.1:7860/x",
+            "http://localhost",
+            "http://LOCALHOST:1?a",
+            "http://[::1]:80/",
+        ] {
+            assert!(is_loopback_url(url), "{url}");
+        }
+        for url in [
+            "https://api.example.com/127.0.0.1",
+            "https://127.0.0.1@example.com/",
+            "https://localhost.example.com",
+            "https://example.com?u=http://localhost",
+            "http://localhost%2Eevil.example/",
+            "http://ｌｏｃａｌｈｏｓｔ/",
+            "http://evil.example\\@localhost/",
+            "http://localhost:99999/",
+            "http:localhost",
+            "127.0.0.1",
+        ] {
+            assert!(!is_loopback_url(url), "{url}");
+        }
+    }
 }

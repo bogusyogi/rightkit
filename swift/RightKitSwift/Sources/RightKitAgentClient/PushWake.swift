@@ -1,6 +1,7 @@
 // A push that wakes a phone for a paired computer: what its payload says, where a tap goes and which
 // computers get the device token. The host names the keys and URL scheme and owns UIKit.
 import Foundation
+import UserNotifications
 
 extension PushWakePayload {
     /// The paired computer a deep link names, if it names one.
@@ -120,7 +121,7 @@ public final class PushWakeCoordinator {
         }
     }
 
-    private let payload: PushWakePayload
+    fileprivate nonisolated let payload: PushWakePayload
     private let host: Host
     private var token: String?
     private var opened: [String] = []
@@ -204,5 +205,31 @@ public final class PushWakeCoordinator {
             return payload.route(session: only)
         }
         return payload.route(session: nil)
+    }
+}
+
+/// Shows notifications as banners in the foreground and opens what a tapped wake names.
+public final class PushWakeNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    private let coordinator: PushWakeCoordinator
+
+    public init(coordinator: PushWakeCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let target = coordinator.payload.target(in: response.notification.request.content.userInfo)
+        else { return }
+        await coordinator.open(eventID: target.eventID, session: target.session, computer: target.computer)
     }
 }

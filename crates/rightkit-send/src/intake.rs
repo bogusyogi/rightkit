@@ -440,6 +440,11 @@ pub struct FileSink<H: FileHost> {
 }
 
 impl<H: FileHost> FileSink<H> {
+    #[cfg(feature = "mesh")]
+    pub(crate) fn host(&self) -> Arc<H> {
+        self.host.clone()
+    }
+
     pub fn path(&self) -> &Path {
         &self.final_path
     }

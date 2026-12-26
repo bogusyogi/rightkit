@@ -67,9 +67,14 @@ public struct RightKitTrashPolicy: Sendable {
         if let own = Bundle.main.executablePath,
            let real = realpath(own, nil) {
             defer { free(real) }
-            if String(cString: real).hasPrefix(path + "/") { return .containsHelper }
+            if Self.takesAway(String(cString: real), moving: path) { return .containsHelper }
         }
         return nil
+    }
+
+    /// Whether moving `path` takes away `executable`: it is that file, or a folder above it.
+    static func takesAway(_ executable: String, moving path: String) -> Bool {
+        executable == path || executable.hasPrefix(path + "/")
     }
 
     private static func isAppleProtected(top: String) -> Bool {

@@ -17,6 +17,9 @@ const DEFAULT_LABELS: ApiKeyAccountLabels = {
   removeFailed: "Could not remove the API key",
 };
 
+/** Providers that take an API key account; the first is the form's default. */
+export const API_KEY_PROVIDER_IDS = ["claude", "openai"] as const;
+
 /**
  * API-key accounts. The key goes to the daemon once and is never read back, so
  * the field is write-only and clears as soon as the request is sent.

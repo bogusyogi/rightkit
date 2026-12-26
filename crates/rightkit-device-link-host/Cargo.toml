@@ -1,0 +1,42 @@
+[package]
+name = "rightkit-device-link-host"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98.0"
+description = "The host of a device link: pairing, paired devices, the device circle, the mesh, the phone door, the mailbox and relay admission as one service. The app supplies names, words, settings and its own work."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_device_link_host"
+path = "src/lib.rs"
+
+[features]
+default = []
+# The circle's records travel between the owner's computers, sealed with the circle's key.
+sync = ["rightkit-agent-task-journal/mesh-sync", "rightkit-mesh/circle-keys"]
+
+[dependencies]
+rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
+rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", features = ["link-replay"] }
+rightkit-chat-bridge = { version = "0.3.0", path = "../rightkit-chat-bridge" }
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
+rightkit-daemon = { version = "0.9.11", path = "../rightkit-daemon", default-features = false }
+rightkit-engine-host = { version = "0.2.3", path = "../rightkit-engine-host" }
+rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-fs = { version = "0.5.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-google-identity = { version = "0.4.0", path = "../rightkit-google-identity" }
+rightkit-job-queue = { version = "0.6.5", path = "../rightkit-job-queue", default-features = false }
+rightkit-mesh = { version = "0.3.0", path = "../rightkit-mesh", default-features = false, features = ["devicelink"] }
+rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals" }
+rightkit-remote-gateway = { version = "0.2.0", path = "../rightkit-remote-gateway" }
+rightkit-send = { version = "0.6.0", path = "../rightkit-send", default-features = false, features = ["mesh"] }
+# One JSON line to and from a guest that enrols at the relay (`relay_admission.rs`).
+rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+rightkit-web-session = { version = "0.2.0", path = "../rightkit-web-session" }
+serde_json = "1.0.154"
+# The bounded wait for iroh after this computer wakes (`run.rs`).
+tokio = { workspace = true }

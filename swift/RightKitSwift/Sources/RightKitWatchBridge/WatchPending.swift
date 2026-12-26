@@ -114,3 +114,17 @@ public final class WatchPendingStore {
 #if canImport(Combine)
 extension WatchPendingStore: ObservableObject {}
 #endif
+
+#if canImport(WatchConnectivity)
+import WatchConnectivity
+
+public extension WatchPendingStore {
+    /// A store whose requests go over the default `WCSession`, when this device supports one.
+    convenience init(watchSessionDefaultsKey: String, keys: WatchPendingKeys = .init()) {
+        self.init(defaultsKey: watchSessionDefaultsKey, keys: keys, send: { payload in
+            guard WCSession.isSupported() else { return }
+            _ = DualPathSender(transport: WCSessionTransport(session: WCSession.default)).send(payload)
+        })
+    }
+}
+#endif

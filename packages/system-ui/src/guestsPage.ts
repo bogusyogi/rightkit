@@ -16,10 +16,13 @@ export interface GuestRecord {
   approvedAtMs: number | null;
   leaseExpiresAtMs: number;
   lastSeenMs: number | null;
+  platform?: string;
+  mintedBy?: string;
+  refused?: string[];
 }
 
 export interface GuestLink extends JoinCreated {
-  linux?: Record<string, { size: number; sha256: string; glibc: string; command: string }>;
+  linux?: Record<string, { url?: string; size: number; sha256: string; glibc: string; command: string }>;
   linuxUnavailable?: string;
 }
 
@@ -85,6 +88,14 @@ export function describeGuest(g: GuestRecord, t: GuestsLabels, locale: string | 
   parts.push(g.lastSeenMs != null ? t.lastSeen(when(g.lastSeenMs, locale)) : t.notSeenYet);
   return parts.join(" · ");
 }
+
+/** Where a guest stands: let in, waiting for the owner's approval, or past its lease. */
+export const guestStanding = (g: Pick<GuestRecord, "status">): "active" | "waiting" | "lapsed" =>
+  g.status === "approved" ? "active" : g.status === "pending" ? "waiting" : "lapsed";
+
+/** There is something to stop while a guest is listed or a link is out. */
+export const canStopAll = (guests: readonly GuestRecord[] | null, link: GuestLink | null): boolean =>
+  (guests?.length ?? 0) > 0 || link !== null;
 
 export interface GuestsPageOptions {
   client: GuestsClient;
@@ -235,7 +246,7 @@ export function useGuests({ client, owner, labels: t, run }: GuestsPageOptions) 
   return {
     guests, link, lease, setLease, leases: LEASE, gate, waiting, problem, pinSet, copied, linuxArch, setLinuxChoice,
     copiedLinux, revoking, setRevoking, stopping, setStopping, now, startMake, setNewPin, cancelMake, copyLink, copyLinux,
-    approve, confirmRevoke, confirmStop, retry, submitPin, cancelGate,
+    approve, confirmRevoke, confirmStop, retry, submitPin, cancelGate, canStopAll: canStopAll(guests, link),
   };
 }
 

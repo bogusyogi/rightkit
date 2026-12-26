@@ -51,7 +51,7 @@ pub(crate) fn inline_replacements() -> &'static [(Regex, &'static str)] {
                 (Regex::new(r"(?i)\bunderscore\b").unwrap(), "_"),
                 (Regex::new(r"(?i)\b(?:hashtag|number[\s-]?sign|pound[\s-]?sign)\b").unwrap(), "#"),
                 (Regex::new(r"(?i)\btilde\b").unwrap(), "~"),
-                (Regex::new(r"(?i)\bat[\s-]?(?:sign|symbol|the[\s-]?rate)\b").unwrap(), "@"),
+                (Regex::new(r"(?i)\bat[\s-]?(?:sign|symbol)\b").unwrap(), "@"),
                 (Regex::new(r"(?i)\b(?:(?:open|opening|left)[\s-]?angle[\s-]?bracket|less[\s-]?than[\s-]?sign)\b").unwrap(), "<"),
                 (Regex::new(r"(?i)\b(?:(?:close|closing|closed|right)[\s-]?angle[\s-]?bracket|greater[\s-]?than[\s-]?sign)\b").unwrap(), ">"),
                 (Regex::new(r"(?i)\bplus[\s-]?sign\b").unwrap(), "+"),
@@ -112,7 +112,11 @@ fn formatting_cleanups() -> &'static [(Regex, &'static str)] {
                 Regex::new(r"\.\s+(com|net|org|io|ai|app|dev|co|in|me|xyz|site|online)\b").unwrap(),
                 ".$1",
             ),
-            (Regex::new(r"#\s+([A-Za-z0-9_])").unwrap(), "#$1"),
+            // A hashtag's sign stands on its own; the one in "C#" does not.
+            (
+                Regex::new(r"(^|\s)#\s+([A-Za-z0-9_])").unwrap(),
+                "${1}#${2}",
+            ),
             (Regex::new(r"(\d)\s+°([CF])").unwrap(), "$1°$2"),
             (Regex::new(r"<\s+([A-Za-z/])").unwrap(), "<$1"),
             (
@@ -167,10 +171,15 @@ fn normalize_spoken_addresses(text: &str) -> String {
             .collect::<Vec<_>>()
             .join(".")
     });
-    let emails =
-        re(r"(?i)\b([a-z0-9._%+-]+)\s+at\s+([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+)\b")
-            .replace_all(&domains, "$1@$2");
-    re(r"(?i)(^|[\s\(\[])at\s+([a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+)\b")
+    // "at the rate" means @ only between the two parts of an address; in prose it stays words.
+    let spoken_at = re(
+        r"(?i)\b([a-z0-9._%+-]+)\s+at[\s-]?the[\s-]?rate\s+([a-z][a-z0-9-]*(?:\s+dot\s+|\.)[a-z0-9])",
+    )
+    .replace_all(&domains, "$1@$2");
+    // A domain's first label begins with a letter: "at 9.30" is a time.
+    let emails = re(r"(?i)\b([a-z0-9._%+-]+)\s+at\s+([a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+)\b")
+        .replace_all(&spoken_at, "$1@$2");
+    re(r"(?i)(^|[\s\(\[])at\s+([a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+)\b")
         .replace_all(&emails, "$1@$2")
         .into_owned()
 }
@@ -341,12 +350,32 @@ fn strip_boundary_wake_words(text: &str) -> String {
     end.replace(&out, "").trim().to_string()
 }
 
+/// A space after punctuation that runs into a letter, except after a dot inside a word
+/// ("config.json", "example.com").
+fn space_after_punctuation(text: &str) -> String {
+    let mut spaced = String::with_capacity(text.len());
+    let mut previous: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        spaced.push(c);
+        let inside_word = c == '.' && previous.is_some_and(char::is_alphanumeric);
+        if matches!(c, ',' | '.' | '!' | '?' | ';' | ':')
+            && !inside_word
+            && chars.peek().is_some_and(char::is_ascii_alphabetic)
+        {
+            spaced.push(' ');
+        }
+        previous = Some(c);
+    }
+    spaced
+}
+
 pub(crate) fn fix_punctuation_spacing(text: &str) -> String {
     // Cow-chained: each pass is a Cow::Borrowed no-op unless it actually matched,
     // so a typical call only pays for the passes that changed something instead
     // of re-allocating on all 6 every time.
     let out = re(r"\s+([,.!?;:])").replace_all(text, "$1");
-    let out = re(r"([,.!?;:])([A-Za-z])").replace_all(&out, "$1 $2");
+    let out = space_after_punctuation(&out);
     let out = re(r"([\(\[\{])\s+").replace_all(&out, "$1");
     let out = re(r"\s+([\)\]\}])").replace_all(&out, "$1");
     // Add the OUTER space brackets need: a space before an opening bracket glued to

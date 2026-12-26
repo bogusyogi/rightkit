@@ -5,7 +5,6 @@ import {
   fetchJobStatus,
   isHeldJob,
   toError,
-  type GenerateRequest,
   type JobStatus,
   type MediaKind
 } from '../lib/api.js';
@@ -14,6 +13,8 @@ import { jobIsActive, useApp, type SessionJob } from '../lib/app-state.js';
 import { JobOutputs, statusText } from '../components/JobCard.js';
 import { heldActionLabel, heldActions, heldConsequence, heldExplanation, heldLabel, isRecoveredCode, type HeldAction } from '../lib/held-job.js';
 import { useConfirm } from '../lib/confirm.js';
+import { JOB_NOT_RETRYABLE, STORED_REQUEST_UNREADABLE, markResumed, observeJobs, resumeJob, retryJob, staleJobKeys, type Observed } from '../lib/job-actions.js';
+import { falUploadCount, falUploadNames, needsFalUploadConfirmation, useFalUploadConfirm } from '../components/FalUploadConfirm.js';
 import { ErrorNote } from '../components/ErrorNote.js';
 import { IconAvatar, IconImage, IconMic, IconMotion, IconSpeaker, IconVideo } from '../components/icons.js';
 import { Card, Badge, Button, EmptyState, Notice, SegmentedControl } from '@rightkit/react-shell/react';
@@ -30,7 +31,6 @@ const KIND_ICON: Record<MediaKind, ReactNode> = {
   lipsync: <IconAvatar />
 };
 
-const KINDS: readonly MediaKind[] = ['image', 'video', 'voice', 'avatar', 'music', 'sfx', 'upscale', 'lipsync'];
 /** Kinds whose finished asset is a still image (thumbnail-able). */
 const IMAGE_KINDS = new Set<string>(['image', 'upscale']);
 
@@ -43,6 +43,10 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'failed', label: 'Failed' },
   { id: 'cancelled', label: 'Cancelled' }
 ];
+
+/** The view's own wording for a job whose stored request the engine cannot read. */
+const UNREADABLE_COPY = 'The stored request for this job is not readable; regenerate it from the Create view.';
+const NOT_RETRYABLE_COPY = 'The engine does not record this job, or the one already sent for it, as failed or cancelled, so nothing was sent again. Check it in Jobs.';
 
 /** A non-terminal job with no observed progress for this long is stale: its
  * runner stopped (crash, closed window) and nothing is driving it. */
@@ -76,42 +80,29 @@ async function runEngineJob(jobId: string): Promise<JobStatus> {
   }
 }
 
-/** The stored engine request, for resubmitting a finished job as a new one. */
-function storedRequest(status: JobStatus): GenerateRequest | null {
-  const raw = status as JobStatus & { request?: Partial<GenerateRequest> };
-  const r = raw.request;
-  if (!r || !r.provider || !r.model || typeof r.prompt !== 'string') return null;
-  const kind = r.kind && KINDS.includes(r.kind as MediaKind) ? (r.kind as MediaKind) : undefined;
-  if (!kind) return null;
-  return { kind, provider: r.provider, model: r.model, prompt: r.prompt, params: r.params };
-}
-
 export function Jobs() {
   const app = useApp();
   const confirm = useConfirm();
+  const falUpload = useFalUploadConfirm();
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, 'resume' | 'retry' | 'cancel' | 'resolve'>>({});
   const [actionError, setActionError] = useState<Record<string, string>>({});
   const [now, setNow] = useState(() => Date.now());
-  const seen = useRef(new Map<string, { fp: string; at: number }>());
+  const seen = useRef(new Map<string, Observed>());
 
   const jobs = app.jobs;
   const active = jobs.filter(jobIsActive).length;
 
-  // Liveness fingerprint: a job is alive while its visible state keeps changing.
+  const liveness = useMemo(
+    () => jobs.map((j) => ({ key: j.key, source: j.source, active: jobIsActive(j), status: j.status, stage: j.stage, stageMessage: j.stageMessage, progress: j.progress, assets: j.assets })),
+    [jobs]
+  );
+  // Liveness: a job is alive while its visible state keeps changing (rules in lib/job-actions).
   useEffect(() => {
-    const t = Date.now();
-    for (const j of jobs) {
-      const fp = `${j.status}|${j.stage ?? ''}|${j.stageMessage ?? ''}|${j.progress ?? ''}|${j.assets.length}`;
-      const prev = seen.current.get(j.key);
-      if (!prev || prev.fp !== fp) seen.current.set(j.key, { fp, at: t });
-    }
-    for (const key of [...seen.current.keys()]) {
-      if (!jobs.some((j) => j.key === key)) seen.current.delete(key);
-    }
-  }, [jobs]);
+    observeJobs(seen.current, liveness, Date.now());
+  }, [liveness]);
 
   // Tick so staleness updates while anything is active.
   useEffect(() => {
@@ -120,15 +111,7 @@ export function Jobs() {
     return () => window.clearInterval(timer);
   }, [active]);
 
-  const staleKeys = useMemo(() => {
-    const set = new Set<string>();
-    for (const j of jobs) {
-      if (j.source !== 'cloud' || !jobIsActive(j)) continue;
-      const at = seen.current.get(j.key)?.at ?? now;
-      if (now - at >= STALE_MS) set.add(j.key);
-    }
-    return set;
-  }, [jobs, now]);
+  const staleKeys = useMemo(() => staleJobKeys(seen.current, liveness, now, STALE_MS), [liveness, now]);
 
   const filtered = useMemo(
     () => jobs.filter((j) => filter === 'all' || bucket(j) === filter),
@@ -155,9 +138,11 @@ export function Jobs() {
     markBusy(job.key, 'resume');
     setJobError(job.key, null);
     try {
-      await runEngineJob(job.jobId);
-      seen.current.set(job.key, { fp: '', at: Date.now() });
-      await app.refreshHistory();
+      await resumeJob(job.jobId, {
+        run: runEngineJob,
+        markResumed: () => markResumed(seen.current, job.key, Date.now()),
+        refresh: () => app.refreshHistory()
+      });
     } catch (e) {
       setJobError(job.key, errorMessage(e));
     } finally {
@@ -175,12 +160,19 @@ export function Jobs() {
     markBusy(job.key, 'retry');
     setJobError(job.key, null);
     try {
-      const status = await fetchJobStatus(job.jobId);
-      const request = storedRequest(status);
-      if (!request) throw new Error('The stored request for this job is not readable; regenerate it from the Create view.');
-      await app.submitCloud({ ...request, request_id: crypto.randomUUID() }, job.label, job.aspect);
+      // Resubmits the stored request. A declined upload sends nothing.
+      await retryJob(
+        { jobId: job.jobId, label: job.label, aspect: job.aspect },
+        {
+          fetchStatus: fetchJobStatus,
+          submit: (request, label, aspect, refusal) => app.submitCloud(request, label, aspect, refusal),
+          isConsentRefusal: needsFalUploadConfirmation,
+          agree: (refusal) => falUpload.confirm(falUploadNames(refusal), falUploadCount(refusal) ?? undefined)
+        }
+      );
     } catch (e) {
-      setJobError(job.key, errorMessage(e));
+      const text = errorMessage(e);
+      setJobError(job.key, text === STORED_REQUEST_UNREADABLE ? UNREADABLE_COPY : text === JOB_NOT_RETRYABLE ? NOT_RETRYABLE_COPY : text);
     } finally {
       markBusy(job.key, null);
     }

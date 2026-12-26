@@ -478,24 +478,35 @@ impl Mirror {
     }
 
     /// The vault may have replaced the synced revision more than once since: its one head then goes out naming the
-    /// synced heads as its parents. `None` while a synced head has not reached the vault or the vault shows a conflict.
+    /// synced heads as its parents, those under collections the item has left included, so that a device holding any
+    /// of them takes it. `None` while a synced head of its collection has not reached the vault, while there is none
+    /// to name, or when the vault shows a conflict.
     pub(crate) fn supersede<D: Door>(
         &self,
         door: &mut D,
         export: &Export,
     ) -> Result<Option<Export>, Fail> {
-        let Some(view) = self.client.item(&export.collection, &export.item) else {
-            return Ok(None);
-        };
+        let view = self.client.item(&export.collection, &export.item);
         let map = self.client.revision_map();
-        let Some(replaced) = view
-            .heads
+        let Some(mut replaced) = view
+            .map(|v| v.heads.as_slice())
+            .unwrap_or_default()
             .iter()
             .map(|h| map.vault_revision(&h.revision).map(str::to_string))
             .collect::<Option<Vec<String>>>()
         else {
             return Ok(None);
         };
+        // A head elsewhere that never reached this vault is another device's change: it is not named.
+        replaced.extend(
+            self.heads_elsewhere(export)
+                .into_iter()
+                .filter_map(|head| map.vault_revision(head))
+                .map(str::to_string),
+        );
+        if replaced.is_empty() {
+            return Ok(None);
+        }
         door.with(|v| {
             match v.heads(&export.item).as_deref() {
                 Ok([head]) if !head.tombstone => {}
@@ -526,22 +537,37 @@ impl Mirror {
         self.deferred.push(export);
     }
 
-    /// Whether the revision's vault parents, translated to sync revisions, are not exactly the item's sync heads.
+    /// The sync heads the item has under other collections: the sync layer keeps each collection an item was in as
+    /// an item of its own.
+    fn heads_elsewhere(&self, export: &Export) -> BTreeSet<&str> {
+        self.client
+            .key_book()
+            .collections()
+            .iter()
+            .filter(|collection| **collection != export.collection)
+            .filter_map(|collection| self.client.item(collection, &export.item))
+            .flat_map(|view| view.heads.iter().map(|h| h.revision.as_str()))
+            .collect()
+    }
+
+    /// Whether the revision does not follow the synced heads. Its vault parents, translated to sync revisions, must
+    /// name every head of its collection and, beyond those, only heads the item has under other collections. In a
+    /// collection that is new to a moved item they must all be synced revisions.
     pub(crate) fn diverges(&self, export: &Export) -> bool {
-        let Some(view) = self.client.item(&export.collection, &export.item) else {
+        let view = self.client.item(&export.collection, &export.item);
+        let elsewhere = self.heads_elsewhere(export);
+        if view.is_none() && elsewhere.is_empty() {
             return false;
+        }
+        let Some(parents) = self.client.revision_map().sync_parents(&export.parents) else {
+            return true;
+        };
+        let parents: BTreeSet<&str> = parents.iter().map(String::as_str).collect();
+        let Some(view) = view else {
+            return parents.is_empty();
         };
         let heads: BTreeSet<&str> = view.heads.iter().map(|h| h.revision.as_str()).collect();
-        match self.client.revision_map().sync_parents(&export.parents) {
-            Some(parents) => {
-                parents
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<BTreeSet<&str>>()
-                    != heads
-            }
-            None => true,
-        }
+        !heads.is_subset(&parents) || !parents.difference(&heads).all(|p| elsewhere.contains(p))
     }
 
     pub fn delete(&mut self, collection: &str, item: &str) {
@@ -672,7 +698,12 @@ impl Mirror {
                     OpKind::Delete if !self.is_clean_delete(&op) => return None,
                     _ => {}
                 }
+                let parents = op.parents.into_iter().map(|parent| {
+                    let vault = map.vault_revision(&parent).map(str::to_string);
+                    (parent, vault)
+                });
                 Some(Incoming {
+                    parents: parents.collect(),
                     seq,
                     sync_revision: op.revision,
                     kind: op.kind,
@@ -872,6 +903,8 @@ pub(crate) struct Incoming {
     pub(crate) item: String,
     pub(crate) epoch: u64,
     pub(crate) ciphertext: Vec<u8>,
+    /// The operation's parents: each sync revision, with its vault revision when already bound.
+    pub(crate) parents: Vec<(String, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -1011,6 +1044,11 @@ pub(crate) fn gather(
             _ => {}
         }
     }
+    // A moved item has a synced entry in each collection it was in. The delete of where it last was goes first: a
+    // device that has the move applies it, and then finds nothing to refuse in the older ones.
+    facts.deleted.sort_by_key(|(collection, item)| {
+        vault.collection_of(item).ok().as_ref() != Some(collection)
+    });
     Ok(facts)
 }
 
@@ -1066,6 +1104,14 @@ pub(crate) fn adopt_keys(
     Ok(())
 }
 
+/// Whether `head` is the vault revision of one of the operation's parents, bound before or in this import.
+fn follows(incoming: &Incoming, head: &str, bound: &[(String, String, u64)]) -> bool {
+    incoming.parents.iter().any(|(sync, vault)| {
+        let now = || bound.iter().find(|b| &b.0 == sync).map(|b| b.1.as_str());
+        vault.as_deref().or_else(now) == Some(head)
+    })
+}
+
 /// Imports the planned revisions and applies the planned tombstones. A revision whose key or collection is missing
 /// waits; one the vault refuses, or whose envelope names another item or epoch than the signed operation, is
 /// refused for good. `purge` also drops the tombstones the sync layer collected.
@@ -1076,6 +1122,8 @@ pub(crate) fn apply_incoming(
     now: u64,
 ) -> Result<Imported, Fail> {
     let mut done = Imported::default();
+    // Puts of this plan that are still waiting: a delete that follows one waits with it.
+    let mut unmet = BTreeSet::new();
     for incoming in plan {
         match incoming.kind {
             OpKind::Put => {
@@ -1101,15 +1149,32 @@ pub(crate) fn apply_incoming(
                         envelope.epoch(),
                     )),
                     Err(VaultError::Locked) => return Err(Fail::Locked),
-                    Err(VaultError::Unknown(_)) => done.waiting += 1,
+                    Err(VaultError::Unknown(_)) => {
+                        unmet.insert(incoming.sync_revision.as_str());
+                        done.waiting += 1;
+                    }
                     Err(_) => done.refused.push(incoming.sync_revision.clone()),
                 }
             }
             OpKind::Delete => match vault.heads(&incoming.item) {
-                Ok(_) => match vault.delete_at(&incoming.item, now) {
-                    Ok(_) => {}
-                    Err(VaultError::Locked) => return Err(Fail::Locked),
-                    Err(_) => done.refused.push(incoming.sync_revision.clone()),
+                // Deletes only what its author had seen. A head it had not (the item was moved or changed since)
+                // stays, also when the move is later undone and a restart has forgotten this refusal.
+                Ok(heads) => match heads.as_slice() {
+                    [head] if follows(incoming, &head.revision, &done.bound) => {
+                        match vault.delete_at(&incoming.item, now) {
+                            Ok(_) => {}
+                            Err(VaultError::Locked) => return Err(Fail::Locked),
+                            Err(_) => done.refused.push(incoming.sync_revision.clone()),
+                        }
+                    }
+                    _ if incoming
+                        .parents
+                        .iter()
+                        .any(|(p, _)| unmet.contains(p.as_str())) =>
+                    {
+                        done.waiting += 1
+                    }
+                    _ => done.refused.push(incoming.sync_revision.clone()),
                 },
                 // Not in this vault, or already deleted.
                 Err(VaultError::Unknown(_)) => {}
@@ -1130,6 +1195,53 @@ mod tests {
     use rightkit_password_vault::{ItemDraft, ItemKind, KdfParams};
 
     type TestRes = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn a_deleted_moved_item_is_deleted_first_where_it_last_was() -> TestRes {
+        let kdf = KdfParams {
+            memory_kib: 19 * 1024,
+            iterations: 2,
+            lanes: 1,
+        };
+        let (mut vault, _kit) =
+            Vault::create_in_memory("made up words for a test", "Personal", kdf)?;
+        vault.add_collection("Work")?;
+        let mut ids: Vec<String> = vault.collections()?.into_iter().map(|c| c.id).collect();
+        // Deletes are found in id order: the item moves to the later id, so the old place is found first.
+        ids.sort();
+        let (Some(from), Some(to)) = (ids.first(), ids.last()) else {
+            return Err("no collection".into());
+        };
+        let draft = |id: Option<String>, collection: &str| ItemDraft {
+            id,
+            collection: collection.into(),
+            kind: ItemKind::Note,
+            title: "synthetic".into(),
+            username: None,
+            origins: Vec::new(),
+            fields: Default::default(),
+            secrets: Default::default(),
+            meta: None,
+            keep_history: true,
+        };
+        let saved = vault.save(draft(None, from), 1)?;
+        let client = SyncClient::create(
+            vault.account(),
+            DeviceKeys::generate()?,
+            SyncConfig::default(),
+        )?;
+        let mut mirror = Mirror::new(client, None);
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        vault.save(draft(Some(saved.id.clone()), to), 2)?;
+        mirror.reconcile(&mut vault).map_err(|_| "reconcile")?;
+        vault.delete_at(&saved.id, 3)?;
+        let facts = gather(&mut vault, &mirror.client, None).map_err(|_| "gather")?;
+        assert_eq!(
+            facts.deleted,
+            [(to.clone(), saved.id.clone()), (from.clone(), saved.id)]
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_revision_a_reconcile_already_queued_is_not_held_back() -> TestRes {

@@ -1,6 +1,21 @@
 # Changelog
 
 ## 0.2.3
+- **Security (not compiled):** `Door::serve` takes the request's `params` and hands the engine only what the caller may set: a param `Door::owner_params` reserves for the owner's windows is removed for anyone else. `Request::{dispatch, device}` receive them; act on these, not on the params as received.
+- Additive, moved from a host, not compiled: `door::{Request, Door::serve}`, the order of one request's steps; `Door::identified`; `Door::without_owner_params`. `Door` (new in this version) gains `stream_method` and `owner_params`.
+- Additive, moved from an app, not compiled: `params::init`, the answer to `engine.init`.
+- Additive, moved from a host, not compiled: `door` (`Door`, `DoorWords`, `UNVERIFIED`), the order of the checks in front of a resident engine's requests. Requires `rightkit-daemon` 0.9.12.
+- Additive, moved from a host, not compiled: `host::{Service, start_by_ownership}`, which services a process starts by whether it owns the single-instance claim.
+- Additive, moved from a host, not compiled: `sync_methods::through_profile_deletion`.
+- Additive, from a host, written, not compiled: `access::ChatStart::ready` (the chat start refusal as text), `gate::Gate::family` (a resident-only method, and by `gate::Served` which engines serve the rest of one method family: a change only the owning engine, unpreviewed), `gate::no_device_link`, `gate::no_task_journal`, and `owner_run` (`OwnerRunLink`, `serve`): an owner run naming a device goes over the link, one naming none runs here (bogusyogi/prana#774).
+- Additive, from a host, not compiled: `gate::TimeoutClass` and `gate::video_timeout_class`, how long a supervising caller waits for each shared video method, so a shell keeps only its allow-list. `models.install` and `colour.scopes`, long in `VIDEO_LONG_METHODS`, are classed long (a host that listed neither cut them off at its default).
+- Additive, moved from CutRight, not compiled: `is_dry_run`, and in `gate` the shared video engine's `VIDEO_LONG_METHODS`, `video_cancel_keys` and `method_capabilities`.
+- Additive, written, not compiled: `access` (`Apps`, `Methods`, `Family`, `may_call`, `owner_ui_required`, `ChatStart`), who may call what on a resident engine and the chat start gate (bogusyogi/prana#774).
+- Additive, written, not compiled: `sync_methods` (the `sync.*` method sets and `profile_call_deletes`).
+- Additive, from a host: `env::Env::for_app_or_exit`, the running engine's environment for an app id and data folder. Adds `rightkit-fs` (`app-dirs`). Written, not compiled.
+- Additive, written, not compiled: `gate` (`Gate`, `Gated`, `no_preview`, `unknown_method`, `known`, `Command`, `find`, `is_long`, `quick_names`), the refusals in front of a method table.
+- Additive, from a host: `host`. Written, not compiled.
+- Additive, written, not compiled: `gate` (`Gate`, `Gated`, `no_preview`, `unknown_method`, `known`, `Command`, `find`, `is_long`, `quick_names`), the refusals in front of a method table.
 - Additive: `methods` (`MethodSpec`, `Exposure`, `human`, `internal`, `model`, `methods_are_sound`, `method_table`), a host's published method table. Not compiled here.
 
 - Additive: `params` (`Failure`, `Reply`, `req`, `opt`, `coded`, `out`, `plain`), param reading and reply shaping for a method table. Not compiled here.

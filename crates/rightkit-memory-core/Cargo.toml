@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-memory-core"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Durable-memory core: memory tiers, retrieval ranking, a quality eval gate and token accounting, with no I/O."
@@ -23,13 +23,14 @@ embed = ["dep:rightkit-embed"]
 
 [dependencies]
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
+rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
 tiktoken-rs = { version = "0.12" }
 rayon = { version = "=1.12.0" }
 rightkit-embed = { version = "0.7.0", path = "../rightkit-embed", optional = true }
-rightkit-fs = { version = "0.5.0", features = ["digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 
 [dev-dependencies]
 # rightkit-embed's vector store links SQLite; the test binaries bundle one so they link on Windows too.

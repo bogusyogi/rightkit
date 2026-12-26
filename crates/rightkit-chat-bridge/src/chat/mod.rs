@@ -35,6 +35,7 @@
 //! return `Refused` (`"Chat is off on <device>"`) and keep no inbox copy.
 
 pub mod antigravity;
+pub mod asking;
 pub mod brand;
 pub mod cli;
 pub mod codex_hook;
@@ -46,6 +47,7 @@ pub mod deliver_codex;
 pub mod deliver_hook;
 pub mod envelope;
 pub mod harness;
+pub mod host;
 pub mod hub;
 pub mod install;
 pub mod links;
@@ -294,20 +296,41 @@ pub fn local_identity(store: &Store) -> Result<Identity, ChatError> {
     Ok(Identity { alias })
 }
 
+/// The saved id of this install; `None` when the file holds something else.
+fn read_device_id(store: &Store) -> std::io::Result<Option<String>> {
+    let text = std::fs::read_to_string(store.root().join("device-id"))?;
+    let id = text.trim();
+    Ok((id.len() == 36).then(|| id.to_string()))
+}
+
+/// The id [`local_device_id`] saved, read only: `None` while there is none.
+pub fn saved_device_id(store: &Store) -> Option<String> {
+    read_device_id(store).ok().flatten()
+}
+
 /// A stable id for this install: `<chat>/device-id`, created on first use. It names this
-/// computer to its peers (in chat listings and in every envelope it sends).
+/// computer to its peers (in chat listings and in every envelope it sends). Empty while the file
+/// cannot be read.
 pub fn local_device_id(store: &Store) -> String {
-    let path = store.root().join("device-id");
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        let id = text.trim();
-        if id.len() == 36 {
-            return id.to_string();
-        }
+    match read_device_id(store) {
+        Ok(Some(id)) => return id,
+        Ok(None) => {}
+        // Missing, or not UTF-8 (invalid content): a new one is made below.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound
+            ) => {}
+        // Unreadable: no id for now, never a new one in its place.
+        Err(_) => return String::new(),
     }
     let id = rightkit_logs::identity::random_uuid();
     let _ = rightkit_fs::private_cached::ensure_dir(store.root());
     // The id names this computer to its peers, so a torn or lost file would change it.
-    let _ = rightkit_fs::atomic_write(&path, format!("{id}\n").as_bytes());
+    let _ = rightkit_fs::atomic_write(
+        &store.root().join("device-id"),
+        format!("{id}\n").as_bytes(),
+    );
     id
 }
 
@@ -552,12 +575,16 @@ fn repeat_receipt(env: &Envelope, session: &str, seen: store::Delivery) -> Recei
             msg_id,
             state,
             detail,
-        } => receipt(
-            ReceiptState::parse(&state).unwrap_or(ReceiptState::Unknown),
-            format!("{} {DONE_REPEAT}. {detail}", which(&msg_id))
-                .trim()
-                .to_string(),
-        ),
+        } => {
+            let state = ReceiptState::parse(&state).unwrap_or(ReceiptState::Unknown);
+            let said = if state == ReceiptState::Unknown {
+                MAYBE_REPEAT
+            } else {
+                DONE_REPEAT
+            };
+            let detail = format!("{} {said}. {detail}", which(&msg_id));
+            receipt(state, detail.trim().to_string())
+        }
         // Not yet in the chat or its inbox, so not `sent`: the caller checks `inbox`/`status`.
         store::Delivery::InProgress { msg_id } => receipt(
             ReceiptState::Unknown,
@@ -580,14 +607,17 @@ fn repeat_receipt(env: &Envelope, session: &str, seen: store::Delivery) -> Recei
 const IN_PROGRESS_REPEAT: &str = "is still being delivered to this chat";
 /// What `repeat_receipt` says of a message another delivery already finished.
 const DONE_REPEAT: &str = "already reached this chat and was not delivered again";
+/// `DONE_REPEAT` for a delivery that finished as `unknown`.
+const MAYBE_REPEAT: &str = "may have reached this chat and is not pushed again";
 
 /// Whether `receipt` is `repeat_receipt`'s answer: the message's delivery record was claimed by
 /// another delivery of the same id first (`deliver_once`), so this attempt pushed nothing. Only
-/// `repeat_receipt` writes these texts, and they are the same in every version that has the
-/// record, so an older hub's answer to `deliver` is read the same way.
+/// `repeat_receipt` writes these texts. An older hub writes `DONE_REPEAT` for an `unknown`
+/// record too, so its answer to `deliver` is read the same way.
 fn lost_the_claim(receipt: &Receipt) -> bool {
     (receipt.state == ReceiptState::Unknown && receipt.detail.contains(IN_PROGRESS_REPEAT))
         || receipt.detail.contains(DONE_REPEAT)
+        || receipt.detail.contains(MAYBE_REPEAT)
 }
 
 type HoldKey = (String, String);
@@ -796,7 +826,7 @@ pub(super) fn delivering(request: &control::Request) -> Option<ReceivingTurn> {
 /// recorded with that receipt, anything else is forgotten so a resend tries again. When the
 /// record cannot be taken (its lock timed out or it could not be written) nothing is pushed:
 /// an untracked push is what let a retried id reach the chat again. The message goes to
-/// the chat's inbox instead, so it is never dropped, and the sender gets `unknown`.
+/// the chat's inbox instead, so it is never dropped, and the sender gets `held`.
 fn deliver_once(
     store: &Store,
     session: &str,
@@ -804,19 +834,33 @@ fn deliver_once(
     push: impl FnOnce() -> (Receipt, bool),
 ) -> Receipt {
     qa_pause("before_claim");
+    // A delivery that died midway keeps its message before `begin_delivery` would close the
+    // entry as `unknown`; the entry is then answered as a repeat below.
+    if store.delivery_abandoned(session, env) && !keep_abandoned(store, session, env) {
+        return Receipt {
+            msg_id: env.id.clone(),
+            session: session.to_string(),
+            ..Receipt::unknown("Its delivery stopped midway and no copy could be kept.")
+        };
+    }
     match store.begin_delivery(session, env) {
         Ok(store::Delivery::New) => qa_pause("after_claim"),
         Ok(seen) => return repeat_receipt(env, session, seen),
-        // Never dropped: the message is kept in the chat's inbox (unrecorded, so it is read
-        // once from there), and the sender is told `unknown`.
+        // Never dropped: the message is kept in the chat's inbox and the sender is told `held`
+        // (`unknown` would have it sent again, and pushed besides). `unknown` only when the
+        // inbox could not take it either.
         Err(_) => {
             return match store.append_inbox(session, env) {
                 Ok(_) => {
                     // Recorded as held, so a resend of this id is answered from the record.
                     store.record_inbox_delivery(session, env);
-                    Receipt::unknown(brand::branded(
-                        "@product@ could not record the message for this chat; it is kept in the chat inbox. Check inbox before resending.",
-                    ))
+                    Receipt {
+                        msg_id: env.id.clone(),
+                        session: session.to_string(),
+                        ..Receipt::held(brand::branded(
+                            "@product@ could not record the message for this chat; it is kept in the chat inbox.",
+                        ))
+                    }
                 }
                 Err(e) => Receipt::unknown(brand::branded(&format!(
                     "@product@ could not record or store the message for this chat ({e}); send it again."
@@ -888,20 +932,70 @@ fn qa_pause(_point: &str) {}
 #[cfg(not(feature = "test-overrides"))]
 fn qa_mark(_point: &str) {}
 
+/// The entry of a delivery that died midway (`Store::delivery_abandoned`) is closed only once
+/// the message is kept: `queued` when a hook inbox of the chat already holds it
+/// (`codex_hook::holds`, no second copy), else `held` after the inbox copy is written. False,
+/// with the entry left open, when the inbox could not take it.
+fn keep_abandoned(store: &Store, session: &str, env: &Envelope) -> bool {
+    if codex_hook::holds(store.root(), session, &env.id) {
+        let state = ReceiptState::Queued.as_str();
+        let _ = store.finish_delivery(session, &env.id, state, &hook_holds_it());
+        return true;
+    }
+    // The record lock is not held here: the order is inbox lock, then record lock. An append
+    // that wrote nothing because another delivery closed the entry meanwhile leaves that entry
+    // as it is.
+    if store.append_inbox(session, env).is_err()
+        || !store.read_inbox(session).iter().any(|e| e.env.id == env.id)
+    {
+        return false;
+    }
+    let _ = store.finish_delivery(
+        session,
+        &env.id,
+        ReceiptState::Held.as_str(),
+        &brand::branded(
+            "Its delivery stopped midway and may have reached the chat; a copy is in the chat inbox.",
+        ),
+    );
+    true
+}
+
+/// The detail of a message recorded `queued` because a hook inbox holds it.
+fn hook_holds_it() -> String {
+    brand::branded(
+        "Its delivery stopped midway; the chat's @product@ hook holds it and hands it over.",
+    )
+}
+
 /// A control request for a delivery that the hub never answered and that has expired (the hub
 /// stopped while it waited): its message is kept in the chat's inbox, once, so a sender told
-/// the hub had it does not lose it.
-pub(crate) fn keep_unanswered(store: &Store, session: &str, env: &Envelope) {
+/// the hub had it does not lose it (`keep_abandoned` when its delivery had begun). False when
+/// the message could not be kept, so the caller keeps its request.
+pub(crate) fn keep_unanswered(store: &Store, session: &str, env: &Envelope) -> bool {
+    if store.delivery_abandoned(session, env) {
+        return keep_abandoned(store, session, env);
+    }
+    let in_inbox = || store.read_inbox(session).iter().any(|e| e.env.id == env.id);
+    let hooked = codex_hook::holds(store.root(), session, &env.id);
+    let receipt = |state: ReceiptState, detail: String| Receipt {
+        msg_id: env.id.clone(),
+        session: session.to_string(),
+        state,
+        detail,
+    };
     let _ = deliver_once(store, session, env, || {
+        if hooked {
+            return (receipt(ReceiptState::Queued, hook_holds_it()), true);
+        }
         match store.append_inbox(session, env) {
             Ok(_) => (
-                Receipt {
-                    msg_id: env.id.clone(),
-                    session: session.to_string(),
-                    ..Receipt::held(brand::branded(
+                receipt(
+                    ReceiptState::Held,
+                    brand::branded(
                         "@product@ stopped before delivering it; kept in the chat inbox.",
-                    ))
-                },
+                    ),
+                ),
                 true,
             ),
             Err(e) => (
@@ -910,6 +1004,7 @@ pub(crate) fn keep_unanswered(store: &Store, session: &str, env: &Envelope) {
             ),
         }
     });
+    !matches!(store.peek_delivery(session, env), store::Delivery::New) || in_inbox()
 }
 
 /// `deliver_local_via` without the delivery record: the push itself, and whether the message
@@ -1013,16 +1108,21 @@ fn deliver_local_push(
             };
             (receipt(state, detail), true)
         }
-        // Not recorded, even when the push's outcome is unknown: the sender is told `unknown`
-        // and resends once, which must be able to deliver.
-        Err(e) => (
+        Err(e) => not_stored(
             receipt(
                 ReceiptState::Unknown,
                 format!("could not store the message: {e} ({detail})"),
             ),
-            false,
+            state,
         ),
     }
+}
+
+/// A push that left the message out of the chat's inbox too. Not recorded, so a resend delivers
+/// it; but after a push whose outcome is unknown the chat may have it, so the record is kept and
+/// the same id is never pushed again.
+fn not_stored(receipt: Receipt, pushed: ReceiptState) -> (Receipt, bool) {
+    (receipt, pushed == ReceiptState::Unknown)
 }
 
 /// Store the route a `<cli> chat reply <env.id>` from `session` follows, under the id the
@@ -5851,5 +5951,48 @@ mod forged_tests {
         ] {
             assert!(file_receipt_line(state, 1, 5).is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod retry_push_tests {
+    use super::store::read_fault_tests::{Scratch, abandoned, message};
+    use super::*;
+
+    #[test]
+    fn a_post_sent_again_after_its_delivery_died_is_kept_not_closed_as_unknown() {
+        let (_scratch, store) = Scratch::new("sent-again");
+        let env = message();
+        abandoned(&store, &env);
+        // `receive` from its chat lookup on: the lookup would sweep this computer's chats.
+        let chat = hub::test_lane::chat("s-2");
+        let receipt = receive_found(&store, &env, None, Some(chat));
+        assert_eq!(receipt.state, ReceiptState::Held);
+        assert_eq!(store.read_inbox("s-2").len(), 1);
+    }
+
+    #[test]
+    fn a_message_kept_in_the_inbox_without_a_record_is_held() {
+        let (_scratch, store) = Scratch::new("unrecorded");
+        // A file where the records' folder belongs: the record can be neither claimed nor written.
+        let record = store.root().join("delivered");
+        std::fs::write(&record, b"").expect("a file where the folder belongs");
+        let env = message();
+        let receipt = deliver_once(&store, "s-2", &env, || unreachable!("no push"));
+        assert_eq!(receipt.state, ReceiptState::Held);
+        assert_eq!(store.read_inbox("s-2").len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_push_that_could_not_be_stored_is_not_pushed_again() {
+        let (_scratch, store) = Scratch::new("unknown-push");
+        let env = message();
+        let unknown = || Receipt::unknown("could not store the message".to_string());
+        deliver_once(&store, "s-2", &env, || {
+            not_stored(unknown(), ReceiptState::Unknown)
+        });
+        let again = deliver_once(&store, "s-2", &env, || unreachable!("pushed twice"));
+        assert_eq!(again.state, ReceiptState::Unknown);
+        assert!(again.detail.contains(MAYBE_REPEAT));
     }
 }

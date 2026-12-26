@@ -52,12 +52,15 @@ export interface SkillListResponse {
 export interface SkillReadResponse {
   skill: SkillItem;
   content: string;
+  /** SHA-256 of `content`; a save sends it back as `expectedFingerprint`. */
+  fingerprint: string;
 }
 
 export interface SkillSaveResponse {
   saved: boolean;
   skill: SkillItem;
   content: string;
+  fingerprint: string;
 }
 
 export interface SkillProvenanceReviewRequest {
@@ -104,6 +107,8 @@ export interface SkillVersionRecord {
   version: number;
   contentHash: string;
   parentHash?: string | null;
+  /** The skill text this version replaced. */
+  previousContent?: string | null;
   proposalId?: string | null;
   changeReason: string;
   createdAtUnixSecs: number;

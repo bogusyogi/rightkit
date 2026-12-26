@@ -853,8 +853,7 @@ impl KeywordSpotter {
             .map(|t| self.symbols.symbol(*t as i32).to_string())
             .collect();
         let keyword = if result.keyword.is_empty() {
-            let joined: String = tokens.concat();
-            joined.chars().skip(1).collect()
+            label_from_tokens(&tokens)
         } else {
             result.keyword.clone()
         };
@@ -1120,5 +1119,22 @@ impl KeywordStream {
     }
 }
 
+/// The text of a keyword that has no label of its own: its tokens joined, a word mark (`▁`) read
+/// as the space it stands for.
+fn label_from_tokens(tokens: &[String]) -> String {
+    tokens.concat().replace('\u{2581}', " ").trim().to_string()
+}
+
 #[cfg(test)]
 mod parity_tests;
+
+#[cfg(test)]
+mod label_tests {
+    #[test]
+    fn a_keyword_without_a_label_keeps_every_sign_and_reads_word_marks_as_spaces() {
+        let chinese = ["你".to_string(), "好".to_string()];
+        assert_eq!(super::label_from_tokens(&chinese), "你好");
+        let latin = ["▁HE".to_string(), "Y".to_string(), "▁YOU".to_string()];
+        assert_eq!(super::label_from_tokens(&latin), "HEY YOU");
+    }
+}

@@ -10,7 +10,7 @@ import { withTimeout } from "./pdfShared.js";
 // rejection, nothing to catch. That hang was indistinguishable from a printer dialog never opening.
 // The worker URL must therefore be resolved exactly ONCE, by the host app at startup, through
 // @rightkit/pdf-ui's configurePdfJs({ workerSrc }) (a Vite host: `import workerUrl from
-// "pdfjs-dist/build/pdf.worker.min.mjs?url"`): a published package cannot resolve a bundler URL. A hard
+// "@rightkit/pdf-ui/worker?url"`): a published package cannot resolve a bundler URL. A hard
 // timeout below converts any hang into a visible failure instead of silence.
 
 /** Rasterize PDF bytes into the print host as flat images, then trigger native print.

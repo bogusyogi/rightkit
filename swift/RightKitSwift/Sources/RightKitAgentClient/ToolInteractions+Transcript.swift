@@ -51,7 +51,8 @@ extension ToolInteractions {
                 createdAt: "",
                 command: interaction.detail.isEmpty ? interaction.title : interaction.detail,
                 reason: reason.isEmpty ? interaction.title : reason,
-                proposedExecpolicyAmendment: offersExecpolicyAmendment ? interaction.proposedExecpolicyAmendment : nil
+                proposedExecpolicyAmendment: offersExecpolicyAmendment ? interaction.proposedExecpolicyAmendment : nil,
+                risk: RiskLevel(label: interaction.risk)
             ))
         case .question:
             pending = .question(QuestionRequest(
@@ -102,6 +103,19 @@ extension ToolInteractions.ApprovalState {
     public var blankAnswers: [String] {
         guard let request = currentQuestion else { return [] }
         return Array(repeating: "", count: max(request.questions.count, 1))
+    }
+
+    /// The typed answers to carry into `updated`: kept while the same request still asks the same questions and can
+    /// still take them (waiting, being sent, or failed and open to a retry), blank otherwise.
+    public func answerDrafts(_ typed: [String], carriedInto updated: Self) -> [String] {
+        let blank = updated.blankAnswers
+        guard let request = currentQuestion, request == updated.currentQuestion else { return blank }
+        switch updated.status {
+        case .pending, .submitting, .failed:
+            return blank.indices.map { typed.indices.contains($0) ? typed[$0] : blank[$0] }
+        case .submitted, .resolved, .stale:
+            return blank
+        }
     }
 }
 

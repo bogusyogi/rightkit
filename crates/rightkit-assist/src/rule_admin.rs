@@ -7,13 +7,18 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use rightkit_agent_engine_attention::inbox::{InboxState, NewInboxItem, RaiseOutcome};
 use serde_json::{json, Value};
+
+#[cfg(feature = "journal")]
+use rightkit_agent_task_contract::intent::EngineTrigger;
 
 use crate::instruction::{
     Action, ApprovalSource, Condition, OwnerApproval, StandingInstruction, Trigger,
 };
+use crate::methods::{RULE_APPROVE, RULE_DISABLE, RULE_LIST, RULE_PROPOSE, RULE_REMOVE};
 use crate::owner_api::{bad, ApiError, ApiResult};
-use crate::rule_runner::{self, BriefMemory, MAX_RULES};
+use crate::rule_runner::{self, BriefMemory, RunStart, MAX_RULES};
 use crate::state::AssistStore;
 
 const NOTIFY_SCOPE: &str = "notify";
@@ -67,18 +72,30 @@ impl RuleFiles {
     }
 
     pub fn log_only(&self) -> BTreeMap<String, u32> {
-        std::fs::read(self.dir.join(LOG_ONLY_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        self.read_log_only().unwrap_or_default()
     }
 
+    /// True for every rule while the list is damaged: a rule must not act for real by mistake.
     pub fn is_log_only(&self, instruction_id: &str) -> bool {
-        self.log_only().contains_key(instruction_id)
+        self.read_log_only()
+            .is_none_or(|list| list.contains_key(instruction_id))
+    }
+
+    /// `None` when the list is there but cannot be read.
+    fn read_log_only(&self) -> Option<BTreeMap<String, u32>> {
+        match std::fs::read(self.dir.join(LOG_ONLY_FILE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+            Err(_) => None,
+        }
     }
 
     fn set_log_only(&self, id: &str, revision: Option<u32>) {
-        let mut map = self.log_only();
+        // Writing over a damaged list would drop its other entries.
+        let Some(mut map) = self.read_log_only() else {
+            (self.warn)("rules.log_only_damaged", LOG_ONLY_FILE.to_string());
+            return;
+        };
         let changed = match revision {
             Some(revision) => map.insert(id.to_string(), revision) != Some(revision),
             None => map.remove(id).is_some(),
@@ -384,5 +401,547 @@ mod tests {
         );
         assert!(remove(&store, &files, &json!({ "id": "r1" })).is_ok());
         assert!(!files.is_log_only("r1"));
+    }
+
+    #[test]
+    fn a_damaged_log_only_list_holds_every_rule_back() {
+        let files = files("damaged-log-only");
+        std::fs::create_dir_all(&files.dir).unwrap();
+        std::fs::write(files.dir.join(LOG_ONLY_FILE), b"{ not json").unwrap();
+        assert!(files.is_log_only("r1"));
+    }
+}
+
+// ---- the checks a host runs before a notice or a run --------------------------------------
+
+/// Raises `item` through `raise` unless the standing instruction that made it is stale or
+/// approved to be logged only; a held item is reported as suppressed.
+pub fn raise_unless_held<H: rule_runner::RuleHost>(
+    host: &H,
+    files: &RuleFiles,
+    tools: impl Fn(&str) -> Vec<String>,
+    item: NewInboxItem,
+    raise: impl FnOnce(NewInboxItem) -> Result<RaiseOutcome, String>,
+) -> Result<RaiseOutcome, String> {
+    if let Some(instruction) = item.check_id.strip_prefix("instruction.") {
+        let held = holdback(&host.store(), files, instruction, tools)?;
+        if let Some(held) = held {
+            match held {
+                Holdback::Stale => {
+                    host.info("rules.notice_stale", json!({ "instruction": instruction }));
+                }
+                Holdback::LogOnly => host.info(
+                    "rules.would_notify",
+                    json!({ "instruction": instruction, "item": item.id }),
+                ),
+            }
+            return Ok(RaiseOutcome::Suppressed {
+                id: item.id,
+                state: InboxState::Dismissed,
+            });
+        }
+    }
+    raise(item)
+}
+
+/// True when this instruction runs `brief_recipe` and `change_key` says nothing it could report
+/// changed since its last run.
+pub fn brief_skips_run<H: rule_runner::RuleHost>(
+    host: &H,
+    files: &RuleFiles,
+    brief_recipe: &str,
+    instruction: &StandingInstruction,
+    change_key: impl FnOnce() -> Option<String>,
+) -> bool {
+    let Action::RunRecipe { recipe, .. } = &instruction.action else {
+        return false;
+    };
+    if recipe != brief_recipe {
+        return false;
+    }
+    let Some(now_key) = change_key() else {
+        return false;
+    };
+    let unchanged = rule_runner::brief_unchanged(files, &instruction.id, &now_key);
+    if unchanged {
+        host.info(
+            "rules.brief_unchanged",
+            json!({ "instruction": instruction.id }),
+        );
+    }
+    unchanged
+}
+
+/// Where a host submits a standing instruction's run. Errors are the host's error codes.
+pub trait RunQueue {
+    type Run;
+    /// `scheduled` is true for a schedule trigger, false for a mail or check signal.
+    fn build(
+        &self,
+        scheduled: bool,
+        instruction: &StandingInstruction,
+        key: &str,
+        recipe: &str,
+    ) -> Result<Self::Run, String>;
+    fn submit(&self, run: &Self::Run) -> Result<(), String>;
+}
+
+/// [`rule_runner::RuleHost::start_run`] with its checks in order: the approval still holds, the
+/// rule is not log-only, there is a queue, the run builds, the occurrence is marked running.
+pub fn start_checked_run<H: rule_runner::RuleHost, Q: RunQueue>(
+    host: &H,
+    files: &RuleFiles,
+    tools: impl Fn(&str) -> Vec<String>,
+    queue: Option<&Q>,
+    instruction: &StandingInstruction,
+    key: &str,
+    mark_running: &mut dyn FnMut() -> bool,
+) -> RunStart {
+    let Action::RunRecipe { recipe, .. } = &instruction.action else {
+        return RunStart::Skipped;
+    };
+    let instruction_id = instruction.id.as_str();
+    let current = still_current(&host.store(), instruction, tools).unwrap_or_else(|error| {
+        host.warn("rules.liveness_unread", json!({ "message": error }));
+        false
+    });
+    if !current {
+        host.info(
+            "rules.run_stale",
+            json!({ "instruction": instruction_id, "revision": instruction.revision }),
+        );
+        return RunStart::Skipped;
+    }
+    if files.is_log_only(instruction_id) {
+        host.info(
+            "rules.would_run",
+            json!({ "instruction": instruction_id, "recipe": recipe }),
+        );
+        return RunStart::Skipped;
+    }
+    let Some(queue) = queue else {
+        host.info("rules.no_journal", json!({}));
+        return RunStart::Skipped;
+    };
+    let scheduled = matches!(instruction.trigger, Trigger::Schedule { .. });
+    let run = match queue.build(scheduled, instruction, key, recipe) {
+        Ok(run) => run,
+        Err(code) => {
+            host.warn("rules.run_not_built", json!({ "code": code }));
+            return RunStart::Skipped;
+        }
+    };
+    if !mark_running() {
+        return RunStart::Skipped;
+    }
+    match queue.submit(&run) {
+        Ok(()) => {
+            host.info(
+                "rules.run_started",
+                json!({ "instruction": instruction_id }),
+            );
+            RunStart::Started
+        }
+        Err(code) => {
+            host.warn("rules.run_refused", json!({ "code": code }));
+            RunStart::Skipped
+        }
+    }
+}
+
+// ---- what a rule may do, in the host's words ----------------------------------------------
+
+/// Something a recipe's tools let its rule do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Capability {
+    ReadMail,
+    ReadInbox,
+    SaveDrafts,
+    FileMail,
+}
+
+/// What a rule holding `tools` may do, in the order it is told to the owner.
+pub fn capabilities(tools: &[String]) -> Vec<Capability> {
+    [
+        ("google_mail_read", Capability::ReadMail),
+        ("inbox_list", Capability::ReadInbox),
+        ("google_mail_draft", Capability::SaveDrafts),
+        ("google_mail_archive", Capability::FileMail),
+    ]
+    .into_iter()
+    .filter(|(name, _)| tools.iter().any(|tool| tool == name))
+    .map(|(_, capability)| capability)
+    .collect()
+}
+
+/// The host's sentences for [`examples`].
+pub struct ExampleWords {
+    pub notify_allow: &'static str,
+    pub notify_ask: &'static str,
+    /// Put before the list of what a recipe may do.
+    pub run_allow: &'static str,
+    pub run_ask: &'static str,
+    pub capability: fn(Capability) -> &'static str,
+    pub deny: &'static str,
+}
+
+/// The `allow`, `ask` and `deny` sentences of a rule with `action`, from the tools its recipe has.
+pub fn examples(
+    action: &Action,
+    tools: impl Fn(&str) -> Vec<String>,
+    words: &ExampleWords,
+) -> Value {
+    let (allow, ask) = match action {
+        Action::Notify { .. } => (words.notify_allow.to_string(), words.notify_ask),
+        Action::RunRecipe { recipe, .. } => {
+            let can: Vec<&str> = capabilities(&tools(recipe))
+                .into_iter()
+                .map(words.capability)
+                .collect();
+            (
+                format!("{}{}.", words.run_allow, can.join(", ")),
+                words.run_ask,
+            )
+        }
+    };
+    json!({ "allow": allow, "ask": ask, "deny": words.deny })
+}
+
+// ---- the rule methods ---------------------------------------------------------------------
+
+/// The reference recorded for an approval taken through [`call`].
+const OWNER_REFERENCE: &str = "owner-ui";
+
+/// What [`call`] asks of the host.
+pub trait MethodHost {
+    type Store: AssistStore;
+    fn store(&self) -> Self::Store;
+    fn files(&self) -> RuleFiles;
+    fn now(&self) -> i64;
+    fn known_recipe(&self, recipe: &str) -> bool;
+    fn tools(&self, recipe: &str) -> Vec<String>;
+    /// [`examples`] with the host's words.
+    fn examples(&self, action: &Action) -> Value;
+    /// Runs a removal so that it is recorded for the owner's other computers.
+    fn deleting(&self, remove: impl FnOnce() -> ApiResult<Value>) -> ApiResult<Value>;
+    fn info(&self, event: &str, fields: Value);
+}
+
+/// The `rule.*` methods by name. Every removal goes through [`MethodHost::deleting`]. Admit the
+/// caller first: `rule.approve` is the owner's own interface's ([`crate::methods::owner_ui_only`]).
+pub fn call<H: MethodHost>(host: &H, method: &str, params: &Value) -> ApiResult<Value> {
+    match method {
+        RULE_LIST => list(
+            &host.store(),
+            &host.files(),
+            |recipe| host.tools(recipe),
+            |action| host.examples(action),
+        ),
+        RULE_PROPOSE => {
+            let described = propose(&host.store(), params, |recipe| host.known_recipe(recipe))?;
+            host.info("rules.proposed", json!({ "id": params["id"] }));
+            Ok(described)
+        }
+        RULE_APPROVE => {
+            let reply = approve(
+                &host.store(),
+                &host.files(),
+                params,
+                host.now(),
+                OWNER_REFERENCE,
+                |recipe| host.tools(recipe),
+            )?;
+            host.info(
+                "rules.approved",
+                json!({ "id": reply["id"], "revision": reply["revision"], "logOnly": reply["logOnly"] }),
+            );
+            Ok(reply)
+        }
+        RULE_DISABLE => disable(&host.store(), params),
+        RULE_REMOVE => host.deleting(|| remove(&host.store(), &host.files(), params)),
+        other => Err(ApiError::Refused {
+            code: "unknown_method",
+            message: format!("unknown method: {other}"),
+        }),
+    }
+}
+
+/// [`call`] with its refusals as job errors. A storage failure is told to `warn` and refused as
+/// `rules_unavailable`, without its detail.
+#[cfg(feature = "journal")]
+pub fn call_job<H: MethodHost>(
+    host: &H,
+    method: &str,
+    params: &Value,
+    warn: impl FnOnce(&str, Value),
+) -> rightkit_job_queue::JobResult<Value> {
+    call(host, method, params).map_err(|error| job_error(error, warn))
+}
+
+#[cfg(feature = "journal")]
+fn job_error(error: ApiError, warn: impl FnOnce(&str, Value)) -> rightkit_job_queue::JobError {
+    use rightkit_job_queue::JobError;
+    match error {
+        ApiError::BadInput(message) => JobError::bad_input(message),
+        ApiError::Refused { code, message } => JobError::new(code, message),
+        ApiError::Storage(message) => {
+            warn("rules.store_failed", json!({ "message": message }));
+            JobError::new(
+                "rules_unavailable",
+                "the rules could not be read or written",
+            )
+        }
+    }
+}
+
+/// A [`RunQueue`] over the task journal. `body` is the host's submit body for a run.
+#[cfg(feature = "journal")]
+pub struct JournalQueue<'a> {
+    pub journal: &'a rightkit_agent_task_journal::Journal,
+    pub body: fn(EngineTrigger, &str, u64, &str, &str) -> rightkit_job_queue::JobResult<Value>,
+}
+
+/// A scheduled rule runs on the schedule trigger, any other on a signal.
+#[cfg(feature = "journal")]
+fn run_trigger(scheduled: bool) -> EngineTrigger {
+    if scheduled {
+        EngineTrigger::Schedule
+    } else {
+        EngineTrigger::Signal
+    }
+}
+
+#[cfg(feature = "journal")]
+impl RunQueue for JournalQueue<'_> {
+    type Run = Value;
+
+    fn build(
+        &self,
+        scheduled: bool,
+        instruction: &StandingInstruction,
+        key: &str,
+        recipe: &str,
+    ) -> Result<Value, String> {
+        (self.body)(
+            run_trigger(scheduled),
+            &instruction.id,
+            u64::from(instruction.revision),
+            key,
+            recipe,
+        )
+        .map_err(|error| error.code.to_string())
+    }
+
+    fn submit(&self, run: &Value) -> Result<(), String> {
+        self.journal
+            .submit(run)
+            .map(drop)
+            .map_err(|error| error.code.to_string())
+    }
+}
+
+#[cfg(test)]
+mod method_tests {
+    use super::*;
+    use crate::state::{AssistState, MemoryAssistStore};
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    #[derive(Clone, Default)]
+    struct Shared(Arc<MemoryAssistStore>);
+
+    impl AssistStore for Shared {
+        fn update<R>(&self, f: impl FnOnce(&mut AssistState) -> R) -> Result<R, String> {
+            self.0.update(f)
+        }
+    }
+
+    struct Host {
+        store: Shared,
+        dir: PathBuf,
+        seen: RefCell<Vec<String>>,
+    }
+
+    impl MethodHost for Host {
+        type Store = Shared;
+        fn store(&self) -> Shared {
+            self.store.clone()
+        }
+        fn files(&self) -> RuleFiles {
+            RuleFiles::new(self.dir.clone(), |_, _| {})
+        }
+        fn now(&self) -> i64 {
+            10
+        }
+        fn known_recipe(&self, recipe: &str) -> bool {
+            recipe == "brief"
+        }
+        fn tools(&self, _: &str) -> Vec<String> {
+            vec!["inbox_list".to_string()]
+        }
+        fn examples(&self, action: &Action) -> Value {
+            examples(action, |recipe| self.tools(recipe), &WORDS)
+        }
+        fn deleting(&self, remove: impl FnOnce() -> ApiResult<Value>) -> ApiResult<Value> {
+            self.seen.borrow_mut().push("deleting".to_string());
+            let removed = remove();
+            self.seen.borrow_mut().push("deleted".to_string());
+            removed
+        }
+        fn info(&self, event: &str, _: Value) {
+            self.seen.borrow_mut().push(event.to_string());
+        }
+    }
+
+    const WORDS: ExampleWords = ExampleWords {
+        notify_allow: "notice",
+        notify_ask: "ask first",
+        run_allow: "may: ",
+        run_ask: "ask for more",
+        capability: |capability| match capability {
+            Capability::ReadMail => "mail",
+            Capability::ReadInbox => "inbox",
+            Capability::SaveDrafts => "drafts",
+            Capability::FileMail => "file",
+        },
+        deny: "never",
+    };
+
+    fn host(name: &str) -> Host {
+        let dir = std::env::temp_dir().join(format!("rule-methods-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Host {
+            store: Shared::default(),
+            dir,
+            seen: RefCell::default(),
+        }
+    }
+
+    #[test]
+    fn a_rule_is_proposed_approved_listed_and_removed_inside_the_deletion_step() {
+        let host = host("flow");
+        let rule = json!({
+            "id": "r1",
+            "trigger": { "type": "schedule", "schedule_id": "s1" },
+            "action": { "type": "run_recipe", "recipe": "brief" },
+        });
+        assert!(call(&host, RULE_PROPOSE, &rule).is_ok());
+        assert!(call(&host, RULE_APPROVE, &json!({ "id": "r1", "revision": 1 })).is_ok());
+        let listed = call(&host, RULE_LIST, &json!({})).expect("listed");
+        assert_eq!(
+            listed["rules"][0]["examples"],
+            json!({ "allow": "may: inbox.", "ask": "ask for more", "deny": "never" })
+        );
+        assert!(call(&host, RULE_REMOVE, &json!({ "id": "r1" })).is_ok());
+        assert_eq!(
+            *host.seen.borrow(),
+            ["rules.proposed", "rules.approved", "deleting", "deleted"]
+        );
+    }
+
+    #[test]
+    fn an_unknown_rule_method_is_refused() {
+        let refused = call(&host("unknown"), "rule.erase", &json!({}));
+        assert!(matches!(
+            refused,
+            Err(ApiError::Refused {
+                code: "unknown_method",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn capabilities_follow_the_tools_in_a_fixed_order() {
+        let tools: Vec<String> = ["google_mail_archive", "other", "google_mail_read"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            capabilities(&tools),
+            [Capability::ReadMail, Capability::FileMail]
+        );
+    }
+
+    #[cfg(feature = "journal")]
+    #[test]
+    fn only_a_scheduled_rule_runs_on_the_schedule_trigger() {
+        assert_eq!(run_trigger(true), EngineTrigger::Schedule);
+        assert_eq!(run_trigger(false), EngineTrigger::Signal);
+    }
+
+    #[cfg(feature = "journal")]
+    impl crate::rule_runner::RuleHost for Host {
+        type Store = Shared;
+        fn store(&self) -> Shared {
+            self.store.clone()
+        }
+        fn now(&self) -> i64 {
+            10
+        }
+        fn raise_notice(
+            &self,
+            item: rightkit_agent_engine_attention::inbox::NewInboxItem,
+        ) -> Result<rightkit_agent_engine_attention::inbox::RaiseOutcome, String> {
+            self.seen.borrow_mut().push(format!("notice:{}", item.id));
+            Ok(rightkit_agent_engine_attention::inbox::RaiseOutcome::Created { id: item.id })
+        }
+        fn notice_raised(&self, _: &str) {}
+        fn start_run(
+            &self,
+            _: &crate::instruction::StandingInstruction,
+            _: &str,
+            _: &mut dyn FnMut() -> bool,
+        ) -> crate::rule_runner::RunStart {
+            crate::rule_runner::RunStart::Skipped
+        }
+        fn warn(&self, event: &str, _: Value) {
+            self.seen.borrow_mut().push(event.to_string());
+        }
+    }
+
+    #[cfg(feature = "journal")]
+    #[test]
+    fn the_same_schedule_on_two_days_raises_two_notices() {
+        let host = host("two-days");
+        let rule = json!({
+            "id": "r1",
+            "trigger": { "type": "schedule", "schedule_id": "morning-brief" },
+            "action": { "type": "notify", "text": "hello" },
+        });
+        assert!(call(&host, RULE_PROPOSE, &rule).is_ok());
+        assert!(call(&host, RULE_APPROVE, &json!({ "id": "r1", "revision": 1 })).is_ok());
+        let first = 1_796_000_000;
+        crate::rule_runner::fire_schedule(&host, "morning-brief", first);
+        crate::rule_runner::fire_schedule(&host, "morning-brief", first + 24 * 60 * 60);
+        let seen = host.seen.borrow();
+        let notices: Vec<&String> = seen.iter().filter(|e| e.starts_with("notice:")).collect();
+        assert_eq!(notices.len(), 2, "{seen:?}");
+        assert_ne!(notices[0], notices[1]);
+    }
+}
+
+#[cfg(all(test, feature = "journal"))]
+mod job_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_storage_failure_is_logged_and_refused_without_its_detail() {
+        let mut logged = None;
+        let error = job_error(ApiError::Storage("disk path".into()), |event, fields| {
+            logged = Some((event.to_string(), fields));
+        });
+        assert_eq!(error.code, "rules_unavailable");
+        assert!(!error.message.contains("disk path"));
+        let (event, fields) = logged.expect("logged");
+        assert_eq!(event, "rules.store_failed");
+        assert_eq!(fields["message"], "disk path");
+        let refused = ApiError::Refused {
+            code: "not_found",
+            message: "no".into(),
+        };
+        assert_eq!(
+            job_error(refused, |_, _| panic!("logged")).code,
+            "not_found"
+        );
     }
 }

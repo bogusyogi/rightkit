@@ -75,7 +75,7 @@ fn slash_popup_filters_and_esc_closes_it_but_keeps_the_text() {
         narrowed.contains("/help") && !narrowed.contains("/undo"),
         "{narrowed}"
     );
-    assert!(narrowed.contains("Show available commands"), "{narrowed}");
+    assert!(narrowed.contains("keys and commands"), "{narrowed}");
 
     press(&mut composer, KeyCode::Esc);
     assert!(!composer.popup_active());

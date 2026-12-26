@@ -1,7 +1,11 @@
+pub mod areas;
 pub mod cli;
 pub mod knobs;
+pub mod own_usage;
+pub mod recorder;
 pub mod report;
 pub mod runs;
+pub mod steps;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -288,17 +292,27 @@ impl Operation {
     }
 }
 
+/// The commit of the running build, from its build stamp.
 pub fn build() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let bytes = [
-        dir.join("build-stamp.json"),
-        dir.join("../Resources/build-stamp.json"),
-    ]
-    .into_iter()
-    .find_map(|path| std::fs::read(path).ok())?;
-    let stamp: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    stamp["commit"].as_str().map(str::to_string)
+    rightkit_app_cli::stamp::commit()
+}
+
+/// [`note_run`] for a command the program `known` answers to, once it has a state folder. `state`
+/// is asked only for a known command.
+pub fn note_command(
+    state: impl FnOnce() -> Option<PathBuf>,
+    command: &str,
+    known: impl FnOnce(&str) -> bool,
+    exit: u8,
+    took: std::time::Duration,
+) -> io::Result<()> {
+    if !known(command) {
+        return Ok(());
+    }
+    match state().filter(|state| state.is_dir()) {
+        Some(state) => note_run(&state, command, exit, took),
+        None => Ok(()),
+    }
 }
 
 /// Records one run of `command` in the measure folder of `state`, with this process's CPU time
@@ -319,4 +333,20 @@ pub fn note_run(
         rss_mb: usage.map(|usage| usage.resident_bytes / MIB),
     };
     append(&cli_store(&folder(state)), &run)
+}
+
+#[cfg(test)]
+mod note_command_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_command_asks_for_no_state_folder() {
+        let asked = std::cell::Cell::new(false);
+        let state = || {
+            asked.set(true);
+            None
+        };
+        note_command(state, "typo", |_| false, 2, std::time::Duration::ZERO).unwrap();
+        assert!(!asked.get());
+    }
 }

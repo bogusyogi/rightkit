@@ -1,4 +1,5 @@
 use rightkit_agent_engine_protocol::{ScheduleRunEvent, ScheduleRunState};
+use rightkit_scheduler::runner::cron_due;
 use rightkit_workflow::control_plane::ids::{Prefix, StableId};
 use rightkit_workflow::control_plane::trigger::{CausalReceipt, CausalReceiptKind};
 use rightkit_workflow::control_plane::waits::TaskIsolationV1;
@@ -7,12 +8,6 @@ use std::path::{Path, PathBuf};
 
 use super::execution::{sanitize_id, schedule_run_event};
 use super::model::{ScheduleEntry, ScheduleLifecycleState, ScheduleRuntimeMetadata, ScheduleSpec};
-use super::time::cron_matches_in_time_zone;
-
-pub(super) fn schedules_path(root: &Path) -> PathBuf {
-    root.join(rightkit_agent_config::state_dir_name())
-        .join("schedules.json")
-}
 
 pub(super) fn runs_path(root: &Path) -> PathBuf {
     root.join(rightkit_agent_config::state_dir_name())
@@ -20,50 +15,39 @@ pub(super) fn runs_path(root: &Path) -> PathBuf {
 }
 
 pub(super) fn load_schedules(root: &Path) -> Result<HashMap<String, ScheduleEntry>, String> {
-    let path = schedules_path(root);
-    if !path.exists() {
-        return Ok(HashMap::new());
-    }
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("failed to read schedules '{}': {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("invalid schedules '{}': {e}", path.display()))
+    crate::api_schedules::load_api_schedules(root)
 }
 
 pub(super) fn load_runtime_metadata(
     root: &Path,
     entry: &ScheduleEntry,
 ) -> Result<ScheduleRuntimeMetadata, String> {
-    let path = schedules_path(root);
-    if path.exists() {
-        let value: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
-                .map_err(|e| format!("invalid schedules '{}': {e}", path.display()))?;
-        if let Some(raw) = value.get(&entry.id) {
-            let mut metadata = ScheduleRuntimeMetadata {
-                profile: raw
-                    .get("botProfile")
-                    .or_else(|| raw.get("profile"))
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok()),
-                trigger: raw
-                    .get("trigger")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok()),
-                lifecycle: raw
-                    .get("lifecycle")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .unwrap_or_else(ScheduleLifecycleState::conservative),
-                ..Default::default()
-            };
-            if metadata.trigger.is_none() {
-                metadata.trigger = Some(ScheduleSpec::from_legacy(
-                    &entry.cron_expr,
-                    &entry.time_zone,
-                )?);
-            }
-            return Ok(metadata);
+    let records = crate::api_schedules::schedule_store(root).records()?;
+    if let Some(raw) = records.get(&entry.id) {
+        let mut metadata = ScheduleRuntimeMetadata {
+            profile: raw
+                .get("botProfile")
+                .or_else(|| raw.get("profile"))
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok()),
+            trigger: raw
+                .get("trigger")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok()),
+            lifecycle: raw
+                .get("lifecycle")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_else(ScheduleLifecycleState::conservative),
+            ..Default::default()
+        };
+        if metadata.trigger.is_none() {
+            metadata.trigger = Some(ScheduleSpec::from_legacy(
+                &entry.cron_expr,
+                &entry.time_zone,
+            )?);
         }
+        return Ok(metadata);
     }
     let schedule = ScheduleSpec::from_legacy(&entry.cron_expr, &entry.time_zone)?;
     Ok(ScheduleRuntimeMetadata {
@@ -415,8 +399,8 @@ pub fn claim_due_schedules(root: &Path, epoch_minute: i64) -> Result<Vec<Schedul
             ScheduleSpec::Cron {
                 expression,
                 time_zone,
-            } => match cron_matches_in_time_zone(&expression, epoch_minute, &time_zone) {
-                Ok(due) => due,
+            } => match cron_due(&expression, &time_zone, epoch_minute - 1, epoch_minute) {
+                Ok(due) => !due.is_empty(),
                 Err(reason) => {
                     record_bad_schedule(&mut run_state, entry, epoch_minute, &reason);
                     changed = true;
@@ -517,14 +501,10 @@ pub fn claim_due_schedules(root: &Path, epoch_minute: i64) -> Result<Vec<Schedul
                 ScheduleSpec::Cron {
                     expression,
                     time_zone,
-                } => (1..=60)
-                    .find_map(|minutes| {
-                        let candidate = epoch_minute - minutes;
-                        cron_matches_in_time_zone(&expression, candidate, &time_zone)
-                            .unwrap_or(false)
-                            .then_some(candidate)
-                    })
-                    .is_some_and(|candidate| watermark.is_none_or(|seen| seen < candidate)),
+                } => cron_due(&expression, &time_zone, epoch_minute - 61, epoch_minute - 1)
+                    .unwrap_or_default()
+                    .last()
+                    .is_some_and(|candidate| watermark.is_none_or(|seen| seen < *candidate)),
                 ScheduleSpec::Once { .. } | ScheduleSpec::Monitor { .. } => false,
             };
             if missed {
@@ -702,7 +682,7 @@ mod orphaned_run_tests {
     #[test]
     fn an_interrupted_once_schedule_is_not_claimed_again_after_an_earlier_failure() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let schedules = schedules_path(dir.path());
+        let schedules = crate::api_schedules::schedules_store_path(dir.path());
         std::fs::create_dir_all(schedules.parent().expect("state dir")).expect("state dir");
         std::fs::write(
             &schedules,
@@ -729,5 +709,39 @@ mod orphaned_run_tests {
         assert!(claim_due_schedules(dir.path(), 3)
             .expect("claim")
             .is_empty());
+    }
+
+    #[test]
+    fn a_cron_time_runs_once_when_the_clocks_change() {
+        // New York, 2027: 01:30 happens twice on 7 November (05:30 and 06:30 UTC), and 02:30 is
+        // skipped on 14 March (the clocks jump at 07:00 UTC).
+        let claims = |cron: &str, minutes: &[i64]| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let schedules = crate::api_schedules::schedules_store_path(dir.path());
+            std::fs::create_dir_all(schedules.parent().expect("state dir")).expect("state dir");
+            std::fs::write(
+                &schedules,
+                serde_json::json!({"s": {
+                    "id": "s", "cron_expr": cron, "time_zone": "America/New_York", "prompt": "p",
+                    "lifecycle": {"paused": false, "overlap": "skip", "misfire": "coalesce", "retryLimit": 0},
+                }})
+                .to_string(),
+            )
+            .expect("schedules");
+            minutes
+                .iter()
+                .map(|minute| {
+                    claim_due_schedules(dir.path(), *minute)
+                        .expect("claim")
+                        .len()
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = 1_825_565_400 / 60;
+        assert_eq!(
+            claims("30 1 * * *", &[first, first + 60, first + 61]),
+            [1, 0, 0]
+        );
+        assert_eq!(claims("30 2 * * *", &[1_805_007_600 / 60]), [1]);
     }
 }

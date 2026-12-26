@@ -36,12 +36,19 @@ export interface PhoneAccessResult {
 
 export interface PhoneAsk {
   askId: string;
+  deviceId?: string;
   deviceName: string;
   chat: string;
   chatName: string;
   preview: string;
   createdAtMs: number;
 }
+
+/** What a phone may do: its own choice, else the default. */
+export const phoneModes = (phone: PhoneAccess, defaults: PhoneAccessResult["defaults"]): { read: PhoneReadMode; send: PhoneSendMode } => ({
+  read: phone.read ?? defaults.read,
+  send: phone.send ?? defaults.send,
+});
 
 export interface PhonePairingClient {
   computerName(): Promise<string | null | undefined>;
@@ -197,6 +204,17 @@ export function usePhonePairing({ pairingOpen, client, owner, run, isListenOff, 
       setAccess(await client.phoneAccess());
     });
 
+  /** Admin approvals turn on at once; turning them off is asked again first (`revoking`). */
+  const chooseAdmin = (p: PhoneAccess, on: boolean) => {
+    if (on) void setAdmin(p, true);
+    else setRevoking(p.deviceId);
+  };
+  /** The answer that keeps the approvals: closes the question and shows `note`. */
+  const keepAdmin = (note: string) => {
+    setRevoking(null);
+    setAdminNote(note);
+  };
+
   const answer = (ask: PhoneAsk, allow: boolean) => run(async () => {
     await client.phoneAnswer(ask.askId, allow);
     setAsks((cur) => cur.filter((a) => a.askId !== ask.askId));
@@ -206,6 +224,6 @@ export function usePhonePairing({ pairingOpen, client, owner, run, isListenOff, 
 
   return {
     started, uri, listenOff, error, access, asks: askViews, now, revoking, setRevoking, adminNote, setAdminNote, gate, waiting, problem,
-    startPair, cancelGate, confirm, cancel, turnOn, setMode, setAdmin, answer,
+    startPair, cancelGate, confirm, cancel, turnOn, setMode, setAdmin, chooseAdmin, keepAdmin, answer,
   };
 }

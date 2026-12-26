@@ -22,6 +22,8 @@ const ERROR_PIPE_BUSY: i32 = 231;
 const BUSY_TRIES: u32 = 30;
 const PING_BUSY_TRIES: u32 = 5;
 const PING_DEADLINE: Duration = Duration::from_secs(1);
+/// Longer than the service waits for the command to end before it answers.
+const STOP_DEADLINE: Duration = Duration::from_secs(45);
 
 /// What the host's installed service is called. No field has a default.
 #[derive(Clone, Copy, Debug)]
@@ -170,7 +172,25 @@ impl WindowsService {
         password: Option<&Secret>,
         busy_tries: u32,
     ) -> Result<Value, Exchange> {
+        self.exchange_unless(request, password, busy_tries, &AtomicBool::new(false))
+    }
+
+    /// [`Self::exchange_with`] that sends nothing once `stop` is set: the wait for a busy pipe can
+    /// be long, so it is asked again after it.
+    fn exchange_unless(
+        &self,
+        request: Value,
+        password: Option<&Secret>,
+        busy_tries: u32,
+        stop: &AtomicBool,
+    ) -> Result<Value, Exchange> {
         let mut pipe = self.connect(busy_tries).map_err(Exchange::NotSent)?;
+        if stop.load(Ordering::SeqCst) {
+            return Err(Exchange::NotSent(PhoneError::new(
+                "revoked",
+                "the owner switched this phone's administrator access off; nothing ran",
+            )));
+        }
         let base = serde_json::to_vec(&request).map_err(|_| {
             Exchange::NotSent(PhoneError::new("invalid", "the request cannot be encoded"))
         })?;
@@ -198,6 +218,29 @@ impl WindowsService {
             .read_until(b'\n', &mut line)
             .map_err(|_| Exchange::Unknown)?;
         serde_json::from_slice(&line).map_err(|_| Exchange::Unknown)
+    }
+
+    /// Has the service end this phone's command, and returns once it has ended. With no service
+    /// installed and running, nothing of it runs.
+    fn stop_phone(&'static self, phone_id: &str) -> Result<(), PhoneError> {
+        let (tx, rx) = mpsc::channel();
+        let request = json!({ "v": 1, "op": "stop", "phoneId": phone_id });
+        std::thread::Builder::new()
+            .name("admin-stop".into())
+            .spawn(move || {
+                let reply = self.exchange(request, None);
+                match tx.send(reply) {
+                    Ok(()) | Err(mpsc::SendError(_)) => {}
+                }
+            })
+            .map_err(|_| self.unanswered())?;
+        match rx.recv_timeout(STOP_DEADLINE) {
+            Ok(Ok(reply)) if reply.get("ok") == Some(&Value::Bool(true)) => Ok(()),
+            Ok(Ok(reply)) => Err(self.refused(&reply)),
+            Ok(Err(Exchange::NotSent(e))) if e.code == self.not_installed().code => Ok(()),
+            Ok(Err(Exchange::NotSent(e))) => Err(e),
+            Ok(Err(Exchange::Unknown)) | Err(_) => Err(self.unanswered()),
+        }
     }
 
     fn refused(&self, reply: &Value) -> PhoneError {
@@ -419,7 +462,45 @@ impl WindowsService {
     }
 }
 
+/// The service as the one that holds the owner-approval keys.
+impl rightkit_owner_approvals::OwnerKeyService for WindowsService {
+    fn owner_keys(
+        &self,
+    ) -> std::result::Result<Option<Vec<rightkit_owner_approvals::OwnerKeyEntry>>, String> {
+        self.owner_keys().map_err(|e| e.message)
+    }
+
+    fn service_installed(&self) -> bool {
+        self.service_image().is_file()
+    }
+
+    fn change_owner_keys(&self, args: &str) -> std::result::Result<(), String> {
+        self.owner_keys_change(args).map_err(|e| e.message)
+    }
+
+    fn phone_keys(
+        &self,
+    ) -> std::result::Result<Vec<(String, String, bool)>, rightkit_owner_approvals::PhoneError>
+    {
+        self.enrolled_keys()
+    }
+
+    fn verify_phone_signature(
+        &self,
+        phone_id: &str,
+        computer_id: &str,
+        key_id: &str,
+        message: &[u8],
+        signature_hex: &str,
+    ) -> std::result::Result<(), rightkit_owner_approvals::PhoneError> {
+        self.verify_signature(phone_id, computer_id, key_id, message, signature_hex)
+    }
+}
+
 impl Elevator for WinElevator {
+    fn switch_off(&self, phone_id: &str) -> Result<(), PhoneError> {
+        self.0.stop_phone(phone_id)
+    }
     fn mode(&self) -> &'static str {
         "service"
     }
@@ -529,7 +610,10 @@ impl Elevator for WinElevator {
             "phoneId": approval.phone_id,
             "computerId": approval.computer_id,
         });
-        let reply = match self.0.exchange(line, Some(&secret)) {
+        let reply = match self
+            .0
+            .exchange_unless(line, Some(&secret), BUSY_TRIES, &bound.cancel)
+        {
             Ok(reply) => reply,
             Err(Exchange::NotSent(e)) => return Err(fail(e)),
             Err(Exchange::Unknown) => {

@@ -350,8 +350,10 @@ pub fn is_pro() -> bool {
     pushed_pro_flag().unwrap_or_else(unpushed_default)
 }
 
+/// Whether local diagnostics may be written: the app's own setting, as pushed to this process or
+/// read from its settings. Without either, off.
 pub fn diagnostics_enabled() -> bool {
-    true
+    load_settings().diagnostics_enabled.unwrap_or(false)
 }
 
 fn compute_profile(value: Option<String>, fallback: &str, allow_inherit: bool) -> String {
@@ -489,3 +491,23 @@ pub fn dictation_language() -> String {
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod diagnostics_switch_tests {
+    use rightkit_dictation_core::settings::SettingsBlob;
+
+    use super::{diagnostics_enabled, replace_runtime_config};
+
+    #[test]
+    fn diagnostics_follow_the_setting_the_app_hands_over() {
+        let _guard = crate::test_support::global_state();
+        crate::test_support::data_root();
+        for switch in [false, true] {
+            replace_runtime_config(SettingsBlob {
+                diagnostics_enabled: Some(switch),
+                ..Default::default()
+            });
+            assert_eq!(diagnostics_enabled(), switch);
+        }
+    }
+}

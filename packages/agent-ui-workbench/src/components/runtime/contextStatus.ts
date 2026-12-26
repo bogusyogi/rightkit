@@ -20,6 +20,10 @@ export type ContextStatusView = {
   rows: Array<{ key: string; value: string }>;
 };
 
+export function contextStateLabel(state: string): string {
+  return state.charAt(0).toUpperCase() + state.slice(1);
+}
+
 const MAX_ROWS = 24;
 const MAX_VALUE_CHARS = 160;
 

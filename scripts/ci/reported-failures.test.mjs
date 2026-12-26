@@ -191,6 +191,7 @@ test("L283: the repository preflight finds its parser in the folder it runs in, 
   git("init", "-q");
   git("commit", "--allow-empty", "-qm", "one");
   const parent = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", parent);
   git("commit", "--allow-empty", "-qm", "two");
   const commit = git("rev-parse", "HEAD");
   assert.deepEqual(managedInputs(dir, { GATE_COMMIT: commit, GATE_LANE: "check" }), { commit, parent, release: path.join(dir, "packages", "release") });

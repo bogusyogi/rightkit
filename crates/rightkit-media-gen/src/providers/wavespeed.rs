@@ -1868,7 +1868,8 @@ mod tests {
                 Some("cut_off")
             )
         );
-        assert!((ws.estimate_usd(&r).unwrap() - 0.05).abs() < 1e-9);
+        // The video's length is unknown before submit: reserve the 300 s cap at $0.135/s.
+        assert!((ws.estimate_usd(&r).unwrap() - 40.50).abs() < 1e-9);
 
         let (base, seen) = mock(|_, _, _, _| accept("j"));
         let ws = WaveSpeed::new(&base);

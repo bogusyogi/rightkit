@@ -7,7 +7,7 @@ const CONTACTS_SYNC_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000; // 6h
 const REPAIR_CHUNK_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// Log why a step stopped. A locked database is expected and is not logged.
-fn note_store_error(step: &str, error: &str) {
+pub(super) fn note_store_error(step: &str, error: &str) {
     if !crate::db_gate::is_locked_error(error) {
         crate::write_perf_diag(&format!("SYNC {step}_failed reason={error}"));
     }
@@ -149,14 +149,70 @@ fn log_given_up(walk: &str, account_id: &str, outcome: &gmail::SyncOutcome) {
     ));
 }
 
+/// Stored in place of the archive walk's page token after a full sync: the walk starts over from
+/// the newest mail. A page token is never this word.
+const REWIND: &str = "rewind";
+
+fn token_key(account_id: &str) -> String {
+    format!("download_all_token:{account_id}")
+}
+
+/// The page token of the next archive step; `None` lists from the newest mail.
+fn read_cursor(
+    conn: &rightkit_db::rusqlite::Connection,
+    account_id: &str,
+) -> Result<Option<String>, String> {
+    let key = token_key(account_id);
+    match db::get_setting(conn, &key)? {
+        Some(token) if token == REWIND => {
+            db::set_setting(conn, &key, "")?;
+            Ok(None)
+        }
+        token => Ok(token.filter(|t| !t.is_empty())),
+    }
+}
+
+/// Move the walk past a stored page; the last page completes the archive. All or nothing: a
+/// half-written completion would leave the archive unmarked or a stale cursor behind. A full sync
+/// that landed while the page was fetched wins: nothing is written. Returns whether the archive
+/// is now complete.
+fn advance_cursor(
+    conn: &rightkit_db::rusqlite::Connection,
+    account_id: &str,
+    next: Option<&str>,
+) -> Result<bool, String> {
+    let token_key = token_key(account_id);
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    if db::get_setting(&tx, &token_key)?.as_deref() == Some(REWIND) {
+        return Ok(false);
+    }
+    db::set_setting(&tx, &format!("download_all_held:{account_id}"), "")?;
+    match next {
+        Some(t) => db::set_setting(&tx, &token_key, t)?,
+        None => {
+            // Whole mailbox archived: flip full_archive on, stop the job.
+            db::set_setting(&tx, &format!("full_archive:{account_id}"), "1")?;
+            db::set_setting(&tx, &format!("download_all_active:{account_id}"), "0")?;
+            db::set_setting(&tx, &token_key, "")?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(next.is_none())
+}
+
 /// Store a sync result. A full sync brings headers only, so a finished archive download is
-/// started again: it walks from the newest mail and fetches just the messages without a body.
+/// started again, and an unfinished one walks again from the newest mail: both fetch just the
+/// messages without a body.
 pub(crate) fn apply_sync_work(
     conn: &rightkit_db::rusqlite::Connection,
     account_id: &str,
     work: gmail::SyncWork,
 ) -> Result<usize, String> {
     let full = matches!(work, gmail::SyncWork::Full(_));
+    // Before the headers are stored, so they are never left behind a kept page token.
+    if full {
+        db::set_setting(conn, &token_key(account_id), REWIND)?;
+    }
     let stored = db::apply_sync_work(conn, account_id, work)?;
     if full && db::get_setting(conn, &format!("full_archive:{account_id}"))?.as_deref() == Some("1")
     {
@@ -187,8 +243,6 @@ pub(crate) async fn run_download_all_step(
     /// The wait after a failed or rate-limited page that named none.
     const DEFAULT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
     let active_key = format!("download_all_active:{account_id}");
-    let token_key = format!("download_all_token:{account_id}");
-    let full_key = format!("full_archive:{account_id}");
     let held_key = format!("download_all_held:{account_id}");
 
     let (active, token) = {
@@ -204,7 +258,7 @@ pub(crate) async fn run_download_all_step(
             Err(e) => return note_store_error("download_all_active_read", &e),
         };
         // An unread cursor is not "no cursor": restarting would lose the walk's progress.
-        let token = match db::get_setting(conn, &token_key) {
+        let token = match read_cursor(conn, account_id) {
             Ok(v) => v,
             Err(e) => return note_store_error("download_all_cursor_read", &e),
         };
@@ -364,28 +418,11 @@ pub(crate) async fn run_download_all_step(
                 Ok(_) => return, // cancelled — leave the cursor where it is for a later resume
                 Err(e) => return note_store_error("download_all_active_read", &e),
             }
-            // All or nothing: a half-written completion would leave the archive unmarked
-            // or a stale cursor behind. On failure this page runs again.
-            let advanced = conn
-                .unchecked_transaction()
-                .map_err(|e| e.to_string())
-                .and_then(|tx| {
-                    db::set_setting(&tx, &held_key, "")?;
-                    match &next {
-                        Some(t) => db::set_setting(&tx, &token_key, t)?,
-                        None => {
-                            // Whole mailbox archived: flip full_archive on, stop the job.
-                            db::set_setting(&tx, &full_key, "1")?;
-                            db::set_setting(&tx, &active_key, "0")?;
-                            db::set_setting(&tx, &token_key, "")?;
-                        }
-                    }
-                    tx.commit().map_err(|e| e.to_string())
-                });
-            if let Err(e) = advanced {
-                return note_store_error("download_all_advance", &e);
+            // On failure this page runs again.
+            match advance_cursor(conn, account_id, next.as_deref()) {
+                Ok(done) => completed = done,
+                Err(e) => return note_store_error("download_all_advance", &e),
             }
-            completed = next.is_none();
         }
     }
     if completed {
@@ -570,5 +607,41 @@ pub(crate) async fn run_backfill_step(
     };
     if let Err(e) = advanced {
         note_store_error("backfill_advance", &e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_sync_makes_an_unfinished_archive_walk_start_over() {
+        const A: &str = "a@x.com";
+        let (_dir, conn, _) = crate::test_support::open_db();
+        db::upsert_account(&conn, A).unwrap();
+        let full = || {
+            gmail::SyncWork::Full(gmail::SyncResult {
+                outcome: gmail::SyncOutcome {
+                    messages: Vec::new(),
+                    skipped: Vec::new(),
+                },
+                labels: Vec::new(),
+                history_id: Some("1".into()),
+            })
+        };
+        assert!(!advance_cursor(&conn, A, Some("p3")).unwrap());
+
+        apply_sync_work(&conn, A, full()).unwrap();
+        assert_eq!(read_cursor(&conn, A).unwrap(), None);
+
+        // A page listed before the full sync neither moves the walk on nor completes it.
+        for next in [Some("p4"), None] {
+            apply_sync_work(&conn, A, full()).unwrap();
+            assert!(!advance_cursor(&conn, A, next).unwrap());
+            assert_eq!(read_cursor(&conn, A).unwrap(), None);
+        }
+        let complete = db::get_setting(&conn, "full_archive:a@x.com").unwrap();
+        assert_eq!(complete, None);
+        assert!(advance_cursor(&conn, A, None).unwrap());
     }
 }

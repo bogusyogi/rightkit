@@ -4,11 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   isStale,
+  type ChromeSnapshots,
   type CleanupActivity as Activity,
+  type CleanupActivityItem,
   type CleanupApplyResult,
   type CleanupFinding as Finding,
   type CleanupReport as Report,
   type CleanupRestoreResult,
+  type CleanupVolumeFree,
 } from "./api.js";
 import { readKept, writeKept } from "./kept.js";
 
@@ -24,6 +27,109 @@ export type CleanupNote = { tone: "ok" | "warn" | "error"; text: string; detail?
 
 /** A path as the screen shows it: the home folder becomes "~". */
 export const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
+
+/** Keeps the start and the end of a long text, so the result has `max` characters. */
+export function middleEllipsis(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  const tail = Math.floor((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
+
+/** Whether a sum of finding sizes is a floor, a ceiling or exact (null). A partial size wins. */
+export const sizeBound = (xs: readonly Pick<Finding, "partial" | "upper_bound">[]): MoveBound | null =>
+  xs.some((f) => f.partial) ? "lower" : xs.some((f) => f.upper_bound) ? "upper" : null;
+
+export const sizeTotal = (xs: readonly Finding[]) => ({ bytes: xs.reduce((n, f) => n + f.bytes, 0), bound: sizeBound(xs) });
+
+const skippedLines = (skipped: CleanupApplyResult["skipped"]) => skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`);
+
+/** How a move or a restore ended: some items were skipped, all went through with warnings, or all went through. */
+export function moveOutcome(result: CleanupApplyResult | CleanupRestoreResult) {
+  const warnings = result.warnings ?? [];
+  const kind: "partly" | "warned" | "done" = result.skipped.length ? "partly" : warnings.length ? "warned" : "done";
+  return { kind, skipped: skippedLines(result.skipped), warnings };
+}
+
+/** The words of the note after a move; sizes are in bytes. */
+export interface MovedNoteWords {
+  done(bytes: number, items: number): string;
+  partly(bytes: number, items: number, skipped: number): string;
+  warned(bytes: number, items: number): string;
+  /** One drive's free space before and after; the lines are followed by `freeSpaceCaveat`. */
+  freeSpaceLine(volume: CleanupVolumeFree): string;
+  freeSpaceCaveat: string;
+}
+
+/** The note after a move: a clean one reports the free space, any other lists what was skipped and the warnings. */
+export function movedNote(result: CleanupApplyResult, words: MovedNoteWords): CleanupNote {
+  const { kind, skipped, warnings } = moveOutcome(result);
+  const { moved_bytes: size, moved_items: items } = result;
+  if (kind === "done") {
+    const freed = result.free_space ?? [];
+    const detail = freed.length ? `${freed.map((v) => words.freeSpaceLine(v)).join(" ")} ${words.freeSpaceCaveat}` : undefined;
+    return { tone: "ok", text: words.done(size, items), detail };
+  }
+  const text = kind === "partly" ? words.partly(size, items, skipped.length) : words.warned(size, items);
+  return { tone: "warn", text, detail: [...skipped, ...warnings].join("\n") };
+}
+
+/** The note after a restore. The skipped items are listed beside the move itself, so only the warnings are here. */
+export function restoredNote(result: CleanupRestoreResult, words: Pick<MovedNoteWords, "done" | "partly" | "warned">): CleanupNote {
+  const { kind, skipped, warnings } = moveOutcome(result);
+  const { restored_bytes: size, restored_items: items } = result;
+  if (kind === "done") return { tone: "ok", text: words.done(size, items) };
+  const text = kind === "partly" ? words.partly(size, items, skipped.length) : words.warned(size, items);
+  return { tone: "warn", text, detail: warnings.join("\n") };
+}
+
+export type MovedItemState = "restored" | "interrupted" | "inTrash" | "gone";
+
+export const movedItemState = (i: CleanupActivityItem): MovedItemState =>
+  i.restored ? "restored" : i.interrupted ? "interrupted" : i.trash_path ? "inTrash" : "gone";
+
+/** What a past move still holds: items not restored yet, and whether any of them can be. */
+export function restoreState(a: Activity) {
+  const left = a.items.filter((i) => !i.restored);
+  return { left: left.length, restored: a.items.length - left.length, canRestore: left.some((i) => movedItemState(i) === "inTrash") };
+}
+
+/** The restore button of a past move; null when the move holds nothing. `issue` is why the last restore left items. */
+export function restoreControl(a: Activity, issue: string | undefined, busy: boolean): { action: "retry" | "restored" | "restore"; disabled: boolean } | null {
+  if (a.items.length === 0) return null;
+  const { left, canRestore } = restoreState(a);
+  return { action: issue ? "retry" : left === 0 ? "restored" : "restore", disabled: busy || !canRestore };
+}
+
+/** The items of a past move whose outcome is not confirmed and which were not restored. */
+export const interruptedItems = (a: Pick<Activity, "items">): CleanupActivityItem[] => a.items.filter((i) => !i.restored && i.interrupted);
+
+/** What a past move has to warn about: it was interrupted, items were left unconfirmed or items were skipped. */
+export function runProblems(a: Pick<Activity, "unknown" | "skipped" | "recovered">): { interrupted: boolean; unknown: number; skipped: number } | null {
+  const unknown = a.unknown ?? 0;
+  const skipped = a.skipped ?? 0;
+  const interrupted = a.recovered === true;
+  return interrupted || unknown > 0 || skipped > 0 ? { interrupted, unknown, skipped } : null;
+}
+
+/** Which way a drive's free space moved, and by how much. */
+export function freeSpaceChange(v: Pick<CleanupVolumeFree, "before_available" | "after_available">): { direction: "more" | "less" | "none"; bytes: number } {
+  const change = v.after_available - v.before_available;
+  return { direction: change > 0 ? "more" : change < 0 ? "less" : "none", bytes: Math.abs(change) };
+}
+
+export function selectionOf(xs: readonly Finding[], selected: ReadonlySet<string>) {
+  const count = xs.filter((f) => selected.has(f.id)).length;
+  return { checked: count === xs.length, indeterminate: count > 0 && count < xs.length };
+}
+
+/** The change since the last count (null when there is none to show) and the size claim the reading supports. */
+export function snapshotReading(info: ChromeSnapshots): { change: number | null; claim: "apparent" | "nothing" | "gain" } {
+  return {
+    change: info.since_at != null && info.since_count != null ? info.count - info.since_count || null : null,
+    claim: !info.reclaimable_known ? "apparent" : info.reclaimable_bytes === 0 ? "nothing" : "gain",
+  };
+}
 
 const movable = (f: Finding) =>
   f.eligible && f.action === "Move to Trash" && (f.risk === "safe" || f.risk === "review") && !!f.dev && !!f.ino;
@@ -161,6 +267,16 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
       .sort((a, b) => b.bytes - a.bytes);
   }, [report]);
 
+  const heading: "looking" | "nothing" | "canGo" = !report ? "looking" : eligible.length === 0 ? "nothing" : "canGo";
+  /** True when any size on the screen is only a floor. */
+  const partial = all.some((f) => f.partial);
+  /** The next page of a group of `total` rows; null when every row shows. */
+  const pageMore = (title: string, total: number) => {
+    const at = limit(title);
+    if (total <= at) return null;
+    return { shown: at, next: Math.min(ROW_PAGE, total - at), show: () => setShown((s) => ({ ...s, [title]: at + ROW_PAGE })) };
+  };
+
   const toggle = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -185,7 +301,7 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
       const sent = picked.filter(movable);
       const result = await api.cleanupApply(sent);
       if (result.activity_id) {
-        const bound: MoveBound | null = sent.some((f) => f.partial) ? "lower" : sent.some((f) => f.upper_bound) ? "upper" : null;
+        const bound = sizeBound(sent);
         if (bound) {
           const next = { ...bounds, [result.activity_id]: bound };
           setBounds(next);
@@ -210,7 +326,7 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
         return next;
       });
       const result = await api.cleanupRestore(id);
-      const detail = result.skipped.map((s) => `${shortPath(s.path)}: ${s.reason}`).join("\n");
+      const detail = skippedLines(result.skipped).join("\n");
       if (result.skipped.length) setRestoreIssue((prev) => ({ ...prev, [id]: detail }));
       setNote(notes.restored(result));
       await loadHistory();
@@ -235,6 +351,9 @@ export function useCleanupScreen({ autoScan = true, notes }: { autoScan?: boolea
     bounds,
     limit,
     setShown,
+    heading,
+    partial,
+    pageMore,
     eligible,
     safe,
     review,

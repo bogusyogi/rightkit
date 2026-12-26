@@ -148,7 +148,13 @@ impl DaemonSessionClient {
             .await
             .map_err(|error| format!("read hooks status: {error}"))?;
         if !rightkit_agent_daemon::http_client::is_success(response.status) {
-            return Err(format!("read hooks status: HTTP {}", response.status));
+            let status = response.status;
+            let reason = response
+                .json::<Value>()
+                .ok()
+                .and_then(|body| body["error"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            return Err(format!("read hooks status: HTTP {status} {reason}"));
         }
         response
             .json::<Value>()
@@ -193,6 +199,8 @@ impl DaemonSessionClient {
                 "text": point.text,
                 "nthFromEnd": point.nth_from_end,
                 "createdAt": point.created_at,
+                "messageId": point.message_id,
+                "historyRevision": point.history_revision,
             },
             "mode": mode,
         });
@@ -345,6 +353,18 @@ impl DaemonSessionClient {
         session_id: &str,
         after: i64,
     ) -> Result<Vec<Value>, String> {
+        self.replay_after(session_id, after)
+            .await
+            .map(|(events, _)| events)
+    }
+
+    /// [`Self::events_after`] with the seq the replay reached, which is past the last event
+    /// returned when the daemon skipped rows it cannot decode.
+    pub(crate) async fn replay_after(
+        &self,
+        session_id: &str,
+        after: i64,
+    ) -> Result<(Vec<Value>, i64), String> {
         let mut cursor = after;
         let mut out: Vec<Value> = Vec::new();
         loop {
@@ -361,7 +381,13 @@ impl DaemonSessionClient {
             let status = response.status;
             if !rightkit_agent_daemon::http_client::is_success(status) {
                 if out.is_empty() && (status == 404 || status == 405) {
-                    return self.events_history_after(session_id, after).await;
+                    let events = self.events_history_after(session_id, after).await?;
+                    let next = events
+                        .last()
+                        .and_then(|event| event.get("seq"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(after);
+                    return Ok((events, next));
                 }
                 return Err(format!("read daemon event replay: HTTP {status}"));
             }
@@ -375,10 +401,10 @@ impl DaemonSessionClient {
                 .get("complete")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            if complete {
-                return Ok(out);
-            }
             let next = page.get("next").and_then(Value::as_i64).unwrap_or(cursor);
+            if complete {
+                return Ok((out, next.max(cursor)));
+            }
             if next <= cursor {
                 return Err(format!(
                     "daemon event replay made no progress at after={cursor}"
@@ -1283,6 +1309,14 @@ pub(crate) fn parse_rewind_points(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
+                message_id: row
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                history_revision: row
+                    .get("historyRevision")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
             })
         })
         .collect())
@@ -1338,6 +1372,10 @@ pub(crate) fn parse_rewind_report(body: &Value) -> crate::api_sessions::rewind::
                     .collect()
             })
             .unwrap_or_default(),
+        kept_dir: body
+            .get("keptDir")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     }
 }
 

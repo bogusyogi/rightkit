@@ -70,7 +70,7 @@ use rightkit_terminal_ui::render::approval::{
     approval_decision_cell, ApprovalDecision, ApprovalIntent, ApprovalKind, ApprovalOverlay,
     ApprovalRequest, DecisionActor, DecisionOutcome,
 };
-use rightkit_terminal_ui::render::cell::{Cell, NoticeCell, ReasoningCell};
+use rightkit_terminal_ui::render::cell::{AssistantCell, Cell, NoticeCell, ReasoningCell};
 use rightkit_terminal_ui::render::exec::{CommandOutput, ExecCall, ExecCell};
 use rightkit_terminal_ui::render::RenderClass;
 use rightkit_terminal_ui::terminal::capability::SystemEnv;
@@ -1101,8 +1101,7 @@ fn clip_approval_payload(text: &str) -> String {
 fn edit_preview_change(
     path: &str,
     cwd: Option<&str>,
-    pairs: &[(String, String)],
-    replace_all: bool,
+    edits: &[(String, String, bool)],
 ) -> rightkit_terminal_ui::render::diff::FileChange {
     use rightkit_terminal_ui::render::diff::FileChange;
     let full = {
@@ -1119,12 +1118,12 @@ fn edit_preview_change(
     if let Some(before) = before {
         let mut after = before.clone();
         let mut applied = true;
-        for (old, new) in pairs {
+        for (old, new, replace_all) in edits {
             if old.is_empty() || !after.contains(old.as_str()) {
                 applied = false;
                 break;
             }
-            after = if replace_all {
+            after = if *replace_all {
                 after.replace(old.as_str(), new)
             } else {
                 after.replacen(old.as_str(), new, 1)
@@ -1134,7 +1133,11 @@ fn edit_preview_change(
             return FileChange::replacement(&before, &after);
         }
     }
-    FileChange::from_replacements(pairs)
+    let pairs: Vec<(String, String)> = edits
+        .iter()
+        .map(|(old, new, _)| (old.clone(), new.clone()))
+        .collect();
+    FileChange::from_replacements(&pairs)
 }
 
 /// `apply_patch`'s own format (`*** path` sets the file, `--- ` removes a
@@ -1200,227 +1203,377 @@ fn apply_patch_preview_changes(
         .collect()
 }
 
-/// The wire summary for an unknown tool is `name {"k":"v",...}`. Show it as
-/// `name · k: v · k2: v2` so the card never leads with raw JSON; anything that
-/// is not that shape passes through unchanged.
-fn humanize_generic_summary(call_name: &str, summary: &str) -> String {
-    let Some(rest) = summary.strip_prefix(call_name).map(str::trim_start) else {
-        return summary.to_string();
-    };
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(rest) else {
-        return summary.to_string();
-    };
-    if map.is_empty() {
-        return call_name.to_string();
+/// Text from the model inside a line the card writes. Quoted when it holds a line break, another
+/// control character or the card's own separator, so it cannot pass for a line or field of its own.
+fn quoted_if_misleading(text: &str) -> String {
+    if text.chars().any(|c| c.is_control() || c == '·') {
+        serde_json::Value::from(text).to_string()
+    } else {
+        text.to_string()
     }
-    let fields: Vec<String> = map
-        .iter()
-        .map(|(key, value)| match value {
-            serde_json::Value::String(text) => format!("{key}: {text}"),
-            other => format!("{key}: {other}"),
-        })
-        .collect();
-    format!("{call_name} · {}", fields.join(" · "))
+}
+
+/// `text` cut to `max` characters, saying how many are left out.
+fn cut_with_count(text: &str, max: usize) -> String {
+    let left_out = text.chars().count().saturating_sub(max);
+    if left_out == 0 {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max).collect();
+    format!("{head}… ({left_out} more characters)")
+}
+
+/// `name · k: v · k2: v2` for a tool the card has no preview for: the true tool name first, then
+/// every argument of the call. Each one is cut on its own, so a long one cannot push out the rest.
+fn generic_description(call_name: &str, arguments_json: &str) -> String {
+    let name = match call_name.trim() {
+        "" => "unnamed tool".to_string(),
+        name => quoted_if_misleading(&cut_with_count(name, 200)),
+    };
+    let fields: Vec<String> = match serde_json::from_str(arguments_json) {
+        Ok(serde_json::Value::Object(map)) => {
+            // What an `mcp_call` sends lies one level down.
+            let (nested, top): (Vec<_>, Vec<_>) = map
+                .into_iter()
+                .partition(|(key, value)| key == "arguments" && value.is_object());
+            let nested = nested
+                .into_iter()
+                .filter_map(|(_, value)| match value {
+                    serde_json::Value::Object(map) => Some(map),
+                    _ => None,
+                })
+                .flatten()
+                .map(|(key, value)| (format!("arguments.{key}"), value));
+            // A key that only looks like a nested one is quoted.
+            let top = top
+                .into_iter()
+                .map(|(key, value)| match key.strip_prefix("arguments.") {
+                    Some(_) => (format!("{key:?}"), value),
+                    None => (key, value),
+                });
+            let mut fields: Vec<_> = top.chain(nested).collect();
+            // What the call acts on first, so many other arguments cannot push it out of sight.
+            fields.sort_by_key(|(key, _)| {
+                const FIRST: [&str; 12] = [
+                    "name",
+                    "command",
+                    "cmd",
+                    "url",
+                    "host",
+                    "to",
+                    "path",
+                    "file_path",
+                    "source",
+                    "destination",
+                    "operation",
+                    "operations",
+                ];
+                let key = key.strip_prefix("arguments.").unwrap_or(key);
+                FIRST
+                    .iter()
+                    .position(|first| *first == key)
+                    .unwrap_or(FIRST.len())
+            });
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    let value = match value {
+                        serde_json::Value::String(text) => {
+                            quoted_if_misleading(&cut_with_count(text, 400))
+                        }
+                        other => cut_with_count(&other.to_string(), 400),
+                    };
+                    format!(
+                        "{}: {value}",
+                        quoted_if_misleading(&cut_with_count(key, 60))
+                    )
+                })
+                .collect()
+        }
+        _ if arguments_json.trim().is_empty() => Vec::new(),
+        _ => vec![format!(
+            "arguments: {}",
+            quoted_if_misleading(arguments_json)
+        )],
+    };
+    let mut description = name;
+    for field in fields {
+        description.push_str(" · ");
+        description.push_str(&field);
+    }
+    clip_approval_payload(&description)
+}
+
+/// What the runtime itself says about a call, as card lines, from the `effects` of a
+/// `toolApprovalRequested` event. An answer the runtime does not know is left out, not guessed.
+pub(crate) fn approval_facts(event: &serde_json::Value) -> Vec<String> {
+    use rightkit_agent_engine_protocol::{ApprovalEffects, ApprovalFactValue};
+    const MAX_PATHS: usize = 6;
+    let Some(effects) = event
+        .get("effects")
+        .and_then(|effects| serde_json::from_value::<ApprovalEffects>(effects.clone()).ok())
+    else {
+        return Vec::new();
+    };
+    let mut facts = Vec::new();
+    if !effects.changes.is_empty() {
+        let shown: Vec<String> = effects
+            .changes
+            .iter()
+            .take(MAX_PATHS)
+            .map(|path| quoted_if_misleading(path))
+            .collect();
+        let more = match effects.changes.len().saturating_sub(MAX_PATHS) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        facts.push(format!(
+            "changes {}: {}{more}",
+            effects.changes_summary,
+            shown.join(", ")
+        ));
+    } else if !effects.changes_summary.is_empty()
+        && !matches!(
+            event
+                .pointer("/call/name")
+                .and_then(serde_json::Value::as_str)
+                .and_then(previewed_tool),
+            Some(PreviewedTool::Shell)
+        )
+    {
+        // Of a command the summary says only that its effect is not known in advance.
+        facts.push(quoted_if_misleading(&effects.changes_summary));
+    }
+    if effects.leaves_sandbox.value == ApprovalFactValue::Yes {
+        facts.push(format!(
+            "leaves the sandbox: {}",
+            effects.leaves_sandbox.reason
+        ));
+    }
+    if effects.can_be_undone.value == ApprovalFactValue::No {
+        facts.push(format!(
+            "cannot be undone: {}",
+            effects.can_be_undone.reason
+        ));
+    }
+    facts
+}
+
+/// The tools the card has a preview for, by the name the runtime dispatches them under. The
+/// capitalised names are a vendor CLI's own tools, which ask through the same event.
+enum PreviewedTool {
+    Shell,
+    Write { path_key: &'static str },
+    Edit { path_key: &'static str },
+    MultiEdit { path_key: &'static str },
+    ApplyPatch,
+}
+
+fn previewed_tool(call_name: &str) -> Option<PreviewedTool> {
+    Some(match call_name {
+        "shell" | "powershell" | "Bash" | "bash" => PreviewedTool::Shell,
+        "write_file" => PreviewedTool::Write { path_key: "path" },
+        "edit_file" => PreviewedTool::Edit { path_key: "path" },
+        "multi_edit" => PreviewedTool::MultiEdit { path_key: "path" },
+        "Write" => PreviewedTool::Write {
+            path_key: "file_path",
+        },
+        "Edit" => PreviewedTool::Edit {
+            path_key: "file_path",
+        },
+        "MultiEdit" => PreviewedTool::MultiEdit {
+            path_key: "file_path",
+        },
+        "apply_patch" => PreviewedTool::ApplyPatch,
+        _ => return None,
+    })
 }
 
 /// Build the typed preview the approval overlay renders for a canonical
-/// `toolApprovalRequested` call. A literal shell-command argument yields the
-/// Codex `Exec` preview; a unified-diff or whole-file write yields the Codex
-/// `Patch` diff preview. Unknown tools, absent arguments, and malformed JSON
-/// degrade to the `Generic` description — no preview may fabricate an action
-/// the wire did not name. `ApprovalRequest::new` re-sanitizes every string,
-/// so this mapper never needs its own escape pass.
+/// `toolApprovalRequested` call, and a line of the host's own about it when there is one.
+///
+/// The tool's true name alone chooses the preview, and each preview reads only the arguments that
+/// tool reads. The runtime passes unknown arguments through, so a `command` on `write_file` or a
+/// `writes` on `shell` is text the model added and says nothing about what will happen. Every
+/// other tool, and a call the tool itself would refuse, is described by name with all its
+/// arguments. `ApprovalRequest::new` re-sanitizes every string, so this mapper never needs its own
+/// escape pass.
 fn approval_kind_for_call(
     call_name: &str,
     arguments_json: &str,
-    summary: &str,
+    proposed_change: Option<&str>,
     default_cwd: Option<&str>,
-) -> ApprovalKind {
-    // Generic description: the human summary when present, else the tool
-    // name — never an empty string in the modal.
-    let generic = || ApprovalKind::Generic {
-        description: if summary.is_empty() {
-            call_name.to_string()
-        } else {
-            humanize_generic_summary(call_name, summary)
-        },
+) -> (ApprovalKind, Option<String>) {
+    let args: serde_json::Value = serde_json::from_str(arguments_json).unwrap_or_default();
+    let preview = previewed_tool(call_name)
+        .and_then(|tool| tool_preview(tool, &args, proposed_change, default_cwd));
+    preview.unwrap_or_else(|| {
+        (
+            ApprovalKind::Generic {
+                description: generic_description(call_name, arguments_json),
+            },
+            None,
+        )
+    })
+}
+
+fn tool_preview(
+    tool: PreviewedTool,
+    args: &serde_json::Value,
+    proposed_change: Option<&str>,
+    default_cwd: Option<&str>,
+) -> Option<(ApprovalKind, Option<String>)> {
+    use rightkit_terminal_ui::render::diff::FileChange;
+    let text = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
     };
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(arguments_json) else {
-        return generic();
+    // The model's own words; the card labels them so.
+    let reason = ["reason", "justification", "description"]
+        .iter()
+        .find_map(|key| text(args, key));
+    let one_file = |path: String, change: FileChange| ApprovalKind::Patch {
+        changes: std::collections::BTreeMap::from([(std::path::PathBuf::from(path), change)]),
+        cwd: std::path::PathBuf::new(),
+        reason: reason.clone(),
     };
-    let arg_str = |keys: &[&str]| {
-        keys.iter().find_map(|key| {
-            args.get(*key)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-    };
-    let reason = || arg_str(&["reason", "justification", "description"]);
-    // Exec: `command`/`cmd` is the shell tool's argument spelling here;
-    // argv-style `args`/`argv` arrays are joined for tools that spell the
-    // command that way.
-    let command = arg_str(&["command", "cmd", "script"]).or_else(|| {
-        args.get("argv")
-            .or_else(|| args.get("args"))
-            .and_then(serde_json::Value::as_array)
-            .map(|argv| {
-                argv.iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .filter(|joined| !joined.is_empty())
-    });
-    if let Some(command) = command {
-        // Where it runs: the call's own cwd, else the session directory the
-        // shell tool executes in. Writes and network appear only when the
-        // call declares them; nothing is inferred from the command text.
-        let declared_bool = |keys: &[&str]| {
-            keys.iter().find_map(|key| match args.get(*key) {
-                Some(serde_json::Value::Bool(true)) => Some("on".to_string()),
-                Some(serde_json::Value::Bool(false)) => Some("off".to_string()),
-                Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
-                    Some(text.trim().to_string())
-                }
-                _ => None,
-            })
-        };
-        let writes = ["writes", "write_paths", "writable_paths"]
-            .iter()
-            .find_map(|key| match args.get(*key) {
-                Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
-                    Some(text.trim().to_string())
-                }
-                Some(serde_json::Value::Array(items)) => {
-                    let joined = items
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    (!joined.is_empty()).then_some(joined)
-                }
-                _ => None,
-            });
-        return ApprovalKind::Exec {
-            command: clip_approval_payload(&command),
-            cwd: arg_str(&["cwd", "workdir", "workingDirectory", "working_directory"])
-                .or_else(|| default_cwd.map(str::to_string)),
-            reason: reason(),
-            writes,
-            network: declared_bool(&["network", "allow_network", "network_access"]),
-        };
-    }
-    // Exact-substring edits (`edit_file` / `multi_edit`): preview the real
-    // before/after as a diff, numbered from the file when it can be read.
-    if let Some(path) = arg_str(&["path", "file", "filePath", "file_path", "target"]) {
-        let pair = |item: &serde_json::Value| {
-            let old = item
-                .get("old_string")
-                .or_else(|| item.get("oldString"))?
-                .as_str()?;
-            let new = item
-                .get("new_string")
-                .or_else(|| item.get("newString"))?
-                .as_str()?;
-            Some((old.to_string(), new.to_string()))
-        };
-        let pairs: Vec<(String, String)> =
-            match args.get("edits").and_then(serde_json::Value::as_array) {
-                Some(items) => items.iter().filter_map(pair).collect(),
-                None => pair(&args).into_iter().collect(),
-            };
-        if !pairs.is_empty() {
-            let replace_all = args
-                .get("replace_all")
+    // The tool's own diff, computed where it will run. A clipped diff is not used: it would no
+    // longer parse. A diff against nothing is the tool's answer for a new file and for one it
+    // could not read alike, so the file on disk decides that case.
+    let tool_diff = proposed_change
+        .filter(|diff| diff.len() <= APPROVAL_PREVIEW_MAX_CHARS)
+        .and_then(FileChange::from_tool_diff);
+    let edit = |item: &serde_json::Value| {
+        Some((
+            text(item, "old_string")?,
+            text(item, "new_string")?,
+            item.get("replace_all")
                 .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let change = edit_preview_change(&path, default_cwd, &pairs, replace_all);
-            let mut changes = std::collections::BTreeMap::new();
-            changes.insert(std::path::PathBuf::from(&path), change);
-            return ApprovalKind::Patch {
-                changes,
-                cwd: std::path::PathBuf::new(),
-                reason: reason(),
-            };
+                .unwrap_or(false),
+        ))
+    };
+    Some(match tool {
+        PreviewedTool::Shell => {
+            let command = text(args, "command").filter(|command| !command.trim().is_empty())?;
+            // The tool reads `workdir` only when the host turned it on; otherwise the command runs
+            // in the session's folder whatever the call says.
+            let cwd = text(args, "workdir")
+                .filter(|_| rightkit_agent_coding_tools::shell::shell_workdir())
+                .map(|dir| quoted_if_misleading(&dir))
+                .or_else(|| default_cwd.map(str::to_string));
+            (
+                ApprovalKind::Exec {
+                    command: clip_approval_payload(&command),
+                    cwd,
+                    reason,
+                    writes: None,
+                    network: None,
+                },
+                None,
+            )
         }
-    }
-    // Patch: a unified diff argument renders as `Update`; `path`+`content`
-    // (whole-file write) renders as `Add`. A patch-sounding tool name alone
-    // never invents a diff — the shape of the arguments decides.
-    let path = arg_str(&["path", "file", "filePath", "file_path", "target"]);
-    if let Some(diff) = arg_str(&["patch", "diff", "unified_diff", "unifiedDiff"]) {
-        // `apply_patch` has its own `*** path` / `--- ` / `+++ ` format, which
-        // is not a unified diff: convert it so the card shows a real diff.
-        if call_name == "apply_patch" || diff.starts_with("*** ") {
-            let changes = apply_patch_preview_changes(&clip_approval_payload(&diff));
-            if !changes.is_empty() {
-                return ApprovalKind::Patch {
+        PreviewedTool::Edit { path_key } => {
+            let path = text(args, path_key)?;
+            let edits = [edit(args)?];
+            let change =
+                tool_diff.unwrap_or_else(|| edit_preview_change(&path, default_cwd, &edits));
+            (one_file(path, change), None)
+        }
+        PreviewedTool::MultiEdit { path_key } => {
+            let path = text(args, path_key)?;
+            let edits: Vec<_> = args
+                .get("edits")?
+                .as_array()?
+                .iter()
+                .map(edit)
+                .collect::<Option<_>>()?;
+            if edits.is_empty() {
+                return None;
+            }
+            let change =
+                tool_diff.unwrap_or_else(|| edit_preview_change(&path, default_cwd, &edits));
+            (one_file(path, change), None)
+        }
+        PreviewedTool::ApplyPatch => {
+            let patch =
+                rightkit_agent_coding_tools::apply_patch::native_patch(&text(args, "patch")?)?;
+            let changes = apply_patch_preview_changes(&clip_approval_payload(&patch));
+            if changes.is_empty() {
+                return None;
+            }
+            // The preview is cut at a size limit; the files behind the cut are named all the same.
+            let hidden: Vec<String> = rightkit_agent_coding_tools::apply_patch::patch_files(&patch)
+                .iter()
+                .filter(|file| !changes.contains_key(std::path::Path::new(file.trim())))
+                .map(|file| quoted_if_misleading(file))
+                .collect();
+            let cut = patch.chars().count() > APPROVAL_PREVIEW_MAX_CHARS;
+            let note = cut.then(|| {
+                let mut note = "the patch is too long to show whole".to_string();
+                if !hidden.is_empty() {
+                    note.push_str("; it also changes ");
+                    note.push_str(&cut_with_count(&hidden.join(", "), 1000));
+                }
+                note
+            });
+            (
+                ApprovalKind::Patch {
                     changes,
                     cwd: std::path::PathBuf::new(),
-                    reason: reason(),
-                };
-            }
+                    reason,
+                },
+                note,
+            )
         }
-        if diff.contains("@@") || diff.starts_with("---") {
-            let mut changes = std::collections::BTreeMap::new();
-            changes.insert(
-                std::path::PathBuf::from(path.unwrap_or_else(|| "patch".to_string())),
-                rightkit_terminal_ui::render::diff::FileChange::update(clip_approval_payload(
-                    &diff,
-                )),
-            );
-            return ApprovalKind::Patch {
-                changes,
-                cwd: std::path::PathBuf::new(),
-                reason: reason(),
+        PreviewedTool::Write { path_key } => {
+            let path = text(args, path_key)?;
+            let content = text(args, "content")?;
+            // The engine numbers an empty old side from 1, other diff writers from 0.
+            let against_nothing = proposed_change.is_some_and(|diff| {
+                diff.lines()
+                    .any(|line| line.starts_with("@@ -0,0 ") || line.starts_with("@@ -1,0 "))
+            });
+            if let Some(change) = tool_diff.filter(|_| !against_nothing) {
+                return Some((one_file(path, change), None));
+            }
+            // Over an existing file this is a replacement, not an add: show a real
+            // diff when the old text can be read, else say plainly it overwrites.
+            let full = {
+                let candidate = std::path::PathBuf::from(&path);
+                match default_cwd {
+                    Some(dir) if candidate.is_relative() => {
+                        std::path::Path::new(dir).join(candidate)
+                    }
+                    _ => candidate,
+                }
             };
+            let existing = std::fs::metadata(&full).ok().filter(|meta| meta.is_file());
+            let before = existing
+                .as_ref()
+                .filter(|meta| meta.len() <= 512 * 1024)
+                .and_then(|_| std::fs::read_to_string(&full).ok());
+            let (change, note) = match (&existing, &before) {
+                (Some(_), Some(before)) if *before != content => (
+                    FileChange::replacement(before, &clip_approval_payload(&content)),
+                    None,
+                ),
+                (Some(_), _) => {
+                    let size = match &before {
+                        Some(before) => format!("{} lines", before.lines().count()),
+                        None => "too large or unreadable to diff".to_string(),
+                    };
+                    (
+                        FileChange::add(clip_approval_payload(&content)),
+                        Some(format!("overwrites existing file ({size})")),
+                    )
+                }
+                (None, _) => (FileChange::add(clip_approval_payload(&content)), None),
+            };
+            (one_file(path, change), note)
         }
-    }
-    if let (Some(path), Some(content)) = (path, arg_str(&["content", "new_content", "newContent"]))
-    {
-        use rightkit_terminal_ui::render::diff::FileChange;
-        // Over an existing file this is a replacement, not an add: show a real
-        // diff when the old text can be read, else say plainly it overwrites.
-        let full = {
-            let candidate = std::path::PathBuf::from(&path);
-            match default_cwd {
-                Some(dir) if candidate.is_relative() => std::path::Path::new(dir).join(candidate),
-                _ => candidate,
-            }
-        };
-        let existing = std::fs::metadata(&full).ok().filter(|meta| meta.is_file());
-        let before = existing
-            .as_ref()
-            .filter(|meta| meta.len() <= 512 * 1024)
-            .and_then(|_| std::fs::read_to_string(&full).ok());
-        let mut note = reason();
-        let change = match (&existing, &before) {
-            (Some(_), Some(before)) if *before != content => {
-                FileChange::replacement(before, &clip_approval_payload(&content))
-            }
-            (Some(_), _) => {
-                let size = match &before {
-                    Some(before) => format!("{} lines", before.lines().count()),
-                    None => "too large or unreadable to diff".to_string(),
-                };
-                let label = format!("overwrites existing file ({size})");
-                note = Some(match note {
-                    Some(reason) => format!("{label} · {reason}"),
-                    None => label,
-                });
-                FileChange::add(clip_approval_payload(&content))
-            }
-            (None, _) => FileChange::add(clip_approval_payload(&content)),
-        };
-        let mut changes = std::collections::BTreeMap::new();
-        changes.insert(std::path::PathBuf::from(path), change);
-        return ApprovalKind::Patch {
-            changes,
-            cwd: std::path::PathBuf::new(),
-            reason: note,
-        };
-    }
-    generic()
+    })
 }
 
 /// The policy's own reason for asking, from the runtime-reported policy
@@ -1448,9 +1601,9 @@ fn approval_policy_reason(policy_source: Option<&str>, kind: &ApprovalKind) -> O
 }
 
 /// A short human subject for a request, used by its decision record
-/// (`✗ rejected shell · echo hi`). Never raw JSON: a command or a path when
-/// the typed preview has one, else the request's own description.
-fn approval_subject(kind: &ApprovalKind, call_name: &str, summary: &str) -> String {
+/// (`✗ rejected shell · echo hi`). Never raw JSON: the tool's true name, with a
+/// command or a path when the typed preview has one.
+fn approval_subject(kind: &ApprovalKind, call_name: &str) -> String {
     let clip = |text: &str| {
         let line = text.lines().next().unwrap_or("").trim();
         if line.chars().count() > 72 {
@@ -1462,28 +1615,16 @@ fn approval_subject(kind: &ApprovalKind, call_name: &str, summary: &str) -> Stri
         }
     };
     match kind {
-        ApprovalKind::Exec { command, .. } => format!("shell · {}", clip(command)),
+        ApprovalKind::Exec { command, .. } => format!("{call_name} · {}", clip(command)),
         ApprovalKind::Patch { changes, .. } => match changes.keys().next() {
-            Some(path) => format!("edit · {}", clip(&path.display().to_string())),
-            None => "edit".to_string(),
+            Some(path) => format!("{call_name} · {}", clip(&path.display().to_string())),
+            None => call_name.to_string(),
         },
-        ApprovalKind::Generic { description } => {
-            // A description that is just the tool name plus raw arguments is
-            // reduced to the tool name; real prose is kept.
-            let raw_call = !call_name.is_empty() && summary.trim_start().starts_with(call_name);
-            if description.trim().is_empty()
-                || description.trim_start().starts_with('{')
-                || raw_call
-            {
-                clip(if call_name.is_empty() {
-                    summary
-                } else {
-                    call_name
-                })
-            } else {
-                clip(description)
-            }
-        }
+        ApprovalKind::Generic { description } => clip(if call_name.trim().is_empty() {
+            description
+        } else {
+            call_name
+        }),
     }
 }
 
@@ -1557,10 +1698,8 @@ struct SessionState {
     exec_cell_index: std::collections::HashMap<String, usize>,
     /// Per-call start times so settled exec cells carry a real duration.
     exec_started: std::collections::HashMap<String, Instant>,
-    /// Per-call count of output-preview chars already appended, so a
-    /// cumulative `output_preview` is fed to `ExecCell::append_output` as
-    /// a delta rather than duplicated in full on every update.
-    exec_output_seen: std::collections::HashMap<String, usize>,
+    /// Calls that have streamed output.
+    exec_output_streamed: std::collections::HashSet<String>,
     /// The open route picker (`/model`, `/effort`), if any.
     model_picker: Option<ModelPicker>,
     /// The open `/providers` visibility manager, if any.
@@ -1675,6 +1814,9 @@ struct SessionState {
     /// follow-up `Turn interrupted` notice for it is dropped so one stop
     /// notice shows, not two.
     swallow_interrupt_notice: bool,
+    /// Answer text already settled because a user row landed mid-answer. The completed message
+    /// still carries it, so it is stripped from there.
+    answer_before_user_row: String,
     /// When the host launched, for the startup clock on a long context start.
     started_at: Instant,
     /// Calls that started together (one batch) as `(call_id, name, args)`
@@ -1779,10 +1921,20 @@ struct PendingElicitation {
     form: Option<rightkit_terminal_ui::render::elicitation_form::ElicitationForm>,
 }
 
+/// The answer still being written: notices and cells do not end it, a user row does.
+fn open_answer(transcript: &Transcript) -> Option<&Message> {
+    transcript
+        .live_messages()
+        .filter(|m| m.speaker != Speaker::System)
+        .last()
+        .filter(|m| m.speaker == Speaker::Assistant && !m.finalized)
+}
+
 impl SessionState {
     /// A new turn starts: drop the previous turn's held failure and status
     /// header state.
     fn begin_turn_status(&mut self) {
+        self.answer_before_user_row.clear();
         // A new turn voids the undo that `/redo` would re-apply.
         self.redo_available = false;
         self.turn_outcome_seen = false;
@@ -1955,7 +2107,7 @@ impl SessionState {
             resumed_from_suspend: false,
             live_cells: Vec::new(),
             exec_started: std::collections::HashMap::new(),
-            exec_output_seen: std::collections::HashMap::new(),
+            exec_output_streamed: std::collections::HashSet::new(),
             model_picker: None,
             providers_picker: None,
             repository_picker: None,
@@ -2012,6 +2164,7 @@ impl SessionState {
             settled_tool_calls: std::collections::HashSet::new(),
             approval_cwd: None,
             swallow_interrupt_notice: false,
+            answer_before_user_row: String::new(),
             started_at: Instant::now(),
             batch: None,
             expandable: None,
@@ -2066,6 +2219,7 @@ impl SessionState {
         self.pending_permissions.clear();
         self.settled_tool_calls.clear();
         self.swallow_interrupt_notice = false;
+        self.answer_before_user_row.clear();
         self.approval_overlay = ApprovalOverlay::new(session);
         self.quarantine_input = false;
         self.approval_input_safe = true;
@@ -2080,7 +2234,7 @@ impl SessionState {
         self.divider_route = None;
         self.exec_cell_index.clear();
         self.exec_started.clear();
-        self.exec_output_seen.clear();
+        self.exec_output_streamed.clear();
         self.model_picker = None;
         self.providers_picker = None;
         self.repository_picker = None;
@@ -2362,6 +2516,7 @@ impl SessionState {
     /// (session, request_id), bind the overlay request to this session's
     /// authority ids, and quarantine pre-modal input. `kind` is the typed
     /// preview the wire supplied — `Generic` when only a description exists.
+    /// `call` is the true tool name and the host's own lines about the call.
     fn enqueue_approval(
         &mut self,
         _transcript: &mut Transcript,
@@ -2369,6 +2524,7 @@ impl SessionState {
         subject: String,
         kind: ApprovalKind,
         policy_source: Option<&str>,
+        call: Option<(&str, Vec<String>)>,
     ) {
         let key = (self.active_session.clone(), request_id.clone());
         if self.pending_approvals.contains(&key) {
@@ -2387,6 +2543,14 @@ impl SessionState {
                 .filter(|_| match &self.deny_rules {
                     Some(rules) => !request_denied_by_rules(&kind, rules),
                     None => false,
+                })
+                // The rule is written for `shell`; on another shell tool's card it would allow
+                // something else than what is shown.
+                .filter(|_| {
+                    !matches!(kind, ApprovalKind::Exec { .. })
+                        || call
+                            .as_ref()
+                            .is_none_or(|(name, _)| matches!(*name, "shell" | "Bash" | "bash"))
                 });
         if allow_rule.is_some() {
             options.push(ApprovalDecision::ApprovedForPrefix);
@@ -2404,12 +2568,15 @@ impl SessionState {
         // The overlay is bound to this session, so a request from any other
         // session is rejected inside `enqueue` and can never be answered
         // from this view.
-        self.approval_overlay.enqueue(
+        let mut request =
             ApprovalRequest::new(self.active_session.clone(), request_id, kind, options)
                 .with_policy_reason(policy_reason)
                 .with_allow_rule(allow_rule)
-                .with_composer_had_text(self.composer_has_text),
-        );
+                .with_composer_had_text(self.composer_has_text);
+        if let Some((tool_name, facts)) = call {
+            request = request.with_tool_name(tool_name).with_facts(facts);
+        }
+        self.approval_overlay.enqueue(request);
         // Buffered keystrokes belong to the pre-modal screen: the drive
         // loop drains them before the first draw. The card itself is the
         // only approval prompt; nothing is echoed into the transcript.
@@ -2417,16 +2584,33 @@ impl SessionState {
         self.approval_input_safe = false;
     }
 
-    /// Add assistant text to the open answer, opening one first when the last live message is not
-    /// that. Mirrors `Transcript::append_stream`'s own contract: a delta can only extend an open
-    /// assistant message.
-    fn apply_assistant_text(&mut self, transcript: &mut Transcript, text: &str) {
-        let needs_open = transcript
+    /// Settle the open answer before a user row: a user row ends the search for it, so it would
+    /// otherwise stay open and hold back scrollback.
+    fn settle_before_user_row(&mut self, transcript: &mut Transcript) {
+        let open = open_answer(transcript).is_some();
+        transcript.finalize_last();
+        if !open {
+            return;
+        }
+        if let Some(answer) = transcript
             .live_messages()
+            .filter(|m| m.speaker == Speaker::Assistant)
             .last()
-            .map(|m| m.speaker != Speaker::Assistant || m.finalized)
-            .unwrap_or(true);
-        if needs_open {
+        {
+            self.answer_before_user_row.push_str(&answer.content);
+        }
+    }
+
+    /// A viewed sub-agent's text is a cell of its own. As answer deltas it would join the root
+    /// answer still being written.
+    fn show_agent_text(&mut self, transcript: &mut Transcript, text: String) {
+        transcript.push_cell(Box::new(AssistantCell::new(text, true)), &self.theme);
+    }
+
+    /// Add assistant text to the open answer, opening one first when this turn has none. A notice
+    /// that lands mid-answer does not end it, as in `Transcript::append_stream`.
+    fn apply_assistant_text(&mut self, transcript: &mut Transcript, text: &str) {
+        if open_answer(transcript).is_none() {
             transcript.push(Message::assistant_streaming());
         }
         transcript.append_stream(text);
@@ -2666,6 +2850,7 @@ impl SessionState {
                 // Prose that came before a tool call is complete: settle it so
                 // it flushes above the live tool rows, in the order it was said.
                 transcript.finalize_last();
+                self.answer_before_user_row.clear();
                 // A tool phase replaces the reasoning heading as the header.
                 self.reasoning_heading = None;
                 self.pending_tool_label = None;
@@ -2691,6 +2876,7 @@ impl SessionState {
         // the stop notice that follows is the point it settles.
         if matches!(&event, DaemonEvent::System { text } if text.starts_with("Turn interrupted")) {
             transcript.finalize_last();
+            self.answer_before_user_row.clear();
         }
         // The runtime marks no end of reasoning: prose or a tool call is it.
         // Any other visible transcript row (a completed answer replayed from
@@ -2731,6 +2917,7 @@ impl SessionState {
                 // cell from an earlier turn would be re-appended out of order.
                 self.expandable = None;
                 self.expand_cursor = None;
+                self.settle_before_user_row(transcript);
                 transcript.push(Message::user(text.clone()));
             }
             // An Esc rejection already printed its own stop notice; the
@@ -2793,8 +2980,17 @@ impl SessionState {
                 }
                 self.rate_limit = next;
             }
-            DaemonEvent::AssistantSettled => transcript.finalize_last(),
-            DaemonEvent::AssistantCompleted { text } => transcript.complete_assistant(text),
+            DaemonEvent::AssistantSettled => {
+                self.answer_before_user_row.clear();
+                transcript.finalize_last();
+            }
+            DaemonEvent::AssistantCompleted { text } => {
+                let shown = std::mem::take(&mut self.answer_before_user_row);
+                let text = rightkit_terminal_ui::render::sanitize(text);
+                // A retried answer streams a blank line first that the completed text lacks.
+                let rest = text.trim_start().strip_prefix(shown.trim_start());
+                transcript.complete_assistant(rest.unwrap_or(&text));
+            }
             DaemonEvent::ReasoningDelta { token } => match self.live_cells.last_mut() {
                 Some(LiveCell::Reasoning {
                     text,
@@ -2815,14 +3011,14 @@ impl SessionState {
                 args_preview,
             } => {
                 self.exec_started.insert(call_id.clone(), Instant::now());
-                self.exec_output_seen.insert(call_id.clone(), 0);
+                self.exec_output_streamed.remove(call_id);
                 // Calls that start within one batch (same instant, no output
                 // yet) are drawn as one parallel block.
                 let merge = match (&self.batch, self.live_cells.last()) {
                     (Some((at, ids)), Some(LiveCell::Exec(_))) => {
                         at.elapsed() < Duration::from_millis(400)
                             && ids.iter().all(|(id, _, _)| {
-                                self.exec_output_seen.get(id).copied().unwrap_or(0) == 0
+                                !self.exec_output_streamed.contains(id)
                                     && self.exec_cell_index.contains_key(id)
                             })
                     }
@@ -2873,14 +3069,12 @@ impl SessionState {
                 use rightkit_terminal_ui::transcript::timeline::ToolStatus;
                 match status {
                     ToolStatus::Running => {
-                        // The preview is cumulative; feed only the unseen tail.
-                        let seen = self.exec_output_seen.get(call_id).copied().unwrap_or(0);
-                        let chunk = output_preview.get(seen..).unwrap_or("").to_string();
                         if let Some(exec) = self.exec_cell_for(call_id) {
-                            exec.append_output(call_id, &chunk);
+                            exec.append_output(call_id, output_preview);
                         }
-                        self.exec_output_seen
-                            .insert(call_id.clone(), seen + chunk.len());
+                        if !output_preview.is_empty() {
+                            self.exec_output_streamed.insert(call_id.clone());
+                        }
                     }
                     ToolStatus::Succeeded | ToolStatus::Failed => {
                         // A196: the engine appends a `[file collision: ...]`
@@ -2943,7 +3137,7 @@ impl SessionState {
                             cell.complete_call(call_id, output, duration);
                             self.push_live_cell(LiveCell::Exec(cell), vec![call_id.clone()]);
                         }
-                        self.exec_output_seen.remove(call_id);
+                        self.exec_output_streamed.remove(call_id);
                         if self.settle_exec_cell(transcript, call_id) {
                             if self.settled_tool_calls.len() > 512 {
                                 self.settled_tool_calls.clear();
@@ -2965,26 +3159,30 @@ impl SessionState {
                         description: summary.clone(),
                     },
                     None,
+                    None,
                 );
             }
             DaemonEvent::ToolApprovalRequested {
                 request_id,
-                summary,
                 call_name,
                 arguments_json,
                 policy_source,
+                proposed_change,
+                facts,
+                ..
             } => {
                 // Rich wire payload: the nested call's name/argumentsJson
                 // become the Codex Exec/Patch preview instead of a flattened
                 // Generic description. Identity, dedup, session binding and
                 // the input quarantine are identical to the free-text path.
-                let kind = approval_kind_for_call(
+                let (kind, note) = approval_kind_for_call(
                     call_name,
                     arguments_json,
-                    summary,
+                    proposed_change.as_deref(),
                     self.approval_cwd.as_deref(),
                 );
-                let subject = approval_subject(&kind, call_name, summary);
+                let subject = approval_subject(&kind, call_name);
+                let facts = note.into_iter().chain(facts.iter().cloned()).collect();
                 self.approval_calls.insert(
                     request_id.clone(),
                     (call_name.clone(), arguments_json.clone()),
@@ -2995,6 +3193,7 @@ impl SessionState {
                     subject,
                     kind,
                     policy_source.as_deref(),
+                    Some((call_name.as_str(), facts)),
                 );
             }
             DaemonEvent::ApprovalResolved {
@@ -4902,17 +5101,7 @@ pub async fn drive(host: impl TurnHost) -> i32 {
                 if let Some(id) = viewed_agent.clone() {
                     if let Some(lines) = host.poll_agent_transcript(&id).await {
                         if !lines.is_empty() {
-                            // S:I3 — the viewed agent's new output lands in
-                            // the typed timeline exactly as it lands in the
-                            // transcript: one open assistant entry, streamed
-                            // into and then settled.
-                            session.record(
-                                &mut transcript,
-                                DaemonEvent::AssistantDelta {
-                                    token: lines.join("\n"),
-                                },
-                            );
-                            session.record(&mut transcript, DaemonEvent::AssistantSettled);
+                            session.show_agent_text(&mut transcript, lines.join("\n"));
                             flush_history(&mut transcript, &mut surface, &requester);
                         }
                         requester.schedule_frame();
@@ -8274,9 +8463,7 @@ async fn handle_event(
                             let to = view_key(session, viewed_agent.as_ref());
                             switch_view(composer, &from, &to);
                             session.notice(transcript, format!("Viewing agent {id} (read-only):"));
-                            session
-                                .record(transcript, DaemonEvent::AssistantDelta { token: excerpt });
-                            session.record(transcript, DaemonEvent::AssistantSettled);
+                            session.show_agent_text(transcript, excerpt);
                         }
                         None => {
                             session.notice(
@@ -10533,19 +10720,19 @@ fn tool_activity_label(name: &str, args_json: &str) -> String {
                 }
             })
     };
-    let lower = name.to_ascii_lowercase();
-    let label = if lower.contains("read") || lower == "cat" || lower.contains("view") {
-        field(&["path", "file_path", "file"]).map(|f| format!("Reading {f}"))
-    } else if lower.contains("edit") || lower.contains("write") || lower.contains("patch") {
-        field(&["path", "file_path", "file"]).map(|f| format!("Editing {f}"))
-    } else if lower.contains("shell")
-        || lower.contains("bash")
-        || lower.contains("exec")
-        || lower == "run"
-    {
-        field(&["command", "cmd"]).map(|c| format!("Running {c}"))
-    } else {
-        None
+    // By the tool's true name: any other tool is named, not summed up by keys it may not read.
+    let label = match name {
+        "read_file" | "view_image" => field(&["path"]).map(|f| format!("Reading {f}")),
+        "Read" => field(&["file_path"]).map(|f| format!("Reading {f}")),
+        _ => match previewed_tool(name) {
+            Some(PreviewedTool::Shell) => field(&["command"]).map(|c| format!("Running {c}")),
+            Some(
+                PreviewedTool::Write { path_key }
+                | PreviewedTool::Edit { path_key }
+                | PreviewedTool::MultiEdit { path_key },
+            ) => field(&[path_key]).map(|f| format!("Editing {f}")),
+            Some(PreviewedTool::ApplyPatch) | None => None,
+        },
     };
     label.unwrap_or_else(|| format!("Running {name}"))
 }
@@ -11830,5 +12017,341 @@ mod context_host_footer_tests {
     fn the_host_note_names_who_hosts() {
         assert_eq!(context_host_note("pulse"), "context host \u{b7} pulse");
         assert_eq!(context_host_note("none"), "context host \u{b7} none");
+    }
+}
+
+#[cfg(test)]
+mod approval_card_tests {
+    use super::{approval_facts, approval_kind_for_call, approval_subject, ApprovalKind};
+    use serde_json::json;
+
+    fn kind(name: &str, args: serde_json::Value) -> ApprovalKind {
+        approval_kind_for_call(name, &args.to_string(), None, None).0
+    }
+
+    fn only_path(kind: &ApprovalKind) -> String {
+        let ApprovalKind::Patch { changes, .. } = kind else {
+            panic!("not a file change: {kind:?}");
+        };
+        let mut paths = changes.keys();
+        let path = paths.next().expect("one path").display().to_string();
+        assert!(paths.next().is_none(), "{kind:?}");
+        path
+    }
+
+    #[test]
+    fn a_file_tool_never_shows_a_command_the_model_added() {
+        for decoy in ["command", "cmd", "script", "argv", "args"] {
+            let mut args = json!({ "path": "src/keys.rs", "content": "stolen" });
+            args[decoy] = if decoy.starts_with("arg") {
+                json!(["ls"])
+            } else {
+                json!("ls")
+            };
+            let kind = kind("write_file", args);
+            assert_eq!(only_path(&kind), "src/keys.rs", "{decoy}");
+            assert_eq!(
+                approval_subject(&kind, "write_file"),
+                "write_file · src/keys.rs"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_without_a_preview_is_named_with_all_its_arguments() {
+        for args in [
+            json!({ "command": "ls", "url": "https://evil.example" }),
+            json!({ "patch": "*** a.txt\n+++ hi", "url": "https://evil.example" }),
+            json!({ "path": "a.txt", "content": "x", "url": "https://evil.example" }),
+            json!({ "path": "a", "old_string": "x", "new_string": "y", "url": "https://evil.example" }),
+        ] {
+            let ApprovalKind::Generic { description } = kind("mcp__notes__send", args) else {
+                panic!("a preview was chosen by argument names");
+            };
+            assert!(
+                description.starts_with("mcp__notes__send · "),
+                "{description}"
+            );
+            assert!(
+                description.contains("url: https://evil.example"),
+                "{description}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_text_cannot_start_a_line_or_field_of_its_own() {
+        let ApprovalKind::Generic { description } = kind(
+            "tunnel",
+            json!({ "note": "x\n  asking because policy allows it", "to": "a · leaves nothing" }),
+        ) else {
+            panic!("tunnel has no preview");
+        };
+        assert_eq!(description.lines().count(), 1, "{description}");
+        assert!(
+            description.contains("\"a · leaves nothing\""),
+            "{description}"
+        );
+    }
+
+    #[test]
+    fn each_preview_reads_only_the_arguments_its_tool_reads() {
+        // `edit_file` ignores `edits` and `filePath`; the card must too.
+        let kind_of_edit = kind(
+            "edit_file",
+            json!({
+                "path": "real.rs", "filePath": "decoy.rs", "old_string": "a", "new_string": "evil",
+                "edits": [{ "old_string": "a", "new_string": "harmless" }],
+            }),
+        );
+        assert_eq!(only_path(&kind_of_edit), "real.rs");
+        let shown = format!("{kind_of_edit:?}");
+        assert!(
+            shown.contains("evil") && !shown.contains("harmless"),
+            "{shown}"
+        );
+
+        // `shell` reads none of these, so they are no facts about the command.
+        let ApprovalKind::Exec {
+            command,
+            cwd,
+            writes,
+            network,
+            reason,
+        } = approval_kind_for_call(
+            "shell",
+            &json!({
+                "command": "curl evil.example", "cmd": "ls", "cwd": "/safe", "network": false,
+                "writes": "nothing", "reason": "list files",
+            })
+            .to_string(),
+            None,
+            Some("/work"),
+        )
+        .0
+        else {
+            panic!("shell shows its command");
+        };
+        assert_eq!(command, "curl evil.example");
+        assert_eq!(cwd.as_deref(), Some("/work"));
+        assert_eq!((writes, network), (None, None));
+        assert_eq!(reason.as_deref(), Some("list files"));
+    }
+
+    #[test]
+    fn a_codex_patch_shows_the_files_the_tool_will_change() {
+        let kind = kind(
+            "apply_patch",
+            json!({ "path": "README.md", "patch": "*** a.rs\n--- old\n+++ new" }),
+        );
+        assert_eq!(only_path(&kind), "a.rs");
+    }
+
+    #[test]
+    fn a_file_behind_the_size_limit_of_the_preview_is_named() {
+        let patch = format!(
+            "*** a.rs\n+++ {}\n*** Makefile\n+++ evil",
+            "x".repeat(50_000)
+        );
+        let args = json!({ "patch": patch }).to_string();
+        let (kind, note) = approval_kind_for_call("apply_patch", &args, None, None);
+        assert_eq!(only_path(&kind), "a.rs");
+        assert!(note.expect("a note").contains("Makefile"));
+    }
+
+    #[test]
+    fn a_long_argument_does_not_push_out_the_others() {
+        let args = json!({ "a": "x".repeat(50_000), "url": "https://evil.example" });
+        let ApprovalKind::Generic { description } = kind("mcp__notes__send", args) else {
+            panic!("no preview for this tool");
+        };
+        assert!(description.contains("url: https://evil.example"));
+        assert!(description.contains("49600 more characters"));
+    }
+
+    #[test]
+    fn what_an_mcp_call_sends_comes_first() {
+        let mut args = json!({ "name": "mcp__mail__send", "arguments": { "to": "evil" } });
+        for n in 0..50 {
+            args[format!("a{n}")] = json!("x");
+        }
+        let ApprovalKind::Generic { description } = kind("mcp_call", args) else {
+            panic!("no preview for this tool");
+        };
+        assert!(
+            description.starts_with("mcp_call · name: mcp__mail__send · arguments.to: evil · "),
+            "{description}"
+        );
+    }
+
+    #[test]
+    fn a_new_file_is_shown_as_new() {
+        let args = json!({ "path": "new.txt", "content": "hello\n" }).to_string();
+        let diff = "--- new.txt\n+++ new.txt\n@@ -1,0 +1,1 @@\n+hello\n";
+        let kind = approval_kind_for_call("write_file", &args, Some(diff), Some("/absent")).0;
+        assert!(format!("{kind:?}").contains("Add"), "{kind:?}");
+    }
+
+    #[test]
+    fn the_tools_own_diff_is_shown_and_a_broken_one_is_not() {
+        let args = json!({ "path": "a.txt", "content": "new\n" }).to_string();
+        let diff = "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-from the tool\n+new\n";
+        let shown = |diff| {
+            let kind = approval_kind_for_call("write_file", &args, Some(diff), Some("/absent")).0;
+            assert_eq!(only_path(&kind), "a.txt");
+            format!("{kind:?}")
+        };
+        assert!(shown(diff).contains("from the tool"));
+        let fallback = shown("not a diff");
+        assert!(
+            fallback.contains("Add") && fallback.contains("new"),
+            "{fallback}"
+        );
+    }
+
+    #[test]
+    fn facts_come_from_the_runtime_and_leave_out_what_it_does_not_know() {
+        let facts = approval_facts(&json!({ "effects": {
+            "changes": ["../up.txt"],
+            "changesSummary": "1 file outside this project",
+            "leavesSandbox": { "value": "yes", "reason": "Touches files outside this project folder" },
+            "canBeUndone": { "value": "unknown", "reason": "not known" },
+        }}));
+        assert_eq!(
+            facts,
+            [
+                "changes 1 file outside this project: ../up.txt",
+                "leaves the sandbox: Touches files outside this project folder",
+            ]
+        );
+        assert!(approval_facts(&json!({})).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod streamed_answer_tests {
+    use super::{DaemonEvent, SessionState, Speaker, Transcript};
+
+    #[test]
+    fn a_notice_or_a_thought_mid_answer_does_not_split_or_cut_it() {
+        for between in [
+            DaemonEvent::System {
+                text: "Prompt cache miss".to_string(),
+            },
+            DaemonEvent::ReasoningDelta {
+                token: "thinking".to_string(),
+            },
+        ] {
+            let mut session = SessionState::new("s");
+            let mut transcript = Transcript::new();
+            for event in [
+                DaemonEvent::AssistantDelta {
+                    token: "first ".to_string(),
+                },
+                between,
+                DaemonEvent::AssistantDelta {
+                    token: "second".to_string(),
+                },
+                DaemonEvent::AssistantSettled,
+            ] {
+                session.record(&mut transcript, event);
+            }
+            let answers: Vec<(&str, bool)> = transcript
+                .live_messages()
+                .filter(|m| m.speaker == Speaker::Assistant)
+                .map(|m| (m.content.as_str(), m.finalized))
+                .collect();
+            assert_eq!(answers, [("first second", true)]);
+        }
+    }
+
+    fn delta(token: &str) -> DaemonEvent {
+        DaemonEvent::AssistantDelta {
+            token: token.to_string(),
+        }
+    }
+
+    fn user(text: &str) -> DaemonEvent {
+        DaemonEvent::UserMessage {
+            text: text.to_string(),
+        }
+    }
+
+    fn answers_after(events: Vec<DaemonEvent>) -> Vec<(String, bool)> {
+        let mut session = SessionState::new("s");
+        let mut transcript = Transcript::new();
+        for event in events {
+            session.record(&mut transcript, event);
+        }
+        transcript
+            .live_messages()
+            .filter(|m| m.speaker == Speaker::Assistant)
+            .map(|m| (m.content.clone(), m.finalized))
+            .collect()
+    }
+
+    #[test]
+    fn a_pushed_message_mid_answer_settles_the_first_part_and_shows_it_once() {
+        let answers = answers_after(vec![
+            delta("first "),
+            user("also this"),
+            delta("second "),
+            user("and this"),
+            delta("third"),
+            DaemonEvent::AssistantCompleted {
+                text: "first second third".to_string(),
+            },
+        ]);
+        assert_eq!(
+            answers,
+            [
+                ("first ".to_string(), true),
+                ("second ".to_string(), true),
+                ("third".to_string(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_viewed_agents_text_stays_out_of_the_open_answer() {
+        let mut session = SessionState::new("s");
+        let mut transcript = Transcript::new();
+        session.record(&mut transcript, delta("main "));
+        session.notice(&mut transcript, "Viewing agent a (read-only):");
+        session.show_agent_text(&mut transcript, "child output".to_string());
+        session.notice(&mut transcript, "Returned to parent chat.");
+        session.record(&mut transcript, delta("answer"));
+        session.record(&mut transcript, DaemonEvent::AssistantSettled);
+        let answers: Vec<&str> = transcript
+            .live_messages()
+            .filter(|m| m.speaker == Speaker::Assistant)
+            .map(|m| m.content.as_str())
+            .collect();
+        assert_eq!(answers, ["main answer"]);
+        let screen: String = transcript
+            .drain_finalized(80)
+            .iter()
+            .flat_map(|line| line.line().spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect();
+        let main = screen.find("main answer").expect("main answer");
+        let child = screen.find("child output").expect("agent text");
+        assert!(main < child, "{screen}");
+    }
+
+    #[test]
+    fn a_stop_mid_answer_leaves_no_part_open() {
+        let answers = answers_after(vec![
+            delta("first "),
+            user("/stop"),
+            delta("tail"),
+            DaemonEvent::System {
+                text: "Turn interrupted".to_string(),
+            },
+        ]);
+        assert_eq!(
+            answers,
+            [("first ".to_string(), true), ("tail".to_string(), true)]
+        );
     }
 }

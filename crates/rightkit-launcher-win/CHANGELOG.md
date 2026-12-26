@@ -1,6 +1,13 @@
 # Changelog
 
 ## 0.2.2
+- Additive, moved from a host, not compiled: `results::row_glyph`, the mark of a row without a file icon, from its section and action rather than its title.
+- `results` and `clip_strip::tree` take an item's words from `Item::spoken`; what they say is unchanged. Not compiled or run.
+- Additive, moved from a host: `clip_strip::{StripMetrics, place, geometry, preview_pose}` (where the strip and its preview go) and `clip_strip::{StripNames, tree}` (its accessibility tree, with concealed items masked). Not compiled.
+- Additive, moved from a host, not compiled: `results::AskTarget::of_setting`, `panel::HotkeyStatus::is_problem`, `apps::alt_space_holder`, `chat::snip_post`.
+- Added `clip_strip`, moved from a host: the strip window over clipboard history (`start`, `StripSpec`, `StripHost`, `StripState`). Not compiled or run.
+- Added, moved from a host: `results`, which rows a query gets and what choosing one does (`Action`, `ResultHost`, `rows`, `background_rows`, `file_rows`, `conflict_rows`, `activate`, `enter`, `snippet_text`). Not compiled or run.
+- Added, moved from a host: `apps::{program_name, running_named, today}`. Not compiled or run.
 - Added `apps::quit_all`.
 - Added `panel`: the launcher panel (window, hot key with its Alt+Space question, result list, pins and use counts, file and background searches, command output, answer and note views, accessibility tree). The application supplies `Theme`, `Words`, the result list and its actions through `ListHost`, and drives it through a static `Handle`. Moved from a launcher panel.
 - Windows now also depends on `rightkit-a11y-win`, `rightkit-notch-ui`, `rightkit-overlay` and `rightkit-overlay-win`.

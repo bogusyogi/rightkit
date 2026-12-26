@@ -155,7 +155,7 @@ pub fn effectful(tool: &str) -> bool {
 }
 
 /// The refusal of a tool whose own switch is off, so a tool that cannot run anyway asks nothing.
-fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
+pub(crate) fn tool_switch(settings: &Settings, tool: &str) -> Result<()> {
     match tool {
         "screen.act" => settings.require_screen_act(),
         "apps.launch" => settings.require_launch(),
@@ -921,6 +921,102 @@ pub fn recovery_action(repair: bool, new_pin: Option<&str>) -> String {
     ))
 }
 
+/// The parameters of `remote.security.recover` with a signature the hub's page made: it sets the
+/// new PIN and repairs nothing.
+pub fn hub_signed_recovery_params(pin: &str, challenge: &str, sig: &Value) -> Value {
+    serde_json::json!({ "repair": false, "pin": pin, "challenge": challenge, "sig": sig })
+}
+
+/// The hub's PIN recovery: nothing is asked without an attached engine (`resident`; `detached` is
+/// that refusal); `sign` is given the action the
+/// signature commits to ([`recovery_action`] for this new PIN, nothing repaired) and the PIN, and
+/// answers the parameters of `remote.security.recover`, which `send` carries.
+pub async fn hub_pin_recovery<T, Signed, Sent>(
+    resident: bool,
+    detached: &str,
+    pin: String,
+    sign: impl FnOnce(String, String) -> Signed,
+    send: impl FnOnce(Value) -> Sent,
+) -> std::result::Result<T, String>
+where
+    Signed: Future<Output = std::result::Result<Value, String>>,
+    Sent: Future<Output = std::result::Result<T, String>>,
+{
+    if !resident {
+        return Err(detached.to_string());
+    }
+    let action = recovery_action(false, Some(&pin));
+    let params = sign(action, pin).await?;
+    send(params).await
+}
+
+#[cfg(test)]
+mod hub_recovery_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn ready<F: Future>(future: F) -> F::Output {
+        match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the steps of this test never wait"),
+        }
+    }
+
+    fn recover(resident: bool, signs: bool) -> (Vec<String>, std::result::Result<Value, String>) {
+        let order = RefCell::new(Vec::new());
+        let done = ready(hub_pin_recovery(
+            resident,
+            "no engine",
+            "1234".to_string(),
+            |action, pin| {
+                order.borrow_mut().push(format!("sign {action} {pin}"));
+                async move {
+                    if signs {
+                        Ok(Value::from("signed"))
+                    } else {
+                        Err("declined".to_string())
+                    }
+                }
+            },
+            |params| {
+                order.borrow_mut().push("send".to_string());
+                async move { Ok(params) }
+            },
+        ));
+        (order.into_inner(), done)
+    }
+
+    #[test]
+    fn a_signed_recovery_never_repairs() {
+        assert_eq!(
+            hub_signed_recovery_params("1234", "c", &serde_json::json!("s")),
+            serde_json::json!({ "repair": false, "pin": "1234", "challenge": "c", "sig": "s" })
+        );
+    }
+
+    #[test]
+    fn recovery_is_gated_then_signed_then_sent() {
+        let signed = format!("sign {} 1234", recovery_action(false, Some("1234")));
+        assert_eq!(
+            recover(true, true),
+            (
+                vec![signed.clone(), "send".to_string()],
+                Ok(Value::from("signed"))
+            )
+        );
+        assert_eq!(
+            recover(true, false),
+            (vec![signed], Err("declined".to_string()))
+        );
+        assert_eq!(
+            recover(false, true),
+            (Vec::new(), Err("no engine".to_string()))
+        );
+    }
+}
+
 /// The engine's `remote.security.recover.challenge`: a fresh single-use challenge, valid
 /// `RECOVERY_VALID` seconds, for owner app to sign (`approval_sig` v1, kind `recover`, request the
 /// challenge, action `recovery_action`, client the `client` returned here). Engine only.
@@ -1083,6 +1179,33 @@ impl Recovery {
     pub fn covers_repair(&self) -> bool {
         self.signed_for.as_ref().is_none_or(|(repair, _)| *repair)
     }
+}
+
+/// One `remote.security.recover`, in order: `authorise_recovery` authenticates it, a repair needs a
+/// proof that covers the repair before the protected store is recovered, and only then is a new PIN
+/// set.
+pub fn recover_security(
+    repair: bool,
+    new_pin: Option<&str>,
+    current_pin: Option<&str>,
+    challenge: Option<&str>,
+    sig: Option<&Value>,
+    from_notch: bool,
+) -> Result<()> {
+    let proof = authorise_recovery(repair, new_pin, current_pin, challenge, sig, from_notch)?;
+    if repair {
+        if !proof.covers_repair() {
+            return Err(Refusal::new(
+                "approval_signature_invalid",
+                "the owner's signature was made for another recovery",
+            ));
+        }
+        super::protected_store::recover()?;
+    }
+    if let Some(pin) = new_pin {
+        pin_reset_by_owner(pin, &proof)?;
+    }
+    Ok(())
 }
 
 /// Sets a new PIN without the old one, for an owner who lost it, after `authorise_recovery`

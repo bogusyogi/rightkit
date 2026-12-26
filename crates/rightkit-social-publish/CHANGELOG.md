@@ -1,7 +1,15 @@
 # Changelog
 
-## 0.2.2
+## 0.3.0 (unpublished)
+- Civil time zones come from `rightkit_time::zones`; `rightkit-time` 0.1.6 or newer. Not compiled. (RightKit audit F)
+- Security (not compiled): base URLs, media URLs and the LinkedIn upload-token rule read hosts with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); Instagram's host check no longer passes `localhost.`.
 
+- Security: `platforms::linkedin::upload_token_policy` refuses a URL with a user name, password or backslash. It could answer that the token may go to a URL whose real host is not LinkedIn's. Not compiled.
+- Security: a write whose token was refused is sent again after a refresh only if the role, the approval, the account pause, the text gate and the claim check still allow it (Bluesky included); `lookup::lookup_unknown` calls `require_role` before it can refresh; the Mastodon first-comment repeat honours the account pause. Not compiled.
+- Breaking: `refresh::refresh` is crate-private.
+- Added: `queue` (`publish.enqueue`, `publish.get`, `publish.list`, `publish.cancel` over the host ports `PublishQueueStore`, `CalendarReader` and `PublishGate`), `drive` (`prepare_drive`, `publish.run`) and `check::check_post`, moved from PostRight. Changed from the PostRight code: `enqueue` runs the host's text gate and claim check and writes nothing without a pass from both; a non-blank `first_comment` on the calendar entry refuses the enqueue (`comment_unsupported`) on every platform (PostRight dropped it silently), because a lost comment answer would leave a `published` job `outcome_unknown`. Not compiled.
+- Breaking: `machine::step_once`, `machine::reconcile_once` and `drive::run` take `&dyn PublishGate` and ask the text gate and the claim check again immediately before every write; `step_once` and `reconcile_once` now call `require_role` first; `platforms::youtube::send` and `platforms::tiktok::send`, which wrote with neither, are crate-private. Not compiled.
+- Security: error text goes through `rightkit_logs::redact_json_pairs_with_marker` instead of an own copy, which missed a token after a quote that opened nothing. Not compiled.
 - Added (#1497): `lookup::lookup_unknown` (`publish.lookup_unknown`) reads the recent posts of an `outcome_unknown` X, Mastodon, Threads, Facebook or LinkedIn job and answers `found`, `not_found`, `ambiguous` or `lookup_failed`. It never creates and never changes the job; `publish.resolve_unknown` records the outcome. Listing endpoints are the documented ones, unverified against live accounts.
 
 ## 0.2.1

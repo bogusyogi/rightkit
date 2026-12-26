@@ -1,10 +1,16 @@
 //! Decides when a provider's usage meters are worth telling someone about. The application words the events, and keeps
 //! its own record of which limits it has already announced.
 
+pub mod center;
+pub mod home;
+pub mod hub_alerts;
 pub mod levels;
+pub mod notice;
 pub mod plugin_asks;
 pub mod queue;
+pub mod session_watch;
 pub mod sessions;
+pub mod task_results;
 pub mod toasts;
 
 use std::collections::BTreeMap;
@@ -57,6 +63,25 @@ struct Tracked {
     resets_at: Option<u64>,
 }
 
+/// One provider's meters as last read.
+#[derive(Clone, Copy, Debug)]
+pub struct Reading<'a> {
+    /// Too old to compare against.
+    pub stale: bool,
+    pub headline: Option<Meter<'a>>,
+    pub meters: &'a [Meter<'a>],
+}
+
+/// What the caller wants announced of one provider.
+#[derive(Clone, Copy, Debug)]
+pub struct Wanted {
+    /// The provider's index, part of the stored key.
+    pub provider: usize,
+    pub muted: bool,
+    pub session_limit: bool,
+    pub weekly_limit: bool,
+}
+
 /// What has been seen of one provider. The first sight of anything only records it.
 #[derive(Default)]
 pub struct Watcher {
@@ -95,6 +120,40 @@ impl Watcher {
             }
         }
         out
+    }
+
+    /// [`Self::observe`] for a caller that keeps what it announced. A stale reading forgets
+    /// everything. A spent limit is reported only when wanted and `store` has not seen it for
+    /// this reset.
+    pub fn observe_kept(
+        &mut self,
+        reading: Reading<'_>,
+        now: u64,
+        wanted: Wanted,
+        store: &dyn levels::LevelStore,
+    ) -> Vec<Event> {
+        if reading.stale {
+            self.clear();
+            return Vec::new();
+        }
+        let mut events = self.observe(reading.headline, reading.meters, now, wanted.muted);
+        events.retain(|event| {
+            let Event::LimitReached { window, session } = *event else {
+                return true;
+            };
+            let enabled = if session {
+                wanted.session_limit
+            } else {
+                wanted.weekly_limit
+            };
+            let meter = &reading.meters[window];
+            let key = format!("limit|{}|{}", wanted.provider, meter.key);
+            enabled
+                && !levels::already_raised(store.stored(&key), meter.resets_at, |at| {
+                    store.store(&key, at)
+                })
+        });
+        events
     }
 
     fn threshold(&mut self, headline: Meter<'_>, muted: bool, out: &mut Vec<Event>) {

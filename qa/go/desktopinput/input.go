@@ -106,6 +106,12 @@ func (d *DesktopHold) RequireFocus() error {
 	return d.desktop.requireFocus()
 }
 
+// Watch returns a child of ctx that is cancelled with ErrFocusLost when the desktop loses the focus.
+func (d *DesktopHold) Watch(ctx context.Context) (context.Context, context.CancelCauseFunc) {
+	held := d.desktop
+	return watchFocus(ctx, 2*focusPoll, func() bool { return held != nil && held.requireFocus() == nil })
+}
+
 // PressChord presses keys together while the desktop has the focus.
 func (d *DesktopHold) PressChord(keys []Key, hold time.Duration) error {
 	if err := d.RequireFocus(); err != nil {

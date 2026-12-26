@@ -296,6 +296,7 @@ impl DaemonState {
         &self,
         rules: &mut rightkit_agent_policy::RuleStore,
         workspace_root: &str,
+        keep_allows: bool,
     ) {
         // Another process of the host may have added a rule (a deny) since this one read the file:
         // a session started now gets the rules as they are on disk. One `stat` when unchanged.
@@ -319,7 +320,13 @@ impl DaemonState {
                 })
                 .collect();
             let installed = match parsed {
-                Some(batch) => rules.try_add_all(batch).map_err(|e| e.to_string()),
+                Some(mut batch) => {
+                    batch.retain(|rule| {
+                        keep_allows
+                            || rule.effect != rightkit_agent_policy::PermissionDecision::Allow
+                    });
+                    rules.try_add_all(batch).map_err(|e| e.to_string())
+                }
                 None => Err("invalid permission rule effect".to_string()),
             };
             if let Err(error) = installed {
@@ -346,11 +353,32 @@ impl DaemonState {
         &self,
         workspace_root: &str,
     ) -> rightkit_agent_policy::WorkspaceTrust {
-        let store = lock_recover(&self.workspace_trust_store, "workspace_trust_store");
-        // Rule 60: the nearest recorded ancestor decides.
-        rightkit_agent_config::nearest_trust_record(workspace_root, |key| store.projects.get(key))
+        self.workspace_trust_record(workspace_root)
             .and_then(|record| parse_workspace_trust_label(&record.trust))
             .unwrap_or(rightkit_agent_policy::WorkspaceTrust::Untrusted)
+    }
+
+    /// The record that decides for `workspace_root`, after reading the trust file again: `trust`
+    /// and a revoke write it while this process runs. The held copy becomes what the file says, so
+    /// a record that is gone, or a file that cannot be read, grants nothing. A `--trust-workspace`
+    /// grant is in memory only and stays over the file's record.
+    pub(crate) fn workspace_trust_record(
+        &self,
+        workspace_root: &str,
+    ) -> Option<crate::api_stores::WorkspaceTrustRecord> {
+        // Locked before the read, so an older read cannot land over a newer one.
+        let mut store = lock_recover(&self.workspace_trust_store, "workspace_trust_store");
+        let on_disk = load_workspace_trust_store(&self.workspace_trust_store_path);
+        store
+            .projects
+            .retain(|_, held| held.approved_by.as_deref() == Some("--trust-workspace"));
+        for (key, record) in on_disk.projects {
+            store.projects.entry(key).or_insert(record);
+        }
+        // Rule 60: the nearest recorded ancestor decides.
+        rightkit_agent_config::nearest_trust_record(workspace_root, |key| {
+            store.projects.get(key).cloned()
+        })
     }
 }
 

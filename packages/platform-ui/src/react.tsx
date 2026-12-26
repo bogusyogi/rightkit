@@ -1,6 +1,36 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from "react";
 import { formatChord, getPlatform, loadPlatform, type Platform } from "./index.js";
 
+export interface WordmarkProps {
+  /** The name the outlines draw; it is the accessible label. */
+  name: string;
+  viewBox: string;
+  /** Drawn size. `em` values follow the font size around the wordmark. */
+  width: number | string;
+  height: number | string;
+  /** Path data filled with `currentColor`. */
+  paths: readonly string[];
+  /** Path data filled with `accent`. */
+  accentPaths?: readonly string[];
+  /** Colour of `accentPaths`; any CSS colour or `var()`. Default `currentColor`. */
+  accent?: string;
+  className?: string;
+}
+
+/** A wordmark drawn from the host's own outlines, so no font file ships. */
+export function Wordmark({ name, viewBox, width, height, paths, accentPaths = [], accent = "currentColor", className }: WordmarkProps): ReactElement {
+  return (
+    <svg role="img" aria-label={name} focusable="false" viewBox={viewBox} className={className} style={{ display: "block", width, height }}>
+      <g fill="currentColor">
+        {paths.map((d) => <path key={d} d={d} />)}
+      </g>
+      <g style={{ fill: accent }}>
+        {accentPaths.map((d) => <path key={d} d={d} />)}
+      </g>
+    </svg>
+  );
+}
+
 export interface KbdProps {
   chord: string;
   platform?: Platform;

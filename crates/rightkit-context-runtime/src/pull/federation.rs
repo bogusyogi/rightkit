@@ -3156,7 +3156,7 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         .unwrap_or_else(|| Value::Array(Vec::new()));
     let source_resolution_receipts =
         crate::source_resolution::gate_source_resolutions(&mut raw_value);
-    let ccs: ContextCandidateSetV1 = match serde_json::from_value(raw_value) {
+    let (ccs, overlay_unreadable) = match ContextCandidateSetV1::from_host_value(raw_value) {
         Ok(v) => v,
         Err(e) => {
             return Err(format!(
@@ -3176,6 +3176,7 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
         scope_grant_present: input.scope_grant_present,
         consumer_resolvers: input.consumer_resolvers,
         reserved_lanes: Some(Vec::new()),
+        overlay_identity_unreadable: overlay_unreadable,
     };
     let planner_started = Instant::now();
     let out = match plan(&planner_input) {
@@ -3268,6 +3269,9 @@ pub fn envelope_from_ccs(stdout: &str, input: EnvelopeInput) -> Result<Value, St
                 );
             }
         }
+    }
+    if let Some(diagnostic) = &out.overlay_identity_diagnostic {
+        payload["overlayIdentityDiagnostic"] = Value::String(diagnostic.clone());
     }
     if let Some(fence) = publication_fence {
         payload["publicationFence"] = serde_json::to_value(fence)
@@ -3788,5 +3792,33 @@ mod request_root_tests {
         // On Windows the canonical path is the `\\?\C:\..` form.
         let long = request_root(plain.to_str().expect("utf-8")).expect("canonical folder");
         assert_eq!(long, plain);
+    }
+}
+
+#[cfg(test)]
+mod overlay_identity_tests {
+    use super::*;
+
+    #[test]
+    fn the_envelope_says_an_overlay_identity_was_unreadable() {
+        let set = serde_json::json!({
+            "schemaVersion": 1, "traceId": "t", "indexedAt": "i", "task": "task", "mode": "m",
+            "provider": "p",
+            "freshness": {"revision": "r", "indexedAt": "i", "stale": false, "overlayIdentity": {"sessionId": "s"}},
+            "providerCeiling": {"maxCandidates": 8, "maxEstimatedTokens": 1000},
+            "candidates": [], "omissions": [],
+        });
+        let input = EnvelopeInput {
+            max_tokens: 1000,
+            packet_char_budget_override: None,
+            packet_char_budget_model: None,
+            accepted_receipt_versions: vec![2],
+            scope_grant_present: false,
+            consumer_resolvers: Vec::new(),
+            scope_grant_fence: None,
+            gateway_process_ms: 0.0,
+        };
+        let payload = envelope_from_ccs(&set.to_string(), input).expect("envelope");
+        assert_eq!(payload["overlayIdentityDiagnostic"], "unreadable");
     }
 }

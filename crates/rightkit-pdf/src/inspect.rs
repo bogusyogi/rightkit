@@ -355,6 +355,12 @@ const OPERANDS_CLOSER: &[u8] = b"\nn";
 // Byte entry point
 // -------------------------------------------------------------------------------------------
 
+/// True for a document that is or was encrypted. The reader opens one that has only an owner
+/// password and drops its `/Encrypt`: saving it would lose the owner's protection unnoticed.
+pub(crate) fn is_protected(doc: &Document) -> bool {
+    doc.was_encrypted() || doc.is_encrypted()
+}
+
 /// Loads `bytes` as a PDF and walks page `page`, deriving the document digest itself.
 ///
 /// This is the seam the app crate's `inspect_pdf_page` command calls, so the Tauri adapter never
@@ -377,7 +383,7 @@ pub fn walk_page_graph(
     document_sha256: &str,
     page: u32,
 ) -> Result<PdfPageGraph, PdfEditError> {
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(doc) {
         return Err(PdfEditError::EncryptedDocument);
     }
 
@@ -700,7 +706,10 @@ pub(crate) fn resolve_rect(doc: &Document, page_dict: &Dictionary, key: &[u8]) -
     let obj = resolve_inherited(doc, page_dict, key)?;
     let obj = deref_obj(doc, obj)?;
     let arr = obj.as_array().ok()?;
-    let nums: Vec<f64> = arr.iter().filter_map(object_number).collect();
+    let nums: Vec<f64> = arr
+        .iter()
+        .filter_map(|item| deref_obj(doc, item).and_then(object_number))
+        .collect();
     if nums.len() != 4 {
         return None;
     }
@@ -1265,7 +1274,7 @@ fn charset_names(descriptor: &Dictionary) -> HashSet<Vec<u8>> {
 }
 
 /// The character a glyph name stands for, by the PDF library's own name table.
-fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
+pub(crate) fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
     let mut encoding = Dictionary::new();
     encoding.set("Type", Object::Name(b"Encoding".to_vec()));
     encoding.set(
@@ -1287,7 +1296,7 @@ fn glyph_name_char(doc: &Document, name: &[u8]) -> Option<char> {
 
 /// Code to glyph name of a `/Differences` array (mirrors the engine's own cursor rule: an integer
 /// sets the next code, every name takes one code and advances).
-fn differences_names(items: &[Object]) -> HashMap<u32, &Vec<u8>> {
+pub(crate) fn differences_names(items: &[Object]) -> HashMap<u32, &Vec<u8>> {
     let mut names = HashMap::new();
     let mut current: i64 = 0;
     for item in items {
@@ -1763,7 +1772,11 @@ fn parse_simple_widths(doc: &Document, font_dict: &Dictionary) -> (f64, i64, i64
         .ok()
         .and_then(|o| deref_obj(doc, o))
         .and_then(|o| o.as_array().ok())
-        .map(|arr| arr.iter().filter_map(object_number).collect())
+        .map(|arr| {
+            arr.iter()
+                .map(|item| deref_obj(doc, item).and_then(object_number).unwrap_or(0.0))
+                .collect()
+        })
         .unwrap_or_default();
     let missing_width = font_dict
         .get(b"FontDescriptor")
@@ -1840,20 +1853,25 @@ fn parse_cid_widths_within(
 
     let mut budget = budget_total;
     if let Ok(w_obj) = cid_dict.get(b"W") {
-        if let Some(Object::Array(items)) = deref_obj(doc, w_obj) {
+        if let Some(Object::Array(entries)) = deref_obj(doc, w_obj) {
+            // Numbers may be given by reference.
+            let items: Vec<&Object> = entries
+                .iter()
+                .map(|item| deref_obj(doc, item).unwrap_or(item))
+                .collect();
             let mut i = 0usize;
             'entries: while i < items.len() {
-                if object_number(&items[i]).is_none() {
+                if object_number(items[i]).is_none() {
                     break;
                 }
                 if i + 1 >= items.len() {
                     break;
                 }
-                match deref_obj(doc, &items[i + 1]) {
-                    Some(Object::Array(widths)) => {
+                match items[i + 1] {
+                    Object::Array(widths) => {
                         // `c_first [w0 w1 ...]`: bounded by the array, by the CID space and by the
                         // work budget.
-                        if let Some(start) = cid_operand(&items[i]) {
+                        if let Some(start) = cid_operand(items[i]) {
                             for (offset, w) in widths.iter().enumerate() {
                                 let Some(cid) = start.checked_add(offset as u32) else {
                                     break;
@@ -1866,7 +1884,7 @@ fn parse_cid_widths_within(
                                     break 'entries;
                                 }
                                 budget -= 1;
-                                if let Some(wv) = object_number(w) {
+                                if let Some(wv) = deref_obj(doc, w).and_then(object_number) {
                                     map.insert(cid, wv);
                                 }
                             }
@@ -1877,16 +1895,16 @@ fn parse_cid_widths_within(
                         if i + 2 >= items.len() {
                             break;
                         }
-                        let Some(c_last) = object_number(&items[i + 1]) else {
+                        let Some(c_last) = object_number(items[i + 1]) else {
                             break;
                         };
-                        let Some(wv) = object_number(&items[i + 2]) else {
+                        let Some(wv) = object_number(items[i + 2]) else {
                             break;
                         };
                         // `c_first c_last w`: clamp the range to the CID space (at most 65 536
                         // entries however the file words it), skip a range that starts outside
                         // it, and charge the whole range to the work budget.
-                        if let Some(start) = cid_operand(&items[i]) {
+                        if let Some(start) = cid_operand(items[i]) {
                             if c_last.is_finite() && c_last >= f64::from(start) {
                                 let end = c_last.min(f64::from(MAX_CID)) as u32;
                                 let count = (end - start) as usize + 1;
@@ -2173,6 +2191,43 @@ fn parse_to_unicode(
 
     work.cmap_assignments = work.cmap_assignments.saturating_sub(allowed - budget);
     (map, exact)
+}
+
+/// The character map `font` carries, by code, and whether all of it was read.
+#[cfg(feature = "redact")]
+pub(crate) fn to_unicode(doc: &Document, font: &Dictionary) -> (HashMap<u32, String>, bool) {
+    parse_to_unicode(doc, font, &mut FontWork::new())
+}
+
+/// The default width, the widths by CID of a Type0 font, and whether all of them were read.
+#[cfg(feature = "redact")]
+pub(crate) fn cid_widths(doc: &Document, font: &Dictionary) -> (f64, HashMap<u32, f64>, bool) {
+    parse_cid_widths_charged(doc, font, &mut FontWork::new())
+}
+
+/// What the codes of `font` read as, with the bytes of one code, for text the page graph does not
+/// walk.
+#[cfg(feature = "redact")]
+pub(crate) fn font_unicode(doc: &Document, font: &Dictionary) -> (usize, HashMap<u32, String>) {
+    if font
+        .get(b"Subtype")
+        .and_then(Object::as_name)
+        .is_ok_and(|subtype| subtype == b"Type0")
+    {
+        return (2, to_unicode(doc, font).0);
+    }
+    let Ok(encoding) = font.get_font_encoding_with_limit(doc, MAX_FONT_ENCODING_BYTES) else {
+        return (1, HashMap::new());
+    };
+    let map = (0u32..=255)
+        .filter_map(|code| {
+            Document::decode_text(&encoding, &[code as u8])
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|s| (code, s))
+        })
+        .collect();
+    (1, map)
 }
 
 fn extract_blocks<'a>(text: &'a str, begin: &str, end: &str) -> Vec<&'a str> {
@@ -3507,6 +3562,44 @@ mod tests {
 
     fn inspect(doc: &Document) -> PdfPageGraph {
         walk_page_graph(doc, "test-sha", 1).expect("inspection should succeed")
+    }
+
+    #[test]
+    fn a_number_given_by_reference_inside_an_array_keeps_its_place() {
+        let mut doc = Document::with_version("1.7");
+        let width = Object::Reference(doc.add_object(Object::Integer(556)));
+        let first = Object::Reference(doc.add_object(Object::Integer(3)));
+        let edge = Object::Reference(doc.add_object(Object::Integer(400)));
+
+        let font = dictionary! {
+            "FirstChar" => 65,
+            "LastChar" => 67,
+            "Widths" => vec![278.into(), width.clone(), 500.into()],
+        };
+        let (_, first_char, _, widths) = parse_simple_widths(&doc, &font);
+        assert_eq!((first_char, widths), (65, vec![278.0, 556.0, 500.0]));
+
+        let descendant = dictionary! {
+            "W" => vec![
+                first,
+                Object::Array(vec![width.clone(), 500.into()]),
+                10.into(),
+                11.into(),
+                width,
+            ],
+        };
+        let font = dictionary! { "DescendantFonts" => vec![Object::Dictionary(descendant)] };
+        let (_, map, complete) = parse_cid_widths(&doc, &font);
+        assert!(complete);
+        for (cid, expected) in [(3, 556.0), (4, 500.0), (10, 556.0), (11, 556.0)] {
+            assert_eq!(map.get(&cid), Some(&expected), "{cid}");
+        }
+
+        let page = dictionary! { "MediaBox" => vec![0.into(), 0.into(), edge.clone(), edge] };
+        assert_eq!(
+            resolve_rect(&doc, &page, b"MediaBox"),
+            Some([0.0, 0.0, 400.0, 400.0])
+        );
     }
 
     #[test]

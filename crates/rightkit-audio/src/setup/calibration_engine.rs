@@ -7,7 +7,7 @@
 //!
 //! The result type is the host's (`T: DeserializeOwned`): the wire format belongs to the engine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -24,6 +24,11 @@ pub struct EngineRun<'a> {
     pub timeout: Duration,
     /// Most stdout bytes kept; more is an error.
     pub stdout_cap: usize,
+}
+
+/// The host's resolved engine executable, or the calibration's error when there is none.
+pub fn require_engine(resolved: Option<PathBuf>) -> Result<PathBuf, String> {
+    resolved.ok_or_else(|| "recognition engine binary not found".to_string())
 }
 
 /// Run `engine_bin <subcommand> <pcm>` and decode its stdout as JSON.

@@ -2,6 +2,7 @@
 //! that are never enrolled, and the locked mapping file in a state directory the host chooses.
 
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -385,6 +386,18 @@ pub fn ensure_entry(
     .and_then(|inner| inner)
 }
 
+/// The engine arguments that enrol `root` under the names of `entry`.
+pub(crate) fn init_args(root: &str, entry: &Entry) -> [String; 6] {
+    [
+        "init".into(),
+        root.into(),
+        "--repository".into(),
+        entry.repository.clone(),
+        "--scope".into(),
+        entry.scope.clone(),
+    ]
+}
+
 pub fn edit_entry(
     state: &Path,
     label: &str,
@@ -454,4 +467,244 @@ pub fn mark_unenrolled(
         );
         (Some(PathBuf::from(key)), true)
     })
+}
+
+/// The project registry under `APPDATA`, else `HOME`, as `env` reads them.
+pub fn registry_file(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let base = env("APPDATA").or_else(|| env("HOME"))?;
+    Some(
+        PathBuf::from(base)
+            .join("Cortex")
+            .join("project-registry.json"),
+    )
+}
+
+/// The host's words for [`ClientCommand`].
+pub struct ClientTexts {
+    pub usage: &'static str,
+    pub not_repository: fn(&str) -> String,
+    pub enroll_failed: fn(&str) -> String,
+    pub unrecorded: fn(&str) -> String,
+    pub cannot_start: fn(&std::io::Error) -> String,
+    /// Said when the memory program is not installed.
+    pub off: &'static str,
+}
+
+/// The host's command line for the memory program: enrolment is recorded on the way through.
+pub struct ClientCommand<'a> {
+    /// The memory program, `None` when it is not installed.
+    pub binary: Option<&'a Path>,
+    /// Runs the words after `context run` and returns the exit code.
+    pub captured: &'a dyn Fn(&[String]) -> u8,
+    pub state: &'a Path,
+    pub home: &'a Path,
+    pub registry: Option<&'a Path>,
+    pub lock_label: &'a str,
+    pub texts: ClientTexts,
+}
+
+impl ClientCommand<'_> {
+    /// Runs `arguments` and returns the exit code.
+    pub fn run(&self, arguments: Vec<String>) -> u8 {
+        let word = |index: usize| arguments.get(index).map(String::as_str);
+        match (word(0), word(1)) {
+            (Some("context-hook"), _) => return 0,
+            (Some("context"), Some("run")) => return (self.captured)(&arguments[2..]),
+            _ => {}
+        }
+        let Some(binary) = self.binary else {
+            eprintln!("{}", self.texts.off);
+            return 2;
+        };
+        if let Some(folder) = auto_enroll_folder(&arguments) {
+            return self.enroll_auto(binary, &folder);
+        }
+        let unenrolled = unenroll_target(&arguments);
+        let arguments = status_as_membrane(enroll_as_init(arguments));
+        let mut command = rightkit_child_process::command_std(binary);
+        command.args(&arguments);
+        match rightkit_child_process::status_inherited_terminal(&mut command) {
+            Ok(status) if status.success() => {
+                if let Some(target) = unenrolled {
+                    if let Err(error) =
+                        mark_unenrolled(self.state, self.lock_label, &target, self.home)
+                    {
+                        eprintln!("{}", (self.texts.unrecorded)(&error));
+                        return 1;
+                    }
+                }
+                0
+            }
+            Ok(status) => exit_byte(status),
+            Err(error) => {
+                eprintln!("{}", (self.texts.cannot_start)(&error));
+                2
+            }
+        }
+    }
+
+    fn enroll_auto(&self, binary: &Path, folder: &str) -> u8 {
+        if folder.is_empty() {
+            eprintln!("{}", self.texts.usage);
+            return 2;
+        }
+        let Some(root) = git_root(Path::new(folder), self.home) else {
+            eprintln!("{}", (self.texts.not_repository)(folder));
+            return 2;
+        };
+        let entry = match ensure_entry(self.state, self.lock_label, self.registry, &root, today()) {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!("{}", (self.texts.enroll_failed)(&error));
+                return 1;
+            }
+        };
+        let root_text = root.to_string_lossy().into_owned();
+        if entry.bound {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "action": "already_enrolled",
+                    "root": root_text,
+                    "repository": entry.repository,
+                    "scope": entry.scope,
+                })
+            );
+            return 0;
+        }
+        let mut command = rightkit_child_process::command_std(binary);
+        command.args(init_args(&root_text, &entry));
+        let output = match command.output() {
+            Ok(output) => output,
+            Err(error) => {
+                eprintln!("{}", (self.texts.cannot_start)(&error));
+                return 2;
+            }
+        };
+        if !output.status.success() {
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+            return exit_byte(output.status);
+        }
+        if let Err(error) = mark_bound(self.state, self.lock_label, &root) {
+            eprintln!("{}", (self.texts.enroll_failed)(&error));
+            return 1;
+        }
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+        0
+    }
+}
+
+fn exit_byte(status: std::process::ExitStatus) -> u8 {
+    status
+        .code()
+        .and_then(|code| u8::try_from(code).ok())
+        .unwrap_or(1)
+}
+
+fn unenroll_target(arguments: &[String]) -> Option<String> {
+    if arguments.first().map(String::as_str) != Some("blueprint")
+        || arguments.get(1).map(String::as_str) != Some("unenroll")
+        || arguments.iter().any(|word| word == "--dry-run")
+    {
+        return None;
+    }
+    arguments[2..]
+        .iter()
+        .find(|word| !word.starts_with("--"))
+        .cloned()
+}
+
+fn auto_enroll_folder(arguments: &[String]) -> Option<String> {
+    if arguments.first().map(String::as_str) != Some("blueprint")
+        || arguments.get(1).map(String::as_str) != Some("enroll")
+    {
+        return None;
+    }
+    let rest = &arguments[2..];
+    let explicit = rest.iter().any(|word| {
+        word == "--repository"
+            || word == "--scope"
+            || word.starts_with("--repository=")
+            || word.starts_with("--scope=")
+    });
+    if explicit {
+        return None;
+    }
+    Some(
+        rest.iter()
+            .find(|word| !word.starts_with("--"))
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+fn enroll_as_init(arguments: Vec<String>) -> Vec<String> {
+    if arguments.first().map(String::as_str) == Some("blueprint")
+        && arguments.get(1).map(String::as_str) == Some("enroll")
+    {
+        let mut init = vec!["init".to_owned()];
+        init.extend(arguments.into_iter().skip(2));
+        return init;
+    }
+    arguments
+}
+
+fn status_as_membrane(arguments: Vec<String>) -> Vec<String> {
+    if arguments.first().map(String::as_str) == Some("context")
+        && arguments.get(1).map(String::as_str) == Some("status")
+    {
+        return arguments.into_iter().skip(1).collect();
+    }
+    arguments
+}
+
+#[cfg(test)]
+mod client_command_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn run(words: &[&str]) -> (u8, Vec<Vec<String>>) {
+        let captured = RefCell::new(Vec::new());
+        let code = ClientCommand {
+            binary: None,
+            captured: &|rest| {
+                captured.borrow_mut().push(rest.to_vec());
+                7
+            },
+            state: Path::new("unused"),
+            home: Path::new("unused"),
+            registry: None,
+            lock_label: "test",
+            texts: ClientTexts {
+                usage: "usage",
+                not_repository: |_| String::new(),
+                enroll_failed: |_| String::new(),
+                unrecorded: |_| String::new(),
+                cannot_start: |_| String::new(),
+                off: "off",
+            },
+        }
+        .run(words.iter().map(|word| word.to_string()).collect());
+        (code, captured.into_inner())
+    }
+
+    #[test]
+    fn the_hook_does_nothing_and_a_captured_run_needs_no_memory_program() {
+        assert_eq!(run(&["context-hook", "x"]), (0, Vec::new()));
+        assert_eq!(
+            run(&["context", "run", "--", "ls"]),
+            (7, vec![vec!["--".to_string(), "ls".to_string()]])
+        );
+    }
+
+    #[test]
+    fn every_other_verb_exits_2_without_the_memory_program() {
+        for words in [
+            &["context"][..],
+            &["memory", "status"],
+            &["blueprint", "enroll", "."],
+        ] {
+            assert_eq!(run(words), (2, Vec::new()));
+        }
+    }
 }

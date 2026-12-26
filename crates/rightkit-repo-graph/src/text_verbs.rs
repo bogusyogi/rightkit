@@ -16,7 +16,9 @@ use crate::graph_dir::graph_db_path;
 use crate::model::Operation;
 use crate::security::{canonical_root, is_confined_path};
 use crate::store;
-use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+use rightkit_child_process::{
+    run_command_capture, run_git_read, CaptureOptions, OwnedCommand, RunOutput,
+};
 use rightkit_db::rusqlite::{self, Connection};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -33,16 +35,21 @@ const EXPLORE_SYMBOL_CAP: usize = 12;
 const EXPLORE_BODY_SYMBOLS: usize = 2;
 const EXPLORE_BODY_LINES: usize = 40;
 const EXPLORE_EDGE_CAP: i64 = 3;
-const REFUSED_FLAG_PREFIXES: [&str; 5] = [
-    "--pre",
-    "--open-files-in-pager",
-    "-O",
-    "--hostname-bin",
-    "--config",
-];
-const LISTING_FLAGS: [&str; 12] = [
+// The only flags passed on to the search tool. `rg` and `git grep` have flags that run a program or
+// follow links, and git takes a shortened long name, so a name counts only when it is listed whole.
+const SWITCH_LETTERS: &str = "niFwxvclqoHhsIaEP";
+// The rest of a cluster after one of these letters is its value.
+const VALUE_LETTERS: &str = "eABCmgt";
+const SWITCH_NAMES: &str = "ignore-case case-sensitive smart-case line-number no-line-number \
+    with-filename no-filename fixed-strings word-regexp line-regexp invert-match count \
+    count-matches files files-with-matches files-without-match only-matching quiet no-messages \
+    extended-regexp basic-regexp perl-regexp pcre2 multiline column vimgrep heading no-heading \
+    hidden no-ignore untracked text";
+// Also written `--name=value`.
+const VALUE_NAMES: &str = "max-count max-depth context after-context before-context glob iglob \
+    type type-not color regexp";
+const LISTING_FLAGS: [&str; 11] = [
     "-l",
-    "-L",
     "-c",
     "-q",
     "-o",
@@ -368,18 +375,22 @@ fn run_tool(
         inner.args(args);
         inner.current_dir(cwd);
     }
-    let options = CaptureOptions::new()
+    tool_answer(run_command_capture(command, None, &tool_options(timeout)))
+}
+
+fn tool_options(timeout: Duration) -> CaptureOptions {
+    CaptureOptions::new()
         .stdout_cap(GREP_OUTPUT_CAP)
         .stderr_cap(0)
-        .timeout(timeout);
-    let output =
-        run_command_capture(command, None, &options).map_err(|error| match error.kind() {
-            std::io::ErrorKind::TimedOut => ToolFailure::Timeout,
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                ToolFailure::Missing
-            }
-            _ => ToolFailure::Failed(error.to_string()),
-        })?;
+        .timeout(timeout)
+}
+
+fn tool_answer(run: std::io::Result<RunOutput>) -> Result<(i32, Vec<u8>, bool), ToolFailure> {
+    let output = run.map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => ToolFailure::Timeout,
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => ToolFailure::Missing,
+        _ => ToolFailure::Failed(error.to_string()),
+    })?;
     if output.timed_out {
         return Err(ToolFailure::Timeout);
     }
@@ -387,21 +398,51 @@ fn run_tool(
     Ok((code, output.stdout.bytes, output.stdout.truncated))
 }
 
+fn flag_allowed(flag: &str) -> bool {
+    let listed = |names: &str, name: &str| names.split_whitespace().any(|entry| entry == name);
+    if flag == "--" {
+        return true;
+    }
+    if let Some(long) = flag.strip_prefix("--") {
+        return match long.split_once('=') {
+            Some((name, _)) => listed(VALUE_NAMES, name),
+            None => listed(SWITCH_NAMES, long) || listed(VALUE_NAMES, long),
+        };
+    }
+    for letter in flag.chars().skip(1) {
+        if VALUE_LETTERS.contains(letter) {
+            return true;
+        }
+        if !SWITCH_LETTERS.contains(letter) {
+            return false;
+        }
+    }
+    true
+}
+
+// Every word starting with `-` is checked, also a separate value or one after `--`: the three tools
+// do not agree on which word is a value. A pattern starting with `-` is written `-e-pattern`.
 fn refused(args: &[String], root: &Path) -> Result<(), BlueprintError> {
     for arg in args {
         if arg.starts_with('-') {
-            if REFUSED_FLAG_PREFIXES
-                .iter()
-                .any(|prefix| arg.starts_with(prefix))
-            {
+            if !flag_allowed(arg) {
                 return Err(BlueprintError::new(
                     "blueprint_grep_flag_refused",
-                    format!("{arg} runs another program and is refused"),
+                    format!("{arg} is not a flag this search passes on"),
                 ));
             }
             continue;
         }
         let candidate = root.join(arg);
+        let secret = candidate
+            .file_name()
+            .is_some_and(|leaf| crate::analysis_scope::is_secret_file(&leaf.to_string_lossy()));
+        if secret && candidate.is_file() {
+            return Err(BlueprintError::new(
+                "blueprint_read_denied",
+                "secret files are never read",
+            ));
+        }
         if candidate.exists() && is_confined_path(root, &candidate, true).is_err() {
             return Err(BlueprintError::new(
                 "root_escape",
@@ -449,12 +490,34 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
     let cwd = plain_path(&root);
     let listing = args.iter().any(|arg| LISTING_FLAGS.contains(&arg.as_str()));
     let timeout = Duration::from_millis(GREP_TIMEOUT_MS);
-    let with_args = |base: &[&str]| -> Vec<String> {
+    // The names `read` refuses are left out of a folder search too: `option` words the exclusion
+    // for the tool. They go after the caller's own flags, so no glob of the caller takes them back.
+    let with_args = |base: &[&str], option: &dyn Fn(&str) -> String, at_end: bool| -> Vec<String> {
+        // `--hidden` is rg's word; the grep tools search hidden files anyway and refuse it.
+        let skip_hidden = !base.contains(&"--color");
+        let split = match args.iter().position(|arg| arg == "--") {
+            Some(split) if !at_end => split,
+            _ => args.len(),
+        };
         base.iter()
             .map(|flag| (*flag).to_owned())
-            .chain(args.iter().cloned())
+            .chain(
+                args[..split]
+                    .iter()
+                    .filter(|arg| !(skip_hidden && arg.as_str() == "--hidden"))
+                    .cloned(),
+            )
+            .chain(
+                crate::analysis_scope::SECRET_DENY_PATTERNS
+                    .iter()
+                    .map(|name| option(name)),
+            )
+            .chain(args[split..].iter().cloned())
             .collect()
     };
+    let rg_exclude = |name: &str| format!("--iglob=!{name}");
+    let git_exclude = |name: &str| format!(":(exclude,icase,glob)**/{name}");
+    let grep_exclude = |name: &str| format!("--exclude={name}");
     let rg_base: &[&str] = if listing {
         &["--color", "never"]
     } else {
@@ -466,33 +529,43 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
             "--line-number",
         ]
     };
-    let (tool, outcome) = match run_tool("rg", &cwd, &with_args(rg_base), timeout) {
-        Err(ToolFailure::Missing) => {
-            let git_base: &[&str] = if listing {
-                &["grep", "--no-color"]
-            } else {
-                &["grep", "--no-color", "-n", "-I"]
-            };
-            let in_repository = cwd.join(".git").exists();
-            if in_repository {
-                (
-                    "git grep",
-                    run_tool("git", &cwd, &with_args(git_base), timeout),
-                )
-            } else {
-                let grep_base: &[&str] = if listing {
-                    &["--color=never", "-r"]
+    let (tool, outcome) =
+        match run_tool("rg", &cwd, &with_args(rg_base, &rg_exclude, false), timeout) {
+            Err(ToolFailure::Missing) => {
+                let git_base: &[&str] = if listing {
+                    &["grep", "--no-color"]
                 } else {
-                    &["--color=never", "-r", "-n", "-H"]
+                    &["grep", "--no-color", "-n", "-I"]
                 };
-                (
-                    "grep",
-                    run_tool("grep", &cwd, &with_args(grep_base), timeout),
-                )
+                let in_repository = cwd.join(".git").exists();
+                if in_repository {
+                    (
+                        "git grep",
+                        tool_answer(run_git_read(
+                            &cwd,
+                            with_args(git_base, &git_exclude, true),
+                            &tool_options(timeout),
+                        )),
+                    )
+                } else {
+                    let grep_base: &[&str] = if listing {
+                        &["--color=never", "-r"]
+                    } else {
+                        &["--color=never", "-r", "-n", "-H"]
+                    };
+                    (
+                        "grep",
+                        run_tool(
+                            "grep",
+                            &cwd,
+                            &with_args(grep_base, &grep_exclude, false),
+                            timeout,
+                        ),
+                    )
+                }
             }
-        }
-        other => ("rg", other),
-    };
+            other => ("rg", other),
+        };
     let (code, bytes, truncated) = match outcome {
         Ok(output) => output,
         Err(ToolFailure::Missing) => {
@@ -511,7 +584,9 @@ pub fn grep(repo_root: &str, args: &[String]) -> Result<Value, BlueprintError> {
             return Err(BlueprintError::new("blueprint_grep_failed", message))
         }
     };
-    if code >= 2 {
+    // With lines found, a status of 2 means a folder could not be read or a file vanished on the
+    // way; a pattern or a flag that is wrong finds nothing.
+    if code >= 2 && bytes.is_empty() {
         return Err(BlueprintError::new(
             "blueprint_grep_failed",
             format!("{tool} exited with status {code}"),
@@ -736,4 +811,83 @@ pub fn explore(
     extra.insert("symbolsShown".into(), json!(shown));
     extra.insert("budgetBytes".into(), json!(budget));
     Ok(answer("explore", text, label, extra))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_search_flags_are_passed_on() {
+        let root = std::env::temp_dir();
+        let refuses = |arg: &str| refused(&[arg.to_owned()], &root).is_err();
+        for arg in [
+            "-nOtouch pwned",
+            "--open-files-in=touch pwned",
+            "-Osh",
+            "--open-files-in-pager=sh",
+            "--pre=sh",
+            "--hostname-bin=sh",
+            "-z",
+            "-L",
+            "--follow",
+            "-f/etc/passwd",
+        ] {
+            assert!(refuses(arg), "{arg} is passed on");
+        }
+        // What the hook's rewrite writes, then clusters and attached values.
+        for arg in [
+            "-n",
+            "-i",
+            "-F",
+            "-w",
+            "-l",
+            "-H",
+            "-s",
+            "-v",
+            "-c",
+            "--no-filename",
+            "--files-without-match",
+            "--no-messages",
+            "--with-filename",
+            "-inw",
+            "-A3",
+            "-e-Ox",
+            "--glob=*.rs",
+            "--",
+        ] {
+            assert!(!refuses(arg), "{arg} is refused");
+        }
+    }
+}
+
+#[cfg(test)]
+mod secret_grep_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_search_leaves_secret_files_out() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["credentials.json", ".env", "server.pem", "notes.txt"] {
+            std::fs::write(dir.path().join(name), "KEY=1\n").unwrap();
+        }
+        let root = dir.path().canonicalize().unwrap();
+        let args = ["--hidden".to_string(), "KEY".to_string(), ".".to_string()];
+        let answer = grep(&root.to_string_lossy(), &args).unwrap();
+        // The matched lines alone: the answer's label also lists the names that are left out.
+        let text = answer["text"].as_str().unwrap();
+        assert!(text.contains("notes.txt"), "{text}");
+        for name in ["credentials.json", ".env", "server.pem"] {
+            assert!(!text.contains(name), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn grep_refuses_a_secret_file_as_read_does() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "KEY=1\n").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let args = ["KEY".to_string(), ".env".to_string()];
+        assert!(refused(&args, &root).is_err());
+    }
 }

@@ -1,7 +1,23 @@
 # Changelog
 
+## 0.3.1
+
+- **Changed:** `track` is now a re-export of `rightkit_video_project::reframe_track`, which holds this crate's code; `rightkit-video-project` is no longer optional. The path is deprecated and stays for hosts. `track::SmoothingParams` and its 0.02 dead zone are unchanged for this crate\'s callers. Not compiled. (RightKit audit C3)
+
+## 0.3.0
+
+- Breaking: `ort_rt::dylib_candidates` is removed. `ort_rt::configure` binds through `rightkit_onnx::bind_app_runtime`, the one list of places an app's bundled runtime sits, and on Windows its folder now goes on `PATH`. Not compiled.
+
+## 0.2.2 (unreleased)
+- `store` owns the plan files (one per source and aspect), their lock, the policy approval and the face tracks a delivery needs; `engine-commands` adds `cmd`, the `reframe.*` commands over a rightkit-video-project project. Moved from CutRight; plan files and command results are unchanged. Not compiled.
+- The render no longer puts the output name into the FFmpeg filter graph as typed: a name with `,` or `;` could add a filter.
+- `reframe.render` refuses an `out` that is not one file name: `C:x.mp4` left the project on Windows.
+- Requires `rightkit-fs` 0.5.6: the sweep of 0.5.3 to 0.5.5 does not check the computer, so it could remove a temp another computer on a shared folder was still writing.
+- Fixed: a render killed midway left its temp file beside the output for good, although 0.2.1 said the next render removes it: `rightkit_fs::sweep_stale_temps` removes nothing. A render now reserves its temp with `rightkit_fs::OwnedTemp`, and the next render into that folder removes this crate's temps whose process is confirmed gone; a temp left before a restart of the computer stays. Temps left by earlier versions stay. Not compiled.
+
 ## 0.2.1
 
+- A render killed midway left its temp file beside the output for good. The next render into that folder now removes it, unless the computer was restarted in between. Temps left by earlier versions stay. Not compiled.
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.2.0 requires 0.4.9. The 0.2.0 manifest on crates.io stays as published; this version carries the new requirements.
 
 ## 0.2.0

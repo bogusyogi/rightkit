@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- New feature `observable` (default on): the `ObservableEventEnvelopeV1` constructors and the `rightkit-logs` dependency. Not compiled.
+- **Breaking:** the hook dispatch result and host response are generic over the event name (`HookEventName`, default `HookEvent`); A response without `hookSpecificOutput` now reads back. Not compiled.
+- **Breaking:** token, character and ceiling counts are `u64` (were `u32`). New `ContextCandidateSetV1::from_host_value` reads a host's set, dropping keys the contract does not name. Not compiled. (RightKit audit.)
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.2.2
 
 - Additive patch (O30): every `^0.2` requirement accepts it. A block's `recoveryHandle` is not added to context packet v1: the v1 schema `context-packet.v1.schema.json` is byte-identical to 0.2.1 (its `$defs.block` keeps `additionalProperties: false`), `BlockV1` and `ContextPacketV1` are unchanged and keep `deny_unknown_fields`, so a v1 writer never emits `recoveryHandle` and a v1 reader refuses a block that carries it.

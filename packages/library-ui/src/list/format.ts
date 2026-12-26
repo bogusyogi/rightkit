@@ -1,16 +1,7 @@
-// Pure helpers and shared classes for the library list (moved from @rightkit/dictation-ui 0.1.0
+// Pure helpers for a library list (moved from @rightkit/dictation-ui 0.1.0
 // `pages/history/historyUtils`, the half that is not about dictation records).
 
 import type { LibraryOrigin, LibraryRow } from "../contract.js";
-
-export const rowActionChip =
-  "grid h-8 w-8 shrink-0 place-items-center rounded-[7px] border-0 bg-transparent p-0 text-[var(--muted)] transition-[background-color,color,transform,box-shadow] duration-150 ease-[var(--ease-out-strong)] hover:bg-[rgba(255,255,255,0.06)] hover:text-[var(--paper)] active:scale-[0.94] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]";
-// Compact pop-up control for the filter row: a small neutral select on the page surface.
-export const filterControl =
-  "h-[30px] box-border rounded-[var(--radius-sm)] border border-[color-mix(in_srgb,var(--line),transparent_24%)] bg-[var(--surface-2)] pl-[var(--space-2)] pr-[var(--space-1)] [font:inherit] text-[length:var(--size-sm)] text-[var(--paper)] transition-[border-color,box-shadow] duration-150 ease-[var(--ease-out-strong)] focus:outline-none focus-visible:[box-shadow:var(--focus-ring)]";
-// Row-level tags (badges, foreign-group provenance) are quiet neutral pills.
-export const badgeClass =
-  "inline-flex shrink-0 items-center rounded-full border border-[color-mix(in_srgb,var(--line),transparent_35%)] bg-[var(--surface-3)] px-[7px] py-[1px] text-[10px] font-semibold uppercase leading-[1.4] tracking-[0.04em] text-[var(--muted)]";
 
 export type DateFilter = "all" | "today" | "yesterday" | "week";
 
@@ -19,6 +10,7 @@ export type PendingConfirm =
   | { kind: "delete"; row: LibraryRow }
   | { kind: "clear"; count: number }
   | { kind: "selected"; ids: string[] }
+  | { kind: "retention"; value: string; count: number }
   | null;
 
 export function startOfDay(ms: number) {
@@ -108,12 +100,3 @@ export function formatRowsPlainText(rows: LibraryRow[], title: string, fields?: 
   });
   return lines.join("\n");
 }
-
-// Empty state and the inset card one day's rows sit in.
-export const emptyClass =
-  "flex flex-col items-center gap-[var(--space-2)] rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--line),transparent_18%)] bg-[var(--surface-2)] px-[var(--space-5)] py-[var(--space-6)] text-center text-[var(--muted)] [box-shadow:var(--surface-shadow)] [text-wrap:pretty]";
-export const surfaceClass =
-  "min-w-0 rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--line),transparent_18%)] bg-[var(--surface-2)] transition-[background-color,border-color] duration-150 ease-[var(--ease-out-strong)]";
-// Text field for an edited row.
-export const rowInputClass =
-  "min-h-[38px] rounded-[var(--radius-sm)] border border-[color-mix(in_srgb,var(--line),transparent_12%)] bg-[var(--surface-1)] px-[var(--space-3)] py-[var(--space-2)] [font:inherit] text-[length:var(--size-md)] text-[var(--paper)] transition-[border-color,box-shadow,background-color] duration-150 ease-[var(--ease-out-strong)] focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)]";

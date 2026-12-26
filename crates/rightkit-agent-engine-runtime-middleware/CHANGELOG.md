@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.1.5
 
 - `with_journal` (KRN-2 R6 and R24: the run journal, behind a switch that is off by default, #2025). Two nested `if`s collapsed for clippy 1.99. Additive.

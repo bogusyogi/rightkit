@@ -1,5 +1,6 @@
 use super::extraction_documents::with_ocr_engine;
 use super::*;
+use rightkit_media_fetch::carousel::ScrapeErr;
 
 pub(super) fn process_carousel(
     sink: &dyn EventSink,
@@ -30,7 +31,8 @@ pub(super) fn process_carousel(
     let shortcode =
         crate::browser::instagram_shortcode(&job.input).unwrap_or_else(|| job.id.clone());
     let slide_dir = out_dir.join(&shortcode);
-    let profile_dir = instagram_profile_dir(auth);
+    // A cancel or failure below leaves the slides an earlier run saved.
+    let folder = SlideFolder::create(&slide_dir).map_err(folder_error)?;
     let cancelled = || cancel_token.load(Ordering::SeqCst);
     let progress = |pct: u8, msg: &str| {
         emit(
@@ -42,38 +44,44 @@ pub(super) fn process_carousel(
             EmitOpts::default(),
         );
     };
-    let out = crate::extraction::with_fetcher(|fetcher| {
-        let env = rightkit_media_fetch::carousel::CarouselEnv {
-            fetcher,
-            web: &crate::public_web::EnginePublicWeb,
-            selector_memory_path: crate::app_data_root().join("selector_memory.json"),
-            text: &crate::text().fetch,
-        };
-        if wants_images(job) {
-            rightkit_media_fetch::carousel::scrape_carousel_originals_cancelable(
-                &env,
-                &job.input,
-                &slide_dir,
-                profile_dir.as_deref(),
-                cancelled,
-                progress,
-            )
-        } else {
-            rightkit_media_fetch::carousel::scrape_carousel_cancelable(
-                &env,
-                &job.input,
-                &slide_dir,
-                profile_dir.as_deref(),
-                cancelled,
-                progress,
-            )
-        }
-    })
+    let scrape = |profile_dir: Option<&Path>| {
+        crate::extraction::with_fetcher(|fetcher| {
+            let env = rightkit_media_fetch::carousel::CarouselEnv {
+                fetcher,
+                web: &crate::public_web::EnginePublicWeb,
+                selector_memory_path: crate::app_data_root().join("selector_memory.json"),
+                text: &crate::text().fetch,
+            };
+            if wants_images(job) {
+                rightkit_media_fetch::carousel::scrape_carousel_originals_cancelable(
+                    &env,
+                    &job.input,
+                    folder.path(),
+                    profile_dir,
+                    cancelled,
+                    progress,
+                )
+            } else {
+                rightkit_media_fetch::carousel::scrape_carousel_cancelable(
+                    &env,
+                    &job.input,
+                    folder.path(),
+                    profile_dir,
+                    cancelled,
+                    progress,
+                )
+            }
+        })
+    };
+    // Without the session first: a public post needs none, and opening a profile creates its folder,
+    // which would then look like a sign-in. Signed-in sources are part of Pro.
+    let signed_in =
+        instagram_profile_dir(auth).filter(|dir| entitlements.source_auth && dir.is_dir());
+    let out = match (scrape(None), signed_in) {
+        (Err(ScrapeErr::NeedsAuth(_)), Some(profile)) => scrape(Some(&profile)),
+        (first, _) => first,
+    }
     .map_err(|error| carousel_err(error, &rightkit_ingest_protocol::host::host().text.fetch))?;
-    // The scrape swapped the new slides in. Armed from here, so a cancel, OCR
-    // failure or gated write below removes the new folder. A failed or cancelled
-    // scrape never reaches here, so the earlier slides survive it.
-    let slide_guard = SlideDirGuard::new(slide_dir.clone());
     if cancel_token.load(Ordering::SeqCst) {
         return Err(ExtractionError::cancelled());
     }
@@ -88,16 +96,17 @@ pub(super) fn process_carousel(
             Some(crate::text().jobs.stage_saving),
             EmitOpts::default(),
         );
+        let saved = folder.publish().map_err(folder_error)?;
         let written = write_image_outputs(
             &out_dir,
             job,
             out.caption.as_deref(),
-            &slide_dir,
-            &out.slides,
+            saved.dir(),
+            &saved.placed(&out.slides),
             &out.fallback,
         );
         if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-            slide_guard.keep();
+            saved.keep();
         }
         return written;
     }
@@ -150,18 +159,19 @@ pub(super) fn process_carousel(
         Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
+    let saved = folder.publish().map_err(folder_error)?;
     let written = write_carousel_outputs(
         &out_dir,
         job,
         out.caption.as_deref(),
         &text,
-        &slide_dir,
+        saved.dir(),
         entitlements,
     );
     // Keep the folder only when the write was not gated: a cancel or remove
     // that landed during the write means persist discarded the outputs.
     if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-        slide_guard.keep();
+        saved.keep();
     }
     written
 }

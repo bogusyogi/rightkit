@@ -248,12 +248,22 @@ async fn run_process(launch: ProcessLaunch) -> Result<ProcessOutput, EffectError
     // signal (EPERM) while a member is a zombie. Only a fresh ESRCH proves the
     // group is gone, exactly as on the stop path above.
     cleanup.confirm_after_reap(|| signal_group(pid, 0));
+    // A descendant in a session of its own is outside the group and can keep a pipe open for good:
+    // the readers get a short time for what is already written, then stop with what they have.
+    let drain = tokio::spawn({
+        let stop = reader_stop.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            stop.cancel();
+        }
+    });
     let stdout_capture = stdout_task
         .await
         .map_err(|error| EffectError::Internal(error.to_string()))??;
     let stderr_capture = stderr_task
         .await
         .map_err(|error| EffectError::Internal(error.to_string()))??;
+    drain.abort();
     let output_limited_seen = stdout_capture.limited || stderr_capture.limited;
     let completed_at_ms = now_ms();
     Ok(ProcessOutput {

@@ -449,8 +449,7 @@ impl SessionEngine {
             }),
         );
 
-        let path_arg = extract_path_arg(&call.arguments_json);
-        let command_arg = extract_command_arg(&call.arguments_json);
+        let (path_arg, command_arg) = trigger_arguments(call);
         self.add_triggered_skill_hint("PreToolUse", |ctx| {
             ctx.set("tool", &call.name);
             if let Some(path) = &path_arg {
@@ -712,7 +711,8 @@ impl SessionEngine {
         // The language server's view of each code file the edit touched rides in the same result
         // (bounded, dropped when no server answers), so the model fixes a broken edit next step.
         #[cfg(feature = "host")]
-        if !result.is_error && !result.mutations.is_empty() {
+        // Not after a stop, which starts no language server.
+        if !result.is_error && !result.mutations.is_empty() && !self.interrupt_is_pending() {
             if let Some(block) = self.inline_file_diagnostics(&result).await {
                 result.content = format!("{}\n\n{block}", result.content);
             }
@@ -767,7 +767,7 @@ impl SessionEngine {
         let Some(grant) = denial.requested_grant.filter(|grant| !grant.is_empty()) else {
             return;
         };
-        let Some(questioner) = self.questioner.clone() else {
+        let Some(questioner) = self.stoppable_questioner() else {
             return;
         };
         if !questioner.supports_sandbox_grants() {

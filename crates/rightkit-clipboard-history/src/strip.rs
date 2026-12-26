@@ -1,5 +1,31 @@
 //! Where a one-line strip of equal cards is scrolled to, and how it follows the selected card.
 //! Lengths are along the strip, in the host's pixels. The host animates and draws.
+//! [`Surface`] says which of the host's two views of the history its switches open.
+
+/// The view that shows the clipboard history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The strip; its shortcut is registered only then.
+    Strip,
+    /// The launcher's clipboard list.
+    Launcher,
+    Off,
+}
+
+impl Surface {
+    /// From the host's switches: history, strip and launcher.
+    pub fn of(history: bool, strip: bool, launcher: bool) -> Self {
+        if !history {
+            Surface::Off
+        } else if strip {
+            Surface::Strip
+        } else if launcher {
+            Surface::Launcher
+        } else {
+            Surface::Off
+        }
+    }
+}
 
 /// The cards in the strip and the space they scroll in.
 #[derive(Clone, Copy, Debug)]
@@ -86,9 +112,24 @@ impl StripScroll {
     }
 }
 
+/// The scroll of a row of tabs of these widths, `gap` apart and followed by a control `tail`
+/// wide, held within what runs past `room`.
+pub fn tab_row_scroll(at: f32, widths: &[f32], tail: f32, gap: f32, room: f32) -> f32 {
+    let run = widths.iter().sum::<f32>() + tail + gap * widths.len() as f32;
+    at.clamp(0.0, (run - room).max(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_row_scrolls_only_what_runs_past_its_room() {
+        let widths = [50.0, 60.0];
+        assert_eq!(tab_row_scroll(500.0, &widths, 20.0, 4.0, 100.0), 38.0);
+        assert_eq!(tab_row_scroll(-3.0, &widths, 20.0, 4.0, 100.0), 0.0);
+        assert_eq!(tab_row_scroll(10.0, &widths, 20.0, 4.0, 300.0), 0.0);
+    }
 
     fn geometry(count: usize) -> StripGeometry {
         StripGeometry {

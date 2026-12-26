@@ -21,7 +21,9 @@
 //! Written, not compiled, not run (added 2026-10-23, #460).
 
 pub mod agent_tools;
+pub mod cli;
 mod driver;
+mod phone_call;
 mod watchdog;
 
 use std::path::{Path, PathBuf};
@@ -37,8 +39,8 @@ use rightkit_owner_approvals::admin_sig::{self, Nonces};
 use rightkit_remote_gateway::settings::Settings;
 
 pub use driver::{
-    BrowserAct, Driver, Frame, Look, NodeInfo, OBSERVE_TEXT_MAX, QuiesceReport, ReturnObservation,
-    SecretFillError, Shot, parse_act, supported,
+    BrowserAct, Driver, Frame, Look, NodeInfo, OBSERVE_TEXT_MAX, PageFocus, QuiesceReport,
+    ReturnObservation, SecretFillError, Shot, parse_act, supported,
 };
 use std::collections::HashMap;
 
@@ -266,20 +268,16 @@ pub fn host_allowed(host: &str, sites: &[String]) -> bool {
             .any(|s| host == *s || host.ends_with(&format!(".{s}")))
 }
 
-/// The host of an `http` or `https` URL, lower case; `None` for anything else.
+/// The host of an `http` or `https` URL, lower case, as the browser reads it; `None` for anything else.
 pub fn url_host(url: &str) -> Option<String> {
-    let lower = url.trim().to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    // A port is dropped; an IPv6 literal is not a site.
-    if authority.starts_with('[') {
+    let url = url::Url::parse(url.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    let host = authority.split(':').next()?;
-    (!host.is_empty()).then(|| host.to_string())
+    // An IP address in brackets is not a site.
+    url.host_str()
+        .filter(|host| !host.starts_with('['))
+        .map(str::to_string)
 }
 
 impl Browser {
@@ -696,6 +694,12 @@ impl Browser {
     pub fn address(&self, id: &str) -> Result<String, PhoneError> {
         self.agent_session(id, false)?;
         Ok(self.driver.describe().0)
+    }
+
+    /// What has the page's focus now, read fresh.
+    pub fn focus_of(&self, id: &str) -> Result<PageFocus, PhoneError> {
+        self.agent_session(id, false)?;
+        self.driver.focus()
     }
 
     /// What the agent's last reading of the page says a ref is (its role and name), so the caller
@@ -1405,4 +1409,30 @@ fn linux_file() -> Option<Value> {
     }
     let bytes = std::fs::read(path).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+#[cfg(test)]
+mod site_tests {
+    use super::{host_allowed, url_host};
+
+    #[test]
+    fn an_address_is_judged_by_the_host_the_browser_opens() {
+        let sites = ["good.example".to_string()];
+        let allowed = |url: &str| url_host(url).is_some_and(|host| host_allowed(&host, &sites));
+        for url in [
+            "https://good.example/a",
+            "http://User@Shop.GOOD.example:8080",
+        ] {
+            assert!(allowed(url), "{url}");
+        }
+        for url in [
+            "https://evil.example\\@good.example/",
+            "https://evil.example\\.good.example/",
+            "https:evil.example/https://good.example",
+            "file://good.example/a",
+            "https://[::1]/",
+        ] {
+            assert!(!allowed(url), "{url}");
+        }
+    }
 }

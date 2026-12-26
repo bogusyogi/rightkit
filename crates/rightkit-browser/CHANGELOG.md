@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.19
+
+- Addresses are classed and hard-blocked by `rightkit_http::netpolicy`, the HTTP clients' classifier, in place of this crate's own copy. New dependency: `rightkit-http`. Not compiled.
+- **Security:** `fill_secret` reads the claimed and the page's origin with the `url` crate, as the browser does. Not compiled. (audit 022-1)
+
 ## 0.3.18
 
 - Security (not compiled): `100.100.100.200`, `168.63.129.16`, `192.0.0.192`, `fd00:ec2::/32` and IPv6 forms that embed them are hard-blocked like link-local: no allow list, class allowance or callback opens them while `hard_block_link_local` is on. An address in `64:ff9b:1::/48` is classed and hard-blocked by every IPv4 address it can embed.

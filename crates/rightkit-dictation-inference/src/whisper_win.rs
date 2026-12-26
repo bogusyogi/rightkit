@@ -11,6 +11,7 @@
 #![cfg(target_os = "windows")]
 
 use crate::whisper_win_ffi::{WhisperFfiEngine, WinDecodeQuality};
+use rightkit_asr::whisper::languages::WHISPER_LANGUAGES;
 use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,16 +38,6 @@ const WHISPER_CLI_STDERR_CAP: usize = 1024 * 1024;
 /// transient Vulkan hiccup should not demote the whole session.
 const WHISPER_FFI_MAX_CONSECUTIVE_FAILURES: u32 = 2;
 const DECODE_CANCELLED: &str = "Windows Whisper decode cancelled";
-const WHISPER_LANGUAGES: &[&str] = &[
-    "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it",
-    "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur",
-    "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn",
-    "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw", "gl", "mr", "pa", "si",
-    "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am", "yi", "lo", "uz", "fo",
-    "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
-    "ha", "ba", "jw", "su", "yue",
-];
-
 fn decode_timeout(samples: &[f32]) -> Duration {
     let audio = Duration::from_secs_f32(samples.len() as f32 / SAMPLE_RATE as f32);
     (audio * WHISPER_TIMEOUT_MULTIPLE).max(WHISPER_TIMEOUT_FLOOR)
@@ -360,6 +351,16 @@ fn parse_whisper_cli_language(json: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether a decode set to `configured_lang` that resolved to `resolved` heard English. A locked
+/// language is what was decoded; `auto` is English only if whisper.cpp said so.
+pub(crate) fn heard_english(configured_lang: &str, resolved: Option<i32>) -> bool {
+    if configured_lang == "auto" {
+        resolved.and_then(whisper_language_code) == Some("en")
+    } else {
+        configured_lang == "en"
+    }
+}
+
 fn whisper_language_code(lang_id: i32) -> Option<&'static str> {
     WHISPER_LANGUAGES.get(lang_id as usize).copied()
 }
@@ -452,6 +453,17 @@ mod tests {
         assert_eq!(id, 6);
         assert_eq!(whisper_language_code(id), Some("fr"));
         assert_eq!(whisper_language_code(99), Some("yue"));
+    }
+
+    #[test]
+    fn english_is_heard_only_when_locked_or_detected() {
+        let english = whisper_language_id("en".to_string());
+        let german = whisper_language_id("de".to_string());
+        assert!(heard_english("en", None));
+        assert!(heard_english("auto", english));
+        assert!(!heard_english("auto", german));
+        assert!(!heard_english("auto", None));
+        assert!(!heard_english("pt", english));
     }
 
     #[test]

@@ -3,10 +3,11 @@
 import { useMemo, useState, type MouseEvent } from "react";
 import { authBadge } from "../lib/auth.js";
 import { recipientEntries } from "../lib/composeSession.js";
-import { emailDomain, trackerNoteFor } from "../lib/imageTrust.js";
+import { emailDomain, imagesShownFor, trackerNoteFor } from "../lib/imageTrust.js";
 import { relativeTimeFrom } from "@rightkit/platform-ui";
 import { colorFor, initialOf, findMeetLink } from "../lib/mail.js";
 import { htmlToText, rewriteCids, rewriteRemoteImgs } from "../lib/html.js";
+import { mailLabels } from "../lib/host.js";
 import { useThreadView } from "../hooks/useThreadView.js";
 import { openExternal, previewAttachment, type AttachmentMeta, type ThreadMessage } from "../lib/ipc.js";
 import { useAppStore } from "../store/index.js";
@@ -23,7 +24,7 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
   const setMoreOpenIdx = useAppStore((s) => s.setMoreOpenIdx);
   const openStarred = useAppStore((s) => s.openStarred);
   const translated = useAppStore((s) => s.translated);
-  const showImages = useAppStore((s) => s.showImages);
+  const showImages = useAppStore((s) => imagesShownFor(s, m.from_addr));
   const inlineMap = useAppStore((s) => s.inlineMap);
   const remoteImgMap = useAppStore((s) => s.remoteImgMap);
   const remoteImgBlockedCount = useAppStore((s) => s.remoteImgBlockedCount);
@@ -99,6 +100,10 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
       color: colorFor(m.from_addr || m.from_name),
     },
     badge: authBadge(m.auth),
+    /** The sender's SPF, DKIM and DMARC results as one line; null when the message carries none. */
+    authLine: m.auth ? mailLabels().authTitle(m.auth.spf, m.auth.dkim, m.auth.dmarc) : null,
+    /** The sender's name, else the address: what the avatar's label names. */
+    senderName: m.from_name || m.from_addr,
     recipient: recipient(),
     mailedBy: emailDomain(m.from_addr),
     details: { open: detailMsgs.has(index), toggle: () => toggleDetails(index) },
@@ -129,7 +134,13 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
       toggle: () => setMoreOpenIdx(moreOpenIdx === index ? null : index),
     },
     translation: translation
-      ? { text: translation.text, source: translation.source, dismiss: () => clearTranslation(m.message_id) }
+      ? {
+          text: translation.text,
+          source: translation.source,
+          /** The source language's code in capitals, as the panel names it; null when unknown. */
+          sourceCode: translation.source ? translation.source.toUpperCase() : null,
+          dismiss: () => clearTranslation(m.message_id),
+        }
       : null,
     meeting: meetUrl ? { url: meetUrl, join: () => openExternal(meetUrl).catch((e) => setErr(String(e))) } : null,
     /** HTML bodies go to EmailFrame with these props; text bodies are plain text. */
@@ -142,6 +153,8 @@ export function useReaderMessage(m: ThreadMessage, index: number) {
           }
         : null,
     text: m.is_html ? null : m.body,
+    /** The text the find bar searches: the plain body while the message is open, else null. */
+    findText: open ? (m.is_html ? null : m.body) : null,
     /** Remote images the tracker blocklist stopped; 0 while images are hidden. */
     blockedTrackers,
     /** "N trackers blocked" while images are shown and some were stopped; null otherwise. */

@@ -333,19 +333,22 @@ pub enum CodexHooks {
 }
 
 pub fn codex_hooks() -> CodexHooks {
-    let id = &brand().plugin_id;
-    let key = format!("\"{id}@{id}\"");
     let text = std::fs::read_to_string(codex_home().join("config.toml")).unwrap_or_default();
-    let tables: Vec<String> = text.lines().filter_map(table_header).collect();
-    let registered = tables.iter().any(|t| *t == format!("plugins.{key}"));
+    codex_hooks_in(&text, &brand().plugin_id, earlier_codex_hooks())
+}
+
+/// What `config.toml` says of plugin `id@id`. [`table_header`] gives table names without quotes.
+fn codex_hooks_in(config: &str, id: &str, earlier: bool) -> CodexHooks {
+    let tables: Vec<String> = config.lines().filter_map(table_header).collect();
+    let registered = tables.iter().any(|t| *t == format!("plugins.{id}@{id}"));
     let approved = tables
         .iter()
-        .filter(|t| t.starts_with(&format!("hooks.state.\"{id}@{id}:")))
+        .filter(|t| t.starts_with(&format!("hooks.state.{id}@{id}:")))
         .count();
     if registered && approved >= HOOK_EVENTS.len() {
         return CodexHooks::Approved;
     }
-    match (registered, earlier_codex_hooks()) {
+    match (registered, earlier) {
         (true, true) => CodexHooks::AwaitingWithEarlierWorking,
         (true, false) => CodexHooks::AwaitingApproval,
         (false, true) => CodexHooks::EarlierOnly,
@@ -1485,4 +1488,26 @@ pub fn run(subcommand: &str, args: Vec<String>, machine: bool) -> Result<(), Str
         return Err(format!("{failed} target(s) failed; see above"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod codex_hooks_tests {
+    use super::*;
+
+    #[test]
+    fn an_installed_and_approved_plugin_is_approved() {
+        let mut config = String::from("[plugins.\"x@x\"]\nenabled = true\n");
+        for event in ["post_tool_use", "stop", "user_prompt_submit"] {
+            config.push_str(&format!(
+                "\n[hooks.state.\"x@x:hooks/hooks.json:{event}:0:0\"]\ntrusted_hash = \"h\"\n"
+            ));
+        }
+        assert_eq!(codex_hooks_in(&config, "x", false), CodexHooks::Approved);
+        assert_eq!(codex_hooks_in("", "x", false), CodexHooks::Absent);
+        let registered = "[plugins.\"x@x\"]\n";
+        assert_eq!(
+            codex_hooks_in(registered, "x", false),
+            CodexHooks::AwaitingApproval
+        );
+    }
 }

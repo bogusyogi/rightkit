@@ -20,8 +20,16 @@ use rightkit_audio::setup::calibration_session::{
     finish, sweep_dead_runs, Cleanup, ResidentFailure, SessionHooks,
 };
 use rightkit_audio::setup::media_guard::{MediaLifecycle, MediaPauseGuard};
+use rightkit_audio::setup::mic_meter::MicMeter;
 
 use crate::model_host::{ModelHost, ModelUnavailable, RestartFailure};
+
+/// A hidden window keeps no microphone: the onboarding level meter stops and the setup capture is
+/// cancelled.
+pub fn stop_capture_when_hidden(meter: &MicMeter, setup: &CalibrationHost) {
+    meter.stop();
+    setup.cancel_when_hidden();
+}
 
 /// The words of the step that are not tied to a result.
 #[derive(Clone, Copy)]
@@ -43,7 +51,9 @@ pub struct CalibrationHost {
     pub recorder: &'static Recorder,
     pub capture: CaptureSettings,
     pub reference_version: &'static str,
-    /// Directory the recorded audio is kept in while the engine reads it.
+    /// Directory the recorded audio is kept in while the engine reads it. Must be a folder only
+    /// this computer writes, such as the app's per-user app-data folder: a start removes what
+    /// earlier runs left there, a shared folder's live recordings of another computer included.
     pub pcm_dir: fn() -> PathBuf,
     /// Ownership label of the recorded audio files.
     pub pcm_owner: &'static str,
@@ -114,6 +124,16 @@ impl CalibrationHost {
             &self.capture,
             self.reference_version,
         ))
+    }
+
+    /// [`CalibrationHost::start`] after the level meter has let go of the microphone.
+    pub fn start_after_meter(
+        &self,
+        meter: &MicMeter,
+        emit: &EmitProgress<'_>,
+    ) -> Result<SetupStarted, String> {
+        meter.stop();
+        self.start(emit)
     }
 
     /// Cancel the recording of `session_id`. An idle recorder is not an error.
@@ -254,6 +274,39 @@ mod tests {
         },
         sink: |_, _| {},
     };
+
+    #[test]
+    fn the_meter_stops_before_a_capture_asks_for_the_device() {
+        static STEPS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+        fn note(step: &'static str) {
+            STEPS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(step);
+        }
+        static OWN_RECORDER: Recorder = Recorder::new(|_, _| {});
+        let host = CalibrationHost {
+            recorder: &OWN_RECORDER,
+            select_device: || {
+                note("device");
+                Err("no device".to_string())
+            },
+            ..HOST
+        };
+        let meter = MicMeter::new(|event, _| {
+            if event == "onboarding_mic_meter_stopping" {
+                note("meter stopped");
+            }
+        });
+        meter.begin();
+        assert!(host.start_after_meter(&meter, &|_, _| Ok(())).is_err());
+        assert_eq!(
+            *STEPS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ["meter stopped", "device"]
+        );
+    }
 
     #[test]
     fn stopping_an_idle_recorder_is_refused_without_a_progress_event() {

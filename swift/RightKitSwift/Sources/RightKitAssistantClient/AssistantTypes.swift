@@ -1,4 +1,5 @@
 import Foundation
+import RightKitPresentation
 
 /// The assistant features a paired computer offers, read from the protocol methods it advertises.
 public struct AssistantAbilities: Sendable, Equatable {
@@ -102,6 +103,9 @@ public struct ProfileThreadQuestion: Sendable, Equatable, Identifiable {
     }
 
     public var id: String { "\(area)/\(key)" }
+
+    /// Whether it asks again about an entry past its review date.
+    public var isReview: Bool { reason == "stale" }
 }
 
 /// Which Inbox items to list: the live ones, or all of them.
@@ -148,7 +152,8 @@ public struct AgentInboxItem: Identifiable, Sendable, Hashable {
         self.actions = actions
     }
 
-    public var isLive: Bool { state == "open" || state == "snoozed" }
+    public var standing: InboxStanding { InboxStanding(state) }
+    public var isLive: Bool { standing.live }
 }
 
 /// The settled answer of a question sent to a computer.

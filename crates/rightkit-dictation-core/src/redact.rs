@@ -4,6 +4,7 @@
 //! secret-shaped tokens under any key are masked; free-text messages go through
 //! `rightkit_logs::scrub_text` plus the payload floor below.
 
+use rightkit_logs::secrets;
 use serde_json::Value;
 
 const DIAGNOSTIC_REDACTION_MARKER: &str = "[redacted:diagnostics]";
@@ -100,7 +101,17 @@ fn redact_payload_secret_tokens(value: &str) -> String {
         }
         redact_next = token.eq_ignore_ascii_case("bearer");
     }
-    output
+    // What spans tokens (`name=value`, a key block) is the shared table's.
+    redact_shared(&output, "[redacted]")
+}
+
+/// `text` with the shapes and named values of `rightkit_logs::secrets` replaced by `marker`.
+fn redact_shared(text: &str, marker: &'static str) -> String {
+    secrets::replace(text, &shared_secrets(text), false, |_| marker)
+}
+
+fn shared_secrets(text: &str) -> Vec<secrets::Found> {
+    secrets::find(text.as_bytes(), |value, _| value.len() >= 8)
 }
 
 fn is_payload_secret_token_char(byte: u8) -> bool {
@@ -288,6 +299,7 @@ fn scrub_diagnostic_message(text: &str) -> String {
     ];
     let mut scrubbed = String::with_capacity(text.len());
     let mut redact_next = false;
+    let text = redact_shared(text, DIAGNOSTIC_REDACTION_MARKER);
     for token in text.split_inclusive(char::is_whitespace) {
         let trimmed_len = token.trim_end_matches(char::is_whitespace).len();
         let (body, suffix) = token.split_at(trimmed_len);
@@ -316,6 +328,7 @@ fn secret_shaped(value: &str) -> bool {
         || lower.contains("access_token=")
         || lower.contains("refresh_token=")
         || lower.contains("secret=")
+        || !shared_secrets(value).is_empty()
     {
         return true;
     }

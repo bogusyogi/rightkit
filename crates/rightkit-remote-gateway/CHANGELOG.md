@@ -1,7 +1,42 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- Security (not compiled): the page-read grant, the secret-typing page host and the `files.fetch` download host are read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4).
+- Additive, moved from a host app, not compiled: `approvals::ShownRequest::unlock_answer` and `unlock::hub_signed_recovery_params`.
+- Moved from a host, not compiled: `approvals::{serve_session_request, outcome_state}`, `cli::REMOTE_TOOL_METHODS`, `owner_settings::{CLI_COMMANDS, TIGHTEN_ONLY}`, `agent_run::NeedAnswer::find` and feature `profile` with `Settings::profile_access`.
+- **Breaking**: `cli::act` takes no tool list; it runs the methods of `REMOTE_TOOL_METHODS` that have no command words of their own.
+- `owner_door` takes the screen spot and lease method names from `rightkit_automation::screen_methods`; the public names are unchanged. Not compiled.
+- Additive (feature `engine-door`), from a host, written, not compiled: `owner_door` (`OwnerDoor::owner`, `OwnerDoor::METHODS`, `approval`, the method names and `APPROVAL_QUERY_METHODS`), the engine's answers to the `remote.*` and `screen.*` methods and to other programs' approval questions. Both take the host's `gate::Gate`: a read-only engine answers none of them, and `owner` refuses every method to a program that is not one of the two owner surfaces.
+- Additive, moved from an app, not compiled: `cli::cli_failure` and `memory::runnable_profile_areas`.
+- Comments only: the protected keys, prefixes and owner commands name `RightKitSwift`'s `RemoteGatewayPolicy.swift` as the Mac copy.
+- Additive, moved from a host app, not compiled: `owner_settings::{hub_challenge_params, hub_signed_params, hub_setting_change}`, `OwnerChannel::take_piped_key` and `unlock::hub_pin_recovery`, the hub's side of an owner's change.
+- **Breaking**: `agent_secrets::entry::SecureEntry` has a `ready` field, asked before any secret prompt. Requires `rightkit-owner-approvals` 0.1.6.
+- Additive, moved from a host, not compiled: `chat_phone::NoChat`, the refusing stand-in for a build without chat.
 
+- Additive: `agent_run::{stamp_submitter_for, require_identified_submitter, ASSISTANT_MODE_TOOLS, ASSISTANT_RUN_LIMITS, profile_card_kind}`, a host engine's submitter checks, mode tool lists and run limits. Written, not compiled.
+
+- The Windows app no longer keeps its own copy of `settings::PROTECTED_KEYS` and `PROTECTED_PREFIXES`; comments only. Not compiled.
+- Security: `apps.launch` read and ran programs and shortcuts on network shares. A network path, a mapped drive or a link that leads to a network path is now refused, and so is a shortcut not named by its full path. A link that leads to a mapped drive letter is not yet refused. Not compiled.
+- `files.read` by line: past the first 64 MiB of a file it answered as if the file ended there. It now answers `too_large`. Not compiled.
+- Security: an approval could show text in another order than it is typed or run, through direction overrides or invisible characters. Approval summaries blank them, and `chat_term_write` and `chat_start` refuse text that holds them. Not compiled.
+- `chat_term_write`: tmux took a final `;` as a command separator, so it was not typed. The text is typed as approved. Not compiled.
+- Security: `browser.do` asks for a click on a control named for the Bin or Trash, emptying or discarding. Not compiled. (audit 022-3)
+- Security: what counts as a text field is whether it can be written into, not its role (a web page is not one; on Windows a writable cell is); `set_value` is not asked before it writes; `browser.do` asks for a character, Delete or Backspace outside a text field. Not compiled. (audit 022-3)
+- Security: outside a text field `screen.act` asks for a letter or digit (a button mnemonic) and for Delete and Backspace; `browser.do` asks for Alt chords. Not compiled. (audit 022-3)
+- Security: `screen.act` reads `keys` with the parser that sends them (`space+shift` is Space), asks for Command, Control, Alt and Windows-key shortcuts outside moving, selecting, copy, paste, find and undo, writes text for a named text field without asking, and reads the focus again just before keys are posted. Not compiled. (audit 022-3)
+- Breaking: `browser_tools::Intent::Press` has the field `in_text_field`; a Space anywhere else is asked. Not compiled. (audit 022-3)
+- Security: `screen.act` judges Space, Return and their chords, also inside typed text and `set_value`, on the control that has the focus when they are sent, not the one of the snapshot: a Tab and then a Space no longer presses Send or Delete without the approval. A focus that cannot be read, or that an earlier key of the same call can move, is asked. Not compiled. (audit 022-3)
+- Fix: `term.stop`, the idle expiry and switching terminals off stop a program that never reads its input while a write to it waits. They waited for that write, which could end only with the program, and the stuck expiry then stopped no other session either. Not compiled. (audit 042-3)
+- Security: `google.mail_list`, `google.mail_read` and `google.calendar_list` mask secrets as the other tools do, and in a mail also a sign-in code; the answers gain `redactions`. `files.info` gives no `sha256` for a file that holds what looks like a secret and says so in `sha256Withheld`; it still gives size and time. Not compiled.
+- Additive, written, not compiled: feature `engine-door` (`engine_door`: `Door`, `RecoverySurfaces`, `take_settings`), `approvals::{item_digest, pending_rows, is_agent_client, withdraw_agent_requests, decline_held, local_proof}` and `unlock::recover_security`.
+- Additive, written, not compiled: owner approval list, answer, revoke and check in `approvals` (`owner_list`, `owner_answer`, `owner_revoke`, `owner_check`).
+- Additive: `cli` (files, docs, chat read and act command words) and `agent_tools` (routing of memory, Google and page-read tools); written, not compiled.
+- Additive, moved from an app, written, not compiled: `agent_secrets::entry` (a login, one-time code or card from the system prompt to the engine), `approvals::ShownRequest`, and `OwnerChannel::{send, run}` with `HubHost` and `HubWords`. Written, not compiled.
+- Security: a secret is masked whatever part of it a caller asks for. `files.read` (bytes and lines), `files.info` `tail`, `files.find` in content mode, `docs.read`, `term.*` output for the gateway, `chat_term_read` and the edit hint of `files.patch` looked at the returned part only, so a window that began inside a key returned the rest of it. A window that is not UTF-8 is masked before it becomes base64. A content search and the match of a `files.patch` edit no longer confirm a guess at a secret; an edit whose `old` touches one is `edit_not_found`. `term.read` with a cursor past the end returns nothing instead of failing. With `~/.config` or `~/.cargo` approved, the `gh`, `gcloud` and Cargo credentials in it stay refused (`sensitive_path`). The answers keep their fields. Written, not run.
+- `chat_phone::PhoneChat` (a paired phone's chats) and `screen::spot_call`, from the app; written, not compiled.
+- Additive, from a host: `agent_run` (feature `agent-run`), the tool-using agent runner behind `AgentRunHost`. Written, not compiled.
+- Additive, from a host: `agent_catalog` (the tools an agent run is offered, their schemas, owner switches and no-effect codes) and `agent_effects` (feature `agent-effects`). Written, not compiled.
+- Security: the never-typed and never-read rules are now `rightkit_automation::sensitive`, replacing a stale copy. Unspaced Social Security, Social Insurance and Aadhaar numbers are refused; so is any other nine-digit number that could be a Social Security number. "Meeting at 10:30 on Friday" is no longer read as a tax ID. Now allowed: a 4-4-4 number that fails the Aadhaar checksum, and a PAN split apart or joined to other letters.
 - **Breaking:** the public API carries `rightkit-google-identity` 0.4 (`Home`) and `rightkit-google-apis` 0.3 (`WritePolicy::limits`). The gateway reads the name a host sets on `rightkit-chat-bridge` 0.3; a name set on 0.2 is not seen.
 - Additive: `owner_settings` carries the hub's end of the owner channel, moved from an app: `hub_route`, `OwnerChannel`, `queued_hub_command`, `hub_result_wait` and `take_hub_result`. Requires `rightkit-wait`. Not compiled.
 - `safetyRecheck` and `workLinks` are owner-only settings (`PROTECTED_KEYS`).

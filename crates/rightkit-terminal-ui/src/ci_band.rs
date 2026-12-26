@@ -32,10 +32,14 @@ impl CheckSummary {
     }
 }
 
-/// Parse a GitHub `check-runs` response body. Unparseable bodies yield None.
+/// Parse a GitHub `check-runs` response body. Unparseable bodies and a list with no run yield None:
+/// no check is not a passing one.
 pub fn parse_check_runs(body: &str) -> Option<CheckSummary> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let runs = v.get("check_runs")?.as_array()?;
+    if runs.is_empty() {
+        return None;
+    }
     let mut s = CheckSummary {
         passed: 0,
         failed: 0,
@@ -146,5 +150,13 @@ mod tests {
             ..Default::default()
         };
         assert!(flat(&band.line().unwrap()).starts_with("dev  no PR  checks passing"));
+    }
+}
+
+#[cfg(test)]
+mod no_checks_tests {
+    #[test]
+    fn an_empty_list_of_checks_is_not_passing() {
+        assert_eq!(super::parse_check_runs(r#"{"check_runs":[]}"#), None);
     }
 }

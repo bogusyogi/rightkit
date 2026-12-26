@@ -251,7 +251,6 @@ fn scan_file(
     }
     let global_focus_restore = text.to_ascii_lowercase().contains(":focus")
         && (text.to_ascii_lowercase().contains("box-shadow:")
-            || text.to_ascii_lowercase().contains("border:")
             || text.to_ascii_lowercase().contains("outline:")
                 && !text.to_ascii_lowercase().contains("outline: none"));
     for needle in [
@@ -262,7 +261,16 @@ fn scan_file(
         "outline:0",
     ] {
         for offset in occurrences_ascii_case_insensitive(text, needle) {
-            let window = &text[offset.saturating_sub(400)..text.len().min(offset + 400)];
+            // Both ends moved to the edge of a letter.
+            let mut from = offset.saturating_sub(400);
+            while !text.is_char_boundary(from) {
+                from -= 1;
+            }
+            let mut to = text.len().min(offset + 400);
+            while !text.is_char_boundary(to) {
+                to += 1;
+            }
+            let window = &text[from..to];
             let local_restore = has_ascii_case_insensitive(window, "focus:ring")
                 || has_ascii_case_insensitive(window, "focus:shadow")
                 || has_ascii_case_insensitive(window, "focus-visible:ring")
@@ -373,6 +381,33 @@ mod tests {
         let mut locations = BTreeMap::new();
         scan_file("fixture.tsx", text, &mut findings, &mut locations);
         (findings, locations)
+    }
+
+    fn found(findings: &[FindingRef], rule: &str, line: usize) -> bool {
+        // An id is a digest of the rule, the file and the line.
+        let wanted = finding(rule, "error", "fixture.tsx", line).id;
+        findings.iter().any(|item| item.id == wanted)
+    }
+
+    #[test]
+    fn a_window_that_would_cut_a_letter_does_not_crash() {
+        // 400 bytes before the match fall inside the two bytes of "é".
+        let text = format!("é{}outline-none", "x".repeat(399));
+        let (findings, _) = findings_for(&text);
+        assert!(
+            found(&findings, "a11y.focus-outline-removed", 1),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn a_border_rule_elsewhere_does_not_restore_the_focus_frame() {
+        let text = "a:focus { color: red; }\nimg { border: none; }\nbutton { outline: none; }\n";
+        let (findings, _) = findings_for(text);
+        assert!(
+            found(&findings, "a11y.focus-outline-removed", 3),
+            "{findings:?}"
+        );
     }
 
     #[test]

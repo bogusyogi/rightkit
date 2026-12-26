@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { elementRect, Kbd } from "./react.js";
+import { elementRect, Kbd, Wordmark } from "./react.js";
+
+test("Wordmark is an image named by the host that draws the host's outlines", () => {
+  const rendered = Wordmark({ name: "Product", viewBox: "0 -870 2000 1000", width: "2em", height: "1em", paths: ["M0 0H1Z"], accentPaths: ["M2 0H3Z"], accent: "var(--brand)" }) as any;
+  assert.equal(rendered.props.role, "img");
+  assert.equal(rendered.props["aria-label"], "Product");
+  assert.deepEqual(rendered.props.style, { display: "block", width: "2em", height: "1em" });
+  const [ink, accent] = rendered.props.children;
+  assert.deepEqual(ink.props.children.map((child: any) => child.props.d), ["M0 0H1Z"]);
+  assert.deepEqual(accent.props.style, { fill: "var(--brand)" });
+  assert.deepEqual(accent.props.children.map((child: any) => child.props.d), ["M2 0H3Z"]);
+});
 
 test("Kbd renders one kbd per key and reads the chord aloud, with an app override", () => {
   const rendered = Kbd({ chord: "mod+space", platform: "macos", gap: 6 }) as any;

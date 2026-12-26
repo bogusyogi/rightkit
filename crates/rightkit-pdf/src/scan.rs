@@ -376,7 +376,7 @@ pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> [f64; 4] {
 }
 
 pub(crate) fn page_id_of(doc: &Document, page: u32) -> Result<ObjectId, RasterError> {
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(doc) {
         return Err(RasterError::Encrypted);
     }
     doc.get_pages()
@@ -431,7 +431,7 @@ pub fn classify_page(bytes: &[u8], page: u32) -> Result<PageProfile, RasterError
 /// read is skipped.
 pub fn scanned_pages(bytes: &[u8]) -> Result<Vec<u32>, RasterError> {
     let doc = load_pdf(bytes).map_err(|_| RasterError::Malformed)?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(RasterError::Encrypted);
     }
     let numbers: Vec<u32> = doc.get_pages().keys().copied().collect();

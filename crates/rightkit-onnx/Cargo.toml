@@ -90,7 +90,7 @@ ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, fea
 
 [target.'cfg(target_os = "windows")'.dependencies]
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "api-24", "load-dynamic", "directml"] }
-windows-sys = { version = "0.61.2", features = ["Win32_System_SystemInformation"] }
+windows-sys = { workspace = true }
 
 [[bin]]
 name = "rightkit-onnx-provision"
@@ -115,6 +115,14 @@ holds = ["memory", "thread"]
 scale = "the one process-wide ONNX Runtime environment: the loaded runtime library and, when a shared pool is requested, one global intra and inter-op thread pool sized by the caller; built on first use, never rebuilt"
 release = "process exit (ONNX Runtime allows one environment per process and a dropped one cannot be rebuilt, so it is never dropped)"
 static_note = "ENVIRONMENT is one OnceLock holding the single ORT environment handle and PENDING is one Mutex<Option<options>> holding a small options struct until it is built: neither is a collection and neither grows; sessions built from the environment are released by their own Drop"
+
+[[package.metadata.rightkit.resources]]
+api = "bind_app_runtime"
+file = "src/app_runtime.rs"
+holds = ["memory"]
+scale = "one Option<PathBuf> naming the runtime library this app ships, once bound; a few hundred bytes"
+release = "process exit"
+static_note = "BOUND is one Mutex<Option<PathBuf>> set on the first successful bind; it holds no thread and cannot grow"
 
 [[package.metadata.rightkit.resources]]
 api = "configured_runtime"

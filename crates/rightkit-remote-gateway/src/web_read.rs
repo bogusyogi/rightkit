@@ -158,15 +158,18 @@ pub fn read(config: &ReadConfig<'_>, args: &Value) -> Result<Value> {
 /// The host of an `https` address that names a host (lower case), or `None` for anything else: a
 /// plain `http` address, an IP address, a port, sign-in text before an `@`.
 fn https_host(url: &str) -> Option<String> {
-    let rest = url
+    if !url
         .get(..8)
-        .filter(|p| p.eq_ignore_ascii_case("https://"))
-        .map(|_| &url[8..])?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.contains(['@', ':']) {
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         return None;
     }
-    clean_site(authority)
+    // The host as the client reads it; userinfo and any port but 443 are refused.
+    let target = rightkit_http::parse_url_target(url).ok()?;
+    if target.has_userinfo() || target.port() != 443 {
+        return None;
+    }
+    clean_site(target.host())
 }
 
 /// The owner's standing grant for reading this host, or the request for one.

@@ -50,8 +50,14 @@ pub(crate) fn validate_url(url: &str) -> Result<(), String> {
             "request URL contains whitespace, control characters or a backslash".to_string(),
         );
     }
-    let path = rest.split(['?', '#']).next().unwrap_or("");
-    if path.is_empty() || path.split('/').any(|segment| segment == "..") || url.contains('#') {
+    // The path as the transport sends it: `%2e%2e` is a dot segment too.
+    let inside = !rest.split(['?', '#']).next().unwrap_or("").is_empty()
+        && rightkit_http::parse_url_target(url).is_ok_and(|target| {
+            target
+                .path_segments()
+                .is_some_and(|segments| segments.first().is_some_and(|s| s == "v1"))
+        });
+    if !inside || url.contains('#') {
         return Err("request URL has an invalid path".to_string());
     }
     Ok(())
@@ -180,6 +186,9 @@ mod tests {
         assert!(validate_url(&api("/admin")).is_err());
         assert!(validate_url(&api("/v1/")).is_err());
         assert!(validate_url(&api("/v1/../admin")).is_err());
+        for path in ["/v1/%2e%2e/admin", "/v1/%2E%2E/admin", "/v1/..%2Fadmin"] {
+            assert!(validate_url(&api(path)).is_err(), "{path}");
+        }
         assert!(validate_url(&api("/v1/a\\..\\b")).is_err());
         assert!(validate_url(&api("/v1/license/activate\n")).is_err());
         assert!(validate_url(&api("/v1/x#frag")).is_err());

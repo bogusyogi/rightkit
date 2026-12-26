@@ -210,7 +210,10 @@ export function frozenContentProblems({ pairs, beforeRoot = "", afterRoot = "", 
     if (!isPublished(now.name, now.version)) continue;
     // Both revisions' globs: a file the old package carried and the new one drops changes the package too.
     const globs = [packageGlobs(pair.before), packageGlobs(pair.after)];
-    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g)) && changedBeyondTests(rel, pair.read, pair.sources)).sort();
+    // pair.files is already a Git content/mode delta. Only Rust files and
+    // Cargo.toml can have test-only edits; do not decode other packaged bytes.
+    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g))
+      && ((rel !== "Cargo.toml" && !rel.endsWith(".rs")) || changedBeyondTests(rel, pair.read, pair.sources))).sort();
     if (files.length) out.push({ kind: "contents", dir, crate: now.name, version: now.version, was: was.version, files });
   }
   return out;

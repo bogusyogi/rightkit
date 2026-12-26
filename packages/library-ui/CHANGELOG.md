@@ -1,7 +1,42 @@
 # Changelog
 
+## 0.4.0 (unpublished)
+- Fix: the sign-in hook offered cookie import for every platform and the engine refuses all but Instagram. `useJobSignIn` returns `canImportCookies`; show the import controls on it. Written, not compiled.
+- `STANDARD_DELIVERY_WIRE`: the delivery store's wire values. Moved from a host app; additive. Written, not compiled.
+- Fix: `useHistoryStats` returned a new object on every render; it now returns the same one until a reading or the known term count changes. Not compiled.
+- `./queue`: `videoQualityOptions`, `accountState`, `speechRuntimeState`, `failedOf`, `fileBadgeCode`, `ingestDoctorChecks`, `INGEST_UPDATE_COMMANDS`, `INGEST_REQUEST_COMMAND`, `useDropOverlayVisible`; `usePasteBarController` returns `submitOrPick` and `onDraftKeyDown`; `useTranscriptDetailController` returns `seek`, `handleOpenTarget` and `handleRevealTarget`. Main entry: `findKeyDown`, `findPosition`. Rules moved from a host app; additive. Written, not compiled.
+- `appFilterOption`, `deliveryExportRow`, and an optional known term count on `useHistoryStats`. Rules moved from a host app; additive. Not compiled.
+- `./queue`: `openJobSignIn`, `entitledAction`, `truncatedAtMinutes`, `historyEmptyReason`, `loadedRowsNotice` and `HISTORY_PAGE_SIZE`. Rules moved from a host app; additive. Written, not compiled.
+- **Breaking**: `./tauri` no longer has `tauriLibrarySource`, `LIBRARY_SORT_VARIANTS`, `TauriLibraryCommands` or `TauriLibraryOptions`: it named one app's commands and no app imports it. Written, not compiled.
+- `findLines` (main entry); `./queue`: `HISTORY_KIND_FILTERS`, `HISTORY_CATEGORY_FILTERS`, `HISTORY_SOURCE_FILTERS`, `HISTORY_SORTS`, `SIGN_IN_BROWSERS` and `SignInBrowser`. Rules and values a host's own screens repeated. Additive. Written, not compiled.
+- **Breaking**: no screens, styles or icons are left; each host draws its own. Written, not compiled.
+  - Removed from the main entry: `LibraryScreen`, `LibraryRows`, `LibraryToolbar`, `LibraryActionsLine`, `LibraryConfirmDialog`, `LibraryRowView`, `LibraryNotice`, `LibraryContext`, `useLibraryContext`, `useLibraryButton`, `DEFAULT_LIBRARY_LABELS`, `RecoveryBanner`, `OriginIcon`, `LibraryReader`, `DetailShell`, `BackButton`, `TabButton`, `MediaPlayer`, `FindBar`, `TranscriptBody`, `CarouselLayout`, `ImageGrid`, the props and option types of these, and the class strings `rowActionChip`, `filterControl`, `badgeClass`, `emptyClass`, `surfaceClass` and `rowInputClass`.
+  - New: `useLibraryActions`, what the removed list did with its rows (copy, correct, delete one, selected or every match, keep-period with its confirmation and rollback, export, origin filter options), with `LibraryActionMessages`, `LibraryOriginFilter` and `LibraryFilterOption`. It holds no words: the host passes every sentence. The text of an exported selection keeps its own headings.
+  - New export: `availableViews`, the views a detail has content for.
+  - Dependencies dropped: `@phosphor-icons/react`, `@rightkit/doc-render`, `lucide-react`.
+  - Removed export: `./styles.css`.
+  - Kept: `useOriginIcon`, `countWords`, `readingMinutes`, `textForTab`, `splitSlideText`, `DetailTab`, every list hook and helper, the find rules, and all of `./queue`, `./delivery`, `./host` and `./tauri`.
+
 ## 0.3.0 (unpublished; 0.2.7 was never published)
+- `useRecentDashboard` option `wordsSince`: the host counts the words of the week in its store, so "this week" and the time saved are no longer short past the recent rows. Without the option nothing changes. Additive. Not compiled.
+- `useRecentRowActions` returns `canSaveEdit`. Additive. Not compiled.
+- `useHistoryStats`, `useHistoryChanges`, `createHistoryExport`, and `showsOriginal` / `shownText` from `useDeliveryHistory`. Moved from an app; additive. Written, not compiled.
+- A save that works clears the error of the one that failed before it. Not compiled.
+- A row is listed once when new rows arrive between two pages of the list. Not compiled.
+- `useHistoryLibrary`: the total goes down when records are deleted. Not compiled.
+- A transcript that cannot be saved as a file now shows the error; it used to say nothing. New option `saveFailedMessage`. Not compiled.
+- A refresh of the list reads as many rows as were loaded, not only the first page, so selected rows stay and Export writes all of them. Not compiled.
+- "Load more" no longer stays on "Loading" after the list refreshed while it was reading. Not compiled.
+- **Breaking**, fix: a shorter "Keep" asks first, with the number of rows it deletes. `LibraryRetention.set` takes `mayDelete` and resolves a `LibraryRetentionChange`.
+- Fix: when deleting the old rows fails, "Keep" shows the period the host has stored.
+- `useHistoryLibrary`: holding Delete or Backspace no longer confirms its own question and deletes the selected records. Each step needs a press of its own.
+- `useHistoryLibrary`: load, delete and export errors read as text, not as `[object Object]`.
+- "Delete all" leaves the rows of a source that is unchecked. They were hidden, but were deleted with the rest.
+- `./queue`: "Retry all" shows the jobs the backend accepted when it refused the rest. They take the place of their own failed rows; a refused job keeps its row and its reason.
+- `useTranscriptDetailController` option `initialShowTimestamps`, `timestampsAtStart` and `copyFormatFor`: the reader's timestamp preferences reach a record as it loads and when it is copied. Without the option nothing changes. `usePasteBarController` takes over a changed `defaults` value at once; it used to keep the first one. Additive.
+- `CategoryFilter` includes `other`, the category that `categoryForKind` gives an unknown source. Additive.
 - `useFileTranscription` option `initialPath`: transcribes that file when the screen opens. Additive.
+- `./queue`: `createIngestClients`, every client of the queue, reader and player over the commands of `rightkit-ingest-tauri`, with `INGEST_SETTINGS_COMMANDS`, `INGEST_SETTINGS_CONFLICT` and `INGEST_AUTH_COMMANDS`; `jobStatusText`, `engineText` and `sourceName`, the state and source rules over the host's words; `activeJobCount`, `isVideoQualityAllowed`, `MEDIA_MODES`, `VIDEO_QUALITIES`, `AUDIO_QUALITIES`; `transcriptViewState` gives `canCopy`, `canSaveAs`, `canOpenSource`, `fileTarget` and `canRerun`. Moved from an app. Additive.
 - `./queue`: `allowedVideoQuality`, `isSignedIn`, `sourceRowLine`, `canRetryJob`, `retryJob`, `transcriptViewState`, `hasUrlScheme`, and `linkCount` from `usePasteBarController`: rules a host's own screens repeated. Additive.
 - `useQueueController`: `transcribeSaved` (new `QueueClient.transcribeSavedMedia`) starts a transcription of a saved download, ignores a second call while one is being submitted, and replaces that download's failed attempts. The queue store owns the attempts, so Remove, Clear and retry-all work on them; `retryJob` and retry-all retry on the download. `useWorkspaceController` takes `transcribeSaved`; a finished download can be transcribed while it is still listed as a queue job, a finished attempt gets no row of its own, and a history reload keeps the pages that were loaded. `transcriptViewState` gives `canTranscribe`, false for saved images.
 - `./delivery`: the delivery row rules without the screens, `plainAppName`, date ranges, day groups, export text and `useDeliveryHistory` for a host that draws its own history. Moved from an app. Additive.

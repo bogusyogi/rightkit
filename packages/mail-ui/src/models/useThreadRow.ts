@@ -118,5 +118,7 @@ export function useThreadRow(t: Thread, { labelNameOf, onOpenAttachment, opening
     },
     /** For the checkbox, star and attachment controls, so their keys never open the row. */
     stopKeys: (e: KeyboardEvent) => e.stopPropagation(),
+    /** For the zone around those controls, so a click beside one does not open the row. */
+    stopClicks: (e: MouseEvent) => e.stopPropagation(),
   };
 }

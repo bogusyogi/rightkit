@@ -171,10 +171,13 @@ pub(crate) fn build_session_tool_registry_for_plugins(
                 .any(|tool| tool == "memory_save"),
         };
         if allowed {
-            registry.register(Box::new(crate::memory_save_tool::MemorySaveTool::new(
-                backend,
-                workspace_root,
-            )));
+            // This host keeps no provenance table (contract rules 16 and 45).
+            registry.register(Box::new(
+                rightkit_memory_client::memory_save_tool::MemorySaveTool::without_provenance(
+                    backend,
+                    workspace_root,
+                ),
+            ));
         }
     }
 

@@ -69,6 +69,13 @@ pub fn dismiss_overlay(set_holds: impl FnOnce(bool), close: impl FnOnce(u64)) {
     close(generation);
 }
 
+/// [`dismiss_overlay`] for a native panel's card, logged as `pill_clipboard_dismiss`
+/// (`path=native`).
+pub fn dismiss_panel(log: Sink, close: impl FnOnce(u64)) {
+    dismiss_overlay(|_| {}, close);
+    log("pill_clipboard_dismiss", "path=native");
+}
+
 /// The pill dismissed the card made by the show with `generation` (click outside, the card's own
 /// close): `release` runs only while that card is still the newest request
 /// (`clip_override::clear_if_current` compares under the slot's lock, and an unreadable slot
@@ -196,6 +203,23 @@ pub fn dismissed_by_view(log: Sink, generation: u64) {
     );
 }
 
+/// A request for the recent-transcripts card: log it (`pill_clipboard_action`
+/// `action=open_requested`), pass the host's `gate`, then [`toggle_card`]. `open` is read only
+/// after the gate passed.
+pub fn request_card(
+    log: Sink,
+    gate: impl FnOnce() -> Result<(), String>,
+    open: impl FnOnce() -> bool,
+    dismiss: impl FnOnce() -> Result<(), String>,
+    dismiss_hint: impl FnOnce() -> Result<(), String>,
+    show: impl FnOnce() -> Result<(), String>,
+    code: impl Fn(&str) -> &'static str,
+) -> Result<(), String> {
+    log("pill_clipboard_action", "action=open_requested");
+    gate()?;
+    toggle_card(log, open(), dismiss, dismiss_hint, show, code)
+}
+
 /// The user asked for the recent-transcripts card: close it when it is open, else dismiss the hint
 /// card and show it. A failed hint dismissal is logged and does not stop the show. `code` names an
 /// error for the log; the error text itself is never logged.
@@ -276,5 +300,58 @@ mod toggle_tests {
             run(false, Err("stuck".to_string())),
             (vec!["hint", "show"], refused)
         );
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::request_card;
+    use std::cell::RefCell;
+
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    fn record(event: &str, detail: &str) {
+        LOG.lock().unwrap().push(format!("{event} {detail}"));
+    }
+
+    fn run(gate: Result<(), String>) -> (Vec<&'static str>, Result<(), String>) {
+        let calls = RefCell::new(Vec::new());
+        let result = request_card(
+            record,
+            || {
+                calls.borrow_mut().push("gate");
+                gate
+            },
+            || {
+                calls.borrow_mut().push("open");
+                false
+            },
+            || {
+                calls.borrow_mut().push("dismiss");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("hint");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("show");
+                Ok(())
+            },
+            |_| "unused",
+        );
+        (calls.into_inner(), result)
+    }
+
+    // One test, since the sink is a plain function writing to one log.
+    #[test]
+    fn a_request_is_logged_and_passes_the_gate_before_anything_reads_the_card() {
+        let refused = Err("locked".to_string());
+        assert_eq!(run(refused.clone()), (vec!["gate"], refused));
+        assert_eq!(
+            *LOG.lock().unwrap(),
+            vec!["pill_clipboard_action action=open_requested".to_string()]
+        );
+        assert_eq!(run(Ok(())), (vec!["gate", "open", "hint", "show"], Ok(())));
     }
 }

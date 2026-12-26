@@ -23,14 +23,14 @@ sha2 = { version = "0.11" }
 hex = { version = "0.4.3" }
 regex = { version = "1.13.1" }
 thiserror = { version = "2.0.20" }
-tokio = { version = "1.53.3", features = ["full"] }
+tokio = { workspace = true }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 toml = { version = "1.1", optional = true }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto", optional = true }
 rightkit-agent-engine-tasks = { version = "0.4.0", path = "../rightkit-agent-engine-tasks", optional = true }
 rightkit-cache = { version = "0.2.3", path = "../rightkit-cache", optional = true }
 rightkit-agent-engine-protocol = { version = "0.5.0", path = "../rightkit-agent-engine-protocol", optional = true }
-rightkit-agent-policy = { version = "0.2.1", path = "../rightkit-agent-policy", optional = true }
+rightkit-agent-policy = { version = "0.2.6", path = "../rightkit-agent-policy", optional = true }
 rightkit-agent-host-traits = { version = "0.1.0", path = "../rightkit-agent-host-traits", optional = true }
 rightkit-llm = { version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers", "agent_router"], optional = true }
 rightkit-repo-graph = { version = "0.5.0", path = "../rightkit-repo-graph", optional = true }
@@ -38,7 +38,7 @@ rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-teleme
 rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", features = ["execution"], optional = true }
 rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools", optional = true }
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"], optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], optional = true }
 rightkit-spend = { version = "0.2.4", path = "../rightkit-spend", optional = true }
 
 [features]
@@ -77,4 +77,4 @@ coding-os-keyring = ["coding", "rightkit-agent-coding-tools/os-keyring", "rightk
 
 [dev-dependencies]
 tempfile = { version = "3" }
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }

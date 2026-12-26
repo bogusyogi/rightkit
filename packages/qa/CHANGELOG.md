@@ -1,13 +1,14 @@
 # Changelog
 
-## 0.7.1 — unpublished
+## 0.8.0 — unpublished
+- **Breaking:** every `ui-checks` helper refuses, by name, what it cannot check: an empty list, a source pattern matching no file, a missing stylesheet, palette file or blocking prompt, a contrast pair no theme defines, an orphan entry or baseline name that is no tracked module, and a markup surface or check with nothing to find. Leaving `blockingPrompts` or `baseline` out still means none.
 - Removed: the iPhone device and screenshot evidence checks (`parseIosDevices`, `iosDeviceReadiness`, `findIosDevice`, `selectOneIosDevice`, `checkScreenshotEvidence`) moved to the Go kit, `qa/go/ios`.
 - Added: `test/page-probe.test.mjs`, run by the package test script: the control door's page probe in a real Chrome, with the names of masked fields.
 - Depends on `@rightkit/qa-chrome` 0.2.0: `launchChromeForTesting` takes `windowsHide` and `userDataDir`, `closeChromeGracefully` takes `keepProfile`; defaults are unchanged.
 
 - Removed before any release: `@rightkit/qa/scenario` (`runScenarios`, `check`, `interpolate`, `Session`, `StepsHost`, `Ui`, `UserActive`). Write journeys as Go tests on the Go module `qa/go`: `owner` drives the app and `stepplugin` carries the shared steps. The TOML runner around them, its `expect` conditions and `ui_assert_ax` have no function there: a Go test states them itself.
-- `rightkit-qa-mac-associations`: a macOS file association matrix driven by `--config`.
-- Added: `runBrowserJourneys({ journeys, filter, startServer, launchBrowser, pageUrl, viewport?, outDir, coverage, label, log? })` returns `{ ok, results, chromeReceipt, devLeftover, outDir }`. It is the run loop of an app's journeys script, moved here unchanged in behaviour: one page per journey, console errors and uncaught exceptions fail a journey, failure state capture, page, session, browser and server teardown each reported, leftover processes fail the run, `results.json` written in every case including setup failure, and an unknown filter throws before anything starts. The caller passes the server and browser starters and sets the exit code from `ok`; this module does not import `@rightkit/qa-chrome`.
+- Removed before any release: the `rightkit-qa-mac-associations` command, a macOS file association matrix. No app used it.
+- Removed before any release: `runBrowserJourneys` and its types (`BrowserJourney`, `BrowserHandle`, `BrowserJourneyLog`, `BrowserJourneyResult`, `RunBrowserJourneysOptions`, `BrowserJourneysRun`). No app used them; write journeys as Go tests on the Go module `qa/go`.
 - Added: `viteDevServerOptions({ root, env?, portFloor?, readinessPaths, totalTimeoutMs, ...extra })`, the `startDevServer` options for a Vite bin on loopback with a strict port.
 ## 0.7.1
 

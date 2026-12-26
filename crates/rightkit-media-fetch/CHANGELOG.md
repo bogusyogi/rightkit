@@ -2,7 +2,15 @@
 
 ## 0.3.0 (unpublished)
 
+- Fixed, not compiled: the Instagram scrape opens the browser with the profile it is given. The profile was ignored, so a post behind the sign-in asked for the sign-in every time.
+- Fixed, not compiled: reading an X post no longer panics on a page with non-ASCII text at the edge of the searched part or after a backslash.
+- Fixed, not compiled: an Instagram original that is a PNG no longer deletes itself after its download.
+- Fixed, not compiled: `slide_folder::SlideFolder` saves a post's images in a folder beside the earlier one and swaps it in when they are complete. A run that fails or is cancelled, also after the swap, leaves the earlier images; files the user added or changed stay, and so do the images of a folder saved before folders had a record. One run at a time works on a post, also across processes. **Breaking:** it replaces `extraction::SlideDirGuard`, and `carousel::scrape_carousel*_cancelable` write into the existing folder they are given.
+- yt-dlp ends with the process that started it, also when that process is killed or quits without cleaning up (macOS and Linux; Windows already did).
+- The crate compiles again: the download progress callback passes the host's sentences (two merged changes disagreed).
 - **Breaking:** the host supplies the sentences the user reads (`text::FetchText`). `ExtractionError::{unsupported, needs_auth}`, `images_unsupported`, `reject_images_for_media`, `carousel_text_gate`, `carousel_err`, `auth_required_error`, `social_error` and `protocol::validate_media_spec` take it, `BatchContext` holds it in place of `product`, and `publish_staged_media` takes the sentence for a file in use. `ScrapeErr` has a new variant, `Unavailable`; `ListErr` has `NotAProfile` and `Unavailable`, `PlaylistErr` has `NotAPlaylist`.
+- `extraction::publish_staged_media` never overwrites a backup an earlier run could not put back.
+- `extraction::publish_staged_media` retries putting a replaced file back, and when that fails its error names where the backup is. **Breaking:** `PublishedMedia::rollback` returns a `Result`.
 
 ## 0.2.1
 

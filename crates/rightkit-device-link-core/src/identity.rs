@@ -46,19 +46,50 @@ impl OsKeyVault {
     }
 }
 
-impl KeyVault for OsKeyVault {
-    fn load_or_create_seed(&self) -> Result<[u8; 32], LinkError> {
+impl OsKeyVault {
+    fn seed(&self) -> Result<[u8; 32], rightkit_credentials::Error> {
         // `get_or_create_key` mints only on an authoritative "absent" and adopts the winner
         // of a concurrent create. The stored text is random; the seed is its domain-separated
         // SHA-256 so the key is a fixed 32 bytes whatever the text encoding.
-        let (secret, _created) = self
-            .store
-            .get_or_create_key(SEED_ACCOUNT, 32)
-            .map_err(|e| LinkError::Vault(e.to_string()))?;
+        let (secret, _created) = self.store.get_or_create_key(SEED_ACCOUNT, 32)?;
         let mut input = SEED_DOMAIN.to_vec();
         input.extend_from_slice(secret.expose_bytes());
         Ok(sha256(&input))
     }
+}
+
+impl KeyVault for OsKeyVault {
+    fn load_or_create_seed(&self) -> Result<[u8; 32], LinkError> {
+        self.seed().map_err(|e| LinkError::Vault(e.to_string()))
+    }
+}
+
+/// Which identity a Linux host has: the credential store's answer (`None`: the store could not be
+/// opened), or the file's when this host has no store. A store that exists and fails gives its
+/// error, and so does one that answered before (`marker`): a new identity would end every pairing.
+#[cfg(any(target_os = "linux", test))]
+fn store_or_file(
+    store: Option<Result<[u8; 32], rightkit_credentials::Error>>,
+    marker: &std::path::Path,
+    file: impl FnOnce() -> Result<[u8; 32], LinkError>,
+) -> Result<[u8; 32], LinkError> {
+    let why = match store {
+        Some(Ok(seed)) => {
+            // Without the marker a later failure looks like a host that never had a store.
+            std::fs::write(marker, b"")
+                .map_err(|e| LinkError::Vault(format!("identity marker: {e}")))?;
+            return Ok(seed);
+        }
+        Some(Err(rightkit_credentials::Error::Unavailable(why))) => why,
+        None => "the credential store could not be opened".to_string(),
+        Some(Err(error)) => return Err(LinkError::Vault(error.to_string())),
+    };
+    if marker.exists() {
+        return Err(LinkError::Vault(format!(
+            "this device's identity is in the credential store, which does not answer: {why}"
+        )));
+    }
+    file()
 }
 
 /// The identity seed in an owner-only file, for a headless Linux host with no Secret Service
@@ -119,6 +150,7 @@ pub fn open_vault(
         }
         Ok(Box::new(LinuxVault {
             os: OsKeyVault::open(service).ok(),
+            marker: private_dir.join("device-link-identity.in-keyring"),
             file,
         }))
     }
@@ -130,18 +162,15 @@ pub fn open_vault(
 #[cfg(target_os = "linux")]
 struct LinuxVault {
     os: Option<OsKeyVault>,
+    marker: std::path::PathBuf,
     file: FileKeyVault,
 }
 
 #[cfg(target_os = "linux")]
 impl KeyVault for LinuxVault {
     fn load_or_create_seed(&self) -> Result<[u8; 32], LinkError> {
-        if let Some(os) = &self.os
-            && let Ok(seed) = os.load_or_create_seed()
-        {
-            return Ok(seed);
-        }
-        self.file.load_or_create_seed()
+        let store = self.os.as_ref().map(OsKeyVault::seed);
+        store_or_file(store, &self.marker, || self.file.load_or_create_seed())
     }
 }
 
@@ -215,4 +244,39 @@ pub(crate) fn verify(
     ed25519_verify(public_key, signing_input, signature)
         .then_some(())
         .ok_or(LinkError::SignatureInvalid)
+}
+
+#[cfg(test)]
+mod keyring_choice_tests {
+    use std::cell::Cell;
+
+    use rightkit_credentials::Error;
+
+    use super::store_or_file;
+
+    #[test]
+    fn a_keyring_that_fails_once_gives_an_error_and_no_file_identity() {
+        let dir = crate::test_support::temp_dir();
+        let marker = dir.join("in-keyring");
+        let minted = Cell::new(false);
+        let file = || {
+            minted.set(true);
+            Ok([1; 32])
+        };
+        let gone = || Some(Err(Error::Unavailable("no session bus".into())));
+
+        let locked = Some(Err(Error::InteractionRequired));
+        assert!(store_or_file(locked, &marker, file).is_err());
+        assert_eq!(
+            store_or_file(Some(Ok([2; 32])), &marker, file).unwrap(),
+            [2; 32]
+        );
+        assert!(store_or_file(gone(), &marker, file).is_err());
+        assert!(store_or_file(None, &marker, file).is_err());
+        assert!(!minted.get());
+
+        // A host that never had a keyring keeps its file.
+        let fresh = dir.join("never");
+        assert_eq!(store_or_file(gone(), &fresh, file).unwrap(), [1; 32]);
+    }
 }

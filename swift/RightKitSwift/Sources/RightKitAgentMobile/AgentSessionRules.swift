@@ -1,4 +1,5 @@
 import Foundation
+import RightKitAgentClient
 import RightKitFS
 import RightKitStore
 
@@ -83,9 +84,14 @@ public enum AgentAttachmentImport {
 }
 
 extension LocalWorkspaceStore {
+    /// Every workspace except the one holding general chats.
+    public func projects(excludingSource source: String) -> [LocalWorkspace] {
+        workspaces.filter { $0.source != source }
+    }
+
     /// The workspace a link names, by id or else by name; the general chat one is never a link target.
     public func workspace(linkedAs ref: String, excludingSource source: String) -> LocalWorkspace? {
-        let candidates = workspaces.filter { $0.source != source }
+        let candidates = projects(excludingSource: source)
         return candidates.first { $0.id == ref }
             ?? candidates.first { $0.name.caseInsensitiveCompare(ref) == .orderedSame }
     }
@@ -101,13 +107,36 @@ extension LocalWorkspaceStore {
 
 /// The per-turn spend ceiling the person types, kept in user defaults; zero means none.
 public enum AgentRunBudget {
-    public static func ceilingText(forKey key: String, defaults: UserDefaults = .standard) -> String {
+    /// The ceiling in dollars, or nil when none is set.
+    public static func ceiling(forKey key: String, defaults: UserDefaults = .standard) -> Double? {
         let stored = defaults.double(forKey: key)
-        return stored > 0 ? String(stored) : ""
+        return stored > 0 ? stored : nil
+    }
+
+    public static func ceilingText(forKey key: String, defaults: UserDefaults = .standard) -> String {
+        ceiling(forKey: key, defaults: defaults).map { String($0) } ?? ""
     }
 
     public static func setCeiling(_ text: String, forKey key: String, defaults: UserDefaults = .standard) {
         let value = Double(text.trimmingCharacters(in: .whitespaces)) ?? 0
         defaults.set(max(0, value), forKey: key)
+    }
+}
+
+/// What a picked command palette result does: a prompt goes into the draft at once, an action waits for the
+/// palette to close and then runs once.
+public enum AgentPaletteSelection {
+    public static func pick(_ kind: CommandPaletteResultKind, composer: inout String, pendingAction: inout String?) {
+        switch kind {
+        case .insertPrompt(let body): composer = AgentComposerText.appending(body, to: composer)
+        case .action(let id): pendingAction = id
+        case .navigate: break
+        }
+    }
+
+    /// The action to run now that the palette has closed; nil when none was picked.
+    public static func take(_ pendingAction: inout String?) -> String? {
+        defer { pendingAction = nil }
+        return pendingAction
     }
 }

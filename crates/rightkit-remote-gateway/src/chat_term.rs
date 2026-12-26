@@ -35,6 +35,10 @@ mod imp {
 
     /// Most lines of screen history one read returns, and the default.
     const LINES_MAX: u64 = 2000;
+    /// Lines above the returned ones that the redactor looks at: more than any PEM block has.
+    const LINES_ABOVE: u64 = 300;
+    /// Printed by tmux between the two captures.
+    const CAPTURE_MARK: &str = "rightkit-capture-from-here";
     const LINES_DEFAULT: u64 = 200;
     /// Most bytes of screen text returned (the newest).
     const READ_MAX: usize = 64 * 1024;
@@ -243,8 +247,44 @@ mod imp {
         };
         let pane = pane_of(target.pid)?;
         let from = format!("-{lines}");
-        let screen = tmux_run(&["capture-pane", "-p", "-J", "-t", &pane, "-S", &from])?;
-        let (masked, redactions) = redact::redact(&screen);
+        // The lines above are captured too, in the same tmux call, for the redactor: the caller
+        // chooses `lines`, and a secret may begin above them. They are never returned.
+        let (above, last_above) = (
+            format!("-{}", lines + LINES_ABOVE),
+            format!("-{}", lines + 1),
+        );
+        let captured = tmux_run(&[
+            "capture-pane",
+            "-p",
+            "-J",
+            "-t",
+            &pane,
+            "-S",
+            &above,
+            "-E",
+            &last_above,
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            &pane,
+            CAPTURE_MARK,
+            ";",
+            "capture-pane",
+            "-p",
+            "-J",
+            "-t",
+            &pane,
+            "-S",
+            &from,
+        ])?;
+        let mark = format!("{CAPTURE_MARK}\n");
+        let (before, screen) = captured
+            .split_once(&mark)
+            .ok_or_else(|| Refusal::new("read_failed", "the terminal's text could not be read"))?;
+        let all = [before, screen].concat();
+        let (clean, redactions) = redact::redact_window(all.as_bytes(), before.len()..all.len());
+        let masked = redact::into_text(clean);
         // The newest bytes are kept.
         let mut start = masked.len().saturating_sub(READ_MAX);
         while !masked.is_char_boundary(start) {
@@ -264,19 +304,30 @@ mod imp {
         }))
     }
 
+    /// `text` as one `send-keys -l` argument. tmux reads a final `;` as the end of the command unless
+    /// a backslash stands before it, and takes that backslash away.
+    fn literal_argument(text: &str) -> std::borrow::Cow<'_, str> {
+        match text.strip_suffix(';') {
+            Some(head) => format!("{head}\\;").into(),
+            None => text.into(),
+        }
+    }
+
     /// `chat_term_write`. `args`: `chat`, `text` (1 to 1000 characters, no control characters),
     /// `enter` (press Return afterwards), `approval`.
     pub fn write(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> {
         let target = target(settings, origin, args)?;
         let text = match &args["text"] {
             Value::String(t)
-                if !t.is_empty() && t.len() <= WRITE_MAX && !t.chars().any(char::is_control) =>
+                if !t.is_empty()
+                    && t.len() <= WRITE_MAX
+                    && !t.chars().any(approvals::hides_in_display) =>
             {
                 t.as_str()
             }
             _ => {
                 return Err(invalid(format!(
-                    "text is 1 to {WRITE_MAX} bytes with no control characters (no Escape, line breaks or Ctrl keys); use enter to press Return"
+                    "text is 1 to {WRITE_MAX} bytes with no control, invisible or direction-changing characters (no Escape, line breaks or Ctrl keys); use enter to press Return"
                 )));
             }
         };
@@ -335,7 +386,8 @@ mod imp {
                 "the chat's terminal changed after the approval was asked for; nothing was typed",
             ));
         }
-        tmux_run(&["send-keys", "-t", &pane, "-l", "--", text])?;
+        let literal = literal_argument(text);
+        tmux_run(&["send-keys", "-t", &pane, "-l", "--", &literal])?;
         if enter {
             tmux_run(&["send-keys", "-t", &pane, "Enter"])?;
         }
@@ -348,6 +400,19 @@ mod imp {
             "returned": typed,
             "bytes": typed,
         }))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::literal_argument;
+
+        #[test]
+        fn a_final_semicolon_is_typed_not_read_as_a_separator() {
+            assert_eq!(literal_argument("ls;"), r"ls\;");
+            assert_eq!(literal_argument(";"), r"\;");
+            assert_eq!(literal_argument(r"find . \;"), r"find . \\;");
+            assert_eq!(literal_argument("a; b"), "a; b");
+        }
     }
 }
 

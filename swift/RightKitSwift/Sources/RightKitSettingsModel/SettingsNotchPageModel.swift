@@ -8,6 +8,11 @@ public enum SettingsPageRole: Sendable {
     case general, permissions, other
 }
 
+/// What a settings row needs the notch to publish before it shows.
+public enum SettingsRowNeed: Sendable {
+    case value, options, number
+}
+
 /// The state of one settings page over a notch bridge. `Kind` names the host's page and
 /// `Context` is what its catalog is built from.
 @MainActor
@@ -124,7 +129,7 @@ public final class SettingsNotchPageModel<Kind: Sendable, Context: Equatable & S
         }
     }
 
-    public var isWindows: Bool { SettingsPlatform.isWindows || state?.platform == "windows" }
+    public var isWindows: Bool { state?.isWindows ?? SettingsPlatform.isWindows }
 
     public var settings: [String: SettingsJSON] { state?.settings ?? [:] }
 
@@ -141,6 +146,29 @@ public final class SettingsNotchPageModel<Kind: Sendable, Context: Equatable & S
     public func options(_ key: String) -> [String] { state?.options[key] ?? [] }
 
     public func setting(_ key: String) -> HubSetting? { catalog[key] }
+
+    /// The setting of a key the notch publishes with what its row needs; nil hides the row.
+    public func setting(_ key: String, publishing need: SettingsRowNeed) -> HubSetting? {
+        publishes(key, need) ? catalog[key] : nil
+    }
+
+    /// The ids of a list setting that are offered and chosen. A notch that publishes no choice gets
+    /// the defaults, and one that publishes no offer is offered everything.
+    public func offeredChoice(
+        _ all: [String], defaults: [String], chosenKey: String, offeredKey: String
+    ) -> (offered: [String], chosen: [String]) {
+        let offered = SettingsValues.stringArray(settings, offeredKey)
+        return (all.filter { offered?.contains($0) ?? true }, has(chosenKey) ? list(chosenKey) : defaults)
+    }
+
+    /// Asks for a permission: Full Disk Access through the engine, any other through the notch.
+    public func request(_ permission: SettingsPermission, command: String) async {
+        if permission.isFullDiskAccess {
+            await permissions.requestFDA()
+        } else {
+            await send(command, ["id": .string(permission.id)])
+        }
+    }
 
     public func send(_ command: String, _ args: [String: SettingsJSON] = [:]) async {
         var body = args

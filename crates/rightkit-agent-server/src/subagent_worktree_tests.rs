@@ -55,6 +55,22 @@ impl Layout {
         }
     }
 
+    /// The workspaces in which the sandbox lets git make a worktree that is kept, and the others. A
+    /// linked worktree beside its repository needs two writable folders, and on Windows there is one.
+    fn by_sandbox(&self) -> (Vec<&PathBuf>, Vec<&PathBuf>) {
+        if cfg!(windows) {
+            (
+                vec![&self.root, &self.linked],
+                vec![&self.sub, &self.beside],
+            )
+        } else {
+            (
+                vec![&self.root, &self.linked, &self.beside],
+                vec![&self.sub],
+            )
+        }
+    }
+
     /// The names of the worktrees git knows, without the two made above.
     fn added(&self) -> Vec<String> {
         std::fs::read_dir(self.root.join(".git/worktrees"))
@@ -132,6 +148,24 @@ async fn a_worktree_removed_afterwards_is_made_only_at_the_repository_root() {
     assert_eq!(layout.added().len(), before);
 }
 
+/// `status.showUntrackedFiles=no` hides new files from git's own check too.
+#[tokio::test]
+async fn a_new_file_the_users_settings_hide_keeps_the_worktree() {
+    let layout = Layout::new();
+    git(&layout.root, &["config", "status.showUntrackedFiles", "no"]);
+    let named = layout.root.join("named");
+    for wanted in [None, Some(named.as_path())] {
+        let (place, cleanup) = prepare(&layout.root, "a", removed_afterwards(wanted))
+            .await
+            .unwrap();
+        let new = Path::new(&place).join("new.txt");
+        std::fs::write(&new, "unsaved").unwrap();
+        let kept = cleanup_finished_subagent_worktree(text(&layout.root), &cleanup.unwrap()).await;
+        assert!(kept.unwrap().contains("uncommitted"));
+        assert!(new.is_file());
+    }
+}
+
 #[tokio::test]
 async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_make_one() {
     let layout = Layout::new();
@@ -139,7 +173,8 @@ async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_ma
         let alone = default_subagent_worktree(text(workspace), "coder", "b", 1).await;
         assert_eq!(alone, Ok(None));
     }
-    for (workspace, id) in [(&layout.root, "b1"), (&layout.linked, "b2")] {
+    let (own, shared) = layout.by_sandbox();
+    for (workspace, id) in own.iter().zip(["b1", "b2", "b3"]) {
         let place = default_subagent_worktree(text(workspace), "coder", id, 2)
             .await
             .unwrap()
@@ -147,9 +182,9 @@ async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_ma
         assert!(Path::new(&place).starts_with(workspace));
         assert!(Path::new(&place).join("sub/file.txt").is_file());
     }
-    assert_eq!(layout.added().len(), 2);
+    assert_eq!(layout.added().len(), own.len());
 
-    for workspace in [&layout.sub, &layout.beside] {
+    for workspace in shared {
         let reason = default_subagent_worktree(text(workspace), "coder", "b", 2)
             .await
             .unwrap_err();
@@ -158,7 +193,7 @@ async fn without_a_request_a_second_child_gets_its_own_worktree_where_git_can_ma
             "{reason}"
         );
     }
-    assert_eq!(layout.added().len(), 2);
+    assert_eq!(layout.added().len(), own.len());
 }
 
 /// Every check passes and git itself fails: the child shares the workspace, it does not fail.
@@ -204,6 +239,31 @@ async fn a_named_path_works_at_the_root_and_in_a_linked_worktree() {
         .unwrap_err();
     assert!(!named.exists());
     assert_eq!(layout.added(), Vec::<String>::new());
+}
+
+/// The session stores the returned place, so it must name one folder wherever it is read from.
+#[tokio::test]
+async fn a_relative_named_path_is_returned_from_the_workspace() {
+    let layout = Layout::new();
+    let wanted = removed_afterwards(Some(Path::new("wt")));
+    let (place, cleanup) = prepare(&layout.root, "r", wanted).await.unwrap();
+    assert_eq!(Path::new(&place), layout.root.join("wt"));
+    assert!(Path::new(&place).join("sub/file.txt").is_file());
+    let kept = cleanup_finished_subagent_worktree(text(&layout.root), &cleanup.unwrap()).await;
+    assert_eq!(kept, None);
+}
+
+/// A link above the named folder is resolved once, so pointing it elsewhere later moves nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_named_path_through_a_link_is_returned_resolved() {
+    let layout = Layout::new();
+    let real = layout.root.join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, layout.root.join("through")).unwrap();
+    let wanted = removed_afterwards(Some(Path::new("through/wt")));
+    let (place, _) = prepare(&layout.root, "l", wanted).await.unwrap();
+    assert_eq!(Path::new(&place), real.join("wt"));
 }
 
 fn two_admitted() -> u32 {
@@ -263,7 +323,8 @@ async fn two_children_at_once_in_a_subfolder_share_it_and_their_results_say_why(
 #[tokio::test]
 async fn a_child_that_started_alone_is_told_when_another_joined_it() {
     let layout = Layout::new();
-    for workspace in [&layout.sub, &layout.beside] {
+    let (own, shared) = layout.by_sandbox();
+    for workspace in shared {
         let mut ledger = RunBudgetLedger::new(RunSubagentBudget {
             concurrent_max: 2,
             cumulative_max: 2,
@@ -288,7 +349,7 @@ async fn a_child_that_started_alone_is_told_when_another_joined_it() {
         assert_eq!(told.await, Some(reason));
     }
     // Where the later child gets a worktree of its own, there is nothing to tell.
-    for workspace in [&layout.root, &layout.linked] {
+    for workspace in own {
         assert_eq!(shared_with_a_later_child(text(workspace), 1, 2).await, None);
     }
 }

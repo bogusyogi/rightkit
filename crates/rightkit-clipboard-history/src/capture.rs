@@ -70,6 +70,8 @@ struct Change {
 /// Starts the thread that owns the listener and the one that reads. Both stay parked until
 /// the switch is on.
 pub fn start() {
+    // Images a run that ended early wrote for a paste are decrypted copies: they go now.
+    crate::burst::remove_burst_files();
     let (tx, rx) = mpsc::channel::<Change>();
     *WORK.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
     let reader = std::thread::Builder::new()

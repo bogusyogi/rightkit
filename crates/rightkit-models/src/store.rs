@@ -418,18 +418,18 @@ impl Store {
                 format!("url rewrite base {base:?} must be http:// on a loopback host"),
             )
         };
-        let rest = base.strip_prefix("http://").ok_or_else(bad)?;
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let host = if let Some(v6) = authority.strip_prefix('[') {
-            v6.split(']').next().unwrap_or("")
-        } else {
-            authority.rsplit_once(':').map_or(authority, |(h, _)| h)
-        };
-        let loopback = host.eq_ignore_ascii_case("localhost")
+        // The host as the client reads it; a base it cannot read is refused.
+        let target = rightkit_http::parse_url_target(base).map_err(|_| bad())?;
+        let host = target.host();
+        let loopback = host == "localhost"
             || host
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|ip| ip.is_loopback());
-        if authority.contains('@') || !loopback || rest[authority.len()..].contains(['?', '#']) {
+        if !base.starts_with("http://")
+            || target.has_userinfo()
+            || !loopback
+            || base.contains(['?', '#'])
+        {
             return Err(bad());
         }
         self.url_rewrite = Some(base.trim_end_matches('/').to_string());
@@ -463,21 +463,12 @@ impl Store {
             .address_policy
             .clone()
             .unwrap_or_else(|| options.address_policy.clone());
-        if let Some(base) = &self.url_rewrite {
-            let authority = base
-                .strip_prefix("http://")
-                .and_then(|rest| rest.split(['/', '?', '#']).next())
-                .unwrap_or("");
-            let host = match authority.strip_prefix('[') {
-                Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
-                None => authority
-                    .rsplit_once(':')
-                    .map_or(authority, |(h, _)| h)
-                    .to_string(),
-            };
-            if !host.is_empty() {
-                policy = policy.allow_if(vec![host], |ip| ip.is_loopback());
-            }
+        if let Some(target) = self
+            .url_rewrite
+            .as_deref()
+            .and_then(|base| rightkit_http::parse_url_target(base).ok())
+        {
+            policy = policy.allow_if(vec![target.host().to_string()], |ip| ip.is_loopback());
         }
         options.address_policy = policy;
         crate::http::http_client_with_options(options)

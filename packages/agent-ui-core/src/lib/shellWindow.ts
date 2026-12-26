@@ -15,11 +15,30 @@ export function shellWindowAction(action: WindowAction): Promise<void> {
   return shell.window.do(action);
 }
 
-/** Close the native window; a missing native window (browser preview) is ignored. */
-export async function closeShellWindowQuietly(): Promise<void> {
+/** A window action whose failure, including a missing native window (browser preview), is ignored. */
+export async function shellWindowActionQuietly(action: WindowAction): Promise<void> {
   try {
-    await shellWindowAction("close");
+    await shellWindowAction(action);
   } catch {
-    // No native window to close.
+    // No native window to act on.
   }
 }
+
+/** Close the native window; a missing native window (browser preview) is ignored. */
+export function closeShellWindowQuietly(): Promise<void> {
+  return shellWindowActionQuietly("close");
+}
+
+/** Caption-button handlers for a host's own title bar. */
+export const quietWindowControls = {
+  minimize: () => shellWindowActionQuietly("minimize"),
+  toggleMaximize: () => shellWindowActionQuietly("toggle-maximize"),
+  close: closeShellWindowQuietly,
+};
+
+/** Caption-button handlers for a window that may only be closed, such as a first-run window. */
+export const closeOnlyWindowControls = {
+  minimize: async () => {},
+  toggleMaximize: async () => {},
+  close: closeShellWindowQuietly,
+};

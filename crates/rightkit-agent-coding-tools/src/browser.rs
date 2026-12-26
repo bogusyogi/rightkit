@@ -46,6 +46,31 @@ pub type BrowserStore = Arc<Mutex<HashMap<String, Arc<BrowserSession>>>>;
 
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// The stores the operator has paused: a pause also has to reach the browsers opened after it.
+static PAUSED_STORES: std::sync::Mutex<
+    Vec<std::sync::Weak<Mutex<HashMap<String, Arc<BrowserSession>>>>>,
+> = std::sync::Mutex::new(Vec::new());
+
+/// Pauses or resumes the opening of browsers into `store`. Open ones take
+/// [`BrowserSession::set_operator_paused`].
+pub fn set_store_paused(store: &BrowserStore, paused: bool) {
+    let mut stores = PAUSED_STORES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    stores.retain(|held| held.strong_count() > 0 && held.as_ptr() != Arc::as_ptr(store));
+    if paused {
+        stores.push(Arc::downgrade(store));
+    }
+}
+
+fn store_paused(store: &BrowserStore) -> bool {
+    PAUSED_STORES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|held| held.as_ptr() == Arc::as_ptr(store))
+}
+
 /// Page text is capped so a heavy app can't blow the context window in one read.
 const MAX_TEXT_BYTES: usize = 50_000;
 /// Screenshots are capped well below `view_image`'s 20 MB — a viewport PNG that
@@ -2686,6 +2711,11 @@ impl Tool for BrowserOpenTool {
         let Some(url) = args["url"].as_str() else {
             return ToolResult::error("Missing required argument: url");
         };
+        if ctx.browser_sessions.as_ref().is_some_and(store_paused) {
+            return ToolResult::error(
+                "browser actions are paused by the operator; resume the workspace or take control to continue",
+            );
+        }
         if let Some(reason) =
             browser_navigation_reject_reason("open", url, &BrowserNavigationTrustV1::default())
                 .await
@@ -2739,10 +2769,14 @@ impl Tool for BrowserOpenTool {
             }
         };
         let summary = state_summary(&session, "Opened.").await;
-        store
-            .lock()
-            .await
-            .insert(session.id.clone(), Arc::clone(&session));
+        let mut open = store.lock().await;
+        open.insert(session.id.clone(), Arc::clone(&session));
+        // Paused while this one launched: asked under the store's lock, so either the pause
+        // found it in the store or it is seen here.
+        if store_paused(&store) {
+            session.set_operator_paused(true);
+        }
+        drop(open);
         ToolResult::ok(summary)
     }
 }
@@ -3113,12 +3147,14 @@ impl Tool for BrowserScreenshotTool {
         // `[image-block]` is the marker the Tauri transcript renders inline — the same
         // contract `view_image` uses. Without it this is just a base64 blob.
         let encoded = rightkit_crypto::base64_encode(&bytes);
+        let data_url = format!("data:image/png;base64,{encoded}");
         ToolResult::ok(format!(
-            "[image-block]\npath: {} ({})\nsize: {} bytes\nmime: image/png\ndata_url: data:image/png;base64,{encoded}",
+            "[image-block]\npath: {} ({})\nsize: {} bytes\nmime: image/png\ndata_url: {data_url}",
             session.url().await,
             session.id,
             bytes.len(),
         ))
+        .with_image(data_url)
     }
 }
 
@@ -3451,6 +3487,20 @@ mod tests {
             .await;
         assert!(result.is_error);
         assert!(result.content.contains("No open browser session"));
+    }
+
+    #[tokio::test]
+    async fn a_paused_workspace_opens_no_browser() {
+        let (ctx, store) = ctx_with_store();
+        set_store_paused(&store, true);
+        let result = BrowserOpenTool
+            .execute(json!({ "url": "http://127.0.0.1:9/" }), &ctx)
+            .await;
+        assert!(result.is_error);
+        assert!(result.content.contains("paused by the operator"));
+        assert!(store.lock().await.is_empty());
+        set_store_paused(&store, false);
+        assert!(!store_paused(&store));
     }
 
     #[tokio::test]

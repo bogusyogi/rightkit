@@ -3,7 +3,7 @@
 **Schedule version 1.0 · Effective October 7, 2026**  
 **EULA acceptance version:** `cutright-2026-10-07-v1`  
 **Product:** CutRight for macOS and Windows  
-**Licensor:** Damned Ventures LLC
+**Licensor:** Rotten Hand LLC, doing business as Orthic Labs
 
 This Product Schedule forms part of the Right Suite End User License Agreement. Capitalized terms have the meanings in the EULA.
 
@@ -31,7 +31,7 @@ Signed security and compatibility patches remain available when published.
 
 ## 5. Local data and storage
 
-Editing runs on the device. Source media and projects stay on the device, and CutRight does not upload footage to Damned Ventures LLC. Exports and renders are written locally.
+Editing runs on the device. Source media and projects stay on the device, and CutRight does not upload footage to Rotten Hand LLC, doing business as Orthic Labs. Exports and renders are written locally.
 
 Downloaded models are stored in the shared Orthic Labs model store on the device. A per-install random device identifier used for model downloads is stored locally. An Anthropic API key, if the user adds one, is stored in the operating-system keychain. Users are responsible for device access, backups, retention, and content entered into other applications.
 
@@ -77,6 +77,6 @@ Mandatory consumer rights continue to apply.
 - Third-Party Notices: <https://orthiclabs.com/cutright/legal/third-party/>
 
 Support and privacy requests: hello@orthiclabs.com  
-Legal requests: legal@damnedventures.com  
-Damned Ventures LLC, 169 Madison Ave, New York, NY 10016, United States  
+Legal requests: hello@orthiclabs.com  
+Rotten Hand LLC, doing business as Orthic Labs, 169 Madison Ave STE 15182, New York, NY 10016, United States  
 +1 337-602-9228

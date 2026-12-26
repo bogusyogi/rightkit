@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vad"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 publish = true
@@ -12,15 +12,15 @@ homepage = "https://github.com/bogusyogi/rightkit/tree/main/crates/rightkit-vad"
 documentation = "https://docs.rs/rightkit-vad"
 keywords = ["vad", "voice-activity", "silero", "onnx", "audio"]
 categories = ["multimedia::audio"]
-# The crate ships source and docs only.
-include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
+# Source, docs and the model the `bundled-model` feature embeds.
+include = ["src/**", "assets/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [lib]
 name = "rightkit_vad"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.0", optional = true }
+rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.4", optional = true }
 
 [features]
 # Default: the Silero scorer over ONNX Runtime. The crate fetches and copies no
@@ -31,6 +31,8 @@ rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.0", optional = true 
 default = ["silero"]
 # The `Silero` scorer and `SileroOptions`, over rightkit-onnx.
 silero = ["dep:rightkit-onnx", "rightkit-onnx/session"]
+# Opt-in: embed the Silero VAD v5 16 kHz model (`assets/`, MIT) as `SILERO_VAD_16K`.
+bundled-model = []
 # Opt-in: forward ONNX Runtime's own log lines into `tracing`. Off by default because Cargo
 # feature unification turns it on for EVERY ONNX Runtime session in the process, and the
 # runtime logs thousands of INFO lines per model load.

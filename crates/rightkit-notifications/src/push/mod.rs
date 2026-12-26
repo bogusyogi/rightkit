@@ -2,8 +2,8 @@
 //!
 //! Everything here is a pure function or a trait the host implements: the alert shape, the provider
 //! token, the request description, the response classification and the device token registry. The
-//! HTTP/2 connection itself is the host's [`PushTransport`]; it waits on the rightkit-http HTTP/2
-//! decision and is not in this crate.
+//! HTTP/2 connection itself is a [`PushTransport`]: the host's own, or `HttpPushTransport`
+//! (feature `apns-http`).
 //!
 //! Content rule: an alert carries a short title and an opaque item id and nothing else. There is no
 //! body field, so message text can never reach Apple's servers through this crate.
@@ -15,6 +15,7 @@ mod approvals_alert;
 mod file_store;
 #[cfg(feature = "apns-http")]
 mod http;
+mod phone_alerts;
 mod registry;
 mod reply_watch;
 mod request;
@@ -26,9 +27,15 @@ pub use alert::{PhoneAlert, MAX_ITEM_ID_BYTES, MAX_TITLE_CHARS};
 #[cfg(feature = "apns-http")]
 pub use apns_sender::{apns_key_changed, ApnsHost, ApnsKey, ApnsSender};
 pub use approvals_alert::{ApprovalsAlerts, APPROVAL_ESCALATE_SECS};
-pub use file_store::{valid_token, Environment, FileTokenStore, Registration};
+pub use file_store::{
+    register_params, registration_reply, valid_token, Environment, FileTokenStore, RegisterRefusal,
+    Registration,
+};
 #[cfg(feature = "apns-http")]
 pub use http::HttpPushTransport;
+pub use phone_alerts::{
+    AlertTitles, ChatWatch, OwedPhoneAlert, PhoneAlerts, PhoneAlertsHost, ReplyMark, PASS_EVERY,
+};
 pub use registry::{DeviceTokenStore, MemoryTokenStore};
 pub use reply_watch::{ChatSource, ReplyWatch, ReplyWatches, Unreadable};
 pub use request::{

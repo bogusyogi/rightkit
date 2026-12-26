@@ -104,11 +104,25 @@ fn process_rss_bytes() -> Option<u64> {
     None
 }
 
+const MAX_WORKERS: usize = 256;
+const MAX_DURATION_SECS: u64 = 24 * 60 * 60;
+
 async fn run_soak_handler(
     State(state): State<DaemonState>,
     Json(request): Json<SoakRunRequest>,
 ) -> Json<Value> {
     let started_at = now_millis() as u64;
+
+    // Each worker is a real session tree: neither their number nor their time is open-ended.
+    if let Some(drive) = &request.drive_real_workers {
+        if drive.worker_count > MAX_WORKERS || drive.duration_secs > MAX_DURATION_SECS {
+            return Json(json!({
+                "error": format!(
+                    "a soak drives at most {MAX_WORKERS} workers for at most {MAX_DURATION_SECS} seconds"
+                ),
+            }));
+        }
+    }
 
     let config = if request.scenarios.is_empty() {
         SoakConfig::new(request.run_id.clone())

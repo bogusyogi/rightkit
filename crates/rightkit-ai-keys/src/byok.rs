@@ -76,9 +76,11 @@ where
 {
     /// The renderer's status object: `{ "<id>_saved": bool }` for every provider. A slot that
     /// cannot be read counts as not saved here; the engine hand-off ([`Self::load_for_sidecar`])
-    /// keeps the read failure distinct.
+    /// keeps the read failure distinct. With [`Self::eligible`] set, `eligible_saved` says whether
+    /// that provider's key is saved; no other provider's key counts.
     pub fn status(&self) -> Map<String, Value> {
-        self.providers()
+        let mut status: Map<String, Value> = self
+            .providers()
             .iter()
             .zip(self.read_all(false))
             .map(|(provider, result)| {
@@ -87,7 +89,12 @@ where
                     Value::Bool(result.is_ok_and(|key| !key.trim().is_empty())),
                 )
             })
-            .collect()
+            .collect();
+        if let Some(id) = self.eligible {
+            let saved = status.get(&format!("{id}_saved")) == Some(&Value::Bool(true));
+            status.insert("eligible_saved".to_owned(), Value::Bool(saved));
+        }
+        status
     }
 
     /// Read every provider once for an engine hand-off, in table order. Callers must never turn a

@@ -689,19 +689,9 @@ pub struct UpdateFeedReport {
 }
 
 fn valid_http_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
-        || rest.is_empty()
-        || rest
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-    {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    !authority.is_empty() && !authority.starts_with(':') && !authority.contains('@')
+    // As the client reads it; spaces, control characters and backslashes are refused.
+    rightkit_http::parse_url_target(url)
+        .is_ok_and(|target| matches!(target.scheme(), "http" | "https") && !target.has_userinfo())
 }
 
 fn parse_version(value: &str) -> Option<(Vec<u64>, Option<String>)> {

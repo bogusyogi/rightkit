@@ -192,3 +192,29 @@ public final class RoutineDraftModel {
         }
     }
 }
+
+extension Routine {
+    /// The first line of the prompt, or `emptyPrompt` when it has none.
+    public func title(emptyPrompt: String) -> String {
+        let first = promptFirstLine
+        return first.isEmpty ? emptyPrompt : first
+    }
+
+    /// Schedule and time zone, then the host's words for a paused routine and for its last run.
+    public func scheduleLine(pausedSuffix: String, lastRunSuffix: (_ status: String) -> String) -> String {
+        var text = "\(cronExpr) \(timeZone)"
+        if paused { text += pausedSuffix }
+        if let run = latestRun { text += lastRunSuffix(run.status) }
+        return text
+    }
+}
+
+extension RoutineListModel {
+    public var showsFirstLoad: Bool { isLoading && !didLoad }
+    public var showsEmptyState: Bool { didLoad && routines.isEmpty && errorText == nil }
+}
+
+extension RoutineRunsModel {
+    public var showsFirstLoad: Bool { isLoading && !didLoad }
+    public var showsEmptyState: Bool { didLoad && runs.isEmpty && errorText == nil }
+}

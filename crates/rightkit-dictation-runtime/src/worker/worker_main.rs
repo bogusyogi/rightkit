@@ -93,6 +93,8 @@ pub(crate) struct Worker {
     last_drained_signal: u64,
     /// The shortcut press that started the active recording (`StartRecording::start_attempt`).
     session_attempt: Option<u64>,
+    /// The last recording retired the capture stream: open a paused one once the worker is idle.
+    reopen_retired_capture: bool,
     /// When capture of the active recording began (`CaptureStart::origin`); maps an instant to a
     /// sample count on its audio.
     session_capture_origin: Option<Instant>,
@@ -188,6 +190,7 @@ pub(crate) fn worker_main(
         wait_signal,
         last_drained_signal: initial_signal,
         session_attempt: None,
+        reopen_retired_capture: false,
         session_capture_origin: None,
         session_sealed: false,
         session_seal_provenance: None,
@@ -243,6 +246,7 @@ impl Worker {
             if self.session.is_none() && self.session_attempt.take().is_some() {
                 self.capture.stream = None;
                 self.capture.cancel_warmup();
+                self.reopen_retired_capture = true;
             }
             // Acknowledge only notifications present before this complete
             // drain pass. Any later producer notification forces another pass
@@ -256,6 +260,7 @@ impl Worker {
             if matches!(self.drain_reload_results(), Flow::SkipPass) {
                 continue;
             }
+            self.reopen_capture_when_idle();
             match self.handle_next_command() {
                 Flow::Shutdown => break,
                 Flow::SkipPass => continue,
@@ -286,6 +291,29 @@ impl Worker {
                 self.pump_stream();
             }
             self.last_drained_signal = drained_signal;
+        }
+    }
+
+    /// One paused reopen after a recording retired the stream, so the next press only resumes it.
+    /// Waits while a command is queued, as a cold open takes up to 800 ms. A failed open is not
+    /// retried here: the next start opens the device.
+    fn reopen_capture_when_idle(&mut self) {
+        if !self.reopen_retired_capture {
+            return;
+        }
+        if self.pending_cmd_peek.is_none() {
+            self.pending_cmd_peek = self.cmd_rx.try_recv().ok();
+        }
+        if self.pending_cmd_peek.is_some() {
+            return;
+        }
+        self.reopen_retired_capture = false;
+        if self.capture.stream.is_none()
+            && self.session.is_none()
+            && !self.wake.is_active()
+            && !self.windows_lifecycle.suspended
+        {
+            self.capture.reopen_paused();
         }
     }
 
@@ -1121,16 +1149,13 @@ impl Worker {
         if windows_recovery_failed(&outcome) {
             // Wake never starts a recording that was idle before suspend/an
             // endpoint event; a recording already in flight that the recovery
-            // could not repair fails explicitly instead of silently going dark.
-            if let Some((session, _)) = self.retire_session(Decoding::Cancel) {
-                let _ = self.event_tx.send(WorkerEvent::CaptureFailed {
-                    session_id: session.id,
-                    message: outcome
-                        .fallback_reason
-                        .clone()
-                        .unwrap_or_else(|| "capture recovery failed".to_string()),
-                });
-            }
+            // could not repair ends with the words it has, never silently.
+            self.end_failed_recording(
+                outcome
+                    .fallback_reason
+                    .clone()
+                    .unwrap_or_else(|| "capture recovery failed".to_string()),
+            );
             if self.wake.listening {
                 self.wake.fail_recovery(&self.asr_executor);
             }

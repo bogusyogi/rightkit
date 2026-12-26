@@ -56,7 +56,14 @@ pub(crate) fn check_formula(raw: &str) -> Result<String> {
             "DDE-style reference (a '|' in a reference)".into(),
         ));
     }
-    for banned in ["webservice(", "filterxml(", "call(", "register(", "exec("] {
+    for banned in [
+        "webservice(",
+        "filterxml(",
+        "image(",
+        "call(",
+        "register(",
+        "exec(",
+    ] {
         if lower.contains(banned) {
             return Err(DocsError::UnsafeFormula(format!(
                 "function {} reaches outside the workbook",
@@ -252,41 +259,42 @@ pub(crate) fn read(o: &Ooxml<'_>, bytes: &[u8], opts: &ReadOptions) -> Result<Xl
         let mut truncated = false;
         let mut sheets = Vec::new();
         for s in chosen {
-            let range = wb
-                .worksheet_range(&s.name)
-                .map_err(|e| DocsError::Malformed(format!("sheet {}: {e}", s.name)))?;
-            let formulas = wb
-                .worksheet_formula(&s.name)
-                .map_err(|e| DocsError::Malformed(format!("sheet {}: {e}", s.name)))?;
-            let used_range = match (range.start(), range.end()) {
-                (Some((r1, c1)), Some((r2, c2))) if !range.is_empty() => {
-                    Some(a1_range(r1 + 1, c1 + 1, r2 + 1, c2 + 1))
-                }
-                _ => None,
-            };
+            // Read cell by cell: the library's range lays out every column between the first and the
+            // last filled one, and one far cell makes that gigabytes.
+            let unreadable =
+                |e: calamine::XlsxError| DocsError::Malformed(format!("sheet {}: {e}", s.name));
             let mut map: BTreeMap<(u32, u32), (CellValue, Option<String>)> = BTreeMap::new();
-            if let Some((r0, c0)) = range.start() {
-                for (r, c, d) in range.cells() {
-                    let v = to_value(d, date1904);
-                    if v != CellValue::Empty {
-                        map.insert((r0 + r as u32 + 1, c0 + c as u32 + 1), (v, None));
-                    }
+            let mut span: Option<(u32, u32, u32, u32)> = None;
+            let mut values = wb.worksheet_cells_reader(&s.name).map_err(unreadable)?;
+            while let Some(cell) = values.next_cell().map_err(unreadable)? {
+                let (row, col) = cell.get_position();
+                let value = to_value(&Data::from(cell.get_value().clone()), date1904);
+                if value != CellValue::Empty {
+                    let (row, col) = (row + 1, col + 1);
+                    let (r1, c1, r2, c2) = span.unwrap_or((row, col, row, col));
+                    span = Some((r1.min(row), c1.min(col), r2.max(row), c2.max(col)));
+                    map.insert((row, col), (value, None));
                 }
             }
-            if let Some((r0, c0)) = formulas.start() {
-                for (r, c, f) in formulas.cells() {
-                    if f.is_empty() {
-                        continue;
-                    }
-                    let key = (r0 + r as u32 + 1, c0 + c as u32 + 1);
-                    let entry = map.entry(key).or_insert((CellValue::Empty, None));
-                    // A formula written without a result carries an empty cached string.
-                    if entry.0 == CellValue::Text(String::new()) {
-                        entry.0 = CellValue::Empty;
-                    }
-                    entry.1 = Some(f.clone());
+            drop(values);
+            let used_range = span.map(|(r1, c1, r2, c2)| a1_range(r1, c1, r2, c2));
+            let mut formulas = wb.worksheet_cells_reader(&s.name).map_err(unreadable)?;
+            while let Some(cell) = formulas.next_formula().map_err(unreadable)? {
+                let f = cell.get_value();
+                if f.is_empty() {
+                    continue;
                 }
+                let (row, col) = cell.get_position();
+                let entry = map
+                    .entry((row + 1, col + 1))
+                    .or_insert((CellValue::Empty, None));
+                // A formula written without a result carries an empty cached string.
+                if entry.0 == CellValue::Text(String::new()) {
+                    entry.0 = CellValue::Empty;
+                }
+                entry.1 = Some(f.clone());
             }
+            drop(formulas);
             let mut cells = Vec::new();
             let mut sheet_truncated = false;
             for ((row, col), (value, formula)) in map {
@@ -424,8 +432,16 @@ pub(crate) fn render(content: &XlsxContent) -> (String, String) {
         if s.cells.is_empty() {
             continue;
         }
-        let min_c = s.cells.iter().map(|c| c.col).min().unwrap_or(1);
-        let max_c = s.cells.iter().map(|c| c.col).max().unwrap_or(1);
+        // Every column from the first to the last, unless that is mostly empty: then only the
+        // filled ones, or one far cell would widen every row.
+        let filled: std::collections::BTreeSet<u32> = s.cells.iter().map(|c| c.col).collect();
+        let min_c = filled.first().copied().unwrap_or(1);
+        let max_c = filled.last().copied().unwrap_or(1);
+        let columns: Vec<u32> = if (max_c - min_c) as usize <= filled.len() + 64 {
+            (min_c..=max_c).collect()
+        } else {
+            filled.into_iter().collect()
+        };
         let mut rows: BTreeMap<u32, BTreeMap<u32, String>> = BTreeMap::new();
         for c in &s.cells {
             rows.entry(c.row)
@@ -434,8 +450,9 @@ pub(crate) fn render(content: &XlsxContent) -> (String, String) {
         }
         let mut md_rows = Vec::new();
         for cols in rows.values() {
-            let line: Vec<String> = (min_c..=max_c)
-                .map(|c| cols.get(&c).cloned().unwrap_or_default())
+            let line: Vec<String> = columns
+                .iter()
+                .map(|c| cols.get(c).cloned().unwrap_or_default())
                 .collect();
             text.push(line.join("\t"));
             md_rows.push(format!(
@@ -446,7 +463,7 @@ pub(crate) fn render(content: &XlsxContent) -> (String, String) {
                     .join(" | ")
             ));
         }
-        let width = (max_c - min_c + 1) as usize;
+        let width = columns.len();
         if let Some(first) = md_rows.first().cloned() {
             md.push(first);
             md.push(format!("| {} |", vec!["---"; width].join(" | ")));
@@ -1240,6 +1257,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_cell_in_the_last_column_does_not_widen_every_row() {
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for row in 0..6_000 {
+            sheet.write(row, 0, "a").unwrap();
+            sheet.write(row, 1, "b").unwrap();
+        }
+        sheet.write(0, 16_383, "far").unwrap();
+        let bytes = workbook.save_to_buffer().unwrap();
+        let read =
+            crate::read(crate::Source::Bytes(&bytes), &crate::ReadOptions::default()).unwrap();
+        assert!(read.text.len() < 1_000_000, "{}", read.text.len());
+        assert!(read.text.contains("a\tb\tfar"));
+    }
+
+    #[test]
     fn excel_serials_become_iso_dates_in_both_date_systems() {
         assert_eq!(
             serial_to_iso(45_000.0, false).as_deref(),
@@ -1284,6 +1317,7 @@ mod tests {
             "=CALL(\"x\")",
             "=REGISTER(\"x\")",
             "=EXEC(\"calc\")",
+            "=IMAGE(\"https://example.com/x.png\")",
             "=cmd|'/c calc'!A0",
             "='[Book.xlsx]S'!A1",
             "=[1]Sheet1!A1",

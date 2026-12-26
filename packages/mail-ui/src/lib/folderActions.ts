@@ -166,6 +166,11 @@ export function invokeAction(
   }
 }
 
+/** Whether a toolbar button destroys work and is drawn as a danger action. */
+export function isDangerAction(action: ThreadAction): boolean {
+  return action === "delete_drafts";
+}
+
 /** Whether a bulk action takes a thread out of the list scoped to `scope` (a Gmail label id,
  *  ALL_MAIL or SNOOZED). Every other row stays and only changes. */
 export function bulkLeavesScope(action: string, scope: string): boolean {

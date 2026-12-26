@@ -5,6 +5,11 @@ use crate::error::{Error, Result};
 use ndarray::Array2;
 use std::path::Path;
 
+/// Seconds at model step `frame`: one step is `ENCODER_STRIDE` feature hops (80 ms at 16 kHz).
+fn frame_seconds(frame: usize, hop_length: usize, sample_rate: usize) -> f32 {
+    (frame * crate::decoder_tdt::ENCODER_STRIDE * hop_length) as f32 / sample_rate as f32
+}
+
 // CTC decoder for parakeet-ctc-0.6b model with token-level timestamps
 pub struct ParakeetDecoder {
     tokenizer: tokenizers::Tokenizer,
@@ -164,8 +169,8 @@ impl ParakeetDecoder {
                 };
 
                 if !added_text.is_empty() {
-                    let start_time = (*start_frame * hop_length) as f32 / sample_rate as f32;
-                    let end_time = (*end_frame * hop_length) as f32 / sample_rate as f32;
+                    let start_time = frame_seconds(*start_frame, hop_length, sample_rate);
+                    let end_time = frame_seconds(*end_frame, hop_length, sample_rate);
 
                     timed_tokens.push(TimedToken {
                         text: added_text.to_string(),
@@ -195,5 +200,14 @@ impl ParakeetDecoder {
 
     pub fn pad_token_id(&self) -> usize {
         self.pad_token_id
+    }
+}
+
+#[cfg(test)]
+mod word_time_tests {
+    #[test]
+    fn a_word_at_the_first_model_step_starts_at_80_ms() {
+        let start = super::frame_seconds(1, 160, 16_000);
+        assert!((start - 0.08).abs() < 1e-6, "{start}");
     }
 }

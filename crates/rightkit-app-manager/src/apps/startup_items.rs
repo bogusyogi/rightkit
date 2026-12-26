@@ -145,6 +145,26 @@ pub fn read_startup_items(sources: &StartupSources<'_>) -> StartupReport {
     gather.finish()
 }
 
+/// [`read_startup_items`] from this system's own sources: the Windows registry, or elsewhere the
+/// folder `account_home` answers, with no registry. `account_home` is not asked on Windows.
+#[cfg(any(unix, windows))]
+pub fn read_system_startup_items(account_home: fn() -> std::path::PathBuf) -> StartupReport {
+    #[cfg(windows)]
+    let (home, registry) = {
+        let _ = account_home;
+        (
+            std::path::PathBuf::new(),
+            crate::apps_windows::native::WinRegistry,
+        )
+    };
+    #[cfg(unix)]
+    let (home, registry) = (account_home(), crate::apps::registry::NoRegistry);
+    read_startup_items(&StartupSources {
+        home: &home,
+        registry: &registry,
+    })
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use std::fs;

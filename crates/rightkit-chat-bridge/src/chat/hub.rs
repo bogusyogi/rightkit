@@ -15,7 +15,7 @@
 //! functions are run by `headless`, started from `<cli> chat bridge-serve`.
 
 use super::control::{self, Request};
-use super::deliver_claude::ReplyMessage;
+use super::deliver_claude::{self, ReplyHub, ReplyMessage};
 use super::envelope::{Envelope, Sender, Target};
 use super::links::{self, Link};
 use super::roster::{self, LocalSession};
@@ -1082,9 +1082,16 @@ fn outbox() -> MutexGuard<'static, ()> {
     OUTBOX.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn queue_reply(store: &Store, env: &Envelope) {
+/// False (and noted) when the reply could not be queued, so it will not be retried.
+fn queue_reply(store: &Store, env: &Envelope) -> bool {
     let _lock = outbox();
-    let _ = store.queue_outbound(env);
+    match store.queue_outbound(env) {
+        Ok(()) => true,
+        Err(e) => {
+            note(format!("Couldn't queue a reply for a retry: {e}"));
+            false
+        }
+    }
 }
 
 fn unqueue_reply(store: &Store, id: &str) {
@@ -1092,28 +1099,39 @@ fn unqueue_reply(store: &Store, id: &str) {
     store.remove_outbound(id);
 }
 
-/// Post one reply over its link, signed for it (`chat::seal`). Ok means a receipt came back
-/// (so it is not retried).
+/// Whether a reply's receipt is final, so the reply leaves the queue. `unknown` (or a status
+/// word that does not parse) is not: the reply may never have arrived, and the receiving
+/// computer delivers an id at most once. Unless it says the message was already handled.
+fn reply_settled(status: &str, detail: &str) -> bool {
+    ReceiptState::parse(status).is_some_and(|state| state != ReceiptState::Unknown)
+        || detail.contains(super::DONE_REPEAT)
+        || detail.contains(super::MAYBE_REPEAT)
+}
+
+/// Post one reply over its link, signed for it (`chat::seal`). Ok means a final receipt came
+/// back (so it is not retried, see `reply_settled`). A retry keeps the reply's original time,
+/// so the receiver refuses it as expired once it is a day old.
 fn post_reply(store: &Store, link: &Link, envelope: &Envelope) -> Result<(), String> {
     let receipt = links::post(link, &super::seal(store, link, envelope.clone()))?;
     let status = receipt["status"].as_str().unwrap_or("");
+    let detail = receipt["detail"].as_str().unwrap_or("");
+    let settled = reply_settled(status, detail);
     let parsed = ReceiptState::parse(status);
-    if parsed != Some(ReceiptState::Refused) {
+    if settled && parsed != Some(ReceiptState::Refused) {
         store.note_sent(parsed.unwrap_or(ReceiptState::Unknown).as_str());
     }
     if parsed != Some(ReceiptState::Delivered) {
-        note(format!(
-            "{}: reply {}: {}",
-            link.device,
-            status,
-            receipt["detail"].as_str().unwrap_or("")
-        ));
+        note(format!("{}: reply {}: {}", link.device, status, detail));
     }
-    Ok(())
+    if settled {
+        Ok(())
+    } else {
+        Err(format!("{}: reply not confirmed: {detail}", link.device))
+    }
 }
 
-/// Retry queued replies that were never posted (at most three attempts each, counted in
-/// memory; a hub restart starts the count again).
+/// Retry queued replies that have no final receipt yet (at most three attempts each, counted
+/// in memory; a hub restart starts the count again).
 fn retry_outbound(store: &Store) {
     // The queue is read, not emptied: a reply stays in its file until it is sent. Taking every
     // file out and writing back the ones not sent was a forced write per waiting reply on
@@ -1134,6 +1152,15 @@ fn retry_outbound(store: &Store) {
     for env in pending {
         if began.elapsed() >= RETRY_PASS_BUDGET {
             break;
+        }
+        // The receiver refuses an envelope this old, so it is not sent again.
+        if super::envelope::now_ms().saturating_sub(env.ts) > super::ENVELOPE_MAX_AGE_MS {
+            note(format!(
+                "Gave up sending a reply to {}: it is more than a day old.",
+                env.to.device
+            ));
+            unqueue_reply(store, &env.id);
+            continue;
         }
         let skip = {
             let mut st = state();
@@ -1316,13 +1343,14 @@ pub fn on_local_reply(reply: ReplyMessage) {
             link
         }
     };
-    queue_reply(store, &envelope);
+    let queued = queue_reply(store, &envelope);
     state().outbound_inflight.insert(envelope.id.clone());
     let result = post_reply(store, &link, &envelope);
     state().outbound_inflight.remove(&envelope.id);
     match result {
         Ok(()) => unqueue_reply(store, &envelope.id),
-        Err(e) => note(format!("Couldn't send a reply (it will be retried): {e}")),
+        Err(e) if queued => note(format!("Couldn't send a reply (it will be retried): {e}")),
+        Err(e) => note(format!("Couldn't send a reply or queue it: {e}")),
     }
 }
 
@@ -1619,6 +1647,102 @@ pub fn status() -> Status {
     }
 }
 
+// ---- what every host runs -------------------------------------------------------------
+
+/// Open the reply listeners, after [`start`].
+pub(super) fn open_replies() {
+    let on_reply = Arc::new(spawn_local_reply);
+    let is_known = Arc::new(|id: &str| is_known_local_session(id));
+    let replies = match Store::open_default() {
+        Ok(store) => ReplyHub::new_with_store(store, on_reply, is_known),
+        Err(_) => ReplyHub::new(on_reply, is_known),
+    };
+    deliver_claude::set_reply_hub(Some(replies));
+}
+
+/// Close the reply listeners, then [`stop`].
+pub(super) fn stop_with_replies() {
+    deliver_claude::set_reply_hub(None);
+    stop();
+}
+
+/// The host of a control reader: what [`control_pass`] asks it and tells it.
+pub(super) trait ControlHost: Clone + Send + 'static {
+    /// The answer to a request whose handler panicked.
+    const HANDLER_FAILED: &'static str;
+
+    /// Chat is started; until then the reader only beats.
+    fn active(&self) -> bool;
+    /// False once another reader took this one's place.
+    fn current(&self) -> bool {
+        true
+    }
+    /// The pass begins step 1 (read the requests), 2 (beat) or 3 (hand them out).
+    fn stage(&self, _step: usize) {}
+    fn handler_panicked(&self) {}
+    fn replied(&self) {}
+}
+
+/// Why a pass of the control reader failed; the store is then opened again.
+pub(super) enum ControlFailure {
+    Store,
+    Requests(std::io::Error),
+}
+
+impl std::fmt::Display for ControlFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ControlFailure::Store => f.write_str("store did not open"),
+            ControlFailure::Requests(error) => write!(f, "requests folder: {error}"),
+        }
+    }
+}
+
+/// One pass of the control reader: claim the CLI's requests and answer each on its own thread,
+/// with a handler that panics still answering so the CLI gets an outcome and the claim is
+/// released. Claims made before an error are still run; the reader beats only when it read and
+/// claimed without error.
+pub(super) fn control_pass<H: ControlHost>(
+    host: &H,
+    store: &mut Option<Store>,
+) -> Result<(), ControlFailure> {
+    if store.is_none() {
+        *store = Store::open_default().ok();
+    }
+    let open = store.as_ref().ok_or(ControlFailure::Store)?;
+    host.stage(1);
+    if !host.current() {
+        return Ok(());
+    }
+    if !host.active() {
+        host.stage(2);
+        control::beat_reader(open);
+        return Ok(());
+    }
+    let taken = control::take_requests(open);
+    host.stage(2);
+    if taken.error.is_none() {
+        control::beat_reader(open);
+    }
+    host.stage(3);
+    for request in taken.requests {
+        let (host, store) = (host.clone(), open.clone());
+        std::thread::spawn(move || {
+            let reply =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle_control(&request)))
+                    .unwrap_or_else(|_| {
+                        host.handler_panicked();
+                        json!({"ok": false, "error": H::HANDLER_FAILED})
+                    });
+            control::reply(&store, &request.id, &reply);
+            host.replied();
+        });
+    }
+    taken
+        .error
+        .map_or(Ok(()), |error| Err(ControlFailure::Requests(error)))
+}
+
 // ---- headless host --------------------------------------------------------------------
 
 /// Chat's service for a computer with no host app: the Linux server's `<cli> chat bridge-serve`
@@ -1635,7 +1759,6 @@ pub fn status() -> Status {
 #[cfg(target_os = "linux")]
 pub mod headless {
     use super::*;
-    use crate::chat::deliver_claude::{self, ReplyHub};
     use std::io::Read;
     use std::os::fd::FromRawFd;
     use std::sync::atomic::AtomicI32;
@@ -1749,27 +1872,29 @@ pub mod headless {
     /// `agent_chat::sync`'s start: register, then the reply listener.
     fn start_chat(alias: &str) {
         start(alias);
-        let on_reply = Arc::new(spawn_local_reply);
-        let is_known = Arc::new(|id: &str| is_known_local_session(id));
-        let reply_hub = match Store::open_default() {
-            Ok(store) => ReplyHub::new_with_store(store, on_reply, is_known),
-            Err(_) => ReplyHub::new(on_reply, is_known),
-        };
-        deliver_claude::set_reply_hub(Some(reply_hub));
+        open_replies();
         ACTIVE.store(true, Ordering::Release);
     }
 
     /// `agent_chat::sync`'s stop: close the reply listeners, remove the registration.
     fn stop_chat() {
-        deliver_claude::set_reply_hub(None);
-        stop();
+        stop_with_replies();
         ACTIVE.store(false, Ordering::Release);
     }
 
-    /// Claim and answer the CLI's control requests (`agent_chat::start_control`), each on its own
-    /// thread, with a handler that panics still answering so the CLI gets an outcome and the claim
-    /// is released. While Chat is not started the reader only beats, so the CLI sees the reader
-    /// alive and nothing is claimed. Each pass is guarded as the app's reader is: a panic
+    #[derive(Clone)]
+    struct Reader;
+
+    impl ControlHost for Reader {
+        const HANDLER_FAILED: &'static str = "The chat service failed while handling this request; nothing is known to have been sent.";
+
+        fn active(&self) -> bool {
+            ACTIVE.load(Ordering::Acquire)
+        }
+    }
+
+    /// Claim and answer the CLI's control requests (`control_pass`). While Chat is not started the
+    /// reader only beats, so the CLI sees the reader alive and nothing is claimed. Each pass is guarded as the app's reader is: a panic
     /// is logged, the store is reopened and the loop goes on, because a pass keeps no state but
     /// the store (claims it left are recovered by the tick, `control::recover_stale_claims`). A
     /// reader that panics five passes running cannot be recovered by retrying, and one that is
@@ -1780,12 +1905,16 @@ pub mod headless {
         let mut panics = 0u32;
         loop {
             std::thread::sleep(CONTROL_EVERY);
-            let pass =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| control_pass(&mut store)));
+            let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                control_pass(&Reader, &mut store)
+            }));
             match pass {
-                Ok(failed) => {
+                Ok(result) => {
                     panics = 0;
-                    if failed {
+                    if let Err(failure) = result {
+                        if let ControlFailure::Requests(_) = &failure {
+                            note(failure.to_string());
+                        }
                         store = None;
                     }
                 }
@@ -1804,42 +1933,6 @@ pub mod headless {
                 }
             }
         }
-    }
-
-    /// One pass of the control reader. True when the requests folder could not be read (the store
-    /// is then reopened).
-    fn control_pass(store: &mut Option<Store>) -> bool {
-        if store.is_none() {
-            *store = Store::open_default().ok();
-        }
-        let Some(open) = store.as_ref() else {
-            return false;
-        };
-        if !ACTIVE.load(Ordering::Acquire) {
-            control::beat_reader(open);
-            return false;
-        }
-        let taken = control::take_requests(open);
-        let failed = taken.error.is_some();
-        match &taken.error {
-            // Claims made before the error are still run; the reader beats only when it
-            // read and claimed without error.
-            Some(error) => note(format!("requests folder: {error}")),
-            None => control::beat_reader(open),
-        }
-        for request in taken.requests {
-            let store = open.clone();
-            std::thread::spawn(move || {
-                let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handle_control(&request)
-                }))
-                .unwrap_or_else(|_| {
-                    json!({"ok": false, "error": "The chat service failed while handling this request; nothing is known to have been sent."})
-                });
-                control::reply(&store, &request.id, &reply);
-            });
-        }
-        failed
     }
 
     /// The handler only writes a byte to the pipe, which is all a signal handler may safely do;
@@ -1964,6 +2057,49 @@ pub(super) mod test_lane {
 
     pub(in crate::chat) fn store(name: &str) -> Store {
         Store::new(&std::env::temp_dir().join(format!("chat-{name}-{}", std::process::id())))
+    }
+}
+
+#[cfg(test)]
+mod reply_receipt_tests {
+    use super::{reply_settled, retry_outbound};
+    use crate::chat::store::read_fault_tests::{Scratch, message};
+
+    #[test]
+    fn a_queued_reply_stays_until_it_is_a_day_old() {
+        let (_scratch, store) = Scratch::new("retry");
+        let fresh = message();
+        let mut old = message();
+        old.ts = 0;
+        store.queue_outbound(&fresh).expect("queued");
+        store.queue_outbound(&old).expect("queued");
+        // No link to either, so nothing is posted.
+        retry_outbound(&store);
+        let left: Vec<String> = store.outbound().into_iter().map(|e| e.id).collect();
+        assert_eq!(left, vec![fresh.id]);
+    }
+
+    #[test]
+    fn a_reply_with_an_unknown_receipt_stays_queued() {
+        assert!(!reply_settled(
+            "unknown",
+            "the message may have been delivered"
+        ));
+        assert!(!reply_settled("a new word", ""));
+        assert!(!reply_settled(
+            "unknown",
+            &format!("This message {}", super::super::IN_PROGRESS_REPEAT)
+        ));
+        assert!(reply_settled(
+            "unknown",
+            &format!("This message {}.", super::super::DONE_REPEAT)
+        ));
+        assert!(reply_settled(
+            "unknown",
+            &format!("This message {}.", super::super::MAYBE_REPEAT)
+        ));
+        assert!(reply_settled("delivered", ""));
+        assert!(reply_settled("refused", "expired"));
     }
 }
 

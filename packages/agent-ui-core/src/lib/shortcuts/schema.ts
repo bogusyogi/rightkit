@@ -31,6 +31,26 @@ export function getCustomizableShortcutActions(): ReadonlyArray<CustomizableShor
   );
 }
 
+/** The words of an action id, as written. */
+export function shortcutActionWords(id: string): string {
+  return id.split("_").join(" ");
+}
+
+/** An action's name read from its id: `new_chat` is "New Chat". */
+export function shortcutActionLabel(id: string): string {
+  return id.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
+/** The actions under each category, in the order given; a category with none is left out. */
+export function groupShortcutActions<Category extends string, Action extends { category: string }>(
+  actions: readonly Action[],
+  categories: readonly Category[],
+): { category: Category; actions: Action[] }[] {
+  return categories
+    .map((category) => ({ category, actions: actions.filter((action) => action.category === category) }))
+    .filter((group) => group.actions.length > 0);
+}
+
 export function getEffectiveShortcutCombo(
   actionId: string,
   overrides?: Record<string, ShortcutCombo>,

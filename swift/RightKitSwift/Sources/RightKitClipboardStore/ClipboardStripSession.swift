@@ -478,7 +478,7 @@ public final class ClipStripSession: RightKitCardStripHost {
     public func stripPickerRows(matching query: String) -> [RightKitBoardPicker.Row] {
         let item = selectedItem
         let needle = query.trimmingCharacters(in: .whitespaces)
-        var rows = store.boards.sorted { $0.order < $1.order }
+        var rows = store.orderedBoards
             .filter { needle.isEmpty || $0.name.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             .map { RightKitBoardPicker.Row(id: $0.id, title: $0.name, colour: $0.colour,
                                            ticked: item?.boards.contains($0.id) == true) }
@@ -508,7 +508,7 @@ public final class ClipStripSession: RightKitCardStripHost {
     }
 
     public func dropBoard(_ id: String, before target: String) {
-        let current = store.boards.sorted { $0.order < $1.order }.map(\.id)
+        let current = store.orderedBoards.map(\.id)
         guard let to = current.firstIndex(of: target),
               let ids = RightKitListOrder.moving(id, to: to, in: current) else { return }
         store.reorderBoards(ids)

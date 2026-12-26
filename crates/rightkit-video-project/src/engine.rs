@@ -17,14 +17,14 @@ use rightkit_transcript::Transcript;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::tools::bundled_title_font;
 use crate::{Access, MediaTools, Project, ProjectError, SourceRecord};
 
 /// Settings schema id of the flat settings files. A flat file stores no schema id, so the name
 /// changes nothing on disk.
 pub const SETTINGS_SCHEMA_ID: &str = "video-project-settings";
 
-/// Bundled title font, relative to the engine's resource folder.
-pub const TITLE_FONT_RELATIVE_PATH: &str = "runtime/fonts/JetBrainsMono-Regular.ttf";
+pub use crate::tools::TITLE_FONT_RELATIVE_PATH;
 
 /// The bundled editing tools (ffmpeg, ffprobe) resolved from the engine's resource folder.
 pub fn media_tools(env: &Env) -> Result<MediaTools, ProjectError> {
@@ -36,9 +36,7 @@ pub fn title_font(env: &Env) -> Option<PathBuf> {
     // Only a font that exists: on Windows the resource dir is the exe's folder even for a
     // bare dev binary, and a missing path would fail every render while hashing it. With no
     // font, a render that needs one reports the missing bundle font instead.
-    env.resource_dir()
-        .map(|d| d.join(TITLE_FONT_RELATIVE_PATH))
-        .filter(|p| p.is_file())
+    bundled_title_font(&env.resource_dir()?)
 }
 
 /// Root of the thumbnail cache under a project directory.
@@ -48,6 +46,18 @@ pub fn thumb_cache_root(project: &Path) -> PathBuf {
 
 pub fn bad(msg: impl Into<String>) -> ProjectError {
     ProjectError::BadInput(msg.into())
+}
+
+/// A `*.cancel {job}` method: asks `cancel` to stop job `job`, and answers whether it was running.
+pub fn cancel_job(
+    params: &Value,
+    cancel: impl FnOnce(&str) -> bool,
+) -> Result<Value, ProjectError> {
+    let job = params
+        .get("job")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("missing param: job"))?;
+    Ok(json!({"job": job, "cancelled": cancel(job)}))
 }
 
 pub fn io_err(context: String) -> impl FnOnce(std::io::Error) -> ProjectError {
@@ -121,19 +131,21 @@ pub fn find_source<'a>(p: &'a Project, source: &str) -> Result<&'a SourceRecord,
 
 pub fn load_transcript(p: &Project, source_id: &str) -> Result<Transcript, ProjectError> {
     let mut transcript = load_transcript_dir(&p.dir, source_id)?;
-    if let Some(source) = p
-        .timeline()
-        .sources
-        .iter()
-        .find(|s| s.id.as_str() == source_id)
-    {
-        let cap =
-            (source.duration.0 as i128 * 1000 / rightkit_timeline::TICKS_PER_SECOND as i128) as u64;
+    if let Some(cap) = source_duration_ms(p.timeline(), source_id) {
         transcript
             .constrain_duration(cap)
             .map_err(|e| bad(e.to_string()))?;
     }
     Ok(transcript)
+}
+
+/// The length of a source's media on the timeline, rounded down: no transcript word may end after
+/// it. `None` when the timeline does not hold the source.
+pub fn source_duration_ms(tl: &rightkit_timeline::Timeline, source_id: &str) -> Option<u64> {
+    tl.sources
+        .iter()
+        .find(|s| s.id.as_str() == source_id)
+        .map(|s| (s.duration.0 as i128 * 1000 / rightkit_timeline::TICKS_PER_SECOND as i128) as u64)
 }
 
 pub fn load_transcript_dir(dir: &Path, source_id: &str) -> Result<Transcript, ProjectError> {
@@ -313,47 +325,50 @@ pub fn open_settings(
         .null_means(NullMeans::SetNull)
         // Pretty JSON, sorted keys at every level, trailing newline.
         .pretty_sorted_newline(true)
-        .validate_values(|values| {
-            if let Some(v) = values.get("framing_approval") {
-                if !v.is_null() && v != "review" && v != "auto" {
-                    return Err("framing_approval must be review or auto".into());
-                }
-            }
-            // Opt-in room-tone bed for the cut gaps. A non-bool is refused here rather than silently
-            // read as off by the render paths.
-            if let Some(v) = values.get("room_tone") {
-                if !v.is_null() && !v.is_boolean() {
-                    return Err("room_tone must be true, false or null".into());
-                }
-            }
-            // Font shape only; existence and the BLAKE3 match are checked when a render uses it.
-            if let Some(v) = values.get(PROJECT_FONT_KEY) {
-                if !v.is_null() && !v.is_string() {
-                    return Err("font must be a path string or null".into());
-                }
-            }
-            if let Some(v) = values.get(PROJECT_FONT_HASH_KEY) {
-                let hex_ok = match v {
-                    Value::Null => true,
-                    Value::String(h) => {
-                        h.is_empty() || (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-                    }
-                    _ => false,
-                };
-                if !hex_ok {
-                    return Err(
-                        "font_blake3 must be a 64-character BLAKE3 hex digest or null".into(),
-                    );
-                }
-            }
-            Ok(())
-        });
+        .validate_values(check_settings_values);
     let store = if writable {
         Store::open_path(path, options)
     } else {
         Store::open_read_only(path, options)
     };
     store.map_err(|e| settings_error(path, e))
+}
+
+/// The value rules of the settings keys this layer reads. The settings store applies them to
+/// every saved document; a host also applies them to a patch, to refuse it with the bare message
+/// before anything else looks at it.
+pub fn check_settings_values(values: &Map<String, Value>) -> Result<(), String> {
+    if let Some(v) = values.get("framing_approval") {
+        if !v.is_null() && v != "review" && v != "auto" {
+            return Err("framing_approval must be review or auto".into());
+        }
+    }
+    // Opt-in room-tone bed for the cut gaps. A non-bool is refused here rather than silently
+    // read as off by the render paths.
+    if let Some(v) = values.get("room_tone") {
+        if !v.is_null() && !v.is_boolean() {
+            return Err("room_tone must be true, false or null".into());
+        }
+    }
+    // Font shape only; existence and the BLAKE3 match are checked when a render uses it.
+    if let Some(v) = values.get(PROJECT_FONT_KEY) {
+        if !v.is_null() && !v.is_string() {
+            return Err("font must be a path string or null".into());
+        }
+    }
+    if let Some(v) = values.get(PROJECT_FONT_HASH_KEY) {
+        let hex_ok = match v {
+            Value::Null => true,
+            Value::String(h) => {
+                h.is_empty() || (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            }
+            _ => false,
+        };
+        if !hex_ok {
+            return Err("font_blake3 must be a 64-character BLAKE3 hex digest or null".into());
+        }
+    }
+    Ok(())
 }
 
 /// Current settings object of one file. A missing file is `{}`.
@@ -501,4 +516,17 @@ pub fn parse_fps(text: &str) -> Result<Fps, ProjectError> {
         },
     };
     Fps::new(num, den).map_err(|_| bad())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancel_needs_a_job_and_says_whether_it_was_running() {
+        let reply = cancel_job(&json!({"job": "r1"}), |job| job == "r1").expect("a reply");
+        assert_eq!(reply, json!({"job": "r1", "cancelled": true}));
+        let error = cancel_job(&json!({}), |_| panic!("nothing to cancel")).unwrap_err();
+        assert!(matches!(error, ProjectError::BadInput(m) if m == "missing param: job"));
+    }
 }

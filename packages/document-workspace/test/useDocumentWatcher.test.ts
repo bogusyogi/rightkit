@@ -2,6 +2,11 @@
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getImageEditSnapshot,
+  initialImageEdit,
+  setImageEditSnapshot,
+} from "@rightkit/media-ui";
 import type { LoadedDocument } from "@rightkit/document-core/documents/types";
 import { useDocumentTabs } from "../src/app/useDocumentTabs.js";
 import { useDocumentWatcher } from "../src/app/useDocumentWatcher.js";
@@ -11,6 +16,9 @@ configureTestNotices();
 import { fileFingerprint } from "@rightkit/document-core/state/tauriBridge";
 
 const FILE_A = "D:\\docs\\a.txt";
+
+// Node's own `localStorage` hides the page's.
+vi.stubGlobal("localStorage", (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage);
 
 vi.mock("@rightkit/document-core/state/tauriBridge", () => ({
   fileFingerprint: vi.fn(async () => null),
@@ -171,5 +179,22 @@ describe("useDocumentWatcher", () => {
       await Promise.resolve();
     });
     expect(result.current.conflict).toBe(FILE_A);
+  });
+
+  it("shows a changed image in a new viewer, without the edits already saved in it", async () => {
+    const path = "D:\\docs\\photo.png";
+    const { result } = renderHook(() => useHarness());
+    act(() =>
+      result.current.setOpenDocs([
+        { path, displayName: "photo.png", format: "image", content: "" },
+      ]),
+    );
+    setImageEditSnapshot(path, { edit: initialImageEdit(), undo: [], redo: [] });
+    await act(async () => {
+      result.current.watcher.reload(path);
+      await new Promise((done) => setTimeout(done));
+    });
+    expect(result.current.openDocs[0].reloadSeq).toBe(1);
+    expect(getImageEditSnapshot(path)).toBeUndefined();
   });
 });

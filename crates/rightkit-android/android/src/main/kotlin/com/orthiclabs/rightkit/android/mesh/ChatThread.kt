@@ -47,7 +47,7 @@ public class ChatThread(
         state = state.copy(messages = loaded)
     }
 
-    /** Sends the trimmed draft in [scope]. The draft is kept when the message did not arrive. */
+    /** Sends the trimmed draft in [scope]. The draft is kept when the message did not arrive or was changed meanwhile. */
     public fun send(chat: ChatSummary, scope: CoroutineScope) {
         val text = state.draft.trim()
         scope.launch {
@@ -55,7 +55,8 @@ public class ChatThread(
             try {
                 val receipt = client.send(chat.peer, chat.id, text)
                 state = state.copy(receipt = receipt, failure = null)
-                if (!receipt.didNotArrive) state = state.copy(draft = "")
+                // Only what was sent is cleared: the field stays open while the message is on its way.
+                if (!receipt.didNotArrive && state.draft.trim() == text) state = state.copy(draft = "")
                 load(chat)
             } catch (e: Exception) {
                 state = state.copy(receipt = null, failure = e.message ?: notSentMessage)

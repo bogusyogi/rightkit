@@ -15,7 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 async-trait = { version = "0.1.92" }
-rightkit-code-audit-engine = { version = "0.2.0", path = "../rightkit-code-audit-engine" }
+rightkit-code-audit-engine = { version = "0.2.2", path = "../rightkit-code-audit-engine" }
 rightkit-code-audit-provider-sdk = { version = "0.1.0", path = "../rightkit-code-audit-provider-sdk" }
 rightkit-evidence-contracts = { version = "0.1.0", path = "../rightkit-evidence-contracts" }
 rightkit-evidence-report = { version = "0.1.0", path = "../rightkit-evidence-report" }
@@ -23,5 +23,5 @@ rightkit-agent-orchestration = { version = "0.2.0", path = "../rightkit-agent-or
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 thiserror = { version = "2.0.21" }
-tokio = { version = "1.54.1", features = ["full"] }
+tokio = { workspace = true }
 tokio-util = { version = "0.7.20", features = ["rt"] }

@@ -242,25 +242,38 @@ fn outbox_draft_key(outbox_id: &str) -> String {
     format!("outbox_draft:{outbox_id}")
 }
 
-/// Hand the drafts of a message over to its outbox row, in the writer step that queued it. The row
-/// exists already, so a failure here is logged and never turns into a failed send.
+/// Queue a message and hand its drafts over, all or nothing: a local copy left beside a queued row
+/// would be sent again by the next start.
+fn queue_in_one_step<T>(
+    conn: &rightkit_db::rusqlite::Connection,
+    work: impl FnOnce(&rightkit_db::rusqlite::Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("queue message: {e}"))?;
+    let done = work(&tx)?;
+    tx.commit().map_err(|e| format!("queue message: {e}"))?;
+    Ok(done)
+}
+
+/// Hand the drafts of a message over to its outbox row, in the transaction that queued it. A Gmail
+/// draft that cannot be linked only stays in Drafts, so that is logged.
 pub(crate) fn hand_over_drafts(
     conn: &rightkit_db::rusqlite::Connection,
     outbox_id: &str,
     account_id: &str,
     local_draft_id: Option<&str>,
     gmail_draft_id: Option<&str>,
-) {
+) -> Result<(), String> {
     if let Some(local) = local_draft_id {
-        if let Err(e) = db::remove_setting(conn, &local_key(account_id, local)) {
-            crate::write_perf_diag(&format!("send local_draft_not_removed reason={e}"));
-        }
+        db::remove_setting(conn, &local_key(account_id, local))?;
     }
     if let Some(draft) = gmail_draft_id {
         if let Err(e) = db::set_setting(conn, &outbox_draft_key(outbox_id), draft) {
             crate::write_perf_diag(&format!("send draft_not_recorded reason={e}"));
         }
     }
+    Ok(())
 }
 
 /// The Gmail draft to delete now that `outbox_id` is sent, if it had one.
@@ -372,13 +385,15 @@ fn send(
     let (creds, kept) = ctx
         .write(|c| {
             safety::guard(c, MutationClass::ReversibleMutation, "send", Some(aid))?;
-            db::outbox_enqueue(c, &id, aid, &raw)?;
-            let kept = local_draft_id.and_then(|local| {
-                let key = local_key(aid, local);
-                let text = db::get_setting(c, &key).ok().flatten()?;
-                Some((key, text))
-            });
-            hand_over_drafts(c, &id, aid, local_draft_id, gmail_draft_id);
+            let kept = queue_in_one_step(c, |c| {
+                db::outbox_enqueue(c, &id, aid, &raw)?;
+                let kept = match local_draft_id.map(|local| local_key(aid, local)) {
+                    Some(key) => db::get_setting(c, &key)?.map(|text| (key, text)),
+                    None => None,
+                };
+                hand_over_drafts(c, &id, aid, local_draft_id, gmail_draft_id)?;
+                Ok(kept)
+            })?;
             Ok((read_creds_from_conn(c), kept))
         })
         .map_err(|e| {
@@ -508,15 +523,16 @@ fn schedule(ctx: &EngineCtx, p: &ScheduleParams) -> Result<(), String> {
     )?;
     let started = Instant::now();
     let res = ctx.write(|c| {
-        db::outbox_schedule(c, &id, &req.account_id, &raw, send_at)?;
-        hand_over_drafts(
-            c,
-            &id,
-            &req.account_id,
-            p.local_draft_id.as_deref(),
-            p.gmail_draft_id.as_deref(),
-        );
-        Ok(())
+        queue_in_one_step(c, |c| {
+            db::outbox_schedule(c, &id, &req.account_id, &raw, send_at)?;
+            hand_over_drafts(
+                c,
+                &id,
+                &req.account_id,
+                p.local_draft_id.as_deref(),
+                p.gmail_draft_id.as_deref(),
+            )
+        })
     });
     record(OP_OUTBOX_SCHEDULE, started);
     res

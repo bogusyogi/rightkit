@@ -12,7 +12,14 @@ use rightkit_repo_graph::api::{BlueprintApi, BlueprintRequest, BlueprintResponse
 use rightkit_repo_graph::{cli, model::Operation, native_blueprint_operation, CancellationToken};
 use serde_json::{json, Value};
 
-const LEAVES: usize = 40;
+const LEAVES: usize = 16;
+/// Leaves of the repository the tight bounds walk: each page there is a whole request, and how a
+/// walk ends does not depend on how many matches it passes.
+const TIGHT_LEAVES: usize = 4;
+/// A function name this long makes one candidate larger than `WIDE_BOUND`, which the omission
+/// that names it (the name once) fits inside.
+const WIDE_NAME: usize = 6_000;
+const WIDE_BOUND: usize = 16_384;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rk-ranking-{}-{name}", std::process::id()));
@@ -37,13 +44,13 @@ fn git(root: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} failed");
 }
 
-fn repository(root: &Path) {
+fn repository(root: &Path, leaves: usize) {
     fs::write(
         root.join("handler_zcore.ts"),
         "export function handlerShared(): number {\n  return 1;\n}\n",
     )
     .expect("write core");
-    for index in 0..LEAVES {
+    for index in 0..leaves {
         fs::write(
             root.join(format!("handler_{index:03}.ts")),
             format!(
@@ -53,8 +60,30 @@ fn repository(root: &Path) {
         .expect("write leaf");
     }
     git(root, &["init", "-q"]);
+    commit(root);
+}
+
+fn commit(root: &Path) {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "repository"]);
+}
+
+fn build(root: &Path) {
+    let built = cli::run_one_shot(
+        "ranking-build",
+        Operation::Build,
+        root.to_string_lossy().into_owned(),
+        None,
+    );
+    assert!(built.ok, "build failed: {:?}", built.error);
+}
+
+fn dirty_a_leaf(root: &Path) {
+    fs::write(
+        root.join("handler_000.ts"),
+        "import { handlerShared } from \"./handler_zcore\";\nexport function handle000(): number {\n  return handlerShared() + 1000;\n}\n",
+    )
+    .expect("dirty a leaf after the build");
 }
 
 fn ask(root: &Path, id: &str, input: Value) -> BlueprintResponse {
@@ -106,15 +135,9 @@ fn ids(candidates: &[Value]) -> Vec<String> {
 fn a_central_file_outranks_leaves_and_survives_a_small_byte_bound() {
     let root = scratch("repository");
     let state = scratch("state");
-    repository(&root);
+    repository(&root, LEAVES);
     assert!(rightkit_repo_graph::graph_dir::set_state_root(state));
-    let built = cli::run_one_shot(
-        "ranking-build",
-        Operation::Build,
-        root.to_string_lossy().into_owned(),
-        None,
-    );
-    assert!(built.ok, "build failed: {:?}", built.error);
+    build(&root);
 
     let tight = ask(
         &root,
@@ -159,14 +182,11 @@ fn a_central_file_outranks_leaves_and_survives_a_small_byte_bound() {
         whole.len()
     );
     stale_overlay_pages_lose_and_repeat_nothing(&root, &whole);
+    a_bound_no_candidate_fits_still_ends();
 }
 
-fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
-    fs::write(
-        root.join("handler_000.ts"),
-        "import { handlerShared } from \"./handler_zcore\";\nexport function handle000(): number {\n  return handlerShared() + 1000;\n}\n",
-    )
-    .expect("dirty a leaf after the build");
+/// The bytes of a stale answer beside its one candidate.
+fn stale_envelope(root: &Path) -> usize {
     let probe = ask(
         root,
         "ranking-stale-probe",
@@ -178,15 +198,24 @@ fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
         probe["overlay"].is_object(),
         "the dirtied worktree must attach a live overlay"
     );
-    let largest = whole
-        .iter()
-        .map(|candidate| serde_json::to_vec(candidate).expect("candidate").len() + 1)
-        .max()
-        .expect("candidates");
     let candidate_bytes = serde_json::to_vec(&probe["candidates"][0])
         .expect("candidate")
         .len();
-    let envelope = serde_json::to_vec(&probe).expect("probe").len() - candidate_bytes;
+    serde_json::to_vec(&probe).expect("probe").len() - candidate_bytes
+}
+
+fn largest_candidate(candidates: &[Value]) -> usize {
+    candidates
+        .iter()
+        .map(|candidate| serde_json::to_vec(candidate).expect("candidate").len() + 1)
+        .max()
+        .expect("candidates")
+}
+
+fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
+    dirty_a_leaf(root);
+    let largest = largest_candidate(whole);
+    let envelope = stale_envelope(root);
     let bound = envelope + 512 + 3 * largest;
 
     let mut seen: Vec<Value> = Vec::new();
@@ -238,4 +267,96 @@ fn stale_overlay_pages_lose_and_repeat_nothing(root: &Path, whole: &[Value]) {
         ids(&seen),
         "the stale pages carry every match once, in ranked order"
     );
+}
+
+fn a_bound_no_candidate_fits_still_ends() {
+    let root = scratch("tight");
+    repository(&root, TIGHT_LEAVES);
+    let wide = format!("handler{}", "w".repeat(WIDE_NAME));
+    fs::write(
+        root.join("wide.ts"),
+        format!("export function {wide}(): number {{\n  return 1;\n}}\n"),
+    )
+    .expect("write the wide function");
+    commit(&root);
+    build(&root);
+    dirty_a_leaf(&root);
+
+    let (all, _) = page_through(
+        &root,
+        json!({"query": "handler", "limit": 1000, "maxBytes": 1_048_576}),
+    );
+    let all_ids: std::collections::BTreeSet<String> = ids(&all).into_iter().collect();
+    let wide_id = all_ids
+        .iter()
+        .find(|id| id.ends_with(&wide))
+        .expect("the wide function matches")
+        .clone();
+    let narrow: Vec<Value> = all
+        .iter()
+        .filter(|candidate| candidate["id"] != json!(wide_id))
+        .cloned()
+        .collect();
+    let largest = largest_candidate(&narrow);
+    let envelope = stale_envelope(&root);
+
+    // A bound no candidate fits still ends: each page passes a candidate, or there is no cursor.
+    for bound in [
+        envelope / 2,
+        envelope,
+        envelope + largest / 2,
+        envelope + largest,
+        WIDE_BOUND,
+    ] {
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut unfit = std::collections::BTreeSet::new();
+        loop {
+            let mut request = json!({"query": "handler", "limit": 1000, "maxBytes": bound});
+            if let Some(cursor) = &cursor {
+                request["cursor"] = json!(cursor);
+            }
+            let response = ask(&root, "ranking-tiny-page", request);
+            if !response.ok {
+                assert!(
+                    bound < WIDE_BOUND,
+                    "page {pages} refused: {:?}",
+                    response.error
+                );
+                break;
+            }
+            let result = response.result.expect("tiny page result");
+            pages += 1;
+            seen.extend(ids(result["candidates"].as_array().expect("candidates")));
+            unfit.extend(
+                result["omissions"]
+                    .as_array()
+                    .expect("omissions")
+                    .iter()
+                    .filter(|omission| {
+                        omission["reason"] == json!("candidate_byte_ceiling")
+                            || omission["reason"] == json!("byte_bound_too_small")
+                    })
+                    .filter_map(|omission| omission["id"].as_str().map(str::to_owned)),
+            );
+            let next = result["nextCursor"].as_str().map(str::to_owned);
+            assert!(
+                next.is_none() || next != cursor,
+                "a {bound}-byte bound gives the same page again"
+            );
+            assert!(pages <= all.len() + 1, "a {bound}-byte bound does not end");
+            let Some(next) = next else { break };
+            cursor = Some(next);
+        }
+        if bound == WIDE_BOUND {
+            assert_eq!(
+                unfit,
+                std::collections::BTreeSet::from([wide_id.clone()]),
+                "only the match no page can hold is passed over, and it is named"
+            );
+            seen.extend(unfit);
+            assert_eq!(seen, all_ids, "every other match is still returned");
+        }
+    }
 }

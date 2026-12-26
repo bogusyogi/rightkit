@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-video-gen",
+  "capabilities": [
+    {
+      "capability": "video-gen",
+      "summary": "Generated media in a video project, for a host engine: generate and place, assemble a shot list, recover after a restart, regenerate one generated shot, the imported asset library and B-roll over silences.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

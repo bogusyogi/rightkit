@@ -54,6 +54,7 @@ pub mod playlist_batch;
 pub mod process;
 pub mod profile_batch;
 pub mod protocol;
+pub mod slide_folder;
 pub mod source_auth;
 mod spec;
 pub mod text;
@@ -333,6 +334,7 @@ pub fn fetch_media_cancelable(
                     report_ytdlp_progress(
                         chunk,
                         &mut stdout_buffer,
+                        text,
                         &mut *shared_progress.borrow_mut(),
                     )
                 },
@@ -663,7 +665,7 @@ mod tests {
             report_ytdlp_progress(
                 &chunk,
                 &mut buffer,
-                &text::FetchText::FIELD_NAMES,
+                &crate::text::FetchText::FIELD_NAMES,
                 &mut progress,
             );
         }
@@ -683,7 +685,7 @@ mod tests {
         };
         report_ytdlp_line(
             "[download]  50.0% of 10.00MiB at 1.00MiB/s",
-            &text::FetchText::FIELD_NAMES,
+            &crate::text::FetchText::FIELD_NAMES,
             &mut progress,
         );
         // 10 + 50 * 48 / 100 = 34
@@ -699,7 +701,7 @@ mod tests {
         let mut progress = |_: &str, _: u8, _: &str| calls += 1;
         report_ytdlp_line(
             "ERROR: unable to download video",
-            &text::FetchText::FIELD_NAMES,
+            &crate::text::FetchText::FIELD_NAMES,
             &mut progress,
         );
         assert_eq!(calls, 0);

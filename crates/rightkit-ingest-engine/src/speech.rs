@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use rightkit_ingest_protocol::host::host;
 use rightkit_speech_client::{
-    default_suite_root, preflight_file, read_live_record, transcribe_via_service_with, CancelToken,
-    ClientError, FileTranscriptResult, HostRole, Progress, QueueReason, StageInput, TimedWord,
-    TranscribeOptions,
+    batch_stall_timeout, default_suite_root, preflight_file, transcribe_via_service_with,
+    CancelToken, ClientError, FileTranscriptResult, HostRole, Progress, QueueReason, StageInput,
+    TimedWord, TranscribeOptions,
 };
 use rightkit_transcript::{group_words, to_srt, to_timing_json, to_vtt, GroupRules, Newline};
 
@@ -60,13 +60,6 @@ fn host_role() -> HostRole {
     HOST_ROLE.get().copied().unwrap_or(HostRole::Neutral)
 }
 
-/// True when a speech service is live under the machine's suite root right now.
-pub fn service_running() -> bool {
-    default_suite_root()
-        .ok()
-        .is_some_and(|root| read_live_record(&root).is_some())
-}
-
 /// Transcribe a 16 kHz mono WAV through HeardRight under the machine's suite root.
 pub fn transcribe(
     wav: &Path,
@@ -93,12 +86,10 @@ pub fn transcribe_at(
         std::fs::canonicalize(wav).map_err(|e| format!("audio path not resolvable: {e}"))?;
     // Host-enforced input checks a client can make (UTF-8 path, existing absolute path).
     preflight_file(&wav_src).map_err(|e| format!("input check failed before sending: {e}"))?;
-    // A queue host reports Queued/Running and is gone only when its record goes, so the stall
-    // limit only has to cover a pre-queue host that sends nothing until the result.
     let audio_seconds = std::fs::metadata(&wav_src)
         .map(|m| m.len() / WAV_BYTES_PER_SECOND)
         .unwrap_or(0);
-    let stall = Duration::from_secs(600) + Duration::from_secs(audio_seconds.saturating_mul(2));
+    let stall = batch_stall_timeout(Duration::from_secs(audio_seconds));
 
     // Run the blocking client call on a worker thread; this thread forwards progress to the
     // caller's callback and bridges the cancel flag.

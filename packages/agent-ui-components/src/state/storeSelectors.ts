@@ -167,8 +167,10 @@ export function useTelegramState() {
       usersLoading: state.usersLoading,
       statusError: state.statusError,
       usersError: state.usersError,
+      failures: state.failures,
       loadStatus: state.loadStatus,
       loadUsers: state.loadUsers,
+      reset: state.reset,
     })),
   );
 }

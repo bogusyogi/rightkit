@@ -11,6 +11,7 @@ pub(crate) mod lease;
 mod peer_trust;
 pub mod session_events;
 mod transport;
+mod yield_finish;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,13 +21,14 @@ use parking_lot::Mutex;
 use rightkit_dictation_models::shared::store::lease::{try_acquire_compat, ModelLease};
 use rightkit_speech_client::{
     endpoint_for, installed_heardright_path, service_dir, takeover_request_path, HostRole,
-    InstalledEngine, ServiceRecord, TakeoverRequest, ERROR_HOST_HANDOFF, SERVICE_PROTOCOL_MAJOR,
+    InstalledEngine, ServiceRecord, TakeoverRequest, SERVICE_PROTOCOL_MAJOR,
     SERVICE_PROTOCOL_MINOR_SESSION, SPEECH_FAMILY,
 };
 
 use crate::runtime::EngineRuntime;
 use conn::Ctx;
 use files::{pid_alive, RecordGuard};
+pub(crate) use yield_finish::on_yield_stop;
 
 /// Headless host exits after this long with no clients and no file work.
 pub const HEADLESS_IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
@@ -256,12 +258,7 @@ fn spawn_yield_watcher(ctx: Arc<Ctx>, root: std::path::PathBuf) {
                     requester_pid = requester.pid,
                     "yielding speech service"
                 );
-                ctx.accepting.store(false, Ordering::SeqCst);
-                let handle = ctx.runtime.lock().worker_handle();
-                if let Ok(handle) = handle {
-                    handle.fail_all_file_jobs(ERROR_HOST_HANDOFF);
-                }
-                RecordGuard::new(root.clone(), own_pid).remove_now();
+                yield_finish::yield_service(&ctx, &root, own_pid, yield_finish::YIELD_FINISH_LIMIT);
                 // Let in-flight handoff errors reach their clients.
                 std::thread::sleep(Duration::from_millis(500));
                 // Process exit releases the OS-bound model lease.

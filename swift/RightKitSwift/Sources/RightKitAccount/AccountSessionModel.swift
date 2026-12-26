@@ -73,14 +73,14 @@ public final class AccountSessionModel {
     @ObservationIgnored private let keyStore: any AccountSessionKeyStoring
     @ObservationIgnored private let session: AccountSessionStore
     @ObservationIgnored private let app: String
-    @ObservationIgnored private let platform: @MainActor () -> String
+    @ObservationIgnored private let platform: @MainActor () async -> String
     @ObservationIgnored private let linkRefused: String
 
     /// `linkRefused` replaces an empty server refusal of a purchase link.
     public init(
         baseURL: URL,
         app: String,
-        platform: @escaping @MainActor () -> String,
+        platform: @escaping @MainActor () async -> String = { await LicenseActivationClient.platform() },
         linkRefused: String,
         keyStore: any AccountSessionKeyStoring,
         transport: any ContinuityBridgeTransport,
@@ -143,7 +143,7 @@ public final class AccountSessionModel {
         do {
             return try await session.linkStoreKit(
                 signedTransaction: signedTransaction, deviceId: deviceId,
-                app: app, platform: platform()
+                app: app, platform: await platform()
             )
         } catch AccountSessionError.serverRejected(let message) where message.isEmpty {
             throw AccountSessionError.serverRejected(linkRefused)

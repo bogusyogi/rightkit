@@ -94,7 +94,13 @@ export function growComposerTextarea(
     input.style.overflowY = "hidden";
     return 1;
   }
-  const measuredRows = input.scrollHeight > 0 ? input.scrollHeight / lineHeightPx : 0;
+  // scrollHeight is never less than the box, so the box is shrunk before measuring, and it
+  // counts the padding. The line height on screen wins over the one passed.
+  input.rows = 1;
+  const style = input.ownerDocument?.defaultView?.getComputedStyle(input);
+  const padding = style ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) : 0;
+  const lineHeight = (style?.lineHeight.endsWith("px") && parseFloat(style.lineHeight)) || lineHeightPx;
+  const measuredRows = input.scrollHeight > 0 ? (input.scrollHeight - padding) / lineHeight : 0;
   const newlineRows = Math.max(1, value.split("\n").length);
   const rows = clampComposerRows(Math.max(measuredRows, newlineRows), maxRows);
   input.rows = rows;
@@ -104,4 +110,18 @@ export function growComposerTextarea(
 
 export function composerMaxHeight(maxRows = 8, lineHeightPx = 22): string {
   return `calc(${Math.max(1, Math.round(maxRows))} * ${lineHeightPx}px)`;
+}
+
+/**
+ * The composer's text with `added` after the unsent draft, so that nothing typed is lost.
+ *
+ * While prompt history is shown, the draft is held in promptHistoryDraft. clear() empties the
+ * composer and leaves both history fields behind, so an empty composer holds nothing.
+ */
+export function keptDraft(
+  state: { composer: string; promptHistoryIndex: number | null; promptHistoryDraft: string },
+  added: string,
+): string {
+  const held = state.promptHistoryIndex !== null && state.composer ? state.promptHistoryDraft : "";
+  return [held, state.composer, added].filter(Boolean).join("\n\n");
 }

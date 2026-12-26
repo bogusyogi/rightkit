@@ -1,9 +1,10 @@
 // The open thread's actions: per-folder buttons, labels and move pickers, mute, task, images and
 // previous and next. The host draws them.
 import { useAppStore } from "../store/index.js";
+import { imagesShownFor } from "../lib/imageTrust.js";
 import { useThreadView } from "../hooks/useThreadView.js";
 import { computeListSource, userLabelsOf } from "../lib/mail.js";
-import { actionScope, getReaderActions, isDraftThread, type ThreadAction } from "../lib/folderActions.js";
+import { actionScope, getReaderActions, isDangerAction, isDraftThread, type ThreadAction } from "../lib/folderActions.js";
 import { deleteDrafts, bulkAction } from "../lib/ipc.js";
 import { clickTrace } from "../lib/telemetry.js";
 
@@ -24,7 +25,10 @@ export function useReaderToolbar() {
   const setMovePickerOpen = useAppStore((s) => s.setMovePickerOpen);
   const moveFilter = useAppStore((s) => s.moveFilter);
   const setMoveFilter = useAppStore((s) => s.setMoveFilter);
-  const showImages = useAppStore((s) => s.showImages);
+  // The button reads as the newest received message does; pressing it chooses for the whole conversation.
+  const showImages = useAppStore((s) =>
+    imagesShownFor(s, [...s.threadMsgs].reverse().find((m) => !m.draft)?.from_addr ?? ""),
+  );
   const setShowImages = useAppStore((s) => s.setShowImages);
   const setOpenThread = useAppStore((s) => s.setOpenThread);
   const folder = useAppStore((s) => s.folder);
@@ -98,13 +102,14 @@ export function useReaderToolbar() {
       .filter((id) => id !== "mute")
       .map((id) => ({
         id,
+        danger: isDangerAction(id),
         pressed: id === "important" ? openLabels.includes("IMPORTANT") : undefined,
         run() {
           clickTrace(`reader.${id}`, { surface: "reader", folder, slot: id });
           perform(id);
         },
       })),
-    images: { on: showImages, toggle: () => setShowImages((v) => !v) },
+    images: { on: showImages, toggle: () => setShowImages(!showImages) },
     mute: {
       muted,
       toggle() {

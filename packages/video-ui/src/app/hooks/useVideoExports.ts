@@ -6,6 +6,8 @@ import {
   type PackagePlatform, type QaReportRow, type RenderFile, type ReframeSummary,
 } from "../../lib/media.js";
 import { assetUrl } from "../../lib/asset.js";
+import { RENDER_PRESETS } from "../../lib/presets.js";
+import { failedQaChecks } from "../../lib/renderCard.js";
 import { isPlayable, mediaKind, useMediaPlaybackId } from "../../lib/mediaAdapters.js";
 import { projectShow, type ProjectShow } from "../../lib/project.js";
 
@@ -106,7 +108,6 @@ async function dispatchCancellation(dir: string, queue: Queue, job: QueueJob): P
 }
 
 const recipePresets: Record<string, VideoExportPreset> = { "16:9": "youtube", "9:16": "reels", "1:1": "square" };
-const renderPresets: VideoExportPreset[] = ["youtube", "reels", "square"];
 const initialPresets = () => new Set<VideoExportPreset>(["youtube"]);
 const renderIdentity = (render: RenderFile) => JSON.stringify([render.path, render.bytes, render.record?.output_blake3]);
 type ExportData = { renders: RenderFile[]; reports: Record<string, QaReportRow>; project: ProjectShow; hasSources: boolean; autoFraming: boolean };
@@ -234,7 +235,7 @@ export function useVideoExports({ dir, progressDone, rendering, onChanged, captu
     });
   };
 
-  const presets = renderPresets.filter((preset) => picked.has(preset));
+  const presets = RENDER_PRESETS.filter((preset) => picked.has(preset));
   const startExport = async () => {
     if ((!presets.length && !interchange) || rendering || scope.current?.dir !== dir || !claim(dir, "export")) return;
     const prefix = "ui-x" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
@@ -338,7 +339,7 @@ export function useVideoExports({ dir, progressDone, rendering, onChanged, captu
     if (scope.current !== token || result.render !== render.path) return;
     const checks = result.report?.checks ?? [];
     const hash = (result.receipt as { render_blake3?: string } | undefined)?.render_blake3;
-    const row = { render_hash: hash ?? "", status: result.status, issues: checks.filter((check) => check.status !== "pass").length, checks };
+    const row = { render_hash: hash ?? "", status: result.status, issues: failedQaChecks(checks).length, checks };
     setSessionQa((old) => ({ ...old, [renderIdentity(render)]: row }));
   });
 

@@ -25,7 +25,8 @@ use crate::tool_dispatch_plumbing::{
 };
 use crate::tool_policy::{
     effective_rule_match_for_call, evaluate_tool_guardrails, extract_command_arg, extract_path_arg,
-    pre_tool_approval_reason, ToolGuardrailAction, ToolGuardrailDecision,
+    names_another, pre_tool_approval_reason, shell_call_of, trigger_arguments, RuleArguments,
+    RuleValues, ToolGuardrailAction, ToolGuardrailDecision,
 };
 use crate::tool_result_store::ToolResultStore;
 use crate::transcript::{tool_result_trust, Transcript};
@@ -457,6 +458,8 @@ pub struct SessionEngine {
     /// Notes from tool-call hooks (source, text), held until every call of the reply has its
     /// result: a message between two results makes a provider drop the later one.
     pending_hook_notes: Vec<(String, String)>,
+    /// Hook events a stop kept from starting, until the stopped reply's observation names them.
+    stopped_hooks: std::collections::BTreeSet<&'static str>,
     /// Host-owned H2 receipt projection. Sentinel/Beacon consumes this
     /// append-only projection; the model cannot write to it.
     assurance_broker: Option<Arc<Mutex<crate::assurance_broker::AssuranceBroker>>>,
@@ -1189,9 +1192,13 @@ impl SessionEngine {
             reported_optional_gaps: std::collections::HashSet::new(),
             session_start_hooks_fired: false,
             pending_hook_notes: Vec::new(),
+            stopped_hooks: Default::default(),
             assurance_broker: {
                 {
                     crate::assurance_broker::AssuranceBroker::open(assurance_broker_path)
+                        .inspect_err(|error| {
+                            tracing::warn!(%error, "the assurance ledger could not be opened")
+                        })
                         .ok()
                         .map(|broker| Arc::new(Mutex::new(broker)))
                 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, **not built or tested**: after Save As, text typed during the write has a recovery draft under the new file.
+
+## 0.4.1
+- Added, moved from a host, not built or run: the `./legal` entry (the legal gate's rules without the workspace); `configureLegal` takes `texts`, the bundled documents; `legalDocumentText`, `legalGateTexts` and `quitOrExit` (quit on decline, exit when the quit fails). Gate document links also carry `path`.
+
+- Added, moved from a host, not built or run: `DOCUMENT_SHORTCUTS` with `shortcutHint`, the one table of keys the handler, help overlay and hints read; `useSidebarRailModel`; `docxMenuRules`; a pane's `paneStyle` from `useDocumentRouterTableModel`.
+- **Breaking**: help groups list `[action, label]` instead of `[combo, label]`; `keyShortcutsAttr` takes an action; `shortcutChord` is removed.
+- Added, all moved from a host app's screens: `documentMenuKind`, `hasSideBySideView`, `hasScriptsSwitch`; `encodingNotice` (also on each pane of `useDocumentRouterTableModel`) and `paneGatedProps`; `contentPlaneState` and `recentMenuRows`; `explorerRowState` and `recentRowState`; `groupFolderSearchHits` (also `groups` from `useFolderSearchPanelModel`).
+- `useTabContextMenuModel` also answers `entries`, the rows the tab menu offers (new optional `pinned`, `pinLimitReached`). `useExplorerRowMountLimit` also answers `rows` and `showTruncated` and takes the active path as an optional third argument. `useThemeSectionModel` also answers `resolvedId`, `selectPrimary` and `selectSecondary`. Additive.
+
 ## 0.4.0
 
 - **Breaking**: the package no longer brings an app's screens or look. The frame, title bar, tab strip, sidebar, start page, menus, find bar, dialogs, command palette, settings screens and every stylesheet of its own are the host's. Their state, rules, timing, storage and native calls stay here as hooks and functions (`use…Model`), which return data and handlers.
@@ -8,6 +20,11 @@
   - `configureDocumentWorkspace` requires `notices`, the words of every message the hooks show; `settings` is gone, the host composes its own settings screen.
   - `./theme.css` is gone. `./styles.css` holds only the sheets of the packages the viewers use; the host styles the viewers' own class names.
 - The document viewers and editors stay components of this package.
+- Fixed: Save As over a file that another tab shows with unsaved edits is refused (new notice `saveTargetHasEdits`); without edits, that tab closes. Edits made while a Word or image copy is written stay in the tab, which keeps its file; text typed while a text copy is written moves to the new file as unsaved.
+- Fixed: saving a Word document or an image, also with Save As over the open file, no longer replaces a version another program wrote since it was opened. The file stays, the edits stay in the tab, and the user is asked. Opening a file again whose Word, image or PDF tab has unsaved edits shows that tab, and one that did not change keeps its viewer. An image changed on disk is shown anew, without the edits saved before. Needs the `rightkit-document-workspace` 0.4.0 crate.
+- Fixed: values typed into a PDF form stay, and the tab stays unsaved, when you switch to Read or the form is read again. They show in Read mode and can be saved or discarded there.
+- Fixed: closing a web site tab with Save keeps the tab open when you typed in any of its pages while the save was running. The newer text used to be lost.
+- The black-out panel says what stays in the copy: the size of each gap and everything outside the marks, and that digital signatures will no longer be valid.
 
 ## 0.3.27
 

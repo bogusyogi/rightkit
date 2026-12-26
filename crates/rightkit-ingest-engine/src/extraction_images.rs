@@ -102,11 +102,7 @@ fn process_x_images(
         "x-{}",
         x_status_id(&job.input).unwrap_or_else(|| job.id.clone())
     ));
-    if dir.exists() {
-        remove_dir_all_retrying(&dir).map_err(|e| ExtractionError::other(e.to_string()))?;
-    }
-    std::fs::create_dir_all(&dir).map_err(|e| ExtractionError::other(e.to_string()))?;
-    let guard = SlideDirGuard::new(dir.clone());
+    let folder = SlideFolder::create(&dir).map_err(folder_error)?;
     emit(
         sink,
         &job.id,
@@ -120,7 +116,7 @@ fn process_x_images(
         if cancel_token.load(Ordering::SeqCst) {
             return Err(ExtractionError::cancelled());
         }
-        let base = dir.join(format!("image_{:02}", i + 1));
+        let base = folder.path().join(format!("image_{:02}", i + 1));
         let ext = download_image_with_referer(
             &crate::public_web::EnginePublicWeb,
             url,
@@ -150,9 +146,18 @@ fn process_x_images(
         Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
-    let written = write_image_outputs(&out_dir, job, extract.title.as_deref(), &dir, &files, &[]);
+    let saved = folder.publish().map_err(folder_error)?;
+    let files = saved.placed(&files);
+    let written = write_image_outputs(
+        &out_dir,
+        job,
+        extract.title.as_deref(),
+        saved.dir(),
+        &files,
+        &[],
+    );
     if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-        guard.keep();
+        saved.keep();
     }
     written
 }

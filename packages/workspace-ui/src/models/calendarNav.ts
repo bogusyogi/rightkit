@@ -1,6 +1,7 @@
 // The calendar sidebar's behaviour: the mini month and which calendars overlay the grid.
-import { useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useWorkspaceHost, useWorkspaceState } from "../host.js";
+import { FIRST_VISIBLE_HOUR, minuteOffset } from "../lib/calendarLayout.js";
 import { addDays, startOfDay } from "../lib/calendarUtils.js";
 import { useWorkspaceLabels, type WorkspaceModelOptions } from "./labels.js";
 
@@ -75,20 +76,34 @@ export function useCalendarNavModel(o: WorkspaceModelOptions = {}) {
     persist(allIds);
   }
 
+  const calendarRows = calendars.map((c) => ({
+    id: c.id,
+    label: c.summary,
+    ariaLabel: labels.calendarShowOnly(c.summary),
+    /** The calendar's own colour from the service; empty when it has none. */
+    color: c.background_color,
+    checked: shownCals.length ? shownCals.includes(c.id) : c.id === selectedCal,
+    toggle: () => toggle(c.id),
+  }));
+
   return {
     all: { id: ALL_CALENDARS_ID, label: labels.calendarAllCalendars, ariaLabel: labels.calendarCombineAll },
-    calendars: calendars.map((c) => ({
-      id: c.id,
-      label: c.summary,
-      ariaLabel: labels.calendarShowOnly(c.summary),
-      /** The calendar's own colour from the service; empty when it has none. */
-      color: c.background_color,
-      checked: shownCals.length ? shownCals.includes(c.id) : c.id === selectedCal,
-      toggle: () => toggle(c.id),
-    })),
+    calendars: calendarRows,
+    /** The check box of the calendar row `id`, or undefined when `id` is not one of the calendars. */
+    checkFor: (id: string): { checked: boolean; onChange: () => void } | undefined => {
+      const row = calendarRows.find((r) => r.id === id);
+      return row && { checked: row.checked, onChange: row.toggle };
+    },
     /** The highlighted row: every calendar, a single one, or none (""). */
     activeId: allShown ? ALL_CALENDARS_ID : shownCals.length === 1 ? shownCals[0] : "",
     navigate: (id: string) => (id === ALL_CALENDARS_ID ? showAll() : solo(id)),
     createEvent: () => setEventSeed({ summary: "", withMeet: false }),
   };
+}
+
+/** A day or week grid, whose hours are `hourHeight` tall, opens scrolled to the first visible hour. */
+export function useFirstVisibleHour(ref: RefObject<HTMLElement | null>, hourHeight: number): void {
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = minuteOffset(FIRST_VISIBLE_HOUR * 60, hourHeight);
+  }, []);
 }

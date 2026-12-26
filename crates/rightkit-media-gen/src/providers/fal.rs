@@ -236,7 +236,7 @@ static MODELS: [ModelInfo; 18] = [
         model: STABLE_AUDIO_25,
         kind: Kind::Music,
         label: "Stable Audio 2.5 text-to-music",
-        est_usd: 0.05,
+        est_usd: 0.20,
         durations: Durations::NONE,
     },
     ModelInfo {
@@ -772,6 +772,15 @@ fn audio(req: &GenRequest) -> bool {
         .unwrap_or(false)
 }
 
+/// The longest clip each music model makes (fal's API pages, read 25 December 2026).
+fn music_max_secs(model: &str) -> u64 {
+    if model == STABLE_AUDIO_25 {
+        190
+    } else {
+        47
+    }
+}
+
 /// Stable Audio length in seconds: `params.duration` or
 /// `params.seconds_total` (number, or "12s"). Absent is fine — fal uses its
 /// own default.
@@ -796,10 +805,11 @@ fn music_secs(req: &GenRequest) -> Result<Option<u64>, ProviderError> {
                 false,
             )
         })?;
-    if !(1..=600).contains(&n) {
+    let max = music_max_secs(&req.model);
+    if !(1..=max).contains(&n) {
         return Err(ProviderError::new(
             "invalid_request",
-            "music duration must be 1-600 seconds",
+            format!("music duration must be 1-{max} seconds"),
             false,
         ));
     }
@@ -893,10 +903,17 @@ fn builtin_capabilities(model: &str) -> Capabilities {
                     .frames(Need::Optional, "image_url", Need::None, ""),
             }
         }
-        // `music_secs`: whole seconds 1-600 in `seconds_total` (`duration` is read as well).
+        // `music_secs`: whole seconds in `seconds_total` (`duration` is read as well), up to the
+        // model's own length.
         Kind::Music => Capabilities::default().mode("prompt").setting(
             "length",
-            capabilities::length("seconds_total", "s", 1.0, 600.0, true),
+            capabilities::length(
+                "seconds_total",
+                "s",
+                1.0,
+                music_max_secs(info.model) as f64,
+                true,
+            ),
         ),
         // `resolve`: `video_url` is required.
         Kind::Sfx => Capabilities::default()
@@ -1727,6 +1744,13 @@ mod tests {
         assert_eq!(e.code, "auth");
 
         let fal = Fal::new("http://x", "http://x");
+        // Stable Audio 2.5 bills per clip, and neither music model makes a longer one than it says.
+        let clip = req(Kind::Music, STABLE_AUDIO_25, json!({"seconds_total": 190}));
+        assert!((fal.estimate_usd(&clip).unwrap() - 0.20).abs() < 1e-9);
+        for (model, seconds) in [(STABLE_AUDIO_25, 191), (STABLE_AUDIO, 48)] {
+            let long = req(Kind::Music, model, json!({"seconds_total": seconds}));
+            assert_eq!(fal.submit(&long, KEY).unwrap_err().code, "invalid_request");
+        }
         let img = fal
             .estimate_usd(&req(Kind::Image, IMAGE_MODEL, json!({"num_images": 2})))
             .unwrap();

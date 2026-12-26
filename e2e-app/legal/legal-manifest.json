@@ -3,7 +3,7 @@
   "suite": "right-suite-desktop",
   "appKey": "rke2e",
   "productName": "RkE2E",
-  "licensor": "Damned Ventures LLC",
+  "licensor": "Rotten Hand LLC, doing business as Orthic Labs",
   "effectiveDate": "2026-10-24",
   "acceptanceVersion": "rke2e-2026-10-24-v1",
   "documents": [
@@ -16,7 +16,7 @@
       "publicUrl": "https://rke2e.example/legal/license/",
       "treatment": "agree",
       "material": true,
-      "sha256": "74c91121939a3fc2c66d4471c5aa6d7a7b1d4d57caaf4419dd04c379119fa5b1"
+      "sha256": "31254255134d8aac249cec13010c0858c5ed1717a03d2946e2f353b005c61fe5"
     },
     {
       "id": "eula",
@@ -27,7 +27,7 @@
       "publicUrl": "https://rke2e.example/legal/eula/",
       "treatment": "agree",
       "material": true,
-      "sha256": "9a5ce62ae250ba9b4859b6831a74d38e2267007965af9ad12dd2c84ff5ed769e"
+      "sha256": "b8d9c78945eb85aff67223a38ee4899594acefe19cb8536b9554ab8c167dc05d"
     },
     {
       "id": "acceptable-use",
@@ -38,7 +38,7 @@
       "publicUrl": "https://rke2e.example/legal/acceptable-use/",
       "treatment": "agree",
       "material": true,
-      "sha256": "2fa8470434259ba4ef182999c8ca9212185424991a6dbae16ffd60471baa41c9"
+      "sha256": "4c60a7d343a086b8ace6c62d4ac13b706ff839f95c9371a66f090e778fb80ba2"
     },
     {
       "id": "product-schedule",
@@ -49,7 +49,7 @@
       "publicUrl": "https://rke2e.example/legal/product-schedule/",
       "treatment": "agree",
       "material": true,
-      "sha256": "301af7f2e29969c9f8ac3d02281ec67f06115ec778cf7070360bc14e94085c5a"
+      "sha256": "7a713e0fc9559e252f2d721462721c0923aed8ff0d85f82771b3bea4babafb7e"
     },
     {
       "id": "privacy",
@@ -60,7 +60,7 @@
       "publicUrl": "https://rke2e.example/legal/privacy/",
       "treatment": "acknowledge",
       "material": false,
-      "sha256": "575b95d2a0dd24aceae2fc2982f39a4ed937fe08368e1956b1c879ef7fd9e304"
+      "sha256": "bed27f5567968ef51b5bcd12e3cad04ccd312f820b5d481d439e0de2b7112c85"
     },
     {
       "id": "notices",
@@ -71,7 +71,7 @@
       "publicUrl": "https://rke2e.example/legal/notices/",
       "treatment": "notice",
       "material": false,
-      "sha256": "21ef86537d3ea743978bf311b2e781f6ca4830b088a6185109908bb96230d470"
+      "sha256": "795a32aa64082328d453358f64333dbc87cabe1f0bb366a159440321556ea86f"
     }
   ],
   "appendices": [

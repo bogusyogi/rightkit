@@ -3,6 +3,105 @@
 //! its grants are never offered for reset, and keeps the wording of its permission rows.
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// A host's permission rows, each `granted`, `needsApproval`, `off` or `unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PermissionStates {
+    pub startup: &'static str,
+    pub notifications: &'static str,
+    pub firewall: &'static str,
+}
+
+/// The last read of the permission rows and whether one of them needs the user.
+pub struct PermissionCache {
+    cached: Mutex<Option<(Instant, bool, PermissionStates)>>,
+    attention: AtomicBool,
+}
+
+impl PermissionCache {
+    pub const fn new() -> Self {
+        Self {
+            cached: Mutex::new(None),
+            attention: AtomicBool::new(false),
+        }
+    }
+
+    /// The rows read less than `ttl` ago for the same `nearby` switch, or a fresh `read`.
+    pub fn read(
+        &self,
+        nearby: bool,
+        ttl: Duration,
+        read: impl FnOnce() -> PermissionStates,
+    ) -> PermissionStates {
+        let mut cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, was_nearby, rows)) = *cached
+            && was_nearby == nearby
+            && at.elapsed() < ttl
+        {
+            return rows;
+        }
+        let rows = read();
+        *cached = Some((Instant::now(), nearby, rows));
+        self.attention.store(
+            rows.notifications == "needsApproval" || rows.firewall == "needsApproval",
+            Ordering::Relaxed,
+        );
+        rows
+    }
+
+    /// Whether notifications or the firewall needed approval at the last read.
+    pub fn needs_attention(&self) -> bool {
+        self.attention.load(Ordering::Relaxed)
+    }
+
+    /// Whether [`Self::needs_attention`] differs from `seen`, which takes the new answer.
+    pub fn attention_changed(&self, seen: &mut bool) -> bool {
+        let now = self.needs_attention();
+        std::mem::replace(seen, now) != now
+    }
+}
+
+impl Default for PermissionCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The local-network permission as a sharing service records it under `key` in its state file of
+/// at most `max_bytes`: `off` while sharing is off. `bytes_read` gets the size of what was read.
+pub fn local_network_state(
+    nearby: bool,
+    state_file: Option<&Path>,
+    key: &str,
+    max_bytes: u64,
+    bytes_read: impl FnOnce(u64),
+) -> &'static str {
+    if !nearby {
+        return "off";
+    }
+    let state = state_file
+        .filter(|path| {
+            std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= max_bytes)
+        })
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| {
+            bytes_read(bytes.len() as u64);
+            rightkit_launcher::json::parse(&bytes, max_bytes as usize)
+        });
+    match state
+        .as_ref()
+        .and_then(|root| root.get(key))
+        .and_then(rightkit_launcher::json::Value::as_str)
+    {
+        Some("granted") => "granted",
+        Some("blocked") => "needsApproval",
+        _ => "unknown",
+    }
+}
 
 /// The host's own grants, which are never listed or reset. Apple's are always protected.
 pub struct OwnGrants<'a> {
@@ -462,4 +561,53 @@ pub fn open_windows_permission(id: &str) -> Result<(), String> {
         _ => return Err("Unknown permission.".to_string()),
     };
     rightkit_child_process::open_url(uri).map_err(|e| e.to_string())
+}
+
+/// Open the system page for local network access (macOS) or the firewall (Windows).
+pub fn open_local_network_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        rightkit_child_process::open_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+        )
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(windows)]
+    {
+        let mut command = rightkit_child_process::OwnedCommand::new("control.exe");
+        command
+            .command_mut()
+            .arg("firewall.cpl")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+            .spawn_uncontained_detached()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        Err("Not needed on this system.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod attention_tests {
+    use super::PermissionCache;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_change_of_attention_is_reported_once() {
+        let cache = PermissionCache::new();
+        let mut seen = false;
+        assert!(!cache.attention_changed(&mut seen));
+        cache.attention.store(true, Ordering::Relaxed);
+        assert!(cache.attention_changed(&mut seen));
+        assert!(seen);
+        assert!(!cache.attention_changed(&mut seen));
+        cache.attention.store(false, Ordering::Relaxed);
+        assert!(cache.attention_changed(&mut seen));
+        assert!(!seen);
+    }
 }

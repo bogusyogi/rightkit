@@ -49,6 +49,11 @@ private func ghFeed(_ transport: FeedTransport) -> GitHubReleaseFeed {
     GitHubReleaseFeed(owner: "Orthic-Labs", repo: "pulse", assetNames: ["Pulse.dmg"], assetPrefix: "Pulse-", assetSuffix: ".dmg", http: HTTPClient(transport: transport))
 }
 
+@Test func aFeedStatusIsTyped() {
+    #expect(mapFeedError(.status(code: 500, message: "")) == .httpStatus(500))
+    #expect(mapFeedError(.status(code: 429, message: "")) == .rateLimited)
+}
+
 @Test func githubFeedPicksExactAssetWithDigestAndSendsEtag() async throws {
     let transport = FeedTransport(headers: ["ETag": "\"e1\""], body: githubRelease)
     guard case let .fresh(release?, etag) = try await ghFeed(transport).latest(etag: "\"old\"") else { Issue.record("no release"); return }

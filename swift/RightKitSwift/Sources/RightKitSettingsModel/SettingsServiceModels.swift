@@ -34,6 +34,8 @@ public struct SettingsTrustDevice: Decodable, Sendable, Equatable, Identifiable 
     public var refused: Int?
 
     public var id: String { fingerprint }
+    /// The stored answer for this device; asking when none is stored.
+    public var trustState: String { state ?? "ask" }
 
     public init(fingerprint: String) {
         self.fingerprint = fingerprint
@@ -43,6 +45,9 @@ public struct SettingsTrustDevice: Decodable, Sendable, Equatable, Identifiable 
 public struct SettingsTrust: Decodable, Sendable, Equatable {
     public var defaultState: String?
     public var devices: [SettingsTrustDevice]?
+
+    /// What a device gets the first time it is seen; asking when none is stored.
+    public var newDeviceState: String { defaultState ?? "ask" }
 
     public init(defaultState: String? = nil, devices: [SettingsTrustDevice]? = nil) {
         self.defaultState = defaultState

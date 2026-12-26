@@ -14,6 +14,23 @@ function joinCommitted(chips: string[]): string {
   return chips.length ? `${chips.join(", ")}, ` : "";
 }
 
+/** The field without chip `index`; what is being typed stays. */
+export function withoutChip(raw: string, index: number): string {
+  const { chips, draft } = splitRecipients(raw);
+  return joinCommitted(chips.filter((_, i) => i !== index)) + draft;
+}
+
+/** A chip's remove button: removes on mouse down, and on a click made by a key, which has no mouse
+ *  down before it. A mouse click therefore removes one recipient, not two. */
+export function chipRemoveProps(remove: (event?: { preventDefault(): void }) => void) {
+  return {
+    onMouseDown: remove,
+    onClick(event: { detail: number; preventDefault(): void }) {
+      if (event.detail === 0) remove(event);
+    },
+  };
+}
+
 export interface RecipientFieldOptions {
   value: string;
   onChange: (joined: string) => void;
@@ -51,19 +68,20 @@ export function useRecipientField({ value, onChange, onKeyDown, onBlur }: Recipi
   }
 
   return {
-    chips: chips.map((address, i) => ({
-      key: `${address}-${i}`,
-      address,
+    chips: chips.map((address, i) => {
       /** Wire to mouse down: it prevents the default so the input does not blur first. */
-      remove(event?: { preventDefault(): void }) {
+      const remove = (event?: { preventDefault(): void }) => {
         event?.preventDefault();
-        onChange(
-          chips
-            .filter((_, j) => j !== i)
-            .join(", ") + (chips.length > 1 ? ", " : "")
-        );
-      },
-    })),
+        onChange(withoutChip(value, i));
+      };
+      return {
+        key: `${address}-${i}`,
+        address,
+        remove,
+        /** Spread on the chip's remove button: mouse and keyboard both work. */
+        removeProps: chipRemoveProps(remove),
+      };
+    }),
     /** For the element around the field: a click anywhere in it puts the caret in the input. */
     focus: () => inputRef.current?.focus(),
     /** Spread on the text input. */

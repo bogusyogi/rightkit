@@ -1,6 +1,22 @@
 # Changelog
 
 ## 0.2.0 (unpublished)
+- **Security:** `sanitizeHref` is the shared `@rightkit/doc-render` filter. A link that names another host without a scheme is now refused. Relative references may carry `?` and `#`. Not compiled.
+- **Breaking (unpublished):** `turnResultSections` takes `entries` and returns `changes` and a named reviewer; added `turnTestsReading`. Not compiled.
+- Added `turnResultSections`, `submitStructuredAnswers`, `driverStripButtons`, `scheduleIdFixed`, `canRefreshTriggers` and `triggerIdLocked`, moved from the desktop app. **Breaking:** `useStructuredAnswers().answers` is replaced by `submit(onSubmit)`; `useDriverLifecycleStrip().showRetry` is replaced by `buttons`; `useWebhookTriggers` now requires `loading`. It also returns `canRefresh` and `idLocked`. Not compiled.
+- Moved from the desktop app, not compiled: `toolResultKind`, `toolResultText`, `messageCopyText`, `sameGroupViewProps`, `useStepDisclosure`, `toolCallDisplay`, `editedFilesReviewHandler` and `textReferenceParts`.
+- Added `useCompetingTaskSelection`, moved from the desktop app. Not compiled.
+- `components/workbench/useCompetingResults` exports `hostCompetingResultsClient`, moved from the desktop app. Not compiled.
+- Breaking: `components/workbench/useCopyState` moved to `@rightkit/agent-ui-core/hooks/useCopyState`; `useWebhookTriggers` takes `onDelete` and returns `requestDelete`, `cancelDelete`, `confirmDelete`; `useReviewRoom` uses the shared shell's room commands unless a transport is passed (`hostReviewRoomTransport`). Not compiled.
+- Added `driverSurfaces`, `sessionBadgeValue`, `awaySummaryState`, `extractCommandExit` and `useSessionToolApproval`, moved from the desktop app; `useBlindCompare` returns `isWinner`, `useReferenceChip` returns `isTag` and `tagOpens`. Not compiled.
+- Added `SpecsRuntimePanelProps`, `canBindSessionSpec`, `messageTargetText` and `canOpenRunArtifact`; `runtimeLabel` takes a host's own names. Moved from the desktop app. Not compiled.
+- **Breaking:** `useTeamActions` takes `pendingName` and returns `canDelete` and `isRunning`. Not compiled.
+- Added `referenceDisplayName`, `findCountLabel` and `dispatchKind`; `useBlindCompare` returns `canRun`. Not compiled.
+- Added `transcriptChip`, `summarizeSteps`, `stepBucketQuantity`, `stepCallLabel`, `renderSegmentReference`, `taskStorePathOf`, `taskMetaFacts`, `taskShellFacts` and `goalVerificationState`, moved from the desktop app. The host passes the wording. Not compiled.
+- Rules CodeRight's runtime and spec panels held are exported here: artifact row fallbacks, recipe, schedule, review-room, webhook and benchmark rules, status tones, percent and hash formatting, list limits, the lab-view picker entry and the file viewer's `notice`. Not compiled.
+- After a failed save the file viewer's Save stayed disabled until another edit; it can be pressed again. Not compiled.
+- Added foldTranscriptEvents, previewToolArguments with the tool output limits, referencePresentation, scoreTier and mopRateTier.
+- Fixed: a benchmark runs only with 1 to 20 repeats; the file viewer saves only a ready, changed buffer and returns canSave and canRevert; useCopyState clears the opposite flag.
 - **Breaking:** the screens an app draws itself are gone, with their class, look and label props and their subpaths; the hooks, rules and types behind them stay. Lines below that announce such props no longer apply.
 - `TasksPaneProps` is exported from `components/workbench/taskState`.
 - New subpaths `components/workbench/textReferences`, `components/workbench/clampText` and `components/runtime/runtimePaneTabs`.

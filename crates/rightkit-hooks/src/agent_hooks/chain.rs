@@ -38,8 +38,8 @@ pub fn project_hook_file() -> String {
 /// Every event name in the supported taxonomy (rule 58, parity list Q44): Claude Code's events
 /// including the permission-request and tool-failure events, and the Codex events this crate
 /// lacked (`PreModelRequest`, `PostModelRequest`, `PostCompact`, `SubagentStart`, `Interrupt`).
-/// The first nine are the events published on the bus as `HookEvent` variants, in that order;
-/// `PreCommit` is the auditor gate that runs outside the bus enum.
+/// The first nine are the events published on the bus as `HookEvent` variants, in that order.
+/// The rest are fired through the chain; `PreCommit`, the auditor gate, also has a variant.
 pub const HOOK_EVENT_NAMES: &[&str] = &[
     "PreToolUse",
     "PostToolUse",
@@ -565,6 +565,8 @@ pub struct ConfiguredHooks {
     project: Option<Value>,
     /// First problem found while validating either surface; makes `PreToolUse` fail closed.
     error: Option<String>,
+    /// Entries that are valid but do less than their event suggests; nothing is denied for them.
+    warnings: Vec<String>,
 }
 
 impl ConfiguredHooks {
@@ -581,10 +583,38 @@ impl ConfiguredHooks {
                 }
             }
         }
+        let mut warnings = Vec::new();
+        for event in HOOK_EVENT_NAMES {
+            let specs: Vec<HookSpec> = [&config, &project]
+                .into_iter()
+                .flatten()
+                .filter_map(|doc| parse_hook_specs_value(doc, event).ok())
+                .flatten()
+                .collect();
+            // The host's runner serves `mcp` hooks from the bus only, and an event fired through
+            // the chain is not published there.
+            if !crate::agent_hooks::bus::BUS_PUBLISHED_EVENTS.contains(event)
+                && specs.iter().any(|spec| spec.kind == HookKind::Mcp)
+            {
+                warnings.push(format!(
+                    "{event}: an mcp hook is configured and is never run"
+                ));
+            }
+            if *event == "PreCommit"
+                && !specs.is_empty()
+                && specs.iter().all(|spec| spec.kind != HookKind::Command)
+            {
+                warnings.push(
+                    "PreCommit has no command hook in the hook files, so they cannot deny a commit"
+                        .to_string(),
+                );
+            }
+        }
         Self {
             config,
             project,
             error,
+            warnings,
         }
     }
 
@@ -593,6 +623,11 @@ impl ConfiguredHooks {
     pub fn with_error(mut self, error: String) -> Self {
         self.error.get_or_insert(error);
         self
+    }
+
+    /// What a host should show about these hooks although none of it is an error.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The validation or read error, if any.
@@ -680,6 +715,17 @@ impl ChainReport {
 /// fails with E2BIG for any single string over `MAX_ARG_STRLEN` (128 KiB) and Windows limits the
 /// whole environment block to 32 Ki characters; 120 KiB leaves room for the variable name.
 const MAX_HOOK_ARGS_ENV_BYTES: usize = if cfg!(windows) { 32 * 1024 } else { 120 * 1024 };
+
+/// Largest staged diff passed to a hook in `RIGHTKIT_HOOK_DIFF`: under Windows' limit for one
+/// variable and Linux's `MAX_ARG_STRLEN`, and within the 1 MiB macOS gives arguments and
+/// environment together.
+const MAX_DIFF_ENV_BYTES: usize = if cfg!(windows) {
+    32 * 1024 - 1
+} else if cfg!(target_os = "macos") {
+    768 * 1024
+} else {
+    120 * 1024
+};
 
 /// Events whose target is a tool name (`tool_name` in the event JSON).
 const TOOL_EVENTS: &[&str] = &[
@@ -823,7 +869,30 @@ pub async fn run_chain(
                 continue;
             }
         }
-        envs.extend(extra_envs.iter().cloned());
+        // A diff too large for the environment reaches only a hook that reads it as `diff` in the
+        // event JSON. Any other would pass a commit it never saw.
+        let large_diff = extra_envs
+            .iter()
+            .find(|(name, diff)| *name == "RIGHTKIT_HOOK_DIFF" && diff.len() > MAX_DIFF_ENV_BYTES)
+            .map(|(_, diff)| diff.len());
+        if let Some(bytes) = large_diff.filter(|_| !(spec.stdin && launcher.accepts_stdin())) {
+            let message = format!(
+                "{event} hook `{}` cannot inspect a {bytes}-byte diff (limit {MAX_DIFF_ENV_BYTES} bytes); declare \"stdin\": true and read `diff` from standard input",
+                hook_label(&spec.command),
+            );
+            if closed {
+                return report.deny(format!("{message} ({closed_note})"));
+            }
+            report.unrunnable.push(message.clone());
+            report.errors.push(message);
+            continue;
+        }
+        envs.extend(
+            extra_envs
+                .iter()
+                .filter(|(name, _)| large_diff.is_none() || *name != "RIGHTKIT_HOOK_DIFF")
+                .cloned(),
+        );
         for (name, _) in envs.iter_mut() {
             *name = crate::agent_hooks::host_env_name(name);
         }

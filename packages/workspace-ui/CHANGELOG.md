@@ -1,7 +1,18 @@
 # Changelog
 
-## 0.4.1
+## Unreleased
 
+- `useFirstVisibleHour(ref, hourHeight)`: a day or week grid opens scrolled to the first visible hour. Moved from a host app; additive. Written, not compiled.
+
+## 0.5.0
+
+- `MonthCell.label`, the day in words.
+- Written, not compiled. Field rules move into the models: `useDriveModel().queryKeyDown` and `share.emailKeyDown`, `useMeetModel().codeKeyDown` (Enter submits, but not while an input method is composing); `minCount` and `maxCount` on the event form model; `minuteOffset()` and `spanGeometry()` for a timed event's place in an hour column; `canEmail` on a contact row.
+- Written, not compiled. Fix: "Ends after" takes 1 to 730 repeats (`repeatCount`, `MAX_REPEATS`). A blank field saved as one repeat and there was no upper limit; a new event now asks for a number (`calendarNeedsRepeatCount`), and `repeatRule()` throws for any other value.
+- Written, not compiled. `meetInviteHtml()` builds the invite body from the host's sentences; `useImageFallback()` for a picture that may not load.
+- Written, not compiled. Adds `driveThumbnailLink`, `eventTitle`, `chipTime`, `useCalendarNavModel().checkFor`, `useContactsNavModel().groupRows`, and `showUntil`, `showCount` and a weekday `initial` on the event form model.
+- **Breaking**, data loss: `WorkspaceClient.mergeContacts`. Merging duplicates in Contacts deleted them after carrying over only their addresses and phone numbers, without organisation, notes, postal addresses and labels.
+- **Breaking**, fix: `WorkspaceClient.updateEvent` takes an `EventPatch`, only what the user changed. Editing an event emptied its description and location, reset the guests' answers, and, for a whole series, dropped the events before the one that was open. The form's all-day end is the last day; a one-day event used to be sent without a length.
 - Export `useFilePicker` and `useFileDrop`, the file input and drop zone the Drive, Drive nav and Contacts views take files through. Each resets the input after a pick, so the same file can be chosen again.
 - Export `useOpenMenu`, which tracks the one open item menu and the element it hangs from.
 - Export `useOpenLink`, which opens a link in the browser and reports a failure to the host.

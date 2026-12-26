@@ -1,6 +1,21 @@
 # Changelog
 
 ## 0.2.7
+
+- **Fixed** (not compiled): a revised human request drops the earlier proof, so a new one can satisfy it.
+- **Fixed** (not compiled): a snooze (and a wake or reopening) reaches the other synced computer; items carry `changedAt`.
+- Removed, from the integration branch only (never published): `inbox_api::{needs_gate, submit_gate}` are removed. The one agent-off refusal is `require_on` in `rightkit-agent-task-journal` (`src/request.rs`).
+- Changed before its first release, not compiled: `ActHost::peers` replaces `is_peer` (an unreadable list trusts no computer), and `ActHost::stamp` and `RelayHost::stamp` are told the submitter: a phone-signed act is the owner's, from no process.
+- Additive, moved from a host, not compiled: with feature `host`, `From<inbox::HumanWake>` for `rightkit_agent_task_journal::AnsweredWait`.
+- Additive, moved from a host, not compiled: `act_plan::submit_act`.
+- Additive, moved from a host, not compiled: `inbox_api::{raise_receipted, read, item_call}`, and with feature `host` `inbox_api::{job_error, job_refusal}`.
+- Additive, moved from a host, not compiled: `duty_host::CapabilitySwitches::from_switches`.
+- Additive, moved from a host, not compiled: `cli::{InboxCli, run, tool_of}`, the `inbox` command itself.
+- Additive, written, not compiled: `phone_door` (the phone method names, `DoorHost`, `route`, `target_names`), and the inbox rules `inbox_api::{HostApprovals, receipts_on}`.
+- Additive, written, not compiled: `phone_door` (the phone method names, `DoorHost`, `route`, `target_names`), and the inbox rules `inbox_api::{WIDE_APPROVAL_SCOPES, receipts_switch}`.
+- Additive, written, not compiled: feature `host` (`duty_host`, `phone_act`, the phone question and relayed request services), `host::HostSink`, the human request methods and finding helpers in `inbox_api`, and `act_plan::{plan_act, plan_signed_act, ActPlan}`.
+- Data loss fixed: `FileInboxStore` answers an error for an `inbox.json` it cannot read or parse, and leaves the file in place. It set the file aside and went on with an empty Inbox, which sync could take for the deletion of every item on every computer. Until the file is repaired, the Inbox reports that error. Whoever removes the file instead must, with the app closed, remove the Inbox's sync ledger with it, so that the items are downloaded again.
+- `cli`: the Inbox command line options as `inbox.*` params, from the app; written, not compiled.
 - Additive: `inbox_api` (`list`, `get`, `dismiss`, `snooze`, `load`), the owner's Inbox reads and changes from a client's JSON params.
 - Additive: feature `sync`, module `synced` (`InboxRows`): the Inbox as a `rightkit-sync` family.
 

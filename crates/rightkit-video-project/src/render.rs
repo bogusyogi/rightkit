@@ -1,25 +1,25 @@
 //! Render orchestration: compile the plan, reverify every source against its
 //! registered BLAKE3, build the typed FFmpeg command, run it through the media
-//! worker into a sweepable RightKit temp file, then publish on success.
+//! worker into an owned RightKit temp file, then publish on success.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use rightkit_ffmpeg::{self as rk, FfmpegArg, FfmpegCommand};
 use rightkit_timeline::{
-    build_ffmpeg_measure, build_ffmpeg_render_styled, compile, AudioFinish, Encoder, FitPolicy,
-    Preset, RenderPlan, RenderRequest, RenderStyle, SourceId, TextFile, Ticks, Timeline,
+    build_ffmpeg_measure, build_ffmpeg_render_styled, compile, AudioFinish, Encoder, FaceTracks,
+    FitPolicy, Preset, RenderPlan, RenderRequest, RenderStyle, SourceId, TextFile, Ticks, Timeline,
     TitleAssets, VideoSegment,
 };
 
 use crate::error::ProjectError;
 use crate::loudness::{self, LoudnessReport, LoudnessSetting};
 use crate::project::{Project, RENDERS_DIR};
-use crate::source::verify_record;
+use crate::source::verify_id;
 use crate::tools::MediaTools;
 use crate::worker::{run_ffmpeg, ProgressEvent, RunOptions, RunReport};
 
@@ -39,7 +39,7 @@ impl EncoderChoice {
             other => {
                 return Err(ProjectError::BadInput(format!(
                     "unknown encoder {other:?}: expected auto, videotoolbox, nvenc or mf"
-                )))
+                )));
             }
         })
     }
@@ -54,6 +54,30 @@ pub fn parse_preset(text: &str) -> Result<Preset, ProjectError> {
         other => Err(ProjectError::BadInput(format!(
             "unknown preset {other:?}: expected youtube, reels, tiktok or square"
         ))),
+    }
+}
+
+/// The delivery formats a recipe may name.
+pub const FORMATS: &[&str] = &["16:9", "9:16", "1:1"];
+
+/// The render preset a delivery format uses.
+pub fn format_preset(format: &str) -> Result<&'static str, ProjectError> {
+    match format {
+        "16:9" => Ok("youtube"),
+        "9:16" => Ok("reels"),
+        "1:1" => Ok("square"),
+        other => Err(ProjectError::BadInput(format!(
+            "format {other:?} has no render preset; 16:9, 9:16 and 1:1 are supported"
+        ))),
+    }
+}
+
+/// The aspect a format reframes to; landscape needs none.
+pub fn format_aspect(format: &str) -> Option<&'static str> {
+    match format {
+        "9:16" => Some("9:16"),
+        "1:1" => Some("1:1"),
+        _ => None,
     }
 }
 
@@ -193,6 +217,55 @@ pub struct RenderOptions {
     pub origin: RenderOrigin,
 }
 
+/// The finished look of one render, resolved by the host from its own settings
+/// (`Finishing::render_finish` assembles it from a project's saved settings).
+pub struct RenderFinish {
+    /// Captions to burn, on the output timeline; empty burns none.
+    pub captions: Vec<rightkit_captions::Cue>,
+    pub caption_words: Vec<rightkit_captions::TimedWord>,
+    pub caption_style: Option<String>,
+    /// The evidence of an automatic caption placement; null when none ran.
+    pub caption_placement: serde_json::Value,
+    /// Approved face tracks for this timeline and preset.
+    pub face_tracks: Option<FaceTracks>,
+    pub video_pre: BTreeMap<SourceId, Vec<String>>,
+    pub video_post: Vec<String>,
+    pub audio_post: Vec<String>,
+    /// The encoder of a render whose request names none.
+    pub encoder: EncoderChoice,
+    pub encoder_args: Vec<String>,
+    /// Lay a room-tone bed in the cut gaps.
+    pub room_tone: bool,
+}
+
+impl RenderFinish {
+    /// Writes the captions, framing, colour and audio into `options`. Face tracks replace
+    /// `options.fit`; without them it stays as it was. The encoder and the room-tone bed are the
+    /// caller's to apply.
+    pub fn apply(self, options: &mut RenderOptions) {
+        options.captions = self.captions;
+        options.caption_words = self.caption_words;
+        options.caption_style = self.caption_style;
+        if let Some(tracks) = self.face_tracks {
+            options.fit = Some(FitPolicy::FaceCenter(tracks));
+        }
+        options.video_pre = self.video_pre;
+        options.video_post = self.video_post;
+        options.audio_post = self.audio_post;
+        options.encoder_args = self.encoder_args;
+    }
+}
+
+/// A job id unique within this engine process.
+pub fn next_job_id() -> String {
+    static N: AtomicU64 = AtomicU64::new(1);
+    format!(
+        "render-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// Everything decided before ffmpeg runs.
 pub struct Prepared {
     pub plan: RenderPlan,
@@ -200,6 +273,7 @@ pub struct Prepared {
     pub encoder: Encoder,
     pub preset: Preset,
     pub final_path: PathBuf,
+    /// The output named in `command`. A placeholder: `execute` writes to an owned temp instead.
     pub partial_path: PathBuf,
     pub head_hash: String,
     pub cursor: usize,
@@ -227,6 +301,41 @@ pub struct Prepared {
     encoder_args: Vec<String>,
     /// What was rendered (main or a named variant); recorded in the render record.
     pub origin: RenderOrigin,
+    /// The project folder the outputs lie under.
+    dir: PathBuf,
+}
+
+/// Refuses a link (symlink or junction) anywhere below the project folder `dir` on the way to
+/// what a render writes: `renders/.color`, `renders/.titles` (and so `renders`) and each of
+/// `files`. A project can come from somewhere else, and a link in it would have a render replace
+/// files outside it. `dir` itself may be a link: where a project is kept is the person's choice.
+pub(crate) fn refuse_linked_outputs(dir: &Path, files: &[&Path]) -> Result<(), ProjectError> {
+    let renders = dir.join(RENDERS_DIR);
+    let folders = [renders.join(".color"), renders.join(".titles")];
+    let folders = folders.iter().map(PathBuf::as_path);
+    for path in folders.chain(files.iter().copied()) {
+        let Ok(inside) = path.strip_prefix(dir) else {
+            continue;
+        };
+        let mut at = dir.to_path_buf();
+        for part in inside.components() {
+            at.push(part);
+            match fs::symlink_metadata(&at) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(ProjectError::BadInput(format!(
+                        "{} is a link: a render does not write through a link in a project",
+                        at.display()
+                    )));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => {
+                    return Err(ProjectError::io(format!("checking {}", at.display()), e));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Builds the render command (with the explicit `mp4` muxer for the partial name).
@@ -243,7 +352,7 @@ fn build_command(
         (_, false) => {
             return Err(ProjectError::MediaToolMissing(
                 "the title font is missing from the engine bundle (runtime/fonts)".into(),
-            ))
+            ));
         }
     };
     let built = build_ffmpeg_render_styled(req, assets.as_ref(), style)?;
@@ -272,6 +381,21 @@ pub struct RenderTarget<'a> {
     pub timeline: &'a Timeline,
     pub head_hash: String,
     pub cursor: usize,
+}
+
+/// The file stem a render of `target` is delivered under.
+pub(crate) fn out_stem(
+    target: &RenderTarget<'_>,
+    opts: &RenderOptions,
+) -> Result<String, ProjectError> {
+    Ok(match &opts.out_name {
+        Some(n) => sanitize_out_name(n)?,
+        None => format!(
+            "{}-{}",
+            opts.preset.name(),
+            &target.head_hash[..12.min(target.head_hash.len())]
+        ),
+    })
 }
 
 /// Compiles, reverifies sources, picks the encoder, and builds the command.
@@ -306,12 +430,7 @@ pub fn prepare_with_room_tone(
         tools,
         opts,
         os,
-        &|id| {
-            let record = project
-                .source_record(id)
-                .ok_or_else(|| ProjectError::SourceNotFound(format!("{id} (not registered)")))?;
-            verify_record(project, record)
-        },
+        &|id| verify_id(project, id),
         analysis,
     )
 }
@@ -401,17 +520,11 @@ fn prepare_inner(
         }
     }
     let head_hash = target.head_hash.clone();
-    let stem = match &opts.out_name {
-        Some(n) => sanitize_out_name(n)?,
-        None => format!(
-            "{}-{}",
-            opts.preset.name(),
-            &head_hash[..12.min(head_hash.len())]
-        ),
-    };
+    let stem = out_stem(target, opts)?;
     let renders = target.dir.join(RENDERS_DIR);
     let final_path = renders.join(format!("{stem}.mp4"));
     let partial_path = crate::fsutil::ffmpeg_temp_path(&final_path)?;
+    refuse_linked_outputs(target.dir, &[&final_path, &record_path_for(&final_path)])?;
 
     // Reverify every source this plan reads against its registered BLAKE3.
     let mut inputs: BTreeMap<SourceId, PathBuf> = BTreeMap::new();
@@ -568,6 +681,7 @@ fn prepare_inner(
         inputs,
         font: opts.font.clone(),
         text_dir,
+        dir: target.dir.to_path_buf(),
     })
 }
 
@@ -582,21 +696,39 @@ pub struct RenderReport {
     pub record_path: PathBuf,
 }
 
-/// Runs a prepared render. On success the partial file is renamed to its final name;
-/// on any failure the partial file is removed.
+const TEMP_OWNER: &str = "rightkit-video-project:render";
+
+/// `command` with each path argument equal to `from` replaced by `to`.
+fn with_output(command: &FfmpegCommand, from: &Path, to: &Path) -> FfmpegCommand {
+    let mut retargeted = FfmpegCommand::new();
+    for arg in command.args() {
+        match arg {
+            FfmpegArg::Text(text) => retargeted.text(text),
+            FfmpegArg::Path(path) if path == from => retargeted.path(to),
+            FfmpegArg::Path(path) => retargeted.path(path),
+        };
+    }
+    retargeted
+}
+
+/// Runs a prepared render into an owned temp beside the final file. On success the temp is
+/// renamed to its final name; on any failure it is removed. One left by a killed run is removed
+/// by the next render into the same folder.
 pub fn execute(
     prepared: &Prepared,
     tools: &MediaTools,
     opts: &RenderOptions,
     on_event: &mut dyn FnMut(&ProgressEvent),
 ) -> Result<RenderReport, ProjectError> {
+    let record = record_path_for(&prepared.final_path);
+    let mut written = vec![prepared.final_path.as_path(), record.as_path()];
+    written.extend(prepared.text_files.iter().map(|f| f.path.as_path()));
+    // Before the sweep and the first write; the project may have changed since `prepare`.
+    refuse_linked_outputs(&prepared.dir, &written)?;
     if let Some(dir) = prepared.partial_path.parent() {
         fs::create_dir_all(dir)
             .map_err(|e| ProjectError::io(format!("creating {}", dir.display()), e))?;
-        rightkit_fs::sweep_stale_temps(dir, Duration::ZERO)
-            .map_err(|e| ProjectError::io(format!("sweeping {}", dir.display()), e.into()))?;
     }
-    let _ = fs::remove_file(&prepared.partial_path);
     for f in &prepared.text_files {
         if let Some(dir) = f.path.parent() {
             fs::create_dir_all(dir)
@@ -620,10 +752,7 @@ pub fn execute(
             &prepared.audio_post,
         )?;
         let measured =
-            loudness::measure_command(&tools.ffmpeg, &measure, opts.timeout, &opts.cancel)
-                .inspect_err(|_| {
-                    let _ = fs::remove_file(&prepared.partial_path);
-                })?;
+            loudness::measure_command(&tools.ffmpeg, &measure, opts.timeout, &opts.cancel)?;
         if measured.is_silent() {
             pending = Some((target, None));
         } else {
@@ -652,7 +781,9 @@ pub fn execute(
             pending = Some((target, Some(measured)));
         }
     }
-    let result = run_ffmpeg(
+    let temp = crate::fsutil::owned_ffmpeg_output(&prepared.final_path, TEMP_OWNER)?;
+    let command = with_output(&command, &prepared.partial_path, temp.path());
+    let run = run_ffmpeg(
         &tools.ffmpeg,
         &command,
         RunOptions {
@@ -660,53 +791,50 @@ pub fn execute(
             cancel: Arc::clone(&opts.cancel),
             on_progress: on_event,
         },
-    );
-    let run = match result {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = fs::remove_file(&prepared.partial_path);
-            return Err(e);
-        }
-    };
-    let bytes = finalize(&prepared.partial_path, &prepared.final_path)?;
-    // Loudness pass 3: measure what was delivered, so the report states the real result.
-    let loudness = match pending {
-        None => None,
-        Some((target, None)) => Some(loudness::report(target, None, None)),
-        Some((target, Some(measured))) => {
-            let after = loudness::measure_file(
-                &tools.ffmpeg,
-                &prepared.final_path,
-                &target,
-                opts.timeout,
-                &opts.cancel,
-            )?;
-            let report = loudness::report(target, Some(measured), Some(after));
-            // Delivered loudness is verified, not assumed: outside tolerance is a
-            // render failure, never a silent degrade. One exception: for high-crest
-            // material `loudnorm` correctly undershoots integrated to satisfy the
-            // true-peak ceiling — that is mastering working, not a miss. Undershoot
-            // is only accepted when the delivered peak sits at the ceiling; anything
-            // else (overshoot, TP breach, or low level with peak headroom) fails.
-            let tp_bound_undershoot = after.input_i
-                < target.integrated_lufs - crate::loudness::TOLERANCE_LU
-                && after.input_tp <= -1.0
-                && after.input_tp >= target.true_peak_db - 0.6;
-            if !report.within_tolerance && !tp_bound_undershoot {
-                return Err(ProjectError::RenderFailed {
-                    message: format!(
-                        "delivered loudness out of tolerance: {:.2} LUFS / {:.2} dBTP \
+    )?;
+    // Looked at again: the encode can run for a long time.
+    refuse_linked_outputs(&prepared.dir, &written)?;
+    // Loudness pass 3 measures the finished file before it replaces an older delivery.
+    let (bytes, loudness) = deliver(temp.path(), &prepared.final_path, |rendered| {
+        Ok(match pending {
+            None => None,
+            Some((target, None)) => Some(loudness::report(target, None, None)),
+            Some((target, Some(measured))) => {
+                let after = loudness::measure_file(
+                    &tools.ffmpeg,
+                    rendered,
+                    &target,
+                    opts.timeout,
+                    &opts.cancel,
+                )?;
+                let report = loudness::report(target, Some(measured), Some(after));
+                // Delivered loudness is verified, not assumed: outside tolerance is a
+                // render failure, never a silent degrade. One exception: for high-crest
+                // material `loudnorm` correctly undershoots integrated to satisfy the
+                // true-peak ceiling — that is mastering working, not a miss. Undershoot
+                // is only accepted when the delivered peak sits at the ceiling; anything
+                // else (overshoot, TP breach, or low level with peak headroom) fails.
+                let tp_bound_undershoot = after.input_i
+                    < target.integrated_lufs - crate::loudness::TOLERANCE_LU
+                    && after.input_tp <= -1.0
+                    && after.input_tp >= target.true_peak_db - 0.6;
+                if !report.within_tolerance && !tp_bound_undershoot {
+                    return Err(ProjectError::RenderFailed {
+                        message: format!(
+                            "delivered loudness out of tolerance: {:.2} LUFS / {:.2} dBTP \
                          (target {:.1} LUFS ± {:.1}, TP <= -1.0)",
-                        after.input_i,
-                        after.input_tp,
-                        target.integrated_lufs,
-                        crate::loudness::TOLERANCE_LU,
-                    ),
-                });
+                            after.input_i,
+                            after.input_tp,
+                            target.integrated_lufs,
+                            crate::loudness::TOLERANCE_LU,
+                        ),
+                    });
+                }
+                Some(report)
             }
-            Some(report)
-        }
-    };
+        })
+    })?;
+    drop(temp);
     let record_path = write_render_record(prepared, opts, &loudness, bytes)?;
     Ok(RenderReport {
         output: prepared.final_path.clone(),
@@ -761,7 +889,7 @@ fn time_map_json(plan: &RenderPlan) -> Vec<serde_json::Value> {
     out
 }
 
-fn record_path_for(final_path: &Path) -> PathBuf {
+pub(crate) fn record_path_for(final_path: &Path) -> PathBuf {
     let mut p = final_path.as_os_str().to_owned();
     p.push(".render.json");
     PathBuf::from(p)
@@ -847,6 +975,17 @@ fn write_render_record(
     text.push(b'\n');
     crate::fsutil::atomic_write(&path, &text)?;
     Ok(path)
+}
+
+/// Checks the finished file where it was written, then puts it in place: a failed check leaves an
+/// older delivery as it was.
+fn deliver<T>(
+    partial: &Path,
+    dest: &Path,
+    check: impl FnOnce(&Path) -> Result<T, ProjectError>,
+) -> Result<(u64, T), ProjectError> {
+    let checked = check(partial)?;
+    Ok((finalize(partial, dest)?, checked))
 }
 
 fn finalize(partial: &Path, dest: &Path) -> Result<u64, ProjectError> {
@@ -966,6 +1105,38 @@ fn read_tone_window(cache: &Path) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rightkit_timeline::{Action, Fps, SourceInfo, TimelineStore, VideoClip, VideoStreamInfo};
+
+    #[test]
+    fn a_render_that_fails_its_check_leaves_the_older_delivery() {
+        // Unit test: a real render that misses the loudness tolerance cannot be made on demand.
+        let d = tempfile::tempdir().unwrap();
+        let (partial, dest) = (d.path().join("new.mp4"), d.path().join("out.mp4"));
+        std::fs::write(&dest, "old").unwrap();
+        std::fs::write(&partial, "new").unwrap();
+        let refused = deliver(&partial, &dest, |_| {
+            Err::<(), _>(ProjectError::RenderFailed {
+                message: "out of tolerance".into(),
+            })
+        });
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "old");
+        let (bytes, ()) = deliver(&partial, &dest, |_| Ok(())).unwrap();
+        assert_eq!(bytes, 3);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
+    }
+
+    #[test]
+    fn only_the_output_of_a_command_is_retargeted() {
+        let mut command = FfmpegCommand::new();
+        command.input("in.mp4").text("part").path("part");
+        let mut wanted = FfmpegCommand::new();
+        wanted.input("in.mp4").text("part").path("owned");
+        assert_eq!(
+            with_output(&command, Path::new("part"), Path::new("owned")),
+            wanted
+        );
+    }
 
     #[test]
     fn out_names_are_validated() {
@@ -1011,5 +1182,111 @@ mod tests {
         let e = finalize(&partial, &d.path().join("a.mp4")).unwrap_err();
         assert_eq!(e.code(), "render_failed");
         assert!(!partial.exists());
+    }
+
+    /// A symlink, or on Windows a junction (needs no privilege).
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    }
+
+    #[test]
+    fn a_render_is_refused_through_a_linked_folder_of_the_project() {
+        let source = SourceId::new("a".repeat(64)).unwrap();
+        let mut store = TimelineStore::new(Fps::new(30, 1).unwrap());
+        store
+            .apply(Action::RegisterSource {
+                source: SourceInfo {
+                    id: source.clone(),
+                    duration: Ticks::from_millis(2000),
+                    video: Some(VideoStreamInfo {
+                        width: 1920,
+                        height: 1080,
+                        duration: None,
+                    }),
+                    has_audio: true,
+                },
+            })
+            .unwrap();
+        store
+            .apply(Action::InsertClip {
+                track_id: "V1".into(),
+                index: 0,
+                clip: VideoClip {
+                    id: "clip-1".into(),
+                    source,
+                    source_in: Ticks::from_millis(0),
+                    source_out: Ticks::from_millis(1000),
+                },
+            })
+            .unwrap();
+        // An ffmpeg that cannot run: a render that gets past the link check stops there.
+        let tools = MediaTools {
+            ffmpeg: PathBuf::from("/definitely/not/ffmpeg"),
+            ffprobe: PathBuf::from("/definitely/not/ffprobe"),
+        };
+        let opts = RenderOptions {
+            preset: Preset::YouTube,
+            encoder: EncoderChoice::Auto,
+            out_name: Some("holiday".into()),
+            job: "job".into(),
+            timeout: Duration::from_secs(1),
+            cancel: Arc::new(AtomicBool::new(false)),
+            font: None,
+            fit: None,
+            loudness: LoudnessSetting::default(),
+            captions: Vec::new(),
+            caption_style: None,
+            caption_words: Vec::new(),
+            video_pre: Default::default(),
+            video_post: Vec::new(),
+            audio_post: Vec::new(),
+            music_duck_windows: Vec::new(),
+            encoder_args: Vec::new(),
+            origin: RenderOrigin::Main,
+        };
+        let refusal = |dir: &Path| {
+            let target = RenderTarget {
+                dir,
+                timeline: store.timeline(),
+                head_hash: store.head_hash(),
+                cursor: store.cursor(),
+            };
+            let verify = |_: &SourceId| Ok::<_, ProjectError>(PathBuf::from("source.mp4"));
+            prepare_with(&target, &tools, &opts, "macos", &verify)
+                .err()
+                .unwrap()
+                .code()
+        };
+
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("holiday.mp4"), b"keep").unwrap();
+
+        let normal = d.path().join("normal");
+        fs::create_dir(&normal).unwrap();
+        assert_eq!(refusal(&normal), "media_tool_missing");
+        fs::create_dir_all(normal.join("renders").join(".color")).unwrap();
+        assert_eq!(refusal(&normal), "media_tool_missing");
+
+        let linked_renders = d.path().join("linked-renders");
+        fs::create_dir(&linked_renders).unwrap();
+        link_dir(&outside, &linked_renders.join("renders"));
+        assert_eq!(refusal(&linked_renders), "bad_input");
+
+        let linked_color = d.path().join("linked-color");
+        fs::create_dir_all(linked_color.join("renders")).unwrap();
+        link_dir(&outside, &linked_color.join("renders").join(".color"));
+        assert_eq!(refusal(&linked_color), "bad_input");
     }
 }

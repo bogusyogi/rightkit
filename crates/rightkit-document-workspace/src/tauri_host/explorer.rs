@@ -17,7 +17,7 @@ pub async fn explorer_locations(app: AppHandle) -> Result<Vec<ExplorerLocation>,
         let host = app.state::<DocumentHost>();
         Ok(explorer::explorer_locations(&HomeLocation {
             home: host.home.clone(),
-            isolated: host.home_isolated,
+            isolated: host.home.is_none(),
         }))
     })
     .await

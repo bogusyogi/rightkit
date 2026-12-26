@@ -1,13 +1,16 @@
 // Compose store actions: signature resolution, alias/contact-group warm-up, and
 // opening the compose drawer for a new message, reply, reply-all, or forward.
 import { htmlToText, isHtmlSignature, plainToHtml, signatureHtml } from "../../lib/html.js";
-import { dropLocal, entryAddress, hasContent, recipientEntries, releaseEditor, saveGmail, saveLocal, snapshot, toSendReq, track } from "../../lib/composeSession.js";
+import { ATTACHMENTS_MAX_MB, dropLocal, entryAddress, hasContent, recipientEntries, releaseEditor, saveGmail, saveLocal, snapshot, toSendReq, track } from "../../lib/composeSession.js";
 import { mailLabels } from "../../lib/host.js";
 import {
   getSignature,
   listAliases,
+  listAttachments,
+  previewAttachment,
   warmPeopleCache,
   listContactGroups,
+  type OutAttachment,
   type SendAsInfo,
   type ThreadMessage,
 } from "../../lib/ipc.js";
@@ -106,6 +109,28 @@ function replyAllRecipients(to: string, cc: string, isOwn: (address: string) => 
   return { to: ccList.length ? ccList.join(", ") : to, cc: "" };
 }
 
+/** The files of a message being forwarded, inline pictures included (the forward's body is text).
+ *  One that cannot be taken along is named in `left`; `unlisted` when the files cannot be listed. */
+async function forwardedFiles(accountId: string, m: ThreadMessage) {
+  const files: OutAttachment[] = [];
+  const left: string[] = [];
+  if (!m.has_attachments && !(m.is_html && m.body.includes("cid:"))) return { files, left, unlisted: false };
+  const listed = await listAttachments(accountId, m.message_id).catch(() => null);
+  let total = 0;
+  for (const a of listed ?? []) {
+    const file = total + a.size > ATTACHMENTS_MAX_MB * 1024 * 1024
+      ? null
+      : await previewAttachment(accountId, m.message_id, a.attachment_id, a.filename, a.mime_type).catch(() => null);
+    if (!file) {
+      left.push(a.filename);
+      continue;
+    }
+    total += a.size;
+    files.push({ filename: file.filename, mimeType: file.mime_type, dataB64: file.data_b64 });
+  }
+  return { files, left, unlisted: !listed };
+}
+
 // Two composers opened within one millisecond (queued mailto links) must not share a nonce: the
 // second would replace the first without setting it aside.
 let lastNonce = 0;
@@ -137,10 +162,7 @@ export async function resolveComposeSignature(
   accountId: string,
   fetchSignature: (accountId: string) => Promise<string> = getSignature,
 ): Promise<string> {
-  const cached =
-    state.aliasSigs[from] ??
-    state.accountSigs[from] ??
-    state.accountSigs[accountId];
+  const cached = state.aliasSigs[from] ?? state.accountSigs[accountId];
   if (cached !== undefined) return cached;
   if (accountId === state.activeAccount) return state.signature;
   return fetchSignature(accountId);
@@ -153,6 +175,10 @@ export function composeActions(get: StoreGet): ComposeActions {
   const sendAs = new Map<string, SendAsInfo[]>();
   const sendAsLoads = new Map<string, Promise<SendAsInfo[]>>();
   const sendAsFailed = new Map<string, number>();
+  // The account whose From addresses and contact groups the store holds.
+  let listsOf: string | undefined;
+  // A new message waiting for its account's send-as list: a second press does not open another.
+  let openingNew = false;
 
   /** Ask for an account's send-as list. Never rejects: a failure answers with what is known. */
   const fetchSendAs = (accountId: string): Promise<SendAsInfo[]> => {
@@ -211,20 +237,29 @@ export function composeActions(get: StoreGet): ComposeActions {
     sigFor: (from, accountId) => {
       const s = get();
       const targetAccount = accountId || s.activeAccount || from;
+      // Never `accountSigs[from]`: another account's address can be one this account sends as, and the
+      // account of the message decides the signature.
       return (
         s.aliasSigs[from] ??
-        s.accountSigs[from] ??
         s.accountSigs[targetAccount] ??
         (targetAccount === s.activeAccount ? s.signature : "")
       );
     },
     loadAliases: (accountId) => {
-      const { activeAccount, setAliases, setContactGroups } = get();
+      const { activeAccount, setAliases, setComposeGroups } = get();
       const target = accountId || activeAccount;
       if (!target) return;
-      fetchSendAs(target).then(setAliases).catch(() => {});
+      // Another account's lists go at once, and a late reply for it does not bring them back.
+      if (target !== listsOf) {
+        listsOf = target;
+        setAliases(sendAs.get(target) ?? []);
+        setComposeGroups([]);
+      }
+      fetchSendAs(target).then((list) => { if (target === listsOf) setAliases(list); }).catch(() => {});
       warmPeopleCache(target).catch(() => {});
-      listContactGroups(target).then(setContactGroups).catch(() => setContactGroups([]));
+      listContactGroups(target)
+        .catch(() => [])
+        .then((groups) => { if (target === listsOf) setComposeGroups(groups); });
       loadAccountSignature(target).catch(() => {});
     },
     loadSendAs: (accountId) => {
@@ -234,6 +269,7 @@ export function composeActions(get: StoreGet): ComposeActions {
     openDraft: (next) => {
       if (get().compose?.nonce !== next.nonce) stash(get);
       get().setCompose(next);
+      get().loadAliases(next.accountId); // after the stash: a draft set aside is saved with its own names
     },
     minimizeCompose: () => {
       stash(get);
@@ -246,29 +282,40 @@ export function composeActions(get: StoreGet): ComposeActions {
       get().openDraft(draft);
     },
     openCompose: () => {
-      const s = get();
-      if (!s.activeAccount) return;
-      s.loadAliases();
-      const from = s.defaultAlias || s.activeAccount;
-      const sig = s.sigFor(from, s.activeAccount);
-      s.openDraft(baseCompose(s.activeAccount, {
-        from,
-        ...(sig ? seeded("\n\n", sig, "") : {}),
-      }));
+      const { activeAccount: accountId, defaultAlias } = get();
+      if (!accountId) return;
+      const open = (from: string) => {
+        const sig = get().sigFor(from, accountId);
+        get().openDraft(baseCompose(accountId, { from, ...(sig ? seeded("\n\n", sig, "") : {}) }));
+      };
+      if (!defaultAlias || defaultAlias === accountId) return open(accountId);
+      // The chosen default is one value for the app: it counts only where this account can send as it.
+      const openAs = (list: SendAsInfo[]) =>
+        open(list.some((a) => a.email === defaultAlias) ? defaultAlias : accountId);
+      const known = sendAs.get(accountId);
+      if (known) openAs(known);
+      else if (!openingNew) {
+        openingNew = true;
+        void fetchSendAs(accountId).then((list) => {
+          openingNew = false;
+          openAs(list);
+        });
+      }
     },
-    openComposeTo: (to, subject, body) => {
+    openComposeTo: (to, subject, body, bodyHtml) => {
       const s = get();
       const accountId = s.activeAccount;
       if (!accountId) return;
-      s.loadAliases();
       // A mailto: link is untrusted: no line break or other control character reaches a header.
       const oneLine = (v: string) => v.replace(/\p{Cc}+/gu, " ").trim();
-      const open = (sigv: string) =>
-        get().openDraft(baseCompose(accountId, {
-          to: oneLine(to),
-          subject: oneLine(subject),
-          ...(sigv ? seeded(body ? `${body}\n\n` : "\n\n", sigv, "") : { body }),
-        }));
+      const text = bodyHtml === undefined ? body : htmlToText(bodyHtml);
+      const open = (sigv: string) => {
+        const content: Partial<ComposeState> = sigv ? seeded(text ? `${text}\n\n` : "\n\n", sigv, "") : { body: text };
+        if (bodyHtml !== undefined) {
+          content.bodyHtml = `${bodyHtml}${sigv ? `-- <br>${signatureHtml(sigv)}` : ""}`;
+        }
+        get().openDraft(baseCompose(accountId, { to: oneLine(to), subject: oneLine(subject), ...content }));
+      };
       // At a cold start the store's `signature` is still empty, not known to be empty: wait for the
       // account's own, a local read.
       const cached = s.aliasSigs[accountId] ?? s.accountSigs[accountId];
@@ -283,7 +330,6 @@ export function composeActions(get: StoreGet): ComposeActions {
       // An unsent draft is never what is answered: the latest message that is not one is.
       const m = message.draft ? [...s.threadMsgs].reverse().find((x) => !x.draft) : message;
       if (!m) return;
-      s.loadAliases(accountId);
       const subj = /^re:/i.test(thread.subject)
         ? thread.subject
         : mailLabels().replySubject(thread.subject);
@@ -316,7 +362,6 @@ export function composeActions(get: StoreGet): ComposeActions {
       if (!s.openThread) return;
       const thread = s.openThread;
       const accountId = thread.account_id;
-      s.loadAliases(accountId);
       const subj = /^fwd:/i.test(thread.subject)
         ? thread.subject
         : mailLabels().forwardSubject(thread.subject);
@@ -325,6 +370,7 @@ export function composeActions(get: StoreGet): ComposeActions {
       const hdr =
         `${mailLabels().forwardMarker}\n` +
         `${mailLabels().forwardFields(m.from_name, m.from_addr, date, thread.subject, m.to_addrs)}\n\n`;
+      const forwarded = await forwardedFiles(accountId, m);
       const sigv = await resolveComposeSignature(get(), accountId, accountId, loadAccountSignature);
       const currentThread = get().openThread;
       if (!currentThread || currentThread.thread_id !== thread.thread_id || currentThread.account_id !== accountId) {
@@ -333,7 +379,12 @@ export function composeActions(get: StoreGet): ComposeActions {
       get().openDraft(baseCompose(accountId, {
         subject: subj,
         ...seeded("\n\n", sigv, `${sigv ? "\n\n" : ""}${hdr}${text}`),
+        attachments: forwarded.files,
       }));
+      // A forward without one of its files looks complete: say so.
+      if (forwarded.unlisted || forwarded.left.length) {
+        get().setErr(mailLabels().composeForwardFilesLeft(forwarded.unlisted ? null : forwarded.left.join(", ")));
+      }
     },
   };
 }

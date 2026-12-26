@@ -294,7 +294,7 @@ pub struct AdaptObserveArgs {
 
 #[derive(Debug, Args)]
 pub struct AdaptRecallArgs {
-    /// The text the Taste records must apply to.
+    /// Only records whose rule shares a whole word with this text are returned (case ignored).
     pub query: String,
     /// Most records to return.
     #[arg(short = 'k', default_value_t = 6)]

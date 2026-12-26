@@ -448,7 +448,7 @@ impl StoreHook for SpendHook {
         // The scope rides in the stored request (`api::generate`); an unscoped job has none.
         // A stored budget that cannot be read refuses (money-safe), never reads as "no budget".
         let budget =
-            CallerBudget::from_request(&job.job.request).map_err(|e| budget_job_error(&e))?;
+            CallerBudget::from_stored(&job.job.request).map_err(|e| budget_job_error(&e))?;
         let route = format!(
             "{}/{}",
             job.ext_str("provider").unwrap_or("unrouted"),
@@ -642,6 +642,9 @@ fn advisory_refusal(
 /// allowance? (Advisory.)
 pub fn check(db: &Db, est: f64) -> GenResult<()> {
     let est_micro = micros_up(est)?;
+    if est_micro == 0 {
+        return Ok(());
+    }
     let day = today();
     let h = db.spend().clone();
     let refusal = db
@@ -900,7 +903,9 @@ fn attempt_row_in(
          FROM media_gen_spend_attempts WHERE job_id=?1 AND attempt=?2",
         params![job_id, attempt],
         |r| {
-            let rids: Vec<String> = (4usize..9).filter_map(|i| r.get::<_, Option<String>>(i).transpose()).collect::<Result<_, _>>()?;
+            let mut rids: Vec<String> = (4usize..9).filter_map(|i| r.get::<_, Option<String>>(i).transpose()).collect::<Result<_, _>>()?;
+            // A free attempt holds nothing.
+            rids.retain(|rid| !rid.is_empty());
             Ok(AttemptRow { day: r.get(0)?, est_micro: r.get(1)?, state: r.get(2)?, actual_micro: r.get(3)?, rids })
         },
     )
@@ -936,6 +941,15 @@ pub(crate) fn reserve_attempt_on(l: &Ledger, conn: &Connection, a: &Attempt) -> 
                 ),
             )))
         };
+    }
+    // A free attempt spends nothing, so no limit can refuse it. Its row is kept, with no holds.
+    if est == 0 {
+        conn.execute(
+            "INSERT INTO media_gen_spend_attempts(job_id, attempt, day, est_micro, state, daily_rid, monthly_rid, at)
+             VALUES (?1,?2,?3,0,'open','','',?4)",
+            params![a.job_id, a.attempt, a.day, now()],
+        )?;
+        return Ok(());
     }
     let lim = limits_in(conn, &a.day, true)?;
     let scope = scope_key();
@@ -1309,6 +1323,18 @@ pub fn open_attempts(db: &Db, job_id: &str) -> GenResult<Vec<i64>> {
             .query_map([job_id], |r| r.get::<_, i64>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(attempts)
+    })
+    .map_err(je)
+}
+
+/// Cancelled jobs that still have an open reservation.
+pub fn cancelled_with_open_attempts(db: &Db) -> GenResult<Vec<String>> {
+    db.read(|c| {
+        let mut st = c.prepare("SELECT DISTINCT a.job_id FROM media_gen_spend_attempts a JOIN jobs j ON j.job_id=a.job_id WHERE a.state='open' AND j.status='cancelled'")?;
+        let ids = st
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
     })
     .map_err(je)
 }
@@ -2141,12 +2167,21 @@ impl CallerBudget {
         }
     }
 
-    /// [`Self::from_request`] over a stored request's JSON text.
-    pub fn from_request_json(text: &str) -> GenResult<Option<Self>> {
-        match serde_json::from_str::<Value>(text) {
-            Ok(v) => Self::from_request(&v),
-            Err(_) => Ok(None),
+    /// [`Self::from_request`] over a stored request. One that is not a JSON object cannot say
+    /// whether it carried a budget (the job store reads unreadable text as `null`), so it is
+    /// refused, never read as "no budget".
+    fn from_stored(request: &Value) -> GenResult<Option<Self>> {
+        if !request.is_object() {
+            return Err(invalid_budget(
+                "the stored request is unreadable, so its caller budget is unknown",
+            ));
         }
+        Self::from_request(request)
+    }
+
+    /// [`Self::from_stored`] over a stored request's JSON text.
+    pub fn from_request_json(text: &str) -> GenResult<Option<Self>> {
+        Self::from_stored(&serde_json::from_str(text).unwrap_or(Value::Null))
     }
 
     pub fn to_value(&self) -> Value {
@@ -2470,6 +2505,24 @@ mod tests {
     }
 
     #[test]
+    fn free_work_runs_with_the_cap_below_what_is_already_spent() {
+        let (mut db, dir) = db();
+        set_caps(&db, Some(2.0), None).unwrap();
+        reserve(&mut db, "paid", 1, 1.0).unwrap();
+        reconcile(&mut db, "paid", 1, 1.0).unwrap();
+        set_caps(&db, Some(0.5), None).unwrap();
+        check(&db, 0.0).unwrap();
+        reserve(&mut db, "free", 1, 0.0).unwrap();
+        reconcile(&mut db, "free", 1, 0.0).unwrap();
+        assert_eq!(attempt_row(&db, "free", 1).unwrap(), Some((0.0, Some(0.0))));
+        assert_eq!(
+            reserve(&mut db, "more", 1, 0.01).unwrap_err().code,
+            "spend_cap"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn an_open_reservation_from_an_earlier_day_still_counts_against_the_daily_cap() {
         let (mut db, dir) = db();
         set_caps(&db, Some(1.0), None).unwrap();
@@ -2568,6 +2621,48 @@ mod tests {
             reserve(&mut db, "s1", 1, 1.0).unwrap_err().code,
             "duplicate_reservation"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_stored_request_reserves_nothing_and_a_budgetless_one_still_runs() {
+        let (db, dir) = db();
+        let submit = || {
+            let (job, _) = crate::store::insert_or_existing(
+                &db,
+                &crate::store::NewJob {
+                    request_id: None,
+                    kind: "image",
+                    provider: "fake",
+                    model: "fake-img",
+                    request_json: r#"{"prompt":"a cat"}"#,
+                    est_usd: 0.01,
+                },
+            )
+            .unwrap();
+            job.job_id
+        };
+        let never_budgeted = submit();
+        assert!(db.begin_submission(&never_budgeted, 3).is_ok());
+        for stored in ["{\"caller_budget\":", "null"] {
+            let id = submit();
+            db.write(|c| {
+                c.execute(
+                    "UPDATE jobs SET request_json=?2 WHERE job_id=?1",
+                    params![id, stored],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            let refused = db.begin_submission(&id, 3).map(|_| ()).unwrap_err();
+            assert_eq!(refused.code, BUDGET_INVALID, "{stored}");
+            assert_eq!(attempt_row(&db, &id, 1).unwrap(), None, "{stored}");
+            assert_eq!(
+                CallerBudget::from_request_json(stored).unwrap_err().code,
+                BUDGET_INVALID
+            );
+        }
+        assert_eq!(CallerBudget::from_request_json("{}").unwrap(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

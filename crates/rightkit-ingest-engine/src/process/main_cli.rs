@@ -482,6 +482,13 @@ fn expand_playlist_inputs(
                     ("playlist_list", fetch.not_a_playlist.to_string())
                 }
                 pl::PlaylistErr::Failed(message) => ("playlist_list", message),
+                pl::PlaylistErr::NotListed(output) => (
+                    "playlist_list",
+                    fetch.playlist_not_listed.replace("{error}", &output),
+                ),
+                pl::PlaylistErr::TimedOut => {
+                    ("playlist_list", fetch.playlist_timed_out.to_string())
+                }
                 pl::PlaylistErr::Cancelled => {
                     ("playlist_list", fetch.playlist_cancelled.to_string())
                 }

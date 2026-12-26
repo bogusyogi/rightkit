@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Requires `rightkit-automation` 0.7.15, the first with `ResultKind::Unconfirmed`, and names the `rightkit-fs` features it uses. Not compiled.
+
 ## 0.2.2
 
 - `rightkit-tauri-shell` 0.9.0. Not compiled.

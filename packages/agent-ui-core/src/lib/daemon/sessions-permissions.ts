@@ -25,8 +25,13 @@ import type {
   WorkspaceTrustStatus,
 } from "../types.js";
 import { requestDaemonApi } from "../generated/daemon-openapi.js";
-import { tokenHeaders, trimUrl } from "./messages-stream-readiness.js";
+import { orchestrate, tokenHeaders, trimUrl } from "./messages-stream-readiness.js";
 import { daemonFetch } from "./transport.js";
+import {
+  permissionModeSettled,
+  requestPermissionModeRead,
+  trackPermissionModeWrite,
+} from "./permissionModeWrites.js";
 
 export async function deleteSession(config: DaemonConfig, sessionId: string): Promise<void> {
   await requestDaemonApi(config, "deleteSessionsById", {
@@ -81,9 +86,90 @@ export async function executeCommand(
   config: DaemonConfig,
   input: string,
   sessionId?: string,
+  timeoutMs?: number,
 ): Promise<CommandResult> {
+  if (sessionId) await permissionModeSettled(sessionId);
   return requestDaemonApi<CommandResult>(config, "postCommandsExecute", {
     body: { input, sessionId },
+    timeoutMs,
+  });
+}
+
+/** What the host does for each action a command answers with; an action it leaves out is ignored. */
+export interface CommandActionHandlers {
+  clearChat: () => void;
+  compact: () => Promise<void>;
+  submitMessage: (text: string) => Promise<void>;
+  conductGoal: (goal: string) => Promise<void>;
+  listSessions?: () => Promise<void>;
+  switchSession?: (sessionId: string) => void;
+}
+
+function commandActionParts(action: CommandResult["action"]): { kind: string; value: string } {
+  if (typeof action === "string") return { kind: action, value: "" };
+  const [kind, payload]: [string, unknown] = Object.entries(action ?? {})[0] ?? ["none", null];
+  return { kind, value: typeof payload === "string" ? payload.trim() : "" };
+}
+
+async function applyCommandAction(
+  kind: string,
+  value: string,
+  handlers: CommandActionHandlers,
+): Promise<void> {
+  switch (kind) {
+    case "clear_chat":
+      handlers.clearChat();
+      break;
+    case "compact_context":
+      await handlers.compact();
+      break;
+    case "list_sessions":
+      await handlers.listSessions?.();
+      break;
+    case "switch_session":
+      if (value) handlers.switchSession?.(value);
+      break;
+    case "submit_message":
+      if (value) await handlers.submitMessage(value);
+      break;
+    case "conduct_goal":
+      if (value) await handlers.conductGoal(value);
+      break;
+  }
+}
+
+/**
+ * Runs a slash command and carries out its action. `output` is null when there is nothing to show:
+ * a cleared chat stays empty, and a submitted message speaks for itself.
+ */
+export async function runCommand(
+  config: DaemonConfig,
+  sessionId: string,
+  input: string,
+  handlers: CommandActionHandlers,
+  timeoutMs?: number,
+): Promise<{ success: boolean; output: string | null }> {
+  // A command may change the mode, also one that then fails.
+  const { action, output, success } = await executeCommand(config, input, sessionId, timeoutMs).finally(
+    requestPermissionModeRead,
+  );
+  const { kind, value } = commandActionParts(action);
+  await applyCommandAction(kind, value, handlers);
+  const silent = !output.trim() || kind === "clear_chat" || kind === "submit_message";
+  return { success, output: silent ? null : output };
+}
+
+/** `runCommand` for a client on one session: compaction and goals go to that session. */
+export function runSessionCommand(
+  config: DaemonConfig,
+  sessionId: string,
+  input: string,
+  handlers: Pick<CommandActionHandlers, "clearChat" | "submitMessage">,
+): Promise<{ success: boolean; output: string | null }> {
+  return runCommand(config, sessionId, input, {
+    ...handlers,
+    compact: () => compactSession(config, sessionId),
+    conductGoal: (goal) => orchestrate(config, sessionId, goal),
   });
 }
 
@@ -92,10 +178,12 @@ export async function setPermissionMode(
   sessionId: string,
   mode: PermissionMode,
 ): Promise<void> {
-  await requestDaemonApi(config, "postSessionsByIdPermissionMode", {
-    pathParams: { id: sessionId },
-    body: { mode },
-  });
+  await trackPermissionModeWrite(sessionId, () =>
+    requestDaemonApi(config, "postSessionsByIdPermissionMode", {
+      pathParams: { id: sessionId },
+      body: { mode },
+    }),
+  );
 }
 
 export async function listPermissionRules(
@@ -558,8 +646,12 @@ export async function resolvePlan(
   planId: string,
   approved: boolean,
 ): Promise<void> {
+  // Approving also sets the mode at the daemon, so a pick on its way must land first.
+  if (approved) await permissionModeSettled(sessionId);
   await requestDaemonApi(config, "postSessionsByIdResolvePlan", {
     pathParams: { id: sessionId },
     body: { planId, approved },
   });
+  // Approving a plan leaves Plan mode at the daemon.
+  requestPermissionModeRead();
 }

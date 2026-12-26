@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8
+
+- **Fixed** (not compiled): a line over the scan ceiling skips its file instead of stopping the whole search.
+- **Fixed** (not compiled): HTML without `</head>` keeps its body text, and `</header>` is no longer read as `</head>`.
+- **Added:** `html_text::decode_entities(text)`: character references decoded, tags and whitespace kept. `rightkit-mail-store` now uses this module instead of its own copy. Not compiled.
+
 ## 0.4.7
 
 - **Added:** `Syntax::with_text_prefix(is_text)`: words before a colon that are text and not an unknown operator (bogusyogi/mailright#81).

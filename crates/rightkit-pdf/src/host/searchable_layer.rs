@@ -149,7 +149,7 @@ pub fn add_text_layer(
 ) -> Result<SearchableOutcome, SearchableError> {
     validate(pages)?;
     let mut doc = load_pdf(source).map_err(|e| SearchableError::Parse(e.to_string()))?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(SearchableError::Encrypted);
     }
     let page_ids = doc.get_pages();

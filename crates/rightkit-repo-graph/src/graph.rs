@@ -23,8 +23,11 @@ pub mod language_tables;
 pub mod path_order;
 pub mod precision_tiers;
 pub mod ranking_types;
+pub(crate) mod repo_ignore;
 pub(crate) mod rust_crates;
 pub mod symbol_authority_order;
+
+pub use repo_ignore::RepoIgnore;
 
 /// What the derivation reads of the repository's file set: whether a path is a file, a file's
 /// text, the files beneath a directory and the files of one base name. A full build answers from
@@ -253,6 +256,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".build",
     ".cache",
     ".git",
+    ".gradle",
     ".next",
     ".nuxt",
     ".output",
@@ -262,6 +266,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".svelte-kit",
     ".tox",
     ".turbo",
+    ".venv",
     ".vercel",
     ".vscode",
     ".worktrees",
@@ -346,64 +351,6 @@ pub fn is_canonical_ignored_file(relative: &str, name: &str) -> bool {
             relative,
             "docs/product/README.md" | "docs/architecture/membrane.md"
         )
-}
-
-/// The single, reader-independent repository source-universe policy.
-///
-/// Whether a path is source cannot depend on *which* subsystem or mode is
-/// reading the repo: the resident watcher, a Hub-less one-shot explicit
-/// operation, and bootstrap reuse-detection must all prune identically, or
-/// they disagree and force needless rebuilds / walk gitignored trees. This
-/// type combines the canonical hardcoded exclusions with the repository's own
-/// root `.gitignore` so every Blueprint reader funnels through one decision,
-/// regardless of whether the Hub/daemon is running.
-pub struct RepoIgnore {
-    gitignore: ignore::gitignore::Gitignore,
-    exclude: crate::analysis_scope::RepositoryExclude,
-}
-
-impl RepoIgnore {
-    pub fn for_root(root: &Path) -> Self {
-        let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
-        let _ = builder.add(root.join(".gitignore"));
-        let gitignore = builder
-            .build()
-            .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty());
-        Self {
-            gitignore,
-            exclude: crate::analysis_scope::RepositoryExclude::load(root),
-        }
-    }
-
-    /// True when the repository's `.blueprintignore` excludes this directory.
-    pub fn dir_excluded(&self, relative: &str) -> bool {
-        self.exclude.dir_excluded(relative)
-    }
-
-    /// True when the repository's `.blueprintignore` excludes this file or a directory above it.
-    pub fn file_excluded(&self, relative: &str) -> bool {
-        self.exclude.file_excluded(relative)
-    }
-
-    /// True when a directory (by repo-relative path + leaf name) is not source.
-    pub fn dir_ignored(&self, relative: &str, name: &str) -> bool {
-        is_canonical_ignored_dir(name)
-            || self.exclude.dir_excluded(relative)
-            || self
-                .gitignore
-                .matched(Path::new(relative), true)
-                .is_ignore()
-    }
-
-    /// True when a file (by repo-relative path + leaf name) is not source.
-    pub fn file_ignored(&self, relative: &str, name: &str) -> bool {
-        is_canonical_ignored_file(relative, name)
-            || self.exclude.file_excluded(relative)
-            || self
-                .gitignore
-                .matched(Path::new(relative), false)
-                .is_ignore()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Ord, PartialOrd)]
@@ -495,19 +442,50 @@ pub struct ScanDisposition {
 
 const MAX_SCAN_ERROR_DETAIL_CHARS: usize = 256;
 
-fn record_scan_skip(
-    report: &mut ScanReport,
-    path: String,
-    reason: &str,
-    detail: impl std::fmt::Display,
-) {
-    report.traversal_truncated = true;
-    report.truncation_reasons.push(reason.into());
-    let detail = detail.to_string();
+/// The state of an entry that is there and that this user may not read.
+const UNREADABLE: &str = "unreadable";
+
+impl ScanReport {
+    /// True when the walk could not read `path` or a folder above it. What it holds is unknown, which
+    /// is not the same as gone.
+    pub(crate) fn could_not_read(&self, path: &str) -> bool {
+        self.unread().any(|entry| at_or_under(path, entry))
+    }
+
+    /// The files and folders the walk could not read, in path order.
+    pub(crate) fn unread(&self) -> impl Iterator<Item = &str> {
+        self.skipped
+            .iter()
+            .filter(|entry| entry.state == UNREADABLE)
+            .map(|entry| entry.path.as_str())
+    }
+}
+
+/// True for `entry` itself and for what lies in it; the empty path is the repository root.
+pub(crate) fn at_or_under(path: &str, entry: &str) -> bool {
+    entry.is_empty()
+        || path
+            .strip_prefix(entry)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// An entry this user may not read, or one that went away during the walk, is left out like an
+/// oversized file: the scan is still complete, for no later scan could read it either. An incomplete
+/// one would refuse every refresh of the repository. Any other error may hide readable source.
+fn record_scan_skip(report: &mut ScanReport, path: String, reason: &str, error: std::io::Error) {
+    if !crate::watch::unreadable(&error) {
+        report.traversal_truncated = true;
+        report.truncation_reasons.push(reason.into());
+    }
+    let denied = crate::watch::refused(&error);
+    if denied {
+        report.scope_skips.unreadable += 1;
+    }
+    let detail = error.to_string();
     let detail: String = detail.chars().take(MAX_SCAN_ERROR_DETAIL_CHARS).collect();
     report.skipped.push(ScanDisposition {
         path,
-        state: "unavailable".into(),
+        state: if denied { UNREADABLE } else { "unavailable" }.into(),
         reason: format!("{reason}:{detail}"),
     });
 }
@@ -665,6 +643,7 @@ fn scan_repository_inner(
     let mut stack = vec![root.clone()];
     let mut visited = HashSet::new();
     let mut report = ScanReport::default();
+    let mut retry = crate::watch::DeniedRetry::new();
     while let Some(dir) = stack.pop() {
         if cancellation.is_cancelled() {
             return Err(GraphError::Cancelled);
@@ -674,7 +653,7 @@ fn scan_repository_inner(
             report.truncation_reasons.push("directory_limit".into());
             break;
         }
-        let canonical = match fs::canonicalize(&dir) {
+        let canonical = match retry.read(|| fs::canonicalize(&dir)) {
             Ok(path) => path,
             Err(error) if dir == root => return Err(GraphError::Root(error.to_string())),
             Err(error) => {
@@ -688,7 +667,7 @@ fn scan_repository_inner(
             continue;
         }
         let mut entries = Vec::new();
-        let directory_entries = match fs::read_dir(&dir) {
+        let directory_entries = match retry.read(|| fs::read_dir(&dir)) {
             Ok(entries) => entries,
             Err(error) if dir == root => return Err(GraphError::Root(error.to_string())),
             Err(error) => {
@@ -754,7 +733,7 @@ fn scan_repository_inner(
             // `file_type` does not follow links.  Resolve every entry before
             // admitting it so internal links are indexed while dangling or
             // escaping links receive an explicit typed disposition.
-            let target = match fs::canonicalize(&path) {
+            let target = match retry.read(|| fs::canonicalize(&path)) {
                 Ok(v) => v,
                 Err(error) => {
                     if ty.is_symlink() {
@@ -779,7 +758,7 @@ fn scan_repository_inner(
                 }
                 continue;
             }
-            let target_meta = match fs::metadata(&path) {
+            let target_meta = match retry.read(|| fs::metadata(&path)) {
                 Ok(v) => v,
                 Err(error) => {
                     record_scan_skip(&mut report, rel, "metadata_error", error);
@@ -825,7 +804,7 @@ fn scan_repository_inner(
                     });
                     continue;
                 }
-                let bytes = match fs::read(&path) {
+                let bytes = match retry.read(|| fs::read(&path)) {
                     Ok(v) => v,
                     Err(error) => {
                         record_scan_skip(&mut report, rel, "file_read_error", error);

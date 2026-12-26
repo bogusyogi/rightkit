@@ -548,6 +548,11 @@ pub fn memory_durable(rest: &[String]) -> DispatchOutcome {
         // `host memory history ...` reaches here as `memory history ...`.
         Some("history") => return history(&rest[1..]),
         Some("provenance-key") => return memory_provenance_key(),
+        Some("review") => {
+            return memory_review(&RawArgs {
+                words: rest[1..].to_vec(),
+            })
+        }
         _ => {}
     }
     let mut argv = vec!["membrane".to_owned()];
@@ -1551,7 +1556,7 @@ pub fn adapt_observe(args: &AdaptObserveArgs) -> DispatchOutcome {
 }
 
 /// `membrane adapt recall <query> [-k n] [--scope s] [--dimension K=V]… [--json]`: the Taste
-/// records that apply. A read.
+/// records that apply and share a word with the query. A read.
 pub fn adapt_recall(args: &AdaptRecallArgs) -> DispatchOutcome {
     if args.query.trim().is_empty() {
         return DispatchOutcome::UserError("adapt recall: the query is empty".into());
@@ -2592,8 +2597,14 @@ pub fn memory_review(rest: &RawArgs) -> DispatchOutcome {
     ) {
         return operator_only();
     }
-    let mut words = vec!["review".to_owned()];
-    words.extend(rest.words.iter().cloned());
+    // The store commands are named `review-<verb>`.
+    let Some((verb, args)) = rest.words.split_first() else {
+        return DispatchOutcome::UserError(
+            "memory review: give list, due, decide or prepare".into(),
+        );
+    };
+    let mut words = vec![format!("review-{verb}")];
+    words.extend_from_slice(args);
     memory_durable(&words)
 }
 

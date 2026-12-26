@@ -21,26 +21,7 @@ pub(super) fn draw_text(
     room: f32,
     alpha: f32,
 ) {
-    let width = mask.width.min(room.max(0.0) as usize);
-    if width == 0 || mask.height == 0 {
-        return;
-    }
-    let y = (mid_y - mask.height as f32 / 2.0).round() as i32;
-    if width == mask.width {
-        canvas.draw_mask(mask, x.round() as i32, y, ink, alpha);
-        return;
-    }
-    let mut cut = Mask {
-        width,
-        height: mask.height,
-        coverage: Vec::with_capacity(width * mask.height),
-    };
-    for row in 0..mask.height {
-        let start = row * mask.width;
-        cut.coverage
-            .extend_from_slice(&mask.coverage[start..start + width]);
-    }
-    canvas.draw_mask(&cut, x.round() as i32, y, ink, alpha);
+    canvas.draw_mask_in_room(mask, (x, mid_y), room, ink, alpha);
 }
 
 impl<H: ListHost> Panel<H> {

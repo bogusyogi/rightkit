@@ -266,6 +266,15 @@ pub(crate) struct VerifierTask {
     pub run: Pin<Box<dyn Future<Output = VerifierOutcome> + Send>>,
 }
 
+/// The bound of one command unit: the test run has its own.
+fn command_budget(category: FindingCategory, budgets: &VerifyBudgets) -> Duration {
+    if category == FindingCategory::Test {
+        budgets.per_test
+    } else {
+        budgets.per_verifier
+    }
+}
+
 /// Run verifier units concurrently under the budgets.
 ///
 /// Pi-donor shape (see module doc): all admitted units run concurrently;
@@ -1078,9 +1087,32 @@ impl KillOnDrop {
 
 #[cfg(feature = "host")]
 impl Drop for KillOnDrop {
+    /// A child still held here may be abandoned by a stop or a budget: end all it started, at once, since
+    /// the runtime may shut down before a spawned task runs. Ending one that has exited does nothing.
     fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            child.start_kill();
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        // On Mac and Linux `start_kill` ends the child alone, and a dead child no longer always leads to
+        // what it started. It leads a session of its own, so signal all of that first; `pid` is `None`
+        // once the child is reaped, so the number is still its own.
+        #[cfg(unix)]
+        if let Some(session) = child.pid().and_then(std::num::NonZeroU32::new) {
+            if let Err(error) = rightkit_child_process::signal_session(
+                session,
+                rightkit_child_process::AdoptedSignal::Force,
+            ) {
+                tracing::debug!(?error, "abandoned verifier session was not signalled");
+            }
+        }
+        // On Windows this ends the child's job, which holds all it started.
+        child.start_kill();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = child.cancel().await {
+                    tracing::debug!(?error, "abandoned verifier child did not cancel cleanly");
+                }
+            });
         }
     }
 }
@@ -1643,7 +1675,7 @@ pub(crate) fn build_units(
                     subject: None,
                     requirement: VerifierRequirement::Required,
                     covered_paths: covered,
-                    budget: budgets.per_verifier,
+                    budget: command_budget(spec.category, budgets),
                     run: Box::pin(
                         async move { run_command_unit(spec, root, unit_paths).await },
                     ),
@@ -1756,10 +1788,25 @@ pub(crate) fn build_units(
             subject: None,
             requirement,
             covered_paths: applicable.clone(),
-            budget: budgets.per_verifier,
+            budget: command_budget(spec.category, budgets),
             run: Box::pin(async move { run_command_unit(spec, root, applicable).await }),
         });
     }
     tasks.sort_by_key(|task| !task.requirement.is_required());
     tasks
+}
+
+#[cfg(test)]
+mod test_budget_tests {
+    use super::*;
+
+    #[test]
+    fn a_test_run_is_not_cut_off_after_the_other_units_bound() {
+        let budgets = VerifyBudgets::default();
+        let test = command_budget(FindingCategory::Test, &budgets);
+        assert!(test > std::time::Duration::from_secs(16), "{test:?}");
+        assert!(budgets.aggregate >= test, "{:?}", budgets.aggregate);
+        let other = command_budget(FindingCategory::Format, &budgets);
+        assert_eq!(other, budgets.per_verifier);
+    }
 }

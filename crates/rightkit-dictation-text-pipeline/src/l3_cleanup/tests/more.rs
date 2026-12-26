@@ -1014,6 +1014,7 @@ fn ledger_entry_for(
         api_key: "test-key".to_string(),
         model: "qwen/qwen3.6-27b".to_string(),
     };
+    crate::l3_cleanup::set_polish_payload_log(true);
     let result = call_provider(
         &spec,
         "send the invoice today",
@@ -1025,9 +1026,36 @@ fn ledger_entry_for(
     server.join().expect("join mock provider");
     let ledger =
         std::fs::read_to_string(dir.join("polish-payloads.jsonl")).expect("read payload ledger");
+    crate::l3_cleanup::set_polish_payload_log(false);
     let entry: Value = serde_json::from_str(ledger.lines().last().expect("ledger entry"))
         .expect("parse ledger entry");
     (result, entry)
+}
+
+#[test]
+fn polish_writes_no_payload_file_unless_switched_on() {
+    let _guard = global_state();
+    let path = data_root().join("polish-payloads.jsonl");
+    std::fs::create_dir_all(data_root()).expect("data root");
+    std::fs::write(&path, "left by an earlier version").expect("old ledger");
+    let body = r#"{"choices":[{"message":{"content":"Hi."},"finish_reason":"stop"}]}"#;
+    let (base_url, server) = serve_once("200 OK", body);
+    let spec = ProviderSpec {
+        provider: Provider::Groq,
+        base_url,
+        api_key: "test-key".to_string(),
+        model: "qwen/qwen3.6-27b".to_string(),
+    };
+    let answered = call_provider(
+        &spec,
+        "hi",
+        Duration::from_secs(5),
+        ledger_payload,
+        "ledger-test",
+    );
+    server.join().expect("join mock provider");
+    assert!(answered.is_ok());
+    assert!(!path.exists());
 }
 
 #[test]

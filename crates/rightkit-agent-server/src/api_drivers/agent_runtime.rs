@@ -108,18 +108,18 @@ pub(crate) async fn open_agent_runtime(
     if runtime_contains_binding(&state, &binding_id).await {
         return Err(StatusCode::CONFLICT);
     }
-    let lease_id = format!("lease-{}", crate::startup::generate_token());
-    let nonce = crate::startup::generate_token();
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
+    let nonce = crate::startup::request_token()?;
     let secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let capability_token = format!("{lease_id}.{nonce}.{secret}");
     let process_instance_secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let created_at = unix_key(0);
     let workspace = canonical_workspace(&live.workspace_root)?;
@@ -320,6 +320,8 @@ pub(crate) async fn prompt_agent_runtime(
                 .ok_or(StatusCode::CONFLICT)?,
         )
     };
+    let turn_files = PromptTurn::new(&session_id, &binding_id, false);
+    turn_files.begin().await;
     let result = executor
         .run_turn(
             &handle,
@@ -329,8 +331,9 @@ pub(crate) async fn prompt_agent_runtime(
                 continuation_token: None,
             },
         )
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .await;
+    turn_files.end().await;
+    let result = result.map_err(|_| StatusCode::BAD_GATEWAY)?;
     // A finished turn that never took its attachments must not read as sent.
     if staged.as_ref().is_some_and(|staged| !staged.taken()) {
         return Err(StatusCode::BAD_GATEWAY.into());
@@ -605,18 +608,18 @@ pub(crate) async fn recover_missing_agent_runtime(
     let stored_tools: Vec<String> = serde_json::from_str(&previous_lease.tool_ceiling_json)
         .map_err(|_| StatusCode::CONFLICT)?;
     let tools = effective_ceiling(&live, &stored_tools)?;
-    let lease_id = format!("lease-{}", crate::startup::generate_token());
-    let nonce = crate::startup::generate_token();
+    let lease_id = format!("lease-{}", crate::startup::request_token()?);
+    let nonce = crate::startup::request_token()?;
     let secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let capability_token = format!("{lease_id}.{nonce}.{secret}");
     let process_instance_secret = format!(
         "{}{}",
-        crate::startup::generate_token(),
-        crate::startup::generate_token()
+        crate::startup::request_token()?,
+        crate::startup::request_token()?
     );
     let created_at = unix_key(0);
     let lease = rightkit_agent_engine_storage::SessionCapabilityLeaseRow {

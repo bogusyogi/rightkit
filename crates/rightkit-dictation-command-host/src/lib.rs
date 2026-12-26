@@ -8,6 +8,7 @@
 )]
 
 pub mod app_launch;
+pub mod app_targets;
 pub mod command_classify;
 pub mod command_dispatch;
 pub mod delivery;

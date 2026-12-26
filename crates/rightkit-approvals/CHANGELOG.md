@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.2.4
 
 Written, not compiled, not installed, no journey run. Additive: no existing type, field, function or wire form changes. Package APR-2 of the Prana plan.

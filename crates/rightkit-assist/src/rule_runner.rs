@@ -19,12 +19,17 @@
 //! file, a clock or a network.
 
 use rightkit_agent_engine_attention::inbox::{InboxItem, InboxState, NewInboxItem, RaiseOutcome};
+use rightkit_agent_task_contract::act_params::{
+    check_target, AcceptError, AcceptResult, Mode, ENGINE_KIND,
+};
+use rightkit_agent_task_contract::engine_source::{self, engine_source, parse_brief_cards, short};
+use rightkit_agent_task_contract::TaskEnvelope;
 use serde_json::{json, Value};
 
 use crate::facts::Provenance;
 use crate::instruction::{
-    schedule_claim_id, schedule_trigger_key, Action, FactKind, FireOutcome, Occurrence,
-    OccurrenceState, StandingInstruction, Trigger,
+    mail_trigger_key, schedule_claim_id, schedule_trigger_key, Action, FactKind, FireOutcome,
+    Occurrence, OccurrenceState, StandingInstruction, Trigger,
 };
 use crate::sort::Category;
 use crate::state::AssistStore;
@@ -78,6 +83,8 @@ pub trait RuleHost {
         key: &str,
         mark_running: &mut dyn FnMut() -> bool,
     ) -> RunStart;
+    /// An ordinary note for the host's log. Default: dropped.
+    fn info(&self, _event: &str, _fields: Value) {}
     /// A warning for the host's log.
     fn warn(&self, event: &str, fields: Value);
     /// Whether this computer holds the confirmed claim on `claim_id` (the schedule minute,
@@ -269,11 +276,8 @@ fn execute<H: RuleHost>(host: &H, key: &str, instruction_id: &str) -> Exec {
     match &instruction.action {
         Action::Notify { text } => {
             let now = host.now();
-            let digest: String = key
-                .chars()
-                .filter(char::is_ascii_alphanumeric)
-                .take(16)
-                .collect();
+            // A hash of the whole key: its first characters are the same for every firing.
+            let digest = &rightkit_fs::digest::sha256_bytes(key.as_bytes())[..32];
             let item = NewInboxItem {
                 id: format!("rule-{digest}"),
                 finding: text.clone(),
@@ -534,4 +538,294 @@ pub fn instruction_json(instruction: &StandingInstruction) -> Value {
         "active": instruction.is_active(),
         "approvedRevision": instruction.approval.as_ref().map(|a| a.revision),
     })
+}
+
+// The engine run a `run_recipe` instruction starts: checked against the rule again at submission and at the run, and
+// what it answered turned into Inbox items.
+
+/// The rule must still be active at that revision, name that recipe and have that occurrence open. Answers the
+/// occurrence's trigger key and the rule's recipe parameters.
+pub fn authorised_run<S: AssistStore>(
+    store: &S,
+    rule_id: &str,
+    revision: u64,
+    occurrence: &str,
+    recipe: &str,
+) -> AcceptResult<(String, Vec<(String, String)>)> {
+    let state = store.snapshot().map_err(|_| {
+        AcceptError::new(
+            "rules_unavailable",
+            "the rules could not be read".to_string(),
+        )
+    })?;
+    let denied = |why: &str| AcceptError::new("rule_not_active", why.to_string());
+    let instruction = state
+        .instructions
+        .get(rule_id)
+        .ok_or_else(|| denied("no such rule"))?;
+    if u64::from(instruction.revision) != revision || !instruction.is_active() {
+        return Err(denied(
+            "the rule was changed, switched off or never approved at that revision",
+        ));
+    }
+    let Action::RunRecipe {
+        recipe: named,
+        params,
+    } = &instruction.action
+    else {
+        return Err(denied("the rule does not run a recipe"));
+    };
+    if named != recipe {
+        return Err(denied("the rule names another recipe"));
+    }
+    let occurrence = state
+        .occurrences
+        .get(occurrence)
+        .filter(|o| {
+            o.instruction_id == rule_id && u64::from(o.revision) == revision && o.state.is_open()
+        })
+        .ok_or_else(|| denied("no open occurrence of that rule"))?;
+    let params = params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    Ok((occurrence.trigger_key.clone(), params))
+}
+
+/// What [`verify_run`] found.
+pub struct VerifiedRun {
+    pub mode: Mode,
+    pub recipe: String,
+    /// The trigger key of the occurrence.
+    pub trigger_key: String,
+    /// The rule's recipe parameters.
+    pub params: Vec<(String, String)>,
+}
+
+/// The engine task's own checks ([`engine_source::verify_envelope`]) and then [`authorised_run`].
+pub fn verify_run<S: AssistStore>(
+    store: &S,
+    params: &Value,
+    envelope: &TaskEnvelope,
+    sealed: impl Fn(&str, &str) -> bool,
+) -> AcceptResult<VerifiedRun> {
+    let (mode, parsed) = engine_source::verify_envelope(params, envelope, sealed)?;
+    let (rule_id, revision, occurrence) = engine_source(envelope)?;
+    let (trigger_key, params) =
+        authorised_run(store, rule_id, revision, occurrence, &parsed.recipe)?;
+    Ok(VerifiedRun {
+        mode,
+        recipe: parsed.recipe,
+        trigger_key,
+        params,
+    })
+}
+
+/// The checks at submission: [`verify_run`], then this computer, then at least one tool for the run.
+pub fn check_run_submit<S: AssistStore>(
+    store: &S,
+    params: &Value,
+    envelope: &TaskEnvelope,
+    local_device: Option<&str>,
+    sealed: impl Fn(&str, &str) -> bool,
+    has_tools: impl FnOnce(Mode) -> bool,
+    no_tools_message: &str,
+) -> AcceptResult<()> {
+    let run = verify_run(store, params, envelope, sealed)?;
+    check_target(envelope, local_device)?;
+    if !has_tools(run.mode) {
+        return Err(AcceptError::new("no_tools_enabled", no_tools_message));
+    }
+    Ok(())
+}
+
+/// The mail that fired a rule, when its signal is still known and its id is plain.
+pub fn fired_message<S: AssistStore>(store: &S, trigger_key: &str) -> Option<String> {
+    let state = store.snapshot().ok()?;
+    state
+        .signals
+        .values()
+        .find(|s| mail_trigger_key(s) == trigger_key)
+        .map(|s| s.message_id.clone())
+        .filter(|id| {
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+}
+
+/// The host's words for [`engine_prompt`].
+pub struct PromptWords {
+    /// The recipe that briefs the owner; every other recipe answers the mail that fired its rule.
+    pub brief_recipe: &'static str,
+    pub brief: &'static str,
+    /// Put between the brief prompt and the owner's notes.
+    pub brief_notes: &'static str,
+    /// The prompt for the fired mail, from its message id.
+    pub fired: fn(&str) -> String,
+    pub unknown_mail: &'static str,
+}
+
+/// The prompt of a verified run: the brief with the rule's parameters as the owner's notes, or the
+/// reply to the mail that fired the rule. `trigger_unknown` when that mail is no longer known.
+pub fn engine_prompt<S: AssistStore>(
+    store: &S,
+    run: &VerifiedRun,
+    words: &PromptWords,
+) -> AcceptResult<String> {
+    if run.recipe == words.brief_recipe {
+        let mut text = words.brief.to_string();
+        if !run.params.is_empty() {
+            text.push_str(words.brief_notes);
+            text.push_str(
+                &run.params
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            );
+            text.push('.');
+        }
+        return Ok(text);
+    }
+    let message = fired_message(store, &run.trigger_key)
+        .ok_or_else(|| AcceptError::new("trigger_unknown", words.unknown_mail.to_string()))?;
+    Ok((words.fired)(&message))
+}
+
+/// One Inbox item for each card of a brief run's answer.
+pub fn brief_items(
+    text: &str,
+    rule_id: &str,
+    occurrence: &str,
+    now: i64,
+) -> AcceptResult<Vec<NewInboxItem>> {
+    let list = parse_brief_cards(text).map_err(|()| {
+        AcceptError::new(
+            "brief_unreadable",
+            "the brief was not the JSON the recipe asks for".to_string(),
+        )
+    })?;
+    Ok(list
+        .into_iter()
+        .map(|card| {
+            let tag = short(&[occurrence, &card.index.to_string()]);
+            NewInboxItem {
+                id: format!("brief-{tag}"),
+                finding: card.finding,
+                rule: "brief".to_string(),
+                check_id: format!("brief.{rule_id}"),
+                fact_ids: vec![tag],
+                evidence_ids: Vec::new(),
+                proposed_actions: Vec::new(),
+                confidence: None,
+                missing_information: Vec::new(),
+                urgent: false,
+                expires_at: Some(now.saturating_add(engine_source::ITEM_LIFETIME_SECS)),
+            }
+        })
+        .collect())
+}
+
+/// The Inbox item of a finished prepare run. `message` is the mail it replied to, empty when no longer known.
+pub fn prepared_item(
+    rule_id: &str,
+    occurrence: &str,
+    message: String,
+    finding: &str,
+    now: i64,
+) -> NewInboxItem {
+    let tag = short(&[occurrence, "prepared"]);
+    NewInboxItem {
+        id: format!("prepared-{tag}"),
+        finding: finding.to_string(),
+        rule: "prepared_reply".to_string(),
+        check_id: format!("prepare.{rule_id}"),
+        fact_ids: vec![tag],
+        evidence_ids: if message.is_empty() {
+            Vec::new()
+        } else {
+            vec![message]
+        },
+        proposed_actions: Vec::new(),
+        confidence: None,
+        missing_information: Vec::new(),
+        urgent: false,
+        expires_at: Some(now.saturating_add(engine_source::ITEM_LIFETIME_SECS)),
+    }
+}
+
+/// The result of a finished engine run of `recipe` that raised `items` Inbox items.
+pub fn run_result(recipe: &str, items: usize) -> Value {
+    json!({
+        "schema_version": 1,
+        "kind": ENGINE_KIND,
+        "recipe": recipe,
+        "items": items,
+    })
+}
+
+/// How an occurrence ends when the run it started ended.
+pub fn outcome_of(succeeded: bool) -> OccurrenceState {
+    if succeeded {
+        OccurrenceState::Done
+    } else {
+        OccurrenceState::Skipped
+    }
+}
+
+/// The change key of a brief: the mail cursor and the open items of `inbox`. None when the Inbox
+/// cannot be read.
+pub fn inbox_change_key<S: rightkit_agent_engine_attention::inbox::InboxStore>(
+    cursor: &str,
+    inbox: &S,
+) -> Option<String> {
+    let ids: Vec<String> = inbox.update(|items| open_item_ids(items)).ok()?;
+    Some(brief_change_key(cursor, &ids))
+}
+
+/// What a finished engine run is raised from.
+pub struct FinishedRun<'a> {
+    pub mode: Mode,
+    pub recipe: &'a str,
+    pub envelope: &'a TaskEnvelope,
+    /// What the run answered.
+    pub text: &'a str,
+    pub now: i64,
+    /// What the item of a prepared draft says.
+    pub prepared_finding: &'a str,
+}
+
+/// Turns a finished run into Inbox items, a card for each thing a brief found or one item for a
+/// prepared draft, and returns the run's result.
+///
+/// # Errors
+///
+/// A brief that cannot be read, a run the owner did not allow, or `raise`'s own refusal.
+pub fn raise_run<S: AssistStore, E: From<AcceptError>>(
+    store: &S,
+    run: FinishedRun<'_>,
+    mut raise: impl FnMut(NewInboxItem) -> Result<(), E>,
+) -> Result<Value, E> {
+    let (rule_id, revision, occurrence) = engine_source(run.envelope)?;
+    let raised = match run.mode {
+        Mode::Brief => {
+            let items = brief_items(run.text, rule_id, occurrence, run.now)?;
+            let made = items.len();
+            for item in items {
+                raise(item)?;
+            }
+            made
+        }
+        _ => {
+            let (trigger_key, _) =
+                authorised_run(store, rule_id, revision, occurrence, run.recipe)?;
+            let message = fired_message(store, &trigger_key).unwrap_or_default();
+            raise(prepared_item(
+                rule_id,
+                occurrence,
+                message,
+                run.prepared_finding,
+                run.now,
+            ))?;
+            1
+        }
+    };
+    Ok(run_result(run.recipe, raised))
 }

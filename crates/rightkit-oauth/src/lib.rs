@@ -902,11 +902,20 @@ fn validate_token_param_name(name: &str) -> Result<(), OAuthError> {
     Ok(())
 }
 
-/// Validate an endpoint URL by parsing its authority, not by prefix. The scheme must be
-/// `https`, or `http` with the exact host `127.0.0.1`, `[::1]` or `localhost`; userinfo
-/// (`user@`), backslashes, whitespace and control characters are refused, so
-/// `http://localhost:80@attacker.example/` cannot pass as loopback.
+/// Validate an endpoint URL with `rightkit_http::parse_url_target`, so the host judged here is
+/// the host the transport connects to. The scheme must be `https`, or `http` with the exact host
+/// `127.0.0.1`, `[::1]` or `localhost`; userinfo (`user@`), backslashes, whitespace, control and
+/// non-ASCII characters are refused.
 pub(crate) fn check_endpoint(url: &str, what: &str) -> Result<(), OAuthError> {
+    check_endpoint_allowing(url, what, None)
+}
+
+/// [`check_endpoint`], and also plain `http` for `insecure_host` (any spelling of one host).
+pub(crate) fn check_endpoint_allowing(
+    url: &str,
+    what: &str,
+    insecure_host: Option<&str>,
+) -> Result<(), OAuthError> {
     let invalid = |why: &str| OAuthError::InvalidConfig(format!("{what} {why}"));
     if url
         .bytes()
@@ -916,66 +925,36 @@ pub(crate) fn check_endpoint(url: &str, what: &str) -> Result<(), OAuthError> {
             "holds whitespace, control, backslash or non-ASCII characters",
         ));
     }
-    let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return Err(invalid("must use HTTPS (or loopback in tests)"));
+    let target = rightkit_http::parse_url_target(url)
+        .map_err(|why| invalid(&format!("cannot be used: {why}")))?;
+    let https = match target.scheme() {
+        "https" => true,
+        "http" => false,
+        _ => return Err(invalid("must use HTTPS (or loopback in tests)")),
     };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') {
+    if target.has_userinfo() {
         return Err(invalid("must not carry userinfo"));
     }
-    let (host, port) = if let Some(after) = authority.strip_prefix('[') {
-        let close = after
-            .find(']')
-            .ok_or_else(|| invalid("has an unterminated IPv6 host"))?;
-        let host = &authority[..close + 2];
-        let tail = &after[close + 1..];
-        match tail {
-            "" => (host, None),
-            t => (
-                host,
-                Some(
-                    t.strip_prefix(':')
-                        .ok_or_else(|| invalid("has a malformed authority"))?,
-                ),
-            ),
-        }
-    } else {
-        match authority.split_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (authority, None),
-        }
-    };
-    if let Some(p) = port {
-        let digits = !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit());
-        if !digits || !matches!(p.parse::<u32>(), Ok(1..=65535)) {
-            return Err(invalid("has an invalid port"));
-        }
+    if target.port() == 0 {
+        return Err(invalid("has an invalid port"));
     }
-    if https {
-        let bracketed = host.starts_with('[');
-        let ok = if bracketed {
-            host.len() > 2
-                && host[1..host.len() - 1]
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
-        } else {
-            !host.is_empty()
-                && host.len() <= 253
+    let host = target.host();
+    let allowed = insecure_host
+        .and_then(rightkit_http::canonical_url_host)
+        .is_some_and(|allowed| allowed == host);
+    if https || allowed {
+        // An IPv6 literal is the only host with a colon; the parser has checked it.
+        let ok = host.contains(':')
+            || (host.len() <= 253
                 && host
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-        };
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'));
         if !ok {
             return Err(invalid("has an invalid host"));
         }
         return Ok(());
     }
-    if matches!(host, "127.0.0.1" | "[::1]" | "localhost") {
+    if matches!(host, "127.0.0.1" | "::1" | "localhost") {
         Ok(())
     } else {
         Err(invalid("must use HTTPS (or loopback in tests)"))
@@ -1144,6 +1123,13 @@ fn await_callback(
                     "timed out waiting for browser callback".into(),
                 ))
             }
+            // A connection that closes or stalls before its request line (browsers open some ahead
+            // of time) is not the answer. Every other refusal still ends the wait.
+            Err(OAuthError::Callback(why))
+                if (why == NO_REQUEST || why == STALLED_REQUEST) && started.elapsed() < timeout =>
+            {
+                continue
+            }
             Err(e) => return Err(e),
         }
     }
@@ -1182,6 +1168,11 @@ const CALLBACK_LINE_MAX: usize = 8 * 1024;
 /// Ceiling on the absolute time one callback connection may take to deliver its request line.
 const CALLBACK_READ_MAX: Duration = Duration::from_secs(10);
 
+/// The connection ended before a request line.
+const NO_REQUEST: &str = "callback connection closed before request line";
+/// The request line did not arrive in time.
+const STALLED_REQUEST: &str = "timed out reading callback request";
+
 /// Read one request line (up to `\n`) under an absolute deadline and a size cap.
 fn read_request_line(
     stream: &mut TcpStream,
@@ -1193,19 +1184,14 @@ fn read_request_line(
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Err(OAuthError::Callback(
-                "timed out reading callback request".into(),
-            ));
+            return Err(OAuthError::Callback(STALLED_REQUEST.into()));
         }
+        // macOS refuses this on a connection the other side already reset.
         stream
             .set_read_timeout(Some(left))
-            .map_err(|e| OAuthError::Callback(e.to_string()))?;
+            .map_err(|_| OAuthError::Callback(NO_REQUEST.into()))?;
         let n = match stream.read(&mut chunk) {
-            Ok(0) => {
-                return Err(OAuthError::Callback(
-                    "callback connection closed before request line".into(),
-                ))
-            }
+            Ok(0) => return Err(OAuthError::Callback(NO_REQUEST.into())),
             Ok(n) => n,
             Err(e)
                 if matches!(
@@ -1213,11 +1199,17 @@ fn read_request_line(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                return Err(OAuthError::Callback(
-                    "timed out reading callback request".into(),
-                ));
+                return Err(OAuthError::Callback(STALLED_REQUEST.into()));
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                return Err(OAuthError::Callback(NO_REQUEST.into()));
+            }
             Err(e) => return Err(OAuthError::Callback(e.to_string())),
         };
         let end = chunk[..n].iter().position(|b| *b == b'\n');
@@ -1359,5 +1351,28 @@ mod base64_tests {
             assert_eq!(base64_standard(b"fo"), "Zm8=");
             assert_eq!(base64_standard(b"f"), "Zg==");
         }
+    }
+}
+
+#[cfg(test)]
+mod callback_wait_tests {
+    use super::*;
+    use std::io::Read as _;
+
+    #[test]
+    fn a_connection_closed_without_a_request_does_not_end_the_wait() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let browser = std::thread::spawn(move || {
+            drop(TcpStream::connect(address).unwrap());
+            let mut second = TcpStream::connect(address).unwrap();
+            second
+                .write_all(b"GET /callback?code=c1&state=s HTTP/1.1\r\n\r\n")
+                .unwrap();
+            let _ = second.read_to_end(&mut Vec::new());
+        });
+        let waited = await_callback(&listener, "/callback", Duration::from_secs(10), None);
+        assert_eq!(waited.unwrap().code.as_deref(), Some("c1"));
+        browser.join().unwrap();
     }
 }

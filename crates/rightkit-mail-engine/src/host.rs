@@ -116,6 +116,12 @@ pub struct AiConfig {
     pub prompt: fn(AiAction) -> &'static str,
 }
 
+impl AiConfig {
+    /// The OpenAI defaults, as mail-ui's `AI_DEFAULTS` shows them.
+    pub const OPENAI_BASE_URL: &'static str = "https://api.openai.com/v1";
+    pub const OPENAI_MODEL: &'static str = "gpt-4o-mini";
+}
+
 /// Messages that name the product.
 #[derive(Clone, Copy)]
 pub struct MailLabels {

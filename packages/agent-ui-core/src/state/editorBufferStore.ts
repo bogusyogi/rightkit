@@ -51,6 +51,36 @@ export interface EditorBuffer {
   externalChanged: boolean;
 }
 
+/**
+ * A textarea gives back LF line ends, so CRLF comes from `baseline`: a line the edit left alone, counted
+ * from the start or the end, keeps its own end. A changed line keeps the end at its place, or takes the
+ * commoner one when lines were added or removed. An LF baseline leaves the text as it is.
+ */
+export function keepLineEndings(content: string, baseline: string): string {
+  if (!baseline.includes("\r\n")) return content;
+  // Lines at even places, the end of each after it; the last line has none.
+  const was = baseline.split(/(\r?\n)/);
+  const now = content.split(/(\r?\n)/);
+  const oldEnds = was.length >> 1;
+  const newEnds = now.length >> 1;
+  const shorter = Math.min(oldEnds, newEnds);
+  let head = 0;
+  while (head < shorter && now[2 * head] === was[2 * head]) head += 1;
+  let tail = 0;
+  while (tail <= shorter - head && now[now.length - 1 - 2 * tail] === was[was.length - 1 - 2 * tail]) tail += 1;
+  const crlf = baseline.split("\r\n").length - 1;
+  const common = crlf * 2 > oldEnds ? "\r\n" : "\n";
+  for (let line = 0; line < newEnds; line += 1) {
+    const fromLast = newEnds - line;
+    let from: number | null = null;
+    if (line < head) from = line;
+    else if (fromLast < tail) from = oldEnds - fromLast;
+    else if (oldEnds === newEnds) from = line;
+    now[2 * line + 1] = from === null ? common : was[2 * from + 1];
+  }
+  return now.join("");
+}
+
 export type ExternalChangeOutcome = "none" | "reload" | "flag";
 
 /**
@@ -82,8 +112,10 @@ export interface EditorBufferStoreState {
   setLoading: (bufferId: string, loading: boolean) => void;
   hydrate: (bufferId: string, response: WorkspaceFileResponse) => void;
   preserveDirtyRemote: (bufferId: string, response: WorkspaceFileResponse) => void;
-  markSaved: (bufferId: string, response: WorkspaceFileSaveResponse) => void;
+  /** `savedContent` is the text the save sent. Text typed since stays, as a draft on top of it. */
+  markSaved: (bufferId: string, response: WorkspaceFileSaveResponse, savedContent: string) => void;
   restoreBaseline: (bufferId: string) => void;
+  /** Keeps the draft over the other version, which the next save then replaces. */
   clearExternalChange: (bufferId: string) => void;
   dispose: (bufferId: string) => void;
   reset: () => void;
@@ -142,10 +174,11 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
     });
   },
 
-  updateContent(bufferId, content) {
+  updateContent(bufferId, typed) {
     set((state) => {
       const buffer = state.buffers[bufferId];
       if (!buffer) return state;
+      const content = keepLineEndings(typed, buffer.baselineContent);
       return {
         buffers: {
           ...state.buffers,
@@ -219,7 +252,7 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
     });
   },
 
-  markSaved(bufferId, response) {
+  markSaved(bufferId, response, savedContent) {
     set((state) => {
       const buffer = state.buffers[bufferId];
       if (!buffer) return state;
@@ -230,7 +263,7 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
         sizeBytes: response.sizeBytes,
         modifiedAt: response.modifiedAt,
         fingerprint: response.fingerprint,
-        content: buffer.content,
+        content: savedContent,
         permission: buffer.response?.permission ?? "",
         truncated: false,
         reason: null,
@@ -242,8 +275,8 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
             ...buffer,
             loaded: true,
             loading: false,
-            baselineContent: buffer.content,
-            dirty: false,
+            baselineContent: savedContent,
+            dirty: buffer.content !== savedContent,
             fingerprint: response.fingerprint,
             externalBaselineFingerprint: response.fingerprint,
             response: nextResponse,
@@ -272,12 +305,16 @@ export const useEditorBufferStore = create<EditorBufferStoreState>((set, get) =>
     set((state) => {
       const buffer = state.buffers[bufferId];
       if (!buffer) return state;
-      return {
-        buffers: {
-          ...state.buffers,
-          [bufferId]: { ...buffer, externalChanged: false, remoteConflict: null },
-        },
-      };
+      const kept = { ...buffer, externalChanged: false, remoteConflict: null };
+      const remote = buffer.remoteConflict;
+      if (remote?.kind === "file" && remote.content !== null) {
+        // The user saw this version: a save on the older fingerprint would be refused every time.
+        kept.response = remote;
+        kept.fingerprint = remote.fingerprint;
+        kept.baselineContent = remote.content;
+        kept.dirty = buffer.content !== remote.content;
+      }
+      return { buffers: { ...state.buffers, [bufferId]: kept } };
     });
   },
 

@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.2.8
+## 0.2.9
 
+- The number before this one is on crates.io with other code: everything since that publication is in this version.
+
+- Fixed, not compiled: a Linux per-volume `.Trash-<uid>` counts as Trash; stopping and at once starting the image card leaves one poller.
 - Additive, not compiled: `rules::INITIAL_PACK_JSON`, the initial rule pack, so a host reads it from here instead of keeping a copy.
 - Additive, moved from an app, not compiled: `cleanup_runs::{cached_report, restore_fields, move_to_trash}` (the Trash move refuses off macOS and Windows), `cleanup_scan::Activity::moved` and `folder_growth::BackgroundSaves::{latest_scan, growth}`, which wait for saves under way.
 - Changed before its first release, not compiled: `compress_run::compress_path` takes `enabled` first and answers `CompressPathError::Off` without it.

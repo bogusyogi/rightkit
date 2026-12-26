@@ -1150,101 +1150,80 @@ fn api_middleware_phase_key(phase: MiddlewarePhase) -> &'static str {
 // collide with an explicit caller-supplied worktree path.
 const POOLED_WORKTREE_CLEANUP_PREFIX: &str = "\0pool:";
 
-/// What a finished sub-agent's worktree still holds that exists nowhere else: uncommitted
-/// changes, and commits no branch, tag or the parent's HEAD can reach (a detached or pooled
-/// checkout). `None` when removing the worktree loses nothing. When git cannot answer for a
-/// worktree that still exists, the answer is "it may": removal is the one step that cannot be
-/// undone.
-pub(crate) async fn subagent_worktree_unmerged_work(
-    parent_workspace: &str,
-    cleanup_path: &str,
-) -> Option<String> {
-    let path = cleanup_path
-        .strip_prefix(POOLED_WORKTREE_CLEANUP_PREFIX)
-        .unwrap_or(cleanup_path);
-    if !std::path::Path::new(path).exists() {
-        return None;
-    }
-    let git = |args: Vec<String>| async move {
+/// Runs the worktree checks' git commands the way every managed process here runs. Only for a
+/// blocking thread: it waits on the runtime.
+struct ManagedGit(tokio::runtime::Handle);
+
+impl GitWorktreeExecutor for ManagedGit {
+    fn run(&self, repo_root: &std::path::Path, args: &[String]) -> Result<GitOutput, String> {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        crate::api_environments::run_managed_process("git", &args, parent_workspace)
-            .await
-            .ok()
-            .filter(|out| out.success)
-            .map(|out| out.stdout)
-    };
-    let in_worktree = |rest: &[&str]| {
-        let mut args = vec!["-C".to_string(), path.to_string()];
-        args.extend(rest.iter().map(|s| s.to_string()));
-        args
-    };
-    let Some(status) = git(in_worktree(&[
-        "--no-optional-locks",
-        "status",
-        "--porcelain",
-    ]))
-    .await
-    else {
-        return Some(format!(
-            "its state could not be read, so it was kept at {path}"
-        ));
-    };
-    let uncommitted = status
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count();
-    let parent_head = git(vec!["rev-parse".into(), "HEAD".into()])
-        .await
-        .map(|head| head.trim().to_string())
-        .filter(|head| !head.is_empty());
-    let mut ahead_args = vec![
-        "rev-list",
-        "--count",
-        "HEAD",
-        "--not",
-        "--branches",
-        "--remotes",
-        "--tags",
-    ];
-    if let Some(head) = parent_head.as_deref() {
-        ahead_args.push(head);
+        let repo_root = repo_root.to_string_lossy();
+        let out = self
+            .0
+            .block_on(crate::api_environments::run_managed_process(
+                "git", &args, &repo_root,
+            ))?;
+        Ok(GitOutput {
+            // An answer that could not be read whole is not one.
+            code: if out.success {
+                0
+            } else {
+                out.code.filter(|code| *code != 0).unwrap_or(-1)
+            },
+            stdout: out.stdout,
+            stderr: out.stderr,
+        })
     }
-    let unreachable = match git(in_worktree(&ahead_args)).await {
-        Some(count) => count.trim().parse::<u64>().unwrap_or(1),
-        None => 1,
-    };
-    if uncommitted == 0 && unreachable == 0 {
-        return None;
-    }
-    let mut holds = Vec::new();
-    if uncommitted > 0 {
-        holds.push(format!("{uncommitted} uncommitted change(s)"));
-    }
-    if unreachable > 0 {
-        holds.push(format!("{unreachable} commit(s) on no branch"));
-    }
-    Some(format!("it holds {} at {path}", holds.join(" and ")))
 }
 
 /// Completion-time cleanup of a `cleanup: true` worktree. A worktree that still holds work found
-/// nowhere else is kept, and the returned note says so for the parent: a sub-agent's edits must
-/// not vanish with its checkout. A pooled checkout that is kept stays leased, so the pool does
-/// not hand it out or reset it.
+/// nowhere else (`supervision::unsaved_work`) is kept, and the returned note says so for the
+/// parent: a sub-agent's edits must not vanish with its checkout. When git cannot answer, the
+/// worktree is kept too: removal is the one step that cannot be undone. A pooled checkout that is
+/// kept stays leased, so the pool does not hand it out or reset it.
 pub(crate) async fn cleanup_finished_subagent_worktree(
     parent_workspace: &str,
     path: &str,
 ) -> Option<String> {
-    match subagent_worktree_unmerged_work(parent_workspace, path).await {
-        Some(held) => Some(format!(
-            "The sub-agent's worktree was NOT removed: {held}. Merge or copy what you need from it, then remove it with `git worktree remove`; removing it now would discard that work."
-        )),
-        None => {
-            cleanup_subagent_worktree(parent_workspace, path).await;
-            None
+    let pooled = path.strip_prefix(POOLED_WORKTREE_CLEANUP_PREFIX);
+    let is_pooled = pooled.is_some();
+    let checkout = PathBuf::from(pooled.unwrap_or(path));
+    let parent = PathBuf::from(parent_workspace);
+    let git = ManagedGit(tokio::runtime::Handle::current());
+    let kept = tokio::task::spawn_blocking(move || {
+        if is_pooled {
+            // Its earlier users' commits are still in its log.
+            return unsaved_work(&git, &parent, &checkout, true)
+                .map(|held| held.map(|held| format!("it holds {held}")));
         }
-    }
+        exit_worktree(&parent, &checkout, true, &git).map(|exit| match exit {
+            WorktreeExit::Removed => None,
+            WorktreeExit::Kept { reason } => Some(reason),
+        })
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()));
+    let reason = match kept {
+        Ok(None) => {
+            if is_pooled {
+                cleanup_subagent_worktree(parent_workspace, path).await;
+            }
+            return None;
+        }
+        Ok(Some(reason)) => reason,
+        Err(error) => format!("git could not check or remove it ({error})"),
+    };
+    Some(worktree_kept_note(pooled.unwrap_or(path), &reason))
 }
 
+/// What a parent agent is told about a sub-agent's worktree that was to be removed and was not.
+pub(crate) fn worktree_kept_note(path: &str, reason: &str) -> String {
+    format!(
+        "The sub-agent's worktree at {path} was NOT removed: {reason}. Merge or copy what you need from it, then remove it with `git worktree remove`; removing it now would discard that work."
+    )
+}
+
+/// Removes a worktree no sub-agent has worked in, or hands a pooled one back.
 pub(crate) async fn cleanup_subagent_worktree(parent_workspace: &str, path: &str) {
     if let Some(pooled_path) = path.strip_prefix(POOLED_WORKTREE_CLEANUP_PREFIX) {
         let parent = PathBuf::from(parent_workspace);
@@ -1401,10 +1380,19 @@ pub(crate) async fn prepare_subagent_workspace(
             Some(format!("{POOLED_WORKTREE_CLEANUP_PREFIX}{workspace}")),
         ));
     }
-    if let Some(parent_dir) = PathBuf::from(&path).parent() {
+    // Git reads a relative named path from the parent's workspace, so everything here does.
+    let named = worktree.path.as_ref().map(|named| parent.join(named));
+    if let Some(parent_dir) = named
+        .as_deref()
+        .unwrap_or(std::path::Path::new(&path))
+        .parent()
+    {
         std::fs::create_dir_all(parent_dir)
             .map_err(|e| format!("failed to create worktree parent directory: {e}"))?;
     }
+    let path = named
+        .as_deref()
+        .map_or(path.clone(), resolved_worktree_path);
 
     let output = if let Some(branch) = worktree.branch.as_deref().filter(|s| !s.trim().is_empty()) {
         crate::api_environments::run_managed_process(
@@ -1433,6 +1421,19 @@ pub(crate) async fn prepare_subagent_workspace(
         )),
         Err(e) => Err(format!("failed to run git worktree: {e}")),
     }
+}
+
+/// A worktree path the caller named, as git is given it and the session stores it: the links above
+/// its last folder resolved. That folder is left as named, so a link put there later still shows.
+fn resolved_worktree_path(path: &std::path::Path) -> String {
+    if let (Some(above), Some(name)) = (path.parent(), path.file_name()) {
+        if let Some(real) = above.canonicalize().ok().filter(|real| real != above) {
+            return crate::api_permissions::strip_verbatim_prefix(
+                &real.join(name).to_string_lossy(),
+            );
+        }
+    }
+    path.to_string_lossy().into_owned()
 }
 
 /// Where a sub-agent's own worktree goes when the caller names no path: inside the project,

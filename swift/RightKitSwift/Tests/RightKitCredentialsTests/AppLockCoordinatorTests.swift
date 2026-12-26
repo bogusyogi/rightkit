@@ -273,3 +273,7 @@ private struct ReusingAuthenticator: OwnerAuthenticating {
     #endif
 }
 #endif
+
+@Test func eachBiometryKindHasItsSymbol() {
+    #expect([BiometryKind.faceID, .touchID, .opticID, .none].map(\.symbolName) == ["faceid", "touchid", "opticid", "lock"])
+}

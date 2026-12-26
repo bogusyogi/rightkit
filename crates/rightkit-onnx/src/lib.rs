@@ -36,6 +36,8 @@ pub use ndarray;
 
 #[cfg(feature = "agent_ort")]
 pub mod agent_ort;
+#[cfg(feature = "session")]
+mod app_runtime;
 /// Find, verify, bind and report the installed runtime in one call ([`bind_installed_runtime`]).
 pub mod bind;
 pub mod bundled;
@@ -52,6 +54,8 @@ pub mod runtime_bundle;
 #[cfg(feature = "session")]
 pub mod session;
 
+#[cfg(feature = "session")]
+pub use app_runtime::bind_app_runtime;
 pub use bind::{
     bind_installed_runtime, resolve_installed_runtime, BindError, BindSpec, BindVerification,
     BoundRuntime, RuntimeReport, VerificationFailure, VerificationReport,
@@ -60,7 +64,7 @@ pub use bind::{
 pub use bind::{CatalogReport, MissingCompanion};
 #[cfg(feature = "session")]
 pub use environment::{
-    cpu_thread_budget, init_environment, init_environment_default_loader,
+    checked_environment, cpu_thread_budget, init_environment, init_environment_default_loader,
     init_environment_with_options, ort_environment, shared_pool_active, EnvironmentInitOptions,
     EnvironmentInitReport, EnvironmentOptions, EnvironmentReport, EnvironmentStatus, GlobalPool,
 };

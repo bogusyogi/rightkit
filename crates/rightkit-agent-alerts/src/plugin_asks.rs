@@ -49,6 +49,16 @@ pub fn answer_state(output: &[u8], harness: &str) -> Option<String> {
         .and_then(|row| row["state"].as_str().map(String::from))
 }
 
+/// Allows or declines the plugin for `harness` through the host's command line and returns the
+/// state it answers with.
+pub fn run_answer(host: &dyn PluginHost, harness: &str, allow: bool) -> Option<String> {
+    let flag = if allow { "--allow" } else { "--decline" };
+    answer_state(
+        &host.run(&["chat", "plugins", flag, harness, "--json"])?,
+        harness,
+    )
+}
+
 impl PluginAsks {
     pub const fn new() -> Self {
         Self {
@@ -63,9 +73,17 @@ impl PluginAsks {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs a pass every `interval` until the sender of `wake` is gone; a wake after the switch
-    /// changed runs one at once. Switching on forgets what was closed and declined.
-    pub fn watch(&self, host: &dyn PluginHost, wake: &Receiver<()>, interval: Duration) {
+    /// Waits `first_delay`, then runs a pass every `interval` until the sender of `wake` is gone;
+    /// a wake after the switch changed runs one at once. Switching on forgets what was closed and
+    /// declined.
+    pub fn watch(
+        &self,
+        host: &dyn PluginHost,
+        wake: &Receiver<()>,
+        first_delay: Duration,
+        interval: Duration,
+    ) {
+        rightkit_wait::named("chat plugins first pass").settle(first_delay);
         let mut was_on = host.enabled();
         let mut next = Instant::now();
         loop {
@@ -178,5 +196,263 @@ impl PluginAsks {
         let harness = self.state().asking.take()?;
         host.ask(None);
         Some(harness)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::mpsc::{self, Sender};
+
+    const FAR: Duration = Duration::from_secs(600);
+
+    #[derive(Default)]
+    struct Host {
+        switch: Mutex<VecDeque<bool>>,
+        replies: Mutex<VecDeque<Option<&'static str>>>,
+        events: Mutex<Vec<String>>,
+        ran_at: Mutex<Vec<Instant>>,
+        hang_up: Mutex<Option<(usize, Sender<()>)>>,
+    }
+
+    fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+        value.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    impl Host {
+        fn replying(replies: &[Option<&'static str>]) -> Self {
+            let host = Self::default();
+            lock(&host.switch).push_back(true);
+            lock(&host.replies).extend(replies.iter().copied());
+            host
+        }
+
+        fn switching(self, reads: &[bool]) -> Self {
+            *lock(&self.switch) = reads.iter().copied().collect();
+            self
+        }
+
+        fn record(&self, event: String) {
+            lock(&self.events).push(event);
+        }
+
+        fn taken(&self) -> Vec<String> {
+            std::mem::take(&mut *lock(&self.events))
+        }
+    }
+
+    impl PluginHost for Host {
+        fn enabled(&self) -> bool {
+            let mut reads = lock(&self.switch);
+            if reads.len() > 1 {
+                reads.pop_front() == Some(true)
+            } else {
+                reads.front() == Some(&true)
+            }
+        }
+        fn run(&self, args: &[&str]) -> Option<Vec<u8>> {
+            self.record(format!("run {}", args.join(" ")));
+            let runs = {
+                let mut ran_at = lock(&self.ran_at);
+                ran_at.push(Instant::now());
+                ran_at.len()
+            };
+            let mut hang_up = lock(&self.hang_up);
+            if hang_up.as_ref().is_some_and(|(after, _)| runs >= *after) {
+                *hang_up = None;
+            }
+            let mut replies = lock(&self.replies);
+            let reply = if replies.len() > 1 {
+                replies.pop_front().flatten()
+            } else {
+                replies.front().copied().flatten()
+            };
+            reply.map(|text| text.as_bytes().to_vec())
+        }
+        fn ask(&self, harness: Option<&str>) {
+            self.record(format!("ask {}", harness.unwrap_or("-")));
+        }
+        fn pass_failed(&self, unreadable: bool) {
+            self.record(format!("pass_failed {unreadable}"));
+        }
+        fn installed(&self, harness: &str, state: &str) {
+            self.record(format!("installed {harness} {state}"));
+        }
+        fn install_failed(&self, harness: &str, note: &str) {
+            self.record(format!("install_failed {harness} {note}"));
+        }
+    }
+
+    const PASS: &str = "run chat plugins --json";
+    const ONE: &str = r#"{"approvalPending":["muse"]}"#;
+    const TWO: &str = r#"{"approvalPending":["muse","other"]}"#;
+    const NONE: &str = r#"{"approvalPending":[]}"#;
+
+    fn woken_once() -> Receiver<()> {
+        let (tx, rx) = mpsc::channel();
+        assert!(tx.send(()).is_ok());
+        rx
+    }
+
+    #[test]
+    fn one_question_is_up_at_a_time_and_comes_down_when_nothing_waits() {
+        let host = Host::replying(&[
+            Some(ONE),
+            Some(r#"{"approvalPending":["other"]}"#),
+            Some(NONE),
+            Some(NONE),
+        ]);
+        let asks = PluginAsks::new();
+        asks.pass(&host);
+        assert_eq!(host.taken(), [PASS, "ask muse"]);
+        asks.pass(&host);
+        assert_eq!(host.taken(), [PASS]);
+        assert_eq!(asks.asking().as_deref(), Some("muse"));
+        asks.pass(&host);
+        assert_eq!(host.taken(), [PASS, "ask -"]);
+        asks.pass(&host);
+        assert_eq!(host.taken(), [PASS]);
+    }
+
+    #[test]
+    fn a_closed_question_is_not_asked_again_and_the_next_one_is() {
+        let host = Host::replying(&[Some(TWO)]);
+        let asks = PluginAsks::new();
+        asks.close(&host);
+        assert_eq!(host.taken(), [""; 0]);
+        asks.pass(&host);
+        asks.close(&host);
+        assert_eq!(host.taken(), [PASS, "ask muse", "ask -"]);
+        asks.pass(&host);
+        assert_eq!(host.taken(), [PASS, "ask other"]);
+    }
+
+    #[test]
+    fn an_answer_takes_the_question_down_before_its_command_runs() {
+        let host = Host::replying(&[
+            Some(ONE),
+            Some(r#"{"harnesses":[{"harness":"muse","state":"installed"}]}"#),
+        ]);
+        let asks = PluginAsks::new();
+        assert_eq!(asks.answered(&host), None);
+        asks.pass(&host);
+        assert_eq!(asks.answered(&host).as_deref(), Some("muse"));
+        assert_eq!(asks.answered(&host), None);
+        assert_eq!(
+            run_answer(&host, "muse", true).as_deref(),
+            Some("installed")
+        );
+        assert_eq!(run_answer(&host, "other", false), None);
+        assert_eq!(
+            host.taken(),
+            [
+                PASS,
+                "ask muse",
+                "ask -",
+                "run chat plugins --allow muse --json",
+                "run chat plugins --decline other --json",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_answer_with_no_readable_state_gives_none() {
+        for reply in [None, Some("no"), Some("{}"), Some(r#"{"harnesses":[]}"#)] {
+            let host = Host::replying(&[reply]);
+            assert_eq!(run_answer(&host, "muse", true), None);
+        }
+    }
+
+    #[test]
+    fn a_failed_pass_is_reported_and_leaves_the_question_up() {
+        let host = Host::replying(&[Some(ONE), None, Some("not json")]);
+        let asks = PluginAsks::new();
+        asks.pass(&host);
+        host.taken();
+        asks.pass(&host);
+        asks.pass(&host);
+        assert_eq!(
+            host.taken(),
+            [PASS, "pass_failed false", PASS, "pass_failed true"]
+        );
+        assert_eq!(asks.asking().as_deref(), Some("muse"));
+    }
+
+    #[test]
+    fn changed_and_failed_rows_are_reported() {
+        let host = Host::replying(&[Some(
+            r#"{"harnesses":[
+                {"harness":"claude","state":"installed","action":"changed"},
+                {"harness":"codex","state":"failed","note":"denied"},
+                {"harness":"muse","state":"installed"}]}"#,
+        )]);
+        PluginAsks::new().pass(&host);
+        assert_eq!(
+            host.taken(),
+            [
+                PASS,
+                "installed claude installed",
+                "install_failed codex denied"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_pass_waits_for_the_first_delay() {
+        let host = Host::replying(&[Some(NONE)]);
+        let (_, rx) = mpsc::channel();
+        let delay = Duration::from_millis(50);
+        let started = Instant::now();
+        PluginAsks::new().watch(&host, &rx, delay, FAR);
+        assert!(lock(&host.ran_at).iter().all(|at| *at - started >= delay));
+        assert_eq!(host.taken(), [PASS]);
+    }
+
+    #[test]
+    fn the_pass_repeats_after_the_interval() {
+        let host = Host::replying(&[Some(NONE)]);
+        let (tx, rx) = mpsc::channel();
+        *lock(&host.hang_up) = Some((2, tx));
+        let interval = Duration::from_millis(20);
+        PluginAsks::new().watch(&host, &rx, Duration::ZERO, interval);
+        let ran_at = lock(&host.ran_at).clone();
+        assert_eq!(ran_at.len(), 2);
+        assert!(ran_at[1] - ran_at[0] >= interval);
+    }
+
+    #[test]
+    fn a_wake_with_the_switch_unchanged_runs_nothing() {
+        let host = Host::replying(&[Some(NONE)]);
+        PluginAsks::new().watch(&host, &woken_once(), Duration::ZERO, FAR);
+        assert_eq!(host.taken(), [PASS]);
+    }
+
+    #[test]
+    fn switching_off_takes_the_question_down_at_once() {
+        let host = Host::replying(&[Some(ONE)]).switching(&[true, true, false]);
+        let asks = PluginAsks::new();
+        asks.watch(&host, &woken_once(), Duration::ZERO, FAR);
+        assert_eq!(host.taken(), [PASS, "ask muse", "ask -"]);
+        assert_eq!(asks.asking(), None);
+    }
+
+    #[test]
+    fn switching_on_forgets_what_was_closed_and_declined_then_asks_at_once() {
+        let host = Host::replying(&[Some(ONE)]);
+        let asks = PluginAsks::new();
+        asks.pass(&host);
+        asks.close(&host);
+        host.taken();
+        let host = host.switching(&[false, false, true]);
+        asks.watch(&host, &woken_once(), Duration::ZERO, FAR);
+        assert_eq!(
+            host.taken(),
+            [
+                "run chat plugins --reset-declined --status --json",
+                PASS,
+                "ask muse",
+            ]
+        );
     }
 }

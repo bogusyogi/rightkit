@@ -44,9 +44,10 @@ pub fn html_to_text(html: &str) -> String {
             && SKIPPED_BLOCKS.contains(&name.as_str())
             && !(tag_end >= 2 && b[tag_end - 2] == b'/')
         {
-            let close = format!("</{name}");
-            i = match find_ci(b, close.as_bytes(), tag_end) {
+            i = match find_tag(b, &format!("</{name}"), tag_end) {
                 Some(p) => tag_end_from(b, p),
+                // `</head>` is optional: the body ends the head. Without either, go on reading.
+                None if name == "head" => find_tag(b, "<body", tag_end).unwrap_or(tag_end),
                 None => b.len(),
             };
         }
@@ -86,6 +87,20 @@ fn tag_end_from(b: &[u8], at: usize) -> usize {
     tag_end(b, at + 2)
 }
 
+/// [`find_ci`] for a tag opening (`<body`, `</head`): a longer name (`</header`) is not it.
+fn find_tag(hay: &[u8], tag: &str, mut from: usize) -> Option<usize> {
+    loop {
+        let at = find_ci(hay, tag.as_bytes(), from)?;
+        if !hay
+            .get(at + tag.len())
+            .is_some_and(u8::is_ascii_alphanumeric)
+        {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+}
+
 fn find_ci(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if from >= hay.len() || needle.is_empty() {
         return None;
@@ -94,6 +109,14 @@ fn find_ci(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .windows(needle.len())
         .position(|w| w.eq_ignore_ascii_case(needle))
         .map(|p| p + from)
+}
+
+/// `text` with its character references decoded (`&#39;` becomes an apostrophe). Tags and
+/// whitespace are kept.
+pub fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_decoded(&mut out, text);
+    out
 }
 
 fn push_decoded(out: &mut String, text: &str) {
@@ -134,7 +157,12 @@ fn decode_entity(name: &str) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::html_to_text;
+    use super::{decode_entities, html_to_text};
+
+    #[test]
+    fn decodes_entities_and_keeps_tags() {
+        assert_eq!(decode_entities("it&#39;s <b>  &amp;"), "it's <b>  &");
+    }
 
     #[test]
     fn keeps_visible_text_only() {
@@ -144,6 +172,14 @@ mod tests {
             <br/>caf&#233; &amp; &lt;tea&gt; 1 < 2</body></html>";
         let t = html_to_text(html);
         assert_eq!(t, "Hello world Pay now café & <tea> 1 < 2");
+    }
+
+    #[test]
+    fn a_head_without_its_end_tag_does_not_hide_the_body() {
+        let html = "<html><head><title>T</title><body><p>Hello world</p></body></html>";
+        assert_eq!(html_to_text(html), "Hello world");
+        let html = "<head><meta charset=utf-8><body><header>Top</header><p>Rest</p>";
+        assert_eq!(html_to_text(html), "Top Rest");
     }
 
     #[test]

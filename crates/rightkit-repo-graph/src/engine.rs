@@ -187,7 +187,29 @@ impl NativeBlueprintOperation {
                 // to a second JS detector or an unpinned live scan.
                 let generation = load_stored_generation_bounded(db_path)?;
                 let state_dir = crate::graph_dir::findings_baselines_dir(root);
-                crate::findings::execute_findings(&generation, request, context, &state_dir)
+                // Findings describe the indexed files: the answer says when the files moved on.
+                let indexed: HashSet<String> = generation
+                    .nodes
+                    .iter()
+                    .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
+                    .filter_map(|node| node.get("path").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
+                let receipt = generation_freshness_receipt(
+                    root,
+                    generation.generation_id().unwrap_or(""),
+                    generation.source_observation.as_ref(),
+                    Some(&indexed),
+                    FreshnessObservation::LiveBounded(context.deadline.remaining()),
+                );
+                let mut request = request.clone();
+                if receipt.get("freshness").and_then(Value::as_str) != Some("fresh") {
+                    if !request.input.is_object() {
+                        request.input = json!({});
+                    }
+                    request.input["stale"] = json!(true);
+                }
+                crate::findings::execute_findings(&generation, &request, context, &state_dir)
             }
             Operation::DocumentTruth => {
                 // Ported from blueprint/src/lib/application/service.mjs
@@ -688,6 +710,28 @@ fn digest_delta(stored: &[(String, String)], files: &[graph::FileRecord]) -> Vec
         .collect()
 }
 
+/// A stored file the walk may not read keeps what the graph knows of it. Dropping it would lose it
+/// until its next edit, for the watcher saw no change.
+fn keep_unread_files(root: &Path, stored: &[(String, String)], scan: &mut graph::ScanReport) {
+    let kept: Vec<graph::FileRecord> = {
+        let read: HashSet<&str> = scan.files.iter().map(|file| file.path.as_str()).collect();
+        stored
+            .iter()
+            .filter(|(path, _)| !read.contains(path.as_str()) && scan.could_not_read(path))
+            .map(|(path, hash)| identity_file_record(root, path, hash))
+            .collect()
+    };
+    if !kept.is_empty() {
+        scan.files.extend(kept);
+        scan.files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+}
+
+/// True for a file that is there and that this user may not read.
+fn read_denied(path: &Path) -> bool {
+    !path.is_dir() && fs::File::open(path).is_err_and(|error| crate::watch::refused(&error))
+}
+
 /// A file record that carries identity only: path and stored hash, no bytes.
 fn identity_file_record(root: &Path, path: &str, digest: &str) -> graph::FileRecord {
     graph::FileRecord {
@@ -846,7 +890,8 @@ fn incremental_refresh_locked(
     // Watcher and explicit callers already identify the changed paths. Keep
     // this path-scoped branch ahead of discovery so a known event never walks
     // the repository just to rediscover the event it supplied.
-    if !pending.is_empty() {
+    // Discovery decides when the scan would leave out a named file the store holds.
+    if !pending.is_empty() && !names_left_out_source(request, root, &view, &pending)? {
         return incremental_partial(
             request,
             context,
@@ -879,7 +924,7 @@ fn incremental_refresh_locked(
             );
         }
     }
-    let scan = graph::scan_repository_digests_with_cancellation(
+    let mut scan = graph::scan_repository_digests_with_cancellation(
         root,
         &graph::ScanOptions::default(),
         &context.cancellation,
@@ -896,7 +941,26 @@ fn incremental_refresh_locked(
     if scan.traversal_truncated || scan.file_limit_reached {
         return Err(unsupported("change discovery is incomplete"));
     }
-    let changed = digest_delta(&view.file_hashes()?, &scan.files);
+    let stored_hashes = view.file_hashes()?;
+    keep_unread_files(root, &stored_hashes, &mut scan);
+    // The event's own paths are named first: past the cap, the watcher is not told of the rest.
+    let own: Vec<String> = pending
+        .iter()
+        .chain(request.input.get("renameTo"))
+        .filter_map(Value::as_str)
+        .map(graph::normalize_path)
+        .collect();
+    let mut unread: Vec<&str> = scan.unread().collect();
+    unread.sort_by_key(|entry| {
+        !own.iter()
+            .any(|path| graph::at_or_under(path, entry) || graph::at_or_under(entry, path))
+    });
+    let unread: Vec<String> = unread
+        .into_iter()
+        .take(MAX_UNREAD_PATHS)
+        .map(str::to_owned)
+        .collect();
+    let changed = digest_delta(&stored_hashes, &scan.files);
     if parse_event_kind(request).is_none() {
         return Err(unsupported("event kind lacks incremental implementation"));
     }
@@ -914,7 +978,8 @@ fn incremental_refresh_locked(
                 repair: HashSet::new(),
             },
             RefreshMode::Whole,
-        );
+        )
+        .map(|response| with_unread_paths(request, response, &unread));
     }
     let observation = crate::git_source_observation::git_source_observation(
         &root.to_string_lossy(),
@@ -951,7 +1016,8 @@ fn incremental_refresh_locked(
                 "counts":{"nodes":stored_nodes,"edges":stored_edges,"files":stored_files},
                 "sourceObservation":stored.observation.clone().unwrap_or(Value::Null)
             }),
-        );
+        )
+        .map(|response| with_unread_paths(request, response, &unread));
     }
     let observation =
         observation.ok_or_else(|| unsupported("git source observation unavailable"))?;
@@ -977,6 +1043,32 @@ fn incremental_refresh_locked(
             "sourceObservation": status.source_observation,
         }),
     )
+    .map(|response| with_unread_paths(request, response, &unread))
+}
+
+/// More unread entries than this are not named in a response; `scope.skipped.unreadable` counts all.
+const MAX_UNREAD_PATHS: usize = 64;
+
+/// Name the files and folders the discovery could not read, so the service has the watcher look at
+/// them again. Left out where the response has no room for it: the refresh itself succeeded.
+fn with_unread_paths(request: &BlueprintRequest, response: Value, unread: &[String]) -> Value {
+    if unread.is_empty() || !response.is_object() {
+        return response;
+    }
+    let mut named = response.clone();
+    named["unreadPaths"] = json!(unread);
+    let fits = crate::api::BlueprintResponse::success(
+        request.request_id.clone(),
+        request.generation.clone(),
+        named.clone(),
+    )
+    .validate(crate::api::Bounds::default())
+    .is_ok();
+    if fits {
+        named
+    } else {
+        response
+    }
 }
 
 /// Changed paths and the post-change file set after HEAD moved, from Git alone (02.4). `None`
@@ -1018,26 +1110,6 @@ fn head_move_delta(
         .map(|(path, _)| path.as_str())
         .collect();
     let ignore = graph::RepoIgnore::for_root(root);
-    let admitted = |path: &str| -> bool {
-        let mut prefix = String::new();
-        let parts: Vec<&str> = path.split('/').collect();
-        for (index, part) in parts.iter().enumerate() {
-            if !prefix.is_empty() {
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-            let last = index + 1 == parts.len();
-            let skipped = if last {
-                ignore.file_ignored(&prefix, part)
-            } else {
-                ignore.dir_ignored(&prefix, part)
-            };
-            if skipped {
-                return false;
-            }
-        }
-        true
-    };
     let all = changes.all_paths();
     let mut files: Vec<graph::FileRecord> = stored_hashes
         .iter()
@@ -1046,11 +1118,14 @@ fn head_move_delta(
         .collect();
     for path in &changes.changed {
         context.check()?;
-        if !known.contains(path.as_str()) && !admitted(path) {
+        if !known.contains(path.as_str()) && !ignore.admits_file(path) {
             continue;
         }
         if let Some(file) = stable_explicit_file(root, path)? {
             files.push(file);
+        } else if read_denied(&root.join(path)) {
+            // Full discovery keeps what is stored of it and reports it unread.
+            return Ok(None);
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -2067,7 +2142,11 @@ fn rederive_scope_for(
     Ok(wanted
         .into_iter()
         .filter(|path| {
-            before_paths.contains(path) && after_paths.contains(path) && !changed.contains(path)
+            before_paths.contains(path)
+                && after_paths.contains(path)
+                && !changed.contains(path)
+                // One kept without being read has nothing to derive from; refusing would block it all.
+                && !read_denied(&root.join(path))
         })
         .collect())
 }
@@ -3339,14 +3418,61 @@ fn normalize_digest(value: &str) -> String {
     }
 }
 
+/// True when a path the event says is there is one the scan leaves out (gone again, unreadable, over
+/// the size limit) while the store still holds it, or is the new name of a rename. The path-scoped
+/// refresh has no answer for these, and an event it refuses is replayed for ever.
+fn names_left_out_source(
+    request: &BlueprintRequest,
+    root: &Path,
+    view: &RefreshView,
+    pending: &[Value],
+) -> Result<bool, BlueprintError> {
+    let kind = parse_event_kind(request);
+    if kind == Some(EventKind::Delete) {
+        return Ok(false);
+    }
+    let mut named = pending
+        .iter()
+        .filter_map(Value::as_str)
+        .map(graph::normalize_path);
+    if kind == Some(EventKind::Rename) {
+        let target = request
+            .input
+            .get("renameTo")
+            .and_then(Value::as_str)
+            .map(graph::normalize_path)
+            .or_else(|| named.next_back());
+        return match target {
+            Some(path) => Ok(stable_explicit_file(root, &path)?.is_none()),
+            None => Ok(false),
+        };
+    }
+    for path in named {
+        // A new file that may not be read is not gone either: discovery names it unread.
+        if read_denied(&root.join(&path))
+            || view.file_hash(&path)?.is_some() && stable_explicit_file(root, &path)?.is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The file's record, or `None` for a path the full scan has no file for: gone, a folder now,
+/// unreadable, over the size limit, or code that is not text.
 fn stable_explicit_file(
     root: &Path,
     path: &str,
 ) -> Result<Option<graph::FileRecord>, BlueprintError> {
     let absolute = root.join(path);
+    // Waits out a refusal that passes; the read below answers for the file.
+    let _ = crate::watch::DeniedRetry::new().read(|| fs::File::open(&absolute));
     let read = match stable_read_with_limit(&absolute, MAX_SOURCE_FILE_BYTES) {
         Ok(read) => read,
-        Err(StableReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(StableReadError::TooLarge { .. }) => return Ok(None),
+        Err(StableReadError::Io(error))
+            if crate::watch::unreadable(&error) || absolute.is_dir() =>
+        {
             return Ok(None)
         }
         Err(error) => {
@@ -3361,6 +3487,9 @@ fn stable_explicit_file(
             "blueprint_incremental_unstable",
             format!("source changed during stable read: {path}"),
         ));
+    }
+    if graph::is_code_path(path) && read.bytes.contains(&0) {
+        return Ok(None);
     }
     let text = String::from_utf8_lossy(&read.bytes).into_owned();
     Ok(Some(graph::FileRecord {
@@ -4544,9 +4673,9 @@ fn write_surface_and_refs(
 
 /// Sets an unusable store aside as `<db>.corrupt-<unix-ms>` (unreadable store) or
 /// `<db>.replaced-<unix-ms>` (newer or incompatible schema, which is never labelled corrupt,
-/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted here) and returns where it went. A
-/// `.replaced-*` store is deleted once a later build has published (`finish_build`) unless it cannot
-/// be read or holds a named snapshot the new store lacks. The caller's request id and the verified
+/// MDP-011/MDP-047) (main file and sidecars; nothing is deleted here) and returns where it went.
+/// Either is deleted once a later build has published (`finish_build`) unless it cannot be read or
+/// holds a named snapshot the new store lacks. The caller's request id and the verified
 /// reason are recorded in `full-constructions.jsonl`.
 fn quarantine_unusable_store(
     db_path: &Path,

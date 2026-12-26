@@ -16,46 +16,8 @@
 //! `code` on stdout. Exit 3 means unknown: `unreachable` (no engine answered; nothing ran) or
 //! `unknown` (sent, but no answer came back; for submit, resend once with the same idempotency key).
 
-/// A command-line failure: an optional JSON body for stderr and the process exit code.
-#[derive(Debug)]
-pub struct CliError {
-    /// Written to stderr when present.
-    pub body: Option<Value>,
-    /// The process exit code.
-    pub exit: u8,
-}
-
-impl From<String> for CliError {
-    fn from(message: String) -> Self {
-        Self {
-            body: Some(serde_json::json!({"error": message})),
-            exit: 2,
-        }
-    }
-}
-
-impl From<&str> for CliError {
-    fn from(message: &str) -> Self {
-        message.to_string().into()
-    }
-}
-
-/// Why an engine call failed.
-#[derive(Debug)]
-pub enum Failure {
-    /// Nothing ran: no engine was found or it was not ready or was closing. Safe to retry later.
-    Unreachable(String),
-    /// The request was sent but no answer arrived (lost link, timeout). The engine may have acted;
-    /// retry only with the same idempotency key.
-    Unknown(String),
-    /// The engine answered with a refusal, with its stable code.
-    Refused {
-        /// The engine's stable refusal code.
-        code: String,
-        /// The engine's message.
-        message: String,
-    },
-}
+pub use rightkit_app_cli::args::CliFailure as CliError;
+pub use rightkit_app_cli::engine::Failure;
 
 /// Wording the application can set so its shipped command line text reads as it always has. Every
 /// field's default is this crate's own neutral wording.
@@ -110,16 +72,37 @@ pub trait TaskHost {
     fn texts(&self) -> TaskTexts {
         TaskTexts::default()
     }
+    /// Refuses a command whose tool ([`tool_name`]) the application has switched off. The
+    /// default admits every command.
+    fn admit(&self, _tool: &str) -> Result<(), CliError> {
+        Ok(())
+    }
+}
+
+/// The agent tool each task command is, for an application that switches tools on and off.
+pub fn tool_name(command: &str) -> Option<&'static str> {
+    match command {
+        "submit" => Some("task_submit"),
+        "ask" => Some("task_ask"),
+        "act" => Some("task_act"),
+        "status" => Some("task_status"),
+        "result" => Some("task_result"),
+        "cancel" => Some("task_cancel"),
+        "events" => Some("task_events"),
+        "list" => Some("task_list"),
+        "journal" => Some("task_journal"),
+        _ => None,
+    }
 }
 
 use std::io::Read;
 use std::time::{Duration, Instant};
 
-use crate::device::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
-use crate::intent::{INTENT_SCHEMA_VERSION, Intent, IntentSource};
+use crate::engine_source::local_platform;
 use crate::principal::{PRINCIPAL_SCHEMA_VERSION, Principal, PrincipalKind};
-use crate::task::{TASK_ENVELOPE_SCHEMA_VERSION, UTTERANCE_REF_SCHEMA_VERSION, UtteranceRef};
-use crate::{TaskEnvelope, TaskStatus, VoiceHandoff, VoiceLabels};
+use crate::relay_task::{DirectAsk, direct_envelope};
+use crate::task::TASK_ENVELOPE_SCHEMA_VERSION;
+use crate::{TaskEnvelope, VoiceHandoff, VoiceLabels};
 use serde_json::{Map, Value, json};
 
 /// The job kind that asks the agent a question. It answers only, with no tools. The engine
@@ -188,6 +171,9 @@ pub fn run(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> 
         return Ok(());
     }
     let command = arguments.remove(0);
+    if let Some(tool) = tool_name(&command) {
+        host.admit(tool)?;
+    }
     match command.as_str() {
         "submit" => submit(host, arguments),
         "ask" => send_request(host, arguments, AGENT_REQUEST_KIND),
@@ -212,6 +198,12 @@ fn submit(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
     let cmd = texts.command.clone();
     let mut arguments = arguments;
     let kind = take_option(&mut arguments, "--kind", &cmd)?;
+    // Switching `task_act` off stops an acting run however it is submitted, one named by `--kind`
+    // before its document is read.
+    let act_by_flag = kind.as_deref() == Some(AGENT_ACT_KIND);
+    if act_by_flag {
+        host.admit("task_act")?;
+    }
     let params = take_option(&mut arguments, "--params", &cmd)?;
     let from_stdin = arguments.iter().any(|a| a == "--stdin");
     let positional: Vec<&String> = arguments
@@ -277,6 +269,9 @@ fn submit(host: &dyn TaskHost, arguments: Vec<String>) -> Result<(), CliError> {
     let Some(kind) = kind.or(from_envelope).or(default_kind) else {
         return refuse("task.submit", &texts.kind_required, detail);
     };
+    if kind == AGENT_ACT_KIND && !act_by_flag {
+        host.admit("task_act")?;
+    }
     let params = match params {
         None if kind == AGENT_REQUEST_KIND => agent_request_params(),
         None if kind == AGENT_ACT_KIND => agent_act_params(),
@@ -361,15 +356,15 @@ fn send_request(
             ASK_POLICY_REF,
         )
     };
-    if arguments.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", help_text(host));
-        return Ok(());
-    }
     // Words after a bare `--` are the text, even when they look like flags.
     let (options, literal) = match arguments.iter().position(|a| a == "--") {
         Some(at) => (arguments[..at].to_vec(), arguments[at + 1..].to_vec()),
         None => (arguments, Vec::new()),
     };
+    if options.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", help_text(host));
+        return Ok(());
+    }
     let (options, key) = take_key(options, &cmd)?;
     let wait = options.iter().any(|a| a == "--wait");
     let from_stdin = options.iter().any(|a| a == "--stdin");
@@ -404,47 +399,25 @@ fn send_request(
     let utterance_id = host.random_uuid();
     // `--key` names the task for a resend; without it this call mints a key and prints it.
     let idempotency_key = key.unwrap_or_else(|| format!("{command}:{utterance_id}:1"));
-    let envelope = TaskEnvelope {
-        schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
-        task_id: String::new(),
-        kind: kind.to_string(),
+    let envelope = direct_envelope(DirectAsk {
+        kind,
         conversation_id: utterance_id.clone(),
-        utterance: UtteranceRef {
-            schema_version: UTTERANCE_REF_SCHEMA_VERSION,
-            utterance_id: utterance_id.clone(),
-            generation: 1,
-        },
+        message_id: format!("{utterance_id}#1"),
+        utterance_id,
+        idempotency_key: idempotency_key.clone(),
         origin: Principal {
             schema_version: PRINCIPAL_SCHEMA_VERSION,
             kind: PrincipalKind::Owner,
             subject: ASK_OWNER.to_string(),
             connection: Some(device_id.clone()),
         },
-        context_refs: Vec::new(),
-        authority: None,
-        intent: Intent {
-            schema_version: INTENT_SCHEMA_VERSION,
-            source: IntentSource::Direct {
-                chat,
-                device: device_id.clone(),
-                message_id: format!("{utterance_id}#1"),
-                quote: text,
-            },
-        },
-        target_device: DeviceRef {
-            schema_version: DEVICE_REF_SCHEMA_VERSION,
-            device_id: device_id.clone(),
-            platform: local_platform(),
-            display_name: None,
-        },
-        idempotency_key: idempotency_key.clone(),
-        deadline_ms: None,
-        policy_ref: policy.to_string(),
-        owner_epoch: 0,
-        status: TaskStatus::Accepted,
-        checkpoint_ref: None,
-        output_refs: Vec::new(),
-    };
+        chat: &chat,
+        from_device: device_id.clone(),
+        quote: text,
+        target_device_id: device_id.clone(),
+        target_platform: local_platform(),
+        policy_ref: policy,
+    });
     let detail = json!({
         "validated": true,
         "kind": kind,
@@ -577,16 +550,6 @@ fn wait_for(host: &dyn TaskHost, task_id: &str, idempotency_key: &str) -> Result
     }
 }
 
-fn local_platform() -> DevicePlatform {
-    if cfg!(target_os = "macos") {
-        DevicePlatform::Mac
-    } else if cfg!(target_os = "windows") {
-        DevicePlatform::Windows
-    } else {
-        DevicePlatform::Linux
-    }
-}
-
 /// `status`, `result` and `cancel`: one task id, forwarded to the method of the same name.
 fn task_call(host: &dyn TaskHost, command: &str, arguments: Vec<String>) -> Result<(), CliError> {
     let method = format!("task.{command}");
@@ -712,17 +675,16 @@ fn refuse(method: &str, reason: &str, detail: Value) -> Result<(), CliError> {
 
 /// Prints the receipt for an engine failure and returns the exit: 2 for a refusal, 3 for unknown.
 fn failed(method: &str, failure: Failure, detail: Value) -> CliError {
-    let (status, exit, reason, code) = match failure {
-        Failure::Unreachable(message) => ("unreachable", 3, message, None),
-        Failure::Unknown(message) => ("unknown", 3, message, None),
-        Failure::Refused { code, message } => ("refused", 2, message, Some(code)),
-    };
+    let parts = failure.parts();
     let mut detail = detail;
-    if let (Some(code), Value::Object(map)) = (code, &mut detail) {
+    if let (Some(code), Value::Object(map)) = (parts.code, &mut detail) {
         map.insert("code".to_string(), json!(code));
     }
-    println!("{}", receipt(method, status, &reason, detail));
-    CliError { body: None, exit }
+    println!("{}", receipt(method, parts.status, &parts.reason, detail));
+    CliError {
+        body: None,
+        exit: parts.exit,
+    }
 }
 
 /// Reads a voice hand-off (recognised by its `mode` field) or a task envelope, and checks it.
@@ -754,4 +716,108 @@ fn parse(host: &dyn TaskHost, text: &str) -> Result<(&'static str, TaskEnvelope)
         return Err("task envelope target_device.device_id is empty".to_string());
     }
     Ok(("task-envelope", envelope))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// An application that keeps what it was asked to send, and may have its tools switched off.
+    #[derive(Default)]
+    struct Recorded(RefCell<Vec<Value>>, bool, RefCell<Vec<String>>);
+
+    impl TaskHost for Recorded {
+        fn call(&self, _: &str, params: Value) -> Result<Value, Failure> {
+            self.0.borrow_mut().push(params);
+            Ok(json!({}))
+        }
+        fn admit(&self, tool: &str) -> Result<(), CliError> {
+            self.2.borrow_mut().push(tool.to_string());
+            if self.1 {
+                return Err(CliError {
+                    body: None,
+                    exit: 7,
+                });
+            }
+            Ok(())
+        }
+        fn agent_actions_on(&self) -> bool {
+            false
+        }
+        fn local_device_id(&self) -> Option<String> {
+            Some("device".into())
+        }
+        fn random_uuid(&self) -> String {
+            "00000000-0000-4000-8000-000000000000".into()
+        }
+        fn program_name(&self) -> &str {
+            "app"
+        }
+        fn product_name(&self) -> &str {
+            "App"
+        }
+        fn voice_labels(&self) -> VoiceLabels {
+            unreachable!("ask reads no voice hand-off")
+        }
+        fn submitter_chat(&self) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn every_task_command_is_a_tool_and_nothing_else_is() {
+        assert_eq!(tool_name("ask"), Some("task_ask"));
+        assert_eq!(tool_name("journal"), Some("task_journal"));
+        assert_eq!(tool_name("help"), None);
+        assert_eq!(tool_name("--help"), None);
+    }
+
+    #[test]
+    fn a_switched_off_tool_is_refused_before_anything_reaches_the_engine() {
+        let host = Recorded(RefCell::default(), true, RefCell::default());
+        for line in [
+            &["submit", "{}"][..],
+            &["ask", "x"],
+            &["act", "x"],
+            &["cancel", "id"],
+            &["ask", "--help"],
+        ] {
+            let arguments = line.iter().map(|word| word.to_string()).collect();
+            let refused = run(&host, arguments);
+            assert!(matches!(refused, Err(CliError { exit: 7, .. })), "{line:?}");
+        }
+        assert!(host.0.borrow().is_empty());
+        assert_eq!(
+            *host.2.borrow(),
+            [
+                "task_submit",
+                "task_ask",
+                "task_act",
+                "task_cancel",
+                "task_ask"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_submitted_act_passes_the_task_act_switch() {
+        let host = Recorded::default();
+        let arguments = ["submit", "--kind", "agent.act"];
+        let _ = run(&host, arguments.map(String::from).to_vec());
+        assert_eq!(*host.2.borrow(), ["task_submit", "task_act"]);
+    }
+
+    #[test]
+    fn a_help_flag_after_the_separator_is_text_to_send() {
+        let host = Recorded::default();
+        let arguments = ["ask", "--", "what", "does", "git", "-h", "print"];
+        assert!(run(&host, arguments.map(String::from).to_vec()).is_ok());
+        let sent = host.0.borrow();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0]["intent"]["source"]["quote"],
+            "what does git -h print"
+        );
+    }
 }

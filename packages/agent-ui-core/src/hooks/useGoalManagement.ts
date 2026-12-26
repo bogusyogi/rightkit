@@ -5,6 +5,7 @@ import {
   getGoalSnapshot,
   orchestrate,
   pauseGoal as pauseGoalApi,
+  permissionModeSettled,
   resumeGoal as resumeGoalApi,
   setGoal,
 } from "../lib/daemon.js";
@@ -47,12 +48,14 @@ export function useGoalManagement({
     if (!config || !sessionId) return;
     const capturedSessionId = sessionId;
     const capturedGeneration = sessionGeneration.current;
+    // An action finishes with the callbacks of the session it started in, which may be left.
+    const stillShown = () =>
+      sessionGeneration.current === capturedGeneration && currentSessionId.current === capturedSessionId;
     try {
       const snapshot = await getGoalSnapshot(config, capturedSessionId);
-      if (sessionGeneration.current === capturedGeneration) setActiveGoal(snapshot);
+      if (stillShown()) setActiveGoal(snapshot);
     } catch (error) {
-      if (sessionGeneration.current === capturedGeneration)
-        onStatus(formatError(error, "Load goal failed"));
+      if (stillShown()) onStatus(formatError(error, "Load goal failed"));
     }
   }, [config, formatError, onStatus, sessionId]);
 
@@ -89,6 +92,8 @@ export function useGoalManagement({
       setGoalComposer("");
       setShowGoalComposer(false);
       try {
+        // Before the goal is stored: a failed pick must leave none behind.
+        await permissionModeSettled(sessionId);
         await setGoal(config, sessionId, text);
         await orchestrate(config, sessionId, text);
         await hydrateGoal();
@@ -103,7 +108,7 @@ export function useGoalManagement({
     if (!config || !sessionId) return;
     try {
       await clearGoal(config, sessionId);
-      setActiveGoal(null);
+      if (currentSessionId.current === sessionId) setActiveGoal(null);
     } catch (err) {
       onStatus(formatError(err, "Clear goal failed"));
     }

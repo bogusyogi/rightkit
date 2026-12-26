@@ -125,3 +125,8 @@ export function placeComments(rows: KeyedRow[], comments: RevisionComment[]) {
   }
   return { placed, loose };
 }
+
+/** The line a diff row is numbered by: the new one, else the old one. */
+export function lineNumberOf(row: DiffRow): number | null {
+  return row.newLine ?? row.oldLine ?? null;
+}

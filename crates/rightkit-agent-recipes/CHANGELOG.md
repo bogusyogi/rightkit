@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.1.4
 
 - Additive, Breaking: none.

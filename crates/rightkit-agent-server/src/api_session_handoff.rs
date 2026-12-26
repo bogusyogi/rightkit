@@ -187,8 +187,7 @@ pub(crate) async fn command_handoff(
         }
         Err(_) => return command_err(format!("Failed to create handoff for: {session_id}")),
     };
-    let payload =
-        redact_handoff_payload_for_display(session_handoff_payload(state, session_id, session));
+    let payload = session_handoff_payload(state, session_id, session);
     let raw = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
     let body = format!("**Session handoff:** {session_id}\n\n```json\n{raw}\n```");
     match handoff_line {
@@ -300,19 +299,19 @@ impl<'a> crate::daemon::handoff_saga::HandoffCallbacks for DaemonHandoffCallback
     }
 
     fn stop_source(&self, session_id: &str) -> Result<(), String> {
-        if let Ok(messages) = self
+        // An unread list is not an empty one: the handoff is refused and the source keeps the session.
+        let messages = self
             .store
             .pending_handoff_gap_messages(session_id, self.epoch)
-        {
-            let delivered_at = now_iso();
-            for message in messages {
-                let _ = self.store.mark_handoff_gap_delivered(
-                    session_id,
-                    self.epoch,
-                    &message.message_key,
-                    &delivered_at,
-                );
-            }
+            .map_err(|error| format!("read the messages held during the handoff: {error}"))?;
+        let delivered_at = now_iso();
+        for message in messages {
+            let _ = self.store.mark_handoff_gap_delivered(
+                session_id,
+                self.epoch,
+                &message.message_key,
+                &delivered_at,
+            );
         }
         Ok(())
     }
@@ -366,16 +365,13 @@ async fn get_session_handoff(
     Query(query): Query<SessionHandoffQuery>,
 ) -> Result<Json<SessionHandoffPayload>, StatusCode> {
     let session = session_handoff_metadata(&state, &id).await?;
-    // The caller already holds the token it authenticated with; the response never repeats it
-    // (client API D11), so a handoff payload can be shown, logged or forwarded safely.
-    let payload =
-        session_handoff_payload_after(&state, &id, session, query.after.unwrap_or(0).max(0));
-    // Redacted only under strict owner auth; off, the payload is as before.
-    Ok(Json(if crate::auth::strict_owner_auth() {
-        redact_handoff_payload_for_display(payload)
-    } else {
-        payload
-    }))
+    // The payload carries no token, so it can be shown, logged or forwarded.
+    Ok(Json(session_handoff_payload_after(
+        &state,
+        &id,
+        session,
+        query.after.unwrap_or(0).max(0),
+    )))
 }
 
 async fn session_handoff_metadata(
@@ -514,11 +510,8 @@ fn session_handoff_payload_after(
             requires_token: !state.token.is_empty(),
             token_header: "Authorization".to_string(),
             token_scheme: "Bearer".to_string(),
-            access_token: if state.token.is_empty() {
-                None
-            } else {
-                Some(state.token.clone())
-            },
+            // The caller already holds the token it authenticated with (client API D11).
+            access_token: None,
         },
         endpoints: SessionHandoffEndpoints {
             session: session_path.clone(),
@@ -545,7 +538,7 @@ fn session_handoff_payload_after(
         web_url: format!("{base_url}/?pane=session&session={encoded_id}"),
         notes: {
             let mut notes = vec![
-            "Use Authorization: Bearer <accessToken> for authenticated HTTP requests when requiresToken is true.".to_string(),
+            "Use Authorization: Bearer with the daemon token you already hold for authenticated HTTP requests when requiresToken is true.".to_string(),
             "Use eventsHistory for JSON polling clients and eventsSse for browser EventSource clients.".to_string(),
             "Reconnect with the last real event seq as after; on streamResyncRequired, replay eventsHistory from that cursor before reopening eventsSse.".to_string(),
             ];
@@ -623,13 +616,6 @@ pub(crate) struct SessionHandoffEndpoints {
     pub tool_approval: String,
     pub answer_question: String,
     pub resolve_plan: String,
-}
-
-fn redact_handoff_payload_for_display(mut payload: SessionHandoffPayload) -> SessionHandoffPayload {
-    if payload.daemon.access_token.is_some() {
-        payload.daemon.access_token = Some("[redacted]".to_string());
-    }
-    payload
 }
 
 fn daemon_base_url(state: &DaemonState) -> String {
@@ -953,5 +939,36 @@ fn command_err(output: impl Into<String>) -> CommandResult {
         success: false,
         output: output.into(),
         action: CommandAction::None,
+    }
+}
+
+#[cfg(test)]
+mod gap_read_tests {
+    use super::*;
+    use crate::daemon::handoff_saga::HandoffCallbacks;
+
+    #[test]
+    fn a_handoff_payload_never_carries_the_owner_token() {
+        let state = crate::scratch_state::scratch_daemon();
+        let payload = session_handoff_payload(&state, "s", serde_json::json!({}));
+        let shown = serde_json::to_string(&payload).unwrap();
+        assert!(!shown.contains(&state.token), "{shown}");
+    }
+
+    #[test]
+    fn a_failed_read_of_held_messages_does_not_count_as_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let store = rightkit_agent_engine_storage::Storage::open(&path).unwrap();
+        rightkit_db::rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP TABLE handoff_gap_messages")
+            .unwrap();
+        let callbacks = DaemonHandoffCallbacks {
+            live: None,
+            store: &store,
+            epoch: 1,
+        };
+        assert!(callbacks.stop_source("s").is_err());
     }
 }

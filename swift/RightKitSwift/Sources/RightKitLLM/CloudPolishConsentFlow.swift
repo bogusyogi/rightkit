@@ -51,3 +51,41 @@ public struct CloudPolishConsentFlow<Provider> {
         enable()
     }
 }
+
+public extension CloudPolishConsentFlow {
+    /// Applies a move of the AI polish switch. A returned provider must be asked about first.
+    @MainActor
+    func apply(enabled: Bool, entitled: Bool, cloud: Provider?, setEnabled: (Bool) -> Void) -> Provider? {
+        switch toggle(to: enabled, entitled: entitled, cloud: cloud) {
+        case .ignore: return nil
+        case .disable: setEnabled(false)
+        case .enable: setEnabled(true)
+        case let .ask(provider): return provider
+        }
+        return nil
+    }
+
+    /// Selects a provider. A returned one must be asked about, and AI polish is off until then.
+    @MainActor
+    func selecting(cloud: Provider?, enabled: Bool, select: () -> Void, disable: () -> Void) -> Provider? {
+        select()
+        guard let provider = providerToAskAfterSelecting(cloud: cloud, enabled: enabled) else { return nil }
+        disable()
+        return provider
+    }
+}
+
+#if canImport(Combine)
+public extension CloudPolishConsentFlow where Provider: RawRepresentable, Provider.RawValue == String {
+    /// Saves a key. A returned provider must be asked about.
+    @MainActor
+    func saveKey(_ key: String, for provider: Provider, in settings: BYOKPolishSettings) -> Provider? {
+        settings.save(key, for: provider)
+        return providerToAskAfterSavingKey(
+            provider,
+            isSaved: settings.isSaved(provider),
+            isSelected: settings.selectedProvider == provider.rawValue
+        )
+    }
+}
+#endif

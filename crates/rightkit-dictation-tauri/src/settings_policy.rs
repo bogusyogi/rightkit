@@ -5,6 +5,10 @@
 //! retired and legacy aliases, the supported list, the entitlement-gated prefix, and a sink for the
 //! one diagnostic line.
 
+use rightkit_app_settings::StoreHandle;
+use rightkit_dictation_core::settings::{SettingsBlob, DEFAULT_ASR_BACKEND};
+use rightkit_dictation_models::local_model_status::BACKEND_RETIRED;
+
 /// Host event sink: `(event, detail)`.
 pub type EventSink = fn(&str, &str);
 
@@ -25,6 +29,20 @@ pub struct BackendPolicy<'a> {
     /// Event name logged when the stored value is unsupported.
     pub unsupported_event: &'a str,
 }
+
+/// The backends the dictation apps ship with: the retired selection runs until the default's model
+/// is on disk, and Whisper needs the entitlement.
+pub const STANDARD_BACKEND_POLICY: BackendPolicy<'static> = BackendPolicy {
+    default_backend: DEFAULT_ASR_BACKEND,
+    retired_until_replacement: BACKEND_RETIRED,
+    legacy_aliases: &["parakeet", "parakeet-rnnt", "rnnt"],
+    supported: &["parakeet-tdt", "whisper", "whisper-cli"],
+    entitled_prefix: "whisper",
+    unsupported_event: "unsupported_asr_backend",
+};
+
+/// The dictation language that leaves detection to the backend.
+pub const AUTO_LANGUAGE: &str = "auto";
 
 impl BackendPolicy<'_> {
     /// The stored backend as a registry alias (`stored` is the raw setting).
@@ -55,6 +73,20 @@ impl BackendPolicy<'_> {
             );
             default_backend.to_string()
         }
+    }
+
+    /// Store the default in place of the retired selection, once the host has verified the
+    /// replacement model on disk. Any other selection is left alone.
+    pub fn retire_stored(&self, store: &StoreHandle<SettingsBlob>) -> Result<(), String> {
+        store
+            .transact_at(None, |blob| {
+                blob.replace_retired_asr_backend(
+                    self.retired_until_replacement,
+                    self.default_backend,
+                );
+                Ok(())
+            })
+            .map(|_| ())
     }
 
     /// The backend the engine may be told to run for this entitlement. Without it the default is
@@ -107,6 +139,32 @@ mod tests {
         let silent: EventSink = |_, _| panic!("a retired selection is not unsupported");
         assert_eq!(POLICY.resolve(Some("retired"), || false, silent), "retired");
         assert_eq!(POLICY.resolve(Some("retired"), || true, silent), "current");
+    }
+
+    #[test]
+    fn the_standard_policy_retires_unified_and_gates_whisper() {
+        let policy = STANDARD_BACKEND_POLICY;
+        let silent: EventSink = |_, _| panic!("a shipped selection is not unsupported");
+        assert_eq!(
+            policy.resolve(Some("parakeet-unified"), || false, silent),
+            "parakeet-unified"
+        );
+        assert_eq!(
+            policy.resolve(Some("parakeet-unified"), || true, silent),
+            "parakeet-tdt"
+        );
+        for alias in ["parakeet", "parakeet-rnnt", "rnnt"] {
+            assert_eq!(
+                policy.resolve(Some(alias), || false, silent),
+                "parakeet-tdt"
+            );
+        }
+        for kept in ["parakeet-tdt", "whisper", "whisper-cli"] {
+            assert_eq!(policy.resolve(Some(kept), || false, silent), kept);
+        }
+        assert_eq!(policy.effective("whisper", false), "parakeet-tdt");
+        assert_eq!(policy.effective("whisper", true), "whisper");
+        assert_eq!(dictation_language(None, AUTO_LANGUAGE), "auto");
     }
 
     #[test]

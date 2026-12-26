@@ -33,6 +33,7 @@ export * from "./host.js";
 export * from "./platform.js";
 export * from "./settings/appearance.js";
 export * from "./settings/fonts.js";
+export * from "./settings/readingLimits.js";
 export * from "./settings/settings.js";
 export * from "./settings/settingsBackend.js";
 export * from "./settings/themes.js";

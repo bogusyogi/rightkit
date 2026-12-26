@@ -253,6 +253,17 @@ fn query_named_snapshots(
     Ok(rows.collect())
 }
 
+/// [`restore_named_snapshots`] into the store at `path`, which must exist.
+pub(crate) fn add_named_snapshots(
+    path: &Path,
+    rows: &[NamedSnapshotRow],
+) -> Result<(), StoreError> {
+    let mut options = rightkit_db::DbOptions::new(path);
+    options.busy_timeout = Duration::from_secs(5);
+    let conn = options.open_existing_writer().map_err(db_error)?;
+    restore_named_snapshots(&conn, rows)
+}
+
 /// Write named snapshots read from a replaced store into the new one. A name already present
 /// is left as it is.
 pub fn restore_named_snapshots(

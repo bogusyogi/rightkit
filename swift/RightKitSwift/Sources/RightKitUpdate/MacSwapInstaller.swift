@@ -219,6 +219,27 @@ public struct MacSwapInstaller: Sendable {
         }
     }
 
+    /// A new empty folder in the temporary folder, named `prefix` and a UUID.
+    public static func makeWorkDirectory(prefix: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    /// The same key for the running copy, from what its bundle holds in memory.
+    public static func runningBuildKey(of bundle: Bundle = .main) -> String {
+        let short = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return "\(short)+\(build)"
+    }
+
+    /// Whether the bundle at `installed` is another build than the one running. An unreadable bundle is not.
+    public static func isReplaced(at installed: URL, running: String = runningBuildKey()) -> Bool {
+        guard let onDisk = buildKey(of: installed) else { return false }
+        return onDisk != running
+    }
+
     /// `CFBundleShortVersionString+CFBundleVersion`, read from disk (not from a cached `Bundle`).
     public static func buildKey(of bundle: URL) -> String? {
         let plist = bundle.appendingPathComponent("Contents/Info.plist")

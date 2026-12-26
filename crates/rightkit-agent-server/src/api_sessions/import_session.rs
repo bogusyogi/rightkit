@@ -167,6 +167,8 @@ pub(crate) async fn import_session_handler(
         .clone()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let id = body.id.clone();
+    // The id may be that of a deleted session.
+    crate::api::lock_recover(&state.deleted_session_ids, "deleted_session_ids").remove(&id);
     let result = tokio::task::spawn_blocking(move || {
         let mut store = storage.blocking_lock();
         if store

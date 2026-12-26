@@ -40,6 +40,18 @@ public enum DictationShortcutFlow {
         await run(host, action, noActiveRecordingStatus: noActiveRecordingStatus)
     }
 
+    /// `action` reads the app's routes; a URL that is none of them is ignored.
+    public static func handleDeepLink<H: DictationShortcutHost>(
+        _ host: H, _ url: URL, action: (URL) -> H.ShortcutAction?, noActiveRecordingStatus: String
+    ) async {
+        guard let action = action(url) else { return }
+        host.traceShortcut("deep_link_received", [
+            "action": host.name(of: action),
+            "route": url.host ?? url.path,
+        ])
+        await handle(host, action, noActiveRecordingStatus: noActiveRecordingStatus)
+    }
+
     public static func consumePending<H: DictationShortcutHost>(
         _ host: H, noActiveRecordingStatus: String
     ) async {
@@ -78,6 +90,24 @@ public enum DictationShortcutFlow {
             return false
         }
     }
+
+    #if DEBUG
+    /// A test launch's queued shortcut, after the launch state is seeded. With setup done, an action that
+    /// needs no suspension runs now; a launch that completed setup itself also consumes the queue.
+    public static func consumeAtTestLaunch<H: DictationShortcutHost>(
+        _ host: H, reason: String, completedByLaunch: Bool, noActiveRecordingStatus: String
+    ) {
+        if host.onboardingFinished {
+            _ = consumePendingIfSynchronous(host, reason: reason, noActiveRecordingStatus: noActiveRecordingStatus)
+        }
+        if completedByLaunch {
+            Task { [weak host] in
+                guard let host else { return }
+                await DictationShortcutFlow.consumePending(host, noActiveRecordingStatus: noActiveRecordingStatus)
+            }
+        }
+    }
+    #endif
 
     public static func run<H: DictationShortcutHost>(
         _ host: H, _ action: H.ShortcutAction, noActiveRecordingStatus: String

@@ -15,4 +15,4 @@ rightkit-job-queue = { path = "../../../crates/rightkit-job-queue", default-feat
 # rightkit-daemon: the release-or-test decision and the roots every store must come through (M6).
 rightkit-daemon = { path = "../../../crates/rightkit-daemon" }
 # rightkit-fs: owner-only directory creation (M8).
-rightkit-fs = { path = "../../../crates/rightkit-fs", features = ["fs"] }
+rightkit-fs = { path = "../../../crates/rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }

@@ -75,7 +75,7 @@ export function CommentCard({
           </div>
           <div style={{ fontSize: 11, color: 'var(--doc-text-muted)' }}>{formatDate(comment.date)}</div>
         </div>
-        {isExpanded && (
+        {isExpanded && onResolve && (
           <div style={{ display: 'flex', gap: 4, marginTop: 2, position: 'relative' }}>
             <button
               onClick={(e) => {
@@ -155,8 +155,8 @@ export function CommentCard({
 
       <ReplyThread replies={replies} isExpanded={isExpanded} />
 
-      {isExpanded && !comment.done && (
-        <ReplyInput onSubmit={(text) => onReply?.(comment.id, text)} />
+      {isExpanded && !comment.done && onReply && (
+        <ReplyInput onSubmit={(text) => onReply(comment.id, text)} />
       )}
     </div>
   );

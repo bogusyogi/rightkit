@@ -2,6 +2,10 @@
 
 ## 0.4.0 (unpublished)
 
+- Security, not compiled: diagnostic and payload redaction also apply `rightkit_logs::secrets` across whole texts, so `name=value` secrets no longer pass.
+- The gate builds and tests feature `settings-store` (`.gate.toml`). Not run.
+- New feature `settings-store`: `settings::{default_blob, store_options, DictationSettingsWrites}`, the settings document's store options and its saved changes over `rightkit-app-settings`. Moved from a host app. Additive. Not compiled.
+- Additive, moved from a host, not compiled: `SettingsBlob::{pill_always_resting, asr_compute_profile_or_automatic}`.
 - **Breaking:** `EnginePayload` and `EngineSchemaName` gain a `VadStatus` variant, so a `match` that lists every variant must add it. The new field `verbatim` is under 0.3.14 below, which was never published.
 - Pins `rightkit-speech-client` 0.5.6.
 

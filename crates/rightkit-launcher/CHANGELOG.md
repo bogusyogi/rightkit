@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.2.4
+- Additive, moved from a host, not compiled: `picks::ago_words`.
+- The exchange rates' date is worded by `rightkit_time::month_day_year`; needs `rightkit-time` 0.1.6. Same text. Not compiled.
+- Added, moved from a host: `config::{web_engine, chatgpt_url}`, `picks::{now_seconds, Age, age}`. Not compiled or run.
 - Added `picks`: the computed answer, matching quicklinks, snippets and shell commands, `ranked` names and `recent` entries for a launcher result list.
 - Added `editor::Editor`, a wrapped multiline text model, and `input` (`utf16_typed`, `backspace`, `typed_target`): the text handling of a launcher panel.
 

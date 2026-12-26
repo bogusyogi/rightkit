@@ -9,3 +9,5 @@ nemo_toolkit[asr]==2.7.3
 huggingface_hub
 onnx
 soundfile
+# wer/score-canonical-eval.py and coreml/pico_eval.py
+jiwer

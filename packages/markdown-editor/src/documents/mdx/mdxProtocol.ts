@@ -194,6 +194,28 @@ export function isMdxFindResult(
   );
 }
 
+/** How long the app waits for the frame's reply to its print request. */
+export const MDX_PRINT_REPLY_MS = 5_000;
+
+/** The frame can post print content at any time. `take` is true once per `open`, and only while the
+ *  request is fresh. */
+export function createMdxPrintRequest(now: () => number = () => performance.now()) {
+  let until = 0;
+  return {
+    open(): void {
+      until = now() + MDX_PRINT_REPLY_MS;
+    },
+    cancel(): void {
+      until = 0;
+    },
+    take(): boolean {
+      const waiting = now() < until;
+      until = 0;
+      return waiting;
+    },
+  };
+}
+
 /** The frame's serialized document, sent in reply to postMdxPrint. */
 export function isMdxPrintContent(
   data: unknown,

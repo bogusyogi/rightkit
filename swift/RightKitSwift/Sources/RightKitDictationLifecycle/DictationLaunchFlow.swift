@@ -60,14 +60,26 @@ public final class DictationLaunchFlow {
 
     public nonisolated init() {}
 
+    /// Work another process queued: its recording commands first, then the pending shortcut. A host
+    /// also runs this when that process signals it.
+    public static func runQueuedWork(
+        consumeSharedCommands: @MainActor () async -> Void,
+        runPendingShortcut: @MainActor () async -> Void
+    ) async {
+        await consumeSharedCommands()
+        await runPendingShortcut()
+    }
+
     /// Before the app is active only queued commands run. Once active, preparation runs until it has
     /// completed once; a cancelled task still finishes it.
     public func foregroundTask(isActive: Bool, steps: DictationLaunchSteps) async {
         guard isActive else {
             steps.recordDeferred()
             if steps.isOnboardingComplete() {
-                await steps.consumeSharedCommands()
-                await steps.runPendingShortcut()
+                await Self.runQueuedWork(
+                    consumeSharedCommands: steps.consumeSharedCommands,
+                    runPendingShortcut: steps.runPendingShortcut
+                )
             }
             return
         }
@@ -77,8 +89,10 @@ public final class DictationLaunchFlow {
         steps.protectSharedStorage()
         steps.consumePendingShare()
         if steps.isOnboardingComplete() {
-            await steps.consumeSharedCommands()
-            await steps.runPendingShortcut()
+            await Self.runQueuedWork(
+                consumeSharedCommands: steps.consumeSharedCommands,
+                runPendingShortcut: steps.runPendingShortcut
+            )
             await steps.processPendingRecordings()
         }
         isPrepared = true

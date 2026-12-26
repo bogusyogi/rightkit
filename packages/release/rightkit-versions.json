@@ -19,42 +19,42 @@
     "@rightkit/agent-ui-core": "0.2.0",
     "@rightkit/agent-ui-hooks": "0.2.0",
     "@rightkit/agent-ui-settings": "0.2.0",
-    "@rightkit/agent-ui-web": "0.2.0",
+    "@rightkit/agent-ui-web": "0.2.1",
     "@rightkit/agent-ui-workbench": "0.2.0",
     "@rightkit/app-update": "0.4.13",
     "@rightkit/blender-worker": "0.1.2",
     "@rightkit/ci": "0.5.5",
     "@rightkit/config": "0.1.2",
     "@rightkit/doc-render": "0.2.3",
-    "@rightkit/document-core": "0.4.0",
-    "@rightkit/document-workspace": "0.4.0",
+    "@rightkit/document-core": "0.4.1",
+    "@rightkit/document-workspace": "0.4.1",
     "@rightkit/docx-editor": "0.2.3",
     "@rightkit/hooks": "0.1.3",
     "@rightkit/html-editor": "0.3.7",
     "@rightkit/i18n": "0.2.1",
     "@rightkit/issues-tracker": "0.1.0",
-    "@rightkit/legal": "0.6.5",
-    "@rightkit/legal-ui": "0.4.2",
-    "@rightkit/library-ui": "0.3.0",
+    "@rightkit/legal": "0.6.6",
+    "@rightkit/legal-ui": "0.4.3",
+    "@rightkit/library-ui": "0.4.0",
     "@rightkit/license": "0.3.8",
     "@rightkit/lint": "0.2.4",
     "@rightkit/logs": "0.1.11",
-    "@rightkit/mail-ui": "0.4.6",
+    "@rightkit/mail-ui": "0.5.0",
     "@rightkit/markdown-editor": "0.4.4",
-    "@rightkit/media-gen-ui": "0.3.0",
+    "@rightkit/media-gen-ui": "0.4.0",
     "@rightkit/media-ui": "0.3.13",
     "@rightkit/onboarding": "0.6.18",
     "@rightkit/outdated": "0.3.2",
     "@rightkit/pdf-ui": "0.3.3",
-    "@rightkit/platform-ui": "0.4.8",
-    "@rightkit/qa": "0.7.1",
+    "@rightkit/platform-ui": "0.4.9",
+    "@rightkit/qa": "0.8.0",
     "@rightkit/qa-chrome": "0.2.0",
     "@rightkit/react-shell": "0.9.5",
-    "@rightkit/release": "0.6.120-rc.45",
+    "@rightkit/release": "0.6.120-rc.46",
     "@rightkit/send-ui": "0.1.0",
-    "@rightkit/settings-ui": "0.9.1",
+    "@rightkit/settings-ui": "0.9.2",
     "@rightkit/social-ui": "0.2.1",
-    "@rightkit/system-ui": "0.3.0",
+    "@rightkit/system-ui": "0.3.1",
     "@rightkit/tauri": "0.4.9",
     "@rightkit/tauri-shell": "0.1.6",
     "@rightkit/terminal-ui": "0.2.0",
@@ -62,9 +62,9 @@
     "@rightkit/vault-extension-core": "0.3.2",
     "@rightkit/vault-ui": "0.3.0",
     "@rightkit/vault-web": "0.4.0",
-    "@rightkit/video-ui": "0.2.2",
+    "@rightkit/video-ui": "0.3.1",
     "@rightkit/waitlist-worker": "0.1.2",
-    "@rightkit/workspace-ui": "0.4.1"
+    "@rightkit/workspace-ui": "0.5.0"
   },
   "legacyNpm": {
     "@rightkit/agent-ui-approvals": [
@@ -254,7 +254,8 @@
       "0.6.1",
       "0.6.2",
       "0.6.3",
-      "0.6.4"
+      "0.6.4",
+      "0.6.5"
     ],
     "@rightkit/legal-ui": [
       "0.1.0",
@@ -266,7 +267,8 @@
       "0.2.2",
       "0.3.0",
       "0.4.0",
-      "0.4.1"
+      "0.4.1",
+      "0.4.2"
     ],
     "@rightkit/library-ui": [
       "0.2.5",
@@ -408,7 +410,8 @@
       "0.4.2",
       "0.4.3",
       "0.4.5",
-      "0.4.6"
+      "0.4.6",
+      "0.4.8"
     ],
     "@rightkit/qa": [
       "0.1.0",
@@ -638,11 +641,12 @@
       "0.6.120-rc.15",
       "0.6.120-rc.16",
       "0.6.120-rc.39",
-      "0.6.120-rc.40",
       "0.6.120-rc.41",
+      "0.6.120-rc.40",
       "0.6.120-rc.42",
       "0.6.120-rc.43",
-      "0.6.120-rc.44"
+      "0.6.120-rc.44",
+      "0.6.120-rc.45"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
@@ -729,7 +733,8 @@
       "0.2.0"
     ],
     "@rightkit/video-ui": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "@rightkit/waitlist-worker": [
       "0.1.0",
@@ -785,13 +790,13 @@
   },
   "stagedCargo": {
     "rightkit-a11y-win": "0.1.0",
-    "rightkit-adapt": "0.2.1",
+    "rightkit-adapt": "0.2.2",
     "rightkit-adapt-taste": "0.1.3",
     "rightkit-agent-alerts": "0.1.0",
-    "rightkit-agent-coding-tools": "0.3.1",
-    "rightkit-agent-config": "0.2.0",
+    "rightkit-agent-coding-tools": "0.3.2",
+    "rightkit-agent-config": "0.2.1",
     "rightkit-agent-daemon": "0.3.0",
-    "rightkit-agent-demo": "0.2.2",
+    "rightkit-agent-demo": "0.2.3",
     "rightkit-agent-engine": "0.3.0",
     "rightkit-agent-engine-api-integrations": "0.2.0",
     "rightkit-agent-engine-api-platform": "0.1.3",
@@ -802,83 +807,86 @@
     "rightkit-agent-engine-core": "0.3.0",
     "rightkit-agent-engine-history": "0.1.7",
     "rightkit-agent-engine-mobile-runtime": "0.2.0",
-    "rightkit-agent-engine-protocol": "0.5.0",
-    "rightkit-agent-engine-runtime-middleware": "0.1.5",
-    "rightkit-agent-engine-runtime-resources": "0.1.2",
+    "rightkit-agent-engine-protocol": "0.5.1",
+    "rightkit-agent-engine-runtime-middleware": "0.1.6",
+    "rightkit-agent-engine-runtime-resources": "0.1.3",
     "rightkit-agent-engine-storage": "0.4.0",
     "rightkit-agent-engine-tasks": "0.4.0",
-    "rightkit-agent-gateway": "0.4.0",
+    "rightkit-agent-gateway": "0.4.1",
     "rightkit-agent-host-traits": "0.1.3",
     "rightkit-agent-learning": "0.2.0",
-    "rightkit-agent-local-models": "0.1.7",
+    "rightkit-agent-local-models": "0.1.8",
     "rightkit-agent-orchestration": "0.2.0",
     "rightkit-agent-orchestration-handoff": "0.1.4",
-    "rightkit-agent-plugins": "0.2.0",
+    "rightkit-agent-plugins": "0.2.1",
     "rightkit-agent-policy": "0.2.6",
-    "rightkit-agent-recipes": "0.1.4",
-    "rightkit-agent-server": "0.4.0",
+    "rightkit-agent-recipes": "0.1.5",
+    "rightkit-agent-server": "0.5.0",
     "rightkit-agent-skills": "0.3.0",
     "rightkit-agent-task-contract": "0.1.6",
     "rightkit-agent-task-journal": "0.2.0",
-    "rightkit-agent-telemetry": "0.1.1",
+    "rightkit-agent-telemetry": "0.1.2",
     "rightkit-agent-tools": "0.4.13",
-    "rightkit-agent-transcript": "0.1.5",
-    "rightkit-agents": "0.4.0",
+    "rightkit-agent-transcript": "0.2.0",
+    "rightkit-agents": "0.4.1",
     "rightkit-ai-accounts": "0.1.7",
-    "rightkit-ai-keys": "0.1.1",
-    "rightkit-android": "0.3.10",
+    "rightkit-ai-keys": "0.1.2",
+    "rightkit-android": "0.3.11",
     "rightkit-app-cli": "0.1.0",
-    "rightkit-app-host": "0.1.3",
+    "rightkit-app-host": "0.1.4",
     "rightkit-app-icon": "0.1.2",
-    "rightkit-app-lock": "0.1.3",
+    "rightkit-app-lock": "0.1.4",
     "rightkit-app-manager": "0.3.0",
-    "rightkit-app-settings": "0.4.7",
-    "rightkit-app-update": "0.2.1",
-    "rightkit-apple-ops": "0.2.0",
-    "rightkit-approvals": "0.2.4",
+    "rightkit-app-settings": "0.4.8",
+    "rightkit-app-update": "0.2.2",
+    "rightkit-apple-ops": "0.2.1",
+    "rightkit-approvals": "0.2.5",
     "rightkit-asr": "0.6.0",
     "rightkit-assist": "0.1.3",
     "rightkit-audio": "0.4.9",
-    "rightkit-autoedit": "0.2.1",
-    "rightkit-automation": "0.7.15",
-    "rightkit-autostart": "0.1.2",
+    "rightkit-autoedit": "0.2.3",
+    "rightkit-automation": "0.7.16",
+    "rightkit-autostart": "0.1.3",
     "rightkit-bench": "0.2.2",
     "rightkit-bot-messaging": "0.4.0",
-    "rightkit-browser": "0.3.18",
+    "rightkit-browser": "0.3.19",
     "rightkit-build-script": "0.1.0",
-    "rightkit-cache": "0.2.5",
-    "rightkit-captions": "0.1.1",
+    "rightkit-cache": "0.2.6",
+    "rightkit-captions": "0.1.2",
     "rightkit-catalog": "0.1.0",
     "rightkit-channel-memory": "0.2.3",
     "rightkit-chat-bridge": "0.3.0",
-    "rightkit-child-process": "0.5.21",
+    "rightkit-child-process": "0.5.22",
     "rightkit-clipboard": "0.1.3",
     "rightkit-clipboard-history": "0.4.3",
     "rightkit-code-audit-commands": "0.3.0",
     "rightkit-code-audit-engine": "0.2.2",
-    "rightkit-code-audit-provider-sdk": "0.1.1",
+    "rightkit-code-audit-provider-sdk": "0.1.2",
     "rightkit-code-audit-qualification": "0.2.0",
-    "rightkit-color": "0.1.2",
-    "rightkit-compose": "0.2.4",
+    "rightkit-color": "0.1.3",
+    "rightkit-compose": "0.2.5",
     "rightkit-compositor": "0.2.1",
     "rightkit-connector-gen": "0.1.0",
-    "rightkit-content-plan": "0.2.2",
+    "rightkit-content-plan": "0.3.0",
     "rightkit-content-proof": "0.1.2",
+    "rightkit-content-records": "0.1.0",
+    "rightkit-content-views": "0.1.0",
     "rightkit-context": "0.3.0",
     "rightkit-context-client": "0.2.1",
-    "rightkit-context-core": "0.2.0",
+    "rightkit-context-core": "0.3.0",
     "rightkit-context-federation": "0.3.0",
-    "rightkit-context-protocol": "0.2.2",
-    "rightkit-context-provider-sdk": "0.2.0",
+    "rightkit-context-protocol": "0.3.0",
+    "rightkit-context-provider-sdk": "0.2.1",
     "rightkit-context-runtime": "0.2.0",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.1",
-    "rightkit-control": "0.6.13",
+    "rightkit-control": "0.6.14",
     "rightkit-crash": "0.4.7",
+    "rightkit-creator-acquisition": "0.1.0",
     "rightkit-credentials": "0.5.18",
     "rightkit-crypto": "0.1.4",
-    "rightkit-daemon": "0.9.12",
-    "rightkit-daemon-remote": "0.1.0",
+    "rightkit-daemon": "0.9.13",
+    "rightkit-daemon-remote": "0.1.1",
     "rightkit-db": "0.5.14",
     "rightkit-decimal": "0.1.0",
     "rightkit-deep-link": "0.1.3",
@@ -886,6 +894,7 @@
     "rightkit-device": "0.5.4",
     "rightkit-device-link": "0.1.0",
     "rightkit-device-link-core": "0.2.0",
+    "rightkit-device-link-host": "0.1.0",
     "rightkit-device-link-types": "0.1.5",
     "rightkit-dictation-app-runtime": "0.4.0",
     "rightkit-dictation-command-host": "0.4.0",
@@ -895,17 +904,19 @@
     "rightkit-dictation-inference": "0.3.0",
     "rightkit-dictation-models": "0.4.0",
     "rightkit-dictation-pill": "0.4.0",
-    "rightkit-dictation-runtime": "0.4.0",
-    "rightkit-dictation-tauri": "0.5.0",
+    "rightkit-dictation-runtime": "0.4.1",
+    "rightkit-dictation-tauri": "0.6.0",
     "rightkit-dictation-telemetry": "0.3.0",
     "rightkit-dictation-text-pipeline": "0.3.0",
-    "rightkit-disk-cleanup": "0.2.8",
-    "rightkit-docs": "0.1.9",
+    "rightkit-disk-cleanup": "0.2.9",
+    "rightkit-docs": "0.1.10",
     "rightkit-doctor": "0.2.0",
-    "rightkit-document-workspace": "0.4.0",
-    "rightkit-elevated-service": "0.1.0",
+    "rightkit-document-workspace": "0.4.1",
+    "rightkit-edit-plan": "0.1.1",
+    "rightkit-elevated-service": "0.1.1",
     "rightkit-email-alias": "0.1.0",
-    "rightkit-embed": "0.7.2",
+    "rightkit-embed": "0.7.3",
+    "rightkit-engine-dispatch": "0.1.0",
     "rightkit-engine-host": "0.2.3",
     "rightkit-env": "0.1.0",
     "rightkit-evidence": "0.1.1",
@@ -913,22 +924,22 @@
     "rightkit-evidence-commands": "0.3.0",
     "rightkit-evidence-contracts": "0.1.1",
     "rightkit-evidence-decisions": "0.1.1",
-    "rightkit-evidence-effects": "0.1.4",
+    "rightkit-evidence-effects": "0.1.5",
     "rightkit-evidence-governance": "0.1.1",
     "rightkit-evidence-report": "0.1.1",
     "rightkit-feed": "0.1.0",
     "rightkit-feedback": "0.1.0",
-    "rightkit-ffmpeg": "0.3.6",
-    "rightkit-file-watch": "0.4.6",
+    "rightkit-ffmpeg": "0.3.7",
+    "rightkit-file-watch": "0.4.7",
     "rightkit-fs": "0.5.6",
     "rightkit-fsindex": "0.6.8",
     "rightkit-github": "0.3.0",
     "rightkit-google-apis": "0.3.0",
     "rightkit-google-identity": "0.4.0",
-    "rightkit-gpu": "0.1.1",
+    "rightkit-gpu": "0.1.2",
     "rightkit-hooks": "0.4.1",
     "rightkit-hotkeys": "0.1.10",
-    "rightkit-http": "0.4.4",
+    "rightkit-http": "0.4.5",
     "rightkit-i18n": "0.1.1",
     "rightkit-identity": "0.1.4",
     "rightkit-ingest-engine": "0.1.0",
@@ -938,99 +949,113 @@
     "rightkit-job-queue": "0.6.6",
     "rightkit-launcher": "0.2.4",
     "rightkit-launcher-win": "0.2.2",
-    "rightkit-library": "0.3.1",
+    "rightkit-library": "0.3.2",
     "rightkit-license": "0.3.7",
-    "rightkit-llm": "0.9.0",
-    "rightkit-local-gen": "0.1.4",
-    "rightkit-logs": "0.4.8",
-    "rightkit-mail": "0.1.4",
+    "rightkit-llm": "0.9.1",
+    "rightkit-local-gen": "0.1.5",
+    "rightkit-logs": "0.4.9",
+    "rightkit-mail": "0.1.5",
     "rightkit-mail-agent-cli": "0.1.1",
     "rightkit-mail-engine": "0.2.0",
     "rightkit-mail-gateway": "0.2.1",
-    "rightkit-mail-store": "0.4.0",
+    "rightkit-mail-store": "0.4.1",
     "rightkit-mail-tauri": "0.3.0",
-    "rightkit-mcp": "0.11.0",
+    "rightkit-mcp": "0.11.1",
     "rightkit-measure": "0.1.0",
-    "rightkit-media-control": "0.1.3",
+    "rightkit-media-control": "0.1.4",
     "rightkit-media-fetch": "0.3.0",
     "rightkit-media-gen": "0.3.0",
     "rightkit-media-gen-approvals": "0.2.0",
-    "rightkit-media-gen-client": "0.1.2",
+    "rightkit-media-gen-client": "0.1.3",
     "rightkit-media-gen-models": "0.2.0",
+    "rightkit-media-library": "0.1.0",
     "rightkit-media-pipeline": "0.3.0",
+    "rightkit-media-services": "0.3.0",
+    "rightkit-stream-server": "0.1.0",
+    "rightkit-stremio": "0.1.0",
     "rightkit-memory": "0.4.0",
     "rightkit-memory-client": "0.3.0",
-    "rightkit-memory-core": "0.2.2",
+    "rightkit-memory-core": "0.3.0",
     "rightkit-memory-store": "0.3.0",
     "rightkit-mesh": "0.3.0",
-    "rightkit-models": "0.7.10",
+    "rightkit-models": "0.7.11",
     "rightkit-motion": "0.4.2",
+    "rightkit-mpv": "0.1.0",
+    "rightkit-notch-settings": "0.1.0",
     "rightkit-notch-ui": "0.2.7",
     "rightkit-notifications": "0.1.4",
     "rightkit-now-playing": "0.1.0",
-    "rightkit-oauth": "0.11.2",
+    "rightkit-oauth": "0.11.3",
     "rightkit-ocr": "0.3.1",
     "rightkit-onnx": "0.3.4",
     "rightkit-overlay": "0.2.5",
     "rightkit-overlay-win": "0.1.9",
     "rightkit-owner-approvals": "0.1.6",
-    "rightkit-ownership": "0.4.9",
+    "rightkit-ownership": "0.4.10",
     "rightkit-passkeys": "0.2.5",
     "rightkit-password-vault": "0.3.5",
-    "rightkit-pdf": "0.3.10",
-    "rightkit-pipeline": "0.2.0",
-    "rightkit-platform-rules": "0.1.1",
-    "rightkit-playback": "0.3.2",
-    "rightkit-policy-rules": "0.1.1",
+    "rightkit-pdf": "0.3.11",
+    "rightkit-pipeline": "0.2.1",
+    "rightkit-platform-rules": "0.2.0",
+    "rightkit-playback": "0.3.3",
+    "rightkit-policy-rules": "0.1.2",
     "rightkit-power": "0.2.1",
-    "rightkit-presence": "0.1.2",
+    "rightkit-presence": "0.1.3",
+    "rightkit-preview": "0.1.0",
     "rightkit-privileged-helper": "0.3.0",
     "rightkit-profile": "0.1.3",
     "rightkit-prompt-recipes": "0.3.0",
-    "rightkit-pty": "0.1.3",
-    "rightkit-qa": "0.11.0",
+    "rightkit-pty": "0.1.4",
+    "rightkit-qa": "0.11.1",
     "rightkit-qa-host": "0.1.2",
     "rightkit-record": "0.4.2",
-    "rightkit-reframe": "0.2.1",
+    "rightkit-reddit-reader": "0.1.0",
+    "rightkit-reframe": "0.3.1",
     "rightkit-remote-compute": "0.3.0",
     "rightkit-remote-gateway": "0.2.0",
     "rightkit-remote-run": "0.1.0",
     "rightkit-repo-graph": "0.5.0",
     "rightkit-repo-graph-grammars": "0.1.1",
-    "rightkit-research": "0.1.2",
-    "rightkit-review": "0.6.1",
+    "rightkit-research": "0.1.3",
+    "rightkit-research-digest": "0.1.0",
+    "rightkit-review": "0.6.2",
     "rightkit-roots": "0.3.6",
-    "rightkit-sandbox": "0.7.2",
+    "rightkit-sandbox": "0.7.3",
     "rightkit-scheduler": "0.4.0",
-    "rightkit-search": "0.4.7",
-    "rightkit-send": "0.5.1",
-    "rightkit-shorts": "0.2.6",
+    "rightkit-search": "0.4.8",
+    "rightkit-send": "0.6.0",
+    "rightkit-shorts": "0.3.0",
     "rightkit-sidecar": "0.3.5",
-    "rightkit-signal": "0.1.0",
-    "rightkit-social-analytics": "0.3.1",
-    "rightkit-social-inbox": "0.3.1",
-    "rightkit-social-publish": "0.2.2",
+    "rightkit-signal": "0.1.1",
+    "rightkit-social-analytics": "0.3.2",
+    "rightkit-social-inbox": "0.3.2",
+    "rightkit-social-publish": "0.3.0",
+    "rightkit-social-store": "0.1.0",
+    "rightkit-social-triggers": "0.1.0",
     "rightkit-speech-client": "0.5.6",
     "rightkit-spend": "0.2.5",
+    "rightkit-spend-cost": "0.1.0",
     "rightkit-sync": "0.4.7",
     "rightkit-sync-keys": "0.1.1",
     "rightkit-sys": "0.1.0",
     "rightkit-sysmem": "0.1.0",
     "rightkit-system-monitor": "0.3.6",
-    "rightkit-tauri-shell": "0.9.0",
+    "rightkit-tauri-shell": "0.9.1",
     "rightkit-terminal-ui": "0.3.0",
-    "rightkit-text-polish": "0.1.4",
+    "rightkit-text-gate": "0.1.0",
+    "rightkit-text-polish": "0.1.5",
     "rightkit-theme": "0.1.2",
     "rightkit-time": "0.1.6",
-    "rightkit-timeline": "0.1.2",
+    "rightkit-timeline": "0.1.3",
+    "rightkit-transcribe": "0.1.0",
     "rightkit-transcript": "0.4.3",
     "rightkit-transcript-library": "0.1.11",
-    "rightkit-tts": "0.3.2",
-    "rightkit-tts-qwen": "0.3.0",
+    "rightkit-tts": "0.3.3",
+    "rightkit-tts-qwen": "0.3.1",
     "rightkit-tts-qwen-sys": "0.1.5",
     "rightkit-typeset": "0.1.2",
-    "rightkit-vad": "0.2.0",
-    "rightkit-vault": "0.3.0",
+    "rightkit-vad": "0.2.1",
+    "rightkit-vault": "0.3.1",
     "rightkit-vault-agent": "0.2.1",
     "rightkit-vault-cli": "0.2.1",
     "rightkit-vault-connectors": "0.2.0",
@@ -1039,25 +1064,21 @@
     "rightkit-vault-import": "0.2.2",
     "rightkit-vault-mcp": "0.2.0",
     "rightkit-vault-native-host": "0.1.6",
-    "rightkit-vault-provider": "0.1.0",
+    "rightkit-vault-provider": "0.1.1",
     "rightkit-vault-provider-ffi": "0.1.0",
     "rightkit-vault-ssh": "0.2.0",
-    "rightkit-vault-sync": "0.1.7",
+    "rightkit-vault-sync": "0.1.8",
     "rightkit-vault-wasm": "0.3.0",
     "rightkit-vault-workload": "0.1.1",
-    "rightkit-video-project": "0.1.4",
-    "rightkit-voice-commands": "0.1.3",
+    "rightkit-video-delivery": "0.1.0",
+    "rightkit-video-gen": "0.1.0",
+    "rightkit-video-project": "0.2.0",
+    "rightkit-voice-commands": "0.1.4",
     "rightkit-wait": "0.1.0",
-    "rightkit-web-extract": "0.1.3",
+    "rightkit-web-extract": "0.1.4",
     "rightkit-web-session": "0.2.0",
     "rightkit-win-ui": "0.1.4",
-    "rightkit-workflow": "0.2.4",
-    "rightkit-media-services": "0.3.0",
-    "rightkit-content-views": "0.1.0",
-    "rightkit-media-library": "0.1.0",
-    "rightkit-mpv": "0.1.0",
-    "rightkit-stremio": "0.1.0",
-    "rightkit-stream-server": "0.1.0"
+    "rightkit-workflow": "0.2.5"
   },
   "swift": {
     "rightkit-swift": {
@@ -1402,8 +1423,18 @@
     }
   },
   "legacyCargo": {
-    "rightkit-adapt": [
+    "rightkit-context-provider-sdk": [
       "0.2.0"
+    ],
+    "rightkit-pipeline": [
+      "0.2.0"
+    ],
+    "rightkit-policy-rules": [
+      "0.1.1"
+    ],
+    "rightkit-adapt": [
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-agent-coding-tools": [
       "0.2.1",
@@ -1469,10 +1500,12 @@
       "0.4.2"
     ],
     "rightkit-agent-engine-runtime-middleware": [
-      "0.1.4"
+      "0.1.4",
+      "0.1.5"
     ],
     "rightkit-agent-engine-runtime-resources": [
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-agent-engine-storage": [
       "0.3.0",
@@ -1486,7 +1519,8 @@
       "0.3.0",
       "0.3.1",
       "0.3.2",
-      "0.3.3"
+      "0.3.3",
+      "0.4.0"
     ],
     "rightkit-agent-learning": [
       "0.1.2"
@@ -1497,7 +1531,8 @@
       "0.1.3",
       "0.1.4",
       "0.1.5",
-      "0.1.6"
+      "0.1.6",
+      "0.1.7"
     ],
     "rightkit-agent-orchestration": [
       "0.1.6",
@@ -1522,7 +1557,8 @@
     ],
     "rightkit-agent-recipes": [
       "0.1.2",
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-agent-server": [
       "0.3.3",
@@ -1555,7 +1591,8 @@
       "0.1.3"
     ],
     "rightkit-agent-telemetry": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-agent-tools": [
       "0.1.2",
@@ -1595,7 +1632,8 @@
       "0.1.6"
     ],
     "rightkit-ai-keys": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-android": [
       "0.2.0",
@@ -1607,10 +1645,12 @@
       "0.3.5",
       "0.3.6",
       "0.3.7",
-      "0.3.8"
+      "0.3.8",
+      "0.3.10"
     ],
     "rightkit-app-host": [
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-app-icon": [
       "0.1.0",
@@ -1619,7 +1659,8 @@
     "rightkit-app-lock": [
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-app-manager": [
       "0.2.2",
@@ -1640,12 +1681,14 @@
       "0.4.6"
     ],
     "rightkit-app-update": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-approvals": [
       "0.2.1",
       "0.2.2",
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-asr": [
       "0.0.2",
@@ -1685,7 +1728,8 @@
       "0.4.8"
     ],
     "rightkit-autoedit": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-automation": [
       "0.3.0",
@@ -1741,7 +1785,8 @@
       "0.2.0",
       "0.2.2",
       "0.2.3",
-      "0.2.4"
+      "0.2.4",
+      "0.2.5"
     ],
     "rightkit-channel-memory": [
       "0.1.0",
@@ -1803,20 +1848,29 @@
       "0.2.1"
     ],
     "rightkit-color": [
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-compose": [
       "0.1.0",
       "0.2.0",
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-content-plan": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
+    ],
+    "rightkit-content-proof": [
+      "0.1.1"
     ],
     "rightkit-context": [
       "0.2.0",
       "0.2.1",
       "0.2.2"
+    ],
+    "rightkit-context-core": [
+      "0.2.0"
     ],
     "rightkit-context-federation": [
       "0.2.1",
@@ -1825,7 +1879,8 @@
     ],
     "rightkit-context-protocol": [
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-context-runtime": [
       "0.1.4",
@@ -1839,6 +1894,9 @@
     "rightkit-contracts": [
       "0.1.5",
       "0.1.7"
+    ],
+    "rightkit-contrast": [
+      "0.1.0"
     ],
     "rightkit-control": [
       "0.1.6",
@@ -2080,7 +2138,8 @@
       "0.1.2",
       "0.1.6",
       "0.1.7",
-      "0.1.8"
+      "0.1.8",
+      "0.1.9"
     ],
     "rightkit-document-workspace": [
       "0.2.0",
@@ -2101,7 +2160,8 @@
       "0.6.0",
       "0.6.1",
       "0.7.0",
-      "0.7.1"
+      "0.7.1",
+      "0.7.2"
     ],
     "rightkit-engine-host": [
       "0.2.0",
@@ -2187,7 +2247,8 @@
       "0.3.0"
     ],
     "rightkit-gpu": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-hooks": [
       "0.1.0",
@@ -2262,7 +2323,8 @@
       "0.2.1"
     ],
     "rightkit-library": [
-      "0.3.0"
+      "0.3.0",
+      "0.3.1"
     ],
     "rightkit-license": [
       "0.2.0",
@@ -2290,7 +2352,8 @@
       "0.8.0"
     ],
     "rightkit-local-gen": [
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-logs": [
       "0.2.0",
@@ -2358,7 +2421,8 @@
     "rightkit-media-control": [
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-media-fetch": [
       "0.2.0",
@@ -2393,7 +2457,8 @@
     ],
     "rightkit-memory-core": [
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-memory-store": [
       "0.2.0",
@@ -2537,10 +2602,12 @@
       "0.3.6",
       "0.3.7",
       "0.3.8",
-      "0.3.9"
+      "0.3.9",
+      "0.3.10"
     ],
     "rightkit-platform-rules": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-playback": [
       "0.1.0",
@@ -2549,14 +2616,16 @@
       "0.2.1",
       "0.2.2",
       "0.3.0",
-      "0.3.1"
+      "0.3.1",
+      "0.3.2"
     ],
     "rightkit-power": [
       "0.1.0",
       "0.2.0"
     ],
     "rightkit-presence": [
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-privileged-helper": [
       "0.2.0",
@@ -2578,7 +2647,8 @@
     ],
     "rightkit-pty": [
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-qa": [
       "0.2.7",
@@ -2656,7 +2726,8 @@
       "0.4.1"
     ],
     "rightkit-reframe": [
-      "0.2.0"
+      "0.2.0",
+      "0.2.1"
     ],
     "rightkit-remote-compute": [
       "0.2.1",
@@ -2688,7 +2759,8 @@
     "rightkit-review": [
       "0.2.0",
       "0.4.0",
-      "0.6.0"
+      "0.6.0",
+      "0.6.1"
     ],
     "rightkit-roots": [
       "0.2.1",
@@ -2769,7 +2841,11 @@
       "0.3.4"
     ],
     "rightkit-social-analytics": [
-      "0.3.0"
+      "0.3.0",
+      "0.3.1"
+    ],
+    "rightkit-social-inbox": [
+      "0.3.1"
     ],
     "rightkit-social-publish": [
       "0.2.0",
@@ -2857,7 +2933,8 @@
     "rightkit-text-polish": [
       "0.1.1",
       "0.1.2",
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-theme": [
       "0.1.0",
@@ -2869,7 +2946,8 @@
       "0.1.5"
     ],
     "rightkit-timeline": [
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-transcript": [
       "0.1.0",
@@ -2889,11 +2967,13 @@
       "0.1.0",
       "0.2.0",
       "0.2.1",
-      "0.2.3"
+      "0.2.3",
+      "0.3.2"
     ],
     "rightkit-tts-qwen": [
       "0.2.6",
-      "0.2.7"
+      "0.2.7",
+      "0.3.0"
     ],
     "rightkit-tts-qwen-sys": [
       "0.1.2"
@@ -2905,11 +2985,13 @@
       "0.0.2",
       "0.1.0",
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.2.0"
     ],
     "rightkit-vault": [
       "0.1.0",
-      "0.2.0"
+      "0.2.0",
+      "0.3.0"
     ],
     "rightkit-vault-agent": [
       "0.1.0",
@@ -2946,6 +3028,9 @@
       "0.1.4",
       "0.1.5"
     ],
+    "rightkit-vault-provider": [
+      "0.1.0"
+    ],
     "rightkit-vault-ssh": [
       "0.1.0"
     ],
@@ -2955,7 +3040,8 @@
       "0.1.2",
       "0.1.4",
       "0.1.5",
-      "0.1.6"
+      "0.1.6",
+      "0.1.7"
     ],
     "rightkit-vault-wasm": [
       "0.1.0",
@@ -2969,17 +3055,22 @@
       "0.1.0"
     ],
     "rightkit-video-project": [
-      "0.1.3"
+      "0.1.3",
+      "0.1.4"
     ],
     "rightkit-voice-commands": [
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-watch": [
       "0.1.0",
       "0.2.0",
       "0.3.0",
       "0.3.1"
+    ],
+    "rightkit-web-extract": [
+      "0.1.2"
     ],
     "rightkit-web-session": [
       "0.1.1",
@@ -2993,7 +3084,8 @@
     "rightkit-workflow": [
       "0.1.0",
       "0.2.0",
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-context-client": [
       "0.2.0"
@@ -3001,14 +3093,23 @@
     "rightkit-mail-agent-cli": [
       "0.1.0"
     ],
-    "rightkit-content-proof": [
+    "rightkit-apple-ops": [
+      "0.2.0"
+    ],
+    "rightkit-research": [
+      "0.1.2"
+    ],
+    "rightkit-captions": [
       "0.1.1"
     ],
-    "rightkit-contrast": [
+    "rightkit-code-audit-provider-sdk": [
+      "0.1.1"
+    ],
+    "rightkit-daemon-remote": [
       "0.1.0"
     ],
-    "rightkit-web-extract": [
-      "0.1.2"
+    "rightkit-signal": [
+      "0.1.0"
     ]
   }
 }

@@ -1,6 +1,17 @@
 import type { Comment } from '@eigenpal/docx-editor-core/types/content';
 
 /**
+ * A comment shown under a tracked change. Files use the same numbers for revisions and for
+ * comments, so that link is the editor's own and never goes into `parentId`, which names a
+ * comment and is what the file keeps.
+ */
+export type ThreadedComment = Comment & { revisionParentId?: number };
+
+export function revisionParentOf(comment: Comment): number | undefined {
+  return (comment as ThreadedComment).revisionParentId;
+}
+
+/**
  * Module-private counter for new comment + tracked-change IDs.
  *
  * Comments and tracked changes (revisions) share a single OOXML ID space —

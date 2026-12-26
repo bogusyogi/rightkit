@@ -1,3 +1,4 @@
+use crate::refused::Refused;
 use async_trait::async_trait;
 use rightkit_agent_coding_tools::SubagentSpawner;
 use rightkit_agent_engine_protocol::TranscriptMessage;
@@ -234,11 +235,10 @@ async fn run_executed_bakeoff_handler(
     State(state): State<DaemonState>,
     headers: HeaderMap,
     Json(body): Json<ExecutedBakeoffBody>,
-) -> Result<Json<ExecutedBakeoffResponse>, axum::response::Response> {
-    use axum::response::IntoResponse;
-    enforce_trusted_source_authority(&headers).map_err(IntoResponse::into_response)?;
+) -> Result<Json<ExecutedBakeoffResponse>, Refused> {
+    enforce_trusted_source_authority(&headers).map_err(Refused::from)?;
     if body.timeout_seconds == 0 || body.timeout_seconds > MAX_TIMEOUT_SECONDS {
-        return Err(StatusCode::BAD_REQUEST.into_response());
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     let timeout = body.timeout_seconds;
     let run = run_live_executed_bakeoff(state, body);
@@ -249,9 +249,9 @@ async fn run_executed_bakeoff_handler(
         Ok(Err(BakeoffFailure {
             status,
             reason: Some(reason),
-        })) => Err((status, Json(serde_json::json!({ "error": reason }))).into_response()),
-        Ok(Err(failure)) => Err(failure.status.into_response()),
-        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT.into_response()),
+        })) => Err((status, Json(serde_json::json!({ "error": reason }))).into()),
+        Ok(Err(failure)) => Err(failure.status.into()),
+        Err(_) => Err(StatusCode::GATEWAY_TIMEOUT.into()),
     }
 }
 

@@ -24,7 +24,8 @@ pub use lanes::{
 };
 pub use ops::{health, record_local_fallback};
 pub use state::{CleanupHealth, CleanupOutcome, PolishContext};
-pub use transport::{configure_wire_identity, wire_identity, WireIdentity};
+pub(crate) use transport::remove_payload_log;
+pub use transport::{configure_wire_identity, set_polish_payload_log, wire_identity, WireIdentity};
 
 // Crate-internal surface: `guardrail_replay` resolves acceptance's pub(crate) fns through this glob.
 pub(crate) use acceptance::*;

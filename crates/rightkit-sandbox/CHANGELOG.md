@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.3
+
+- Windows, without the `pty` feature: the pseudoconsole launch is not built, so it no longer fails a build that denies dead code. Not compiled.
+- Windows: writing with git in the sandbox works on the system drive only; on another drive it is refused and nothing is written. The sandboxed git cannot resolve a folder there (rightkit#2960). The published 0.7.1 does the same. A repair (a one-time grant on the drive's root, or another way for such drives) is open for the next version, after an experiment on Windows; the sandbox is not weakened for it. Not compiled.
+- On Windows, a git listing that fails because the sandboxed git cannot resolve the folder's drive says so beside git's own words. Not compiled.
+
 ## 0.7.2
 
 - **Security (macOS): a write-confined command could run code outside its sandbox** with the user's full rights: `open` on a `.command` file or an app it had written, an Apple event to another app, or `launchctl submit`. The write-only profile (`write_only_profile`, `write_only_profile_with`, `ConfinementMode::WriteOnly`, `run_git_write`) now denies `lsopen`, `appleevent-send` and `job-creation`. A command that needs one of these, such as a tool that opens a browser, is now refused; the host must do it with the user's approval. Other system services stay reachable. Not compiled.

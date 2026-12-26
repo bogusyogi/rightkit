@@ -1,7 +1,7 @@
 // The rich-text compose body without presentation: the TipTap editor, the handle the compose flow
 // drives it through, and a formatting toolbar's commands and keyboard behaviour.
 import { useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import { useEditor } from "@tiptap/react";
+import { useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit"; // bundles Bold/Italic/Underline/Strike/Link/lists in v3
 import { Image } from "@tiptap/extension-image";
 import { TextStyle } from "@tiptap/extension-text-style";
@@ -63,6 +63,8 @@ export interface ComposeEditorHandle {
 export const COMPOSE_HEADING_LEVELS = [1, 2, 3] as const;
 export const COMPOSE_FONT_FAMILIES = ["Arial", "Georgia", "Times New Roman", "Courier New", "Verdana"] as const;
 export const COMPOSE_FONT_SIZES = ["10px", "12px", "14px", "16px", "18px", "24px", "32px"] as const;
+/** The sizes with what a select shows for each: the number without its unit. */
+const FONT_SIZE_OPTIONS = COMPOSE_FONT_SIZES.map((value) => ({ value, label: value.replace("px", "") }));
 
 export interface ComposeEditorOptions {
   initialHtml: string;
@@ -137,6 +139,19 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
   // not a tab through every button.
   const toolbarRef = useRef<HTMLDivElement>(null);
   const colorInputRef = useRef<HTMLInputElement>(null);
+  // What the selection has, as the selects' values; "" for a value they do not offer.
+  const format = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      const style = e?.getAttributes("textStyle") ?? {};
+      const family = String(style.fontFamily ?? "").replace(/["']/g, "");
+      return {
+        heading: String(COMPOSE_HEADING_LEVELS.find((level) => e?.isActive("heading", { level })) ?? ""),
+        fontFamily: COMPOSE_FONT_FAMILIES.find((f) => f === family) ?? "",
+        fontSize: COMPOSE_FONT_SIZES.find((s) => s === style.fontSize) ?? "",
+      };
+    },
+  });
   const [fmtActive, setFmtActive] = useState(0);
 
   // ←/→/Home/End move focus among the toolbar's controls (roving tabindex).
@@ -187,7 +202,17 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
       props: { ref: toolbarRef, onKeyDown: onToolbarKey },
       itemProps,
       buttonProps,
+      /** The same props without numbering by hand: each call takes the next position. Take a new
+       *  one on every render and call it in the order the controls are drawn. */
+      sequence() {
+        let next = 0;
+        return {
+          itemProps: () => itemProps(next++),
+          buttonProps: (run: () => void | Promise<void> | boolean) => buttonProps(next++, run),
+        };
+      },
     },
+    fontSizes: FONT_SIZE_OPTIONS,
     /** A hidden `type="color"` input's ref; pickColor opens it. */
     colorInputRef,
     pickColor: () => colorInputRef.current?.click(),
@@ -199,6 +224,7 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
     bulletList: () => chain().toggleBulletList().run(),
     orderedList: () => chain().toggleOrderedList().run(),
     blockquote: () => chain().toggleBlockquote().run(),
+    format,
     async insertLink() {
       const url = await showDialog({ kind: "prompt", message: mailLabels().editorLinkPrompt });
       if (url && /^https?:\/\//i.test(url)) {
@@ -212,6 +238,7 @@ export function useComposeEditor({ initialHtml, ref, attributes }: ComposeEditor
     },
     setFontFamily(value: string) {
       if (value) chain().setFontFamily(value).run();
+      else chain().unsetFontFamily().run();
     },
     /** "" removes the size. */
     setFontSize(value: string) {

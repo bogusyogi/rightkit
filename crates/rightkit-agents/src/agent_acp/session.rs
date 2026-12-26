@@ -148,6 +148,7 @@ pub fn prompt_to_text(blocks: &[ContentBlock]) -> String {
             }
             ContentBlock::Resource(resource) => {
                 parts.push(format!("[resource: {}]", resource.uri));
+                parts.extend(resource.text.clone());
             }
             ContentBlock::Image(_) => parts.push("[image attachment]".to_string()),
         }
@@ -177,6 +178,19 @@ mod tests {
         ];
         let text = prompt_to_text(&blocks);
         assert_eq!(text, "fix the bug\n[main.rs](file:///src/main.rs)");
+    }
+
+    #[test]
+    fn an_attached_text_reaches_the_prompt() {
+        let blocks = vec![ContentBlock::Resource(crate::agent_acp::EmbeddedResource {
+            uri: "file:///notes.txt".to_string(),
+            mime_type: None,
+            text: Some("the attached words".to_string()),
+        })];
+        assert_eq!(
+            prompt_to_text(&blocks),
+            "[resource: file:///notes.txt]\nthe attached words"
+        );
     }
 
     #[test]

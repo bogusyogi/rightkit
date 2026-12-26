@@ -3,16 +3,16 @@
 //! read-modify-write under a cross-process file lock and lands atomically
 //! (temp file, fsync, rename), so a crash leaves the old or the new journal.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rightkit_fs::{FileLock, LockKind, LockOptions};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::engine::MediaKind;
+use crate::engine::{GenerateSpec, JobRecord, MediaKind};
 use crate::error::{io, Error, Result};
 
 pub const JOURNAL_SCHEMA: u32 = 1;
@@ -98,6 +98,93 @@ pub struct JournalData {
     pub requests: BTreeMap<String, RequestEntry>,
     #[serde(default)]
     pub imports: BTreeMap<String, ImportRecord>,
+    /// Keys of imports their consumer has not committed. They are never acknowledged until
+    /// [`crate::Orchestrator::ack_imports`] releases them, and recovery commits them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub held: BTreeSet<String>,
+}
+
+impl JournalData {
+    /// Whether an asset of `request_id` has been imported.
+    pub fn imported(&self, request_id: &str) -> bool {
+        self.imports
+            .values()
+            .any(|i| i.request_id.as_deref() == Some(request_id))
+    }
+
+    /// Whether an imported asset of `request_id` still waits to be committed.
+    pub fn holds(&self, request_id: &str) -> bool {
+        self.imports
+            .iter()
+            .any(|(key, i)| i.request_id.as_deref() == Some(request_id) && self.held.contains(key))
+    }
+
+    /// The import a selection names: its asset id or the BLAKE3 of its bytes.
+    pub fn find_asset(&self, selection: &str) -> Option<&ImportRecord> {
+        self.imports
+            .values()
+            .find(|i| i.asset_id == selection || i.blake3 == selection)
+    }
+
+    /// One import by asset id, else by request id, else by job id: the first one given decides.
+    pub fn find_import(
+        &self,
+        asset_id: Option<&str>,
+        request_id: Option<&str>,
+        job_id: Option<&str>,
+    ) -> Option<&ImportRecord> {
+        let mut all = self.imports.values();
+        if let Some(a) = asset_id {
+            all.find(|i| i.asset_id == a)
+        } else if let Some(r) = request_id {
+            all.find(|i| i.request_id.as_deref() == Some(r))
+        } else {
+            job_id.and_then(|j| all.find(|i| i.job_id == j))
+        }
+    }
+}
+
+impl RequestEntry {
+    /// The specification this request was journaled with.
+    pub fn spec(&self) -> GenerateSpec {
+        GenerateSpec {
+            kind: self.kind,
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            prompt: self.prompt.clone(),
+            params: self.params.clone(),
+        }
+    }
+
+    /// The request as a job list shows it. `state` is `queued`, `running`, `failed`,
+    /// `cancelled`, `done` or `ready`; `engine_status` keeps the engine's own word when `live`
+    /// holds the job's current record.
+    pub fn row(&self, imported: bool, live: Option<&JobRecord>) -> Value {
+        let (state, err) = match self.state {
+            RequestState::Failed => ("failed", self.error.clone().unwrap_or(Value::Null)),
+            RequestState::Pending => ("queued", Value::Null),
+            RequestState::Submitted if imported => ("done", Value::Null),
+            RequestState::Submitted => match live.map(|r| r.status.as_str()) {
+                Some("complete") => ("ready", Value::Null),
+                Some("failed") => (
+                    "failed",
+                    live.map(|r| r.error.clone()).unwrap_or(Value::Null),
+                ),
+                Some("cancelled") => ("cancelled", Value::Null),
+                Some("submitted") | None => ("queued", Value::Null),
+                Some(_) => ("running", Value::Null),
+            },
+        };
+        json!({"request_id": self.request_id, "kind": self.kind.as_str(), "provider": self.provider,
+            "model": self.model, "prompt": self.prompt, "params": self.params,
+            "journal_state": self.state, "job_id": self.job_id,
+            "engine_status": live.map(|r| r.status.clone()),
+            "attempts": live.map(|r| r.attempts),
+            "est_usd": live.and_then(|r| r.est_usd),
+            "actual_usd": live.and_then(|r| r.actual_usd),
+            "state": state, "error": err, "imported": imported,
+            "created_at": self.created_at})
+    }
 }
 
 #[derive(Debug, Clone)]

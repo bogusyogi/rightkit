@@ -46,7 +46,7 @@ export type ProgressState = {
   imports: number;
   render: { job?: string; frame?: number; out_time_ms?: number; total_ms?: number } | null;
   timeline: { video_clips?: number; titles?: number; total_frames?: number } | null;
-  error: { code?: string; message: string } | null;
+  error: { code?: string; message: string | null } | null;
   cancelled: boolean;
   output: string | null;
   done: boolean;
@@ -198,7 +198,7 @@ export function reduceFrame(state: ProgressState, frame: EngineFrame): ProgressS
         next.cancelled = true;
         next.error = null;
       } else {
-        next.error = { code, message: str(ev.message) ?? "assembly failed" };
+        next.error = { code, message: str(ev.message) ?? null };
       }
       return next;
     }
@@ -245,6 +245,6 @@ export function seedFromStatus(
     done: status.status === "done" && !renderMissing,
     cancelled,
     output: renderMissing ? null : (status.render?.output ?? null),
-    error: status.status === "failed" && status.error ? { code: status.error.code, message: status.error.message ?? "assembly failed" } : null,
+    error: status.status === "failed" && status.error ? { code: status.error.code, message: status.error.message ?? null } : null,
   };
 }

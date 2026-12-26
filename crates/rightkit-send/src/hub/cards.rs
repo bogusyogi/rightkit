@@ -5,7 +5,7 @@
 //! settings, clipboard and received shelf through [`Host`].
 
 use super::files::{self, Stamp};
-use super::state::{Device, Incoming, State, Transfer};
+use super::state::{Device, Incoming, Route, State, Transfer};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -104,6 +104,13 @@ pub struct Quick {
     /// The device's path when the paste was made.
     pub path: Option<String>,
     pub kind: PasteKind,
+}
+
+impl Quick {
+    /// The route the paste was made over; `None` when the service named none.
+    pub fn route(&self) -> Option<Route> {
+        self.path.as_deref().and_then(Route::named)
+    }
 }
 
 /// The clipboard as a paste reads it.
@@ -261,6 +268,83 @@ pub enum Ring {
     Starting,
 }
 
+/// The word under the status ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RingWord {
+    Done,
+    Waiting,
+    /// How far a transfer is, from 0 to 1.
+    Part(f32),
+    Chat,
+    Off,
+    Idle,
+    Starting,
+}
+
+/// How a status ring draws what it shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingFace {
+    /// How much of the ring is lit; `None` leaves it dark.
+    pub fraction: Option<f32>,
+    pub active: bool,
+    pub problem: bool,
+    pub complete: bool,
+    pub held: bool,
+    pub word: RingWord,
+}
+
+impl Ring {
+    pub fn face(self) -> RingFace {
+        let lit = |fraction, word, complete, held| RingFace {
+            fraction: Some(fraction),
+            active: true,
+            problem: false,
+            complete,
+            held,
+            word,
+        };
+        let dark = |word, problem| RingFace {
+            fraction: None,
+            active: false,
+            problem,
+            complete: false,
+            held: false,
+            word,
+        };
+        match self {
+            Ring::Complete => lit(1.0, RingWord::Done, true, false),
+            Ring::Transfer { waiting, fraction } => {
+                let word = if waiting {
+                    RingWord::Waiting
+                } else {
+                    RingWord::Part(fraction)
+                };
+                lit(fraction, word, false, false)
+            }
+            Ring::Chat { held } => lit(1.0, RingWord::Chat, !held, held),
+            Ring::Off => dark(RingWord::Off, false),
+            Ring::Idle { problem } => dark(RingWord::Idle, problem),
+            Ring::Starting => dark(RingWord::Starting, false),
+        }
+    }
+}
+
+/// The pills of a card with answers, and what its close button does: where one of the answers
+/// is `decline`, closing declines; a listed `close` is the close button itself, not a pill.
+pub fn close_policy<A: Clone + PartialEq>(
+    buttons: &[(String, A)],
+    decline: A,
+    close: A,
+) -> (Vec<&(String, A)>, A) {
+    let pills = buttons.iter().filter(|(_, a)| *a != close).collect();
+    let closes = if buttons.iter().any(|(_, a)| *a == decline) {
+        decline
+    } else {
+        close
+    };
+    (pills, closes)
+}
+
 /// A device as a paste offers it.
 pub struct PasteTarget {
     pub device: Device,
@@ -268,11 +352,29 @@ pub struct PasteTarget {
     pub default: bool,
 }
 
+impl PasteTarget {
+    /// Whether to mark it as the default: an offline one shows its route instead.
+    pub fn marked_default(&self) -> bool {
+        self.default && !self.device.is_offline()
+    }
+}
+
+/// What a panel says about the service when no transfer is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Off,
+    Starting,
+    Error(String),
+}
+
 struct Pending {
     paths: Vec<PathBuf>,
     text: Option<String>,
     clipboard: bool,
 }
+
+/// Files, text, whether it is the clipboard, when, and the device the person named.
+type HeldSend = (Vec<PathBuf>, Option<String>, bool, f64, Option<String>);
 
 pub struct Model<H: Host> {
     pub host: H,
@@ -293,7 +395,7 @@ pub struct Model<H: Host> {
     chat_until: Option<(Instant, bool)>,
     last_chat_ms: u64,
     pending: Option<Pending>,
-    held: Option<(Vec<PathBuf>, Option<String>, bool, f64)>,
+    held: Option<HeldSend>,
     last_choose: Option<Prompt>,
     choose_scroll: usize,
     send_peer: Option<Device>,
@@ -452,10 +554,13 @@ impl<H: Host> Model<H> {
         self.state = Some(state.clone());
         self.process(&state);
         if state.running
-            && let Some((files, text, clipboard, at)) = self.held.take()
+            && let Some((files, text, clipboard, at, named)) = self.held.take()
             && wall_ms() - at < 60_000.0
         {
-            self.send(files, text, clipboard);
+            let device = named
+                .as_deref()
+                .and_then(|id| self.named_for_paste(id, text.is_some()));
+            self.send_via(files, text, clipboard, named, device);
         }
     }
 
@@ -782,7 +887,7 @@ impl<H: Host> Model<H> {
                 self.schedule_expiry(6.0);
             }
             ("send", "done") => {
-                let files = transfer.files_total.max(1);
+                let files = transfer.done_file_count();
                 self.mark_complete();
                 self.show_note_for(Note::Sent { peer, files }, 2.5);
             }
@@ -807,7 +912,14 @@ impl<H: Host> Model<H> {
     /// Sends files or text to the only device, or asks which.
     pub fn send(&mut self, paths: Vec<PathBuf>, text: Option<String>, clipboard: bool) {
         self.quick = None;
-        self.send_via(paths, text, clipboard, None);
+        self.send_via(paths, text, clipboard, None, None);
+    }
+
+    fn named_for_paste(&self, id: &str, text: bool) -> Option<Device> {
+        self.devices()
+            .into_iter()
+            .find(|d| d.fingerprint == id)
+            .filter(|d| d.takes_paste(text, self.host.mailbox_set()))
     }
 
     fn default_for_paste(&self, text: bool) -> Option<Device> {
@@ -857,6 +969,7 @@ impl<H: Host> Model<H> {
         paths: Vec<PathBuf>,
         text: Option<String>,
         clipboard: bool,
+        named: Option<String>,
         explicit: Option<Device>,
     ) {
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
@@ -866,14 +979,15 @@ impl<H: Host> Model<H> {
         if !self.fresh().is_some_and(|s| s.running) {
             let error = self.state.as_ref().and_then(|s| s.error.clone());
             if error.is_none() {
-                self.held = Some((files, text, clipboard, wall_ms()));
+                self.held = Some((files, text, clipboard, wall_ms(), named));
                 self.show_note(Note::Starting);
                 return;
             }
             self.show_note(Note::Down { error });
             return;
         }
-        match explicit.or_else(|| self.target()) {
+        // A named device that cannot be reached is asked about, never swapped for another.
+        match explicit.or_else(|| self.target().filter(|_| named.is_none())) {
             Some(device) => self.deliver(files, text, clipboard, &device),
             None => {
                 self.pending = Some(Pending {
@@ -1217,13 +1331,13 @@ impl<H: Host> Model<H> {
         }
     }
 
-    /// Sends the clipboard to the named device, else the default, else asks.
+    /// Sends the clipboard to the named device, or with none named the default; else asks.
     pub fn paste(&mut self, to: Option<&str>, clip: Paste) {
         let is_text = matches!(clip, Paste::Text(_));
-        let chosen = to
-            .and_then(|id| self.devices().into_iter().find(|d| d.fingerprint == id))
-            .filter(|d| d.takes_paste(is_text, self.host.mailbox_set()));
-        let device = chosen.or_else(|| self.default_for_paste(is_text));
+        let device = match to {
+            Some(id) => self.named_for_paste(id, is_text),
+            None => self.default_for_paste(is_text),
+        };
         let (paths, text, kind) = match clip {
             Paste::Files(paths) => {
                 let kind = PasteKind::Files(paths.len());
@@ -1241,7 +1355,7 @@ impl<H: Host> Model<H> {
             path: d.path.clone(),
             kind,
         });
-        self.send_via(paths, text, true, device);
+        self.send_via(paths, text, true, to.map(str::to_owned), device);
     }
 
     pub fn ring(&self) -> Ring {
@@ -1270,6 +1384,43 @@ impl<H: Host> Model<H> {
         } else {
             Ring::Starting
         }
+    }
+
+    /// The card to put up. A passing confirmation stays down while notices are off.
+    pub fn popup_prompt(&self, notices: bool) -> Option<&Prompt> {
+        let wanted = notices || !self.is_toast();
+        self.prompt().filter(|_| wanted)
+    }
+
+    /// Something from a peer is on show that should draw the eye.
+    pub fn incoming_news(&self, notices: bool) -> bool {
+        matches!(self.card, Card::Incoming(_) | Card::Message(_)) || (self.is_toast() && notices)
+    }
+
+    /// The line about the service; `None` while it is on, answering and without an error.
+    pub fn status(&self) -> Option<Status> {
+        if !self.enabled {
+            return Some(Status::Off);
+        }
+        match self.fresh() {
+            None => Some(Status::Starting),
+            Some(live) => live.error.clone().map(Status::Error),
+        }
+    }
+
+    /// The last chat message's outcome and time, when this computer sent it and it was refused or
+    /// its fate is unknown.
+    pub fn failed_chat(&self) -> Option<(&str, u64)> {
+        self.fresh()
+            .filter(|l| l.chat_enabled)
+            .and_then(|l| l.chat.as_ref())
+            .filter(|c| c.sent && (c.outcome == "refused" || c.outcome == "unknown"))
+            .map(|c| (c.outcome.as_str(), c.at_ms))
+    }
+
+    /// Sharing is on and the service is answering, so there is something to list.
+    pub fn lists_live(&self) -> bool {
+        self.enabled && self.fresh().is_some()
     }
 
     /// The newest transfer still running.

@@ -5,6 +5,8 @@
 
 use std::f32::consts::TAU;
 
+use rightkit_overlay::squircle::Squircle;
+
 pub type Rgb = u32;
 
 /// Grey coverage of rendered text (one byte per pixel).
@@ -28,142 +30,6 @@ fn channels(color: Rgb) -> (f32, f32, f32) {
         ((color >> 8) & 0xFF) as f32,
         (color & 0xFF) as f32,
     )
-}
-
-/// How far a continuous corner reaches along each side, in radii.
-const CONTINUOUS_REACH: f32 = 1.528_665;
-/// Apple's three cubic Béziers for one continuous corner, in radii: from where it leaves the top
-/// edge to where it meets the side, `(distance from the side, distance from the top edge)`.
-const CONTINUOUS_CURVES: [[(f32, f32); 4]; 3] = [
-    [
-        (1.528_665, 0.0),
-        (1.088_493, 0.0),
-        (0.868_407, 0.0),
-        (0.631_494, 0.074_911),
-    ],
-    [
-        (0.631_494, 0.074_911),
-        (0.372_824, 0.169_060),
-        (0.169_060, 0.372_824),
-        (0.074_911, 0.631_494),
-    ],
-    [
-        (0.074_911, 0.631_494),
-        (0.0, 0.868_407),
-        (0.0, 1.088_493),
-        (0.0, 1.528_665),
-    ],
-];
-/// Points per Bézier in the table of a corner, and samples per side of a pixel's coverage.
-const CONTINUOUS_STEPS: usize = 64;
-const CONTINUOUS_SAMPLES: usize = 8;
-
-/// A rectangle with the Mac's continuous corners (SwiftUI's `.continuous` style, the shape of an
-/// app icon): a corner leaves each side 1.5287 radii from the vertex and eases round, flatter
-/// than a circular arc of the same radius.
-struct Continuous {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    reach: f32,
-    /// One corner as `(u, v)` points with `u` ascending: the distance from the side it
-    /// meets and from the top edge it leaves.
-    corner: Vec<(f32, f32)>,
-}
-
-impl Continuous {
-    fn new((x, y, w, h): (f32, f32, f32, f32), radius: f32) -> Self {
-        // A corner takes no more than half of the shorter side.
-        let radius = radius.min(w.min(h) / 2.0 / CONTINUOUS_REACH).max(0.0);
-        let mut corner = Vec::with_capacity(CONTINUOUS_CURVES.len() * CONTINUOUS_STEPS + 1);
-        for (index, curve) in CONTINUOUS_CURVES.iter().enumerate() {
-            // Each curve starts where the one before it ended.
-            let first = usize::from(index > 0);
-            for step in first..=CONTINUOUS_STEPS {
-                let t = step as f32 / CONTINUOUS_STEPS as f32;
-                let k = 1.0 - t;
-                let at = |a: f32, b: f32, c: f32, d: f32| {
-                    a * k * k * k + 3.0 * b * k * k * t + 3.0 * c * k * t * t + d * t * t * t
-                };
-                let [p0, p1, p2, p3] = *curve;
-                corner.push((
-                    at(p0.0, p1.0, p2.0, p3.0) * radius,
-                    at(p0.1, p1.1, p2.1, p3.1) * radius,
-                ));
-            }
-        }
-        corner.reverse();
-        Self {
-            x,
-            y,
-            w,
-            h,
-            reach: CONTINUOUS_REACH * radius,
-            corner,
-        }
-    }
-
-    /// Whether the point is inside the shape.
-    fn contains(&self, sx: f32, sy: f32) -> bool {
-        let u = (sx - self.x).min(self.x + self.w - sx);
-        let v = (sy - self.y).min(self.y + self.h - sy);
-        if u < 0.0 || v < 0.0 {
-            return false;
-        }
-        if u >= self.reach || v >= self.reach {
-            return true;
-        }
-        // In a corner: below the curve's height at the point's distance from the side.
-        let at = self.corner.partition_point(|&(along, _)| along < u);
-        let (u1, v1) = self.corner[at.min(self.corner.len() - 1)];
-        let (u0, v0) = self.corner[at.saturating_sub(1)];
-        let edge = if u1 > u0 {
-            v0 + (v1 - v0) * (u - u0) / (u1 - u0)
-        } else {
-            v1
-        };
-        v >= edge
-    }
-
-    /// The share of pixel `(px, py)` the shape covers.
-    fn coverage(&self, px: usize, py: usize) -> f32 {
-        let (x0, y0) = (px as f32, py as f32);
-        let across = (x0 - self.x).min(self.x + self.w - x0 - 1.0);
-        let down = (y0 - self.y).min(self.y + self.h - y0 - 1.0);
-        // Well inside: past the corners on one axis.
-        if across >= 0.0 && down >= 0.0 && (across >= self.reach || down >= self.reach) {
-            return 1.0;
-        }
-        let corners = [
-            (x0, y0),
-            (x0 + 1.0, y0),
-            (x0, y0 + 1.0),
-            (x0 + 1.0, y0 + 1.0),
-        ];
-        let inside = corners
-            .iter()
-            .filter(|&&(cx, cy)| self.contains(cx, cy))
-            .count();
-        match inside {
-            4 => 1.0,
-            0 => 0.0,
-            _ => {
-                let n = CONTINUOUS_SAMPLES;
-                let mut hits = 0u32;
-                for j in 0..n {
-                    for i in 0..n {
-                        let sx = x0 + (i as f32 + 0.5) / n as f32;
-                        let sy = y0 + (j as f32 + 0.5) / n as f32;
-                        if self.contains(sx, sy) {
-                            hits += 1;
-                        }
-                    }
-                }
-                hits as f32 / (n * n) as f32
-            }
-        }
-    }
 }
 
 impl Canvas {
@@ -243,14 +109,14 @@ impl Canvas {
         alpha: f32,
     ) {
         let (x, y, w, h) = rect;
-        let shape = Continuous::new(rect, radius);
+        let shape = Squircle::new(rect, radius);
         let x0 = x.floor().max(0.0) as usize;
         let y0 = y.floor().max(0.0) as usize;
         let x1 = ((x + w).ceil().max(0.0) as usize).min(self.width);
         let y1 = ((y + h).ceil().max(0.0) as usize).min(self.height);
         for py in y0..y1 {
             for px in x0..x1 {
-                self.blend(px, py, color, shape.coverage(px, py) * alpha);
+                self.blend(px, py, color, shape.coverage(px as i32, py as i32) * alpha);
             }
         }
     }
@@ -266,7 +132,7 @@ impl Canvas {
         alpha: f32,
     ) {
         let (x, y, w, h) = rect;
-        let clip = Continuous::new(shape, radius);
+        let clip = Squircle::new(shape, radius);
         let x0 = x.floor().max(0.0) as usize;
         let y0 = y.floor().max(0.0) as usize;
         let x1 = ((x + w).ceil().max(0.0) as usize).min(self.width);
@@ -279,7 +145,7 @@ impl Canvas {
                     px,
                     py,
                     color,
-                    rows * columns * clip.coverage(px, py) * alpha,
+                    rows * columns * clip.coverage(px as i32, py as i32) * alpha,
                 );
             }
         }
@@ -297,8 +163,8 @@ impl Canvas {
         alpha: f32,
     ) {
         let (x, y, w, h) = rect;
-        let outer = Continuous::new(rect, radius);
-        let inner = Continuous::new(
+        let outer = Squircle::new(rect, radius);
+        let inner = Squircle::new(
             (x + width, y + width, w - 2.0 * width, h - 2.0 * width),
             radius - width,
         );
@@ -308,7 +174,9 @@ impl Canvas {
         let y1 = ((y + h).ceil().max(0.0) as usize).min(self.height);
         for py in y0..y1 {
             for px in x0..x1 {
-                let ring = (outer.coverage(px, py) - inner.coverage(px, py)).max(0.0);
+                let ring = (outer.coverage(px as i32, py as i32)
+                    - inner.coverage(px as i32, py as i32))
+                .max(0.0);
                 self.blend(px, py, color, ring * alpha);
             }
         }
@@ -662,12 +530,37 @@ impl Canvas {
 
     /// Composites a text mask with its top-left corner at `(x, y)`.
     pub fn draw_mask(&mut self, mask: &Mask, x: i32, y: i32, color: Rgb, alpha: f32) {
+        self.draw_mask_columns(mask, mask.width, (x, y), color, alpha);
+    }
+
+    /// Composites a text mask from `x`, centred on `mid_y`, cut off after `room` pixels.
+    pub fn draw_mask_in_room(
+        &mut self,
+        mask: &Mask,
+        (x, mid_y): (f32, f32),
+        room: f32,
+        color: Rgb,
+        alpha: f32,
+    ) {
+        let columns = mask.width.min(room.max(0.0) as usize);
+        let y = (mid_y - mask.height as f32 / 2.0).round() as i32;
+        self.draw_mask_columns(mask, columns, (x.round() as i32, y), color, alpha);
+    }
+
+    fn draw_mask_columns(
+        &mut self,
+        mask: &Mask,
+        columns: usize,
+        (x, y): (i32, i32),
+        color: Rgb,
+        alpha: f32,
+    ) {
         for row in 0..mask.height {
             let py = y + row as i32;
             if py < 0 {
                 continue;
             }
-            for column in 0..mask.width {
+            for column in 0..columns {
                 let px = x + column as i32;
                 if px < 0 {
                     continue;
@@ -683,5 +576,23 @@ impl Canvas {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_wider_than_its_room_is_cut_and_stays_centred() {
+        let mask = Mask {
+            width: 3,
+            height: 2,
+            coverage: vec![255; 6],
+        };
+        let mut canvas = Canvas::new(4, 4);
+        canvas.draw_mask_in_room(&mask, (0.0, 2.0), 2.0, 0xFF_FFFF, 1.0);
+        let lit: Vec<usize> = (0..16).filter(|&i| canvas.pixels[i] != 0).collect();
+        assert_eq!(lit, [4, 5, 8, 9]);
     }
 }

@@ -70,7 +70,15 @@ export function buildHeaderProps(params: BuildHeaderPropsParams): AppShellHeader
 
 export function buildConnectionLabel(config: { url: string } | null): string {
   if (!config) return "disconnected";
-  const host = config.url.replace(/^https?:\/\//, "").split(":")[0];
-  if (host === "127.0.0.1" || host === "localhost") return "local engine";
+  // The host as `fetch` reads it: in `http://localhost:80@evil.example` it is `evil.example`.
+  let host = "";
+  try {
+    const url = new URL(config.url);
+    if (url.protocol === "http:" || url.protocol === "https:") host = url.hostname.replace(/\.$/, "");
+  } catch {
+    // Not a URL: never reported as local.
+  }
+  if (!host) return "unreadable address";
+  if (host === "127.0.0.1" || host === "localhost" || host === "[::1]") return "local engine";
   return host;
 }

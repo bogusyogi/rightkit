@@ -124,6 +124,8 @@ pub(crate) fn mcp_server_json(
     trust: Option<&rightkit_mcp::agent_mcp::McpTrustPolicy>,
     channel_permissions: Option<&rightkit_mcp::agent_mcp::McpChannelPermissions>,
 ) -> serde_json::Value {
+    // A saved `local_dev` is checked again: it trusts only a server on this machine.
+    let trust = trust.filter(|saved| !is_stale_local_dev(saved, config));
     let inferred = trust.is_none();
     let trust = trust.cloned().unwrap_or_else(|| inferred_mcp_trust(config));
     let config_view = redact_http_authorization(config);
@@ -221,14 +223,50 @@ fn inferred_mcp_trust(
     }
 }
 
+/// A saved `local_dev` entry for an HTTP or SSE server whose URL is not loopback.
+fn is_stale_local_dev(
+    saved: &rightkit_mcp::agent_mcp::McpTrustPolicy,
+    config: &rightkit_mcp::agent_mcp::McpServerConfig,
+) -> bool {
+    let url = match config {
+        rightkit_mcp::agent_mcp::McpServerConfig::Http(c) => &c.url,
+        rightkit_mcp::agent_mcp::McpServerConfig::Sse(c) => &c.url,
+        rightkit_mcp::agent_mcp::McpServerConfig::Stdio(_) => return false,
+    };
+    saved.preset.trim().eq_ignore_ascii_case("local_dev") && !is_local_mcp_url(url)
+}
+
 fn is_local_mcp_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("http://127.0.0.1")
-        || lower.starts_with("http://localhost")
-        || lower.starts_with("http://[::1]")
-        || lower.starts_with("https://127.0.0.1")
-        || lower.starts_with("https://localhost")
-        || lower.starts_with("https://[::1]")
+    url::Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    })
+}
+
+#[cfg(test)]
+mod local_url_tests {
+    use super::is_local_mcp_url;
+
+    #[test]
+    fn only_a_loopback_host_is_local() {
+        for url in [
+            "http://localhost:8000/mcp",
+            "https://127.0.0.1",
+            "http://[::1]:1/",
+        ] {
+            assert!(is_local_mcp_url(url), "{url}");
+        }
+        for url in [
+            "https://localhost.evil.example/mcp",
+            "http://127.0.0.1.evil.example",
+            "http://localhost:80@evil.example/",
+            "ftp://localhost/",
+        ] {
+            assert!(!is_local_mcp_url(url), "{url}");
+        }
+    }
 }
 
 fn normalize_mcp_trust_preset(preset: &str) -> Option<String> {
@@ -365,11 +403,7 @@ pub(crate) async fn mcp_transport_from_config(
             let oauth = rightkit_mcp::agent_mcp::McpOAuthCredentialStore::get(name)
                 .ok()
                 .flatten()
-                .filter(|stored| {
-                    stored.token_type.eq_ignore_ascii_case("bearer")
-                        && stored.issued_for_server(&c.url)
-                })
-                .map(|stored| stored.access_token);
+                .and_then(|stored| stored.bearer_for_server(&c.url));
             // An unresolvable credential becomes a transport that fails with the
             // message, so the probe reports it instead of calling unauthenticated.
             let transport = match rightkit_mcp::agent_mcp::resolve_http_bearer_with_command(

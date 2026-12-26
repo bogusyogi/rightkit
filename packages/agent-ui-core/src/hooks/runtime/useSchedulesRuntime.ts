@@ -12,6 +12,7 @@ import {
 } from "../../lib/daemon.js";
 import type {
   DaemonConfig,
+  RecipeScheduleDraft,
   ScheduleAdminAuditEvent,
   ScheduleRow,
   ScheduleWriteRequest,
@@ -35,6 +36,29 @@ export interface ScheduleDraft {
   deliveryAllowPrivateNetwork: boolean;
   paused: boolean;
   maxRuntimeSeconds: string;
+}
+
+/** Where a finished run can be delivered. A draft may also say "none". */
+export const SCHEDULE_DELIVERY_KINDS: readonly Exclude<RecipeScheduleDraft["deliveryKind"], "none">[] = [
+  "desktop_notification",
+  "file_artifact",
+  "session_message",
+  "webhook",
+  "ntfy",
+  "telegram_chat",
+];
+
+export function toScheduleMode(value: string | null | undefined): ScheduleDraft["mode"] {
+  return value === "scriptOnly" ? "scriptOnly" : "agent";
+}
+
+/** The delivery target and private-network fields mean something only when the run is delivered. */
+export function scheduleIsDelivered(draft: Pick<ScheduleDraft, "deliveryKind">): boolean {
+  return draft.deliveryKind !== "none";
+}
+
+export function scheduleHasMaxRuntime(draft: Pick<ScheduleDraft, "mode">): boolean {
+  return draft.mode === "scriptOnly";
 }
 
 const DEFAULT_SCHEDULE_DRAFT: ScheduleDraft = {
@@ -116,7 +140,7 @@ export function useSchedulesRuntime({
       cronExpr: schedule.cronExpr,
       prompt: schedule.prompt,
       timeZone: schedule.timeZone || "UTC",
-      mode: schedule.mode === "scriptOnly" ? "scriptOnly" : "agent",
+      mode: toScheduleMode(schedule.mode),
       workdir: schedule.workdir || "",
       toolset: schedule.toolset || "",
       executionBackend: schedule.executionBackend || "local",
@@ -143,16 +167,15 @@ export function useSchedulesRuntime({
       onStatus("A schedule needs a cron expression and a prompt.");
       return;
     }
-    const delivery =
-      scheduleDraft.deliveryKind === "none"
-        ? []
-        : [
-            {
-              kind: scheduleDraft.deliveryKind,
-              target: scheduleDraft.deliveryTarget.trim() || undefined,
-              allowPrivateNetwork: scheduleDraft.deliveryAllowPrivateNetwork,
-            },
-          ];
+    const delivery = scheduleIsDelivered(scheduleDraft)
+      ? [
+          {
+            kind: scheduleDraft.deliveryKind,
+            target: scheduleDraft.deliveryTarget.trim() || undefined,
+            allowPrivateNetwork: scheduleDraft.deliveryAllowPrivateNetwork,
+          },
+        ]
+      : [];
     const parsedMaxRuntime = scheduleDraft.maxRuntimeSeconds.trim()
       ? parseInt(scheduleDraft.maxRuntimeSeconds.trim(), 10)
       : undefined;

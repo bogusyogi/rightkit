@@ -1,11 +1,17 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- `shell::IMAGE_HOSTS`; mail fields are always redacted from logs; `SettingsConfig` no longer takes size limits.
+- **Breaking:** `UpdateConfig` is the product key alone; the check hosts, artifact hosts and path come from the suite API contract. `shell::update_check_hosts` is re-exported for an app to check its updater endpoint. Not compiled.
+- Fix: the native updater accepted only the key in `plugins.updater.pubkey`, so a release signed by a rotated suite key would not verify. It now accepts the keys the suite contract lists, and refuses a release whose key is not listed even when `pubkey` names it. Not compiled.
+- Added: the command `merge_contacts`. Not compiled. (audit 029-1)
+- Fix: the shell shows the main window at start. It is created hidden and nothing showed it. A login start (`--background`) and a hidden QA session still keep it hidden. (bogusyogi/mailright#81)
+- Add `shell::startup::newest_work`, the newest unsent work in a copy of the data folder, moved from MailRight. (bogusyogi/mailright#81)
 - **Breaking:** the shell plugin and its policy (webview hardening, suspend delay, close to tray, quit drain, stall and idle log lines, menu clicks) and the list of preference keys belong to this crate, moved from MailRight. `ShellConfig` has `app_name`, `tray` and `menu` (`MenuConfig`) instead of `shell_plugin`, `SettingsConfig` has no `keys`, and `PreferenceKey`, `PreferenceKind`, `hold_external_links` and `reveal_on_menu` are no longer public. (bogusyogi/mailright#81)
 
 - Security: `scan_file` refuses a network or device path from its text, before the disk is asked, unless it is written below a Downloads folder that is itself on a share.
 - **Breaking:** requires `rightkit-mail-engine` 0.2; the host registers itself on that crate, so it must use the same version.
-- Requires `rightkit-tauri-shell` =0.8.23.
+- Requires `rightkit-tauri-shell` =0.8.24.
 
 ## 0.2.3
 

@@ -36,16 +36,18 @@ use crate::models::{ModelCatalog, SpecViolation};
 pub const DEFAULT_CONSUMER: &str = "rightkit";
 /// `generate` error codes that mean no job was created and retrying the same
 /// request cannot help.
-const PERMANENT_GENERATE_ERRORS: [&str; 8] = [
+const PERMANENT_GENERATE_ERRORS: [&str; 6] = [
     "invalid_input",
     "invalid_request",
     "bad_input",
     "unknown_provider",
     "unknown_model",
-    "no_credentials",
-    "spend_cap",
     "unknown_command",
 ];
+/// `generate` error codes that mean no job was created and that the user can put right: a key is
+/// stored, the limit is raised. The request is journaled as failed, so `recover` never spends on
+/// its own, and submitting it again asks the engine again.
+const USER_FIXABLE_GENERATE_ERRORS: [&str; 2] = ["no_credentials", "spend_cap"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Submission {
@@ -71,6 +73,16 @@ impl Default for WaitOptions {
             cancel: None,
         }
     }
+}
+
+/// What [`Orchestrator::cancel_job`] did.
+#[derive(Debug)]
+pub enum JobCancel {
+    /// The engine took the request; the job's status word.
+    Requested(String),
+    /// The engine has no `job.cancel`.
+    Unsupported,
+    Failed(Error),
 }
 
 pub struct Orchestrator<R: Runner> {
@@ -132,15 +144,7 @@ impl<R: Runner> Orchestrator<R> {
         if let Some(c) = self.catalog.get() {
             return Ok(c);
         }
-        let structured = self
-            .ensure_ready()?
-            .capability("models.durations")
-            .is_some_and(|v| v >= 1);
-        let c = if structured {
-            self.client.models_structured()?
-        } else {
-            self.client.models()?
-        };
+        let c = self.client.catalog()?;
         Ok(self.catalog.get_or_init(|| c))
     }
 
@@ -263,11 +267,14 @@ impl<R: Runner> Orchestrator<R> {
         }
         if entry.state == RequestState::Failed {
             let e = entry.error.clone().unwrap_or(Value::Null);
-            return Err(Error::RequestFailed {
-                request_id: rid.clone(),
-                code: e["code"].as_str().unwrap_or("unknown").into(),
-                message: e["message"].as_str().unwrap_or("").into(),
-            });
+            let code = e["code"].as_str().unwrap_or("unknown");
+            if !USER_FIXABLE_GENERATE_ERRORS.contains(&code) {
+                return Err(Error::RequestFailed {
+                    request_id: rid.clone(),
+                    code: code.into(),
+                    message: e["message"].as_str().unwrap_or("").into(),
+                });
+            }
         }
         if lookup_first {
             if let Some(job) = self.find_job(rid)? {
@@ -278,6 +285,19 @@ impl<R: Runner> Orchestrator<R> {
                     deduplicated: true,
                 });
             }
+        }
+        if entry.state == RequestState::Failed {
+            // Pending again before the engine is asked: when the answer is lost, `recover` must
+            // find the job this call may have bought.
+            self.journal.update(|d| {
+                if let Some(e) = d.requests.get_mut(rid) {
+                    if e.job_id.is_none() {
+                        e.state = RequestState::Pending;
+                        e.error = None;
+                    }
+                }
+                Ok(())
+            })?;
         }
         let spec = GenerateSpec {
             kind: entry.kind,
@@ -327,7 +347,8 @@ impl<R: Runner> Orchestrator<R> {
                 })
             }
             Err(Error::Engine { code, message })
-                if PERMANENT_GENERATE_ERRORS.contains(&code.as_str()) =>
+                if PERMANENT_GENERATE_ERRORS.contains(&code.as_str())
+                    || USER_FIXABLE_GENERATE_ERRORS.contains(&code.as_str()) =>
             {
                 let err = json!({"code": code, "message": message});
                 self.journal.update(|d| {
@@ -472,7 +493,8 @@ impl<R: Runner> Orchestrator<R> {
     }
 
     /// Import an output bundle without acknowledging it to the generation engine yet.
-    /// Call `ack_imports` only after the caller has validated and committed its
+    /// New imports are held: [`Self::flush_acks`] leaves them alone and recovery commits
+    /// them. Call `ack_imports` only after the caller has validated and committed its
     /// own project state.
     pub fn import_unacked(&self, request_id: &str) -> Result<Vec<ImportRecord>> {
         let entry = self.request(request_id)?;
@@ -484,6 +506,14 @@ impl<R: Runner> Orchestrator<R> {
 
     /// Acknowledge a previously imported bundle after its consumer committed it.
     pub fn ack_imports(&self, records: Vec<ImportRecord>) -> Result<Vec<ImportRecord>> {
+        if !records.is_empty() {
+            self.journal.update(|d| {
+                for r in &records {
+                    d.held.remove(&import_key(&r.job_id, &r.asset_id));
+                }
+                Ok(())
+            })?;
+        }
         records
             .into_iter()
             .map(|rec| self.settle_ack(rec))
@@ -648,6 +678,14 @@ impl<R: Runner> Orchestrator<R> {
             acked: false,
         };
         let stored = self.journal.update(|d| {
+            // Only a new result is held: copying a recorded one again changes nothing about
+            // whether its consumer committed it.
+            if d.imports
+                .get(&key)
+                .is_none_or(|old| old.sha256 != record.sha256)
+            {
+                d.held.insert(key.clone());
+            }
             let rec = match d.imports.get(&key) {
                 Some(old) if old.sha256 == record.sha256 => ImportRecord {
                     acked: old.acked,
@@ -829,16 +867,47 @@ impl<R: Runner> Orchestrator<R> {
         })
     }
 
-    /// Retry acks for imports recorded without one. Returns how many succeeded.
+    /// Retry acks for committed imports recorded without one. Held imports are left
+    /// unacknowledged. Returns how many succeeded.
     pub fn flush_acks(&self) -> Result<usize> {
         self.ensure_ready()?;
+        let journal = self.journal.read()?;
         let mut n = 0;
-        for rec in self.imports()?.into_iter().filter(|r| !r.acked) {
+        for (key, rec) in journal.imports {
+            if rec.acked || journal.held.contains(&key) {
+                continue;
+            }
             if self.settle_ack(rec)?.acked {
                 n += 1;
             }
         }
         Ok(n)
+    }
+
+    /// Copy an imported asset back from the engine's library. The result is the record as it
+    /// stands afterwards; a result the engine cleaned keeps the recorded one.
+    pub fn refetch(&self, rec: &ImportRecord) -> Result<ImportRecord> {
+        let records = self.import_job_unacked(&rec.job_id, rec.request_id.as_deref(), rec.kind)?;
+        // Acks what is committed, this asset included; a held one stays held.
+        let _ = self.flush_acks();
+        Ok(records
+            .into_iter()
+            .find(|r| r.asset_id == rec.asset_id)
+            .unwrap_or_else(|| rec.clone()))
+    }
+
+    /// Ask the engine to stop a job, when it can (capability `job.cancel`).
+    pub fn cancel_job(&self, job_id: &str) -> JobCancel {
+        let can = self
+            .ensure_ready()
+            .is_ok_and(|i| i.capability("job.cancel").is_some_and(|v| v >= 1));
+        if !can {
+            return JobCancel::Unsupported;
+        }
+        match self.client.job_cancel(job_id) {
+            Ok(r) => JobCancel::Requested(r.status),
+            Err(e) => JobCancel::Failed(e),
+        }
     }
 
     /// Submit, wait, import: one call for a host prompt.

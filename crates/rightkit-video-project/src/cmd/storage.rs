@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use crate::ProjectError;
 
 use crate::engine::{bad, io_err, thumb_cache_root};
+use crate::project::default_project_home;
 use rightkit_engine_host::env::Env;
 
 /// One cache directory in scope, in report order.
@@ -186,21 +187,14 @@ pub fn m_storage_status(
     }))
 }
 
-/// `~/Movies/<product>` on macOS, `%USERPROFILE%\Videos\<product>` on Windows.
-// See docs/rightkit-exceptions/M6.md#b2: user content stays outside app data.
+/// [`default_project_home`] under the engine's user home.
 pub fn default_project_root(env: &Env, product_folder: &str) -> Result<PathBuf, ProjectError> {
     let home = env
         .home
         .as_deref()
         .filter(|home| home.is_absolute())
         .ok_or_else(|| bad("no absolute user home resolved for the default project folder"))?;
-    Ok(home
-        .join(if env.os == "windows" {
-            "Videos"
-        } else {
-            "Movies"
-        })
-        .join(product_folder))
+    Ok(default_project_home(&env.os, home, product_folder))
 }
 
 pub fn m_storage_clear(params: &Value, env: &Env, dry_run: bool) -> Result<Value, ProjectError> {

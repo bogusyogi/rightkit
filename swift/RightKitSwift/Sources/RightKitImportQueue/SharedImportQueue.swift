@@ -60,18 +60,25 @@ public struct SharedImportQueue: Sendable {
         }
     }
 
-    /// Hands every queued item to the app, oldest first. An item is acknowledged only after its handler
-    /// returned, so a crash mid-drain replays it instead of losing it. A staged file is removed once taken.
-    public func drain(file: (_ url: URL, _ originalName: String) -> Void, text: (String) -> Void) {
+    /// Hands every queued item to the app, oldest first. A handler returns true once the app has stored
+    /// the item. Only then is the item acknowledged and its staged file removed, so a failure or a crash
+    /// mid-drain replays it instead of losing it. An item whose staged file is gone is acknowledged too.
+    public func drain(file: (_ url: URL, _ originalName: String) -> Bool, text: (String) -> Bool) {
         guard let items = try? pending() else { return }
         for payload in items {
+            var taken = true
             if let url = payload.fileURL.flatMap(URL.init(string:)) {
-                file(url, payload.originalName ?? url.lastPathComponent)
-                try? FileManager.default.removeItem(at: url)
+                taken = file(url, payload.originalName ?? url.lastPathComponent)
+                    || !FileManager.default.fileExists(atPath: url.path)
+                if taken { try? FileManager.default.removeItem(at: url) }
             } else if let body = payload.text {
-                text(body)
+                taken = text(body)
             }
-            try? acknowledge(payload.id)
+            if taken {
+                try? acknowledge(payload.id)
+            } else {
+                try? markFailed(payload.id, error: QueueError.writeFailed)
+            }
         }
     }
 

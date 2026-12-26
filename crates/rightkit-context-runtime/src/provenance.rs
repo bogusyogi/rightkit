@@ -104,23 +104,16 @@ pub enum ProvenanceError {
 /// Longest a provenance git call may run before it is killed.
 const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Default git invocation used in production. Uses `git` from `$PATH`,
-/// sets `GIT_TERMINAL_PROMPT=0` so a credential or editor prompt can
-/// never block the runtime, and routes stderr through so the caller can
-/// surface it.
+/// Default git invocation used in production: a read that can start no
+/// program the workspace's config names. Routes stderr through so the
+/// caller can surface it.
 fn default_git_command(workspace: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = rightkit_child_process::OwnedCommand::new("git");
-    command
-        .command_mut()
-        .args(args)
-        .current_dir(workspace)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0");
     // The owner's bounded run: deadline with a tree kill, 16 MiB kept per stream, stdin closed.
-    let options = rightkit_child_process::RunOptions::new(GIT_TIMEOUT)
+    let options = rightkit_child_process::CaptureOptions::new()
+        .timeout(GIT_TIMEOUT)
         .stdout_cap(16 * 1024 * 1024)
         .stderr_cap(16 * 1024 * 1024);
-    let output = rightkit_child_process::run_command(command, None, &options)
+    let output = rightkit_child_process::run_git_read(workspace, args, &options)
         .map_err(|error| format!("spawn git: {error}"))?;
     if output.timed_out {
         return Err(format!(

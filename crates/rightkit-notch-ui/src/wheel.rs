@@ -309,6 +309,94 @@ pub fn circle(cx: f32, cy: f32, radius: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// What a built-in tool depends on; [`ToolNeed::of`] says which tool is which.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolNeed {
+    /// A screen capture, taken through the capture keys' thread.
+    Capture,
+    /// The clipboard history.
+    Clipboard,
+    Launcher,
+    /// The launcher's notes.
+    Notes,
+    Nothing,
+}
+
+impl ToolNeed {
+    /// What the built-in tool `id` depends on.
+    pub fn of(id: &str) -> Self {
+        match id {
+            "snip" | "screen" | "window" => Self::Capture,
+            "clip" => Self::Clipboard,
+            "launcher" => Self::Launcher,
+            "notes" => Self::Notes,
+            _ => Self::Nothing,
+        }
+    }
+}
+
+/// The tools a card lists out of `tools` (id and the host's own row): those switched `on` and
+/// offered, each with whether its button can be pressed.
+pub fn card_tools<T>(
+    tools: impl IntoIterator<Item = (&'static str, T)>,
+    on: impl Fn(&str) -> bool,
+    switches: impl Fn(ToolNeed) -> ToolSwitches,
+) -> Vec<(T, bool)> {
+    tools
+        .into_iter()
+        .filter_map(|(id, row)| {
+            let need = ToolNeed::of(id);
+            let switches = switches(need);
+            (on(id) && switches.listed(need)).then(|| (row, switches.pressable(need)))
+        })
+        .collect()
+}
+
+/// The host's switches that decide which tools are offered and which work.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToolSwitches {
+    /// The capture keys are on and their thread runs.
+    pub capture: bool,
+    /// Clipboard history is on.
+    pub clipboard_history: bool,
+    /// Some view of the history can open.
+    pub clipboard_view: bool,
+    pub launcher: bool,
+    pub notes: bool,
+}
+
+impl ToolSwitches {
+    /// Whether a tool is offered at all.
+    pub fn listed(&self, need: ToolNeed) -> bool {
+        match need {
+            ToolNeed::Clipboard => self.clipboard_history,
+            ToolNeed::Launcher => self.launcher,
+            ToolNeed::Notes => self.launcher && self.notes,
+            ToolNeed::Capture | ToolNeed::Nothing => true,
+        }
+    }
+
+    /// Whether an offered tool can be used now.
+    pub fn enabled(&self, need: ToolNeed) -> bool {
+        match need {
+            ToolNeed::Capture => self.capture,
+            ToolNeed::Clipboard => self.clipboard_view,
+            ToolNeed::Launcher | ToolNeed::Notes | ToolNeed::Nothing => true,
+        }
+    }
+
+    /// Whether a tool's button on a card can be pressed: only the clipboard's is held back, since
+    /// a capture asked for by a click does not need the capture keys.
+    pub fn pressable(&self, need: ToolNeed) -> bool {
+        need != ToolNeed::Clipboard || self.clipboard_view
+    }
+
+    /// Whether the wheel shows its clipboard ring, when the person wants one.
+    pub fn ring_shown(&self, wanted: bool) -> bool {
+        wanted && self.enabled(ToolNeed::Clipboard)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +405,20 @@ mod tests {
         count: 4,
         reach: 0.0,
     };
+
+    #[test]
+    fn a_card_lists_the_tools_on_and_offered_and_holds_back_only_the_clipboard() {
+        let tools = ["snip", "lock", "clip", "notes"].map(|id| (id, id));
+        let switches = |_| ToolSwitches {
+            clipboard_history: true,
+            ..ToolSwitches::default()
+        };
+        let listed = card_tools(tools, |id| id != "lock", switches);
+        assert_eq!(listed, [("snip", true), ("clip", false)]);
+        assert_eq!(ToolNeed::of("window"), ToolNeed::Capture);
+        assert_eq!(ToolNeed::of("launcher"), ToolNeed::Launcher);
+        assert_eq!(ToolNeed::of("lock"), ToolNeed::Nothing);
+    }
 
     #[test]
     fn the_first_segment_is_centred_at_the_top() {

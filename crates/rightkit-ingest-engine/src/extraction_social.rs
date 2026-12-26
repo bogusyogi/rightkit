@@ -567,12 +567,8 @@ fn process_tiktok_slideshow(
         "tiktok-{}",
         tiktok_post_id(&job.input).unwrap_or_else(|| job.id.clone())
     ));
-    if slide_dir.exists() {
-        remove_dir_all_retrying(&slide_dir).map_err(|e| ExtractionError::other(e.to_string()))?;
-    }
-    std::fs::create_dir_all(&slide_dir).map_err(|e| ExtractionError::other(e.to_string()))?;
-    // Removes the slide folder on any cancel or failure below; kept on success.
-    let slide_guard = SlideDirGuard::new(slide_dir.clone());
+    // A cancel or failure below leaves the slides an earlier run saved.
+    let folder = SlideFolder::create(&slide_dir).map_err(folder_error)?;
 
     emit(
         sink,
@@ -587,7 +583,7 @@ fn process_tiktok_slideshow(
         if cancel_token.load(Ordering::SeqCst) {
             return Err(ExtractionError::cancelled());
         }
-        let dest_base = slide_dir.join(format!("slide_{:02}", i + 1));
+        let dest_base = folder.path().join(format!("slide_{:02}", i + 1));
         // Extension comes from the response Content-Type, not the URL —
         // signed CDN paths carry no reliable suffix.
         match download_slide_image(&crate::public_web::EnginePublicWeb, url, &dest_base) {
@@ -624,19 +620,20 @@ fn process_tiktok_slideshow(
             crate::text().jobs.slideshow_downloads_failed,
         ));
     }
-    // #248: an images job saves the files and stops: no OCR. It must hold
-    // every image of the post, so a partial download fails the job.
+    // An images job must hold every image of the post, and no job may replace a folder saved
+    // earlier with an incomplete one.
+    let expected = show.images.len().min(MAX_SLIDES);
+    if slides.len() < expected && (wants_images(job) || slide_dir.exists()) {
+        return Err(ExtractionError::other(
+            crate::text()
+                .jobs
+                .slideshow_incomplete
+                .replace("{saved}", &slides.len().to_string())
+                .replace("{images}", &expected.to_string()),
+        ));
+    }
+    // #248: an images job saves the files and stops: no OCR.
     if wants_images(job) {
-        let expected = show.images.len().min(MAX_SLIDES);
-        if slides.len() < expected {
-            return Err(ExtractionError::other(
-                crate::text()
-                    .jobs
-                    .slideshow_incomplete
-                    .replace("{saved}", &slides.len().to_string())
-                    .replace("{images}", &expected.to_string()),
-            ));
-        }
         emit(
             sink,
             &job.id,
@@ -645,16 +642,18 @@ fn process_tiktok_slideshow(
             Some(crate::text().jobs.stage_saving),
             EmitOpts::default(),
         );
+        let saved = folder.publish().map_err(folder_error)?;
+        let slides = saved.placed(&slides);
         let written = write_image_outputs(
             &out_dir,
             job,
             show.caption.as_deref(),
-            &slide_dir,
+            saved.dir(),
             &slides,
             &[],
         );
         if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-            slide_guard.keep();
+            saved.keep();
         }
         return written;
     }
@@ -703,16 +702,17 @@ fn process_tiktok_slideshow(
         Some(crate::text().jobs.stage_saving),
         EmitOpts::default(),
     );
+    let saved = folder.publish().map_err(folder_error)?;
     let written = write_carousel_outputs(
         &out_dir,
         job,
         show.caption.as_deref(),
         &text,
-        &slide_dir,
+        saved.dir(),
         entitlements,
     );
     if written.is_ok() && !cancel_token.load(Ordering::SeqCst) && !persist_gate_closed() {
-        slide_guard.keep();
+        saved.keep();
     }
     written
 }
@@ -752,11 +752,11 @@ pub(super) fn process_x_post_extract(
         Ok(mut extract) => {
             if let Some(html) = extract.html.as_deref() {
                 if let Some(post) = parse_x_post(html, &extract.metadata.url) {
+                    // A post is its author's words: the web page filters do not apply.
                     let text = compose_text(&post);
-                    let (pruned, fit) = apply_article_filters(&text);
                     extract.title = post.title.clone().or(extract.title);
-                    extract.text = pruned;
-                    extract.fit_text = Some(fit);
+                    extract.text = text.clone();
+                    extract.fit_text = Some(text);
                     return Ok(extract);
                 }
             }
@@ -854,11 +854,10 @@ fn scrape_x_post_with_profile(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_string);
-    let (pruned, fit) = apply_article_filters(&text);
     Ok(ArticleExtract {
         title,
-        text: pruned,
-        fit_text: Some(fit),
+        text: text.clone(),
+        fit_text: Some(text),
         source: ArticleSource::BrowserFallback,
         metadata: FetchMetadata {
             url: safe_url,

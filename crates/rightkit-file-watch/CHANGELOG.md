@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.7
+- **Not compiled:** on Linux one folder the user may not read ended the watch of the whole tree. Such a folder is now left out.
+
 ## 0.4.6
 
 - Additive, moved from a host: `one_file::OneFileWatch`, the change signal for one named file in a folder. Written, not compiled.

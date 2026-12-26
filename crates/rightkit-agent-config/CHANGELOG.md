@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (unpublished)
+
+- New `provider_declaration`: the types a provider extension declares, one copy for `rightkit-agent-plugins` and `rightkit-llm`. Not compiled.
 
 - Additive, moved from a host, not compiled: `fail_start_up`, `remove_inherited_request_dump` and `user_config_json`. (bogusyogi/coderight#567)
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.10
+- The candidate's catalog.
+- The embedded catalog has owners for `rightkit-stremio`, `rightkit-stream-server` and the current declarations.
+
 ## 0.4.9
 - Catalog owners for the Stream crates.
 

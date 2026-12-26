@@ -1,12 +1,13 @@
 import Foundation
 import Observation
 import RightKitEngineClient
+import RightKitHub
 
 @MainActor
 @Observable
 public final class OverviewModel {
     private let engine: any EngineClient
-    private let notch: any MonitorNotchSource
+    private let notch: any HubNotchBridge
     private let describeError: @Sendable (any Error) -> String
     private let history = MonMetricsStore()
 
@@ -20,7 +21,7 @@ public final class OverviewModel {
     public private(set) var notchRead = false
     public private(set) var liveError: String?
 
-    public init(engine: any EngineClient, notch: any MonitorNotchSource, describeError: @escaping @Sendable (any Error) -> String) {
+    public init(engine: any EngineClient, notch: any HubNotchBridge, describeError: @escaping @Sendable (any Error) -> String) {
         self.engine = engine
         self.notch = notch
         self.describeError = describeError

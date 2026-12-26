@@ -1,7 +1,11 @@
 # Changelog
 
 ## 0.4.0 (unpublished)
+- `app_targets`: the default terminal, opaque-host and macOS streaming lists, `macos_app_policy` and `with_defaults` for a host's additions. Moved from a host app. Additive. Not compiled.
+- Fix: voice key commands were labelled wrongly, because the result carried only the command's description. The `key_sequence` detail now lists the chords as `chords=a|b`. Not compiled.
 
+- Fix (Windows): fetching a selection for "summarize" emptied a clipboard it could not fully save, and lost what it held. It now leaves such a clipboard alone and finds no selection; a copy without text is also undone, and one the other program renders only when it is read is still restored over. Not compiled.
+- `DeliveryConfig::standard` and `StreamingConfig::STANDARD`: the bounds the dictation apps ship with. Moved from a host app. Additive. Written, not compiled.
 - **Breaking:** requires `rightkit-dictation-core` 0.4; its `RecordingContext` and `LastPasteCase` are in the public API.
 - Dependency requirements raised to the versions published with this release.
 

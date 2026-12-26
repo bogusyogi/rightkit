@@ -214,6 +214,8 @@ enum ProjectionRecord {
 /// local transport for the Beacon adapter; it is not a second proof store.
 pub struct AssuranceBroker {
     path: PathBuf,
+    /// The host's secret every ledger line is signed with; never in a workspace.
+    key: [u8; 32],
     contract: Option<TaskContract>,
     receipts: HashMap<String, ToolReceipt>,
 }
@@ -223,6 +225,7 @@ impl AssuranceBroker {
         let path = path.into();
         let mut broker = Self {
             path,
+            key: host_key()?,
             contract: None,
             receipts: HashMap::new(),
         };
@@ -459,7 +462,10 @@ impl AssuranceBroker {
                 }
             }
         }
-        let mut line = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+        let mut value = serde_json::to_value(record).map_err(std::io::Error::other)?;
+        let mac = line_mac(&self.key, &value)?;
+        value["mac"] = mac.into();
+        let mut line = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
         line.push(b'\n');
         rightkit_fs::append_record(&self.path, &line, rightkit_fs::AppendOptions::default())
             .map(|_| ())
@@ -470,16 +476,31 @@ impl AssuranceBroker {
         let Ok(body) = fs::read_to_string(&self.path) else {
             return Ok(());
         };
+        // Close off a torn last line, or the next record would be written onto its end.
+        if !body.is_empty() && !body.ends_with('\n') {
+            rightkit_fs::append_record(&self.path, b"\n", rightkit_fs::AppendOptions::default())
+                .map_err(std::io::Error::other)?;
+        }
         for line in body.lines().filter(|line| !line.trim().is_empty()) {
-            let record: ProjectionRecord =
-                serde_json::from_str(line).map_err(std::io::Error::other)?;
+            // Whoever can write the workspace can write this file: a line counts only with the
+            // host's signature, and one without it is passed over.
+            let Some(record) = signed_record(&self.key, line) else {
+                tracing::warn!(path = %self.path.display(), "a ledger line without the host's signature is ignored");
+                continue;
+            };
             match record {
                 ProjectionRecord::Task { contract } => {
                     self.contract = Some(contract);
                     self.receipts.clear();
                 }
                 ProjectionRecord::Receipt { receipt } => {
-                    self.receipts.insert(receipt.tool_call_id.clone(), receipt);
+                    if self
+                        .contract
+                        .as_ref()
+                        .is_some_and(|c| c.task_id == receipt.task_id)
+                    {
+                        self.receipts.insert(receipt.tool_call_id.clone(), receipt);
+                    }
                 }
                 ProjectionRecord::Close { .. } => {}
             }
@@ -506,6 +527,67 @@ impl GateDecision {
     }
 }
 
+/// The signature of a ledger line: over the record as written, without its `mac`.
+fn line_mac(key: &[u8; 32], record: &serde_json::Value) -> std::io::Result<String> {
+    let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+    Ok(rightkit_fs::digest::hex(&rightkit_crypto::hmac_sha256(
+        key, &bytes,
+    )))
+}
+
+fn signed_record(key: &[u8; 32], line: &str) -> Option<ProjectionRecord> {
+    let mut value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let mac = value.as_object_mut()?.remove("mac")?;
+    if mac.as_str()? != line_mac(key, &value).ok()? {
+        return None;
+    }
+    serde_json::from_value(value).ok()
+}
+
+/// The host's ledger secret, kept in its state folder outside every workspace and made on first
+/// use. Where it cannot be kept, one for this process: earlier proofs then no longer count.
+fn host_key() -> std::io::Result<[u8; 32]> {
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    if let Some(key) = KEY.get() {
+        return Ok(*key);
+    }
+    let mut fresh = [0u8; 32];
+    rightkit_crypto::random_fill(&mut fresh).map_err(std::io::Error::other)?;
+    let path = if cfg!(test) {
+        None
+    } else {
+        rightkit_agent_config::state_root().map(|root| root.join("assurance-broker.key"))
+    };
+    let key = match path {
+        Some(path) => stored_key(&path, fresh).unwrap_or_else(|error| {
+            tracing::warn!(%error, "the ledger key could not be kept");
+            fresh
+        }),
+        None => fresh,
+    };
+    Ok(*KEY.get_or_init(|| key))
+}
+
+/// The key in `path`: `fresh` written owner-only if there is none, else the one there.
+fn stored_key(path: &std::path::Path, fresh: [u8; 32]) -> std::io::Result<[u8; 32]> {
+    use std::io::Write as _;
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let options = rightkit_fs::AtomicWriteOptions {
+        private: true,
+        replace: rightkit_fs::ReplaceMode::NoReplace,
+        ..Default::default()
+    };
+    match rightkit_fs::atomic_write_with_options(path, options, |file| file.write_all(&fresh)) {
+        Ok(()) => Ok(fresh),
+        Err(rightkit_fs::FsError::AlreadyExists(_)) => fs::read(path)?
+            .try_into()
+            .map_err(|_| std::io::Error::other("the ledger key file is not 32 bytes")),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn digest(bytes: &[u8]) -> String {
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
     hasher.update(bytes);
@@ -518,4 +600,74 @@ fn now() -> String {
         .unwrap_or_default()
         .as_millis();
     format!("unix-ms:{millis}")
+}
+
+#[cfg(test)]
+mod forged_ledger_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_torn_off_does_not_take_the_next_one_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broker.jsonl");
+        let mut broker = AssuranceBroker::open(&path).unwrap();
+        broker
+            .begin_task("s", "first", "trace", "request", Vec::new(), Vec::new())
+            .unwrap();
+        rightkit_fs::append_record(
+            &path,
+            b"{\"kind\":\"rec",
+            rightkit_fs::AppendOptions::default(),
+        )
+        .unwrap();
+        let mut reread = AssuranceBroker::open(&path).unwrap();
+        reread
+            .begin_task("s", "second", "trace", "request", Vec::new(), Vec::new())
+            .unwrap();
+        let last = AssuranceBroker::open(&path).unwrap();
+        assert_eq!(last.contract().unwrap().task_id, "second");
+    }
+
+    #[test]
+    fn a_line_added_by_hand_with_a_fitting_hash_does_not_open_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broker.jsonl");
+        let mut broker = AssuranceBroker::open(&path).unwrap();
+        let criterion = CheckSpec {
+            criterion_id: "c1".into(),
+            critical: true,
+            evidence_class: "test".into(),
+            operation: "test".into(),
+            source_generation_required: false,
+            command_pattern_or_test_id: "t".into(),
+        };
+        broker
+            .begin_task("s", "task", "trace", "request", Vec::new(), vec![criterion])
+            .unwrap();
+        // Every value of the old receipt hash is public.
+        let hash = |text: &str| digest(text.as_bytes());
+        let issuer = host_issuer();
+        let capability = hash(&format!("{issuer}:tool-broker:v1"));
+        let (input, output) = (hash("in"), hash("out"));
+        let signature = hash(&format!("task/turn/call/{input}/{output}/0/{capability}"));
+        let receipt = serde_json::json!({ "kind": "receipt", "receipt": {
+            "schema": SCHEMA, "task_id": "task", "turn_id": "turn", "tool_call_id": "call",
+            "issuer_id": issuer, "issuer_capability_digest": capability, "tool_class": "shell",
+            "operation": "test", "scope": [], "input_digest": input, "output_digest": output,
+            "exit_status": 0, "started_at": "unix-ms:1", "completed_at": "unix-ms:2",
+            "source_generation_id": null, "signature_or_mac": signature,
+            "criterion_ids": ["c1"], "invalidated": false,
+        }});
+        let line = format!("{receipt}\n");
+        rightkit_fs::append_record(
+            &path,
+            line.as_bytes(),
+            rightkit_fs::AppendOptions::default(),
+        )
+        .unwrap();
+
+        let reread = AssuranceBroker::open(&path).unwrap();
+        assert!(reread.contract().is_some());
+        assert!(!reread.completion_gate().allowed);
+    }
 }

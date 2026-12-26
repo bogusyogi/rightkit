@@ -42,6 +42,6 @@ Human review is required for important transcripts, commands, and generated text
 
 We may limit or suspend a key, account, update channel, or network feature to investigate or stop a credible violation. Where reasonably possible, we will give notice and an opportunity to cure under the EULA. We may preserve and disclose information when reasonably necessary to comply with law or protect people, systems, Licensor, users, or third parties.
 
-Good-faith security research conducted within applicable law is not malicious use. Report a vulnerability privately to security@damnedventures.com and avoid privacy violations, service disruption, data destruction, social engineering, and public disclosure before a reasonable remediation period.
+Good-faith security research conducted within applicable law is not malicious use. Report a vulnerability privately to hello@orthiclabs.com and avoid privacy violations, service disruption, data destruction, social engineering, and public disclosure before a reasonable remediation period.
 
-Questions: legal@damnedventures.com
+Questions: hello@orthiclabs.com

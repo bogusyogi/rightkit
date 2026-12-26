@@ -15,9 +15,20 @@ public enum RightKitPasteKeystroke {
         _ = RightKitAXTrust.isTrusted(prompt: true)
     }
 
+    /// Runs `send` when this process may press keys. Otherwise asks for Accessibility once and runs
+    /// `leftOnClipboard`, so the host can say the text is there to paste by hand.
+    public static func sendOrAsk(_ send: () -> Void, leftOnClipboard: () -> Void) {
+        guard canSendKeys else {
+            askForAccessibilityOnce()
+            leftOnClipboard()
+            return
+        }
+        send()
+    }
+
     private static let activationSeconds: Double = 1.5
 
-    private final class ActivationWait {
+    @MainActor private final class ActivationWait {
         var observer: NSObjectProtocol?
         var deadline: DispatchWorkItem?
         var settled = false

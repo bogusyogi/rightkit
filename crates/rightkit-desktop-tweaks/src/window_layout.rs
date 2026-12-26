@@ -12,8 +12,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -166,6 +166,39 @@ impl Action {
         }
     }
 
+    /// The id of the group a settings list shows the action in.
+    pub fn group(self) -> &'static str {
+        match self {
+            Action::LeftHalf
+            | Action::RightHalf
+            | Action::TopHalf
+            | Action::BottomHalf
+            | Action::CenterHalf
+            | Action::TopLeft
+            | Action::TopRight
+            | Action::BottomLeft
+            | Action::BottomRight => "halvesAndQuarters",
+            Action::FirstThird
+            | Action::CenterThird
+            | Action::LastThird
+            | Action::FirstTwoThirds
+            | Action::CenterTwoThirds
+            | Action::LastTwoThirds => "thirds",
+            Action::FirstFourth
+            | Action::SecondFourth
+            | Action::ThirdFourth
+            | Action::LastFourth
+            | Action::FirstThreeFourths
+            | Action::LastThreeFourths => "fourths",
+            Action::Maximize | Action::AlmostMaximize | Action::MaximizeHeight => "maximize",
+            Action::Larger | Action::Smaller | Action::Center | Action::Restore => {
+                "sizeAndPosition"
+            }
+            Action::NextDisplay | Action::PreviousDisplay => "displays",
+            Action::NudgeLeft | Action::NudgeRight | Action::NudgeUp | Action::NudgeDown => "nudge",
+        }
+    }
+
     pub fn from_id(id: &str) -> Option<Action> {
         ALL.iter().copied().find(|action| action.id() == id)
     }
@@ -273,6 +306,22 @@ fn clamp(r: Rect, v: Rect) -> Rect {
     Rect { x, y, w, h }
 }
 
+/// `saved` where it still shows on some monitor, else moved onto `here`: the monitor it was on may
+/// be gone.
+fn onto_a_monitor(saved: Rect, here: HMONITOR) -> Rect {
+    let area = RECT {
+        left: saved.x,
+        top: saved.y,
+        right: saved.x + saved.w,
+        bottom: saved.y + saved.h,
+    };
+    // SAFETY: a plain query about a rectangle this function owns.
+    if !unsafe { MonitorFromRect(&area, MONITOR_DEFAULTTONULL) }.is_invalid() {
+        return saved;
+    }
+    screen_of(here).map_or(saved, |(_, work)| clamp(saved, work))
+}
+
 fn near(a: Rect, b: Rect) -> bool {
     (a.x - b.x).abs() < 3 && (a.y - b.y).abs() < 3 && (a.w - b.w).abs() < 3 && (a.h - b.h).abs() < 3
 }
@@ -308,7 +357,7 @@ pub fn apply(action: Action) {
                 return;
             };
             forget(key);
-            (saved, false)
+            (onto_a_monitor(saved, monitor), false)
         }
         Action::NextDisplay | Action::PreviousDisplay => {
             let Some(target) = display_target(monitor, action, current) else {

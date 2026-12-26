@@ -284,7 +284,7 @@ test("newer state is never overwritten, and old state goes only after the copy i
   assert.equal(result.status, 1);
   assert.match(result.stdout, /Refusing to merge or overwrite/);
   for (const dir of [OLD_STATE, NEW_STATE]) assert.equal(fs.readFileSync(path.join(dir, "device.key"), "utf8"), dir);
-  const order = ['cp -a "$OLD_STATE" "$BACKUP/state"', "rsync -a", "diff -rq", 'rm -rf --one-file-system "$OLD_STATE"'].map((step) => move.indexOf(step));
+  const order = ['cp -a "$OLD_STATE" "$BACKUP/state"', 'tar -C "$NEW_STATE" -xf -', "diff -rq", 'rm -rf --one-file-system "$OLD_STATE"'].map((step) => move.indexOf(step));
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
 });
 
@@ -351,4 +351,28 @@ test("a new box gets its token, users, permissions and admission unit before the
   ].map((step) => setup.indexOf(step));
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order));
   assert.match(setup, /^Environment=TOOL_RELAY_ADMIT_FILE=\$GRANTS$/m);
+});
+test("the engine script acts on the old account's state only as that account", (t) => {
+  const user = render(t, "engine", ENGINE).text("tool-user.sh");
+  assert.ok(user.indexOf('require_own_path "$OLD_USER" "$OLD_STATE"') < user.indexOf('cp -a "$OLD_STATE"'));
+  // Whatever would stop the move is found while the services still run.
+  for (const check of ['require_own_path "$OLD_USER" "$OLD_STATE"', 'find "$OLD_STATE"']) {
+    assert.ok(user.indexOf(check) > 0 && user.indexOf(check) < user.indexOf("disable --now"), check);
+  }
+  const asRoot = user.split(/\n|\||;|\bthen\b/).map((line) => line.trim()).filter((line) => /^(rm|cp|chown|chmod|install|rsync|tar) .*\$OLD_STATE/.test(line));
+  // Only the backup, which reads into a folder of root's own.
+  assert.deepEqual(asRoot, ['cp -a "$OLD_STATE" "$BACKUP/state"']);
+});
+test("a link or another account's folder on the way to the old state stops the engine script", linuxOnly, (t) => {
+  const user = render(t, "engine", ENGINE).text("tool-user.sh");
+  const check = user.slice(user.indexOf("require_own_path() {"), user.indexOf('require_own_path "$OLD_USER" "$OLD_STATE"'));
+  const home = scratch(t);
+  const me = os.userInfo().username;
+  const run = (target, owner = me) => bash(`set -eu\ngetent() { echo "x:x:0:0::${home}:/bin/sh"; }\n${check}\nrequire_own_path ${owner} "${target}"`, {});
+  fs.mkdirSync(path.join(home, "real", "state"), { recursive: true });
+  fs.symlinkSync(scratch(t), path.join(home, "linked"));
+  assert.equal(run(path.join(home, "real", "state")).status, 0);
+  assert.equal(run(path.join(home, "real", "absent")).status, 0);
+  assert.match(run(path.join(home, "linked", "state")).stdout, /is a link/);
+  if (process.getuid() !== 0) assert.match(run(path.join(home, "real", "state"), "nobody").stdout, /belongs to/);
 });

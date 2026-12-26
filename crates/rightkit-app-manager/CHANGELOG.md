@@ -1,7 +1,21 @@
 # Changelog
 
 ## 0.3.0
+- Security (not compiled): update-feed URLs, `split_feed` included, are read with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); an unreadable one is refused.
 
+- Additive, moved from a host, not compiled: `set_privileged_helper_published_state`.
+
+- Additive, moved from a host: `apps_windows::installer_flow::Prompt::acts_unverified`, which buttons are worded as acting on an unverified package. Tests for Cancel and for each refusal of an unasked install. Not compiled or run.
+- Additive, moved from a host, not compiled: `apps::startup_items::read_system_startup_items` (this system's own sources) and `apps_windows::pages::leftover_parts`.
+- Additive, moved from a host, not compiled: `PermissionCache::attention_changed`.
+- Additive, moved from a host: `apps_windows::installer_flow::{Prompt::choices, Prompt::has_buttons, Prompt::mark, Prompt::package_path, Mark}`, what each prompt's card offers. Not compiled.
+- Additive, moved from an app, not compiled: `cli::pages::inspect_page`, the `inspect <page>` form, with the pages a host serves outside the router.
+- Additive, moved from a host, not compiled: `cli::pages` (the command router over a hub's pages), `cli::dry_run_uninstall` and `cli::UNINSTALL_APPLY_UNIX_ONLY`.
+- Additive, moved from a host, written, not compiled: `apps_windows::github_update::GithubUpdate` (the feed request and the verify-then-start of the pinned installer), `apps_windows::signed_parent::signed_sibling_parent`, `self_update::Snapshot::to_json`, `Phase::download_percent` and `Phase::progress`, `permissions::PermissionCache` and `local_network_state`. Adds `rightkit-time`, `rightkit-launcher` and, on Windows, `rightkit-win-ui`.
+
+- Additive, from a host: `apps::jobs` additions, `apps_windows::{pages, update_jobs}`. Written, not compiled.
+- Moved from a host, written, not compiled: `cli::apps` (`apps list|updates|detail|uninstall`). **Breaking:** `cli::uninstall::now` takes only the arguments and `UninstallCli` no longer asks the host for `resolve_app` and `resolve_path`.
+- Additive, moved from a host: `permissions::open_local_network_settings`. Written, not compiled.
 - Additive, moved from a host. `apps_windows::installer_flow::InstallerFlow` (Windows): from a package arriving in a watched folder to its install, replacement, undo or recycle; the host implements `InstallerHost` and words each `Prompt`. Not compiled or run.
 - New module `apps::self_update`, from Prana: `SelfUpdater`, the host app's own update checks, offers, install phases, persisted state and restart offer behind the `UpdateHost` trait. Same state file names. Not compiled.
 - Additive, moved from a host: `cli::uninstall::now` (uninstall without a saved plan) and `cli::uninstall_windows`. Not

@@ -25,7 +25,10 @@ mod error;
 mod host;
 mod key;
 mod manager;
+pub mod methods;
 mod provider;
+#[cfg(feature = "report")]
+pub mod report;
 mod revoke;
 #[cfg(feature = "runtime")]
 pub mod runtime;
@@ -36,7 +39,7 @@ pub mod transfer;
 
 #[cfg(feature = "sync")]
 pub use bridge::SyncKeys;
-pub use deadman::Deadman;
+pub use deadman::{Deadman, FAILED_ROUNDS};
 pub use error::{Error, Result};
 pub use host::HostKeys;
 pub use key::{account_scope, DataKey, KeyId, ZoneKey, KEY_LEN};
@@ -44,8 +47,8 @@ pub use manager::{InstallOutcome, KeyManager};
 pub use provider::{KeyProvider, StaticKeys, ZoneKeys};
 pub use revoke::{issue_revoke_notice, LocalCopy, NoticeOutcome, RevokeWipe};
 #[cfg(feature = "sync")]
-pub use revoke::{learned_of_revocation, publish_revocation, REVOKED_ZONE};
-pub use revoke::{revoke_device, RevokeReport};
+pub use revoke::{learned_of_revocation, publish_revocation, Revocation, REVOKED_ZONE};
+pub use revoke::{revoke_device, Delivery, RevokeReport};
 pub use session::DeviceSessions;
 pub use transfer::{format_code, Approver, Requester, TransferContext};
 

@@ -7,6 +7,22 @@ public struct RightKitPiActivity: Sendable {
     public let id: String
     public let model: String
     public let since: Date
+
+    public init(id: String, model: String, since: Date) {
+        self.id = id
+        self.model = model
+        self.since = since
+    }
+
+    /// The turns in flight as busy sessions named after their model; none while watching is off.
+    public static func sessions(_ activity: [RightKitPiActivity], detail: String,
+                                watching: Bool = true) -> [RightKitAgentSession] {
+        guard watching else { return [] }
+        return activity.map {
+            RightKitAgentSession(id: $0.id, name: $0.model, detail: detail, state: .busy,
+                                 waitingFor: nil, since: $0.since)
+        }
+    }
 }
 
 /// Watches Pi's session files. Completed turns are reported once per provider after a short quiet
@@ -39,8 +55,8 @@ public final class RightKitPiSessionMonitor {
 
     public init(directory: URL,
                 startedAt: Date = Date(),
-                activityProviderID: @escaping (_ provider: String, _ model: String) -> String?,
-                usageProviderID: @escaping (_ provider: String) -> String?,
+                activityProviderID: @escaping (_ provider: String, _ model: String) -> String? = RightKitPiProviders.activityProviderID,
+                usageProviderID: @escaping (_ provider: String) -> String? = RightKitPiProviders.usageProviderID,
                 onResponse: @escaping (String) -> Void,
                 onActivity: @escaping (String, [RightKitPiActivity]) -> Void = { _, _ in }) {
         self.directory = directory
@@ -129,6 +145,45 @@ public final class RightKitPiSessionMonitor {
         }
         debounce = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+    }
+}
+
+/// The usage provider behind a provider and model as Pi names them.
+public enum RightKitPiProviders {
+    public static func usageProviderID(provider: String) -> String? {
+        ["openai-codex": "codex", "xai": "grok"][provider]
+    }
+
+    public static func activityProviderID(provider: String, model: String) -> String? {
+        let direct = [
+            "anthropic": "claude",
+            "deepseek": "deepseek",
+            "github-copilot": "copilot",
+            "google": "gemini-api",
+            "google-gemini-cli": "gemini-api",
+            "kimi-coding": "kimi",
+            "minimax": "minimax",
+            "moonshot": "kimi",
+            "ollama": "ollama-local",
+            "openai-codex": "codex",
+            "xai": "grok",
+            "z-ai": "glm",
+            "zai": "glm",
+        ]
+        if let mapped = direct[provider] { return mapped }
+
+        let name = model.lowercased()
+        let families = [
+            ("claude", "claude"),
+            ("deepseek", "deepseek"),
+            ("gemini", "gemini-api"),
+            ("glm", "glm"),
+            ("gpt", "codex"),
+            ("grok", "grok"),
+            ("kimi", "kimi"),
+            ("minimax", "minimax"),
+        ]
+        return families.first { name.contains($0.0) }?.1
     }
 }
 #endif

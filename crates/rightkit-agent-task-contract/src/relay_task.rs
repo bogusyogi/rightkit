@@ -20,15 +20,11 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::IntentSource;
 use crate::act_params::{AcceptError, AcceptResult};
-use crate::device::{DEVICE_REF_SCHEMA_VERSION, DevicePlatform, DeviceRef};
-use crate::intent::{INTENT_SCHEMA_VERSION, Intent};
-use crate::principal::{PRINCIPAL_SCHEMA_VERSION, Principal};
-use crate::task::{
-    TASK_ENVELOPE_SCHEMA_VERSION, TaskEnvelope, TaskStatus, UTTERANCE_REF_SCHEMA_VERSION,
-    UtteranceRef,
-};
-use crate::{IntentSource, PrincipalKind};
+use crate::device::{DevicePlatform, DeviceRef};
+use crate::principal::{Principal, PrincipalKind};
+use crate::task::{NewTask, TaskEnvelope};
 
 /// The job kind.
 pub const RELAY_KIND: &str = "agent.relay";
@@ -177,47 +173,64 @@ pub fn build_envelope(
     local_device: String,
     target_platform: DevicePlatform,
 ) -> TaskEnvelope {
-    TaskEnvelope {
-        schema_version: TASK_ENVELOPE_SCHEMA_VERSION,
-        task_id: String::new(),
-        kind: RELAY_KIND.to_string(),
+    direct_envelope(DirectAsk {
+        kind: RELAY_KIND,
         conversation_id: format!("phone-thread:{phone}"),
-        utterance: UtteranceRef {
-            schema_version: UTTERANCE_REF_SCHEMA_VERSION,
-            utterance_id: key.to_string(),
-            generation: 1,
-        },
-        origin: Principal {
-            schema_version: PRINCIPAL_SCHEMA_VERSION,
-            kind: PrincipalKind::LocalClient,
-            subject: RELAY_SUBJECT.to_string(),
-            connection: Some(local_device),
-        },
-        context_refs: Vec::new(),
-        authority: None,
-        intent: Intent {
-            schema_version: INTENT_SCHEMA_VERSION,
-            source: IntentSource::Direct {
-                chat: RELAY_SUBJECT.to_string(),
-                device: phone.to_string(),
-                message_id: client.to_string(),
-                quote: request.to_string(),
-            },
-        },
-        target_device: DeviceRef {
-            schema_version: DEVICE_REF_SCHEMA_VERSION,
-            device_id: target.to_string(),
-            platform: target_platform,
-            display_name: None,
-        },
+        utterance_id: key.to_string(),
         idempotency_key: key.to_string(),
-        deadline_ms: None,
-        policy_ref: POLICY_REF.to_string(),
-        owner_epoch: 0,
-        status: TaskStatus::Accepted,
-        checkpoint_ref: None,
-        output_refs: Vec::new(),
+        origin: Principal::local_client(RELAY_SUBJECT, local_device),
+        chat: RELAY_SUBJECT,
+        from_device: phone.to_string(),
+        message_id: client.to_string(),
+        quote: request.to_string(),
+        target_device_id: target.to_string(),
+        target_platform,
+        policy_ref: POLICY_REF,
+    })
+}
+
+/// What differs between the envelopes of tasks a person asked for directly.
+pub struct DirectAsk<'a> {
+    pub kind: &'a str,
+    pub conversation_id: String,
+    pub utterance_id: String,
+    pub idempotency_key: String,
+    pub origin: Principal,
+    pub chat: &'a str,
+    pub from_device: String,
+    pub message_id: String,
+    pub quote: String,
+    pub target_device_id: String,
+    pub target_platform: DevicePlatform,
+    pub policy_ref: &'a str,
+}
+
+/// A newly accepted task with a direct intent: no context, no authority, no deadline, owner epoch 0.
+#[must_use]
+pub fn direct_envelope(ask: DirectAsk<'_>) -> TaskEnvelope {
+    NewTask {
+        kind: ask.kind.to_string(),
+        conversation_id: ask.conversation_id,
+        utterance_id: ask.utterance_id,
+        origin: ask.origin,
+        source: IntentSource::Direct {
+            chat: ask.chat.to_string(),
+            device: ask.from_device,
+            message_id: ask.message_id,
+            quote: ask.quote,
+        },
+        target_device: DeviceRef::unnamed(ask.target_device_id, ask.target_platform),
+        idempotency_key: ask.idempotency_key,
+        policy_ref: ask.policy_ref.to_string(),
     }
+    .envelope()
+}
+
+/// The task body of [`direct_envelope`]: the envelope as JSON with `params` holding only the schema version.
+pub fn direct_body(ask: DirectAsk<'_>) -> serde_json::Result<Value> {
+    let mut body = serde_json::to_value(direct_envelope(ask))?;
+    body["params"] = json!({ "schema_version": 1 });
+    Ok(body)
 }
 
 /// The task body: the envelope as JSON with `params` made of the phone's signed values (`signed` carries `nonce`, `keyId`, `sig`

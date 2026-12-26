@@ -2,7 +2,7 @@
 // state, folder banner. useInboxModel composes them; a host that keeps its own state may call them.
 import { setPref } from "../lib/preferences.js";
 import { syncAll, deleteDrafts, addAccount } from "../lib/ipc.js";
-import { type ActionScope, type ThreadAction, getListToolbarActions, invokeAction, parseSnoozeTime, SNOOZE_PRESETS } from "../lib/folderActions.js";
+import { type ActionScope, type ThreadAction, getListToolbarActions, invokeAction, isDangerAction, parseSnoozeTime, SNOOZE_PRESETS } from "../lib/folderActions.js";
 import { snoozeProblem } from "./useBulkLabels.js";
 import { CATEGORY_TABS, type Folder } from "../lib/mail.js";
 import type { BulkAction } from "../store/types.js";
@@ -67,15 +67,19 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
     } else if (route.kind === "bulk") i.runBulk(route.action as BulkAction, selectedRefs);
   }
 
+  const canLabel = i.someSelected && !["drafts", "trash", "spam", "snoozed"].includes(f);
+
   return {
     /** The buttons for this folder, in order; none without a selection. */
     actions: !i.someSelected
       ? []
       : getListToolbarActions(f)
           .filter((a) => OWN_ACTIONS.includes(a) || invokeAction(a, selectedRefs).kind === "bulk")
-          .map((id) => ({ id, run: () => perform(id) })),
+          .map((id) => ({ id, danger: isDangerAction(id), run: () => perform(id) })),
     /** Label and Move apply here; the host offers them with useBulkLabels. */
-    canLabel: i.someSelected && !["drafts", "trash", "spam", "snoozed"].includes(f),
+    canLabel,
+    /** The rows Label and Move act on; none where they do not apply. Pass this to useBulkLabels. */
+    labelRefs: canLabel ? selectedRefs : [],
     /** Null where marking does not apply. */
     important:
       i.someSelected && !["drafts", "trash", "spam", "snoozed"].includes(f)
@@ -137,6 +141,8 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
       value: i.searchOrder && !i.searchOrder.newest && i.sortMode === "newest" ? ("relevance" as const) : i.sortMode,
       /** Offer "relevance" among the choices. */
       ranked: !!i.searchOrder,
+      /** The choices in order; "relevance" only while ranked. The host words them. */
+      options: [...(i.searchOrder ? (["relevance"] as const) : []), "newest" as const, "oldest" as const],
       set(v: "relevance" | "newest" | "oldest") {
         if (v !== "oldest") i.searchOrder?.setNewest(v === "newest");
         const mode = v === "oldest" ? "oldest" : "newest";
@@ -144,7 +150,14 @@ export function inboxToolbarModel(i: InboxToolbarInput) {
         setPref("sort", mode);
       },
     },
-    page: { from: i.listLength ? 1 : 0, to: i.pageEnd, total: i.activeScopeTotal, more: !!i.totalMore },
+    page: {
+      from: i.listLength ? 1 : 0,
+      to: i.pageEnd,
+      total: i.activeScopeTotal,
+      more: !!i.totalMore,
+      /** "from-to" of the rows on screen, or "0" when none are. */
+      range: i.listLength ? `1-${i.pageEnd}` : "0",
+    },
     older: { disabled: i.loadingOlder || i.noMoreOlder, load: i.loadOlderMessages },
   };
 }
@@ -165,6 +178,7 @@ export function inboxCategoryTabs({
     (tab) => tab.key !== "CATEGORY_FORUMS" || category === tab.key || (labelById.get(tab.key)?.total ?? 0) > 0,
   ).map((tab) => ({
     key: tab.key,
+    name: tab.name,
     unread: labelById.get(tab.key)?.unread ?? 0,
     active: category === tab.key,
     select() {
@@ -241,8 +255,11 @@ export function inboxEmptyState(i: InboxEmptyStateInput) {
   };
 }
 
+/** How long Gmail keeps a message in Trash or Spam before it deletes it. */
+const TRASH_AND_SPAM_DAYS = 30;
+
 /** The notice over Trash and Spam. */
 export function inboxFolderBanner({ folder }: { folder: string }) {
   if (folder !== "trash" && folder !== "spam") return null;
-  return { folder: folder as "trash" | "spam" };
+  return { folder: folder as "trash" | "spam", retentionDays: TRASH_AND_SPAM_DAYS };
 }

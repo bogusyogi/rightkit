@@ -23,8 +23,8 @@ public struct AssistantWording: Sendable {
     public var cancelled: @Sendable (_ computer: String) -> String = { _ in "" }
     public var uncertain: @Sendable (_ computer: String) -> String = { _ in "" }
     public var couldNotAnswer: @Sendable (_ computer: String, _ words: String?) -> String = { _, _ in "" }
-    /// The words for a computer's error code, or nil to keep what the computer said.
-    public var refusal: @Sendable (_ code: String, _ computer: String) -> String? = { _, _ in nil }
+    /// The words for a computer's refusal, or nil to keep what the computer said.
+    public var refusal: @Sendable (_ refusal: AssistantRefusal, _ computer: String) -> String? = { _, _ in nil }
     public var itemChanged: @Sendable (_ computer: String) -> String = { _ in "" }
     public var requestChanged: @Sendable (_ computer: String) -> String = { _ in "" }
     public var scheduleChanged: @Sendable (_ computer: String) -> String = { _ in "" }
@@ -35,7 +35,9 @@ public struct AssistantWording: Sendable {
     public var scheduleReason: @Sendable (_ label: String) -> String = { _ in "" }
     public var ruleReason: @Sendable (_ id: String, _ revision: Int) -> String = { _, _ in "" }
     public var actReason: @Sendable (_ place: String, _ request: String) -> String = { _, _ in "" }
-    public var profileSaved: @Sendable (_ outcome: String, _ area: String, _ value: String) -> String = { _, _, _ in "" }
+    public var profileSaved: @Sendable (_ outcome: ProfileAnswerOutcome, _ area: String, _ value: String) -> String = {
+        _, _, _ in ""
+    }
 
     public init() {}
 }
@@ -63,6 +65,11 @@ public struct AssistantConfiguration: Sendable {
         self.profileSkipKey = profileSkipKey
         self.computerName = computerName
     }
+}
+
+/// A failure of the approval key with the signer's words. Not a `ChatError`: the computer was never asked.
+private struct KeyFailure: LocalizedError {
+    let errorDescription: String?
 }
 
 /// The phone's assistant: which computer answers, its questions, actions, Inbox, approvals and profile questions.
@@ -252,7 +259,8 @@ public final class AssistantModel {
     }
 
     private func friendly(_ error: ChatError, host: Peer) -> ChatError {
-        guard let message = wording.refusal(error.code, name(host)) else { return error }
+        guard let refusal = AssistantRefusal(code: error.code), let message = wording.refusal(refusal, name(host))
+        else { return error }
         return ChatError(code: error.code, message: message, retryable: error.retryable)
     }
 
@@ -288,7 +296,7 @@ public final class AssistantModel {
         } catch let error as ChatError {
             return .failed(friendly(error, host: peer).message)
         } catch {
-            return .failed(error.localizedDescription)
+            return .failed(signer.words(for: error))
         }
     }
 
@@ -327,7 +335,7 @@ public final class AssistantModel {
 
     private func ownerFailure(_ error: Error, peer: Peer) -> OwnerResult {
         if let error = error as? ChatError { return .failed(friendly(error, host: peer).message) }
-        return .failed(error.localizedDescription)
+        return .failed(signer.words(for: error))
     }
 
     public func approveHeld(_ item: HeldApproval) async -> OwnerResult {
@@ -435,6 +443,9 @@ public final class AssistantModel {
             return (task, peer)
         } catch let error as ChatError {
             throw friendly(error, host: peer)
+        } catch {
+            guard let words = signer.failureMessage(for: error) else { throw error }
+            throw KeyFailure(errorDescription: words)
         }
     }
 
@@ -488,9 +499,13 @@ public final class AssistantModel {
         } catch {}
     }
 
+    public func canAnswerProfile(_ text: String) -> Bool {
+        ProfileAnswerRules.canAnswer(text, saving: profileSaving)
+    }
+
     public func answerProfile(_ question: ProfileThreadQuestion, text: String) async {
-        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let peer = host, !typed.isEmpty, !profileSaving else { return }
+        let typed = ProfileAnswerRules.typed(text)
+        guard let peer = host, canAnswerProfile(text) else { return }
         profileSaving = true
         profileFailure = nil
         profileSaved = nil
@@ -498,7 +513,8 @@ public final class AssistantModel {
         do {
             let outcome = try await client.profileAnswer(
                 peer: peer, area: question.area, key: question.key, value: String(typed.prefix(1000)))
-            profileSaved = wording.profileSaved(outcome, question.area, typed)
+            profileSaved = wording.profileSaved(
+                ProfileAnswerOutcome(word: outcome), question.area, ProfileAnswerRules.shown(typed))
             profileQuestion = nil
             await refreshProfile()
         } catch let error as ChatError {

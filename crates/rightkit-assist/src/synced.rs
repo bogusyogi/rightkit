@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use rightkit_sync::adapter::{Row, Rows};
 use rightkit_sync::families::item_id;
+use rightkit_sync::ApplyOutcome;
 
 use crate::facts::Fact;
 use crate::instruction::{merge_synced, StandingInstruction, SyncedRule};
@@ -146,13 +147,51 @@ impl Rows for CursorRows {
     }
 
     fn put(&self, rows: &[Row]) -> Result<(), String> {
-        for row in rows {
-            poll::cursor_apply(&self.dir, &row.body, self.warn)?;
-        }
-        Ok(())
+        self.land(rows).map(drop)
+    }
+
+    fn land(&self, rows: &[Row]) -> Result<Vec<ApplyOutcome>, String> {
+        rows.iter()
+            .map(|row| {
+                // A row that is not JSON is passed over; it would stop the family in every pass.
+                if serde_json::from_slice::<serde_json::Value>(&row.body).is_err() {
+                    return Ok(ApplyOutcome::Applied);
+                }
+                let mut unsaved = None;
+                poll::cursor_apply(&self.dir, &row.body, |event, message| {
+                    unsaved = Some(message.to_owned());
+                    (self.warn)(event, message);
+                })?;
+                Ok(unsaved.map_or(ApplyOutcome::Applied, ApplyOutcome::Deferred))
+            })
+            .collect()
     }
 
     fn remove(&self, _id: &str) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// The inbox item for a standing instruction changed differently on two computers. `finding` is
+/// the host's sentence.
+pub fn rule_conflict_item(
+    id: &str,
+    local_digest: &str,
+    incoming_digest: &str,
+    finding: String,
+) -> rightkit_agent_engine_attention::inbox::NewInboxItem {
+    let short = |digest: &str| digest.chars().take(12).collect::<String>();
+    rightkit_agent_engine_attention::inbox::NewInboxItem {
+        id: format!("rule-conflict-{id}-{}", short(incoming_digest)),
+        finding,
+        rule: "rule_conflict".to_string(),
+        check_id: format!("sync.instruction.{id}"),
+        fact_ids: vec![short(local_digest), short(incoming_digest)],
+        evidence_ids: Vec::new(),
+        proposed_actions: Vec::new(),
+        confidence: None,
+        missing_information: Vec::new(),
+        urgent: false,
+        expires_at: None,
     }
 }

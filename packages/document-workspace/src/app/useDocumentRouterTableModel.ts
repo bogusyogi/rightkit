@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   type UIEvent,
@@ -22,6 +23,33 @@ import type { MarkdownExportApi } from "@rightkit/markdown-editor/documents/mark
 import type { SourceEditorViewState } from "../documents/txt/TxtEditor.js";
 import type { PdfSaveFunction } from "../documents/pdf/pdfEditor.js";
 import type { PdfSavePlan } from "../documents/pdf/pdfEditModel.js";
+
+/** How a mounted pane is shown. Inactive panes are hidden with visibility, never `display:none`:
+ *  WebView2 reloads a srcdoc iframe whose subtree was `display:none`. The paint-warm pane stays
+ *  painted but transparent, so switching back to it is immediate. */
+function paneStyle(visible: boolean, isPaintWarm: boolean, sideGeometry: CSSProperties): CSSProperties {
+  if (visible) {
+    return {
+      ...sideGeometry,
+      contentVisibility: "visible",
+      visibility: "visible",
+      opacity: 1,
+      willChange: "opacity",
+      zIndex: 1,
+    };
+  }
+  if (isPaintWarm) {
+    return {
+      contentVisibility: "visible",
+      visibility: "visible",
+      opacity: 0,
+      willChange: "opacity",
+      zIndex: 0,
+      pointerEvents: "none",
+    };
+  }
+  return { contentVisibility: "hidden", visibility: "hidden", zIndex: 0, pointerEvents: "none" };
+}
 
 // Inactive DOCX/PDF panes must not publish toolbar or view-state updates, but their callbacks also
 // must not change identity on every App render (their effects depend on these props).
@@ -142,6 +170,63 @@ export function saveDocxBuffer(
   }
 }
 
+/** Which encoding warning a text document carries: some bytes were lost in decoding, or the file is
+ *  not UTF-8 (its encoding is kept on save), or none. */
+export function encodingNotice(
+  doc: Pick<LoadedDocument, "lossy" | "encoding">,
+  textLike: boolean,
+): "lossy" | "detected" | null {
+  if (!textLike) return null;
+  if (doc.lossy) return "lossy";
+  return doc.encoding && doc.encoding !== "UTF-8" ? "detected" : null;
+}
+
+/** What only the active pane may do: take the shared scroll ref, scroll and wheel, and publish its
+ *  toolbar, print, export, view state, find and replace. Markdown owns its own scroll, so its page
+ *  takes the scroll ref instead of the pane. `scroll` goes on the pane element, `router` on its
+ *  DocumentRouter. */
+export function paneGatedProps(
+  pane: { isActive: boolean; markdownOwnsScroll: boolean },
+  props: Pick<
+    DocumentRouterTableProps,
+    | "contentScrollRef"
+    | "onContentScroll"
+    | "onDocumentWheel"
+    | "setDocxMenu"
+    | "setPdfPrint"
+    | "setMarkdownExport"
+    | "onPdfViewState"
+    | "findBarEl"
+    | "findMode"
+    | "canReplaceSearch"
+    | "toggleFind"
+  >,
+) {
+  const { isActive, markdownOwnsScroll } = pane;
+  const paneScrolls = isActive && !markdownOwnsScroll;
+  const markdownScrolls = isActive && markdownOwnsScroll;
+  return {
+    scroll: {
+      ref: paneScrolls ? props.contentScrollRef : undefined,
+      onScroll: paneScrolls ? props.onContentScroll : undefined,
+      onWheelCapture: isActive ? props.onDocumentWheel : undefined,
+      ...(paneScrolls ? { "data-document-scroll": "" } : {}),
+    },
+    router: {
+      onDocxToolbar: isActive ? props.setDocxMenu : inactiveDocxToolbar,
+      registerPdfPrint: isActive ? props.setPdfPrint : inactivePdfPrint,
+      registerMarkdownExport: isActive ? props.setMarkdownExport : inactiveMarkdownExport,
+      markdownScrollRef: markdownScrolls ? props.contentScrollRef : undefined,
+      onMarkdownScroll: markdownScrolls ? props.onContentScroll : undefined,
+      onPdfViewState: isActive ? props.onPdfViewState : inactivePdfViewState,
+      findBar: isActive ? props.findBarEl : undefined,
+      findMode: isActive ? props.findMode : undefined,
+      onRequestReplace:
+        isActive && props.canReplaceSearch ? () => props.toggleFind(true) : undefined,
+    },
+  };
+}
+
 /** Which mounted documents are active, visible, warm or live, one entry per pane. */
 export function useDocumentRouterTableModel({
   mountedDocs,
@@ -218,9 +303,11 @@ export function useDocumentRouterTableModel({
       view,
       markdownOwnsScroll,
       textLike,
+      encodingNotice: encodingNotice(doc, textLike),
       sideIndex,
       visible,
       sideGeometry,
+      paneStyle: paneStyle(visible, isPaintWarm, sideGeometry),
       hasRendered,
       isLive,
       isPaintWarm,

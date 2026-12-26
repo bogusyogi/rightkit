@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-dictation-runtime"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Dictation engine runtime: the JSON-RPC sidecar worker (recording, finalize, polish, delivery decisions), speech service, IPC, crash capture and engine paths for a push-to-talk dictation engine."
@@ -24,13 +24,13 @@ rightkit-dictation-inference = { version = "0.3.0", path = "../rightkit-dictatio
 rightkit-dictation-command-host = { version = "0.4.0", path = "../rightkit-dictation-command-host" }
 rightkit-automation = { version = "0.7.15", path = "../rightkit-automation", features = ["desktop-context"] }
 rightkit-speech-client = { version = "0.5.3", path = "../rightkit-speech-client" }
-rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
+rightkit-daemon = { version = "0.9.12", path = "../rightkit-daemon" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
 rightkit-job-queue = { version = "0.6.0", default-features = false, features = ["protocol"], path = "../rightkit-job-queue" }
 rightkit-crash = { version = "0.4.0", default-features = false, path = "../rightkit-crash" }
 rightkit-logs = { version = "0.4.0", default-features = false, features = ["tracing"], path = "../rightkit-logs" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-audio = { version = "0.4.9", default-features = false, features = ["capture"], path = "../rightkit-audio" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
@@ -42,6 +42,6 @@ anyhow = { version = "1" }
 rightkit-onnx = { version = "0.3.0", default-features = false, features = ["session"], path = "../rightkit-onnx" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true }
 windows-core = { version = "0.62.2" }
 windows-implement = { version = "0.60" }

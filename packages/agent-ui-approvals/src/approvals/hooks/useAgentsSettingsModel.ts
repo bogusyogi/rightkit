@@ -20,16 +20,24 @@ import {
   type AgentRow,
 } from "@rightkit/mail-ui/lib/ipc";
 import { showDialog } from "@rightkit/mail-ui/hooks/dialog";
-import { AGENT_FILE_MAX, fileToBase64 } from "../lib/agentFile.js";
+import { AGENT_EXPORT_DIR_MAX, AGENT_EXPORT_FILE_MAX, AGENT_FILE_MAX, fileToBase64 } from "../lib/agentFile.js";
 import { agentScopes } from "../lib/agentWire.js";
 import { agentAuditEntry, agentLabels, type AgentLabels } from "../lib/agentLabels.js";
 
 const PAGE = 50;
 
-function profileOf(p: string): AgentProfile {
-  return p === "draft" || p === "send_with_approval" ? p : "read_only";
+const PROFILES = ["read_only", "draft", "send_with_approval"] as const satisfies readonly AgentProfile[];
+
+function isProfile(p: string): p is AgentProfile {
+  return (PROFILES as readonly string[]).includes(p);
 }
 
+function profileOf(p: string): AgentProfile {
+  return isProfile(p) ? p : "read_only";
+}
+
+/** `rightkit-agent-gateway` refuses a longer name (registry.rs, `create_agent`). */
+const AGENT_NAME_MAX = 80;
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -80,7 +88,8 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
     if (!last) return;
     try {
       const page = await agentAuditList(PAGE, last.id);
-      setRows((r) => [...r, ...page]);
+      // A second click, or a reload meanwhile, asked for this page too: it is added once, after the row it follows.
+      setRows((r) => (r[r.length - 1]?.id === last.id ? [...r, ...page] : r));
       setMore(page.length === PAGE);
     } catch (e) {
       setErr(errorText(e));
@@ -183,7 +192,7 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
   return {
     busy,
     description: agents.length === 0 ? labels.noAgents : labels.agentsDescription,
-    profiles: (["read_only", "draft", "send_with_approval"] as const).map((value) => ({
+    profiles: PROFILES.map((value) => ({
       value,
       label: labels.profiles[value],
     })),
@@ -194,13 +203,22 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
         id: a.id,
         name: a.name,
         revoked,
+        /** False for a revoked agent: draw no controls. */
+        canManage: !revoked,
+        tone: revoked ? ("neutral" as const) : ("ok" as const),
+        searchText: labels.agentSearchText(a.name, scopes),
         status: a.revoked_at ? labels.revoked(when(a.revoked_at)) : labels.active,
         scopes,
         scopesText: scopes.join(", ") || labels.noAccounts,
         profile: profileOf(a.profile),
         sendNotice: !revoked && a.profile === "send_with_approval" ? labels.sendNotice : null,
         /** Null for a revoked agent: it offers no controls. */
-        setProfile: revoked ? null : (profile: AgentProfile) => void changeProfile(a, profile),
+        /** Takes a select's raw value; anything that is not a profile is ignored. */
+        setProfile: revoked
+          ? null
+          : (profile: string) => {
+              if (isProfile(profile)) void changeProfile(a, profile);
+            },
         /** Opens the file picker; null unless this agent may make drafts. */
         giveFile: !revoked && a.profile !== "read_only" ? () => pickFile(a) : null,
         revoke: revoked ? null : () => void revoke(a),
@@ -215,14 +233,23 @@ export function useAgentsSettingsModel(o: { labels?: Partial<AgentLabels> } = {}
     /** Result of the last clear, or empty. */
     exportNote,
     clearExports: () => void clearExports(),
+    /** The file limits, in whole megabytes: one exported file, one agent's exports, one file given to an agent. */
+    limits: {
+      exportFileMb: AGENT_EXPORT_FILE_MAX / (1024 * 1024),
+      exportDirMb: AGENT_EXPORT_DIR_MAX / (1024 * 1024),
+      attachFileMb: AGENT_FILE_MAX / (1024 * 1024),
+    },
     pairing: {
       name,
       setName,
       accounts: accounts.map((acct) => ({
         id: acct.id,
+        searchText: labels.accountSearchText(acct.id),
         chosen: chosen.includes(acct.id),
         toggle: () => toggle(acct.id),
       })),
+      /** The most characters an agent name may have, as the agent registry checks it. */
+      nameMaxLength: AGENT_NAME_MAX,
       canPair,
       pair: () => void pair(),
     },

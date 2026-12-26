@@ -33,12 +33,13 @@ public actor BudgetLedger {
         self.wording = wording
         var loaded = State()
         var broken = false
-        if let data = try? Data(contentsOf: url) {
-            if let decoded = try? JSONDecoder().decode(State.self, from: data) {
-                loaded = decoded
-            } else {
-                broken = true
-            }
+        // Only a file that is not there is a fresh record. One that cannot be read, or cannot be decoded, stops
+        // all spending and is left as it is.
+        do {
+            loaded = try JSONDecoder().decode(State.self, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+        } catch {
+            broken = true
         }
         for (_, pending) in loaded.pending { loaded.spentMicro[pending.day, default: 0] += pending.micro }
         let hadPending = !loaded.pending.isEmpty
@@ -52,8 +53,9 @@ public actor BudgetLedger {
         if hadPending && !broken { try? Self.write(loaded, to: url) }
     }
 
+    /// Always the Gregorian day: with the device's own calendar, a change of calendar would hide recorded spending.
     static func dayKey(_ date: Date) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
@@ -77,8 +79,11 @@ public actor BudgetLedger {
         state = next
     }
 
+    /// The owner's explicit reset: the bad record is renamed beside the new one, never written over.
     public func resetUnreadable() throws {
         guard unreadable else { return }
+        let aside = url.appendingPathExtension("unreadable-\(UUID().uuidString)")
+        do { try FileManager.default.moveItem(at: url, to: aside) } catch CocoaError.fileNoSuchFile {}
         let fresh = State()
         try Self.write(fresh, to: url)
         state = fresh
@@ -112,20 +117,29 @@ public actor BudgetLedger {
         return id
     }
 
-    public func settle(_ id: String, actualMicro: Int) {
-        guard let pending = state.pending.removeValue(forKey: id) else { return }
-        state.spentMicro[pending.day, default: 0] += max(actualMicro, 0)
-        try? Self.write(state, to: url)
-    }
-
-    public func settleUnknown(_ id: String) {
+    /// Throws when the record cannot be saved; the call then stays pending and counted.
+    public func settle(_ id: String, actualMicro: Int) throws {
         guard let pending = state.pending[id] else { return }
-        settle(id, actualMicro: pending.micro)
+        var next = state
+        next.pending[id] = nil
+        next.spentMicro[pending.day, default: 0] += max(actualMicro, 0)
+        do { try Self.write(next, to: url) } catch {
+            state.pending[id]?.micro = max(pending.micro, actualMicro)
+            throw error
+        }
+        state = next
     }
 
-    public func release(_ id: String) {
-        guard state.pending.removeValue(forKey: id) != nil else { return }
-        try? Self.write(state, to: url)
+    public func settleUnknown(_ id: String) throws {
+        guard let pending = state.pending[id] else { return }
+        try settle(id, actualMicro: pending.micro)
+    }
+
+    public func release(_ id: String) throws {
+        var next = state
+        guard next.pending.removeValue(forKey: id) != nil else { return }
+        try Self.write(next, to: url)
+        state = next
     }
 
     private func spent(day: String, month: String, daily: Bool) -> Int {

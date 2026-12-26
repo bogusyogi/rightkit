@@ -340,3 +340,140 @@ fn random_hex_id_varies() {
     // Statistically safe: 2^64 collision probability ≈ 0.
     assert_ne!(a, b, "two random IDs should differ");
 }
+
+// --- edits send only what changed ----------------------------------------
+
+fn edit(patch: Value) -> EventPatch {
+    serde_json::from_value(patch).unwrap()
+}
+
+#[test]
+fn an_edit_of_the_title_sends_the_title_only() {
+    let patch = edit(json!({ "summary": "New title" }));
+    assert!(!patch.needs_current());
+    let body = patch::patch_body(&patch, &Value::Null).unwrap();
+    assert_eq!(body, json!({ "summary": "New title" }));
+}
+
+#[test]
+fn an_emptied_field_is_sent_empty_and_an_untouched_edit_is_empty() {
+    let patch = edit(json!({ "location": "" }));
+    assert!(!patch.is_empty());
+    assert_eq!(
+        patch::patch_body(&patch, &Value::Null).unwrap(),
+        json!({ "location": "" })
+    );
+    assert!(edit(json!({})).is_empty());
+    assert!(edit(json!({ "allDay": true, "timeZone": "UTC" })).is_empty());
+}
+
+#[test]
+fn a_whole_event_with_its_guest_list_is_refused_as_an_edit() {
+    let whole = json!({ "summary": "x", "attendees": ["a@x.com"] });
+    assert!(serde_json::from_value::<EventPatch>(whole).is_err());
+}
+
+#[test]
+fn a_changed_guest_list_keeps_the_answers_and_later_guests() {
+    let current = json!({ "attendees": [
+        { "email": "me@x.com", "self": true, "responseStatus": "accepted" },
+        { "email": "Bob@x.com", "responseStatus": "declined", "comment": "away" },
+        { "email": "carol@x.com", "responseStatus": "tentative" },
+    ]});
+    let patch = edit(json!({
+        "addAttendees": ["dan@x.com", "bob@x.com"], "removeAttendees": ["Carol@x.com"]
+    }));
+    assert!(patch.needs_current());
+    assert_eq!(
+        patch::patch_body(&patch, &current).unwrap(),
+        json!({ "attendees": [
+            { "email": "me@x.com", "self": true, "responseStatus": "accepted" },
+            { "email": "Bob@x.com", "responseStatus": "declined", "comment": "away" },
+            { "email": "dan@x.com" },
+        ]})
+    );
+}
+
+#[test]
+fn a_switch_between_all_day_and_set_times_clears_the_other_form() {
+    let body = |patch| patch::patch_body(&edit(patch), &Value::Null).unwrap();
+    assert_eq!(
+        body(json!({ "startRfc3339": "2026-05-23", "allDay": true, "timeZone": "Asia/Kolkata" })),
+        json!({ "start": { "date": "2026-05-23", "dateTime": null, "timeZone": null } })
+    );
+    assert_eq!(
+        body(json!({ "endRfc3339": "2026-05-23T05:30:00.000Z", "timeZone": "Asia/Kolkata" })),
+        json!({ "end": {
+            "dateTime": "2026-05-23T05:30:00.000Z", "date": null, "timeZone": "Asia/Kolkata"
+        }})
+    );
+}
+
+fn weekly(rule: &str) -> Value {
+    json!({
+        "start": { "dateTime": "2026-01-05T10:00:00+01:00", "timeZone": "Europe/Berlin" },
+        "end": { "dateTime": "2026-01-05T11:00:00+01:00", "timeZone": "Europe/Berlin" },
+        "recurrence": [rule],
+        "attendees": [{ "email": "me@x.com" }],
+    })
+}
+
+#[test]
+fn a_series_moves_by_the_clock_on_the_wall_and_keeps_its_first_date() {
+    let series = weekly("RRULE:FREQ=DAILY");
+    let hour = edit(json!({ "series": { "startShift": 3600, "endShift": 3600 } }));
+    assert!(hour.needs_current() && !hour.is_empty());
+    assert_eq!(
+        patch::patch_body(&hour, &series).unwrap(),
+        json!({
+            "start": { "dateTime": "2026-01-05T11:00:00", "timeZone": "Europe/Berlin" },
+            "end": { "dateTime": "2026-01-05T12:00:00", "timeZone": "Europe/Berlin" },
+        })
+    );
+    // Over the start of summer time: still ten o'clock.
+    let days = edit(json!({ "series": { "startShift": 90 * 86_400, "endShift": 90 * 86_400 } }));
+    let body = patch::patch_body(&days, &series).unwrap();
+    assert_eq!(body["start"]["dateTime"], "2026-04-05T10:00:00");
+}
+
+#[test]
+fn a_series_is_refused_what_it_cannot_do() {
+    let series = weekly("RRULE:FREQ=WEEKLY;BYDAY=MO");
+    let refused = |patch| patch::patch_body(&edit(patch), &series).is_err();
+    let day = json!({ "startShift": 86_400, "endShift": 86_400 });
+    assert!(refused(json!({ "series": day })));
+    assert!(!refused(
+        json!({ "series": day, "recurrence": "RRULE:FREQ=WEEKLY;BYDAY=TU" })
+    ));
+    assert!(refused(
+        json!({ "series": { "endShift": 86_400 }, "allDay": true })
+    ));
+    assert!(refused(
+        json!({ "series": {}, "removeAttendees": ["guest-of-one-event@x.com"] })
+    ));
+    assert!(!refused(json!({ "removeAttendees": ["gone@x.com"] })));
+    assert_eq!(
+        patch::patch_body(
+            &edit(json!({ "series": {}, "summary": "New" })),
+            &Value::Null
+        )
+        .unwrap(),
+        json!({ "summary": "New" })
+    );
+}
+
+#[test]
+fn a_meet_link_and_a_reminder_are_sent_only_when_asked_for() {
+    let body = |patch| patch::patch_body(&edit(patch), &Value::Null).unwrap();
+    assert_eq!(
+        body(json!({ "addMeet": false })),
+        json!({ "conferenceData": null })
+    );
+    assert!(body(json!({ "addMeet": true }))["conferenceData"]["createRequest"].is_object());
+    assert_eq!(
+        body(json!({ "reminderMinutes": 5 })),
+        json!({ "reminders": {
+            "useDefault": false, "overrides": [{ "method": "popup", "minutes": 5 }]
+        }})
+    );
+}

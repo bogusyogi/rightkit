@@ -397,6 +397,12 @@ pub trait DictationHost: Send + Sync + 'static {
     /// macOS: the start is over; `outcome` is the state it produced. Default: nothing.
     #[cfg(target_os = "macos")]
     fn focus_coverage_start_finish(&self, _outcome: Option<&AppState>) {}
+    /// macOS: tell the fn-key tap whether a recording is running. Default: nothing.
+    #[cfg(target_os = "macos")]
+    fn fn_hotkey_set_dictation_active(&self, _active: bool) {}
+    /// macOS: write the dictation state name to the menu bar. Default: nothing.
+    #[cfg(target_os = "macos")]
+    fn publish_menubar_state(&self, _state: &str) {}
     /// macOS: whether Accessibility is granted (no prompt). Default: true.
     #[cfg(target_os = "macos")]
     fn accessibility_trusted(&self) -> bool {

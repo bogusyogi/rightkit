@@ -25,11 +25,14 @@ import {
 } from "../lib/ipc.js";
 import { getPref, setPref } from "../lib/preferences.js";
 import { saveSetting } from "../lib/settingsWriteQueue.js";
-import { appLockProviderName, credentialStoreName } from "../lib/platform.js";
+import { appLockProviderName, credentialStoreName, getPlatform } from "../lib/platform.js";
 import { meaningAvailable, semanticStatusText } from "../lib/semanticStatus.js";
 import { reportFailure } from "../lib/reportFailure.js";
 import { mailLabels } from "../lib/host.js";
 import { showDialog } from "../hooks/dialog.js";
+
+/** The auto-lock delays offered, in minutes; 0 is off. */
+export const AUTO_LOCK_MINUTES = [0, 1, 5, 15, 60] as const;
 
 /** How a status row is coloured: fine, needs attention, or not set up. */
 export type StatusTone = "ok" | "warn" | "idle";
@@ -119,6 +122,8 @@ export function usePrivacySettings() {
           .catch((e) => setErr(String(e))),
     },
     attachments: {
+      /** What scans an attachment as it is saved: Windows Defender on Windows, nothing elsewhere. */
+      scanner: getPlatform() === "windows" ? ("windows-defender" as const) : null,
       clearCache: () =>
         clearAttachmentCache()
           .then((n) => showUndo(mailLabels().attachmentCacheCleared(n), [], ""))
@@ -154,6 +159,7 @@ export function usePrivacySettings() {
       lockNow,
       /** Lock after this long without input, and on sleep or screen lock; 0 is off. */
       autoLockMinutes,
+      autoLockChoices: AUTO_LOCK_MINUTES,
       setAutoLockMinutes: chooseAutoLock,
     },
     database: !health ? ("checking" as const) : health.encrypted ? ("encrypted" as const) : ("not-encrypted" as const),
@@ -223,6 +229,14 @@ export function useLocalDataSettings() {
       });
   }
 
+  const archivePercent = !archiveProg
+    ? 0
+    : archiveProg.full_archive
+      ? 100
+      : archiveProg.total > 0
+        ? Math.round((archiveProg.with_body / archiveProg.total) * 100)
+        : 0;
+
   return {
     path,
     copyPath,
@@ -233,11 +247,9 @@ export function useLocalDataSettings() {
         ? {
             withBody: archiveProg.with_body,
             total: archiveProg.total,
-            percent: archiveProg.full_archive
-              ? 100
-              : archiveProg.total > 0
-                ? Math.round((archiveProg.with_body / archiveProg.total) * 100)
-                : 0,
+            percent: archivePercent,
+            /** The same share as a 0 to 1 fraction, as a progress bar takes it. */
+            fraction: archivePercent / 100,
             complete: archiveProg.full_archive,
             downloading: archiveProg.active,
             state: (archiveProg.full_archive
@@ -346,5 +358,25 @@ export function useRuntimeHealth(options: { active?: boolean } = {}) {
       window.clearInterval(id);
     };
   }, [active]);
-  return { health, error };
+  const services = (health?.services ?? []).map((s) => ({
+    name: s.name,
+    phase: s.phase,
+    /** Local time of the last success; null when there has been none. */
+    lastSuccessText: s.last_success_ms ? new Date(s.last_success_ms).toLocaleTimeString() : null,
+    /** The last error text; null when there is none. */
+    lastError: s.last_error ?? null,
+  }));
+  return {
+    health,
+    error,
+    /** A snapshot is shown while the newest refresh has failed. */
+    stale: !!health && !!error,
+    services,
+    /** The status of each part of the runtime; empty until the first snapshot. */
+    statuses: health
+      ? (["db", "sync", "outbox", "webview", "oauth"] as const).map((id) => ({ id, status: health[id].status }))
+      : [],
+    /** Seconds between refreshes. */
+    pollSeconds: HEALTH_POLL_MS / 1000,
+  };
 }

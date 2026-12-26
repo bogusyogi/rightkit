@@ -91,33 +91,23 @@ pub enum FieldOrigin {
 
 /// Reduce a URL to its origin: lowercase `scheme://host[:port]`, userinfo, path, query and
 /// fragment dropped, default ports dropped. Only `http` and `https` yield one; `None` for
-/// anything else (a `file:` page, `about:blank`, a missing host).
+/// anything else (a `file:` page, `about:blank`, a missing host). A backslash ends the host, as it
+/// does in a browser.
 pub fn origin_of_url(url: &str) -> Option<String> {
     let url = url.trim();
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
+    // The parser drops tabs and line breaks; a URL holding one is not taken.
+    if url.contains(['\t', '\n', '\r']) {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host_port.is_empty() || host_port.contains(char::is_whitespace) {
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !url
+            .get(parsed.scheme().len()..)
+            .is_some_and(|rest| rest.starts_with("://"))
+    {
         return None;
     }
-    let host_port = host_port.to_ascii_lowercase();
-    let (host, port) = match host_port.rsplit_once(':') {
-        // An IPv6 literal ends with `]`; its colons are not a port separator.
-        Some((h, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => (h, Some(p)),
-        _ => (host_port.as_str(), None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let default = if scheme == "https" { "443" } else { "80" };
-    Some(match port {
-        Some(p) if p != default => format!("{scheme}://{host}:{p}"),
-        _ => format!("{scheme}://{host}"),
-    })
+    Some(parsed.origin().ascii_serialization())
 }
 
 /// Whether a field at `observed` may take a secret meant for `expected`. `expected` is a URL or
@@ -127,5 +117,42 @@ pub(crate) fn origin_matches(observed: &FieldOrigin, expected: &str, app_id: &st
         FieldOrigin::Web(o) => origin_of_url(expected).is_some_and(|e| e == *o),
         FieldOrigin::Native => expected.eq_ignore_ascii_case(app_id),
         FieldOrigin::Unknown => false,
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_of_url;
+
+    #[test]
+    fn the_origin_is_the_one_a_browser_shows() {
+        for (url, origin) in [
+            (
+                "HTTPS://User:pw@Good.example:443/a",
+                Some("https://good.example"),
+            ),
+            ("http://good.example:8080", Some("http://good.example:8080")),
+            (
+                "https://evil.example\\@good.example/",
+                Some("https://evil.example"),
+            ),
+            (
+                "https://evil.example/@good.example/",
+                Some("https://evil.example"),
+            ),
+            ("https://good.\texample/", None),
+            ("about:blank", None),
+            ("https://good%2Eexample/", Some("https://good.example")),
+            (
+                "https://bücher.example/",
+                Some("https://xn--bcher-kva.example"),
+            ),
+            ("https://good.example./", Some("https://good.example.")),
+            ("https://good.example:99999/", None),
+            ("https:good.example", None),
+            ("https:\\\\good.example", None),
+        ] {
+            assert_eq!(origin_of_url(url).as_deref(), origin, "{url}");
+        }
     }
 }

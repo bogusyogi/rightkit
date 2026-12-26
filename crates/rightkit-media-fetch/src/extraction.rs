@@ -265,13 +265,47 @@ impl PublishedMedia {
         }
     }
 
-    pub fn rollback(self) {
+    /// Removes what this run placed and puts the replaced files back. Every file is attempted;
+    /// the error names each backup that could not be put back.
+    pub fn rollback(self) -> Result<(), ExtractionError> {
+        let mut stranded = Vec::new();
         for (destination, backup) in self.placed.into_iter().rev() {
             let _ = std::fs::remove_file(&destination);
             if let Some(backup) = backup {
-                let _ = std::fs::rename(backup, &destination);
+                if let Err(message) = restore_backup(&backup, &destination) {
+                    stranded.push(message);
+                }
             }
         }
+        if stranded.is_empty() {
+            Ok(())
+        } else {
+            Err(ExtractionError::other(stranded.join("; ")))
+        }
+    }
+}
+
+/// Puts back the file a failed run had moved aside, with the bounded Windows retry. A plain rename,
+/// as it was moved aside: the file may be a link or read-only, which a publish refuses.
+fn restore_backup(backup: &Path, destination: &Path) -> Result<(), String> {
+    retry_io(
+        || std::fs::rename(backup, destination),
+        is_file_in_use_error,
+    )
+    .map_err(|error| {
+        format!(
+            "the replaced file {} could not be put back, it is kept at {}: {error}",
+            destination.display(),
+            backup.display()
+        )
+    })
+}
+
+/// Rolls back after `cause`; a restore that fails is added to the message.
+fn after_rollback(published: PublishedMedia, cause: ExtractionError) -> ExtractionError {
+    match published.rollback() {
+        Ok(()) => cause,
+        Err(stranded) => ExtractionError::other(format!("{}; {}", cause.error, stranded.error)),
     }
 }
 
@@ -291,6 +325,18 @@ fn is_file_in_use_error(error: &std::io::Error) -> bool {
                 error.raw_os_error(),
                 Some(WINDOWS_ERROR_SHARING_VIOLATION | WINDOWS_ERROR_LOCK_VIOLATION)
             ))
+}
+
+/// The first free backup name beside `destination`. A backup an earlier run could not put back is
+/// the only copy of that file, so it is never overwritten.
+fn free_backup_path(destination: &Path, name: &str, job_id: &str) -> PathBuf {
+    let mut backup = destination.with_file_name(format!(".{name}.{job_id}.bak"));
+    let mut next = 1u32;
+    while std::fs::symlink_metadata(&backup).is_ok() {
+        backup = destination.with_file_name(format!(".{name}.{job_id}.{next}.bak"));
+        next += 1;
+    }
+    backup
 }
 
 fn discard_staged(tmps: &[(PathBuf, PathBuf)]) {
@@ -357,7 +403,7 @@ pub fn publish_staged_media(
     for (index, (tmp, destination)) in tmps.iter().enumerate() {
         if persist_gate_closed() {
             discard_staged(&tmps[index..]);
-            published.rollback();
+            published.rollback()?;
             return Err(ExtractionError::cancelled());
         }
         let backup = if destination.exists() {
@@ -365,30 +411,29 @@ pub fn publish_staged_media(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let backup = destination.with_file_name(format!(".{name}.{job_id}.bak"));
+            let backup = free_backup_path(destination, &name, job_id);
             if let Err(e) = std::fs::rename(destination, &backup) {
                 discard_staged(&tmps[index..]);
-                published.rollback();
-                if is_file_in_use_error(&e) {
-                    return Err(ExtractionError::other(existing_file_in_use));
-                }
-                return Err(ExtractionError::other(format!(
-                    "save downloaded media: {e}"
-                )));
+                let cause = if is_file_in_use_error(&e) {
+                    ExtractionError::other(existing_file_in_use)
+                } else {
+                    ExtractionError::other(format!("save downloaded media: {e}"))
+                };
+                return Err(after_rollback(published, cause));
             }
             Some(backup)
         } else {
             None
         };
         if let Err(e) = publish_replacing(tmp, destination) {
+            let mut message = format!("save downloaded media: {e}");
             if let Some(backup) = &backup {
-                let _ = std::fs::rename(backup, destination);
+                if let Err(stranded) = restore_backup(backup, destination) {
+                    message = format!("{message}; {stranded}");
+                }
             }
             discard_staged(&tmps[index..]);
-            published.rollback();
-            return Err(ExtractionError::other(format!(
-                "save downloaded media: {e}"
-            )));
+            return Err(after_rollback(published, ExtractionError::other(message)));
         }
         published.placed.push((destination.clone(), backup));
     }
@@ -699,38 +744,6 @@ pub fn reject_images_for_media(job: &JobInfo, text: &FetchText) -> Result<(), Ex
     }
 }
 
-/// Removes a per-job slide folder unless the job finished and kept it. A
-/// cancel, a failure, or a gated (removed or cancelled) write at any point
-/// after the folder exists leaves no folder behind. Used by carousel and
-/// TikTok slideshow extraction, which both create `<output>/<name>` for slides.
-pub struct SlideDirGuard(Option<PathBuf>);
-
-impl SlideDirGuard {
-    pub fn new(dir: PathBuf) -> Self {
-        Self(Some(dir))
-    }
-
-    /// The job completed and its outputs are kept: the folder stays.
-    pub fn keep(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for SlideDirGuard {
-    fn drop(&mut self) {
-        if let Some(dir) = self.0.take() {
-            if let Err(error) = remove_dir_all_retrying(&dir) {
-                tracing::warn!(
-                    target: "rightkit_media_fetch::extraction",
-                    path = %dir.display(),
-                    error = %error,
-                    "slide folder not removed"
-                );
-            }
-        }
-    }
-}
-
 pub fn carousel_text_gate(page: &str, text: &FetchText) -> Option<ExtractionError> {
     let normalized = page.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = normalized.to_ascii_lowercase();
@@ -892,6 +905,90 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_that_fails_names_where_the_previous_file_is_kept() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = dir.path().join("first.mp4");
+        let second = dir.path().join("second.mp4");
+        std::fs::write(&first, b"previous").expect("previous file");
+        let items = [("a", &first), ("b", &second)]
+            .map(|(name, destination)| {
+                let source = dir.path().join(name);
+                std::fs::write(&source, b"new").expect("download fixture");
+                (source, destination.clone())
+            })
+            .to_vec();
+        let staged = StagedMedia {
+            media: PersistedMedia {
+                path: first.clone(),
+                meta: String::new(),
+                action: "download".to_string(),
+            },
+            items,
+        };
+        // The gate is asked once per item while staging, then once per item while publishing.
+        // Before the second publish, something takes the first destination and the gate closes.
+        let calls = std::cell::Cell::new(0);
+        let gate = || {
+            calls.set(calls.get() + 1);
+            if calls.get() < 4 {
+                return false;
+            }
+            std::fs::remove_file(&first).expect("remove placed file");
+            std::fs::create_dir(&first).expect("directory in the way");
+            std::fs::write(first.join("held"), b"x").expect("non-empty");
+            true
+        };
+        let error = match publish_staged_media(&staged, "job", &gate, "in use") {
+            Ok(_) => panic!("the gate closed"),
+            Err(error) => error,
+        };
+        let backup = dir.path().join(".first.mp4.job.bak");
+        assert!(
+            error.error.contains(&backup.display().to_string()),
+            "{}",
+            error.error
+        );
+        assert_eq!(std::fs::read(&backup).expect("backup kept"), b"previous");
+    }
+    #[test]
+    fn a_backup_left_by_an_earlier_run_is_never_overwritten() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let destination = dir.path().join("clip.mp4");
+        let source = dir.path().join("download");
+        let kept = dir.path().join(".clip.mp4.job.bak");
+        std::fs::write(&kept, b"original").expect("earlier backup");
+        std::fs::write(&destination, b"second").expect("current file");
+        std::fs::write(&source, b"third").expect("download fixture");
+        let staged = StagedMedia {
+            media: PersistedMedia {
+                path: destination.clone(),
+                meta: String::new(),
+                action: "download".to_string(),
+            },
+            items: vec![(source, destination.clone())],
+        };
+        let Ok(published) = publish_staged_media(&staged, "job", &|| false, "in use") else {
+            panic!("the file is published");
+        };
+        published.commit();
+        assert_eq!(std::fs::read(&kept).expect("kept"), b"original");
+        assert_eq!(std::fs::read(&destination).expect("placed"), b"third");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_link_is_put_back_as_a_link() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("elsewhere.mp4");
+        let destination = dir.path().join("clip.mp4");
+        let backup = dir.path().join(".clip.mp4.job.bak");
+        std::fs::write(&target, b"original").expect("target");
+        std::os::unix::fs::symlink(&target, &backup).expect("link");
+        restore_backup(&backup, &destination).expect("put back");
+        assert_eq!(std::fs::read_link(&destination).expect("a link"), target);
+    }
+
+    #[test]
     fn only_a_local_file_skips_the_network_guard() {
         let refused = "http://127.0.0.1/a.wav";
         assert!(guard_remote_audio_input(&LiteralPolicy, true, refused).is_ok());
@@ -1017,38 +1114,6 @@ mod tests {
         let mut plain = job(Kind::YouTube, "https://youtu.be/abc");
         plain.media = None;
         assert!(reject_images_for_media(&plain, &FetchText::FIELD_NAMES).is_ok());
-    }
-
-    fn fresh_slide_dir(name: &str) -> (tempfile::TempDir, PathBuf) {
-        let root = tempfile::tempdir().expect("tempdir");
-        let dir = root.path().join(name);
-        std::fs::create_dir_all(&dir).expect("slide dir");
-        std::fs::write(dir.join("slide_01.png"), b"x").expect("slide file");
-        (root, dir)
-    }
-
-    #[test]
-    fn armed_guard_removes_the_slide_folder_on_drop() {
-        let (_root, dir) = fresh_slide_dir("cancelled-carousel");
-        drop(SlideDirGuard::new(dir.clone()));
-        assert!(!dir.exists(), "cancelled job left its slide folder");
-    }
-
-    #[test]
-    fn kept_guard_leaves_the_slide_folder_in_place() {
-        let (_root, dir) = fresh_slide_dir("finished-carousel");
-        SlideDirGuard::new(dir.clone()).keep();
-        assert!(
-            dir.join("slide_01.png").exists(),
-            "finished job lost its slides"
-        );
-    }
-
-    #[test]
-    fn guard_on_a_folder_that_was_never_created_is_quiet() {
-        let root = tempfile::tempdir().expect("tempdir");
-        drop(SlideDirGuard::new(root.path().join("never-made")));
-        assert!(root.path().exists());
     }
 
     #[test]

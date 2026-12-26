@@ -6,6 +6,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::{now_ms, TaskError};
+
 const BURST_WINDOW_MS: i64 = 60 * 1000;
 const HOUR_MS: i64 = 60 * BURST_WINDOW_MS;
 
@@ -64,6 +66,15 @@ impl RunBreaker {
         } else {
             Admission::Admitted
         })
+    }
+
+    /// [`RunBreaker::admit`] for a run that starts now; `paused` tells the owner that runs are paused.
+    pub fn admit_run(&self, path: &Path, paused: &str) -> Result<(), TaskError> {
+        match self.admit(path, now_ms()) {
+            Ok(Admission::Admitted) => Ok(()),
+            Ok(Admission::Tripped) => Err(TaskError::new("breaker_open", paused)),
+            Err(message) => Err(TaskError::new("breaker_unavailable", message)),
+        }
     }
 
     /// An unreadable state file reads as tripped.

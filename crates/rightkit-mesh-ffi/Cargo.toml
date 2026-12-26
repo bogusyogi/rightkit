@@ -25,7 +25,7 @@ scale = "one tokio runtime per mesh handle the phone creates (one per app proces
 release = "the free call of the handle drops the runtime and the endpoint"
 
 [dependencies]
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-device-link-types = { version = "0.1.5", path = "../rightkit-device-link-types" }
 # No desktop code: the phone links the mesh with default features off (no fast-apple-datapath: private syscalls fail App Store review).

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 (unpublished)
+
+- Security, not compiled: `redact` also masks what `rightkit_logs::secrets` finds (named values from 8 characters).
+- Additive, moved from a host, not compiled: `Origin::of_caller`.
+- Security, additive: `redact::sign_in_codes` finds the sign-in codes of a mail and `redact::mask_values` masks them in each part of it, with every other secret; `redact::SecretScan` looks for a secret in a text that comes in pieces. Not compiled.
+- Security, additive: `redact::redact_window` masks a part of a text with what stands around it in view; `redact::secrets`, `redact::mask`, `redact::visible`, `redact::into_text` and `redact::CONTEXT` for several parts of one text. `redact` keeps its form; it now also masks the key lines before a PEM END marker whose BEGIN was cut off, looks for a PEM block's end over at most 64 KiB, and finds ASCII secrets in text that holds NUL bytes, as UTF-16 does. Written, not run.
+
 ## 0.4.0
 
 - Breaking (Grants decision, 7 December 2026, bogusyogi/rightkit#2126 step 2): an agent's level, scopes, tools and enabled skills are views of its grant in `rightkit-agent-tools` 0.4.8, the one grant record. This crate keeps pairing, keys and transport only; the public functions keep their signatures. `create_agent` writes the `agents` row without a `profile` and creates the grant at `Level::LOWEST`; `set_profile`, `set_scopes`, `set_tools`, `enable_skill` and `disable_skill` write through to the grant; `revoke` also revokes the grant; `get_agent`, `list_agents`, `verify_key`, `tools_of` and `skills_of` read it. **A host runs `registry::migrate_to_grants::<Level>(conn)` once at start-up, after its own schema**: it creates the grant tables (`GRANTS_SCHEMA`), moves each agent's `profile`, `agent_accounts`, `agent_tools` and `agent_skills` rows into its grant with their times, then drops those tables and the `agents.profile` column (`GrantMigration` reports what it did). It skips agents that already have a grant, so it is safe to run every start and after an interrupted run.

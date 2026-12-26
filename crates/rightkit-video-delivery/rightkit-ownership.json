@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-video-delivery",
+  "capabilities": [
+    {
+      "capability": "video-delivery",
+      "summary": "A content brief to a delivery envelope: one render per platform group, QA on each, captions, thumbnail, envelope and export manifest, over a host trait.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

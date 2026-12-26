@@ -200,15 +200,13 @@ fn runtime_check() -> Result<(), ProviderError> {
             ),
         ));
     }
-    if crate::qts::models::find_onnxruntime().is_none() {
-        return Err(bad(
-            "not_installed",
-            if cfg!(target_os = "macos") {
-                "ONNX Runtime shared library not found (it ships inside the app bundle, Contents/Resources/runtime)"
-            } else {
-                "ONNX Runtime shared library not found (install the QTS runtime in app data)"
-            },
-        ));
+    if let Err(reason) = crate::qts::models::configure_onnxruntime() {
+        let what = if cfg!(target_os = "macos") {
+            "ONNX Runtime shared library not usable (it ships inside the app bundle, Contents/Resources/runtime)"
+        } else {
+            "ONNX Runtime shared library not usable (install the QTS runtime in app data)"
+        };
+        return Err(bad("not_installed", format!("{what}: {reason}")));
     }
     if !ffmpeg_ok() {
         return Err(bad(
@@ -522,7 +520,7 @@ fn detect_face(portrait: &RgbImage) -> Option<FaceRect> {
     let path = detector_path();
     sha_verified(&path, DETECTOR_BYTES, DETECTOR_SHA256).ok()?;
     ensure_ort().ok()?;
-    let mut session = Session::builder(rightkit_onnx::ort_environment().ok()?)
+    let mut session = Session::builder(rightkit_onnx::checked_environment().ok()?)
         .ok()?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .ok()?
@@ -839,7 +837,7 @@ fn open_session() -> Result<Session, ProviderError> {
     ensure_ort()?;
     let path = model_path();
     model_verified(&path).map_err(|e| bad("models_invalid", e))?;
-    Session::builder(rightkit_onnx::ort_environment().map_err(ort_err)?)
+    Session::builder(rightkit_onnx::checked_environment().map_err(ort_err)?)
         .map_err(ort_err)?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(ort_err)?

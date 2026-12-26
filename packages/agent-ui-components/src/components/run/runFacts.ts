@@ -1,4 +1,4 @@
-import type { RunAgent, RunVerdict } from "@rightkit/agent-ui-core/lib/runRoles";
+import type { RoleRun, RunAgent, RunStep, RunVerdict } from "@rightkit/agent-ui-core/lib/runRoles";
 import { formatSpan } from "@rightkit/agent-ui-core/lib/turnSummary";
 import { formatCost } from "@rightkit/agent-ui-core/lib/usage/usageProjection";
 import type { RunRoster } from "./useRunRoster.js";
@@ -25,6 +25,12 @@ export function agentsCost(agents: RunAgent[], roster: RunRoster): string | null
     total += cost;
   }
   return formatCost(total);
+}
+
+/** What an agent has to show: its reply once it has one, else whether it is still working. */
+export function agentProgress(agent: { summary?: string | null; state: string }): { reply: string | null; working: boolean } {
+  const reply = agent.summary || null;
+  return { reply, working: !reply && agent.state === "run" };
 }
 
 const VERDICT_LINE = /^\W*VERDICT:\W*(\w+).*$/im;
@@ -58,11 +64,38 @@ export function readReply(summary: string): {
   };
 }
 
+type RunIssue = RunVerdict["issues"][number];
+
+/** `path:line message`, or the message alone when the issue names no file. */
+export function issueLine(issue: RunIssue): string {
+  if (!issue.filePath) return issue.message;
+  return `${issue.filePath}${issue.line ? `:${issue.line}` : ""} ${issue.message}`;
+}
+
+export function issueKey(issue: RunIssue): string {
+  return `${issue.tool}:${issue.filePath}:${issue.line ?? ""}:${issue.column ?? ""}:${issue.message}`;
+}
+
 export function sendBackText(verdict: RunVerdict, lead: string): string {
-  const issues = verdict.issues.map((issue) =>
-    issue.filePath
-      ? `- ${issue.filePath}${issue.line ? `:${issue.line}` : ""} ${issue.message}`
-      : `- ${issue.message}`,
-  );
+  const issues = verdict.issues.map((issue) => `- ${issueLine(issue)}`);
   return [lead, verdict.detail, ...issues].filter(Boolean).join("\n");
+}
+
+/** What a finished verdict offers: a refusal goes back to the coder, a pass can be delivered. */
+export function verdictActions(kind: RunVerdict["kind"]) {
+  return { offersActions: kind !== "fixing", sendBack: kind === "refused", deliver: kind === "passed" };
+}
+
+/** The check's issues belong to the sign-off step alone. */
+export function stepIssues(run: RoleRun, step: RunStep): RunIssue[] {
+  return step.role === "signoff" ? (run.check?.issues ?? []) : [];
+}
+
+/** The plan jury's text shows on the plan stage, under every role but the planner. */
+export function stepPlanJury(run: RoleRun, step: RunStep): string | null {
+  return step.stage === "plan" && step.role !== "planner" && run.planJury ? run.planJury : null;
+}
+
+export function uniqueToolNames(tools: readonly string[]): string[] {
+  return [...new Set(tools)];
 }

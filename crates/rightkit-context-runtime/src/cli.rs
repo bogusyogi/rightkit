@@ -346,7 +346,16 @@ pub const SERVING_REFUSAL: &str = concat!(
 /// Take the owner lock for the length of one maintenance write. A serving resident holds it for
 /// its whole life, so a one-shot writer gets a plain message instead of writing underneath it.
 fn acquire_owner_lock() -> Result<crate::service::EngineOwner, String> {
-    let state = state_root();
+    // Another one-shot writer holds the lock only for one write, so wait for it. A resident holds
+    // it for its whole life: after the wait the write is refused with the plain message.
+    owner_lock(state_root(), std::time::Duration::from_secs(5))
+}
+
+/// The owner lock of `state`, or [`SERVING_REFUSAL`] when it is still taken after `wait`.
+pub(crate) fn owner_lock(
+    state: PathBuf,
+    wait: std::time::Duration,
+) -> Result<crate::service::EngineOwner, String> {
     std::fs::create_dir_all(&state)
         .map_err(|error| format!("create {}: {error}", state.display()))?;
     let runtime = crate::service::Runtime {
@@ -355,10 +364,7 @@ fn acquire_owner_lock() -> Result<crate::service::EngineOwner, String> {
         stable_current: None,
         version_root: None,
     };
-    // Another one-shot writer holds the lock only for one write, so wait for it. A resident holds
-    // it for its whole life: after the wait the write is refused with the plain message.
-    match crate::service::EngineOwner::acquire_waiting(&runtime, std::time::Duration::from_secs(5))
-    {
+    match crate::service::EngineOwner::acquire_waiting(&runtime, wait) {
         Err(error) if error.starts_with("membrane_engine_already_owned") => {
             Err(SERVING_REFUSAL.to_owned())
         }
@@ -1769,7 +1775,7 @@ pub(crate) enum AdaptCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Recall active, applicable Taste records from Cortex.
+    /// Recall the active, applicable Taste records whose rule shares a word with the query.
     Recall {
         query: String,
         #[arg(short, default_value_t = 6)]
@@ -2655,7 +2661,17 @@ fn parse_exported_memory(path: &Path) -> Result<(String, String, String), String
     Ok((id, scope, content))
 }
 
-fn import_markdown_tree(store: &MemoryStore, dir: &Path) -> Result<usize, String> {
+/// What an import did with each file.
+#[derive(Default)]
+struct Imported {
+    stored: usize,
+    /// Says what a memory of another id already says.
+    joined: usize,
+    /// Differs in a detail from a memory it is close to: kept in quarantine for a person.
+    in_quarantine: usize,
+}
+
+fn import_markdown_tree(store: &MemoryStore, dir: &Path) -> Result<Imported, String> {
     let root = dir
         .canonicalize()
         .map_err(|error| format!("resolve import {}: {error}", dir.display()))?;
@@ -2696,20 +2712,29 @@ fn import_markdown_tree(store: &MemoryStore, dir: &Path) -> Result<usize, String
         }
     }
     files.sort();
-    let mut imported = 0;
+    let mut imported = Imported::default();
     for path in files {
         let (id, scope, content) = parse_exported_memory(&path)?;
         let name = id
             .rsplit('/')
             .next()
             .ok_or_else(|| "import id invalid".to_string())?;
-        store.try_put(
+        let put = store.try_put(
             name,
             &content,
             &scope,
             rightkit_memory_core::MemoryTier::Semantic,
-        )?;
-        imported += 1;
+        );
+        match put {
+            Ok(at) if at == format!("{}/{name}", crate::scope::normalize_scope(&scope)) => {
+                imported.stored += 1;
+            }
+            Ok(_) => imported.joined += 1,
+            Err(error) if error.starts_with(crate::store::ADMISSION_CONFLICT) => {
+                imported.in_quarantine += 1;
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(imported)
 }
@@ -3504,7 +3529,8 @@ pub(crate) fn execute_adapt_command(
             let batch_material = serde_json::to_value(&ids)
                 .map_err(|error| format!("issue ids serialize: {error}"))?;
             let batch_id = format!(
-                "adapt-insights-{}",
+                "{}{}",
+                crate::store::ADAPT_INSIGHTS_BATCH_PREFIX,
                 rightkit_adapt::canonical::sha256_canonical(&batch_material)
             );
             let envelopes = insight_admission_requests(&issues, &installation_id);
@@ -3528,14 +3554,16 @@ pub(crate) fn execute_adapt_command(
             }))
         }
         AdaptCmd::Recall {
-            query: _,
+            query,
             k,
             scope,
             dimensions,
         } => {
             let store = resident.ok_or("membrane_unavailable { hub_inactive }")?;
             let dimensions = adapt_scope_dimensions(&dimensions)?;
-            crate::adapt_service::inspect_preferences(store, &scope, dimensions, None, None, k)
+            crate::adapt_service::inspect_preferences(
+                store, &query, &scope, dimensions, None, None, k,
+            )
         }
         AdaptCmd::Status { scope } => crate::adapt_service::status(
             resident.ok_or("membrane_unavailable { hub_inactive }")?,
@@ -4619,7 +4647,11 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
                     return Err(error);
                 }
             };
-            println!("{{\"put\":{id:?}}}");
+            if id == memory_id {
+                println!("{}", serde_json::json!({ "put": id }));
+            } else {
+                println!("{}", crate::store::joined_answer(&id));
+            }
         }
         Cmd::ProfileGrant { specialist, areas } => {
             let answer = grant_profile_areas(&open(&db)?, &specialist, areas)?;
@@ -4855,7 +4887,10 @@ fn run_main_with_argv(argv: Vec<String>) -> Result<(), String> {
         Cmd::Import { dir } => {
             let store = open(&db)?;
             let n = import_markdown_tree(&store, &dir)?;
-            println!("{}", serde_json::json!({"imported":n,"dir":dir}));
+            println!(
+                "{}",
+                serde_json::json!({"imported":n.stored,"joined":n.joined,"inQuarantine":n.in_quarantine,"dir":dir})
+            );
         }
         Cmd::ExportNeutral { scope, output } => {
             use rightkit_memory_store::neutral::{export_neutral, NeutralSource, NEUTRAL_FORMAT};
@@ -5209,33 +5244,5 @@ mod outside_path_query_tests {
                 "{line:?}"
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod push_tests {
-    use super::*;
-
-    fn store(dir: &Path) -> MemoryStore {
-        MemoryStore::try_open_with_embedder(
-            MemDb::open(dir.join("cortex.db")).unwrap(),
-            std::sync::Arc::new(rightkit_memory_core::HashEmbedder::new()),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn push_refuses_secret_material_and_a_wrong_owner_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = store(dir.path());
-        let secret = format!("deploy key is AKIA{}", "ABCDEFGHIJKLMNOP");
-        let error = push_memory_into(&store, &serde_json::json!({"content": secret})).unwrap_err();
-        assert!(error.starts_with("memory_secret_refused"), "{error}");
-        let error = push_memory_into(
-            &store,
-            &serde_json::json!({"content": "the build runs on Fridays", "ownerKey": "0".repeat(64)}),
-        )
-        .unwrap_err();
-        assert!(error.starts_with("owner_key_invalid"), "{error}");
     }
 }

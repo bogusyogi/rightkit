@@ -9,6 +9,7 @@ import {
   listToolsetGateways,
   setRuntimeMiddlewareEnabled,
 } from "@rightkit/agent-ui-core/lib/daemon";
+import { toolsetDeleteKey } from "@rightkit/agent-ui-settings/components/settings/tools/toolsetDraft";
 import type { ToolsetDraft } from "../../components/settings/types.js";
 import { parseCommaList } from "@rightkit/agent-ui-core/lib/utils";
 import type {
@@ -22,6 +23,7 @@ import type {
   ToolGatewaySnapshot,
 } from "@rightkit/agent-ui-core/lib/types";
 import { useDiagnosticsStore } from "@rightkit/agent-ui-core/state/diagnosticsStore";
+import { awayDigestRead } from "./awayDigestRead.js";
 
 interface UseAppAdminActionsParams {
   config: DaemonConfig | null;
@@ -145,6 +147,7 @@ export function useAppAdminActions(params: UseAppAdminActionsParams) {
       const next = await getAwaySummary(config, selected.id, awaySummaryCursor);
       setAwaySummary(next);
       setAwaySummaryCursor(next.nextIndex);
+      awayDigestRead.add(selected.id);
       setStatus(next.hasActivity ? "Return digest refreshed" : "No new session activity");
     } catch (err) {
       setStatus(messageOf(err, "Away summary failed"));
@@ -239,7 +242,7 @@ export function useAppAdminActions(params: UseAppAdminActionsParams) {
   const removeSettingsToolset = useCallback(
     async (id: string) => {
       if (!config || !workspaceRoot.trim()) return;
-      setToolsetActionPending(`delete:${id}`);
+      setToolsetActionPending(toolsetDeleteKey(id));
       setToolsetError(null);
       try {
         const next = await deleteSettingsToolset(config, workspaceRoot.trim(), id);

@@ -14,6 +14,7 @@ name = "rightkit_agent_policy"
 path = "src/lib.rs"
 
 [dependencies]
+rightkit-policy-rules = { version = "0.1.2", path = "../rightkit-policy-rules", optional = true }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 # The binding digest of an approval (`PayloadDigest::of`).
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
@@ -22,7 +23,7 @@ serde_json = { version = "1" }
 globset = { version = "0.4" }
 thiserror = { version = "2" }
 toml = { version = "1.1" }
-tokio = { version = "1", features = ["net", "macros", "rt"] }
+tokio = { workspace = true }
 tree-sitter = { version = "0.27" }
 tree-sitter-bash = { version = "0.25" }
 rightkit-agent-engine-protocol = { version = ">=0.4.0, <0.6.0", path = "../rightkit-agent-engine-protocol" }
@@ -33,7 +34,7 @@ rightkit-sandbox = {version = "0.7.0", path = "../rightkit-sandbox", features = 
 libc = { version = "0.2" }
 
 [features]
-legion = ["dep:rightkit-sandbox"]
+legion = ["dep:rightkit-sandbox", "dep:rightkit-policy-rules"]
 
 [dev-dependencies]
 async-trait = { version = "0.1" }

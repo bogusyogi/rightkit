@@ -23,7 +23,7 @@ rightkit-credentials = { version = "0.5.14", path = "../rightkit-credentials" }
 rightkit-sync = { version = "0.4.5", default-features = false, path = "../rightkit-sync" }
 rightkit-sidecar = { version = "0.3.4", path = "../rightkit-sidecar" }
 rightkit-ffmpeg = { version = "0.3.5", path = "../rightkit-ffmpeg" }
-rightkit-fs = { version = "0.5.5", default-features = false, features = ["app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-media-fetch = { version = "0.3.0", path = "../rightkit-media-fetch" }
 rightkit-library = { version = "0.3.1", path = "../rightkit-library" }
 

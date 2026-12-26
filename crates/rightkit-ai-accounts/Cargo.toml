@@ -14,20 +14,23 @@ name = "rightkit_ai_accounts"
 path = "src/lib.rs"
 
 [dependencies]
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-app-host = { version = "0.1.0", path = "../rightkit-app-host" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
 thiserror = { version = "2" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+rightkit-app-settings = { version = "0.4.7", path = "../rightkit-app-settings" }
 rightkit-launcher = { version = "0.2.2", path = "../rightkit-launcher" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 zstd = { version = "0.14", default-features = false }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env" }
+rightkit-file-watch = { version = "0.4.6", default-features = false, path = "../rightkit-file-watch" }
 rightkit-http = { version = "0.4.2", default-features = false, path = "../rightkit-http" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Time"] }
+windows = { workspace = true }

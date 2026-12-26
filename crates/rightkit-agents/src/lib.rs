@@ -42,5 +42,4 @@ pub use event::{ApprovalDetails, AssistantError, TurnFailureReason};
 
 #[cfg(feature = "agent_host")]
 #[allow(missing_docs, clippy::all, rustdoc::all, unused)]
-#[cfg(windows)]
 pub mod vendor_mcp_pipe;

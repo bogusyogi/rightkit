@@ -178,10 +178,11 @@ pub fn frontmost() -> Option<FrontApp> {
     })
 }
 
-/// The window to address for a pid: the requested id, else the largest visible top-level window.
+/// The window to address for a pid: the requested id when that process owns it, else (none
+/// requested) its largest visible top-level window.
 pub fn main_window(pid: i32, window_id: Option<u64>) -> Option<isize> {
     if let Some(w) = window_id {
-        return Some(w as isize);
+        return (pid_of(hwnd(w as isize)) == Some(pid)).then_some(w as isize);
     }
     list_windows(false)
         .into_iter()
@@ -445,25 +446,41 @@ fn held_modifier_keyups() -> Vec<INPUT> {
         .collect()
 }
 
-pub fn foreground_send(ev: &InputEvent) -> Result<()> {
-    match ev {
-        InputEvent::Text(t) => {
-            for u in t.replace('\n', "\r").encode_utf16() {
-                if u == 13 {
-                    send(&chord_inputs(Chord {
-                        mods: Default::default(),
-                        key: Key::Named(Named::Return),
-                    })?)?;
-                } else {
-                    send(&[
-                        kb(0, u, KEYEVENTF_UNICODE),
-                        kb(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
-                    ])?;
-                }
-                sleep(2);
-            }
-            Ok(())
+/// Puts `text` one UTF-16 unit at a time, looking before each: typing takes long enough for
+/// the focus to move in the middle of it.
+fn type_units(
+    text: &str,
+    mut look: impl FnMut() -> Result<()>,
+    mut put: impl FnMut(u16) -> Result<()>,
+) -> Result<()> {
+    for unit in text.replace('\n', "\r").encode_utf16() {
+        // The second half of a character follows its first at once.
+        if !(0xDC00..=0xDFFF).contains(&unit) {
+            look()?;
         }
+        put(unit)?;
+    }
+    Ok(())
+}
+
+/// Sends `ev` to the foreground. `still_front` is asked again while text is typed.
+pub fn foreground_send(ev: &InputEvent, still_front: &dyn Fn() -> Result<()>) -> Result<()> {
+    match ev {
+        InputEvent::Text(t) => type_units(t, still_front, |u| {
+            if u == 13 {
+                send(&chord_inputs(Chord {
+                    mods: Default::default(),
+                    key: Key::Named(Named::Return),
+                })?)?;
+            } else {
+                send(&[
+                    kb(0, u, KEYEVENTF_UNICODE),
+                    kb(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+                ])?;
+            }
+            sleep(2);
+            Ok(())
+        }),
         InputEvent::Key(c) => {
             // Foreground hygiene (HeardRight command-host `release_held_modifiers`): a modifier the
             // user is physically holding (e.g. a push-to-talk chord) would contaminate the chord.
@@ -694,21 +711,27 @@ pub fn clip_snapshot() -> Option<ClipSnapshot> {
     })
 }
 
-fn write_unicode(text: &str) -> bool {
+/// `text` in a moveable block the clipboard can take.
+fn global_unicode(text: &str) -> Option<HGLOBAL> {
     unsafe {
         let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) else {
-            return false;
-        };
-        // SAFETY: `g` is ours until `SetClipboardData` succeeds, which transfers ownership to the
-        // clipboard (never free it afterwards). Every earlier failure path must free it.
+        let g = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).ok()?;
         let p = GlobalLock(g) as *mut u16;
         if p.is_null() {
             let _ = GlobalFree(Some(g));
-            return false;
+            return None;
         }
         std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
         let _ = GlobalUnlock(g);
+        Some(g)
+    }
+}
+
+/// Hands a block from [`global_unicode`] to the open clipboard, or frees it.
+fn put_unicode(g: HGLOBAL) -> bool {
+    unsafe {
+        // SAFETY: `g` is ours until `SetClipboardData` succeeds, which transfers ownership to the
+        // clipboard (never free it afterwards).
         let stored = SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(g.0))).is_ok();
         if !stored {
             let _ = GlobalFree(Some(g));
@@ -717,11 +740,20 @@ fn write_unicode(text: &str) -> bool {
     }
 }
 
+fn write_unicode(text: &str) -> bool {
+    global_unicode(text).is_some_and(put_unicode)
+}
+
 pub fn clip_write(text: &str) -> Option<u64> {
     {
-        let _c = Clip::open()?;
-        unsafe { EmptyClipboard() }.ok()?;
-        if !write_unicode(text) {
+        // Made before the clipboard is emptied: a failure here leaves what was on it.
+        let block = global_unicode(text)?;
+        let opened = Clip::open().filter(|_| unsafe { EmptyClipboard() }.is_ok());
+        let Some(_c) = opened else {
+            let _ = unsafe { GlobalFree(Some(block)) };
+            return None;
+        };
+        if !put_unicode(block) {
             return None;
         }
     }
@@ -766,9 +798,30 @@ impl Drop for Owned {
     }
 }
 
+/// System32, the Windows folder and the absolute entries of `PATH`, as `SearchPathW` takes them.
+fn search_folders() -> Vec<u16> {
+    let windows = std::env::var_os("SystemRoot").map_or_else(
+        || std::path::PathBuf::from(r"C:\Windows"),
+        std::path::PathBuf::from,
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<String> = [windows.join("System32"), windows]
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        // A relative entry names a folder under the current one.
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .collect();
+    folders
+        .join(";")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
 /// Resolve a launch spec to `(absolute exe path, app id)` WITHOUT running anything,
 /// so admission can decide before the first effect. A bare name is resolved with
-/// `SearchPathW` (PATH + system dirs) once; the resolved path is what gets launched,
+/// `SearchPathW` (system dirs + PATH, never the current folder) once; the resolved path is what gets launched,
 /// so what was admitted is exactly what runs. A network or device path is refused as text: the
 /// allowlist knows only the file name, so `\\server\share\notepad.exe` would pass as Notepad.
 pub fn resolve_launch(spec: &str) -> Result<(String, String)> {
@@ -788,9 +841,12 @@ pub fn resolve_launch(spec: &str) -> Result<(String, String)> {
         let name: Vec<u16> = spec.encode_utf16().chain(std::iter::once(0)).collect();
         let ext: Vec<u16> = ".exe".encode_utf16().chain(std::iter::once(0)).collect();
         let mut buf = vec![0u16; 1024];
+        // The default search looks in the current folder, where anyone can have put a program
+        // of a trusted name: the folders are given, Windows' own first.
+        let folders = search_folders();
         let n = unsafe {
             SearchPathW(
-                PCWSTR::null(),
+                PCWSTR(folders.as_ptr()),
                 PCWSTR(name.as_ptr()),
                 PCWSTR(ext.as_ptr()),
                 Some(&mut buf),
@@ -999,6 +1055,17 @@ pub fn set_window_frame(h: isize, r: Rect) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_window_of_another_process_is_not_addressed_under_this_one() {
+        // SAFETY: no arguments; the desktop window belongs to the system, never to this test.
+        let other = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+        let id = other.0 as u64;
+        assert_eq!(main_window(std::process::id() as i32, Some(id)), None);
+        if let Some(owner) = pid_of(other) {
+            assert_eq!(main_window(owner, Some(id)), Some(id as isize));
+        }
+    }
+
     /// `Invalid`, not `NotFound`: the refusal comes from the text, before the disk is asked.
     #[test]
     fn a_program_on_a_network_path_is_refused_before_it_is_looked_at() {
@@ -1013,5 +1080,46 @@ mod tests {
                 "{path}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod search_and_typing_tests {
+    use super::*;
+
+    #[test]
+    fn typing_stops_when_the_focus_moves() {
+        let mut looks = 0;
+        let mut put = Vec::new();
+        let stopped = type_units(
+            "abcdefghijklmnop",
+            || {
+                looks += 1;
+                if looks > 10 {
+                    return Err(Error::Invalid("the focus moved".into()));
+                }
+                Ok(())
+            },
+            |unit| {
+                put.push(unit);
+                Ok(())
+            },
+        );
+        assert!(stopped.is_err());
+        assert_eq!(put.len(), 10);
+    }
+
+    #[test]
+    fn a_program_in_the_current_folder_is_not_found_by_name() {
+        let dir = std::env::temp_dir().join(format!("rk-search-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("rk-probe-{}.exe", std::process::id());
+        std::fs::write(dir.join(&name), b"MZ").unwrap();
+        let before = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let found = resolve_launch(&name);
+        std::env::set_current_dir(before).unwrap();
+        assert!(matches!(found, Err(Error::NotFound(_))), "{found:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

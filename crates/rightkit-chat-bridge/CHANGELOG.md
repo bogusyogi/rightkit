@@ -1,7 +1,28 @@
 # Changelog
-
 ## 0.3.0
 
+- **Fixed** (not compiled): an installed and approved Codex plugin was always reported as not installed; the table names were compared with quotes the reader had removed.
+- Additive, moved from an app, not compiled: `chat::cli::run` records an Antigravity chat itself (`antigravity::register_host`) before any command, warning under `CliHost::program` (the brand command by default).
+- Additive, moved from a host, not compiled: `chat::cross_user::engine_call_or`, the cross-user call with its fall back to the local engine.
+- Additive, moved from an app (bogusyogi/prana#774): `chat::Store::own_relay_age_ms`. Not compiled.
+- `chat::antigravity::register_host`, from a host, written, not compiled: a chat of the Antigravity app, known by the app's language server above the caller, can send; its messages are marked unverified, like a Codex chat's. Its roster row stays the conversation index's row.
+- Additive, from a host, written, not compiled: feature `reply-watch`, `reply_source::StoreReplies`.
+- `claude_watch` (Windows), moved from a host, not compiled: which Claude folder change remembers, mirrors or handles an account switch. Adds `rightkit-file-watch`.
+- Fixed, not compiled: the user's answer to a long pop-up question is no longer cut out of the words stamped into a message. The question stood there twice and in full; it is now there once, shortened.
+- Additive: `chat::saved_device_id`; written, not compiled.
+- `chat::asking`: the chat a command line runs in (`session_chat`, `with_from_chat`, `verified_label`), from the app; written, not compiled.
+
+- Additive, moved from a host: `chat::host`, the hub's start and stop, session-folder watch, tick, control-request reader, `Host::set_switch` for the on/off switches and status object. Written, not compiled.
+- Chat over a device link: relayable methods, the queue answer for a sleeping computer, the ssh twin probe, late receipt settling and the delivery span (written, not compiled).
+- Fix: a chat store file that cannot be read is no longer replaced by an empty one (state files, inbox and receipt cursors, inbox and receipt lists, refused messages). The call fails instead. Not compiled here.
+- Fix: `links.json` is never replaced when it cannot be read or does not parse, and adding or removing a link holds its lock for the whole edit. `chat link` and `chat unlink` report the error.
+- Fix: a queued reply that cannot be read stays queued. A file that is no envelope is renamed to `.unreadable` and no longer deleted.
+- Fix: a message whose delivery stopped midway is kept: one sent or requested again, or whose request expired unanswered, gets a chat inbox copy, or is recorded `queued` when a hook inbox already holds it. An expired request whose message cannot be stored stays for another try.
+- Fix: a message kept in the chat inbox because its delivery record could not be used is reported `held`, not `unknown`. After a push with an unknown outcome that could not be stored in the inbox, the same id is not pushed again.
+- Fix: a reply with an `unknown` receipt stays queued for another attempt, unless the receiver says it already handled the message. A readable queued reply more than 24 hours old is dropped and noted. A reply that cannot be queued is noted.
+- Fix: an activity count file, working-folder chat id or device id that cannot be read is no longer replaced; neither is an activity file that does not parse.
+- A repeat of a message whose outcome is unknown says it may have reached the chat and is not pushed again.
+- A set-aside or unreadable queued file, an unparsable `links.json` and a request whose message cannot be kept are written to the hub log.
 - Tests: unit tests use a scratch home folder in place of the account's own. No behaviour change. Not compiled here.
 - Receipt notices in a chat's hook (`chatReceiptNotices`) are off unless switched on. Receipts are still kept and read with `chat receipts`. Not compiled.
 - Tests (bogusyogi/rightkit#1977): `chat.said` refuses a guest, a server, a record with `admit: false` and a grant holder. No behaviour change. Not compiled here.
@@ -21,6 +42,7 @@
 - Fix: every Claude hook run opened every saved reply route (up to 30 days of them) to find the last day's. `Store::reply_routes_since` now skips a file last written before the window without opening it. On the Dell on 2026-12-22, 164 of 4,002 files are now opened; Microsoft Defender scans each one opened.
 - New (bogusyogi/rightkit#2470): `chat inbox --id <message-id>` prints one message the calling chat's hook claimed or handed over; read only unless `--ack` is given, which marks it read.
 - Fix (bogusyogi/rightkit#2470): the Codex wake line and the "nothing new is waiting" note name `chat inbox --id <message-id>`.
+- Fix (bogusyogi/rightkit#2470): a caller not proven from its process could read a Claude chat's kept message by naming that chat in a harness variable; `chat inbox --id` now reads `claude-inbox` for a proven caller only (`codex_hook::kept_body` takes `proven`). Codex and other harness chats, never proven, still read their own. Not compiled.
 - Change (bogusyogi/rightkit#2470): claim records are kept 24 hours from the claim (was 7 days from queueing); refused and resent marks 24 hours from when they were made.
 - Fix: pruning is no longer limited to the first 200 claim records: it works for up to one second a run, continues on the next, and never removes a message whose body is still unconfirmed.
 - Fix (bogusyogi/rightkit#2469): the "no chat matches" error no longer quotes the name twice.

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.0
+
+- Known limit: a destination sampled late (on Windows, at stop) still replaces the one taken at the hotkey, so the record can name the later window. Nothing is typed into it.
+- Additive, moved from a host, not compiled: `launch_notices::log_notice_reply` logs a notice its surface rejected or could not be asked to show.
+- Additive, moved from a host, not compiled: `settings_policy::{STANDARD_BACKEND_POLICY, AUTO_LANGUAGE}` and `settings_import::{STANDARD_IMPORT_KEYS, STANDARD_IMPORT_MAPS, STANDARD_SHORTCUT_PREFIX}`.
+- Tests: `UserHotkeys::register` and `apply_patch` of a gated set in a test or hidden session are refused before the settings are read; `tauri`'s `test` feature is a dev-dependency. Not compiled.
+- Additive, moved from a host, not compiled: `host_session::HostSession` (what a test or hidden session leaves alone: activation recovery, engine boot, focus observer and input hooks), `user_hotkeys::{ShortcutGate, UserHotkeys::{gated, readable_conflict, save_patch, register_and_boot}}`, `quit::release_before_exit`, `window_return::repaste_from_window` and `setup_calibration::CalibrationHost::start_after_meter`.
+- Additive, moved from a host, not compiled: `legal_receipt::save` (feature `host-services`) and `lifecycle::background_sync_busy_reason` (macOS).
+- Additive, moved from a host, not compiled: `app_host::pill_actions::PillActions::{copy_text_or_log, start_for_view, stop_for_view, stop_and_send_for_view, cancel_for_view, press_control, open_clip_later}`.
+- Written, not compiled. `app_host::standard::HostWindowsInput` installs the Windows hooks, applies the stored push-to-talk and middle-click choices and wires the click; `engine_boot::boot_engine_at_startup` gates the launch boot, reclaims the retired model store first and falls back when the spawn fails; `state_emission::arm_for_state` arms what a committed state arms; `SplashPresses` gains `retry_or`, `copied_diagnostics` and `revealed_diagnostics`. `HostMacInput` takes `menubar_state`; its two focus coverage fields are gone, the runtime owns the coverage.
+- Additive, moved from a host, not compiled: `splash::SplashButton::{ALL, region, from_region}` and `setup_calibration::stop_capture_when_hidden`.
+- `app_host::pill_actions::PillPress::for_control`, `splash::SplashPresses`, `renderer_events::forward_native_event`, `settings_policy::BackendPolicy::retire_stored`, and `legal_receipt` behind the new feature `host-services`. Moved from a host app. Additive. Not compiled.
+- Fix: turning AI polish off or removing a key while a file was being transcribed waited for the file to end, so the next dictation could still go to the cloud. The change now reaches the engine at once; only the engine restart waits. Not compiled.
+- Fix: a file timed out and its text was lost when the user dictated while it ran. `runtime::transcribe_file` now waits up to 900 s for any file size. Not compiled.
+- Fix: changing the language or speech model while a file was being transcribed failed the file. The change now applies when the file ends; dictations until then use the old one. Not compiled.
+- Fix: installing the shared speech model while a file was being transcribed failed as busy. It now waits for the file to end. Not compiled.
+- Fix: transcribing a long file held the runtime lock, so Quit froze the app and no dictation could start until it ended. `runtime::transcribe_file(path, verbatim)` holds the lock only to ready the engine and save the row; a host switches to it. A model switch or engine restart waits or is refused while `runtime::file_job_running()`. Not compiled.
+- Fix: Retry for a taken second send chord hid the warning and left the chord dead. It now registers the shortcuts again and keeps the warning if the chord is still taken. Not compiled.
+- **Breaking**, fix: the delivery tip never received the destination of an ordinary dictation. It now does; `lifecycle::emit_delivery_recorded` takes the target. Not compiled.
+- Fix: voice key commands showed the wrong word ("copy" showed Done, redo showed Saved). `command_outcome::classify` compares whole chords from the `chords=` field of `rightkit-dictation-command-host`; an older engine's detail classifies as `Other`. Not compiled.
+- Fix: starting a dictation from the menu froze the app until the microphone was live. The toggle now runs on its own thread. Not compiled.
+- Fix: releasing or cancelling push-to-talk with nothing recording left the pill on Processing. Processing now shows only when something is transcribing. Not compiled.
+- `settings_import` fixes: a refused settings open or an unreadable vocabulary fails the call, undo keeps later choices and never shortens history, shortcuts are saved together or else singly, `rollback` returns `UndoResult { kept }`, and `CommitPatch` takes the expected revision. Uses `PersistedVocabulary::check_loaded`. Written, not compiled.
+- `user_hotkeys`, `launch_notices`, `settings_import`, `app_host::standard::HostSurface`, `engine_events::spawn_voice_start`, `asr_compat::Thresholds::STANDARD`, `asr_compat_report::run_in_folders`, `mic_meter::channel_payload`, `dictation_control::repaste_after_focus_returns` and `DictationSurfaces::after_restore`: a shortcut set the user can change, a host without a pill, and taking over a sibling app's settings. Moved from a host app. Additive. Written, not compiled.
+- **Breaking**, fix: `dictation_control::set_history_retention` takes the number of rows the user agreed to lose and returns `RetentionChange`. A shorter period deleted older dictations and their cloud copies at once; it now answers `needsConfirm` with the number and changes nothing. Not compiled.
+
 ## 0.5.0
 
 - Breaking fix: `splash::retry` returns the error when the relaunch helper cannot start, and the application stays open for the host to tell the user. It used to fall back to `DictationShell::restart_app`, which quits first and could end with no application open. `restart_app` is removed from the trait; a host deletes its implementation.

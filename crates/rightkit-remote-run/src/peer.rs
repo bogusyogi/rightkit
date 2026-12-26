@@ -21,6 +21,8 @@ use crate::{
 };
 
 const RUN_MAX: Duration = Duration::from_secs(3 * 60 * 60);
+/// How long a finished job's output is still waited for.
+const DRAIN_MAX: Duration = Duration::from_secs(2);
 const GIT_MAX: Duration = Duration::from_secs(5 * 60);
 const STOP_WAIT: Duration = Duration::from_secs(30);
 const KEEP: Duration = Duration::from_secs(30 * 60);
@@ -229,7 +231,160 @@ fn short(text: &str) -> String {
     text.chars().take(16).collect()
 }
 
-fn home() -> Option<PathBuf> {
+/// What a `fetch` gets besides its arguments: no `ext::` or other helper the address could name, no
+/// proxy command for `git://`, and no second fetch for an object a partial clone lacks.
+const FETCH_ENV: [(&str, &str); 3] = [
+    ("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh"),
+    ("GIT_PROXY_COMMAND", ""),
+    ("GIT_NO_LAZY_FETCH", "1"),
+];
+
+/// A setting of the checkout's own that no `-c` can override (one for a single address wins over
+/// it, and a cookie file or a key engine can be either), so it stops the fetch.
+fn stops_a_fetch(key: &str) -> bool {
+    if key.starts_with("credential.") {
+        return key.ends_with(".helper") && key != "credential.helper";
+    }
+    key.starts_with("http.")
+        && [
+            ".cookiefile",
+            ".savecookies",
+            ".sslengine",
+            ".sslcerttype",
+            ".sslkeytype",
+        ]
+        .iter()
+        .any(|end| key.ends_with(end))
+}
+
+/// The arguments of `args` (`fetch …`) in the checkout at `cwd` so that no setting of the checkout's
+/// own starts a program: hooks and the like are off, and the ssh command, password prompt and
+/// credential helpers are the user's. A settings file rewritten between this look and the fetch is
+/// held only to what is overridden here.
+fn fetch_arguments(cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
+    let data = cwd
+        .ancestors()
+        .map(|above| above.join(".git"))
+        .find(|data| data.symlink_metadata().is_ok());
+    let own_folder = data.is_some_and(|data| {
+        data.symlink_metadata().is_ok_and(|found| found.is_dir())
+            && !data.join("commondir").exists()
+    });
+    if !own_folder {
+        return Err(refuse(
+            "git_refused",
+            "the checkout's .git is not a folder of its own, so a fetch could write into another repository; nothing was fetched",
+        ));
+    }
+    let options = rightkit_child_process::CaptureOptions::new()
+        .stdout_cap(1024 * 1024)
+        .stderr_cap(4096)
+        .timeout(GIT_MAX);
+    let asked = ["config", "--get-regexp", "--null", "--show-scope", "."];
+    let output = rightkit_child_process::run_git_read(cwd, asked, &options)
+        .map_err(|error| refuse("spawn_failed", format!("git could not start: {error}")))?;
+    // Status 1: nothing is set.
+    if output.timed_out || output.stdout.truncated || !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(refuse(
+            "git_failed",
+            format!(
+                "git could not list its config: {}",
+                String::from_utf8_lossy(&output.stderr.bytes).trim()
+            ),
+        ));
+    }
+    let listed = String::from_utf8_lossy(&output.stdout.bytes);
+    let mut all: Vec<String> = fetch_settings(&listed)?
+        .into_iter()
+        .flat_map(|setting| ["-c".to_string(), setting])
+        .collect();
+    all.extend(
+        [
+            "fetch",
+            "--no-recurse-submodules",
+            // A `.git/FETCH_HEAD` planted as a link would have git overwrite the file it names.
+            "--no-write-fetch-head",
+            "--upload-pack=git-upload-pack",
+        ]
+        .map(str::to_string),
+    );
+    all.extend(args.iter().skip(1).map(|arg| arg.to_string()));
+    Ok(all)
+}
+
+/// The settings the `fetch` runs under, from what `config --get-regexp --null --show-scope` listed.
+fn fetch_settings(listed: &str) -> Result<Vec<String>, Refusal> {
+    let (mut ssh, mut ask, mut helpers) = (None, None, Vec::new());
+    let mut fields = listed.split('\0');
+    while let (Some(scope), Some(setting)) = (fields.next(), fields.next()) {
+        let (key, value) = match setting.split_once('\n') {
+            Some((key, value)) => (key, Some(value.to_string())),
+            None => (setting, None),
+        };
+        match scope {
+            "local" | "worktree" if stops_a_fetch(key) => {
+                return Err(refuse(
+                    "git_refused",
+                    format!(
+                        "the checkout's own git config sets {key}, which could have the fetch start a program or write a file elsewhere; nothing was fetched"
+                    ),
+                ));
+            }
+            // Apple's git calls the scope of the settings that ship with Xcode `unknown`.
+            "system" | "global" | "unknown" => match key {
+                "core.sshcommand" => ssh = value,
+                "core.askpass" => ask = value,
+                // Also the ones for one address (`credential.<url>.helper`).
+                _ if key.starts_with("credential.") && key.ends_with(".helper") => {
+                    helpers.extend(value.map(|value| format!("{key}={value}")));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let mut settings = vec![
+        format!("core.hooksPath={nowhere}"),
+        "core.fsmonitor=false".to_string(),
+        "core.alternateRefsCommand=true".to_string(),
+        "gc.auto=0".to_string(),
+        "maintenance.auto=false".to_string(),
+        format!("core.sshCommand={}", ssh.as_deref().unwrap_or("ssh")),
+        format!("core.askPass={}", ask.as_deref().unwrap_or_default()),
+        // Empties every list, those for one address too; the user's own follow in their order.
+        "credential.helper=".to_string(),
+    ];
+    settings.extend(helpers);
+    Ok(settings)
+}
+
+/// `checkout` or `branch`, which run the filters the checkout's config names: sandboxed, so that they
+/// write only in the checkout and have no network.
+fn write_git(cwd: &Path, args: &[&str]) -> Result<(bool, String, String), Refusal> {
+    let output = rightkit_sandbox::run_git_write(cwd, args, None, GIT_MAX).map_err(|error| {
+        let code = match error.kind() {
+            std::io::ErrorKind::NotFound => "git_missing",
+            std::io::ErrorKind::PermissionDenied => "git_refused",
+            _ => "spawn_failed",
+        };
+        refuse(code, format!("git could not start: {error}"))
+    })?;
+    if output.timed_out {
+        return Err(refuse(
+            "git_timed_out",
+            format!("git {} took too long", args.join(" ")),
+        ));
+    }
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    Ok((
+        output.status.is_some_and(|status| status.success()),
+        text(&output.stdout),
+        text(&output.stderr),
+    ))
+}
+
+pub(crate) fn home() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     rightkit_env::var_os(name)
         .map(PathBuf::from)
@@ -446,7 +601,48 @@ impl PeerRuns {
     }
 
     fn run_git(&self, cwd: &Path, args: &[&str]) -> Result<(bool, String, String), Refusal> {
-        self.run_preparation("git", cwd, args, &[])
+        // These change the repository, which the read form refuses. The checkout's config may name
+        // programs, so `checkout` and `branch` run sandboxed, and `fetch`, which needs the network
+        // and the user's credentials, runs with those settings overridden.
+        match args.first() {
+            Some(&"fetch") => {
+                let args = fetch_arguments(cwd, args)?;
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                return self.run_preparation("git", cwd, &args, &FETCH_ENV).map_err(
+                    |(code, message)| match code.as_str() {
+                        "git_timed_out" => (code, "git fetch took too long".to_string()),
+                        _ => (code, message),
+                    },
+                );
+            }
+            Some(&("checkout" | "branch")) => return write_git(cwd, args),
+            _ => {}
+        }
+        // The checkout's config may name programs; a read must start none of them.
+        let options = rightkit_child_process::CaptureOptions::new()
+            .stdout_cap(1024 * 1024)
+            .stderr_cap(64 * 1024)
+            .timeout(GIT_MAX);
+        let output =
+            rightkit_child_process::run_git_read(cwd, args, &options).map_err(|error| {
+                let code = match error.kind() {
+                    std::io::ErrorKind::NotFound => "git_missing",
+                    _ => "spawn_failed",
+                };
+                (code.to_string(), format!("git could not start: {error}"))
+            })?;
+        if output.timed_out {
+            return Err((
+                "git_timed_out".to_string(),
+                format!("git {} took too long", args.join(" ")),
+            ));
+        }
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        Ok((
+            output.status.success(),
+            text(&output.stdout.bytes),
+            text(&output.stderr.bytes),
+        ))
     }
 
     fn run_preparation(
@@ -935,8 +1131,16 @@ impl PeerRuns {
                 Err((code, message)) => failed(&code, message),
             };
         }
-        let mut child = match self.command(&program, &args, &job.cwd).spawn() {
-            Ok(child) => child,
+        // The owned child ends its whole tree, also after the direct child has exited.
+        let owned = rightkit_child_process::OwnedCommand::from_command(
+            self.command(&program, &args, &job.cwd),
+        );
+        let spawned = owned.spawn().and_then(|child| {
+            let exit = child.process_handle()?;
+            Ok((child, exit))
+        });
+        let (mut child, exit) = match spawned {
+            Ok(spawned) => spawned,
             Err(e) => {
                 return failed(
                     "spawn_failed",
@@ -947,39 +1151,44 @@ impl PeerRuns {
         lock(&job.inner).phase = Phase::Running;
         job.changed.notify_all();
         let readers: Vec<_> = [
-            child.stdout.take().map(|s| pump(job.clone(), s, false)),
-            child.stderr.take().map(|s| pump(job.clone(), s, true)),
+            child.take_stdout().map(|s| pump(job.clone(), s, false)),
+            child.take_stderr().map(|s| pump(job.clone(), s, true)),
         ]
         .into_iter()
         .flatten()
         .collect();
+        // The exit is watched without reaping, so that what the child left running can still be ended.
         let waited = rightkit_wait::named("a peer job to exit").poll_until(
             Instant::now() + RUN_MAX,
             Duration::from_millis(100),
             || {
                 if job.withdrawn.load(Ordering::SeqCst) {
-                    return Some(None);
+                    return Some(());
                 }
-                match child.try_wait() {
-                    Ok(Some(status)) => Some(Some(status)),
-                    Ok(None) => None,
-                    Err(_) => Some(None),
+                match exit.wait_exited_timeout(Duration::ZERO) {
+                    Ok(false) => None,
+                    Ok(true) | Err(_) => Some(()),
                 }
             },
         );
-        let (status, timed_out) = match waited {
-            Some(Some(status)) => (Some(status), false),
-            Some(None) => {
-                self.stop_child(&mut child);
-                (child.wait().ok(), false)
-            }
-            None => {
-                self.stop_child(&mut child);
-                (child.wait().ok(), true)
+        let timed_out = waited.is_none();
+        let status = match child.terminate_tree() {
+            Ok(status) => Some(status),
+            Err(error) => {
+                host.warn(
+                    "peer_run.kill_failed",
+                    json!({ "error": error.to_string() }),
+                );
+                None
             }
         };
+        // Something that left the group may still hold a pipe: the job does not wait for it.
+        let ended = Instant::now();
+        while readers.iter().any(|reader| !reader.is_finished()) && ended.elapsed() < DRAIN_MAX {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         for reader in readers {
-            if reader.join().is_err() {
+            if reader.is_finished() && reader.join().is_err() {
                 host.warn("peer_run.reader_panicked", json!({}));
             }
         }
@@ -1468,5 +1677,552 @@ impl PeerRuns {
             }
         }
         Ok(json!({ "ok": true }))
+    }
+}
+
+const ARTIFACT_FLAGS: [&str; 3] = ["--dmg", "--installer", "--payload-manifest"];
+const NEVER: [&str; 4] = ["upload", "publish", "publish-update", "github"];
+const DETACHED: [&str; 3] = ["install-app", "qa", "ship"];
+
+/// The host's values for [`release_plan`].
+pub struct ReleasePolicy<'a> {
+    pub args_max: usize,
+    pub arg_bytes_max: usize,
+    /// Run before `gate build` and `right-release ship`.
+    pub build_intent: fn() -> Preparation,
+    /// Repositories whose job may name `--dest installed`.
+    pub own_repos: &'a [&'a str],
+    /// The running application's install and executable.
+    pub own_app: fn() -> Option<(PathBuf, PathBuf)>,
+    pub canonical: fn(&Path) -> Option<PathBuf>,
+}
+
+/// The release job family: `gate preflight` and `gate build`, and the `right-release` subcommands
+/// that never upload or publish, with paths confined to the checkout.
+pub fn release_plan(
+    argv: &[String],
+    root: &Path,
+    site: Option<JobSite<'_>>,
+    policy: &ReleasePolicy,
+) -> Result<Plan, Refusal> {
+    let refused = |why: &str| {
+        (
+            "job_refused".to_string(),
+            format!("{why}; peer run takes gate preflight|build and right-release doctor|check|package|install-app|qa, or ship --no-upload"),
+        )
+    };
+    if argv.len() < 2 || argv.len() > policy.args_max {
+        return Err(refused("the job needs a program and a subcommand"));
+    }
+    if let Some(bad) = argv.iter().find(|a| !plain_arg(a, policy.arg_bytes_max)) {
+        return Err(refused(&format!(
+            "the argument {bad:?} is not a plain flag or value (no absolute paths, no ..)"
+        )));
+    }
+    match (argv[0].as_str(), argv[1].as_str()) {
+        ("gate", "preflight" | "build") => {
+            let mut rest = argv[2..].iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--workspace" | "--to" => {
+                        if rest.next().is_none_or(|v| v.starts_with('-')) {
+                            return Err(refused(&format!("{arg} needs a value")));
+                        }
+                    }
+                    "--json" | "--dry-run" | "." => {}
+                    other => {
+                        return Err(refused(&format!(
+                            "gate {} does not take {other} here (the commit is set by --commit, and --detach would hide the exit code)",
+                            argv[1]
+                        )))
+                    }
+                }
+            }
+            Ok(Plan {
+                label: "gate",
+                program: "gate",
+                args: argv[1..].to_vec(),
+                detached: false,
+                package: None,
+                before: (argv[1] == "build").then(policy.build_intent),
+            })
+        }
+        ("right-release", sub) => {
+            if NEVER.contains(&sub) || argv.iter().any(|a| NEVER.contains(&a.as_str())) {
+                return Err(refused(&format!(
+                    "{sub}: uploading or publishing is never run this way"
+                )));
+            }
+            let allowed = matches!(
+                sub,
+                "doctor" | "check" | "package" | "install-app" | "qa" | "ship"
+            );
+            if !allowed {
+                return Err(refused(&format!(
+                    "right-release {sub} is not in the family"
+                )));
+            }
+            if sub == "ship" && !argv.iter().any(|a| a == "--no-upload") {
+                return Err(refused("right-release ship runs only with --no-upload"));
+            }
+            let mut args = Vec::with_capacity(argv.len());
+            args.push(sub.to_string());
+            let mut rest = argv[2..].iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--dry-run" | "--help" | "--json" | "--list" | "--no-upload" => {
+                        args.push(arg.clone());
+                        continue;
+                    }
+                    "--platform"
+                    | "--tier"
+                    | "--stage"
+                    | "--release"
+                    | "--resume-from"
+                    | "--only"
+                    | "--app-name"
+                    | "--bundle-id"
+                    | "--exe"
+                    | "--payload"
+                    | "--dest"
+                    | "--config"
+                    | "--qualification-plan" => {}
+                    flag if ARTIFACT_FLAGS.contains(&flag) => {}
+                    _ => return Err(refused(&format!("{arg} is not a peer release flag"))),
+                }
+                let value = rest
+                    .next()
+                    .filter(|v| !v.starts_with('-'))
+                    .ok_or_else(|| refused(&format!("{arg} needs a value")))?;
+                args.push(arg.clone());
+                if arg == "--dest" && (sub != "install-app" || value != "installed") {
+                    return Err(refused(
+                        "the only explicit install destination is installed",
+                    ));
+                }
+                let Some(job) = &site else {
+                    args.push(value.clone());
+                    continue;
+                };
+                let path = if ARTIFACT_FLAGS.contains(&arg.as_str()) {
+                    root.join(value)
+                } else if arg == "--config" || arg == "--qualification-plan" {
+                    job.cwd.join(value)
+                } else if arg == "--dest" {
+                    let Some((installed, _)) = (policy.own_app)()
+                        .filter(|_| cfg!(windows) && policy.own_repos.contains(&job.repo))
+                    else {
+                        return Err(refused("installed requires the Windows app's own repo"));
+                    };
+                    args.push(installed.to_string_lossy().into_owned());
+                    continue;
+                } else {
+                    args.push(value.clone());
+                    continue;
+                };
+                let path = (policy.canonical)(&path)
+                    .filter(|p| p.starts_with(root) && p.is_file())
+                    .ok_or_else(|| refused(&format!("{arg} needs a file inside the checkout")))?;
+                args.push(path.to_string_lossy().into_owned());
+            }
+            Ok(Plan {
+                label: "right-release",
+                program: "node",
+                args,
+                detached: DETACHED.contains(&sub),
+                package: Some(NodePackage {
+                    package: &["@rightkit", "release"],
+                    bin: "right-release",
+                }),
+                before: (sub == "ship").then(policy.build_intent),
+            })
+        }
+        _ => Err(refused(&format!(
+            "{} {} is not in the family",
+            argv[0], argv[1]
+        ))),
+    }
+}
+
+/// The tool folders a job's PATH is made of.
+pub fn tool_path() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(unix)]
+    {
+        if let Some(home) = home() {
+            dirs.push(home.join("Library/RustRight/bin"));
+            dirs.push(home.join(".cargo/bin"));
+            dirs.push(home.join(".local/bin"));
+            dirs.push(home.join("Library/pnpm/bin"));
+        }
+        for dir in [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            dirs.push(PathBuf::from(dir));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let var = |name: &str| rightkit_env::var_os(name).map(PathBuf::from);
+        if let Some(local) = var("LOCALAPPDATA") {
+            dirs.push(
+                local
+                    .join("RustRight")
+                    .join("release")
+                    .join("current")
+                    .join("bin"),
+            );
+            dirs.push(local.join("pnpm").join("bin"));
+            dirs.push(local.join("pnpm"));
+            dirs.push(local.join("Orthic Labs/Legion/current/bin"));
+        }
+        if let Some(node) = var("NVM_SYMLINK").filter(|p| p.is_absolute()) {
+            dirs.push(node);
+        }
+        if let Some(home) = home() {
+            dirs.push(home.join(".cargo").join("bin"));
+        }
+        if let Some(roaming) = var("APPDATA") {
+            dirs.push(roaming.join("npm"));
+        }
+        if let Some(files) = var("ProgramFiles") {
+            dirs.push(files.join("nodejs"));
+            dirs.push(files.join("Git").join("cmd"));
+        }
+        let root = var("SystemRoot").unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+        dirs.push(root.join("System32"));
+        dirs.push(root.clone());
+        dirs.push(root.join("System32").join("Wbem"));
+        dirs.push(root.join("System32").join("WindowsPowerShell").join("v1.0"));
+    }
+    dirs
+}
+
+/// The install this program runs from, when it sits in its `Helpers` folder: the application
+/// folder (the bundle on macOS) and its main executable.
+pub fn installed_app(windows_exe: &str, mac_exe: &str) -> Option<(PathBuf, PathBuf)> {
+    let exe = std::env::current_exe().ok()?;
+    let helpers = exe.parent()?;
+    if helpers.file_name()? != "Helpers" {
+        return None;
+    }
+    let root = helpers.parent()?;
+    if cfg!(windows) {
+        Some((root.to_path_buf(), root.join(windows_exe)))
+    } else {
+        let bundle = root.parent()?;
+        Some((bundle.to_path_buf(), root.join("MacOS").join(mac_exe)))
+    }
+}
+
+/// Whether a job replaces an application: `argv` names one of `names` (lower case), or the
+/// checkout's package is `package`.
+pub fn targets_app(argv: &[String], root: &Path, names: &[&str], package: &str) -> bool {
+    let named = argv.iter().any(|a| {
+        let lower = a.to_ascii_lowercase();
+        names.iter().any(|name| lower.contains(name))
+    });
+    let packaged = std::fs::read_to_string(root.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v["name"] == package);
+    named || packaged
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::{fetch_arguments, fetch_settings};
+    use std::path::{Path, PathBuf};
+
+    /// A folder of one case, with `origin` holding a commit and `clone` taken from it.
+    fn repositories(case: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rk-peer-fetch-{}-{case}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("origin")).expect("origin");
+        git(&dir.join("origin"), &["init", "--quiet"]);
+        advance(&dir.join("origin"));
+        git(&dir, &["clone", "--quiet", "origin", "clone"]);
+        dir
+    }
+
+    fn git(folder: &Path, args: &[&str]) -> String {
+        let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let done = rightkit_child_process::command_std("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", nowhere)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(folder)
+            .output()
+            .expect("git runs");
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "git {args:?}: {said}");
+        String::from_utf8_lossy(&done.stdout).trim().to_owned()
+    }
+
+    fn advance(origin: &Path) {
+        git(
+            origin,
+            &["commit", "--quiet", "--allow-empty", "-m", "next"],
+        );
+    }
+
+    #[test]
+    fn a_fetch_starts_no_program_the_checkout_names() {
+        let dir = repositories("program");
+        let (origin, clone, marker) = (dir.join("origin"), dir.join("clone"), dir.join("started"));
+        let shown = marker.to_string_lossy().replace('\\', "/");
+        let trap = format!("touch '{shown}'; git-upload-pack");
+        git(&clone, &["config", "remote.origin.uploadpack", &trap]);
+        advance(&origin);
+        git(&clone, &["fetch", "--quiet", "origin"]);
+        assert!(marker.exists(), "the setting is no trap");
+        std::fs::remove_file(&marker).expect("marker");
+
+        advance(&origin);
+        // Stands for a link planted there: git must not write through it.
+        let fetch_head = clone.join(".git").join("FETCH_HEAD");
+        std::fs::write(&fetch_head, "kept").expect("planted");
+        let asked = ["fetch", "--quiet", "origin"];
+        let args = fetch_arguments(&clone, &asked).expect("arguments");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        git(&clone, &args);
+        assert!(!marker.exists(), "fetch started the program");
+        assert_eq!(
+            git(&clone, &["rev-parse", "refs/remotes/origin/HEAD"]),
+            git(&origin, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(std::fs::read_to_string(&fetch_head).expect("kept"), "kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// git with `config` as the user's settings file and no other of the machine's.
+    fn as_user(folder: &Path, config: &Path, args: &[String], input: &str) -> String {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = rightkit_child_process::command_std("git")
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_ASKPASS")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("git runs");
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(input.as_bytes()).expect("input");
+        drop(stdin);
+        let done = child.wait_with_output().expect("git ends");
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&done.stdout).into_owned()
+    }
+
+    #[test]
+    fn the_users_helpers_for_one_address_are_put_back_in_order() {
+        let dir = repositories("helpers");
+        let (clone, config) = (dir.join("clone"), dir.join("user.gitconfig"));
+        let file = config.to_string_lossy().into_owned();
+        let address = "credential.https://example.invalid.helper";
+        let answers = "!f() { echo username=dummy; echo password=dummy-address; }; f";
+        for (key, value) in [
+            ("credential.helper", "rk-dummy-general"),
+            (address, ""),
+            (address, answers),
+        ] {
+            git(&dir, &["config", "--file", &file, "--add", key, value]);
+        }
+        git(
+            &clone,
+            &["config", "credential.helper", "rk-dummy-checkout"],
+        );
+
+        let listing = ["config", "--get-regexp", "--null", "--show-scope", "."];
+        let listed = as_user(&clone, &config, &listing.map(str::to_string), "");
+        // Ahead of them, what Apple's git lists for the settings that ship with Xcode.
+        let listed = format!("unknown\0credential.helper\nrk-dummy-shipped\0{listed}");
+        let settings = fetch_settings(&listed).expect("settings");
+        let helpers: Vec<&str> = settings
+            .iter()
+            .map(String::as_str)
+            .filter(|setting| setting.starts_with("credential."))
+            .collect();
+        let (cleared, put_back) = (format!("{address}="), format!("{address}={answers}"));
+        assert_eq!(
+            helpers,
+            [
+                "credential.helper=",
+                "credential.helper=rk-dummy-shipped",
+                "credential.helper=rk-dummy-general",
+                &cleared,
+                &put_back,
+            ]
+        );
+
+        // And git, run under them, still asks the helper of that address.
+        let mut fill: Vec<String> = settings
+            .into_iter()
+            .flat_map(|setting| ["-c".to_string(), setting])
+            .collect();
+        fill.extend(["credential", "fill"].map(str::to_string));
+        let asked_for = "url=https://example.invalid/repository.git\n\n";
+        let filled = as_user(&clone, &config, &fill, asked_for);
+        assert!(filled.contains("password=dummy-address"), "{filled}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_overridden_stops_the_fetch() {
+        let dir = repositories("refused");
+        let clone = dir.join("clone");
+        let asked = ["fetch", "--quiet", "origin"];
+        let key = "credential.https://example.invalid.helper";
+        git(&clone, &["config", key, "!false"]);
+        let (code, message) = fetch_arguments(&clone, &asked).expect_err("refused");
+        assert_eq!(code, "git_refused", "{message}");
+        assert!(message.contains(key), "{message}");
+
+        // A `.git` file leads the fetch into whatever repository it names.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir(&elsewhere).expect("folder");
+        std::fs::write(elsewhere.join(".git"), "gitdir: ../origin/.git\n").expect("planted");
+        let (code, message) = fetch_arguments(&elsewhere, &asked).expect_err("refused");
+        assert_eq!(code, "git_refused", "{message}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod background_child_tests {
+    use super::*;
+
+    struct Host;
+
+    impl PeerHost for Host {
+        fn words(&self) -> PeerWords {
+            PeerWords {
+                app: "t",
+                command: "t peer run",
+                tool: "t",
+                origin: "o",
+                runner_flag: "--runner",
+                capability: "c",
+                family_prefix: "f",
+                env_file: "env",
+                from_peer_only: "no",
+                quit_wait: "quit",
+            }
+        }
+        fn plan(&self, _: &[String], _: &Path, _: Option<JobSite<'_>>) -> Result<Plan, Refusal> {
+            Ok(Plan {
+                label: "t",
+                program: "sh",
+                args: vec!["-c".into(), "sleep 30 & echo started".into()],
+                detached: false,
+                package: None,
+                before: None,
+            })
+        }
+        fn grant_summary(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            _: &str,
+            _: &str,
+        ) -> String {
+            String::new()
+        }
+        fn session_active(&self, _: &str) -> bool {
+            true
+        }
+        fn request_grant(&self, _: &str, _: &str) -> Result<String, Refusal> {
+            Ok("a".into())
+        }
+        fn approval_state(&self, _: &str) -> Result<String, Refusal> {
+            Ok("approved".into())
+        }
+        fn decline_grant(&self, _: &str, _: &str, _: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn revoke_sessions(&self, _: &str) -> usize {
+            0
+        }
+        fn pending_valid(&self) -> Duration {
+            Duration::from_secs(60)
+        }
+        fn repo_roots(&self) -> Result<Vec<PathBuf>, Refusal> {
+            Ok(Vec::new())
+        }
+        fn canonical(&self, path: &Path) -> Option<PathBuf> {
+            path.canonicalize().ok()
+        }
+        fn state_root(&self) -> Option<PathBuf> {
+            None
+        }
+        fn base_path(&self) -> Vec<PathBuf> {
+            vec![PathBuf::from("/bin"), PathBuf::from("/usr/bin")]
+        }
+        fn self_target(&self, _: &[String], _: &Path) -> Option<(PathBuf, PathBuf)> {
+            None
+        }
+        fn new_id(&self) -> String {
+            "id".into()
+        }
+        fn record_security(&self, _: &str, _: Value) {}
+        fn append_activity(&self, _: &Value) {}
+        fn warn(&self, _: &str, _: Value) {}
+        fn note_io(&self, _: &str, _: std::io::Result<()>) {}
+    }
+
+    #[test]
+    fn a_background_child_does_not_hold_the_job() {
+        static HOST: Host = Host;
+        let runs = PeerRuns::new(&HOST);
+        let folder = std::env::temp_dir().canonicalize().unwrap();
+        let job = Arc::new(Job {
+            id: "pr_background".into(),
+            caller: "c".into(),
+            caller_name: "c".into(),
+            family: "f".into(),
+            slug: "s".into(),
+            root: folder.clone(),
+            cwd: folder,
+            branch: "main".into(),
+            commit: "0".into(),
+            argv: vec!["t".into()],
+            created: Instant::now(),
+            settled: Mutex::new(None),
+            withdrawn: AtomicBool::new(false),
+            inner: Mutex::new(Inner {
+                phase: Phase::Running,
+                out: Vec::new(),
+                err: Vec::new(),
+                cut: false,
+            }),
+            changed: Condvar::new(),
+        });
+        let started = Instant::now();
+        let phase = runs.run(&job);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(matches!(
+            phase,
+            Phase::Finished {
+                exit_code: Some(0),
+                timed_out: false
+            }
+        ));
     }
 }

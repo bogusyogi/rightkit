@@ -13,10 +13,18 @@ use serde_json::{json, Value};
 
 use crate::{Allowance as SpendAllowance, Ledger, ReserveOptions, SpendError};
 
+mod approval;
 mod cli;
+mod command_approval;
+mod host;
 mod mandates;
 
-pub use cli::{run, Cli};
+pub use cli::{engine_code, run, Cli};
+pub use command_approval::{
+    EngineApproval, Unapproved, APPROVE_COMMIT_METHOD, APPROVE_OUTCOME_METHOD,
+    APPROVE_REQUEST_METHOD,
+};
+pub use host::{BudgetHost, SWITCH_DEFAULT};
 pub use mandates::{Mandates, Payable, MANDATE_SIGNATURE_KIND};
 
 pub const DEFAULT_TTL_SECONDS: i64 = 3600;
@@ -475,29 +483,50 @@ impl Store {
     }
 
     fn settle_expired(&mut self, at: i64) -> Result<()> {
-        let due: Vec<(String, String, String, i64)> = {
+        let due: Vec<(String, String, String, i64, i64)> = {
             let mut statement = self.ledger.connection().prepare(
-                "SELECT id, budget_id, reservation_id, spent_micros FROM allowances \
+                "SELECT id, budget_id, reservation_id, spent_micros, amount_micros FROM allowances \
                  WHERE closed_at IS NULL AND expires_at <= ?1 AND reservation_id IS NOT NULL \
                  ORDER BY issued_at, id",
             )?;
-            let rows: Vec<(String, String, String, i64)> = statement
+            let rows: Vec<(String, String, String, i64, i64)> = statement
                 .query_map(params![at], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             rows
         };
-        for (allowance_id, budget_id, reservation, spent) in due {
+        for (allowance_id, budget_id, reservation, spent, granted) in due {
             let tx = self.ledger.begin()?;
-            close_in(&self.ledger, &tx, &allowance_id, &reservation, spent, at)?;
+            // No final report: what was granted may have been spent. It stays booked as billed with an
+            // unknown cost, unless the reports already passed it.
+            let unknown = spent < granted;
+            if unknown {
+                self.ledger.commit_unknown_in(
+                    &tx,
+                    &reservation,
+                    Some("allowance expired without a final report"),
+                )?;
+                tx.execute(
+                    "UPDATE allowances SET closed_at = ?2 WHERE id = ?1 AND closed_at IS NULL",
+                    params![allowance_id, at],
+                )?;
+            } else {
+                close_in(&self.ledger, &tx, &allowance_id, &reservation, spent, at)?;
+            }
             audit(
                 &tx,
                 at,
                 "expire",
                 Some(&budget_id),
                 Some(&allowance_id),
-                &json!({"spent": format_amount(spent)}),
+                &json!({"spent": format_amount(spent), "unknown": unknown}),
             )?;
             tx.commit()?;
         }
@@ -929,6 +958,47 @@ mod tests {
         assert_eq!(listed["budgets"][0]["id"], made["id"]);
         let log = store.audit_log(None, 10).unwrap();
         assert_eq!(log["audit"][0]["action"], "create");
+    }
+
+    #[test]
+    fn an_allowance_that_expires_unreported_is_not_free_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_at(&dir.path().join("budgets.sqlite3"), CONFIG).unwrap();
+        let made = store.create("web", "100", "USD").unwrap();
+        let budget_id = made["id"].as_str().unwrap().to_string();
+        let granted = parse_amount("10", false).unwrap();
+        // As `issue` writes it; issuing itself needs an approval sealed in the OS credential store.
+        let tx = store.ledger.begin().unwrap();
+        let options = ReserveOptions::default().currency("USD".to_string());
+        let reservation = store
+            .ledger
+            .reserve_in(
+                &tx,
+                "web",
+                "alw_1",
+                &budget_id,
+                CONFIG.route,
+                PRICE_VERSION,
+                granted,
+                &options,
+            )
+            .unwrap()
+            .reservation
+            .reservation_id;
+        store.ledger.mark_in_flight_in(&tx, &reservation).unwrap();
+        tx.execute(
+            "INSERT INTO allowances(id, budget_id, amount_micros, issued_at, expires_at, reservation_id) \
+             VALUES ('alw_1', ?1, ?2, 0, 1, ?3)",
+            params![budget_id, granted, reservation],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+
+        store.settle_expired(2).unwrap();
+
+        let tx = store.ledger.begin().unwrap();
+        let budget = find_budget(&tx, &budget_id).unwrap();
+        assert_eq!(spent_of(&store.ledger, &tx, &budget).unwrap(), granted);
     }
 
     #[test]

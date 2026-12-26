@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Metadata};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rightkit_file_watch::{FileWatcher, TypedWatcher, WatchEvent as BackendWatchEvent};
@@ -18,10 +18,8 @@ use crate::contracts::BarrierResult;
 use crate::freshness::{
     content_digest, stable_read_with_limit, StableReadError, MAX_SOURCE_FILE_BYTES,
 };
-use crate::graph::{
-    is_canonical_ignored_dir, is_canonical_ignored_file, is_editor_transient_file, RepoIgnore,
-};
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use crate::graph::repo_ignore::resolve_git_dir;
+use crate::graph::{at_or_under, is_editor_transient_file, RepoIgnore};
 
 pub const DEFAULT_MAX_FILES: usize = 100_000;
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
@@ -171,145 +169,86 @@ fn excluded(relative: &str, config: &SnapshotConfig) -> bool {
         .any(|prefix| relative == prefix || relative.starts_with(&format!("{prefix}/")))
 }
 
-/// Build/output folders the host app file index also skips; the shared policy already covers
-/// target, node_modules, .git, build, dist and __pycache__, so only the remainder is added.
-fn dir_skipped(ignore: &WalkRules, relative: &str, name: &str) -> bool {
-    matches!(name, ".gradle" | ".venv") || ignore.dir_ignored(relative, name)
-}
-
-struct WalkRules {
-    root: PathBuf,
-    base: RwLock<Arc<RepoIgnore>>,
-    exclude: Gitignore,
-    nested: Mutex<BTreeMap<String, Option<Arc<Gitignore>>>>,
-}
-
-impl WalkRules {
-    fn for_root(root: &Path) -> Self {
-        let mut builder = GitignoreBuilder::new(root);
-        let git_dir = resolve_git_dir(root);
-        let _ = builder.add(git_dir.join("info").join("exclude"));
-        if let Ok(text) = fs::read_to_string(git_dir.join("commondir")) {
-            let common = Path::new(text.trim());
-            let common = if common.is_absolute() {
-                common.to_path_buf()
-            } else {
-                git_dir.join(common)
-            };
-            let _ = builder.add(common.join("info").join("exclude"));
-        }
-        let exclude = builder.build().unwrap_or_else(|_| Gitignore::empty());
-        Self {
-            root: root.to_path_buf(),
-            base: RwLock::new(Arc::new(RepoIgnore::for_root(root))),
-            exclude,
-            nested: Mutex::new(BTreeMap::new()),
-        }
-    }
-
-    fn invalidate(&self) {
-        if let Ok(mut cache) = self.nested.lock() {
-            cache.clear();
-        }
-        if let Ok(mut base) = self.base.write() {
-            *base = Arc::new(RepoIgnore::for_root(&self.root));
-        }
-    }
-
-    fn base(&self) -> Arc<RepoIgnore> {
-        self.base
-            .read()
-            .map(|base| Arc::clone(&base))
-            .unwrap_or_else(|_| Arc::new(RepoIgnore::for_root(&self.root)))
-    }
-
-    fn nested_gitignore(&self, relative_dir: &str) -> Option<Arc<Gitignore>> {
-        let mut cache = self.nested.lock().ok()?;
-        if let Some(found) = cache.get(relative_dir) {
-            return found.clone();
-        }
-        let dir = self.root.join(relative_dir);
-        let file = dir.join(".gitignore");
-        let loaded = if file.is_file() {
-            let mut builder = GitignoreBuilder::new(&dir);
-            let _ = builder.add(&file);
-            builder.build().ok().map(Arc::new)
-        } else {
-            None
-        };
-        cache.insert(relative_dir.to_owned(), loaded.clone());
-        loaded
-    }
-
-    fn nested_repository(&self, relative: &str) -> bool {
-        fs::symlink_metadata(self.root.join(relative).join(".git")).is_ok()
-    }
-
-    fn matched(&self, relative: &str, is_dir: bool) -> Option<bool> {
-        let mut ancestors = Vec::new();
-        let mut end = relative.len();
-        while let Some(slash) = relative[..end].rfind('/') {
-            end = slash;
-            ancestors.push(end);
-        }
-        for end in ancestors {
-            let Some(gitignore) = self.nested_gitignore(&relative[..end]) else {
-                continue;
-            };
-            match gitignore.matched(Path::new(&relative[end + 1..]), is_dir) {
-                ignore::Match::Ignore(_) => return Some(true),
-                ignore::Match::Whitelist(_) => return Some(false),
-                ignore::Match::None => {}
-            }
-        }
-        None
-    }
-
-    fn dir_ignored(&self, relative: &str, name: &str) -> bool {
-        let base = self.base();
-        if is_canonical_ignored_dir(name)
-            || self.nested_repository(relative)
-            || base.dir_excluded(relative)
-        {
-            return true;
-        }
-        match self.matched(relative, true) {
-            Some(decision) => decision,
-            None => {
-                base.dir_ignored(relative, name)
-                    || self.exclude.matched(Path::new(relative), true).is_ignore()
-            }
-        }
-    }
-
-    fn file_ignored(&self, relative: &str, name: &str) -> bool {
-        let base = self.base();
-        if is_canonical_ignored_file(relative, name) || base.file_excluded(relative) {
-            return true;
-        }
-        match self.matched(relative, false) {
-            Some(decision) => decision,
-            None => {
-                base.file_ignored(relative, name)
-                    || self.exclude.matched(Path::new(relative), false).is_ignore()
-            }
-        }
-    }
-}
-
 fn is_ignore_rules_path(path: &str) -> bool {
     path == ".gitignore"
         || path.ends_with("/.gitignore")
         || path == crate::analysis_scope::REPOSITORY_EXCLUDE_FILE
 }
 
-fn confined(root: &Path, path: &Path) -> Result<bool, SnapshotError> {
-    let canonical = match path.canonicalize() {
+/// An entry that went away during the walk, or that this user may not read. The build's scan leaves
+/// such a one out and goes on, and so does the snapshot.
+pub(crate) fn unreadable(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    ) || refused(error)
+}
+
+/// There, but not to be read: this user may not, or on Windows another program holds it without
+/// sharing it.
+pub(crate) fn refused(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || rightkit_fs::transient::is_transient_refusal(error)
+}
+
+/// Reads that were refused, tried again: a virus scanner or a program that is saving holds a file for
+/// a moment only. One value bounds the waiting of a whole walk, so a tree full of files this user
+/// may not read costs a second in all.
+pub(crate) struct DeniedRetry {
+    waits: u32,
+}
+
+impl DeniedRetry {
+    const WAIT: Duration = Duration::from_millis(50);
+    const PER_READ: u32 = 3;
+
+    pub(crate) fn new() -> Self {
+        Self { waits: 20 }
+    }
+
+    pub(crate) fn read<T>(
+        &mut self,
+        mut read: impl FnMut() -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let mut answer = read();
+        for _ in 0..Self::PER_READ {
+            let denied = answer.as_ref().is_err_and(refused);
+            if !denied || self.waits == 0 {
+                break;
+            }
+            self.waits -= 1;
+            std::thread::sleep(Self::WAIT);
+            answer = read();
+        }
+        answer
+    }
+}
+
+/// Whether what `canonicalize` answered lies in the root. `None` when it was refused, as Windows
+/// refuses a folder this user lost access to: where it lies is unknown, which is not outside.
+fn confined(
+    root: &Path,
+    canonical: std::io::Result<PathBuf>,
+) -> Result<Option<bool>, SnapshotError> {
+    let canonical = match canonical {
         Ok(value) => value,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if refused(&error) => return Ok(None),
+        Err(error) if unreadable(&error) => return Ok(Some(false)),
         Err(error) => return Err(SnapshotError::Root(error)),
     };
-    Ok(canonical == root || canonical.starts_with(root))
+    Ok(Some(canonical == root || canonical.starts_with(root)))
+}
+
+/// The entry of a file that is there and could not be read.
+fn unread_file(path: String, metadata: &Metadata) -> SnapshotEntry {
+    SnapshotEntry {
+        path,
+        kind: EntryKind::File,
+        size: metadata.len(),
+        modified_ns: metadata_modified_ns(metadata),
+        digest: None,
+        reason: Some("unreadable".to_owned()),
+    }
 }
 
 fn metadata_modified_ns(metadata: &Metadata) -> Option<u128> {
@@ -326,7 +265,7 @@ fn walk(
     root: &Path,
     current: &Path,
     config: &SnapshotConfig,
-    ignore: &WalkRules,
+    ignore: &RepoIgnore,
     output: &mut Vec<SnapshotEntry>,
     bytes: &mut u64,
     digest: bool,
@@ -336,7 +275,20 @@ fn walk(
     if cancellation.is_cancelled() {
         return Err(SnapshotError::Cancelled);
     }
-    let mut children = fs::read_dir(current)?.collect::<Result<Vec<_>, _>>()?;
+    // The caller pushed the entry of this directory last; the root has none.
+    let own = output.len().checked_sub(1).filter(|_| current != root);
+    let mut children = match fs::read_dir(current).and_then(Iterator::collect::<Result<Vec<_>, _>>)
+    {
+        Ok(children) => children,
+        Err(error) if current != root && unreadable(&error) => {
+            // The caller pushed the entry of this directory last.
+            if let Some(entry) = output.last_mut() {
+                entry.reason = Some("unreadable".to_owned());
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
     children.sort_by_key(|left| left.file_name());
     for child in children {
         if cancellation.is_cancelled() {
@@ -350,16 +302,31 @@ fn walk(
         if excluded(&relative, config) {
             continue;
         }
-        if !confined(root, &path)? {
-            continue;
-        }
-        let file_type = child.file_type()?;
+        let metadata = match child.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if unreadable(&error) => {
+                if refused(&error) {
+                    // Listed but not looked into (no search permission): what this folder holds
+                    // is unknown. A root like that fails, as one that does not list.
+                    let Some(own) = own else {
+                        return Err(error.into());
+                    };
+                    output[own].reason = Some("unreadable".to_owned());
+                }
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let file_type = metadata.file_type();
         if file_type.is_symlink() {
             continue;
         }
-        let metadata = child.metadata()?;
+        let inside = confined(root, path.canonicalize())?;
+        if inside == Some(false) {
+            continue;
+        }
         if file_type.is_dir() {
-            if dir_skipped(ignore, &relative, &child.file_name().to_string_lossy()) {
+            if ignore.dir_ignored(&relative, &child.file_name().to_string_lossy()) {
                 continue;
             }
             if output.len() as u64 >= config.max_files as u64 {
@@ -375,8 +342,11 @@ fn walk(
                 size: 0,
                 modified_ns: metadata_modified_ns(&metadata),
                 digest: None,
-                reason: None,
+                reason: inside.is_none().then(|| "unreadable".to_owned()),
             });
+            if inside.is_none() {
+                continue;
+            }
             walk(
                 root,
                 &path,
@@ -397,6 +367,10 @@ fn walk(
                 });
             }
             if ignore.file_ignored(&relative, &child.file_name().to_string_lossy()) {
+                continue;
+            }
+            if inside.is_none() {
+                output.push(unread_file(relative, &metadata));
                 continue;
             }
             if metadata.len() > config.max_file_bytes {
@@ -463,12 +437,22 @@ fn walk(
                 });
                 continue;
             }
-            let read = stable_read_with_limit(&path, config.max_file_bytes).map_err(|source| {
-                SnapshotError::Read {
-                    path: relative.clone().into(),
-                    source,
+            let read = match stable_read_with_limit(&path, config.max_file_bytes) {
+                Ok(read) => read,
+                Err(StableReadError::Io(error)) if unreadable(&error) => {
+                    // A file that is gone has no entry; one that may not be read keeps it.
+                    if refused(&error) {
+                        output.push(unread_file(relative, &metadata));
+                    }
+                    continue;
                 }
-            })?;
+                Err(source) => {
+                    return Err(SnapshotError::Read {
+                        path: relative.into(),
+                        source,
+                    })
+                }
+            };
             if cancellation.is_cancelled() {
                 return Err(SnapshotError::Cancelled);
             }
@@ -501,7 +485,7 @@ pub fn check_limits(
     cancellation: &CancellationToken,
 ) -> Result<(), SnapshotError> {
     let root = canonical_root(&config.root)?;
-    let ignore = WalkRules::for_root(&root);
+    let ignore = RepoIgnore::for_root(&root);
     walk(
         &root,
         &root,
@@ -548,7 +532,7 @@ fn snapshot_reusing(
         prev_started_ns: previous_started_ns,
     });
     let root = canonical_root(&config.root)?;
-    let ignore = WalkRules::for_root(&root);
+    let ignore = RepoIgnore::for_root(&root);
     // Metadata-only pre-walk (#435): an over-limit tree used to be read and digested up to the
     // byte limit before it was refused, on every retry. This pass costs directory listings only.
     walk(
@@ -809,6 +793,7 @@ pub fn reconcile_snapshots(
         .filter(|entry| entry.kind == EntryKind::File)
         .map(|entry| (entry.path.as_str(), entry))
         .collect::<BTreeMap<_, _>>();
+    let unread = unread_folders(current);
     let mut events = Vec::new();
     for path in old
         .keys()
@@ -823,7 +808,8 @@ pub fn reconcile_snapshots(
                 rename_to: None,
                 source_clock: source_clock + events.len() as u64 + 1,
             }),
-            (Some(_), None) => events.push(WatchEvent {
+            // What could not be looked into is unknown, which is not the same as gone.
+            (Some(_), None) if !within(&unread, path) => events.push(WatchEvent {
                 kind: EventKind::Delete,
                 path: path.to_owned(),
                 rename_to: None,
@@ -839,6 +825,57 @@ pub fn reconcile_snapshots(
         }
     }
     events
+}
+
+/// The folders a snapshot holds but could not look into.
+fn unread_folders(snapshot: &Snapshot) -> Vec<&str> {
+    snapshot
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry.kind == EntryKind::Directory && entry.reason.as_deref() == Some("unreadable")
+        })
+        .map(|entry| entry.path.as_str())
+        .collect()
+}
+
+/// True for what lies inside one of `folders`, not for a folder's own path: a file that was there
+/// before the folder took its name is gone.
+fn within(folders: &[&str], path: &str) -> bool {
+    folders
+        .iter()
+        .any(|folder| path != *folder && at_or_under(path, folder))
+}
+
+/// True when a folder `previous` could not look into can be looked into now, or is gone.
+fn left_unread(previous: &Snapshot, current: &Snapshot) -> bool {
+    let still = unread_folders(current);
+    unread_folders(previous)
+        .into_iter()
+        .any(|folder| !still.contains(&folder) && !within(&still, folder))
+}
+
+/// The baseline that follows `previous`: what `current` could not look into stays as it was, so a
+/// delete made meanwhile is still seen once it can be read again.
+fn keep_unread(previous: &Snapshot, mut current: Snapshot) -> Snapshot {
+    let unread = unread_folders(&current);
+    let kept: Vec<SnapshotEntry> = previous
+        .entries
+        .iter()
+        .filter(|entry| {
+            within(&unread, &entry.path)
+                && current
+                    .entries
+                    .binary_search_by(|now| now.path.as_bytes().cmp(entry.path.as_bytes()))
+                    .is_err()
+        })
+        .cloned()
+        .collect();
+    current.entries.extend(kept);
+    current
+        .entries
+        .sort_by(|left, right| left.path.as_bytes().cmp(right.path.as_bytes()));
+    current
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -931,7 +968,7 @@ pub struct NativeWatcher {
     sequence: u64,
     clock: Arc<dyn MonotonicClock>,
     sink: Option<Arc<dyn LifecycleSink>>,
-    ignore: WalkRules,
+    ignore: RepoIgnore,
     native_queue: Arc<Mutex<NativeEventQueue>>,
     last_snapshot_at: Option<Instant>,
     last_git_head_probe_at: Option<Instant>,
@@ -960,24 +997,6 @@ struct GitMarker(
     [Option<std::time::SystemTime>; 3],
     Vec<Option<std::time::SystemTime>>,
 );
-
-/// Resolve `<root>/.git`: a directory, or a linked-worktree file `gitdir: <path>`.
-fn resolve_git_dir(root: &Path) -> PathBuf {
-    let dot_git = root.join(".git");
-    if dot_git.is_file() {
-        if let Ok(text) = fs::read_to_string(&dot_git) {
-            if let Some(target) = text.lines().find_map(|l| l.trim().strip_prefix("gitdir:")) {
-                let target = Path::new(target.trim());
-                return if target.is_absolute() {
-                    target.to_path_buf()
-                } else {
-                    root.join(target)
-                };
-            }
-        }
-    }
-    dot_git
-}
 
 fn git_marker(root: &Path) -> Option<GitMarker> {
     let git = resolve_git_dir(root);
@@ -1060,7 +1079,7 @@ impl NativeWatcher {
             sequence: 0,
             clock: Arc::new(SteadyClock::new()),
             sink: None,
-            ignore: WalkRules::for_root(&root),
+            ignore: RepoIgnore::for_root(&root),
             native_queue: queue,
             last_snapshot_at: Some(Instant::now()),
             last_git_head_probe_at: None,
@@ -1118,6 +1137,18 @@ impl NativeWatcher {
         self.callback_failures = self.callback_failures.saturating_add(1);
         self.last_callback_failure = Some(error);
     }
+    /// Forget what these files and folders held: a refresh could not read them. The next snapshot
+    /// reports each one that can be read by then, also when it has not changed since.
+    pub fn mark_unread<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
+        for path in paths {
+            for entry in self.previous.entries.iter_mut().filter(|entry| {
+                entry.kind == EntryKind::File && crate::graph::at_or_under(&entry.path, path)
+            }) {
+                entry.digest = None;
+                entry.reason = Some("unreadable".to_owned());
+            }
+        }
+    }
     pub fn is_shutdown(&self) -> bool {
         self.closed
     }
@@ -1166,7 +1197,7 @@ impl NativeWatcher {
                     relative_parent.push('/');
                 }
                 relative_parent.push_str(component);
-                if dir_skipped(&self.ignore, &relative_parent, component) {
+                if self.ignore.dir_ignored(&relative_parent, component) {
                     return false;
                 }
             }
@@ -1271,7 +1302,7 @@ impl NativeWatcher {
             is_ignore_rules_path(&event.path)
                 || event.rename_to.as_deref().is_some_and(is_ignore_rules_path)
         }) {
-            self.ignore.invalidate();
+            self.ignore = RepoIgnore::for_root(&self.config.root);
         }
         let events = events
             .into_iter()
@@ -1281,20 +1312,33 @@ impl NativeWatcher {
     }
 
     fn apply_known_event(&mut self, event: &WatchEvent) {
+        let path = event.rename_to.as_deref().unwrap_or(&event.path);
+        let full_path = self.config.root.join(path);
+        let looked = (event.kind != EventKind::Delete).then(|| fs::symlink_metadata(&full_path));
+        // A file that took a folder's name says nothing of what the folder held (it may have moved
+        // away within one debounce): that stays, for the next reconcile to find gone.
+        let file_now = matches!(&looked, Some(Ok(metadata)) if metadata.is_file());
         let remove = |entries: &mut Vec<SnapshotEntry>, path: &str| {
-            entries
-                .retain(|entry| entry.path != path && !entry.path.starts_with(&format!("{path}/")));
+            entries.retain(|entry| {
+                if file_now {
+                    entry.path != path || entry.kind == EntryKind::Directory
+                } else {
+                    entry.path != path && !entry.path.starts_with(&format!("{path}/"))
+                }
+            });
         };
+        if matches!(&looked, Some(Err(error)) if refused(error)) {
+            // Unknown, not gone: what was held stays, unread, so a later delete is still seen.
+            self.mark_unread(
+                std::iter::once(event.path.as_str()).chain(event.rename_to.as_deref()),
+            );
+            return;
+        }
         remove(&mut self.previous.entries, &event.path);
         if let Some(rename_to) = &event.rename_to {
             remove(&mut self.previous.entries, rename_to);
         }
-        if matches!(event.kind, EventKind::Delete) {
-            return;
-        }
-        let path = event.rename_to.as_deref().unwrap_or(&event.path);
-        let full_path = self.config.root.join(path);
-        let Ok(metadata) = fs::symlink_metadata(&full_path) else {
+        let Some(Ok(metadata)) = looked else {
             return;
         };
         let name = Path::new(path)
@@ -1302,7 +1346,7 @@ impl NativeWatcher {
             .and_then(|value| value.to_str())
             .unwrap_or("");
         let entry = if metadata.is_dir() {
-            if dir_skipped(&self.ignore, path, name) {
+            if self.ignore.dir_ignored(path, name) {
                 return;
             }
             SnapshotEntry {
@@ -1331,17 +1375,19 @@ impl NativeWatcher {
                     )),
                 }
             } else {
-                let Ok(read) = stable_read_with_limit(&full_path, self.config.max_file_bytes)
-                else {
-                    return;
-                };
-                SnapshotEntry {
-                    path: path.to_owned(),
-                    kind: EntryKind::File,
-                    size: read.bytes.len() as u64,
-                    modified_ns: metadata_modified_ns(&metadata),
-                    digest: Some(read.content_digest),
-                    reason: None,
+                match stable_read_with_limit(&full_path, self.config.max_file_bytes) {
+                    Ok(read) => SnapshotEntry {
+                        path: path.to_owned(),
+                        kind: EntryKind::File,
+                        size: read.bytes.len() as u64,
+                        modified_ns: metadata_modified_ns(&metadata),
+                        digest: Some(read.content_digest),
+                        reason: None,
+                    },
+                    Err(StableReadError::Io(error)) if refused(&error) => {
+                        unread_file(path.to_owned(), &metadata)
+                    }
+                    Err(_) => return,
                 }
             }
         } else {
@@ -1591,7 +1637,17 @@ impl NativeWatcher {
                 return Err(WatchError::Snapshot(error));
             }
         };
-        let events = reconcile_snapshots(&self.previous, &current, self.source_clock);
+        let mut events = reconcile_snapshots(&self.previous, &current, self.source_clock);
+        // The graph may hold files of such a folder that the baseline never did (it was closed at
+        // the start): only a discovery, asked for by the `.git/HEAD` marker, finds what went.
+        if left_unread(&self.previous, &current) {
+            events.push(WatchEvent {
+                kind: EventKind::Modify,
+                path: ".git/HEAD".into(),
+                rename_to: None,
+                source_clock: self.source_clock + events.len() as u64 + 1,
+            });
+        }
         let events = if events.len() > self.config.max_events {
             // Too many changes to hand over one by one (a branch switch, a generated tree).
             // Hand over one root-level refresh instead and keep the watcher running: the
@@ -1634,7 +1690,7 @@ impl NativeWatcher {
         // "gap_cleared"/"caught_up" freshness observations are emitted below
         // -- never the other way around, so nothing can observe a "fresh"
         // signal against state that has not actually been published yet.
-        self.previous = current;
+        self.previous = keep_unread(&self.previous, current);
         self.previous_started_ns = started_ns;
         self.applied_clock = self.source_clock;
         if let Ok(mut queue) = self.native_queue.lock() {
@@ -1718,6 +1774,121 @@ impl NativeWatcher {
                 applied_clock: self.applied_clock,
                 detail,
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, kind: EntryKind, reason: Option<&str>) -> SnapshotEntry {
+        SnapshotEntry {
+            path: path.to_owned(),
+            kind,
+            size: 0,
+            modified_ns: None,
+            digest: None,
+            reason: reason.map(str::to_owned),
+        }
+    }
+
+    /// The folder moves away and a file takes its name before the events are read, which merges
+    /// them into the creation of that file.
+    #[test]
+    fn a_file_that_takes_a_folders_name_hides_none_of_its_deletes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("repo");
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::write(root.join("lib/b.rs"), "pub fn beta() {}\n").unwrap();
+        let mut watcher = NativeWatcher::start(SnapshotConfig::new(&root)).unwrap();
+        fs::rename(root.join("lib"), root.with_file_name("moved")).unwrap();
+        fs::write(root.join("lib"), "").unwrap();
+        watcher.apply_known_event(&WatchEvent {
+            kind: EventKind::Create,
+            path: "lib".to_owned(),
+            rename_to: None,
+            source_clock: 1,
+        });
+        assert!(watcher
+            .reconcile_now(|_| Ok(()))
+            .unwrap()
+            .iter()
+            .any(|seen| seen.kind == EventKind::Delete && seen.path == "lib/b.rs"));
+    }
+
+    #[test]
+    fn a_refused_canonicalize_is_unknown_and_not_outside() {
+        let root = Path::new("/repo");
+        let failed = |kind: std::io::ErrorKind| confined(root, Err(kind.into())).unwrap();
+        assert_eq!(failed(std::io::ErrorKind::PermissionDenied), None);
+        assert_eq!(failed(std::io::ErrorKind::NotFound), Some(false));
+    }
+
+    #[test]
+    fn an_unreadable_file_that_took_a_folders_name_does_not_hide_its_deletes() {
+        let previous = Snapshot {
+            entries: vec![
+                entry("lib", EntryKind::Directory, None),
+                entry("lib/b.rs", EntryKind::File, None),
+            ],
+            fingerprint: String::new(),
+        };
+        let current = Snapshot {
+            entries: vec![entry("lib", EntryKind::File, Some("unreadable"))],
+            fingerprint: String::new(),
+        };
+        assert!(reconcile_snapshots(&previous, &current, 0)
+            .iter()
+            .any(|event| event.kind == EventKind::Delete && event.path == "lib/b.rs"));
+    }
+
+    /// A save still settling when its folder, or the file, closes to this user.
+    #[cfg(unix)]
+    #[test]
+    fn an_event_that_may_not_be_read_keeps_what_a_later_delete_needs() {
+        use std::os::unix::fs::PermissionsExt as _;
+        for closed in ["lib", "lib/b.rs"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let file = root.join("lib/b.rs");
+            fs::create_dir(root.join("lib")).unwrap();
+            fs::write(&file, "pub fn beta() {}\n").unwrap();
+            let mut watcher = NativeWatcher::start(SnapshotConfig::new(&root)).unwrap();
+            let event = |kind| WatchEvent {
+                kind,
+                path: "lib/b.rs".to_owned(),
+                rename_to: None,
+                source_clock: 1,
+            };
+            let allow = |mode: u32| {
+                fs::set_permissions(root.join(closed), fs::Permissions::from_mode(mode)).unwrap();
+            };
+            let open = fs::metadata(root.join(closed))
+                .unwrap()
+                .permissions()
+                .mode();
+            allow(0);
+            // Root reads everything, whatever the mode says.
+            let root_user = fs::File::open(&file).is_ok();
+            watcher.apply_known_event(&event(EventKind::Modify));
+            allow(open);
+            if root_user {
+                return;
+            }
+            fs::remove_file(&file).unwrap();
+            assert!(
+                watcher.native_event_is_source(&event(EventKind::Delete)),
+                "{closed}: the delete is filtered"
+            );
+            assert!(
+                watcher
+                    .reconcile_now(|_| Ok(()))
+                    .unwrap()
+                    .iter()
+                    .any(|seen| seen.kind == EventKind::Delete && seen.path == "lib/b.rs"),
+                "{closed}: no delete"
+            );
         }
     }
 }

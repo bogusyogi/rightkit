@@ -76,7 +76,7 @@
     "maxAttemptsPerUnit": 1,
     "exceptions": {
       "rightkit-ffmpeg": {
-        "version": "0.3.6",
+        "version": "0.3.7",
         "allow": [
           "allow_missing_assets"
         ],
@@ -97,14 +97,14 @@
         "reason": "ci/asset-gated.json: Whisper library (RIGHTKIT_WHISPER_LIB), ASR models and audio fixtures; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-automation": {
-        "version": "0.7.15",
+        "version": "0.7.16",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: desktop session for the end-to-end tests (e2e_mac, e2e_win); the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-browser": {
-        "version": "0.3.18",
+        "version": "0.3.19",
         "allow": [
           "allow_missing_assets"
         ],
@@ -118,56 +118,49 @@
         "reason": "ci/asset-gated.json: ONNX Runtime and model files; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-qa": {
-        "version": "0.11.0",
+        "version": "0.11.1",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: FFmpeg binary for the media cross-check (tests/media_ffmpeg.rs); its skip-handling tests also print SKIP markers by design; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it. On Linux the crate drives an app through the owner door of rightkit-control 0.6.4 (owner_launch, linux_session, 0.10.26); its snapshot, installed-app and native tests stay cfg-gated to macOS and Windows, so the Linux direct-origin lane runs the platform-neutral unit tests only, and the macOS and Windows verify jobs run every test."
       },
       "@rightkit/legal": {
-        "version": "0.6.5",
+        "version": "0.6.6",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json npm: one tooling test is skipped on win32 by design (POSIX shebang scanner fixture); the package's remaining tests and both hosts' verify still qualify it."
       },
       "rightkit-color": {
-        "version": "0.1.2",
+        "version": "0.1.3",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE) for tests/ffmpeg.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
-      "rightkit-autoedit": {
-        "version": "0.2.1",
-        "allow": [
-          "allow_missing_assets"
-        ],
-        "reason": "ci/asset-gated.json: editing FFmpeg (RIGHTKIT_FFMPEG) and a font (RIGHTKIT_FONT) for the variants compare render in tests/variants_variants.rs; a missing build prints SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
-      },
       "rightkit-reframe": {
-        "version": "0.2.1",
+        "version": "0.3.1",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE), ONNX Runtime (RIGHTKIT_ORT_DYLIB, RIGHTKIT_ORT_DIR) and network for the pinned YuNet model in tests/reframe.rs; missing assets print SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes them fail; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-shorts": {
-        "version": "0.2.6",
+        "version": "0.3.0",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: editing FFmpeg and ffprobe (RIGHTKIT_FFMPEG, RIGHTKIT_FFPROBE), a talking-head clip (RIGHTKIT_TALKING_HEAD_CLIP) and a font (RIGHTKIT_FONT) for tests/render.rs; missing assets print SKIP, RIGHTKIT_REQUIRE_ASSETS=1 makes it fail. tests/llm.rs has one #[ignore]d live-LLM test.; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
       "rightkit-evidence-effects": {
-        "version": "0.1.4",
+        "version": "0.1.5",
         "allow": [
           "allow_missing_assets"
         ],
         "reason": "ci/asset-gated.json: the macOS sandbox storage tests need private IPC storage (RIGHTKIT_CI_IPC_STORAGE) the publish workflow does not provision; they print SKIP markers recorded in the receipts, and the crate's compile, clippy, doc and remaining tests still qualify it."
       },
       "@rightkit/qa": {
-        "version": "0.7.1",
+        "version": "0.8.0",
         "allow": [
           "allow_missing_assets"
         ],
@@ -180,15 +173,8 @@
         ],
         "reason": "ci/asset-gated.json: OCR models and the OS recognizer; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
       },
-      "rightkit-vad": {
-        "version": "0.2.0",
-        "allow": [
-          "allow_missing_assets"
-        ],
-        "reason": "ci/asset-gated.json: ONNX Runtime and the Silero model; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it."
-      },
       "rightkit-tts": {
-        "version": "0.3.2",
+        "version": "0.3.3",
         "allow": [
           "allow_missing_assets"
         ],

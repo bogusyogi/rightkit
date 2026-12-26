@@ -20,11 +20,13 @@ pub mod cmd;
 pub mod config;
 pub mod error;
 pub mod judge;
+pub mod keep;
 pub mod llm;
 pub mod propose;
 pub mod ranking;
 pub mod score;
 pub mod short;
+pub mod trim;
 
 pub use audio::{
     audio_adjustment, window_audio, AudioAdjustment, AudioFeatures, LaughterSpan, LoudnessSample,
@@ -36,7 +38,7 @@ pub use error::ShortsError;
 pub use judge::JudgeVerdict;
 pub use llm::{
     AnthropicProvider, LlmMoment, MomentProvider, MomentRequest, ProviderError, SentenceItem,
-    DEFAULT_MODEL, SECRET_ACCOUNT, SECRET_SERVICE,
+    DEFAULT_MODEL, SECRET_ACCOUNT,
 };
 pub use propose::{
     propose_shorts, BeatHint, LlmEvidence, PlatformFit, Preview, Proposal, Proposals, ProposeInput,

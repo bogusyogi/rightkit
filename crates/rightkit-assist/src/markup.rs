@@ -13,6 +13,9 @@ const MAX_DEPTH: usize = 256;
 const MAX_PROP_TEXT: usize = 512;
 const MAX_ITEMS: usize = 512;
 const MAX_ITEM_DEPTH: usize = 8;
+/// Properties of all items of one mail together: an item named by several properties is copied into
+/// each, so nesting multiplies.
+const MAX_ITEM_NODES: usize = 4000;
 
 /// A schema.org node from JSON-LD or microdata: a type list and ordered properties, or plain text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,19 +404,23 @@ fn prop_names(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn to_node(items: &[BuildItem], idx: usize, depth: usize) -> Node {
+fn to_node(items: &[BuildItem], idx: usize, depth: usize, budget: &mut usize) -> Node {
     let item = &items[idx];
     let mut obj = Obj {
         types: item.types.clone(),
         props: Vec::new(),
     };
     for (name, val) in &item.props {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
         match val {
             BuildVal::Text(t) => obj.props.push((name.clone(), Node::Text(t.clone()))),
             BuildVal::Item(child) => {
                 if depth < MAX_ITEM_DEPTH && *child > idx {
                     obj.props
-                        .push((name.clone(), to_node(items, *child, depth + 1)));
+                        .push((name.clone(), to_node(items, *child, depth + 1, budget)));
                 }
             }
         }
@@ -424,6 +431,7 @@ fn to_node(items: &[BuildItem], idx: usize, depth: usize) -> Node {
 /// Microdata items (`itemscope`, `itemtype`, `itemprop`) as nodes. Only top-level items are returned; nested
 /// items are inside their parent's properties.
 pub fn microdata(html: &str) -> Vec<Node> {
+    let mut budget = MAX_ITEM_NODES;
     let mut items: Vec<BuildItem> = Vec::new();
     let mut roots: Vec<usize> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
@@ -551,6 +559,29 @@ pub fn microdata(html: &str) -> Vec<Node> {
     }
     roots
         .into_iter()
-        .map(|idx| to_node(&items, idx, 0))
+        .map(|idx| to_node(&items, idx, 0, &mut budget))
         .collect()
+}
+
+#[cfg(test)]
+mod node_limit_tests {
+    use super::*;
+
+    fn count(node: &Node) -> usize {
+        match node {
+            Node::Obj(obj) => obj.props.iter().map(|(_, child)| 1 + count(child)).sum(),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn repeated_references_end_at_one_limit() {
+        let chain = format!(
+            r#"<div itemscope itemtype="https://schema.org/Thing">{}{}</div>"#,
+            r#"<div itemscope itemprop="a b c d">"#.repeat(8),
+            "</div>".repeat(8),
+        );
+        let nodes: usize = microdata(&chain.repeat(4)).iter().map(count).sum();
+        assert!(nodes > 0 && nodes <= 4000, "{nodes}");
+    }
 }

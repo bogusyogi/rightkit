@@ -23,6 +23,10 @@ export interface VideoProjectOptions {
   captureSelection?: () => () => boolean;
 }
 
+/** A bundle import is a plain success only when nothing is missing and nothing was left unchecked. */
+export const importComplete = ({ missing, unverified }: { missing: readonly string[]; unverified: readonly string[] }): boolean =>
+  missing.length === 0 && unverified.length === 0;
+
 /** Project operations without navigation, labels or visual presentation. */
 export function useVideoProjects({ dir, ready, recentRefreshKey, fallbackName, callbacks: events, captureSelection }: VideoProjectOptions) {
   const callbacks = useRef(events);
@@ -176,7 +180,8 @@ export function useVideoProjects({ dir, ready, recentRefreshKey, fallbackName, c
   }): Promise<
     | { status: "cancelled" | "stale" | "busy" }
     | { status: "import-error" | "open-error"; error: unknown }
-    | { status: "imported"; missing: string[]; unverified: string[] }
+    /** `complete` is the only plain success: nothing missing and nothing left unchecked. */
+    | { status: "imported"; missing: string[]; unverified: string[]; complete: boolean }
   > => {
     if (!mounted.current) return { status: "stale" };
     if (bundlePending.current || dialogPending.current) return { status: "busy" };
@@ -211,7 +216,7 @@ export function useVideoProjects({ dir, ready, recentRefreshKey, fallbackName, c
       if (!current()) return { status: "stale" };
       openValidated(report.dir, epoch);
       const warnings = applyReport(report);
-      return { status: "imported", ...warnings };
+      return { status: "imported", ...warnings, complete: importComplete(warnings) };
     } finally {
       bundlePending.current = false;
     }

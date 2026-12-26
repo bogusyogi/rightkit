@@ -1,56 +1,8 @@
 import DOMPurify from "dompurify";
+import { hasControlCharacter, safeImageHref, safeLinkHref, type LinkPolicy } from "./link.js";
 
-function hasControlCharacter(value: string): boolean {
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    if (code <= 31 || code === 127) return true;
-  }
-  return false;
-}
+export { safeImageHref, safeLinkHref, type LinkPolicy };
 
-/** Host-enabled additions to the link policy. Both default to off. */
-export interface LinkPolicy {
-  /** Also admit `tel:` links made only of digits and `+ ( ) . - ; , # *`. */
-  allowTel?: boolean;
-  /** Also admit scheme-less relative references (`a/b`, `./a`, `/a`, `#id`, `?q`); never `//host` or `\\host`. */
-  allowRelative?: boolean;
-}
-
-const TEL = /^tel:\+?[0-9().\-;,#*]+$/i;
-
-/** Allow only links that can leave the application through an explicit host adapter. */
-export function safeLinkHref(href?: string, policy: LinkPolicy = {}): string | undefined {
-  if (!href) return undefined;
-  const trimmed = href.trim();
-  if (!trimmed || hasControlCharacter(trimmed)) return undefined;
-  const protocolMatch = trimmed.match(/^([a-z][a-z0-9+.-]*):/i);
-  if (!protocolMatch) {
-    if (!policy.allowRelative) return undefined;
-    if (trimmed.startsWith("//") || trimmed.startsWith("\\") || trimmed.includes("\\") || /[\s<>"'`]/.test(trimmed)) return undefined;
-    return trimmed;
-  }
-  if (policy.allowTel && protocolMatch[1].toLowerCase() === "tel") return TEL.test(trimmed) ? trimmed : undefined;
-  const protocol = protocolMatch[1].toLowerCase();
-  if (protocol !== "http" && protocol !== "https" && protocol !== "mailto") return undefined;
-  if ((protocol === "http" || protocol === "https") && !/^https?:\/\//i.test(trimmed)) return undefined;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === `${protocol}:` ? trimmed : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Relative image references are safe in a host-controlled document root; remote images use the
- * same strict URL policy as links. Data URLs are intentionally unavailable. */
-export function safeImageHref(href?: string): string | undefined {
-  if (!href) return undefined;
-  const trimmed = href.trim();
-  if (!trimmed || hasControlCharacter(trimmed) || /^data:|^javascript:|^vbscript:/i.test(trimmed)) return undefined;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return safeLinkHref(trimmed);
-  if (trimmed.startsWith("//") || trimmed.startsWith("\\\\")) return undefined;
-  return trimmed;
-}
 
 const FORBIDDEN_TAGS = ["script", "style", "iframe", "object", "embed", "form", "base", "meta", "link", "template", "svg", "math", "canvas"];
 /** Every attribute that can carry a URL. Anything but `href`/`src` is never admitted. */
@@ -61,7 +13,8 @@ export const URI_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "actio
 export function resolveImageSource(src: string | undefined, options: SanitizeOptions = {}): string | undefined {
   let safe = safeImageHref(src);
   if (safe && options.resolveImageSrc && !/^[a-z][a-z0-9+.-]*:/i.test(safe)) {
-    const resolved = options.resolveImageSrc(safe);
+    // The hook gets the path as written, so a quote in a file name is not encoded.
+    const resolved = options.resolveImageSrc(src!.trim());
     safe = resolved && !hasControlCharacter(resolved) ? resolved : undefined;
   }
   return safe;

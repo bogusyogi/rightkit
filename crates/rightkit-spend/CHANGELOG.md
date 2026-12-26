@@ -1,6 +1,14 @@
 # Changelog
 
 ## 0.2.5
+
+- Fixed (not compiled): a project allowance that expires without a final report stays booked at what was granted (billed, cost unknown); it was booked at what had been reported, so real spending was free again.
+
+- Additive, moved from an app, not compiled: `project_budgets::{EngineApproval, Unapproved, APPROVE_REQUEST_METHOD, APPROVE_OUTCOME_METHOD, APPROVE_COMMIT_METHOD}`, the budget command's side of the owner approval; the app words each `Unapproved`. `project-budgets` now also pulls `rightkit-app-cli`.
+- `Ledger::oldest_unacknowledged_overrun_on`: the reservation an overrun block waits for, readable on the caller's connection. Additive; no ledger behaviour changes (`release` still accepts an `in_flight` reservation). Written, not compiled.
+- `Ledger::commit_late_in`: counts a charge on an `expired` or `released` reservation. Additive. Written, not compiled.
+- Additive, moved from a host, not compiled: `project_budgets::{BudgetHost, SWITCH_DEFAULT}` (the budgets switch, the ledger files, owner approvals and mandate seals). `project-budgets` now also pulls `rightkit-owner-approvals`.
+- `Store::approval_request` and `approval_commit`, and `engine_code`, from the app; written, not compiled.
 - Feature `project-budgets`: the `project_budgets` module (from Prana). Per-project budgets the owner approves, with expiring allowances, idempotent spend reports, an append-only audit, the budget command (`run`, `Cli`) and the signed-mandate journal (`Mandates`). The app passes its ledger actor and route, seal key names, product name, command name and help text (`ProjectBudgets`), and keeps the database paths, the on/off setting and the owner approval.
 
 - Added an end-to-end test of the caller-connection reads, rollback and paginated open-reservation list (#806).

@@ -21,6 +21,27 @@ public enum ComputerPath: Sendable, Equatable {
     }
 }
 
+extension MeshChatClient {
+    /// The path to a computer, followed until the stream or its reader ends.
+    public nonisolated func paths(of computer: Peer) -> AsyncStream<ComputerPath> {
+        AsyncStream { continuation in
+            let task = Task {
+                for await state in await self.pathStates(of: computer) {
+                    switch state {
+                    case .nearby: continuation.yield(.nearby)
+                    case .direct: continuation.yield(.direct)
+                    case .relayed: continuation.yield(.relayed)
+                    case .connecting: continuation.yield(.connecting)
+                    case .offline: continuation.yield(.offline)
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
 /// The calls the computer list and its feeds make.
 public protocol ComputerClient: BrowserMeshClient {
     func beginPairing(qr: String) async throws -> PairingStep
@@ -40,6 +61,7 @@ public protocol ComputerClient: BrowserMeshClient {
     func acknowledgeReceived(peer: Peer, item: ReceivedItem) async throws
     func adminQueue(peer: Peer) async throws -> AdminQueue
     func spotCurrent(peer: Peer) async throws -> SpotTakeover?
+    func renewActivityLease(peer: Peer) async
 }
 
 extension MeshChatClient: ComputerClient {}
@@ -53,6 +75,21 @@ public struct ComputerListWording: Sendable {
         self.pickupFailed = pickupFailed
         self.pairingFailed = pairingFailed
     }
+}
+
+/// What the owner enters to pair: the computer's code, then the number it shows.
+public enum PairingInput {
+    public static let numberLength = 8
+
+    /// The pasted or scanned code without the space around it, or nil when there is none.
+    public static func code(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public static func number(_ text: String) -> String { String(text.filter(\.isNumber).prefix(numberLength)) }
+
+    public static func isComplete(_ number: String) -> Bool { number.count == numberLength }
 }
 
 public enum ComputerPairingState: Equatable, Sendable {
@@ -89,6 +126,11 @@ public final class ComputerList<Client> {
         self.orderKey = orderKey
         self.wording = wording
         self.order = UserDefaults.standard.stringArray(forKey: orderKey) ?? []
+    }
+
+    /// Tells the owner about replies from the computers in `ids` until cancelled.
+    public func watchReplies(_ ids: [String], notifier: ReplyNotifier) async {
+        await notifier.watch(feeds: ids.compactMap { feeds[$0] }, client: mesh)
     }
 
     public var orderedPeers: [Peer] {
@@ -147,8 +189,7 @@ public final class ComputerList<Client> {
     public private(set) var pairingError: String?
 
     public func beginPairing(code: String) async {
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = PairingInput.code(code) else { return }
         if case .confirm(let old) = pairing { await mesh.cancelPairing(id: old.id) }
         pairing = .checking
         pairingError = nil
@@ -190,6 +231,11 @@ public final class ComputerList<Client> {
     public func resetPairing() {
         pairing = .idle
         pairingError = nil
+    }
+
+    /// For a pairing view going away: only a finished pairing is cleared, one still under way is kept.
+    public func resetCompletedPairing() {
+        if case .paired = pairing { resetPairing() }
     }
 }
 
@@ -338,8 +384,20 @@ public final class ComputerFeed {
         } catch {}
     }
 
+    /// The requests to offer the owner: something waits and the computer may be reached.
+    public var offeredAdmin: AdminQueue? {
+        guard path.mayReach, let admin, admin.waitingCount > 0 else { return nil }
+        return admin
+    }
+
+    /// The takeover to offer the owner, only while the computer may be reached.
+    public var offeredSpot: SpotTakeover? { path.mayReach ? spot : nil }
+
     public private(set) var browserRequests: [BrowserRequest] = []
     public private(set) var browserSessions: [BrowserSession] = []
+    /// The sessions that need the owner to sign in.
+    public var sessionsWaiting: [BrowserSession] { browserSessions.filter(\.needsOwner) }
+    public var browserWaitingCount: Int { browserRequests.count + sessionsWaiting.count }
     public private(set) var browserAvailable = true
     private var browserOffTicks = 0
 

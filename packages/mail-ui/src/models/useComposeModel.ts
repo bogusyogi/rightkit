@@ -4,10 +4,11 @@
 // sendCompose, sendComposeArchive and doSaveDraft to your buttons, its scheduleAutosave to the
 // `input` event of the element around the From, recipient, subject and body fields, and pass its
 // scheduleCompose to schedule.confirm.
-import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { colorFor, initialOf } from "../lib/mail.js";
 import { plainToHtml, replaceSignatureBlock } from "../lib/html.js";
-import { splitRecipientList } from "../lib/composeSession.js";
+import { ATTACHMENTS_MAX_MB, splitRecipientList } from "../lib/composeSession.js";
+import { createSuggestionSearch } from "../lib/suggestionSearch.js";
 import { mailLabels } from "../lib/host.js";
 import { useAppStore, composeEditorRef } from "../store/index.js";
 import {
@@ -46,7 +47,6 @@ export type RecipientSuggestion =
     });
 
 /** Gmail's own limit for the files of one message. */
-const ATTACHMENTS_MAX_MB = 25;
 
 function byteSize(a: OutAttachment): number {
   return (a.dataB64.length * 3) / 4;
@@ -58,7 +58,7 @@ const DRIVE_LIST_LIMIT = 30;
 /** The form state shared by useCompose (the packaged view's hook) and useComposeModel. */
 export function useComposeForm() {
   const activeAccount = useAppStore((s) => s.activeAccount);
-  const contactGroups = useAppStore((s) => s.contactGroups);
+  const contactGroups = useAppStore((s) => s.composeGroups);
   const recipientSug = useAppStore((s) => s.recipientSug);
   const setCompose = useAppStore((s) => s.setCompose);
   const setRecipientSug = useAppStore((s) => s.setRecipientSug);
@@ -67,7 +67,7 @@ export function useComposeForm() {
   const setSnippetOpen = useAppStore((s) => s.setSnippetOpen);
   const setAiBusy = useAppStore((s) => s.setAiBusy);
   const setAiMenuOpen = useAppStore((s) => s.setAiMenuOpen);
-  const recipientTimer = useRef<number | null>(null);
+  const [suggestionSearch] = useState(() => createSuggestionSearch<Awaited<ReturnType<typeof searchRecipients>>>(110));
   // Highlighted index in the combined [groups, items] suggestion list.
   const [sugIdx, setSugIdx] = useState(0);
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
@@ -209,15 +209,37 @@ export function useComposeForm() {
       .catch((e) => setErr(String(e)))
       .finally(() => setDriveLoading(false));
   }
+  // Recipients are looked up in the draft's own account.
+  const account = useAppStore((s) => s.compose?.accountId) ?? activeAccount;
+  const nonce = useAppStore((s) => s.compose?.nonce);
+  const leaving = useRef<number | undefined>(undefined);
+  // A list, or a search still under way, ends with the draft it belongs to.
+  useEffect(() => () => {
+    window.clearTimeout(leaving.current);
+    suggestionSearch.cancel();
+    setRecipientSug(null);
+  }, [nonce, suggestionSearch, setRecipientSug]);
+  function closeSuggestions() {
+    window.clearTimeout(leaving.current);
+    suggestionSearch.cancel();
+    setRecipientSug(null);
+  }
+
+  /** The field lost the focus. The short delay lets a click on a suggestion land; typing in the next field ends it. */
+  function leaveRecipients() {
+    window.clearTimeout(leaving.current);
+    leaving.current = window.setTimeout(closeSuggestions, 180);
+  }
+
   /** Debounced recipient autocomplete on the last token of a To/Cc/Bcc field. */
   function onRecipientChange(field: RecipientFieldName, value: string) {
     setCompose((c) => (c ? { ...c, [field]: value } : c));
     setSugIdx(0);
-    if (!activeAccount) return;
+    window.clearTimeout(leaving.current);
+    if (!account) return;
     const token = (splitRecipientList(value).pop() || "").trim();
-    if (recipientTimer.current) window.clearTimeout(recipientTimer.current);
     if (token.length < 2) {
-      setRecipientSug(null);
+      closeSuggestions();
       return;
     }
     const tl = token.toLowerCase();
@@ -226,14 +248,15 @@ export function useComposeForm() {
     // contact search fills in on a short debounce (the backend is local-first, so
     // cached contacts come back fast — no need for a long wait).
     if (groups.length) setRecipientSug({ field, items: [], groups });
-    recipientTimer.current = window.setTimeout(() => {
-      searchRecipients(activeAccount, token)
-        .then((items) =>
-          setRecipientSug(items.length || groups.length ? { field, items, groups } : null)
-        )
-        .catch(() => setRecipientSug(groups.length ? { field, items: [], groups } : null));
-    }, 110);
+    suggestionSearch.start(
+      () => searchRecipients(account, token),
+      (found) => {
+        const items = found ?? [];
+        setRecipientSug(items.length || groups.length ? { field, items, groups } : null);
+      },
+    );
   }
+
   /** Insert a picked recipient, replacing the in-progress last token. */
   function pickRecipient(field: RecipientFieldName, email: string) {
     setCompose((c) => {
@@ -242,14 +265,14 @@ export function useComposeForm() {
       parts[parts.length - 1] = email;
       return { ...c, [field]: `${parts.join(", ").trim()}, ` };
     });
-    setRecipientSug(null);
+    closeSuggestions();
   }
   /** Expand a contact group to its members and append them to the field. */
   function pickGroup(field: RecipientFieldName, g: ContactGroup) {
-    if (!activeAccount) return;
-    setRecipientSug(null);
+    if (!account) return;
+    closeSuggestions();
     const nonce = useAppStore.getState().compose?.nonce;
-    expandContactGroup(activeAccount, g.resource_name)
+    expandContactGroup(account, g.resource_name)
       .then((emails) => {
         if (emails.length === 0) {
           setErr(mailLabels().composeGroupEmpty(g.name));
@@ -297,7 +320,8 @@ export function useComposeForm() {
       if (i < recipientSug.groups.length) pickGroup(field, recipientSug.groups[i]);
       else pickRecipient(field, recipientSug.items[i - recipientSug.groups.length].email);
     } else if (e.key === "Escape") {
-      setRecipientSug(null);
+      e.preventDefault(); // or the shortcut closes the whole compose
+      closeSuggestions();
     }
   }
   /** The open suggestion list of a field, groups first; null when the field has none open. */
@@ -345,10 +369,11 @@ export function useComposeForm() {
     setAiBusy(true);
     setAiMenuOpen(false);
     const nonce = useAppStore.getState().compose?.nonce;
+    const before = composeEditorRef.current?.getHTML();
     aiRun(action, text)
       .then((out) => {
-        // A rewrite replaces the whole body, so it only goes to the draft it was made from.
-        if (useAppStore.getState().compose?.nonce !== nonce) setErr(mailLabels().composeAiNotApplied);
+        // A rewrite replaces the whole body, so it only goes to the text it was made from.
+        if (useAppStore.getState().compose?.nonce !== nonce || composeEditorRef.current?.getHTML() !== before) setErr(mailLabels().composeAiNotApplied);
         else composeEditorRef.current?.setHTML(plainToHtml(out));
       })
       .catch((e) => setErr(String(e)))
@@ -372,6 +397,7 @@ export function useComposeForm() {
     setDriveQuery,
     onRecipientChange,
     onRecipientKeyDown,
+    leaveRecipients,
     recipientSuggestions,
     insertSnippet,
     runComposeAi,
@@ -406,7 +432,6 @@ export function useComposeModel() {
   const setAiMenuOpen = useAppStore((s) => s.setAiMenuOpen);
   const setCompose = useAppStore((s) => s.setCompose);
   const setErr = useAppStore((s) => s.setErr);
-  const setRecipientSug = useAppStore((s) => s.setRecipientSug);
   const setScheduleAt = useAppStore((s) => s.setScheduleAt);
   const setScheduleOpen = useAppStore((s) => s.setScheduleOpen);
   const setSnippetOpen = useAppStore((s) => s.setSnippetOpen);
@@ -416,7 +441,7 @@ export function useComposeModel() {
   const snippets = useAppStore((s) => s.snippets);
 
   const fromOptions = (
-    aliases.length ? aliases : [{ email: activeAccount ?? "", name: "", is_default: true }]
+    aliases.length ? aliases : [{ email: compose?.accountId ?? activeAccount ?? "", name: "", is_default: true }]
   ).map((a) => ({ value: a.email, label: a.name ? `${a.name} <${a.email}>` : a.email }));
 
   /** Change the sending identity, swapping the signature block in the body. */
@@ -471,6 +496,12 @@ export function useComposeModel() {
     },
     attachments: compose?.attachments ?? [],
     addAttachments: form.addComposeAttachments,
+    /** Wire to a file input's change event: attaches the picked files and empties the input, so the same file can be picked again. */
+    onFilesPicked(event: { currentTarget: { files: FileList | null; value: string } }) {
+      // The list is copied before the first await, so emptying the input does not lose it.
+      void form.addComposeAttachments(event.currentTarget.files);
+      event.currentTarget.value = "";
+    },
     /** Spread on the drawer's root element: a file dropped anywhere on it attaches. */
     dropProps: { onDragOverCapture: takeFiles, onDropCapture: takeFiles },
     removeAttachment: form.removeComposeAttachment,
@@ -478,9 +509,7 @@ export function useComposeModel() {
       change: form.onRecipientChange,
       keyDown: form.onRecipientKeyDown,
       /** Closes the list after a short delay, so a click on a suggestion still lands. */
-      blur() {
-        window.setTimeout(() => setRecipientSug(null), 180);
-      },
+      blur: form.leaveRecipients,
       suggestions: form.recipientSuggestions,
     },
     sending,
@@ -525,6 +554,10 @@ export function useComposeModel() {
       query: form.driveQuery,
       setQuery: form.setDriveQuery,
       search: form.searchDrivePicker,
+      /** Wire to the search box's key down: Enter searches. */
+      queryKeyDown(event: { key: string }) {
+        if (event.key === "Enter") form.searchDrivePicker();
+      },
       loading: form.driveLoading,
       files: form.driveFiles.slice(0, DRIVE_LIST_LIMIT),
       /** Open a folder, or attach a file. */

@@ -7,7 +7,6 @@
 //! matches the column it is drawn into.
 
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 /// Columns a tab occupies. Terminals vary; a fixed stop keeps wrapping
 /// deterministic regardless of the terminal's own tab handling, since we
@@ -17,14 +16,14 @@ const TAB_WIDTH: usize = 4;
 /// Display width of one grapheme cluster, in terminal columns.
 ///
 /// Control characters (other than tab, handled separately) have no visual
-/// width; everything else falls back to `unicode-width`'s table, with a floor
+/// width; everything else is measured as ratatui draws it, with a floor
 /// of one column so a cluster ratatui would still draw something for is never
 /// counted as free.
 fn grapheme_width(g: &str) -> usize {
     if g == "\t" {
         return TAB_WIDTH;
     }
-    let w = UnicodeWidthStr::width(g);
+    let w = crate::transcript::width::display_width(g);
     if w == 0 && !g.chars().all(|c| c.is_control()) {
         1
     } else {

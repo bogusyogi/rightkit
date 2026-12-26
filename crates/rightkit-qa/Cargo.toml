@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-qa"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence."
@@ -15,7 +15,7 @@ default = []
 # port forward and teardown for an emulator or USB device. No dependencies beyond the crate's own.
 android = []
 # Chrome (CDP) targets through rightkit-browser. Off by default: it pulls tokio + chromiumoxide.
-browser = ["dep:rightkit-browser", "dep:tokio"]
+browser = ["dep:rightkit-browser", "dep:tokio", "dep:url"]
 # LEGACY, QA ONLY, NEVER SHIPPED. Withdrawn by ADR-0005 revision 6 (one build; the installed app is driven
 # through the owner door of rightkit-control, which ships). Kept for an app that has not moved yet.
 # The embedded Tauri control server (`embedded` module): input injection, DOM and
@@ -43,7 +43,7 @@ wv2-0_39 = ["dep:windows_062", "dep:webview2_com_039"]
 
 [dependencies]
 rightkit-control = { version = "0.6.5", path = "../rightkit-control", default-features = false }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs", "app-dirs"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 # The real OS credential store, read and written by the snapshot and restore (`snapshot` module).
 rightkit-credentials = { version = "0.5.11", path = "../rightkit-credentials" }
 rightkit-sidecar = { version = "0.3.0", path = "../rightkit-sidecar" }
@@ -54,10 +54,11 @@ rightkit-child-process = { version = "0.5.9", path = "../rightkit-child-process"
 # The `ebur128` summary parser, shared with shipped binaries.
 rightkit-ffmpeg = { version = "0.3.5", path = "../rightkit-ffmpeg", default-features = false }
 rightkit-browser = { version = "0.3.7", path = "../rightkit-browser", optional = true }
+url = { version = "2", optional = true }
 # Generic input, admission, lease and key code (and `macos::background::frontmost_*` for the guard).
 rightkit-automation = { version = "0.7.0", path = "../rightkit-automation" }
 tauri = { version = "2", optional = true }
-tokio = { version = "1", features = ["rt", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 png = "0.18"
 tiny-skia = { version = "0.12", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -90,7 +91,7 @@ libc = "0.2"
 x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_Security_Credentials"] }
+windows-sys = { workspace = true }
 windows_061 = { package = "windows", version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 webview2_com_038 = { package = "webview2-com", version = "0.38", optional = true }
 windows_062 = { package = "windows", version = "0.62", optional = true }

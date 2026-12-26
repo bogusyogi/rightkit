@@ -115,6 +115,33 @@ impl TimelineStore {
         Ok(ApplyOutcome::Recorded(seq))
     }
 
+    /// Drops every revision after cursor `to`, returning the timeline to how it was then.
+    pub fn rewind(&mut self, to: usize) -> Result<(), TimelineError> {
+        if to >= self.cursor {
+            return Ok(());
+        }
+        while self.cursor > to {
+            self.undo()?;
+        }
+        self.revisions.truncate(self.cursor);
+        Ok(())
+    }
+
+    /// Folds the revisions after cursor `from` into one [`Action::Batch`], so one undo takes them
+    /// all back. Revisions that add up to no change are dropped.
+    pub fn squash(&mut self, from: usize) -> Result<(), TimelineError> {
+        if self.cursor <= from {
+            return Ok(());
+        }
+        let actions = self.revisions[from..self.cursor]
+            .iter()
+            .map(|r| r.action.clone())
+            .collect();
+        self.rewind(from)?;
+        self.apply(Action::Batch { actions })?;
+        Ok(())
+    }
+
     pub fn undo(&mut self) -> Result<(), TimelineError> {
         if self.cursor == 0 {
             return Err(TimelineError::NothingToUndo);
@@ -211,5 +238,35 @@ impl TimelineStore {
             revisions: doc.revisions,
             cursor,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(id: &str) -> Action {
+        Action::AddVideoTrack {
+            track_id: id.into(),
+        }
+    }
+
+    #[test]
+    fn squashed_revisions_undo_in_one_step_and_rewound_ones_are_gone() {
+        let mut store = TimelineStore::new(Fps::new(30, 1).unwrap());
+        let before = store.head_hash();
+        store.apply(add("V2")).unwrap();
+        store.apply(add("V3")).unwrap();
+        let after = store.head_hash();
+        store.squash(0).unwrap();
+        assert_eq!((store.cursor(), store.revisions().len()), (1, 1));
+        assert_eq!(store.head_hash(), after);
+        store.undo().unwrap();
+        assert_eq!(store.head_hash(), before);
+        store.redo().unwrap();
+        store.apply(add("V4")).unwrap();
+        store.rewind(1).unwrap();
+        assert_eq!((store.cursor(), store.revisions().len()), (1, 1));
+        assert_eq!(store.head_hash(), after);
     }
 }

@@ -2040,6 +2040,7 @@ impl ConfinedChild {
 
     /// Terminate the Job Object (or, without one, the process) without waiting. Used by the
     /// ConPTY child's drop so descendants die before the console closes.
+    #[cfg(feature = "pty")]
     pub(crate) fn kill_tree(&self) -> io::Result<()> {
         match &self.job {
             Some(job) => job.terminate(),
@@ -3307,6 +3308,7 @@ fn adopt_suspended(
 }
 
 /// Whether the launch already carries a `TERM` (in the command's own variables or `env.set`).
+#[cfg(feature = "pty")]
 fn env_has_term(command_env: &[(String, String)], env: &EnvPolicy) -> bool {
     let named = |key: &str| key.eq_ignore_ascii_case("TERM");
     command_env.iter().any(|(key, _)| named(key)) || env.set.keys().any(|key| named(key))
@@ -3315,6 +3317,7 @@ fn env_has_term(command_env: &[(String, String)], env: &EnvPolicy) -> bool {
 /// Start `command` in `prepared`'s container attached to the ConPTY `hpcon`: one `CreateProcessW`
 /// with `SECURITY_CAPABILITIES` and the pseudoconsole attribute, no inherited handles, created
 /// suspended, assigned to the kill-on-close Job Object, then resumed.
+#[cfg(feature = "pty")]
 fn launch_container_pty(
     prepared: &PreparedContainer,
     program: PathBuf,
@@ -3353,6 +3356,7 @@ fn launch_container_pty(
 }
 
 /// Spawn `command` confined to `policy` and attached to the ConPTY `hpcon` (the raw `HPCON`).
+#[cfg(feature = "pty")]
 pub(crate) fn spawn_pty(
     policy: &SandboxPolicy,
     command: &SandboxCommand,
@@ -3366,6 +3370,7 @@ pub(crate) fn spawn_pty(
 
 /// Spawn `command` in `profile`'s container attached to the ConPTY `hpcon` (mirrors
 /// [`spawn_in_profile`]).
+#[cfg(feature = "pty")]
 pub(crate) fn spawn_pty_in_profile(
     profile: &AppContainerProfile,
     command: &SandboxCommand,

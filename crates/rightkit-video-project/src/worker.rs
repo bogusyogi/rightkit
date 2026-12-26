@@ -142,6 +142,47 @@ pub fn wait_with_output(mut child: OwnedChild) -> io::Result<Output> {
     })
 }
 
+/// Runs `ffmpeg` to its end, no longer than `timeout`, and returns what it wrote.
+pub fn capture_ffmpeg(
+    ffmpeg: &Path,
+    cmd: &FfmpegCommand,
+    timeout: std::time::Duration,
+) -> Result<rk::Captured, ProjectError> {
+    capture_ffmpeg_until(ffmpeg, cmd, timeout, &Arc::new(AtomicBool::new(false)))
+}
+
+/// [`capture_ffmpeg`] that also ends, with [`ProjectError::RenderCancelled`], once `cancel` is set.
+pub fn capture_ffmpeg_until(
+    ffmpeg: &Path,
+    cmd: &FfmpegCommand,
+    timeout: std::time::Duration,
+    cancel: &Arc<AtomicBool>,
+) -> Result<rk::Captured, ProjectError> {
+    let verified = rk::verify_ffmpeg_handle(
+        ffmpeg,
+        rk::EXPORT_ASS_ZIMG_VARIANT,
+        crate::tools::VERIFY_TIMEOUT,
+    )
+    .or_else(|_| {
+        rk::verify_ffmpeg_handle(ffmpeg, rk::EXPORT_ASS_VARIANT, crate::tools::VERIFY_TIMEOUT)
+    })
+    .map_err(|e| ProjectError::MediaToolMissing(e.to_string()))?;
+    run_until(&verified, ffmpeg, cmd, timeout, cancel)
+}
+
+/// The run behind [`capture_ffmpeg_until`], once the binary is verified.
+fn run_until(
+    binary: &dyn rk::FfmpegBinary,
+    path: &Path,
+    cmd: &FfmpegCommand,
+    timeout: std::time::Duration,
+    cancel: &Arc<AtomicBool>,
+) -> Result<rk::Captured, ProjectError> {
+    let token = rk::CancellationToken::from_flag(Arc::clone(cancel));
+    rk::run_capture(binary, cmd, timeout, &token)
+        .map_err(|e| map_run_error(path, "ffmpeg", timeout, e))
+}
+
 /// Runs `ffmpeg` with `cmd`. The command's own `-progress pipe:1` lines are read from
 /// stdout; stderr (warnings and errors) is kept as a bounded tail for failures.
 pub fn run_ffmpeg(
@@ -188,6 +229,57 @@ pub fn run_ffmpeg(
 
 #[cfg(test)]
 mod tests {
+    /// The `ffmpeg` on PATH, unverified: enough to show that a running one is stopped.
+    struct OnPath;
+
+    impl rightkit_ffmpeg::FfmpegBinary for OnPath {
+        fn ffmpeg_path(&self) -> &std::path::Path {
+            std::path::Path::new("ffmpeg")
+        }
+    }
+
+    #[test]
+    fn cancelling_stops_an_ffmpeg_that_is_running() {
+        let present = std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !present {
+            assert!(
+                !std::env::var("RIGHTKIT_REQUIRE_ASSETS").is_ok_and(|v| v == "1"),
+                "no ffmpeg on PATH"
+            );
+            eprintln!("SKIP cancelling_stops_an_ffmpeg_that_is_running: no ffmpeg on PATH");
+            return;
+        }
+        // An endless input: only the cancel can end this run before its deadline.
+        let mut command = rightkit_ffmpeg::FfmpegCommand::new();
+        command.texts([
+            "-v", "error", "-re", "-f", "lavfi", "-i", "anullsrc", "-f", "null", "-",
+        ]);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let setter = std::sync::Arc::clone(&cancel);
+        let waiting = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            setter.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let result = super::run_until(
+            &OnPath,
+            std::path::Path::new("ffmpeg"),
+            &command,
+            std::time::Duration::from_secs(60),
+            &cancel,
+        );
+        waiting.join().unwrap();
+        assert!(matches!(
+            result,
+            Err(crate::error::ProjectError::RenderCancelled)
+        ));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(500));
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    }
+
     #[cfg(unix)]
     mod unix {
         use super::super::*;

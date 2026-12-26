@@ -47,20 +47,11 @@ pub fn max_bytes(platform: &str) -> usize {
 /// True for an `http://` or `https://` URL with a host, no user info, no whitespace or control characters
 /// and at most `MAX_URL` characters.
 pub fn plain_url(url: &str) -> bool {
-    let rest = if let Some(rest) = url.strip_prefix("https://") {
-        rest
-    } else if let Some(rest) = url.strip_prefix("http://") {
-        rest
-    } else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.is_empty()
-        && !authority.contains('@')
+    (url.starts_with("https://") || url.starts_with("http://"))
         && url.len() <= MAX_URL
-        && !url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+        // The reader refuses whitespace, control characters, backslashes and a host the client
+        // would read otherwise.
+        && rightkit_http::parse_url_target(url).is_ok_and(|target| !target.has_userinfo())
 }
 
 /// The enqueue-time rules for a job whose platform uploads images (see the module comment).

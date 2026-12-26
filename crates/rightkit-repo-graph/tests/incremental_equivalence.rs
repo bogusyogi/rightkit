@@ -19,7 +19,9 @@ use rightkit_db::rusqlite::{Connection, OpenFlags};
 use rightkit_repo_graph::graph_dir::graph_db_path;
 use rightkit_repo_graph::{cli, model::Operation};
 
-const SEEDS: u64 = 24;
+/// Seeds whose edit sequences together hold every edit kind, every first edit and every ordered
+/// pair of neighbouring kinds that seeds 1 to 24 produce, at half their cost.
+const SEEDS: [u64; 12] = [1, 3, 4, 6, 9, 11, 13, 15, 16, 19, 20, 21];
 const STEPS: usize = 5;
 const STEP: &str = "RK_EQ_STEP";
 const ROOT: &str = "RK_EQ_ROOT";
@@ -277,7 +279,7 @@ fn dump(root: &Path, state: &Path) -> Vec<String> {
 #[test]
 fn refreshed_store_equals_a_fresh_build() {
     let state = state_dir();
-    for seed in 1..=SEEDS {
+    for seed in SEEDS {
         let live = scratch(&format!("live-{seed}"));
         copy_tree(&fixture(), &live);
         git(&live, &["init", "-q"]);

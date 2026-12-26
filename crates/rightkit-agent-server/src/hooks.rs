@@ -39,6 +39,8 @@ pub struct HookRunnerConfig {
     /// The session workspace a project hook's revocation is scoped to. `None` falls back to the
     /// daemon's cwd.
     pub workspace_root: Option<std::path::PathBuf>,
+    /// The session's MCP channel, which a server's `allowedChannels` is checked against.
+    pub mcp_channel: String,
 }
 
 impl HookRunnerConfig {
@@ -50,6 +52,7 @@ impl HookRunnerConfig {
             mcp: None,
             revoked: None,
             workspace_root: None,
+            mcp_channel: String::new(),
         }
     }
 
@@ -101,6 +104,9 @@ pub(crate) fn configure_session_hooks(bus: &HookBus, workspace_root: &Path) {
             Ok(project) => hooks = ConfiguredHooks::new(config.hooks.as_document(), project),
             Err(error) => hooks = hooks.with_error(error),
         }
+    }
+    for warning in hooks.warnings() {
+        tracing::warn!(warning = %warning, "hook configuration");
     }
     bus.set_configured_hooks(hooks);
     // Events the engine fires through the chain are not on the bus, so the chain hands their `url`
@@ -201,13 +207,25 @@ pub(crate) fn hook_status_response_schema() -> Value {
     json!({"$ref": "#/components/schemas/HookStatus"})
 }
 
-async fn get_hook_status() -> Json<HookStatus> {
-    Json(hook_status_from_bus(&daemon_wide_bus()))
+/// Hooks that cannot be read are reported: an empty list would read as "no hooks".
+type HooksUnreadable = (axum::http::StatusCode, Json<Value>);
+
+fn hooks_unreadable(error: String) -> HooksUnreadable {
+    (
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({"error": error})),
+    )
 }
 
-pub(crate) fn current_hook_status_value() -> Value {
-    serde_json::to_value(hook_status_from_bus(&daemon_wide_bus()))
-        .unwrap_or_else(|_| json!({"configured": false, "hooks": []}))
+async fn get_hook_status() -> Result<Json<HookStatus>, HooksUnreadable> {
+    hook_status_from_bus(&daemon_wide_bus())
+        .map(Json)
+        .map_err(hooks_unreadable)
+}
+
+pub(crate) fn current_hook_status_value() -> Result<Value, String> {
+    let status = hook_status_from_bus(&daemon_wide_bus())?;
+    serde_json::to_value(status).map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Serialize)]
@@ -232,10 +250,9 @@ struct HookStatusEntry {
     configured: bool,
 }
 
-fn hook_status_from_bus(bus: &HookBus) -> HookStatus {
+fn hook_status_from_bus(bus: &HookBus) -> Result<HookStatus, String> {
     let hooks: Vec<HookStatusEntry> = bus
-        .inventory()
-        .unwrap_or_default()
+        .inventory()?
         .into_iter()
         .map(|hook| HookStatusEntry {
             id: hook.id,
@@ -245,14 +262,14 @@ fn hook_status_from_bus(bus: &HookBus) -> HookStatus {
             configured: true,
         })
         .collect();
-    HookStatus {
+    Ok(HookStatus {
         configured: !hooks.is_empty(),
         total_configured: hooks.len(),
         command_configured: count_kind(&hooks, "command"),
         url_configured: count_kind(&hooks, "url"),
         mcp_configured: count_kind(&hooks, "mcp"),
         hooks,
-    }
+    })
 }
 
 fn count_kind(hooks: &[HookStatusEntry], kind: &str) -> usize {
@@ -281,10 +298,16 @@ struct HttpHookPayload {
 /// servers are operator-authored, not model-authored: outside safe mode they
 /// run unconfined (a typed, recorded opt-out on the launch context). In safe
 /// mode every launch is AppContainer/Seatbelt/Landlock-confined and fails closed.
-pub fn spawn_hook_runner_for_workspace(bus: &HookBus, workspace_root: &Path, confine: bool) {
+pub fn spawn_hook_runner_for_workspace(
+    bus: &HookBus,
+    workspace_root: &Path,
+    confine: bool,
+    mcp_channel: &str,
+) {
     // The caller has already installed the session's hooks with `configure_session_hooks`.
     let mut config = HookRunnerConfig::from_bus(bus);
     config.workspace_root = Some(workspace_root.to_path_buf());
+    config.mcp_channel = mcp_channel.to_string();
     // Honor the operator's hook revocations via the daemon-wide registry.
     config.revoked = Some(shared_registry());
     if config.is_empty() {
@@ -294,49 +317,106 @@ pub fn spawn_hook_runner_for_workspace(bus: &HookBus, workspace_root: &Path, con
         spawn_hook_runner_with_config(bus, config);
         return;
     }
-    let bus = bus.clone();
-    let workspace_root = workspace_root.to_path_buf();
+    let load = load_hook_mcp(workspace_root.to_path_buf(), confine);
+    spawn_hook_runner_loading_mcp(bus, config, load);
+}
+
+async fn load_hook_mcp(
+    workspace_root: std::path::PathBuf,
+    confine: bool,
+) -> Option<Arc<rightkit_mcp::agent_mcp::McpManager>> {
+    let governor =
+        match rightkit_agent_coding_tools::process_resource_authority::require_process_resource_governor() {
+            Ok(governor) => governor,
+            Err(error) => {
+                tracing::warn!(error = %error, "MCP hook transport setup denied: process resource authority unavailable");
+                return None;
+            }
+        };
+    let launcher: Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter> = Arc::new(
+        rightkit_agent_coding_tools::process_resource_authority::GovernedProcessLaunchAdapter::new(
+            rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter,
+            governor,
+            rightkit_agent_coding_tools::process_resource_authority::ResourceKind::Mcp,
+            true,
+        ),
+    );
+    Some(Arc::new(
+        rightkit_mcp::agent_mcp::config::load_with_process_launcher(
+            Some(&workspace_root),
+            launcher,
+            rightkit_sandbox::execution::ProcessLaunchContext {
+                workspace_root: workspace_root.to_string_lossy().into_owned(),
+                sandbox_profile: Some("mcp-hook".to_string()),
+                sandbox_required: confine,
+                network_required: false,
+            },
+        )
+        .await,
+    ))
+}
+
+/// URL hooks start at once; MCP hooks hold their events until `load` has the servers.
+fn spawn_hook_runner_loading_mcp(
+    bus: &HookBus,
+    config: HookRunnerConfig,
+    load: impl std::future::Future<Output = Option<Arc<rightkit_mcp::agent_mcp::McpManager>>>
+        + Send
+        + 'static,
+) {
+    let (mcp_hooks, other_hooks): (Vec<_>, Vec<_>) = config
+        .hooks
+        .iter()
+        .cloned()
+        .partition(|hook| hook.spec.kind == HookKind::Mcp);
+    spawn_hook_runner_with_config(
+        bus,
+        HookRunnerConfig {
+            hooks: other_hooks,
+            ..config.clone()
+        },
+    );
+    // Subscribed here, not after the load, so no event published meanwhile is lost.
+    let events = queue_events(bus);
+    let mut config = HookRunnerConfig {
+        hooks: mcp_hooks,
+        ..config
+    };
     tokio::spawn(async move {
-        let mut config = config;
-        let governor =
-            match rightkit_agent_coding_tools::process_resource_authority::require_process_resource_governor() {
-                Ok(governor) => governor,
-                Err(error) => {
-                    tracing::warn!(error = %error, "MCP hook transport setup denied: process resource authority unavailable");
-                    return;
-                }
-            };
-        let launcher: Arc<dyn rightkit_sandbox::execution::ProcessLaunchAdapter> = Arc::new(
-            rightkit_agent_coding_tools::process_resource_authority::GovernedProcessLaunchAdapter::new(
-                rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter,
-                governor,
-                rightkit_agent_coding_tools::process_resource_authority::ResourceKind::Mcp,
-                true,
-            ),
-        );
-        config.mcp = Some(Arc::new(
-            rightkit_mcp::agent_mcp::config::load_with_process_launcher(
-                Some(&workspace_root),
-                launcher,
-                rightkit_sandbox::execution::ProcessLaunchContext {
-                    workspace_root: workspace_root.to_string_lossy().into_owned(),
-                    sandbox_profile: Some("mcp-hook".to_string()),
-                    sandbox_required: confine,
-                    network_required: false,
-                },
-            )
-            .await,
-        ));
-        config.revoked = Some(shared_registry());
-        spawn_hook_runner_with_config(&bus, config);
+        let Some(manager) = load.await else {
+            return;
+        };
+        config.mcp = Some(manager);
+        run_hooks(events, config).await;
     });
+}
+
+/// The bus keeps only a bounded backlog, so events are taken off it as they arrive.
+fn queue_events(bus: &HookBus) -> tokio::sync::mpsc::UnboundedReceiver<HookEvent> {
+    let mut sub = bus.subscribe();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(event) = sub.recv().await {
+            if tx.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    rx
 }
 
 pub fn spawn_hook_runner_with_config(bus: &HookBus, config: HookRunnerConfig) {
     if config.is_empty() {
         return;
     }
+    let events = queue_events(bus);
+    tokio::spawn(run_hooks(events, config));
+}
 
+async fn run_hooks(
+    mut events: tokio::sync::mpsc::UnboundedReceiver<HookEvent>,
+    config: HookRunnerConfig,
+) {
     let registry = config.revoked.clone();
     let workspace_root = config.workspace_root.clone().unwrap_or_else(|| {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
@@ -349,97 +429,93 @@ pub fn spawn_hook_runner_with_config(bus: &HookBus, config: HookRunnerConfig) {
         .iter()
         .map(|hook| hook_revocation_key(hook, &scope))
         .collect();
-    let mut sub = bus.subscribe();
-    tokio::spawn(async move {
-        while let Some(ev) = sub.recv().await {
-            let reg_ref = registry.as_deref();
-            let is_revoked = |key: &str| -> bool { reg_ref.is_some_and(|r| r.is_revoked(key)) };
-            let session_id = ev.session_id().to_string();
-            let (payload, tool, failed) = match &ev {
-                HookEvent::PreToolUse { session_id, tool } => (
-                    hook_payload("PreToolUse", session_id, Some(tool), None),
-                    Some(tool.as_str()),
-                    false,
-                ),
-                HookEvent::PostToolUse {
-                    session_id,
-                    tool,
-                    is_error,
-                } => (
-                    hook_payload("PostToolUse", session_id, Some(tool), Some(*is_error)),
-                    Some(tool.as_str()),
-                    *is_error,
-                ),
-                HookEvent::UserPromptSubmit { session_id } => (
-                    hook_payload("UserPromptSubmit", session_id, None, None),
-                    None,
-                    false,
-                ),
-                HookEvent::Notification {
-                    session_id,
-                    message,
-                } => (
-                    hook_payload("Notification", session_id, None, None).with_message(message),
-                    None,
-                    false,
-                ),
-                HookEvent::SubagentStop {
-                    session_id,
-                    role,
-                    success,
-                } => (
-                    hook_payload("SubagentStop", session_id, None, None)
-                        .with_subagent(role, *success),
-                    None,
-                    false,
-                ),
-                HookEvent::PreCommit { session_id, diff } => (
-                    hook_payload("PreCommit", session_id, None, None).with_diff(diff),
-                    None,
-                    false,
-                ),
-                other => (
-                    hook_payload(other.name(), other.session_id(), None, None),
-                    None,
-                    false,
-                ),
-            };
-            // A failed tool call fires `PostToolUseFailure` after its `PostToolUse` (tools rule 58).
-            let mut names = vec![ev.name()];
-            if failed {
-                names.push("PostToolUseFailure");
-            }
-            for name in names {
-                let mut payload = payload.clone();
-                payload.event = name.to_string();
-                for (hook, key) in config
-                    .hooks
-                    .iter()
-                    .zip(&revocation_keys)
-                    .filter(|(hook, _)| hook.event == name)
-                {
-                    if !runner_serves(hook) || is_revoked(key.as_str()) || !hook.spec.matches(tool)
-                    {
-                        continue;
-                    }
-                    match hook.spec.kind {
-                        HookKind::Command => {}
-                        HookKind::Url => post_http_hook(hook.spec.command.clone(), payload.clone()),
-                        HookKind::Mcp => {
-                            if let Some(manager) = &config.mcp {
-                                invoke_mcp_hook(
-                                    manager.clone(),
-                                    hook.spec.command.clone(),
-                                    payload.clone(),
-                                    session_id.clone(),
-                                );
-                            }
+    while let Some(ev) = events.recv().await {
+        let reg_ref = registry.as_deref();
+        let is_revoked = |key: &str| -> bool { reg_ref.is_some_and(|r| r.is_revoked(key)) };
+        let session_id = ev.session_id().to_string();
+        let (payload, tool, failed) = match &ev {
+            HookEvent::PreToolUse { session_id, tool } => (
+                hook_payload("PreToolUse", session_id, Some(tool), None),
+                Some(tool.as_str()),
+                false,
+            ),
+            HookEvent::PostToolUse {
+                session_id,
+                tool,
+                is_error,
+            } => (
+                hook_payload("PostToolUse", session_id, Some(tool), Some(*is_error)),
+                Some(tool.as_str()),
+                *is_error,
+            ),
+            HookEvent::UserPromptSubmit { session_id } => (
+                hook_payload("UserPromptSubmit", session_id, None, None),
+                None,
+                false,
+            ),
+            HookEvent::Notification {
+                session_id,
+                message,
+            } => (
+                hook_payload("Notification", session_id, None, None).with_message(message),
+                None,
+                false,
+            ),
+            HookEvent::SubagentStop {
+                session_id,
+                role,
+                success,
+            } => (
+                hook_payload("SubagentStop", session_id, None, None).with_subagent(role, *success),
+                None,
+                false,
+            ),
+            HookEvent::PreCommit { session_id, diff } => (
+                hook_payload("PreCommit", session_id, None, None).with_diff(diff),
+                None,
+                false,
+            ),
+            other => (
+                hook_payload(other.name(), other.session_id(), None, None),
+                None,
+                false,
+            ),
+        };
+        // A failed tool call fires `PostToolUseFailure` after its `PostToolUse` (tools rule 58).
+        let mut names = vec![ev.name()];
+        if failed {
+            names.push("PostToolUseFailure");
+        }
+        for name in names {
+            let mut payload = payload.clone();
+            payload.event = name.to_string();
+            for (hook, key) in config
+                .hooks
+                .iter()
+                .zip(&revocation_keys)
+                .filter(|(hook, _)| hook.event == name)
+            {
+                if !runner_serves(hook) || is_revoked(key.as_str()) || !hook.spec.matches(tool) {
+                    continue;
+                }
+                match hook.spec.kind {
+                    HookKind::Command => {}
+                    HookKind::Url => post_http_hook(hook.spec.command.clone(), payload.clone()),
+                    HookKind::Mcp => {
+                        if let Some(manager) = &config.mcp {
+                            invoke_mcp_hook(
+                                manager.clone(),
+                                hook.spec.command.clone(),
+                                payload.clone(),
+                                session_id.clone(),
+                                config.mcp_channel.clone(),
+                            );
                         }
                     }
                 }
             }
         }
-    });
+    }
 }
 
 fn hook_payload(
@@ -499,8 +575,16 @@ fn invoke_mcp_hook(
     tool_name: String,
     payload: HttpHookPayload,
     session_id: String,
+    channel: String,
 ) {
     tokio::spawn(async move {
+        // The same channel gate as a model's call to this server.
+        if rightkit_mcp::agent_mcp::parse_qualified_name(&tool_name)
+            .is_some_and(|(server, _)| !manager.is_channel_allowed(&server, &channel))
+        {
+            tracing::warn!(tool = %tool_name, channel = %channel, "MCP hook denied: the server is not allowed on this channel");
+            return;
+        }
         let args = serde_json::to_value(payload).unwrap_or_else(|_| serde_json::json!({}));
         let _ = tokio::time::timeout(
             Duration::from_secs(5),
@@ -666,5 +750,139 @@ mod hook_bus_revocation_tests {
 
         apply_revocation(&registry, "PreToolUse#0".into(), key, true);
         assert_eq!(bus.specs_for("PreToolUse").unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod hook_runner_tests {
+    use super::*;
+    use rightkit_mcp::agent_mcp::{
+        McpChannelPermissions, McpError, McpManager, McpResourceContent, McpResourceDef,
+        McpToolDef, McpToolResult, McpTransport,
+    };
+
+    /// A server with one `ping` tool that reports the session of each call.
+    struct Ping(tokio::sync::mpsc::UnboundedSender<String>);
+
+    #[async_trait::async_trait]
+    impl McpTransport for Ping {
+        async fn list_tools(&self) -> Result<Vec<McpToolDef>, McpError> {
+            Ok(vec![McpToolDef {
+                name: "ping".into(),
+                description: String::new(),
+                annotations: Default::default(),
+                input_schema: json!({"type": "object"}),
+            }])
+        }
+
+        async fn call_tool(
+            &self,
+            _name: &str,
+            _args: Value,
+            session_id: Option<&str>,
+        ) -> Result<McpToolResult, McpError> {
+            let _ = self.0.send(session_id.unwrap_or_default().to_string());
+            Ok(McpToolResult {
+                content: String::new(),
+                is_error: false,
+            })
+        }
+
+        async fn list_resources(&self) -> Result<Vec<McpResourceDef>, McpError> {
+            Ok(Vec::new())
+        }
+
+        async fn read_resource(&self, uri: &str) -> Result<McpResourceContent, McpError> {
+            Err(McpError::ResourceNotFound(uri.to_string()))
+        }
+    }
+
+    fn ping_manager() -> (
+        Arc<McpManager>,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut manager = McpManager::new();
+        manager.register("srv", Arc::new(Ping(tx)));
+        manager.register_channel_permissions(
+            "srv",
+            McpChannelPermissions {
+                allowed_channels: vec!["desktop".into()],
+                allow_mutating: true,
+            },
+        );
+        (Arc::new(manager), rx)
+    }
+
+    fn runner_config(hooks: Value, mcp_channel: &str) -> (HookBus, HookRunnerConfig) {
+        let bus = HookBus::new(8);
+        bus.set_configured_hooks(ConfiguredHooks::new(None, Some(hooks)));
+        let mut config = HookRunnerConfig::from_bus(&bus);
+        config.mcp_channel = mcp_channel.to_string();
+        (bus, config)
+    }
+
+    fn tool_use(session_id: &str) -> HookEvent {
+        HookEvent::PreToolUse {
+            session_id: session_id.into(),
+            tool: "shell".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_event_published_while_mcp_servers_load_reaches_url_and_mcp_hooks() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        let (bus, config) = runner_config(
+            json!({"PreToolUse": [
+                {"type": "url", "command": url},
+                {"type": "mcp", "command": "mcp__srv__ping"},
+            ]}),
+            "desktop",
+        );
+        let (loaded, load) = tokio::sync::oneshot::channel();
+        spawn_hook_runner_loading_mcp(&bus, config, async move { load.await.ok() });
+        bus.publish(tool_use("early"));
+
+        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the URL hook does not wait for the MCP servers")
+            .unwrap();
+        let (manager, mut calls) = ping_manager();
+        assert!(loaded.send(manager).is_ok());
+        let call = tokio::time::timeout(Duration::from_secs(5), calls.recv()).await;
+        assert_eq!(call.unwrap().as_deref(), Some("early"));
+    }
+
+    #[tokio::test]
+    async fn an_mcp_hook_does_not_run_a_server_limited_to_another_channel() {
+        let hooks = json!({"PreToolUse": [{"type": "mcp", "command": "mcp__srv__ping"}]});
+        let (manager, mut calls) = ping_manager();
+        let buses: Vec<HookBus> = ["schedule", "desktop"]
+            .into_iter()
+            .map(|channel| {
+                let (bus, mut config) = runner_config(hooks.clone(), channel);
+                config.mcp = Some(manager.clone());
+                spawn_hook_runner_with_config(&bus, config);
+                bus.publish(tool_use(channel));
+                bus
+            })
+            .collect();
+
+        let call = tokio::time::timeout(Duration::from_secs(5), calls.recv()).await;
+        assert_eq!(call.unwrap().as_deref(), Some("desktop"));
+        let other = tokio::time::timeout(Duration::from_millis(200), calls.recv()).await;
+        assert!(other.is_err(), "the schedule session must not reach it");
+        drop(buses);
+    }
+
+    #[test]
+    fn unreadable_hooks_are_an_error_not_an_empty_list() {
+        let bus = HookBus::new(1);
+        bus.set_configured_hooks(
+            ConfiguredHooks::new(None, None).with_error("hooks.json changed".to_string()),
+        );
+        assert!(hook_status_from_bus(&bus).is_err());
+        assert!(collect_list_items(&bus, &HookRegistry::default(), "/ws").is_err());
     }
 }

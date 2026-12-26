@@ -71,10 +71,34 @@ impl VersionedKeyProvider for SyncKeys {
         let Ok(key_id) = KeyId::parse(key_id) else {
             return Ok(None);
         };
-        let key = self.inner.key_by_id(&key_id).map_err(to_sync_error)?;
+        // By version, then checked against the id: a search by id reads every version number up to
+        // the current one, for every record, and versions above 255 are that far up.
+        let key = self.inner.key_by_version(version).map_err(to_sync_error)?;
         Ok(key
-            .filter(|found| found.version() == version)
+            .filter(|found| found.key_id() == &key_id)
             .as_ref()
             .map(cipher_key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::key::DataKey;
+    use crate::provider::StaticKeys;
+
+    #[test]
+    fn a_key_above_255_is_found_only_under_its_own_version_and_id() {
+        let data = DataKey::generate(257).unwrap();
+        let keys = SyncKeys::new(Arc::new(
+            StaticKeys::new(vec![data], "app", "zone").unwrap(),
+        ));
+        let (version, id, _) = keys.current_identified().unwrap();
+        let found = |version, id: Option<&str>| keys.key_for_identified(version, id).unwrap();
+        assert_eq!(version, 257);
+        assert!(found(257, id.as_deref()).is_some());
+        assert!(found(129, id.as_deref()).is_none());
+        let other = DataKey::generate(257).unwrap();
+        assert!(found(257, Some(other.key_id().as_str())).is_none());
     }
 }

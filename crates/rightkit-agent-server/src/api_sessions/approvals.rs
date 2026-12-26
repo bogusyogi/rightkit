@@ -818,6 +818,21 @@ pub(crate) async fn resolve_plan(
         Some(tx) => {
             let outcome =
                 crate::plan_exit::PlanOutcome::from_request(body.approved, body.clear_context);
+            // Leave Plan mode before answering: the engine's next call and the caller's next
+            // read must both see it.
+            if outcome.is_approved() && !tx.is_closed() {
+                if let Some(mode_tx) = &live.permission_mode_tx {
+                    use rightkit_agent_policy::PermissionMode;
+                    // A mode picked since the plan was shown stays.
+                    mode_tx.send_if_modified(|mode| {
+                        let planning = *mode == PermissionMode::Plan;
+                        if planning {
+                            *mode = PermissionMode::AcceptEdits;
+                        }
+                        planning
+                    });
+                }
+            }
             tx.send(outcome)
                 .map(|_| {
                     Json(serde_json::json!({
@@ -1353,6 +1368,59 @@ mod pending_and_remember_tests {
         assert!(!answers_has_blank_text(
             &json!({"declined": true, "reason": "unattended"})
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn approving_a_plan_keeps_a_mode_picked_since() {
+        use rightkit_agent_policy::PermissionMode;
+        let _ = rightkit_agent_coding_tools::process_resource_authority::install_process_resource_profile(
+            rightkit_agent_coding_tools::process_resource_authority::ResourceProfile::Expanded,
+        );
+        let storage =
+            rightkit_agent_engine_storage::Storage::open_in_memory().expect("in-memory storage");
+        storage
+            .create_session(&rightkit_agent_engine_storage::SessionRow {
+                id: "plan-approval".to_string(),
+                title: "plan-approval".to_string(),
+                workspace_root: std::env::temp_dir().to_string_lossy().to_string(),
+                created_at: "2026-12-12T00:00:00Z".to_string(),
+                updated_at: "2026-12-12T00:00:00Z".to_string(),
+                parent_session_id: None,
+                role: None,
+                status: "idle".to_string(),
+                config_json: serde_json::json!({"permissionMode": "plan"}).to_string(),
+                tags: String::new(),
+                recovery_marker: None,
+            })
+            .expect("store row");
+        let state = crate::scratch_state::scratch_daemon()
+            .with_storage(crate::api::SharedStorage::new(storage));
+        let live = state
+            .resume_session("plan-approval")
+            .await
+            .expect("resumes");
+        let mode_tx = live.permission_mode_tx.clone().expect("mode channel");
+        for (at_approval, after) in [
+            (PermissionMode::Plan, PermissionMode::AcceptEdits),
+            (PermissionMode::Ask, PermissionMode::Ask),
+        ] {
+            mode_tx.send_replace(at_approval);
+            let (tx, _rx) = tokio::sync::oneshot::channel();
+            lock_recover(&live.pending_plans, "session.pending_plans").insert("p".to_string(), tx);
+            let _ = resolve_plan(
+                State(state.clone()),
+                Path("plan-approval".to_string()),
+                HeaderMap::new(),
+                Json(ResolvePlan {
+                    plan_id: "p".to_string(),
+                    approved: true,
+                    clear_context: false,
+                }),
+            )
+            .await
+            .expect("resolves");
+            assert_eq!(*mode_tx.borrow(), after);
+        }
     }
 
     #[test]

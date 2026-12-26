@@ -19,6 +19,17 @@ extension BackgroundTaskKeeper {
 }
 
 @available(iOSApplicationExtension, unavailable)
+public enum ScreenAwake {
+    /// Keeps the screen on while `work` runs, then lets it sleep again.
+    @MainActor
+    public static func during(_ work: @MainActor () async -> Void) async {
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = false }
+        await work()
+    }
+}
+
+@available(iOSApplicationExtension, unavailable)
 public enum ProtectedData {
     public static var isAvailable: Bool { UIApplication.shared.isProtectedDataAvailable }
 }

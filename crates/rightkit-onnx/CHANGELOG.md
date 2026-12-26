@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.3.4
+
+- New, not compiled: `checked_environment` is `ort_environment` with its error as text; the session builds of this crate use it. `ort_environment` panics with the reason where the runtime is refused: making an `ort::Error` loads the runtime, so on Windows a refusal loaded the system's old copy.
+- New, additive (`session` feature): `bind_app_runtime()`, the once-per-process verify, bind and init of the runtime an app ships, moved from CutRight's speech crate and `rightkit-reframe`. Not compiled.
+- Fixed: `ort_environment` and every `SessionOptions` build now return the error `init_environment_default_loader` returns for a refused runtime, instead of falling back to the bare file name. On Windows with no runtime selected and `ORT_DYLIB_PATH` unset, that fallback loaded the OS `onnxruntime.dll`, which hangs at session init. A relative or `System32` `ORT_DYLIB_PATH` is refused the same way on this path. Written, not compiled.
 - New, additive (`provision` feature): `provision::build_script::run(&Config)` and the pure line builders `ready_line` and `off_line`. A build script that opts in by an environment variable provisions the runtime into a bundle directory, caches the archives under `OUT_DIR`, and prints the `cargo:` lines the app build script printed before. Every variable name, path and warning word is the caller's `Config`.
 
 ## 0.3.3

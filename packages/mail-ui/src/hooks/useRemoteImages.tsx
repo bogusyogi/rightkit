@@ -1,14 +1,17 @@
 // Remote-image consent flow: when the user allows images for an open thread,
 // each <img src=http…> is fetched through Rust (cached, served via the
-// mailright-img:// protocol) instead of letting the iframe hit the network.
+// host's image protocol) instead of letting the iframe hit the network.
 // Extracted from App. Owns the in-flight de-dupe set.
 import { useEffect, useRef } from "react";
 import { useAppStore } from "../store/index.js";
 import { fetchRemoteImage } from "../lib/ipc.js";
-import { MAX_REMOTE_IMAGES_PER_MESSAGE, remoteImageSrc } from "../lib/imageTrust.js";
+import { imagesShownFor, MAX_REMOTE_IMAGES_PER_MESSAGE, remoteImageSrc } from "../lib/imageTrust.js";
 
 export function useRemoteImages() {
   const showImages = useAppStore((s) => s.showImages);
+  const imagePolicy = useAppStore((s) => s.imagePolicy);
+  const senderImageTrust = useAppStore((s) => s.senderImageTrust);
+  const domainImageTrust = useAppStore((s) => s.domainImageTrust);
   const openThread = useAppStore((s) => s.openThread);
   const threadMsgs = useAppStore((s) => s.threadMsgs);
   const expandedMsgs = useAppStore((s) => s.expandedMsgs);
@@ -60,11 +63,12 @@ export function useRemoteImages() {
   // When remote images are consented to, fetch + cache them in Rust so they
   // render from the local cache and don't re-download on every open.
   useEffect(() => {
-    if (!showImages || !openThread) return;
+    if (!openThread) return;
+    const choice = { showImages, imagePolicy, senderImageTrust, domainImageTrust };
     threadMsgs.forEach((m, i) => {
-      if (!expandedMsgs.has(i)) return;
+      if (!expandedMsgs.has(i) || !imagesShownFor(choice, m.from_addr)) return;
       if (m.is_html && m.body.includes("http")) loadRemoteImages(m.message_id, m.body);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadRemoteImages is a plain function redefined every render (it closes over remoteImgMap); tracking it would refetch already-cached images on every render instead of only when the thread/consent/expansion inputs change.
-  }, [showImages, threadMsgs, openThread, expandedMsgs]);
+  }, [showImages, imagePolicy, senderImageTrust, domainImageTrust, threadMsgs, openThread, expandedMsgs]);
 }

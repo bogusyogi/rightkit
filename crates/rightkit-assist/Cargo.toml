@@ -18,13 +18,23 @@ path = "src/lib.rs"
 [features]
 # `synced`: these records as `rightkit-sync` families.
 sync = ["dep:rightkit-sync"]
+# `journal`: `rule_admin::JournalQueue`, rule runs submitted to the task journal.
+journal = ["dep:rightkit-agent-task-journal", "dep:rightkit-job-queue", "rightkit-job-queue/store"]
+# `google`: Google mail and calendar records as the assistant's inputs.
+google = ["dep:rightkit-google-apis"]
+# `host_errors`: refusals as the job errors of a resident engine.
+host = ["dep:rightkit-job-queue"]
 
 [dependencies]
-rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
+rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", default-features = false, optional = true }
+rightkit-sync = { version = "0.4.7", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
 rightkit-agent-task-contract = { version = "0.1.5", path = "../rightkit-agent-task-contract" }
 rightkit-agent-engine-attention = { version = "0.2.1", path = "../rightkit-agent-engine-attention" }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis", optional = true }
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }
+rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1" }

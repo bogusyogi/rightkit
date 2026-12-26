@@ -200,6 +200,10 @@ pub async fn plan_goal(
             attachments: Vec::new(),
         },
     ];
-    let resp = llm.complete(&messages).await?;
-    parse_plan(&resp.text, registry)
+    // The model sees placeholders; the tasks it writes carry the real value again, so an agent
+    // that has to use a key from the goal still can.
+    let redactor = SecretRedactor::new();
+    let resp = llm.complete(&redactor.redact_messages(&messages)).await?;
+    let plan = extract_json_object(&resp.text).unwrap_or(&resp.text);
+    parse_plan(&redactor.restore_json(plan), registry)
 }

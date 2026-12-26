@@ -49,8 +49,12 @@ pub struct FeedRules<'a> {
 /// refused, so the update source is never fetched over plain http.
 pub fn split_feed(url: &str) -> Option<(&str, &str)> {
     let rest = url.strip_prefix("https://")?;
-    let (host, path) = rest.split_at(rest.find('/')?);
-    (!host.is_empty()).then_some((host, path))
+    // The host as the client reads it, written literally before the path: a port, user data or
+    // any other spelling is refused.
+    let target = rightkit_http::parse_url_target(url).ok()?;
+    let path = rest.strip_prefix(target.host())?;
+    path.starts_with('/')
+        .then(|| (&rest[..rest.len() - path.len()], path))
 }
 
 /// `Ok` for a 200 answer; otherwise the reason code: `no_release` for 404 (`releases/latest`
@@ -227,6 +231,17 @@ mod tests {
         assert_eq!(split_feed("http://x/y"), None);
         assert_eq!(split_feed("https://x"), None);
         assert_eq!(split_feed("https:///y"), None);
+        for url in [
+            "https://api.github.com@evil.example/x",
+            "https://api.github.com:443@evil.example/x",
+            "https://api.github.com\\@evil.example/x",
+            "https://api%2Egithub.com/x",
+            "https://api.github.com./x",
+            "https://api.github.com:444/x",
+            "https:api.github.com/x",
+        ] {
+            assert_eq!(split_feed(url), None, "{url}");
+        }
     }
 
     #[test]

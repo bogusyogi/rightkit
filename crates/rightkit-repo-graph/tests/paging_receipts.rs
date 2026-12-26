@@ -11,7 +11,9 @@ use rightkit_repo_graph::api::{BlueprintApi, BlueprintRequest, BlueprintResponse
 use rightkit_repo_graph::{cli, model::Operation, native_blueprint_operation, CancellationToken};
 use serde_json::{json, Value};
 
-const IMPORTERS: usize = 60;
+/// Enough stale files that their paths alone (over 2 KiB) are past the receipts' reserve on a small
+/// page, and enough results for several such pages. Every page costs a search, so no more than that.
+const IMPORTERS: usize = 24;
 const PAGE_BYTES: u64 = 8_192;
 const LARGE_BYTES: u64 = 262_144;
 
@@ -73,12 +75,19 @@ fn ask(root: &Path, method: Operation, input: &Value) -> BlueprintResponse {
     native_blueprint_operation().dispatch(request, CancellationToken::new())
 }
 
-/// Every id of `list` over all pages, in order. The walk ends only on a page without a cursor.
-fn walk(root: &Path, method: Operation, input: &Value, list: &str, max_bytes: u64) -> Vec<String> {
+/// Every id of `list` over all pages, in order, and how many pages that took. The walk ends only on
+/// a page without a cursor.
+fn walk(
+    root: &Path,
+    method: Operation,
+    input: &Value,
+    list: &str,
+    max_bytes: u64,
+) -> (Vec<String>, usize) {
     let mut input = input.clone();
     input["maxBytes"] = json!(max_bytes);
     let mut ids = Vec::new();
-    for _ in 0..1_000 {
+    for page in 1..=1_000 {
         let response = ask(root, method, &input);
         assert!(response.ok, "page refused: {:?}", response.error);
         let size = serde_json::to_vec(&response).expect("encode").len();
@@ -93,7 +102,7 @@ fn walk(root: &Path, method: Operation, input: &Value, list: &str, max_bytes: u6
         );
         match result["nextCursor"].as_str() {
             Some(cursor) => input["cursor"] = json!(cursor),
-            None => return ids,
+            None => return (ids, page),
         }
     }
     panic!("paging does not end");
@@ -135,9 +144,13 @@ fn receipts_over_their_reserve_lose_no_search_candidate_or_impact_edge() {
         ),
     ];
     for (method, input, list) in cases {
-        let whole = walk(&root, method, &input, list, LARGE_BYTES);
+        let (whole, _) = walk(&root, method, &input, list, LARGE_BYTES);
         assert!(whole.len() >= IMPORTERS, "{list}: {} found", whole.len());
-        let paged = walk(&root, method, &input, list, PAGE_BYTES);
+        let (paged, pages) = walk(&root, method, &input, list, PAGE_BYTES);
         assert_eq!(paged, whole, "{list}: every item once, in order");
+        assert!(
+            pages > 1,
+            "{list}: the small bound must page to prove anything"
+        );
     }
 }

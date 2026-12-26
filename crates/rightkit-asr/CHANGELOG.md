@@ -5,6 +5,18 @@ version is `0.x`, a minor bump may carry breaking changes.
 
 ## Unreleased
 
+- **Fixed** (not compiled): a refused ONNX Runtime is an `Err` from every model load; it would have panicked with `rightkit-onnx` 0.3.4.
+- **Fixed** (not compiled): CTC word times count the model's 80 ms step (they were 8 times too early); a keyword without a label keeps its first sign and reads word marks as spaces.
+- `parakeet_core::tdt_beam::carry_predictor_cache` is the one predictor-cache rule, used by both CoreML Parakeet decoders. Not compiled. (RightKit audit C1)
+- One CoreML Whisper decode: `whisper::coreml::greedy` (loop), `whisper::coreml::log_mel` and the logits filters are now the only copy, shared with `rightkit-dictation-inference`. The CoreML decoder here now reuses its input buffers between windows and builds mel faster (same output). `log_mel` returns an error below 201 samples, and ranking language logits no longer panics on NaN. An exact tie between two language logits now picks the first, not the last. Not compiled; needs an ASR parity run on macOS. (RightKit audit C1)
+- `whisper::abi` declares the whisper.cpp v1.9.3 structs once, with compile-time layout checks on 64-bit targets. Not compiled. (RightKit audit C1)
+- `conditioning` is now a re-export of `rightkit-vad::conditioning`; paths and behaviour are unchanged. Not compiled. (RightKit audit.)
+- The keyword-spotting C surface is now the only copy: `rightkit-dictation-ffi` forwards to it, and its tests moved here. Not compiled. (RightKit audit C5)
+- The numpy log-mel oracle of the CoreML front end and its filter bank move into `scripts/` from a host app. Not part of the published package.
+- German and Portuguese transcripts lost the word "um" ("Ich treffe dich um fünf"). Only "uh" is now removed unless the speech is known to be English (`strip_mandatory_fillers_text_for`, additive); Parakeet has no language, so English speakers will see "um" again there. Not compiled.
+- Custom vocabulary with letters outside English ASCII ("Müller", "François", Cyrillic) boosted unrelated sounds or nothing. Such letters now stay in their word, composed (NFC) and lowercased. New dependency: `unicode-normalization`. Not compiled.
+
+- Add `static_ort` (the one place the statically linked ONNX Runtime API is installed; a refused installation is an error) and export the CoreML array functions from `whisper::coreml`, with `ml_f32`; `f16_set` and `i32_set` now panic on a wrong element type or an index past the end. Not compiled here.
 - BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
 
 ## 0.6.0

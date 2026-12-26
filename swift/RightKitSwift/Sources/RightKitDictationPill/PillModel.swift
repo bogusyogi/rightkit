@@ -9,6 +9,10 @@ public enum RightKitPillClipboardMode: Int32, Sendable { case single = 0, recent
 
 /// Feedback on the idle pill's copy-last button.
 public enum RightKitPillCopyLastState: Equatable, Sendable { case ready, copied, empty, failed }
+/// What the copy button stands for now: an open clip card turns it into that card's close button.
+public enum RightKitPillCopyLastButton: Equatable, Sendable { case close, ready, copied, empty, failed }
+/// What a status or error capsule reports.
+public enum RightKitPillStatusKind: Equatable, Sendable { case error, cancelled, done }
 
 /// One clipboard card row. The keys are the wire format the host encodes for the card.
 public struct RightKitPillClipboardItem: Identifiable, Decodable, Equatable, Sendable {
@@ -195,6 +199,25 @@ public final class RightKitPillModel: ObservableObject {
         Self.isCancelled(mode: mode, label: statusLabel, cancelledLabel: configuration.labels.cancelled)
     }
 
+    /// ``RightKitPillStatusKind`` of the capsule: the error mode first, then the cancellation status,
+    /// else done. Nil outside the status and error modes.
+    public var statusKind: RightKitPillStatusKind? {
+        if mode == .error { return .error }
+        guard mode == .status else { return nil }
+        return isCancelledStatus ? .cancelled : .done
+    }
+
+    /// The copy button's presentation: close while a clip card is open, else ``copyLastState``.
+    public var copyLastButton: RightKitPillCopyLastButton {
+        if clipboardVisible { return .close }
+        switch copyLastState {
+        case .ready: return .ready
+        case .copied: return .copied
+        case .empty: return .empty
+        case .failed: return .failed
+        }
+    }
+
     public func openHubFromIdle(tab: Int32) {
         if clipboardVisible { dismissClipboard() }
         callbacks.log("pill_native_action", "action=open_hub phase=clicked")
@@ -304,8 +327,7 @@ public final class RightKitPillModel: ObservableObject {
             // otherwise start a capsule resize that cancels the mode resize, or collapse it
             // immediately after it lands. Drop them, then take the hover state that is actually on
             // screen so the mode resize below is computed from it rather than from a stale `isHovered`.
-            cancelPendingHoverCallbacks()
-            controller?.reconcileHoverFromPointer()
+            syncHoverWithPointer()
         }
         let transitionNeeded = Self.shouldTransitionModePresentation(from: presentedMode, to: next)
         var transitionApplied = false
@@ -476,13 +498,22 @@ public final class RightKitPillModel: ObservableObject {
 
     /// Cancel the delayed hover-exit and its collapse completion, so a hover callback queued before
     /// a mode change cannot interrupt the mode resize or undo it one frame later. The hover state
-    /// is re-read from the pointer immediately afterwards (see `reconcileHoverFromPointer`).
+    /// is re-read from the pointer immediately afterwards (see `syncHoverWithPointer`).
     private func cancelPendingHoverCallbacks() {
         hoverExit?.cancel()
         hoverExit = nil
         hoverCollapseFinish?.cancel()
         hoverCollapseFinish = nil
         isHoverCollapsing = false
+    }
+
+    /// Drops queued hover callbacks and clears a hover the pointer no longer gives.
+    private func syncHoverWithPointer() {
+        cancelPendingHoverCallbacks()
+        // An exit the host already reported is not reported again, so the cancelled one is applied here.
+        guard controller?.reconcileHoverFromPointer() == false else { return }
+        cancelPendingHoverCallbacks()
+        isHovered = false
     }
 
     private func completeHoverExit() {
@@ -523,13 +554,28 @@ public final class RightKitPillModel: ObservableObject {
         clipboardVisible = true
     }
 
+    /// The hint to draw: the one showing, else the one playing its exit; ``hiddenHint`` when neither.
+    public var mountedHint: Int32 { hint != Self.hiddenHint ? hint : retiringHint }
+
+    /// The clipboard card is drawn while it shows and while it plays its exit.
+    public var clipboardMounted: Bool { clipboardVisible || clipboardRetiring }
+
+    /// The user closed the hint: hide it, then tell the host.
+    public func dismissHint() {
+        setHint(Self.hiddenHint)
+        callbacks.dismissHint()
+    }
+
     /// `id` is a host hint id, 0 hides. Ids outside 0...4096 hide.
     public func setHint(_ id: Int32) {
         guard !handoffBlocks else { return }
         let mode = RightKitPillLimits.hintIDRange.contains(id) ? id : Self.hiddenHint
         if mode != Self.hiddenHint {
             cancelAuxiliaryRetire()
-            cancelPendingHoverCallbacks()
+            let wasHovered = isHovered
+            syncHoverWithPointer()
+            // An error waits while hovered; restart its expiry if the exit that would have is gone.
+            if wasHovered && !isHovered && self.mode == .error { scheduleStatusDismiss(for: .error) }
             // A visible hint suppresses idle controls, so an idle hover must not leave an empty
             // expanded capsule behind the hint. Recording controls intentionally remain available.
             if self.mode == .idle { isHovered = false }

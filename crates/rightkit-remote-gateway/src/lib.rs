@@ -73,9 +73,15 @@
 //! `Origin::Gateway` and is refused unless `remoteGateway` is on as well as `remoteTools`.
 //! Refusals are a `Refusal` with a stable `code`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+pub mod agent_catalog;
+#[cfg(feature = "agent-effects")]
+pub mod agent_effects;
+#[cfg(feature = "agent-run")]
+pub mod agent_run;
 pub mod agent_secrets;
+pub mod agent_tools;
 pub mod approvals;
 pub mod apps;
 pub mod audit;
@@ -86,14 +92,18 @@ pub mod bounded;
 mod browser_address;
 pub mod browser_tools;
 pub mod chat;
+pub mod chat_phone;
 pub mod chat_start;
 pub mod chat_term;
+pub mod cli;
 pub mod clipboard;
 pub mod config;
 pub mod confine;
 pub mod docs;
 pub mod docs_write;
 pub mod domains;
+#[cfg(feature = "engine-door")]
+pub mod engine_door;
 pub mod files;
 pub mod files_fetch;
 pub mod files_write;
@@ -106,15 +116,16 @@ pub mod manifest;
 pub mod mcp_server;
 pub mod media;
 pub mod memory;
+#[cfg(feature = "engine-door")]
+pub mod owner_door;
 pub mod owner_settings;
 pub mod package;
 pub mod procs;
 pub mod protected_store;
 pub mod push_key;
 pub mod screen;
-// Pure text rules; browser_tools uses them on every platform, screen control only on macOS and Windows.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
-mod sensitive;
+// What is never typed or handed over for the user: rightkit-automation's rules, the one copy.
+use rightkit_automation::sensitive;
 pub mod settings;
 pub mod term;
 pub mod unlock;
@@ -344,27 +355,13 @@ fn run(call: &Call, args: &Value) -> Result<Value> {
             // Tier 2: it needs `remoteDocs` as well. The gateway lists it only when the manifest
             // row names it (`docs_read`); what it returns passes the secret redactor like a file's
             // text, since it goes to OpenAI.
-            let mut answer = docs::read(
+            // The text is redacted on every door, as files.read's is (#578 D5).
+            docs::read(
                 &settings,
                 need_path(call)?,
                 call.pages.as_deref(),
                 call.max_chars,
-            )?;
-            // Redacted on every door, as files.read is (#578 D5), not only for the gateway.
-            {
-                let mut masked = 0usize;
-                if let Some(pages) = answer["pages"].as_array_mut() {
-                    for page in pages {
-                        if let Some(text) = page["text"].as_str() {
-                            let (clean, count) = redact::redact(text);
-                            masked += count;
-                            page["text"] = Value::String(clean);
-                        }
-                    }
-                }
-                answer["redactions"] = json!(masked);
-            }
-            Ok(answer)
+            )
         }
         "docs.write" => docs_write::write(&settings, call.origin, args),
         "files.patch" => files_write::patch(&settings, call.origin, args),

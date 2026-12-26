@@ -4,6 +4,8 @@ A Windows service that runs one owner-approved administrator command at a time, 
 
 A command is a `.exe` that only administrators can change, with plain arguments; the program and the files it names are pinned and held open, without write or delete sharing, until the process ends. Interpreters and launchers (PowerShell, cmd, Python, Node, reg, netsh, certutil and the like) are refused, with inline text or a script file.
 
+The service looks every path up as the program that asked (it impersonates the pipe client): the client opens the pipe at the impersonation level, which is the default, and a command naming a file the client itself cannot read is refused. The service then opens that same object again by its volume, checks it is the same one, and from there uses only its own path for it: in the checks, on the approval, to start the program and in the arguments. Device and `\\?\` names, a name ending in a space or a dot, and a drive letter defined with `subst` or for a share are refused.
+
 Elevated commands are limited to the table below and to commands whose paths are all admin-only.
 
 ### The table

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- **Fixed** (not compiled): the daily date rewrite no longer crashes on text with a letter whose lower case is longer, such as "İ".
+
+- **Breaking:** `PlannerInput::overlay_identity_unreadable` and `PlannerOutput::overlay_identity_diagnostic` are new public fields. Not compiled.
+- **Breaking:** the planner's contract types are `rightkit-context-protocol`'s, re-exported at the same paths. Counts are `u64`; packet shapes refuse unknown keys and keep `deliveryMode`, `lane` and `reconciliation`. Not compiled. (RightKit audit.)
+- `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+
 ## 0.2.2
 
 - Additive patch (O30): every `^0.2` requirement accepts it. The planner's `BlockV1` does not gain `recovery_handle`: `BlockV1`, `ContextPacketV1`, `PlannerInput`, `PlannerOutput` and `PlannerError` are unchanged, and the packet `plan` emits stays v1 and serializes exactly as in 0.2.1.

@@ -1,13 +1,18 @@
 import { listen } from "@rightkit/agent-ui-core/host/tauriHost";
 import { invoke } from "@rightkit/agent-ui-core/host/tauriHost";
 import { useDismiss } from "@rightkit/platform-ui/headless";
-import { useEffect } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { drainDeeplinkQueue } from "@rightkit/agent-ui-hooks/hooks/app/useDeeplinkQueue";
 import { registerShortcut } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
 import { useEscapeOwner } from "@rightkit/react-shell/react";
 import {
   getGitBranches,
   getSystemUsername,
   isTauriHost,
+  listSessions,
+  permissionModeReadVersion,
+  subscribePermissionModeReads,
+  watchPermissionModeWrites,
   type PermissionMode,
 } from "@rightkit/agent-ui-core/lib/daemon";
 import type { PendingApproval } from "@rightkit/agent-ui-hooks/hooks/useApprovals";
@@ -22,6 +27,7 @@ import type {
 } from "@rightkit/agent-ui-core/lib/types";
 import { hostAppSlug } from "../../appSlug.js";
 import { usePermissionsStore } from "../../state/permissionsStore.js";
+import { awayDigestRead } from "./awayDigestRead.js";
 import { setVisibleInterval } from "@rightkit/agent-ui-core/lib/visibleInterval";
 
 /**
@@ -80,7 +86,8 @@ export function useAppEffects(params: {
   /** The host's permissions store, when it keeps its own. Default: this package's store. */
   permissions?: Pick<ReturnType<typeof usePermissionsStore.getState>, "loadWorkspaceTrust" | "resetWorkspaceTrust">;
   resetGoal: () => void;
-  setPermissionModeState: (value: PermissionMode) => void;
+  /** Null means not read yet: show no mode. */
+  setPermissionModeState: React.Dispatch<React.SetStateAction<PermissionMode | null>>;
   setSessionCostUsd: (value: number) => void;
   setContextPercent: (value: number) => void;
   setUsagePromptTokens: (value: number) => void;
@@ -202,15 +209,15 @@ export function useAppEffects(params: {
     if (recipeDeeplinkQueue.current.length === 0) return;
     let cancelled = false;
     recipeDeeplinkProcessing.current = true;
-    void (async () => {
-      while (!cancelled) {
-        const url = recipeDeeplinkQueue.current.shift();
-        if (!url) break;
+    void drainDeeplinkQueue(
+      recipeDeeplinkQueue,
+      async (url) => {
         setPane("runtime");
         setRuntimeTab("recipes");
         await openRecipeDeeplink(url);
-      }
-    })().finally(() => {
+      },
+      () => cancelled,
+    ).finally(() => {
       recipeDeeplinkProcessing.current = false;
       if (!cancelled && recipeDeeplinkQueue.current.length > 0) {
         setRecipeDeeplinkSignal((value) => value + 1);
@@ -281,10 +288,42 @@ export function useAppEffects(params: {
     loadTelegramStatus,
   ]);
 
+  // The cursor is how much of the open session the user has seen. It follows the transcript while they
+  // are on it, and stays where they left off when they come back to more.
+  const awayRef = useRef({
+    session: null as string | null,
+    length: 0,
+    arriving: true,
+    behind: false,
+    seen: new Map<string, number>(),
+  });
   useEffect(() => {
-    setAwaySummary(null);
-    setAwaySummaryCursor(messagesLength);
-  }, [messagesLength, setAwaySummary, setAwaySummaryCursor]);
+    const away = awayRef.current;
+    if (away.session !== selectedSessionId) {
+      if (away.session && away.length > 0) away.seen.set(away.session, away.length);
+      away.session = selectedSessionId;
+      away.length = 0;
+      away.arriving = true;
+      away.behind = false;
+      setAwaySummary(null);
+      // `messagesLength` still counts the previous session here: offer nothing until this one's arrives.
+      setAwaySummaryCursor(Number.MAX_SAFE_INTEGER);
+      return;
+    }
+    if (!selectedSessionId || messagesLength === 0) return;
+    away.length = messagesLength;
+    if (away.arriving) {
+      away.arriving = false;
+      awayDigestRead.delete(selectedSessionId);
+      const seen = away.seen.get(selectedSessionId) ?? messagesLength;
+      away.behind = messagesLength > seen;
+      setAwaySummaryCursor(Math.min(seen, messagesLength));
+    } else {
+      // Having fetched the digest, the user has caught up: follow the transcript again.
+      if (awayDigestRead.delete(selectedSessionId)) away.behind = false;
+      if (!away.behind) setAwaySummaryCursor(messagesLength);
+    }
+  }, [messagesLength, selectedSessionId, setAwaySummary, setAwaySummaryCursor]);
 
   useEffect(() => {
     setTerminalInput("");
@@ -348,7 +387,7 @@ export function useAppEffects(params: {
     resetSubAgents();
     clearQueuedMessages?.();
     resetGoal();
-    setPermissionModeState("ask");
+    setPermissionModeState(null);
   }, [
     clearQueuedMessages,
     resetGoal,
@@ -363,6 +402,30 @@ export function useAppEffects(params: {
     setUsageContextTokens,
     setUsagePromptTokens,
   ]);
+
+  const modeReads = useSyncExternalStore(
+    subscribePermissionModeReads,
+    permissionModeReadVersion,
+    permissionModeReadVersion,
+  );
+  // Read when a chat opens, when a turn starts or ends, and when the daemon may have changed the mode.
+  useEffect(() => {
+    if (!config || !selectedSessionId) return;
+    let cancelled = false;
+    const current = watchPermissionModeWrites(selectedSessionId);
+    void listSessions(config)
+      .then((rows) => {
+        const mode = rows.find((row) => row.id === selectedSessionId)?.permissionMode;
+        // A pick made or still on its way stays.
+        if (!cancelled && mode && current()) setPermissionModeState(mode);
+      })
+      .catch((err) => {
+        if (!cancelled) setStatus(messageOf(err, "Permission mode could not be read"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config?.url, config?.token, selectedSessionId, setPermissionModeState, isWorking, modeReads]);
 
   const anyMenuOpen = showRunMenu || showWorkspaceMenu || showBranchMenu;
   const closeMenus = () => {

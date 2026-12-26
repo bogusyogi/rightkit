@@ -4,6 +4,8 @@
 //! tokenizer written for this crate (no DTD, no external entities, bounded depth and size) and streamed group by
 //! group; one entry at a time is built into a small tree, mapped, and dropped (its secret text zeroed).
 
+use std::cell::Cell;
+
 use rightkit_password_vault::ItemKind;
 use zeroize::Zeroizing;
 
@@ -30,15 +32,26 @@ struct Lexer<'a> {
     b: &'a [u8],
     i: usize,
     max_field: usize,
+    /// The position newlines are counted up to, and how many there are before it.
+    counted: Cell<(usize, usize)>,
 }
 
 impl<'a> Lexer<'a> {
+    /// The line of the current position. Only the bytes since the last call are counted, so asking for every
+    /// entry stays linear in the file.
     fn line(&self) -> usize {
-        1 + self
+        let end = self.i.min(self.b.len());
+        let (mut at, mut newlines) = self.counted.get();
+        if at > end {
+            (at, newlines) = (0, 0);
+        }
+        newlines += self
             .b
-            .get(..self.i.min(self.b.len()))
+            .get(at..end)
             .map(|s| s.iter().filter(|c| **c == b'\n').count())
-            .unwrap_or(0)
+            .unwrap_or(0);
+        self.counted.set((end, newlines));
+        1 + newlines
     }
 
     fn fail<T>(&self, reason: &str) -> Result<T> {
@@ -342,6 +355,7 @@ pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
         b: text.as_bytes(),
         i: 0,
         max_field: limits.max_field_len,
+        counted: Cell::new((0, 0)),
     };
     let mut c = Collector::new(SourceFormat::KeePassXml, *limits);
     let mut stack: Vec<String> = Vec::new();
@@ -518,7 +532,12 @@ fn entry(
                         }
                     }
                     other => {
-                        if v.protected {
+                        // The seeds of the KeeTrayTOTP plugin and of KeePass are secrets, protected or not.
+                        if v.protected
+                            || other == "TOTP Seed"
+                            || other.starts_with("TimeOtp-Secret")
+                            || other.starts_with("HmacOtp-Secret")
+                        {
                             work.custom_secret(other, value);
                         } else {
                             work.custom_field(other, value);
@@ -585,7 +604,11 @@ fn entry(
             }
         }
     }
-    let has_login_data = work.username.is_some()
+    // KeePass writes the UserName element of an entry even when it is blank.
+    let has_login_data = work
+        .username
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
         || !work.urls.iter().all(|u| u.trim().is_empty())
         || work.secrets.contains_key("password")
         || work.secrets.contains_key("totp_seed");
@@ -635,6 +658,64 @@ mod tests {
             .fields
             .iter()
             .any(|f| f == "History (2 earlier versions, not imported)")));
+        Ok(())
+    }
+
+    #[test]
+    fn an_unprotected_one_time_code_seed_stays_secret() -> Result<()> {
+        let xml = r#"<KeePassFile><Root><Group><Name>Root</Name><Entry>
+<String><Key>Title</Key><Value>Example</Value></String>
+<String><Key>TOTP Seed</Key><Value>JBSWY3DPEHPK3PXP</Value></String>
+<String><Key>TimeOtp-Secret</Key><Value>made-up-seed</Value></String>
+<String><Key>HmacOtp-Secret-Base32</Key><Value>made-up-counter-seed</Value></String>
+</Entry></Group></Root></KeePassFile>"#;
+        let batch = import(xml.as_bytes(), &Limits::default())?;
+        for (name, value) in [
+            ("custom.TOTP Seed", "JBSWY3DPEHPK3PXP"),
+            ("custom.TimeOtp-Secret", "made-up-seed"),
+            ("custom.HmacOtp-Secret-Base32", "made-up-counter-seed"),
+        ] {
+            let kept = batch.items[0].secrets.get(name).map(|s| s.expose());
+            assert_eq!(kept, Some(value), "{name}");
+            assert!(!batch.items[0].fields.contains_key(name));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_entry_with_only_notes_and_blank_login_elements_is_a_note() -> Result<()> {
+        let xml = r#"<KeePassFile><Root><Group><Name>Root</Name><Entry>
+<String><Key>Title</Key><Value>Made up</Value></String>
+<String><Key>UserName</Key><Value/></String>
+<String><Key>Password</Key><Value ProtectInMemory="True"/></String>
+<String><Key>URL</Key><Value></Value></String>
+<String><Key>Notes</Key><Value>made-up words</Value></String>
+</Entry></Group></Root></KeePassFile>"#;
+        let batch = import(xml.as_bytes(), &Limits::default())?;
+        assert_eq!(batch.items[0].kind, ItemKind::Note);
+        assert!(batch.report.flagged.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn every_entry_is_named_with_the_line_it_starts_on() -> Result<()> {
+        let entry = "<Entry>\n<String><Key>Title</Key><Value>T</Value></String>\n<String><Key>UserName</Key><Value>u</Value></String>\n</Entry>\n";
+        let other = entry.replace(">u<", ">v<");
+        let xml = format!(
+            "<KeePassFile><Root><Group>\n{entry}{other}\n\n{entry}</Group></Root></KeePassFile>"
+        );
+        let batch = import(xml.as_bytes(), &Limits::default())?;
+        let records: Vec<&str> = batch
+            .items
+            .iter()
+            .map(|i| i.source.record.as_str())
+            .collect();
+        // The third entry is an exact copy of the first and folds into it.
+        assert_eq!(records, ["entry 1 (line 2)", "entry 2 (line 6)"]);
+        assert_eq!(
+            batch.report.duplicates[0].items[1].record,
+            "entry 3 (line 12)"
+        );
         Ok(())
     }
 

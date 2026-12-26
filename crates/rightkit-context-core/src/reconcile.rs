@@ -29,9 +29,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BudgetReconciliationRowV1 {
     pub lane: BudgetLaneKind,
-    pub selected_tokens: u32,
-    pub delivered_tokens: u32,
-    pub delivered_chars: u32,
+    pub selected_tokens: u64,
+    pub delivered_tokens: u64,
+    pub delivered_chars: u64,
     pub blocks: u32,
 }
 
@@ -45,15 +45,15 @@ pub struct BudgetReconciliation {
     /// row schema gains a field.
     pub schema_version: u32,
     /// The single global ceiling the budget could not exceed.
-    pub max_tokens: u32,
+    pub max_tokens: u64,
     /// Total selected tokens across all lanes. Equals the sum of the
     /// `selected_tokens` rows.
-    pub total_selected_tokens: u32,
+    pub total_selected_tokens: u64,
     /// Total delivered tokens across all lanes. Equals the sum of the
     /// `delivered_tokens` rows.
-    pub total_delivered_tokens: u32,
+    pub total_delivered_tokens: u64,
     /// Total delivered chars across all lanes.
-    pub total_delivered_chars: u32,
+    pub total_delivered_chars: u64,
     /// One row per lane, in [`BUDGET_LANE_KINDS`] order.
     pub lanes: Vec<BudgetReconciliationRowV1>,
     /// Number of blocks the renderer could not classify into a lane. A
@@ -88,7 +88,7 @@ impl BudgetReconciliation {
 /// The token count a block contributes to the lane accounting. Native,
 /// resolver-backed, and metadata-only lanes contribute zero tokens; only the
 /// rendered lane contributes its rendered tokens.
-fn block_tokens_for_lane(block: &BlockV1) -> u32 {
+fn block_tokens_for_lane(block: &BlockV1) -> u64 {
     match block.lane {
         Some(BudgetLaneKind::Rendered) => block.rendered_tokens.unwrap_or(0),
         _ => 0,
@@ -127,9 +127,9 @@ pub fn reconcile(packet: &ContextPacketV1) -> BudgetReconciliation {
         );
     }
 
-    let total_selected_tokens: u32 = accounting.iter().map(|row| row.selected_tokens).sum();
-    let total_delivered_tokens: u32 = accounting.iter().map(|row| row.delivered_tokens).sum();
-    let total_delivered_chars: u32 = accounting.iter().map(|row| row.delivered_chars).sum();
+    let total_selected_tokens: u64 = accounting.iter().map(|row| row.selected_tokens).sum();
+    let total_delivered_tokens: u64 = accounting.iter().map(|row| row.delivered_tokens).sum();
+    let total_delivered_chars: u64 = accounting.iter().map(|row| row.delivered_chars).sum();
 
     let ceiling_exceeded = max_tokens > 0 && total_selected_tokens > max_tokens;
 
@@ -196,7 +196,7 @@ mod tests {
     };
     use std::collections::BTreeMap;
 
-    fn block(id: &str, class: DeliveryClass, selected: u32, rendered: u32, chars: u32) -> BlockV1 {
+    fn block(id: &str, class: DeliveryClass, selected: u64, rendered: u64, chars: u64) -> BlockV1 {
         BlockV1 {
             id: id.to_string(),
             layer: 0,
@@ -228,7 +228,7 @@ mod tests {
         }
     }
 
-    fn packet(blocks: Vec<BlockV1>, max_tokens: u32) -> ContextPacketV1 {
+    fn packet(blocks: Vec<BlockV1>, max_tokens: u64) -> ContextPacketV1 {
         ContextPacketV1 {
             schema_version: 1,
             trace_id: "t1".to_string(),

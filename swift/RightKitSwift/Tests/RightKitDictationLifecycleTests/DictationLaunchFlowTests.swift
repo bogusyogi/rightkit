@@ -49,6 +49,15 @@ final class DictationLaunchFlowTests: XCTestCase {
         XCTAssertEqual(host.log, ["deferred", "started", "recover", "protect", "share", "ready", "store", "resolve"])
     }
 
+    func testQueuedWorkRunsCommandsBeforeTheShortcut() async {
+        let host = Host()
+        await DictationLaunchFlow.runQueuedWork(
+            consumeSharedCommands: host.steps.consumeSharedCommands,
+            runPendingShortcut: host.steps.runPendingShortcut
+        )
+        XCTAssertEqual(host.log, ["commands", "shortcut"])
+    }
+
     func testInactiveOnlyRunsQueuedCommands() async {
         let host = Host()
         let flow = DictationLaunchFlow()

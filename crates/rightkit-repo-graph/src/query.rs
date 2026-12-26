@@ -13,7 +13,9 @@ use crate::model::{GraphEdge, GraphNode, Operation, MAX_RESPONSE_BYTES};
 use crate::recall_circuit::{self, AtomicPath};
 use serde_json::{json, Map, Value};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -31,16 +33,28 @@ type AdjacentResult<'a> = Result<
 >;
 type PathsResult<'a> = Result<(Vec<(Vec<String>, Vec<&'a GraphEdge>)>, Vec<Value>), BlueprintError>;
 
-/// Parsed-symbol BM25 index for one generation, built once and reused while
-/// that generation is served.
+/// The node ids and edges of one path.
+type Path<'a> = (Vec<String>, Vec<&'a GraphEdge>);
+
+/// What the task-seed index is built from: the generation and which of its
+/// nodes are here. An indexed read holds only the rows its request needs, under
+/// the whole generation's id.
+fn task_index_key(generation: &GraphGeneration) -> String {
+    let mut nodes = DefaultHasher::new();
+    for node in &generation.nodes {
+        node.id.hash(&mut nodes);
+    }
+    format!("{}:{:016x}", generation.generation_id, nodes.finish())
+}
+
+/// Parsed-symbol BM25 index for one generation or slice of it, built once and
+/// reused while the same nodes are served.
 fn task_seed_index(generation: &GraphGeneration) -> Arc<Bm25CodeIndex> {
     static CACHE: OnceLock<TaskIndexCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    let key = task_index_key(generation);
     if let Ok(entries) = cache.lock() {
-        if let Some((_, index)) = entries
-            .iter()
-            .find(|(id, _)| *id == generation.generation_id)
-        {
+        if let Some((_, index)) = entries.iter().find(|(id, _)| *id == key) {
             return Arc::clone(index);
         }
     }
@@ -74,11 +88,11 @@ fn task_seed_index(generation: &GraphGeneration) -> Arc<Bm25CodeIndex> {
         .collect();
     let index = Arc::new(build_bm25_code_index(&views));
     if let Ok(mut entries) = cache.lock() {
-        entries.retain(|(id, _)| *id != generation.generation_id);
+        entries.retain(|(id, _)| *id != key);
         if entries.len() >= TASK_INDEX_GENERATIONS {
             entries.remove(0);
         }
-        entries.push((generation.generation_id.clone(), Arc::clone(&index)));
+        entries.push((key, Arc::clone(&index)));
     }
     index
 }
@@ -450,6 +464,9 @@ fn adjacent<'a>(
     let mut frontier = vec![root.to_owned()];
     let mut depths = BTreeMap::from([(root.to_owned(), 0usize)]);
     let mut edges = Vec::new();
+    // An edge met from its source at one depth is met again from its target at
+    // the next; it is one edge, listed and counted once.
+    let mut edge_ids: HashSet<&str> = HashSet::new();
     let mut omissions = Vec::new();
     let mut bytes = 0usize;
     for depth in 0..limits.depth {
@@ -475,7 +492,7 @@ fn adjacent<'a>(
                     .as_ref()
                     .is_some_and(|target| frontier_set.contains(target.as_str()))
                     || (edge.target.is_none() && frontier_set.contains(edge.source.as_str())));
-            if !out && !incoming {
+            if !out && !incoming || edge_ids.contains(edge.id.as_str()) {
                 continue;
             }
             // `next_target` is the node this edge would extend the frontier
@@ -514,6 +531,7 @@ fn adjacent<'a>(
             }
             bytes = bytes.saturating_add(edge_bytes);
             acquired += 1;
+            edge_ids.insert(edge.id.as_str());
             edges.push(edge);
             if let Some(target) = next_target {
                 if seen.insert(target.clone()) {
@@ -556,12 +574,74 @@ fn edge_ranking_value(edge: &GraphEdge) -> Value {
     })
 }
 
+/// Record a ceiling once, adding what later hits of it drop.
+fn note_ceiling(omissions: &mut Vec<Value>, reason: &str, count: Option<usize>) {
+    match omissions.iter_mut().find(|item| item["reason"] == reason) {
+        Some(item) => {
+            if let (Some(known), Some(more)) = (item["count"].as_u64(), count) {
+                item["count"] = json!(known + more as u64);
+            }
+        }
+        None => omissions.push(omission(reason, count)),
+    }
+}
+
+/// The shortest `from -> to` path, visiting each node once and so spending no
+/// edge budget: the enumeration below can run out before it reaches the one
+/// child that leads to `to`.
+fn shortest_path<'a>(
+    by_source: &BTreeMap<&str, Vec<&'a GraphEdge>>,
+    from: &str,
+    to: &str,
+    limits: Limits,
+    context: &RequestContext,
+) -> Result<Option<Path<'a>>, BlueprintError> {
+    let mut reached_by: HashMap<String, &'a GraphEdge> = HashMap::new();
+    let mut queue = VecDeque::from([(from.to_owned(), 0usize)]);
+    while let Some((node, hops)) = queue.pop_front() {
+        check(context)?;
+        if node == to {
+            let mut node_ids = vec![node];
+            let mut edges = Vec::new();
+            let mut at = to;
+            while at != from {
+                let Some(&edge) = reached_by.get(at) else {
+                    break;
+                };
+                edges.push(edge);
+                at = edge.source.as_str();
+                node_ids.push(at.to_owned());
+            }
+            node_ids.reverse();
+            edges.reverse();
+            return Ok(Some((node_ids, edges)));
+        }
+        if hops >= limits.path_len || hops + 1 >= limits.nodes || hops >= limits.edges {
+            continue;
+        }
+        let targeted = by_source
+            .get(node.as_str())
+            .into_iter()
+            .flatten()
+            .filter_map(|&edge| edge.target.as_ref().map(|next| (edge, next)));
+        for (edge, next) in targeted.take(limits.fanout) {
+            if next != from && !reached_by.contains_key(next) {
+                reached_by.insert(next.clone(), edge);
+                queue.push_back((next.clone(), hops + 1));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Bounded enumeration of alternative `from -> to` paths, mirroring the
 /// bound discipline of `blueprint/src/graph/recall-circuit.mjs`'s BFS
 /// (node/edge/fanout/path-length/path-count ceilings, each receipted as a
 /// typed omission) but targeted at a fixed destination instead of open
 /// frontier exploration, so more than the single BFS-first path can be
-/// collected and ranked. `from == to` matches immediately with an empty
+/// collected and ranked. The shortest path is found first, then the search is
+/// breadth-first, so the shared edge budget is spent on short paths before long
+/// ones. `from == to` matches immediately with an empty
 /// edge list, exactly like the prior single-path BFS.
 fn enumerate_paths<'a>(
     generation: &'a GraphGeneration,
@@ -591,29 +671,39 @@ fn enumerate_paths<'a>(
         visited: BTreeSet<String>,
     }
     let max_paths = limits.paths.max(1);
-    let mut stack: Vec<Frame> = vec![Frame {
+    results.extend(shortest_path(&by_source, from, to, limits, context)?);
+    let mut queue = VecDeque::from([Frame {
         node: from.to_owned(),
         node_ids: vec![from.to_owned()],
         edge_ids: vec![],
         visited: BTreeSet::from([from.to_owned()]),
-    }];
+    }]);
     let mut edge_budget = 0usize;
-    while let Some(frame) = stack.pop() {
+    while let Some(frame) = queue.pop_front() {
         check(context)?;
         if frame.node == to {
+            let listed = results.iter().any(|(_, edges)| {
+                edges
+                    .iter()
+                    .map(|edge| &edge.id)
+                    .eq(frame.edge_ids.iter().map(|edge| &edge.id))
+            });
+            if listed {
+                continue;
+            }
             if results.len() < max_paths {
                 results.push((frame.node_ids.clone(), frame.edge_ids.clone()));
             } else {
-                omissions.push(omission("path_ceiling", None));
+                note_ceiling(&mut omissions, "path_ceiling", None);
             }
             continue;
         }
         if frame.edge_ids.len() >= limits.path_len {
-            omissions.push(omission("path_length_ceiling", Some(1)));
+            note_ceiling(&mut omissions, "path_length_ceiling", Some(1));
             continue;
         }
         if frame.node_ids.len() >= limits.nodes {
-            omissions.push(omission("node_ceiling", Some(1)));
+            note_ceiling(&mut omissions, "node_ceiling", Some(1));
             continue;
         }
         let candidates = by_source
@@ -623,7 +713,7 @@ fn enumerate_paths<'a>(
         let mut taken = 0usize;
         for edge in candidates {
             if taken >= limits.fanout {
-                omissions.push(omission("fanout_ceiling", Some(1)));
+                note_ceiling(&mut omissions, "fanout_ceiling", Some(1));
                 break;
             }
             let Some(next) = edge.target.clone() else {
@@ -633,7 +723,7 @@ fn enumerate_paths<'a>(
                 continue;
             }
             if edge_budget >= limits.edges {
-                omissions.push(omission("edge_ceiling", Some(1)));
+                note_ceiling(&mut omissions, "edge_ceiling", Some(1));
                 break;
             }
             edge_budget += 1;
@@ -644,7 +734,7 @@ fn enumerate_paths<'a>(
             edge_ids.push(edge);
             let mut visited = frame.visited.clone();
             visited.insert(next.clone());
-            stack.push(Frame {
+            queue.push_back(Frame {
                 node: next,
                 node_ids,
                 edge_ids,
@@ -1054,7 +1144,14 @@ fn recall_op(
     // `candidateSet`) sourced from the graph the circuit actually reached. A
     // node that appears via a stale path remains reachable structurally, so it
     // is still included in the graph projection and candidate set.
-    let candidate_ids: Vec<String> = allowed_nodes.iter().cloned().collect();
+    // Traversal order, seeds first: the candidate bound must not cut what was
+    // asked for in favour of neighbours whose ids sort earlier.
+    let candidate_ids: Vec<String> = frontier
+        .seen_nodes
+        .iter()
+        .take(policy.max_nodes)
+        .cloned()
+        .collect();
     let candidate_nodes: Vec<&GraphNode> = candidate_ids
         .iter()
         .filter_map(|id| nodes_by_id.get(id.as_str()).copied())
@@ -1101,7 +1198,7 @@ fn recall_op(
         }
     }
 
-    let values: Vec<Value> = candidate_ids
+    let values: Vec<Value> = allowed_nodes
         .iter()
         .filter_map(|id| nodes_by_id.get(id.as_str()).map(|n| node_value(n)))
         .take(limits.nodes)
@@ -2530,12 +2627,13 @@ fn search(
             ("omissions".into(), json!(omissions)),
         ]),
     );
+    let ceiling = limits.bytes.saturating_sub(envelope_wrapper_bytes(request));
     if let Some(pattern) = request
         .input
         .get("astPattern")
         .filter(|pattern| pattern.is_object())
     {
-        let structural = crate::ast_structural_search::search_ast_structure(
+        let mut structural = crate::ast_structural_search::search_ast_structure(
             generation,
             pattern,
             request
@@ -2544,6 +2642,12 @@ fn search(
                 .or_else(|| request.input.get("maxCandidates"))
                 .and_then(Value::as_u64),
         );
+        // The structural answer is not paged: it is cut to half the bound first, so it can never
+        // leave no room for the matches the cursor pages through.
+        let share = ceiling / 2;
+        if serde_json::to_vec(&structural).map_or(true, |bytes| bytes.len() > share) {
+            fit_to_byte_ceiling(&mut structural, share, request);
+        }
         if let Some(object) = result.as_object_mut() {
             let extra = structural
                 .get("omissions")
@@ -2561,7 +2665,6 @@ fn search(
             object.insert("structural".into(), structural);
         }
     }
-    let ceiling = limits.bytes.saturating_sub(envelope_wrapper_bytes(request));
     loop {
         let size = serde_json::to_vec(&result).map_or(0, |bytes| bytes.len());
         let Some(excess) = size.checked_sub(ceiling).filter(|excess| *excess > 0) else {
@@ -2571,29 +2674,53 @@ fn search(
             break;
         };
         let mut freed = 0usize;
+        let mut first_dropped = Value::Null;
         while freed < excess {
             let Some(dropped) = list.pop() else { break };
             freed += serde_json::to_vec(&dropped).map_or(0, |bytes| bytes.len() + 1);
             resume = kept_at.pop().unwrap_or(resume);
+            first_dropped = dropped;
         }
         if freed == 0 {
             break;
         }
         let left = list.len();
         result["candidateCount"] = json!(left);
-        result["nextCursor"] = json!(if rank_mode {
-            rank_cursor(&generation.generation_id, &normalized, resume)
-        } else {
-            search_cursor(&generation.generation_id, &normalized, resume)
-        });
         if result["state"] == "complete" {
             result["state"] = json!("partial");
         }
+        // A cursor back to the only candidate that did not fit would give the same empty page
+        // again. It is named and passed instead; when the answer does not fit even without it, no
+        // cursor is given, because every further page would be empty too.
         if left == 0 {
+            let id = first_dropped["id"].clone();
+            let bytes = serde_json::to_vec(&first_dropped).map_or(0, |bytes| bytes.len());
+            if let Some(list) = result["omissions"].as_array_mut() {
+                list.push(json!({
+                    "reason": "candidate_byte_ceiling",
+                    "id": id,
+                    "bytes": bytes,
+                }));
+            }
+            resume += 1;
+        }
+        result["nextCursor"] = if resume >= end {
+            Value::Null
+        } else if rank_mode {
+            json!(rank_cursor(&generation.generation_id, &normalized, resume))
+        } else {
+            json!(search_cursor(
+                &generation.generation_id,
+                &normalized,
+                resume
+            ))
+        };
+        if left == 0 && serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > ceiling) {
+            result["nextCursor"] = Value::Null;
             if let Some(list) = result["omissions"].as_array_mut() {
                 list.push(json!({
                     "reason": "byte_bound_too_small",
-                    "detail": "the byte bound cannot hold the response envelope and one candidate; the cursor resumes at the first candidate it could not return",
+                    "detail": "the byte bound cannot hold the response envelope and one candidate; ask again with a larger maxBytes",
                     "bytes": limits.bytes,
                 }));
             }
@@ -2767,7 +2894,11 @@ fn execute_query_impl(
             // a weaker historical anchor.
             if state == "unresolved" {
                 if let Some(previous_evidence) = request.input.get("previousEvidence") {
-                    let candidates: Vec<Value> = generation.nodes.iter().map(node_value).collect();
+                    let candidates: Vec<Value> = generation
+                        .nodes
+                        .iter()
+                        .map(crate::reanchor::anchor_candidate)
+                        .collect();
                     let reanchor =
                         crate::reanchor::reanchor_evidence(previous_evidence, &candidates);
                     if reanchor.get("state").and_then(Value::as_str) == Some("reanchored") {
@@ -3175,6 +3306,10 @@ fn execute_query_impl(
                 .as_str()
                 .unwrap_or("")
                 .to_owned();
+            // Two empty ends are equal, which would answer as a found, empty path.
+            if from.is_empty() || to.is_empty() {
+                return Err(BlueprintError::invalid("path needs both `from` and `to`"));
+            }
             let nodes = node_map(generation);
             // BPT-026 parity (lane GC14): bounded search now collects up to
             // `limits.paths` alternative from->to candidates instead of
@@ -3650,5 +3785,139 @@ mod tests {
         };
         assert_eq!(error.code, "blueprint_oversized");
         assert_eq!(collected, 7, "every item before the large one arrived");
+    }
+
+    fn node(id: &str) -> GraphNode {
+        GraphNode {
+            id: id.into(),
+            kind: "symbol".into(),
+            path: Some("src/a.rs".into()),
+            name: Some(id.into()),
+            generation_id: GENERATION.into(),
+            evidence: vec![json!({"path": "src/a.rs", "contentHash": "h"})],
+        }
+    }
+
+    fn call(source: &str, target: &str) -> GraphEdge {
+        GraphEdge {
+            id: format!("{source}->{target}"),
+            kind: "CALLS".into(),
+            source: source.into(),
+            target: Some(target.into()),
+            generation_id: GENERATION.into(),
+            evidence: Vec::new(),
+        }
+    }
+
+    fn graph(ids: &[&str], edges: &[(&str, &str)]) -> GraphGeneration {
+        GraphGeneration {
+            schema_version: crate::graph::GRAPH_SCHEMA_VERSION,
+            provider: "native-rust".into(),
+            provider_version: crate::graph::PROVIDER_VERSION.into(),
+            generation_id: GENERATION.into(),
+            source_hash: String::new(),
+            repo_root: String::new(),
+            complete: true,
+            nodes: ids.iter().map(|id| node(id)).collect(),
+            edges: edges.iter().map(|(a, b)| call(a, b)).collect(),
+            files: Vec::new(),
+            truncation_reasons: Vec::new(),
+            scope_skips: Default::default(),
+        }
+    }
+
+    fn ask(generation: &GraphGeneration, method: Operation, input: Value) -> Value {
+        let mut request = BlueprintRequest::new("q", method, "repo");
+        for (key, value) in input.as_object().expect("input") {
+            request.input[key] = value.clone();
+        }
+        execute_query(generation, &request, &context(&request)).expect("answer")
+    }
+
+    #[test]
+    fn a_second_slice_of_one_generation_is_searched_by_its_own_nodes() {
+        let first = graph(&["alpha_ledger"], &[]);
+        let second = graph(&["beta_invoice"], &[]);
+        assert!(ranked_task_seeds(&first, "alpha ledger", 8).is_some());
+        let hits = ranked_task_seeds(&second, "beta invoice", 8).expect("hits");
+        assert_eq!(hits[0].id, "beta_invoice");
+    }
+
+    #[test]
+    fn recall_emits_its_seed_first_however_its_id_sorts() {
+        let generation = graph(&["zeta", "a1", "a2"], &[("zeta", "a1"), ("zeta", "a2")]);
+        let answer = ask(
+            &generation,
+            Operation::Recall,
+            json!({"seedIds": ["zeta"], "maxCandidates": 1, "maxBytes": 16_384}),
+        );
+        let candidates = answer["candidateSet"]["candidates"]
+            .as_array()
+            .expect("candidates");
+        assert_eq!(candidates.len(), 1);
+        assert!(candidates[0].to_string().contains("zeta"), "{candidates:?}");
+    }
+
+    #[test]
+    fn expand_in_both_directions_lists_each_edge_once() {
+        let generation = graph(&["a", "b"], &[("a", "b")]);
+        let answer = ask(&generation, Operation::Expand, json!({"seed": "a"}));
+        assert_eq!(answer["edges"].as_array().expect("edges").len(), 1);
+    }
+
+    #[test]
+    fn a_short_path_is_found_before_a_long_branch_spends_the_budget() {
+        let generation = graph(
+            &["a", "b", "c", "d", "e", "f"],
+            &[("a", "b"), ("a", "c"), ("b", "d"), ("c", "e"), ("e", "f")],
+        );
+        let answer = ask(
+            &generation,
+            Operation::Path,
+            json!({"from": "a", "to": "d", "maxEdges": 3}),
+        );
+        assert_eq!(answer["found"], json!(true));
+        let ceilings = answer["omissions"]
+            .as_array()
+            .expect("omissions")
+            .iter()
+            .filter(|item| item["reason"] == "edge_ceiling")
+            .count();
+        assert_eq!(ceilings, 1);
+    }
+
+    #[test]
+    fn a_short_path_is_found_when_the_budget_ends_before_its_middle_node() {
+        let generation = graph(
+            &["a", "b", "c", "d", "e"],
+            &[("a", "b"), ("a", "c"), ("b", "e"), ("c", "d")],
+        );
+        let answer = ask(
+            &generation,
+            Operation::Path,
+            json!({"from": "a", "to": "d", "maxEdges": 3}),
+        );
+        assert_eq!(answer["found"], json!(true));
+        assert_eq!(answer["edges"].as_array().expect("edges").len(), 2);
+    }
+
+    #[test]
+    fn a_path_without_both_ends_is_refused() {
+        let generation = graph(&["a"], &[]);
+        let request = BlueprintRequest::new("q", Operation::Path, "repo");
+        let error = execute_query(&generation, &request, &context(&request)).expect_err("refused");
+        assert_eq!(error.code, "invalid_request");
+    }
+
+    #[test]
+    fn an_unchanged_symbol_is_re_anchored_by_its_portable_id() {
+        let mut generation = graph(&["renamed"], &[]);
+        generation.nodes[0].evidence = vec![json!({"portableId": "bp:symbol:1"})];
+        let answer = ask(
+            &generation,
+            Operation::Resolve,
+            json!({"target": "gone", "previousEvidence": {"portableId": "bp:symbol:1"}}),
+        );
+        assert_eq!(answer["state"], json!("resolved"), "{answer}");
     }
 }

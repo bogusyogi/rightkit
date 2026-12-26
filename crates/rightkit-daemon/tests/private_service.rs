@@ -37,6 +37,11 @@ fn start(secret: &PrivateSecret) -> (tempfile::TempDir, Suite, Hosted) {
     (dir, suite, hosted)
 }
 
+/// The host of these tests runs inside the test program.
+fn this_program() -> HostExpectation {
+    HostExpectation::executable(std::env::current_exe().unwrap())
+}
+
 #[test]
 fn a_client_with_the_secret_is_served() {
     let secret = PrivateSecret::generate().unwrap();
@@ -44,7 +49,7 @@ fn a_client_with_the_secret_is_served() {
     let config = ClientConfig::new("private-svc", "app")
         .suite(suite)
         .secret(secret);
-    let client = Client::connect_config(&config).expect("connects");
+    let client = Client::connect_expecting(&config, &this_program()).expect("connects");
     assert_eq!(
         client.call("echo", json!({"n": 1})).unwrap(),
         json!({"n": 1})
@@ -76,9 +81,9 @@ fn a_client_with_a_wrong_secret_is_refused_at_hello() {
     let config = ClientConfig::new("private-svc", "app")
         .suite(suite)
         .secret(other);
-    let error = match Client::connect_config(&config) {
+    let error = match Client::connect_expecting(&config, &this_program()) {
         Ok(_) => panic!("a wrong secret must be refused"),
-        Err(error) => error,
+        Err(error) => error.into_service_error(),
     };
     assert_eq!(error.code, ERROR_UNAUTHENTICATED);
 }
@@ -97,4 +102,17 @@ fn a_host_with_no_secret_ignores_the_field() {
     let _hosted = host(&suite, config, Arc::new(Echo)).unwrap();
     let client = Client::connect(&suite, "plain-svc", "app").unwrap();
     assert_eq!(client.call("echo", json!(7)).unwrap(), json!(7));
+}
+
+#[test]
+fn a_secret_is_not_sent_without_knowing_the_host() {
+    let secret = PrivateSecret::generate().unwrap();
+    let (_dir, suite, _hosted) = start(&secret);
+    let config = ClientConfig::new("private-svc", "app")
+        .suite(suite)
+        .secret(secret);
+    assert!(
+        Client::connect_config(&config).is_err(),
+        "the secret went to a host nothing had verified"
+    );
 }

@@ -213,6 +213,21 @@ impl CaptionStyle {
     }
 }
 
+/// A style id names its file, in a project and in an app's library.
+pub fn validate_style_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err(format!(
+            "invalid caption style id {id:?}: use 1 to 64 lowercase letters, digits or '-'"
+        ));
+    }
+    Ok(())
+}
+
 /// The shipped style catalogue.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StyleCatalog {
@@ -253,12 +268,7 @@ impl StyleCatalog {
             style
                 .validate()
                 .map_err(|e| format!("invalid caption style {}: {e}", path.display()))?;
-            if style.id.is_empty()
-                || style.id.len() > 64
-                || !style
-                    .id
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            if validate_style_id(&style.id).is_err()
                 || path.file_stem().and_then(|s| s.to_str()) != Some(style.id.as_str())
             {
                 return Err(format!("invalid caption style id in {}", path.display()));

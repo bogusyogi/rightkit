@@ -1,7 +1,21 @@
 # Changelog
 
 ## 0.3.0
+- `MemorySaveTool::without_provenance`, for a host that keeps no provenance table; `rightkit-agent-server` uses it in place of its own copy. Not compiled.
+- Security, not compiled: screening also rejects what `rightkit_logs::secrets` finds; `rightkit-logs` is now always a dependency.
+- **Breaking** (not yet published): `enrolment::ClientCommand` takes `binary: Option<&Path>` and `captured`, and `ClientTexts` has `off`. `run` does `context-hook` and `context run` itself and exits 2 without the memory program. Moved from a host, not compiled.
+- Additive, moved from a host, not compiled (feature `transcript-host`): `transcript_host::{TranscriptSources::sync_protected, ProtectedSync}`, the manifest sync under the host's protected settings.
+- Feature `transcript-host`: `transcript_host`, with `TranscriptSources::sync_local`: this computer's Codex and Claude transcript folders and the rule for an ended pairing, from the app. Written, not compiled.
+- Fixed: a turn got no memory context when the message started with `-` (a bullet list) or was too long for a Windows command line (a pasted log). Prompts and search queries are passed so a leading `-` is read as text, and one over 12,000 characters is sent as its first and last 6,000. Not compiled.
 
+- **Breaking** (`transcript_sources`): the free functions `sync` and `manifest` are no longer public; call `TranscriptSources::sync`, which takes a `SyncInput`. `ManifestChange::Removed` is gone (switching off writes a disabled manifest, `SwitchedOff`), `Written` carries `left_out`, and the enum derives `Debug`, `PartialEq` and `Eq`. Written, not compiled.
+- `transcript_sources::TranscriptSources` keeps a record of known and revoked sources: a missing folder stays listed, a refused or unpaired device goes to the manifest's `revoked` list until the engine has nothing of it, and at most `MAX_SOURCES` are listed. `HostClient::transcript_revocations_pending`. Written, not compiled.
+- Fixed before its first release: a revoked computer's leftover mirror folder could be listed as a source again. A revoked id is forgotten only when the engine has nothing of it and its folder has been seen gone, `revoke_peer` takes the mirrors folder and records every refusal whose folder is there, a missing record is taken from the manifest, and no new peer is listed while the registry cannot be read. Written, not compiled.
+- `transcript_sources` (the ledger's source manifest, from the app) and `membrane::LocatorRoots::installed_with`. `membrane::verify_artifact`: the owner and artifact checks of `verify_payload`, without running the payload. Written, not compiled.
+- Feature `host`: `host_client` (resident status and build, CLI views) and `auto_enrol` (the enrolment queue), from the app. Written, not compiled.
+- `enrolment::{ClientCommand, ClientTexts, registry_file}`: the enrol and unenrol command flow and the project registry path, from the app. Written, not compiled.
+
+- A save whose exact text another memory already holds (`already-stored`) is reported as already submitted, with that memory's id. Not compiled.
 - New `enrolment` module: which repository and clone names each git root is enrolled under, which roots are never enrolled, and the locked mapping file. The host passes the state directory, the lock label and the project-registry path. Not compiled here.
 - `MembraneMemoryBackend::put`/`try_put` keep the memory's name, scope and tier (`memory push --name --scope --tier --json --stdin`, coderight#218), accept the id Membrane assigns, and refuse a tier other than semantic before storing; `memory_save` reports the stored scope and tier, a repeat, or an older memory kept instead (new `MemoryBackend::save`). A `membrane` without those flags refuses the save. Memory text is no longer passed as a push argument. New `MembraneBackend::memory_push_placed`.
 - New `MemoryBackend::recall_for_repository`: `memory search --repo`, scoped by Membrane with no client-side filter (coderight#120).

@@ -3,7 +3,7 @@
 use super::output::{Note, Output};
 use super::work::Mail;
 use super::{App, Hotkey, HotkeyStatus, ListHost, Row, Spec};
-use crate::apps::{self, Running};
+use crate::apps::Running;
 use crate::{app_keys, chat, type_ahead};
 use rightkit_hotkeys::windows::GlobalHotkeys;
 use rightkit_launcher::{

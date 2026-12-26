@@ -2,6 +2,7 @@ import Foundation
 import RightKitAgentClient
 import RightKitCloudProviders
 import RightKitCredentials
+import RightKitDiagnostics
 
 /// Moments the host may answer with haptics, analytics or a permission prompt.
 public enum AgentConversationSignal: Sendable {
@@ -11,6 +12,30 @@ public enum AgentConversationSignal: Sendable {
     case sessionFailed
     case errorShown
     case approvalRequested
+}
+
+public enum AgentConversationHaptic: Equatable, Sendable {
+    case send, turnCompleted, error, approvalRequested
+}
+
+/// What a moment in the conversation asks of the app.
+public struct AgentConversationSignalEffects: Equatable, Sendable {
+    public var requestsNotificationPermission = false
+    /// Recorded once per install.
+    public var milestone: FunnelStep?
+    public var haptic: AgentConversationHaptic?
+}
+
+extension AgentConversationSignal {
+    public var effects: AgentConversationSignalEffects {
+        switch self {
+        case .sessionStarted: return .init(requestsNotificationPermission: true, milestone: .firstSessionStarted)
+        case .messageSent: return .init(milestone: .firstMessageSent, haptic: .send)
+        case .turnCompleted: return .init(haptic: .turnCompleted)
+        case .sessionFailed, .errorShown: return .init(haptic: .error)
+        case .approvalRequested: return .init(haptic: .approvalRequested)
+        }
+    }
 }
 
 public enum AgentConversationNotice: Sendable {
@@ -97,7 +122,8 @@ public struct AgentConversationStart {
     public var cloudflareToken: String?
     public var launch: @MainActor (LocalEngineHost) async throws -> LocalRuntime
 
-    public init(
+    /// Not public: only `start(_:settings:...)` builds one, which reads trust as the engine opens.
+    init(
         record: AgentSessionRecord<TranscriptMessage, UsageState>,
         store: AgentSessionStore<TranscriptMessage, UsageState>,
         providerLabel: String,

@@ -293,18 +293,18 @@ impl HttpInferenceClient {
                 }
                 if cancellation.is_cancelled() {
                     return Some((
-                        Ok(decoder.cancel()),
+                        vec![Ok(decoder.cancel())],
                         (body, decoder, cancellation, deadline, true),
                     ));
                 }
                 if std::time::Instant::now() >= deadline {
                     return Some((
-                        Err(InferenceError::timeout()),
+                        vec![Err(InferenceError::timeout())],
                         (body, decoder, cancellation, deadline, true),
                     ));
                 }
                 match tokio::select! {
-                    _ = cancellation.cancelled() => return Some((Ok(decoder.cancel()), (body, decoder, cancellation, deadline, true))),
+                    _ = cancellation.cancelled() => return Some((vec![Ok(decoder.cancel())], (body, decoder, cancellation, deadline, true))),
                     result = tokio::time::timeout(deadline.checked_duration_since(Instant::now()).unwrap_or_default(), body.next()) => result,
                 } {
                     Ok(Some(Ok(bytes))) => {
@@ -318,17 +318,15 @@ impl HttpInferenceClient {
                                 StreamEvent::Completed { .. } | StreamEvent::Failed { .. }
                             )
                         });
-                        if let Some(event) = events.into_iter().next() {
-                            Some((Ok(event), (body, decoder, cancellation, deadline, terminal)))
+                        let events = if events.is_empty() {
+                            vec![Ok(StreamEvent::Started { model: None })]
                         } else {
-                            Some((
-                                Ok(StreamEvent::Started { model: None }),
-                                (body, decoder, cancellation, deadline, false),
-                            ))
-                        }
+                            events.into_iter().map(Ok).collect()
+                        };
+                        Some((events, (body, decoder, cancellation, deadline, terminal)))
                     }
                     Ok(Some(Err(error))) => Some((
-                        Ok(decoder.failed(format!("response body failed: {error}"))),
+                        vec![Ok(decoder.failed(format!("response body failed: {error}")))],
                         (body, decoder, cancellation, deadline, true),
                     )),
                     Ok(None) => {
@@ -336,15 +334,17 @@ impl HttpInferenceClient {
                             Ok(event) => event,
                             Err(error) => decoder.failed(error.message),
                         };
-                        Some((Ok(event), (body, decoder, cancellation, deadline, true)))
+                        Some((vec![Ok(event)], (body, decoder, cancellation, deadline, true)))
                     }
                     Err(_) => Some((
-                        Ok(decoder.failed("inference stream deadline exceeded")),
+                        vec![Ok(decoder.failed("inference stream deadline exceeded"))],
                         (body, decoder, cancellation, deadline, true),
                     )),
                 }
             },
-        );
+        )
+        // One piece of the body can hold several events: each is passed on.
+        .flat_map(futures_util::stream::iter);
         Ok(Box::pin(stream))
     }
 }
@@ -533,5 +533,86 @@ mod credential_scope_tests {
         assert!(receipt.auth.present);
         assert_eq!(receipt.effect, "CREDENTIAL_ACCESS");
         assert!(!format!("{receipt:?}").contains("never-print-this-token"));
+    }
+}
+
+#[cfg(test)]
+mod stream_piece_tests {
+    use super::*;
+    use crate::auth::{AuthError, CredentialEffectDecision};
+    use futures_util::StreamExt;
+    use secrecy::SecretString;
+    use std::io::{Read, Write};
+
+    struct Secrets;
+    impl SecretProvider for Secrets {
+        fn bearer_token(&self) -> Result<SecretString, AuthError> {
+            Ok(SecretString::from("test-token".to_string()))
+        }
+    }
+
+    struct Allow;
+    impl CredentialAuthorizer for Allow {
+        fn authorize_credential_access(
+            &self,
+            _provider_id: &str,
+        ) -> Result<CredentialEffectDecision, AuthError> {
+            Ok(CredentialEffectDecision::Allowed)
+        }
+    }
+
+    /// One response whose whole event stream is sent in one write.
+    fn serve(events: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                let read = socket.read(&mut chunk).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{events}",
+                events.len()
+            );
+            socket.write_all(response.as_bytes()).unwrap();
+            // Read what is left of the request so closing does not reset the answer.
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+            let _ = socket.read_to_end(&mut Vec::new());
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn every_event_of_one_piece_arrives() {
+        let events = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\ndata: [DONE]\n\n";
+        let (client, _) = HttpInferenceClient::authorized(
+            HttpInferenceConfig::new(serve(events)),
+            "provider-1",
+            &Secrets,
+            &Allow,
+        )
+        .expect("client");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let request = InferenceRequest::new("m", "s", "u", deadline);
+        let stream = client.stream(request).await.expect("stream");
+        let seen: Vec<_> = stream.map(|event| event.expect("event")).collect().await;
+        let deltas: String = seen
+            .iter()
+            .filter_map(|event| match event {
+                StreamEvent::Delta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, "ab", "{seen:?}");
+        assert!(
+            matches!(seen.last(), Some(StreamEvent::Completed { text, .. }) if text == "ab"),
+            "{seen:?}"
+        );
     }
 }

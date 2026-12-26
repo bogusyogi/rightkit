@@ -12,7 +12,7 @@ use std::{
 // Reexec this test executable; stdin keeps the child alive without a shell
 // accidentally closing unknown descriptors before we can observe inheritance.
 #[test]
-#[ignore]
+#[ignore = "the child half: the tests here re-run this executable to reach it"]
 fn inheritance_child() {
     if let Some(missing) = std::env::var_os("RIGHTKIT_MISSING_ENV") {
         assert!(std::env::var_os(missing).is_none());

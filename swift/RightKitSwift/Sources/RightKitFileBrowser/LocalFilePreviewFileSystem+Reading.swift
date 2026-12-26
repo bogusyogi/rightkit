@@ -135,7 +135,7 @@ extension LocalFilePreviewFileSystem {
         }
         guard let text = String(data: data, encoding: .utf8) else { throw FilePreviewError.binaryFile }
 
-        let allLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let allLines = SourceLines.lines(text)
         let start = max(1, fromLine)
         let selected = start <= allLines.count ? Array(allLines.dropFirst(start - 1)) : []
         let payload = FileContentPayload(
@@ -177,12 +177,12 @@ extension LocalFilePreviewFileSystem {
             }
             guard values?.isRegularFile == true,
                   let size = values?.fileSize,
-                  size <= 2_000_000,
+                  size <= FilePreviewLimits.fileBytes,
                   let data = try? Data(contentsOf: url, options: .mappedIfSafe),
                   let text = String(data: data, encoding: .utf8)
             else { continue }
 
-            let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let lines = SourceLines.lines(text)
             for (index, line) in lines.enumerated() where line.localizedLowercase.contains(normalizedNeedle) {
                 matches.append(FileSearchMatch(path: url.path, line: index + 1, snippet: line))
                 if matches.count >= 2_000 { break }

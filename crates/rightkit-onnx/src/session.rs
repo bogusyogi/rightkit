@@ -323,7 +323,7 @@ impl SessionOptions {
         // No session may exist before the environment carries this crate's options (telemetry
         // off): ort rc.15 builds sessions from an environment handle, and this crate's is built
         // from the committed options (defaults when nothing was initialised).
-        let env = environment::ort_environment()
+        let env = environment::checked_environment()
             .map_err(|e| SessionError::Runtime(format!("environment: {e}")))?;
         let mut builder = ort::session::Session::builder(env).map_err(rt("session builder"))?;
         let shared_pool = environment::shared_pool_active();

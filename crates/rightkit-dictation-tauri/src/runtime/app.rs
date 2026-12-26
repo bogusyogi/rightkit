@@ -169,6 +169,9 @@ impl RuntimeApp {
 
     /// Offline file transcription (free-tier feature). The shell sends only the
     /// selected file path; the sidecar owns decode + ASR.
+    ///
+    /// Never call this from a UI thread, and prefer [`crate::runtime::transcribe_file`]: this
+    /// method keeps the runtime lock for the whole job, so dictation and Quit wait.
     pub fn transcribe_file(
         &mut self,
         path: std::path::PathBuf,
@@ -547,6 +550,12 @@ impl RuntimeApp {
         }
     }
 
+    /// The record of the most recent delivery.
+    pub(crate) fn last_delivery(&self) -> Option<&DeliveryRecord> {
+        let Self::Engine(runtime) = self;
+        runtime.last_delivery.as_ref()
+    }
+
     pub fn pasted_transcript(&mut self, delivery_id: &str) -> Result<String, String> {
         match self {
             Self::Engine(runtime) => runtime.pasted_transcript(delivery_id),
@@ -580,6 +589,12 @@ impl RuntimeApp {
     pub fn delete_history_matching(&mut self, filter: &HistoryFilter) -> Result<usize, String> {
         match self {
             Self::Engine(runtime) => runtime.delete_history_matching(filter),
+        }
+    }
+
+    pub fn count_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
+        match self {
+            Self::Engine(runtime) => runtime.count_history_before(cutoff_ms),
         }
     }
 

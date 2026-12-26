@@ -75,3 +75,9 @@ public final class LocalDeferredInboxModel {
         }
     }
 }
+
+extension LocalDeferredInboxModel {
+    /// One piece of deferred work waits at a time.
+    public var canDeferWork: Bool { !isWorking && pendingID == nil }
+    public var canResolveWork: Bool { !isWorking && pendingID != nil }
+}

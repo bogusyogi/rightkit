@@ -2,23 +2,23 @@
 
 **Version 1.0 · Effective July 16, 2026**
 
-HeardRight is designed to process dictation locally. This notice explains what stays on your device, what Damned Ventures LLC receives, why we use it, and your choices. It applies to heardright.app, HeardRight for Windows and macOS, checkout and licensing, and support.
+HeardRight is designed to process dictation locally. This notice explains what stays on your device, what Rotten Hand LLC, doing business as Orthic Labs, receives, why we use it, and your choices. It applies to heardright.app, HeardRight for Windows and macOS, checkout and licensing, and support.
 
 This notice is information, not consent to optional processing. Optional features request consent or another choice separately where required.
 
 ## 1. Controller and contact
 
-The controller for HeardRight website, order, licensing, and support data is **Damned Ventures LLC**, a Wyoming limited liability company.
+The controller for HeardRight website, order, licensing, and support data is **Rotten Hand LLC, doing business as Orthic Labs**, a limited liability company.
 
-Damned Ventures LLC  
-169 Madison Ave  
+Rotten Hand LLC, doing business as Orthic Labs  
+169 Madison Ave STE 15182  
 New York, NY 10016, United States  
 +1 337-602-9228  
 hello@heardright.app
 
 ## 2. Data that normally stays on your device
 
-After the required models are installed, default dictation, command parsing, and deterministic cleanup run locally. Damned Ventures LLC does not receive microphone audio or transcript content for default transcription.
+After the required models are installed, default dictation, command parsing, and deterministic cleanup run locally. Rotten Hand LLC, doing business as Orthic Labs, does not receive microphone audio or transcript content for default transcription.
 
 The following are normally stored locally: microphone capture used for an active dictation, transcripts and history, vocabulary, snippets, replacements, settings, command activity, screenshots you create, license-acceptance receipt, local diagnostic logs, and the optional usage-telemetry outbox. You control these through the app, operating system, and local app-data deletion. Text pasted or sent into another application is then handled by that application.
 
@@ -52,7 +52,7 @@ We process the messages and files you choose to send to support. Do not send rec
 
 ### Optional third-party AI
 
-If you enable cloud AI polish with your own provider key, the app sends data directly from your device to that provider. The payload may include transcript text and available application/window, focused-field, selection, vocabulary, and writing-region context after local secret-shaped filtering. Audio is not sent for polish. Damned Ventures LLC does not proxy or receive that content, but the provider processes it under your account settings, agreement, and privacy notice.
+If you enable cloud AI polish with your own provider key, the app sends data directly from your device to that provider. The payload may include transcript text and available application/window, focused-field, selection, vocabulary, and writing-region context after local secret-shaped filtering. Audio is not sent for polish. Rotten Hand LLC, doing business as Orthic Labs, does not proxy or receive that content, but the provider processes it under your account settings, agreement, and privacy notice.
 
 Optional Apple Intelligence polish, where supported, runs through the operating-system feature and is described as on-device by the product. Your operating-system provider's terms apply.
 

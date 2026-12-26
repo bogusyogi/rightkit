@@ -1,242 +1,126 @@
-//! OS user verification: Windows Hello on Windows, Touch ID or the device password on macOS.
-//! Other platforms report the lock as unavailable.
+//! OS user verification for the app lock, through `rightkit_credentials::os_auth`: Windows Hello on
+//! Windows; Touch ID, Apple Watch or the account password on macOS. Other platforms report the lock
+//! as unavailable. A prompt is one at a time per process, bounded by a timeout, and never shown while
+//! `RIGHTKIT_NO_KEYCHAIN` is set.
 
-#[cfg(target_os = "windows")]
-/// Keeps the process's multithreaded apartment open for good. The `windows` crate caches each class's factory; if the
-/// apartment closed with the short thread below, the next call would go through that pointer into an unloaded library.
-pub(crate) fn keep_apartment() -> Result<(), String> {
-    use std::sync::OnceLock;
-    static KEPT: OnceLock<bool> = OnceLock::new();
-    // SAFETY: takes no input. The cookie is dropped without `CoDecrementMTAUsage`, so the apartment stays.
-    let kept =
-        *KEPT.get_or_init(|| unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.is_ok());
-    if kept {
-        Ok(())
-    } else {
-        Err("Windows Hello could not start.".into())
-    }
-}
+use rightkit_credentials::os_auth::{self, Availability, OsAuthError, Request};
 
-#[cfg(target_os = "windows")]
-/// Whether the platform can verify the user right now; the error says why not.
+/// Whether the platform can verify the user right now; the error says why not. Never prompts.
 pub fn native_available() -> Result<(), String> {
-    use windows::Security::Credentials::UI::{
-        UserConsentVerifier, UserConsentVerifierAvailability,
-    };
-
-    keep_apartment()?;
-    let availability = UserConsentVerifier::CheckAvailabilityAsync()
-        .map_err(|err| format!("Windows Hello availability check failed: {err}"))?
-        .join()
-        .map_err(|err| format!("Windows Hello availability check failed: {err}"))?;
-
-    match availability {
-        UserConsentVerifierAvailability::Available => Ok(()),
-        UserConsentVerifierAvailability::DeviceNotPresent => {
-            Err("Windows Hello is not available on this device.".into())
-        }
-        UserConsentVerifierAvailability::NotConfiguredForUser => {
-            Err("Windows Hello is not configured for this Windows user.".into())
-        }
-        UserConsentVerifierAvailability::DisabledByPolicy => {
-            Err("Windows Hello is disabled by policy.".into())
-        }
-        UserConsentVerifierAvailability::DeviceBusy => {
-            Err("Windows Hello is currently busy.".into())
-        }
-        _ => Err("Windows Hello is unavailable.".into()),
-    }
+    availability_result(os_auth::availability())
 }
 
-#[cfg(target_os = "windows")]
-/// Prompt the user to verify. `Ok(false)` means the user canceled.
+/// Prompt the user to verify. `Ok(false)` means the user canceled; anything else that is not a
+/// verified user is an error.
 pub fn verify_user(reason: &str) -> Result<bool, String> {
-    verify_user_hwnd(None, reason)
-}
-
-#[cfg(target_os = "windows")]
-fn verify_user_hwnd(hwnd: Option<isize>, reason: &str) -> Result<bool, String> {
-    // The WinRT consent API needs a WinRT-initialised thread and is blocking;
-    // run it on a dedicated thread we initialise ourselves (blocking-pool
-    // threads are not initialised for WinRT).
-    let reason = reason.to_string();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("hello-verify".into())
-        .spawn(move || {
-            let _ = tx.send(winrt_verify(hwnd, &reason));
-        })
-        .map_err(|err| format!("Windows Hello thread failed: {err}"))?;
-    // Bounded like the macOS path (60 s). On timeout the verify thread is left
-    // to finish on its own (a WinRT prompt cannot be cancelled from here).
-    match rx.recv_timeout(std::time::Duration::from_secs(60)) {
-        Ok(result) => result,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            Err("Windows Hello verification timed out.".to_string())
-        }
-        // Sender dropped without a value: the verify thread panicked.
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err("Windows Hello thread panicked.".to_string())
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn winrt_verify(hwnd: Option<isize>, reason: &str) -> Result<bool, String> {
-    use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
-
-    // S_FALSE / RPC_E_CHANGED_MODE are fine: only uninitialise what we set up.
-    let initialised = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
-    let result = native_available().and_then(|()| request_verification(hwnd, reason));
-    if initialised {
-        unsafe { RoUninitialize() };
-    }
-    result
-}
-
-#[cfg(target_os = "windows")]
-fn request_verification(hwnd: Option<isize>, reason: &str) -> Result<bool, String> {
-    use windows::core::HSTRING;
-    use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
-
-    let message = HSTRING::from(reason);
-    let owned = hwnd.filter(|h| *h != 0).and_then(|h| {
-        let interop =
-            windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>().ok()?;
-        // SAFETY: `h` is the live main-window HWND captured from Tauri; the
-        // interop call only reads it. Failure falls back to the ownerless prompt.
-        unsafe {
-            interop.RequestVerificationForWindowAsync(HWND(h as *mut core::ffi::c_void), &message)
-        }
-        .ok()
-    });
-    let operation = match owned {
-        Some(op) => op,
-        None => UserConsentVerifier::RequestVerificationAsync(&message)
-            .map_err(|err| format!("Windows Hello prompt failed: {err}"))?,
-    };
-    let result = operation
-        .join()
-        .map_err(|err| format!("Windows Hello prompt failed: {err}"))?;
-
-    match result {
-        UserConsentVerificationResult::Verified => Ok(true),
-        UserConsentVerificationResult::Canceled => Ok(false),
-        UserConsentVerificationResult::RetriesExhausted => {
-            Err("Windows Hello retries exhausted.".into())
-        }
-        UserConsentVerificationResult::DeviceNotPresent => {
-            Err("Windows Hello is not available on this device.".into())
-        }
-        UserConsentVerificationResult::NotConfiguredForUser => {
-            Err("Windows Hello is not configured for this Windows user.".into())
-        }
-        UserConsentVerificationResult::DisabledByPolicy => {
-            Err("Windows Hello is disabled by policy.".into())
-        }
-        UserConsentVerificationResult::DeviceBusy => Err("Windows Hello is currently busy.".into()),
-        _ => Err("Windows Hello verification failed.".into()),
-    }
-}
-
-#[cfg(target_os = "macos")]
-/// Whether the platform can verify the user right now; the error says why not.
-pub fn native_available() -> Result<(), String> {
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-
-    const DEVICE_OWNER_AUTHENTICATION: i64 = 1;
-
-    unsafe {
-        let context: Option<Retained<AnyObject>> = msg_send![class!(LAContext), new];
-        let Some(context) = context else {
-            return Err("Touch ID context could not be created.".into());
-        };
-        let ok: bool = msg_send![
-            &*context,
-            canEvaluatePolicy: DEVICE_OWNER_AUTHENTICATION,
-            error: std::ptr::null_mut::<*mut AnyObject>()
-        ];
-        if ok {
-            Ok(())
-        } else {
-            Err("Touch ID or device password is not available for this Mac user.".into())
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-/// Prompt the user to verify. `Ok(false)` means the user canceled.
-pub fn verify_user(reason: &str) -> Result<bool, String> {
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
-
-    const DEVICE_OWNER_AUTHENTICATION: i64 = 1;
-
-    native_available()?;
-
-    unsafe {
-        let context: Option<Retained<AnyObject>> = msg_send![class!(LAContext), new];
-        let Some(context) = context else {
-            return Err("Touch ID context could not be created.".into());
-        };
-
-        let reason = NSString::from_str(reason);
-        let (tx, rx) = mpsc::channel();
-        let block: RcBlock<dyn Fn(Bool, *mut AnyObject)> =
-            RcBlock::new(move |success: Bool, _error: *mut AnyObject| {
-                let _ = tx.send(success.as_bool());
-            });
-
-        let _: () = msg_send![
-            &*context,
-            evaluatePolicy: DEVICE_OWNER_AUTHENTICATION,
-            localizedReason: &*reason,
-            reply: &*block
-        ];
-
-        rx.recv_timeout(Duration::from_secs(60))
-            .map_err(|_| "Touch ID verification timed out.".to_string())
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "LocalAuthentication", kind = "framework")]
-extern "C" {}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-/// Whether the platform can verify the user right now; the error says why not.
-pub fn native_available() -> Result<(), String> {
-    Err("App lock is only available on Windows and macOS.".into())
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-/// Prompt the user to verify. `Ok(false)` means the user canceled.
-pub fn verify_user(_reason: &str) -> Result<bool, String> {
-    Err("App lock is only available on Windows and macOS.".into())
+    verdict(os_auth::authenticate(&Request::new(reason)))
 }
 
 /// Verify with a window as the prompt owner so the prompt is parented to (and shown above) the
 /// app. `hwnd` is the native window handle as an integer; pass `None` when no window exists yet
-/// (start-up). Platforms without an owner-window concept (macOS shows its own sheet) ignore it.
-#[cfg(target_os = "windows")]
+/// (start-up). A given window that cannot own the prompt is an error. Platforms without an
+/// owner-window concept (macOS shows its own sheet) ignore it.
 pub fn verify_user_for_window(hwnd: Option<isize>, reason: &str) -> Result<bool, String> {
-    verify_user_hwnd(hwnd, reason)
+    let request = Request::new(reason);
+    let request = match hwnd {
+        Some(handle) => request.owner_window(handle),
+        None => request,
+    };
+    verdict(os_auth::authenticate(&request))
 }
 
-/// Verify with a window as the prompt owner; see the Windows variant. Here the handle is ignored.
-#[cfg(not(target_os = "windows"))]
-pub fn verify_user_for_window(_hwnd: Option<isize>, reason: &str) -> Result<bool, String> {
-    verify_user(reason)
+/// Only a person's own cancel is `Ok(false)`: callers show it as "canceled".
+fn verdict<T>(outcome: Result<T, OsAuthError>) -> Result<bool, String> {
+    let error = match outcome {
+        Ok(_) => return Ok(true),
+        Err(OsAuthError::Cancelled) => return Ok(false),
+        Err(error) => error,
+    };
+    Err(match error {
+        OsAuthError::Failed => "Verification failed.".into(),
+        OsAuthError::LockedOut => {
+            "Too many failed attempts. Unlock this computer with its password, then try again."
+                .into()
+        }
+        OsAuthError::SystemCancelled => "The system closed the verification prompt.".into(),
+        OsAuthError::Timeout => "Verification timed out.".into(),
+        OsAuthError::Busy => "Another verification prompt is already open.".into(),
+        OsAuthError::NotEnrolled => NOT_ENROLLED.into(),
+        OsAuthError::DisabledByPolicy => DISABLED_BY_POLICY.into(),
+        OsAuthError::Unavailable => UNAVAILABLE.into(),
+        OsAuthError::Unsupported => UNSUPPORTED.into(),
+        OsAuthError::Guarded => GUARDED.into(),
+        other => format!("Verification could not run: {other}."),
+    })
+}
+
+fn availability_result(availability: Availability) -> Result<(), String> {
+    Err(match availability {
+        Availability::Available => return Ok(()),
+        Availability::NotEnrolled => NOT_ENROLLED,
+        Availability::DisabledByPolicy => DISABLED_BY_POLICY,
+        Availability::Busy => "Verification is busy. Try again shortly.",
+        Availability::Unsupported => UNSUPPORTED,
+        Availability::Guarded => GUARDED,
+        _ => UNAVAILABLE,
+    }
+    .into())
+}
+
+const NOT_ENROLLED: &str = "No password, PIN or biometric is set up for this user.";
+const DISABLED_BY_POLICY: &str = "Verification is disabled by policy.";
+const UNAVAILABLE: &str = "Verification is not available on this computer right now.";
+const UNSUPPORTED: &str = "App lock is only available on Windows and macOS.";
+const GUARDED: &str =
+    "Verification is turned off for this run (RIGHTKIT_NO_KEYCHAIN), so the app stays locked.";
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_persons_cancel_is_reported_as_canceled() {
+        assert_eq!(verdict(Ok(())), Ok(true));
+        assert_eq!(verdict::<()>(Err(OsAuthError::Cancelled)), Ok(false));
+        for error in [
+            OsAuthError::Unsupported,
+            OsAuthError::Unavailable,
+            OsAuthError::NotEnrolled,
+            OsAuthError::DisabledByPolicy,
+            OsAuthError::Busy,
+            OsAuthError::Guarded,
+            OsAuthError::SystemCancelled,
+            OsAuthError::Failed,
+            OsAuthError::LockedOut,
+            OsAuthError::Timeout,
+            OsAuthError::Invalid("reason is empty"),
+            OsAuthError::Os { op: "x", code: 1 },
+        ] {
+            let message = verdict::<()>(Err(error));
+            assert!(
+                matches!(&message, Err(text) if !text.is_empty()),
+                "{error:?}: {message:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_available_is_available() {
+        assert_eq!(availability_result(Availability::Available), Ok(()));
+        for availability in [
+            Availability::NotEnrolled,
+            Availability::DisabledByPolicy,
+            Availability::Busy,
+            Availability::Unavailable,
+            Availability::Unsupported,
+            Availability::Guarded,
+        ] {
+            assert!(
+                availability_result(availability).is_err(),
+                "{availability:?}"
+            );
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]

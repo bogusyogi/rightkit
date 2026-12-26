@@ -484,14 +484,15 @@ pub fn strip_think_tags(s: &str) -> (String, Option<String>) {
 }
 
 fn remove_orphan_think_closers(s: &str) -> String {
-    let mut clean = s.to_string();
-    loop {
-        let lower = clean.to_ascii_lowercase();
-        let Some(index) = lower.find("</think>") else {
-            return clean.trim().to_string();
-        };
-        clean.replace_range(index..index + "</think>".len(), "");
+    // Only one that leads the reply closes reasoning sent apart; later ones are the answer's text.
+    let mut clean = s.trim();
+    while clean
+        .get(.."</think>".len())
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("</think>"))
+    {
+        clean = clean["</think>".len()..].trim_start();
     }
+    clean.to_string()
 }
 
 fn utf8_char_len(b: u8) -> usize {
@@ -879,6 +880,12 @@ mod think_tag_tests {
     fn preserves_unicode_outside_tags() {
         let (t, _) = strip_think_tags("café <think>x</think>déjà");
         assert_eq!(t, "café déjà");
+    }
+
+    #[test]
+    fn a_closing_tag_the_answer_talks_about_stays() {
+        let (t, _) = strip_think_tags("Close the block with </think> at the end.");
+        assert_eq!(t, "Close the block with </think> at the end.");
     }
 
     #[test]

@@ -74,62 +74,10 @@ impl Default for ExtensionRegistrationPolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderProtocol {
-    OpenAiCompatible,
-    Anthropic,
-    Custom { name: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum EndpointOrigin {
-    BuiltIn,
-    Extension { extension_id: String },
-    UserConfigured { config_key: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EndpointDeclaration {
-    pub base_url: String,
-    pub origin: EndpointOrigin,
-    #[serde(default)]
-    pub headers: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AuthResolverDeclaration {
-    ApiKey { env_vars: Vec<String> },
-    OAuth,
-    Ambient { name: String },
-    Extension { resolver_id: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SecretDeclaration {
-    pub name: String,
-    #[serde(default)]
-    pub required: bool,
-    #[serde(default)]
-    pub purpose: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HealthProbeDeclaration {
-    pub kind: HealthProbeKind,
-    #[serde(default)]
-    pub timeout_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HealthProbeKind {
-    None,
-    Endpoint,
-    Extension,
-}
+pub use rightkit_agent_config::provider_declaration::{
+    AuthResolverDeclaration, EndpointDeclaration, EndpointOrigin, HealthProbeDeclaration,
+    HealthProbeKind, ProviderProtocol, SecretDeclaration,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionModelDeclaration {

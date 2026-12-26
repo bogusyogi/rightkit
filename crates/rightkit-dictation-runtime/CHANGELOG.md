@@ -1,13 +1,21 @@
 # Changelog
 
+## 0.4.1
+
+- **Changed:** `windows_audio_lifecycle` is now a re-export of `rightkit_audio::lifecycle`, which had the same code. The path is deprecated and stays for hosts. Not compiled. (RightKit audit C4)
+
 ## 0.4.0
 
+- Fix, not compiled, no test (needs a real microphone): after a recording the next press opened the microphone cold and could lose the first word. The worker reopens it paused, once, when it is idle. (audit mailright-018-2)
+- Fix: a file transcription could fail with "speech model reloaded; retry" at the next dictation, when the language or model had been changed during an earlier one. The engine now waits for a dictation to end and loads the chosen model before it starts the file. Not compiled.
+- Fix: a microphone lost while dictating (unplugged, a read error, a failed recovery after sleep) no longer throws the recording away. What was said before is transcribed and kept in History, and the reason is shown; a recording without words reports the failure. A recording that ends in History (this one, or a cancel) never runs its words as a voice command.
 - With the default input setting, a Bluetooth default microphone gives way to a better one through `rightkit-audio`; a replacement that does not open, errors or delivers no frames falls back to the system default, and one whose finished recording is all zeros is not used for the next. The choice is logged as `capture_input`.
 - Breaking: the re-exported inference modules come from `rightkit-dictation-inference` 0.3.0 and `WorkerEvent` gains `VadStatus`. A host that also depends on the inference crate moves to 0.3.0 with this release.
 - A headless speech service (`--speech-service`) started for an app that configured its own non-HeardRight speech role takes `HostRole::Neutral`, so that app's own engine can take over from it. HeardRight and hosts that configure no role keep `HeardRightHeadless`.
 - A `Neutral` headless service does not exit when idle: no other app can start it again. HeardRight's headless host still exits after 10 idle minutes.
 - A host that finds the model lease held before the holder has published its record waits up to 30 s for the record, then asks for the takeover, instead of failing as busy.
 - Requires `rightkit-dictation-inference` 0.3.0.
+- A host that yields to a takeover first stops a live recording and keeps its transcript in history (not typed), waiting up to 15 s; after that it cancels the recording and leaves the app's draft row for recovery. No new recording starts once it is yielding. A recording stopped this way runs no voice command and sends no keystroke, even if it sounds like a command. The 15 s also cover telling the app and sending the transcript, and the host does not leave before the transcript is sent or that time is up.
 
 ## 0.3.3
 

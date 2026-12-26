@@ -125,6 +125,7 @@ pub(crate) fn spawn_worker_event_pump(
                         stage_metrics,
                         capture_warning,
                     );
+                    runtime.lock().unsent_final = None;
                 }
                 crate::worker::WorkerEvent::AutoStop {
                     session_id,
@@ -154,6 +155,7 @@ pub(crate) fn spawn_worker_event_pump(
                     stage_metrics.polish_elapsed_ms =
                         Some(polish_started.elapsed().as_millis() as u64);
                     emit_finalized(&writer, session_id, finalized, stage_metrics, None);
+                    runtime.lock().unsent_final = None;
                 }
                 crate::worker::WorkerEvent::AutoStopBegin {
                     session_id,
@@ -326,6 +328,12 @@ pub(crate) fn emit_finalized(
 ) {
     let finalized = match (finalized, capture_warning.as_ref()) {
         (Ok(FinalizeOutcome::ResetToArmed | FinalizeOutcome::NoOp), Some(message)) => {
+            Err(message.clone())
+        }
+        // Nothing was understood: say why the recording ended, not "empty".
+        (Ok(FinalizeOutcome::Delivery { record, .. }), Some(message))
+            if record.transcript.trim().is_empty() =>
+        {
             Err(message.clone())
         }
         (outcome, _) => outcome,

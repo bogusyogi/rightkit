@@ -1025,7 +1025,10 @@ impl EngineRuntime {
             record.outcome,
             rightkit_transcript_library::delivery::DeliveryOutcome::Pasted
         );
-        self.mirror_sidecar_manual_delivery(record.clone())?;
+        // The text is already where it went: an error for the history alone would invite a second paste.
+        if let Err(err) = self.mirror_sidecar_manual_delivery(record.clone()) {
+            crate::telemetry::log_message("repaste_history_write", &err);
+        }
         crate::cloud_sync::notify_local_change();
         // Voice commands still read the engine's last-delivery mirror. A failed mirror update
         // must not retry an OS effect or turn a confirmed paste into another delivery attempt.

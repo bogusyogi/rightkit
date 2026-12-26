@@ -64,6 +64,65 @@ fn render(parsed: &Url, written: &str) -> String {
     out
 }
 
+/// A proxy setting, `[scheme://][user[:password]@]host[:port]`, for `Debug`. A path there means
+/// nothing, so everything up to the last `@` is a credential, with or without a scheme and
+/// whatever the password holds.
+pub(crate) fn redact_proxy_url(setting: &str) -> String {
+    let (scheme, rest) = match setting.split_once("://") {
+        // `user:p://w@host` has no scheme: the `://` is in the password.
+        Some((scheme, rest))
+            if scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')) =>
+        {
+            (Some(scheme), rest)
+        }
+        _ => (None, setting),
+    };
+    match (rest.rsplit_once('@'), scheme) {
+        (None, _) => redact_url(setting),
+        (Some((_, host)), Some(scheme)) => redact_url(&format!("{scheme}://{host}")),
+        (Some((_, host)), None) => redact_url(host),
+    }
+}
+
+/// `value` as the `url` crate writes it in a path, a query or a password, where that differs
+/// from `value`.
+pub(crate) fn url_spellings(value: &str) -> Vec<String> {
+    let Ok(base) = Url::parse("https://h/") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // `.` and `..` segments would be resolved away, leaving a shorter string to match.
+    let dotted = value.split(['/', '\\']).any(|segment| {
+        matches!(
+            segment.to_ascii_lowercase().as_str(),
+            "." | ".." | "%2e" | "%2e%2e" | ".%2e" | "%2e."
+        )
+    });
+    if !dotted {
+        let mut url = base.clone();
+        url.set_path(value);
+        let path = url.path();
+        // The `/` the parser adds in front is not part of the value.
+        let path = if value.starts_with(['/', '\\']) {
+            path
+        } else {
+            path.strip_prefix('/').unwrap_or(path)
+        };
+        out.push(path.to_string());
+    }
+    let mut url = base.clone();
+    url.set_query(Some(value));
+    out.extend(url.query().map(str::to_string));
+    let mut url = base;
+    if url.set_password(Some(value)).is_ok() {
+        out.extend(url.password().map(str::to_string));
+    }
+    out.retain(|spelling| !spelling.is_empty() && spelling != value);
+    out
+}
+
 /// Replace every `scheme://...` URL found in free text with its redacted form.
 pub(crate) fn redact_urls_in_text(text: &str) -> String {
     if !text.contains("://") {
@@ -100,7 +159,9 @@ pub(crate) fn redact_urls_in_text(text: &str) -> String {
             end += 1;
         }
         // Trailing sentence punctuation belongs to the prose, not the URL.
+        // The `]` that closes a marker stays with it.
         while end > sep + 3
+            && !text[..end].ends_with("[redacted]")
             && matches!(
                 bytes[end - 1],
                 b'.' | b',' | b';' | b':' | b')' | b']' | b'}' | b'!'

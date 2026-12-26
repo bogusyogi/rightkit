@@ -315,6 +315,7 @@ impl Tool for rightkit_ffmpeg::agent_media::NativeMediaTool {
             is_error: result.is_error,
             process_id: result.process_id,
             media_type: None,
+            image_data_urls: Vec::new(),
             mutations: Vec::new(),
             #[cfg(feature = "host")]
             sandbox_denial: None,

@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-signal = { version = "=0.1.0" }
+rightkit-signal = { version = "=0.1.1" }

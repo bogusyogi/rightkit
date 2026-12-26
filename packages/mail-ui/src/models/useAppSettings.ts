@@ -131,7 +131,7 @@ export function useComposeDefaults() {
     from:
       aliases.length > 0
         ? {
-            value: defaultAlias || activeAccount || "",
+            value: (aliases.some((a) => a.email === defaultAlias) ? defaultAlias : activeAccount) || "",
             options: aliases.map((a) => a.email),
             set(email: string) {
               setDefaultAlias(email);

@@ -75,28 +75,7 @@ impl fmt::Debug for GatewayTokens {
 /// `https://`, or plain `http://` only for an exact loopback host (tests) or the one host the
 /// operator allowed with [`GatewayExchange::with_insecure_host`]; userinfo refused.
 fn check_endpoint(url: &str, what: &str, insecure_host: Option<&str>) -> Result<(), OAuthError> {
-    if let (Some(host), Some(rest)) = (insecure_host, url.strip_prefix("http://")) {
-        if endpoint_host(url).is_some_and(|h| h.eq_ignore_ascii_case(host)) {
-            // The same structural checks (userinfo, whitespace, backslash) as for https.
-            return crate::check_endpoint(&format!("https://{rest}"), what);
-        }
-    }
-    crate::check_endpoint(url, what)
-}
-
-/// The host of an `http://` or `https://` URL as written: `[::1]` keeps its brackets and a
-/// port is dropped. `None` for any other scheme.
-fn endpoint_host(url: &str) -> Option<&str> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if let Some(after) = authority.strip_prefix('[') {
-        let close = after.find(']')?;
-        return Some(&authority[..close + 2]);
-    }
-    Some(authority.split(':').next().unwrap_or(authority))
+    crate::check_endpoint_allowing(url, what, insecure_host)
 }
 
 impl GatewayExchange {
@@ -115,9 +94,9 @@ impl GatewayExchange {
     }
 
     /// Like [`Self::new`], and additionally accepts plain `http://` for `host` when that is
-    /// the endpoint's own host, for a LAN gateway the operator configured. `host` must match
-    /// the endpoint's host exactly (case-insensitive, as written, `[::1]` keeps its
-    /// brackets); no other host is opened to plain http. Off by default: only this
+    /// the endpoint's own host, for a LAN gateway the operator configured. `host` must name
+    /// the endpoint's host, compared in canonical form (case, one trailing dot and IPv6
+    /// brackets do not matter); no other host is opened to plain http. Off by default: only this
     /// constructor and [`Self::with_refresh_endpoint`] (for the same host) allow it.
     pub fn with_insecure_host(
         endpoint: impl Into<String>,

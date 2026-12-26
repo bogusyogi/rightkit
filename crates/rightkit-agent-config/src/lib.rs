@@ -21,6 +21,7 @@ mod loader;
 mod merge;
 pub mod okf;
 pub mod presets;
+pub mod provider_declaration;
 mod retired;
 pub mod schema;
 pub mod session_secrets;

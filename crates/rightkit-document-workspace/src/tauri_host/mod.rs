@@ -19,6 +19,7 @@ use crate::WorkspaceError;
 
 pub mod dialogs;
 pub mod document_io;
+pub mod document_stream;
 pub mod explorer;
 pub mod external;
 pub mod folder_search;
@@ -26,7 +27,9 @@ pub mod html_assets;
 pub mod image_viewer;
 pub mod library;
 pub mod markdown;
+pub mod menu;
 pub mod ocr;
+pub mod open_service;
 pub mod path_broker;
 pub mod pdf_adapter;
 pub mod pdf_tools;
@@ -72,14 +75,11 @@ pub struct DialogLabels {
 pub struct DocumentHost {
     /// The product name in user-facing wording.
     pub app_name: &'static str,
-    /// The home folder listed in the explorer's locations, when known.
+    /// The home folder listed in the explorer's locations. `None` when the app has no settled data
+    /// folder; the OS's known folders are then not asked for either.
     pub home: Option<PathBuf>,
-    /// True when `home` is an isolated stand-in; see [`crate::explorer::HomeLocation`].
-    pub home_isolated: bool,
     /// Which files mark a site root, and which names a site refuses.
     pub site_policy: SitePolicy,
-    /// The containment policy of relative links, assets and scripts.
-    pub asset_policy: SitePolicy,
     /// The store behind `settings_get` / `settings_set`.
     pub explorer_record: fn() -> &'static SettingsStore,
     /// The private argv switch that selects the OCR worker (macOS).

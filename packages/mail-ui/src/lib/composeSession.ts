@@ -2,7 +2,7 @@
 // its Gmail draft. Writes of one compose run in order, so a slow save never creates a second Gmail
 // draft and a late one never brings a discarded draft back. Nothing here uses web storage or files.
 import { composeEditorRef } from "../store/editorRef.js";
-import type { ComposeState } from "../store/types.js";
+import type { ComposeState, SendHold } from "../store/types.js";
 import { sanitizeHtml } from "./html.js";
 import {
   type SendReq,
@@ -56,6 +56,9 @@ function mark(c: ComposeState): string {
   return `${text.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
+/** The files on one message can total this much. */
+export const ATTACHMENTS_MAX_MB = 25;
+
 /** The editor of `c` exists and holds `html`. */
 export function editorReady(c: ComposeState, html: string): void {
   editorNonce = c.nonce;
@@ -71,6 +74,12 @@ export function editorHasOpened(nonce: number): boolean {
 /** Every local write under way has finished. */
 export async function flushLocal(): Promise<void> {
   await Promise.all(localQueue.values());
+}
+
+/** Stop writing this compose, and wait for a write that has already begun. */
+export async function freezeSettled(nonce: number): Promise<void> {
+  freeze(nonce);
+  await localQueue.get(nonce);
 }
 
 /** The editor is about to go: its content is no longer read. */
@@ -153,7 +162,7 @@ export function saveLocal(c: ComposeState): Promise<boolean> {
       gmailDraftId: gmailIds.get(c.nonce) ?? slot.draft.gmailDraftId,
       gmailSynced: gmailSaved.get(c.nonce) ?? slot.draft.gmailSynced,
     };
-    const stamp = `${draft.gmailDraftId}|${draft.gmailSynced}|${fingerprint(draft)}`;
+    const stamp = `${draft.gmailDraftId}|${draft.gmailSynced}|${draft.hold?.until ?? ""}|${fingerprint(draft)}`;
     if (localSaved.get(c.nonce) === stamp) return true;
     const put = (d: ComposeState) =>
       putLocalDraft(d.accountId, String(d.nonce), JSON.stringify(d)).then(
@@ -165,8 +174,8 @@ export function saveLocal(c: ComposeState): Promise<boolean> {
       warned.delete(c.nonce);
       return true;
     }
-    // Too large or refused: the text alone must still survive.
-    const textKept = draft.attachments.length > 0 && (await put({ ...draft, attachments: [] }));
+    // Too large or refused: the text alone must still survive, and never goes out without its files.
+    const textKept = draft.attachments.length > 0 && (await put({ ...draft, attachments: [], hold: undefined }));
     localSaved.delete(c.nonce);
     if (!warned.has(c.nonce)) {
       warned.add(c.nonce);
@@ -251,6 +260,13 @@ export function parseLocalDraft(text: string): ComposeState | null {
   } catch {
     return null;
   }
+}
+
+/** A stored draft apart from its hold; a hold that cannot be read leaves an ordinary draft. */
+export function splitHold(stored: ComposeState): { draft: ComposeState; hold: SendHold | null } {
+  const { hold, ...draft } = stored;
+  const ok = !!hold && Number.isFinite(hold.until) && !!hold.from && !!hold.accountId;
+  return { draft, hold: ok ? hold : null };
 }
 
 /** A recipient list cut at its commas and semicolons, the last part being what is still typed. One

@@ -3,7 +3,7 @@
   "suite": "right-suite-desktop",
   "appKey": "rightapp",
   "productName": "RightApp",
-  "licensor": "Damned Ventures LLC",
+  "licensor": "Rotten Hand LLC, doing business as Orthic Labs",
   "effectiveDate": "2026-10-24",
   "acceptanceVersion": "rightapp-2026-10-24-v1",
   "documents": [
@@ -16,7 +16,7 @@
       "publicUrl": "https://rightapp.example/legal/license/",
       "treatment": "agree",
       "material": true,
-      "sha256": "74c91121939a3fc2c66d4471c5aa6d7a7b1d4d57caaf4419dd04c379119fa5b1"
+      "sha256": "31254255134d8aac249cec13010c0858c5ed1717a03d2946e2f353b005c61fe5"
     },
     {
       "id": "eula",
@@ -27,7 +27,7 @@
       "publicUrl": "https://rightapp.example/legal/eula/",
       "treatment": "agree",
       "material": true,
-      "sha256": "9a5ce62ae250ba9b4859b6831a74d38e2267007965af9ad12dd2c84ff5ed769e"
+      "sha256": "b8d9c78945eb85aff67223a38ee4899594acefe19cb8536b9554ab8c167dc05d"
     },
     {
       "id": "acceptable-use",
@@ -38,7 +38,7 @@
       "publicUrl": "https://rightapp.example/legal/acceptable-use/",
       "treatment": "agree",
       "material": true,
-      "sha256": "2fa8470434259ba4ef182999c8ca9212185424991a6dbae16ffd60471baa41c9"
+      "sha256": "4c60a7d343a086b8ace6c62d4ac13b706ff839f95c9371a66f090e778fb80ba2"
     },
     {
       "id": "product-schedule",
@@ -49,7 +49,7 @@
       "publicUrl": "https://rightapp.example/legal/product-schedule/",
       "treatment": "agree",
       "material": true,
-      "sha256": "44e3a1193476fe13d0e8420d6a018cf4e292a8bbdd2af1b6ea60b04d99f0b371"
+      "sha256": "34908e2dc7efebeba43ef36b0192bbc6ebe9f785b5fadb735f6d5cd0c347d7c9"
     },
     {
       "id": "privacy",
@@ -60,7 +60,7 @@
       "publicUrl": "https://rightapp.example/legal/privacy/",
       "treatment": "acknowledge",
       "material": false,
-      "sha256": "be764cf57d2b58f6b5793f0a9dc91743bd00678a5943c4d7826bb0a0c2fd95b0"
+      "sha256": "43d023246ae1c41e858461a106d89e446af9e061c4f6d7f0e2eac009bd6b456d"
     },
     {
       "id": "notices",
@@ -71,7 +71,7 @@
       "publicUrl": "https://rightapp.example/legal/notices/",
       "treatment": "notice",
       "material": false,
-      "sha256": "2066e5ff1e840be11067608e1da01ef608be39893483bdf1299ae84b4c64ed59"
+      "sha256": "a6f243f4846537140476d842c80e998e450b3905d3cb472dadbc3e8dd47f4861"
     }
   ],
   "appendices": [

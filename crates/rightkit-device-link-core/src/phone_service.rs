@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,9 +11,10 @@ use rightkit_owner_approvals::admin_sig;
 use serde_json::{Value, json};
 
 use crate::chat_confirm::{APPROVAL_ID_PREFIX, ChatConfirms, ConfirmConfig, Submission};
-use crate::phone_admin::{Admin, AdminState, Elevator};
+use crate::phone_admin::{Admin, Elevator};
 use crate::phone_attachment::HeldAttachment;
 use crate::phone_typing;
+use crate::policy::is_phone_platform;
 
 pub use crate::phone_policy::{
     ASK_WAIT, Access, Answer, AskCard, Asks, Caller, Change, FILES_CHUNK_BYTES, FILES_MAX_BYTES,
@@ -110,6 +110,23 @@ pub trait PhoneHost: Send + Sync + 'static {
     fn spot(&self, method: &str, params: &Value) -> Result<Value, PhoneError>;
 }
 
+/// The caller in this computer's own records as the owner's phone: [`crate::policy::owner_phone`], for
+/// this pairing. A pairing alone does not make a phone the owner's. A registry that cannot be read is "no".
+fn is_owner_phone(admin_root: &Path, caller: &Caller) -> bool {
+    if !PLATFORMS.contains(&caller.platform.as_str()) {
+        return false;
+    }
+    let Ok(registry) = crate::registry::RegistryStore::new(admin_root.join("registry.json")).load()
+    else {
+        return false;
+    };
+    registry.devices.iter().any(|d| {
+        d.device.device_id == caller.device_id
+            && d.pairing_id == caller.pairing_id
+            && crate::policy::owner_phone(d, admin_root)
+    })
+}
+
 pub struct Phone {
     policy: PolicyStore,
     asks: Asks,
@@ -197,20 +214,7 @@ impl Phone {
     }
 
     fn owner_phone(&self, caller: &Caller) -> bool {
-        if !PLATFORMS.contains(&caller.platform.as_str()) {
-            return false;
-        }
-        let Ok(registry) =
-            crate::registry::RegistryStore::new(self.admin_root.join("registry.json")).load()
-        else {
-            return false;
-        };
-        registry.devices.iter().any(|d| {
-            d.device.device_id == caller.device_id
-                && d.pairing_id == caller.pairing_id
-                && d.is_active()
-                && !d.is_guest()
-        })
+        is_owner_phone(&self.admin_root, caller)
     }
 
     pub fn access_for(
@@ -240,6 +244,7 @@ impl Phone {
     ) -> Result<(), PhoneError> {
         let written = self.policy.set_admin(device_id, pairing_id, allow);
         let mut revocation: Result<(), PhoneError> = Ok(());
+        let mut stopped: Result<(), PhoneError> = Ok(());
         #[cfg(not(unix))]
         if allow && written.is_ok() {
             revocation = admin_sig::clear_local_revocation(&self.admin_root, device_id);
@@ -247,18 +252,19 @@ impl Phone {
         if !allow && written.is_ok() {
             revocation = admin_sig::revoke_device_local(&self.admin_root, device_id, now_ms());
             lock(&self.offers).remove(device_id);
-            for entry in lock(&self.admin.entries).iter() {
-                if matches!(entry.state, AdminState::Running)
-                    && entry
-                        .approver
-                        .as_ref()
-                        .is_some_and(|(d, p)| d == device_id && p == pairing_id)
-                {
-                    entry.cancel.store(true, Ordering::SeqCst);
-                }
-            }
+            let elevator = lock(&self.elevator).clone();
+            stopped = self
+                .admin
+                .switch_off(&*elevator, device_id, Some(pairing_id));
         }
-        written.and(revocation)
+        written.and(stopped).and(revocation)
+    }
+
+    /// The phone was unpaired: no command of it runs on. An error means one may still be running.
+    pub fn unpaired(&self, device_id: &str) -> Result<(), PhoneError> {
+        lock(&self.offers).remove(device_id);
+        let elevator = lock(&self.elevator).clone();
+        self.admin.switch_off(&*elevator, device_id, None)
     }
 
     pub fn admin_allowed(&self, device_id: &str, pairing_id: &str) -> bool {
@@ -433,7 +439,7 @@ impl Phone {
         if !admin_sig::enrolled_for(&self.admin_root, &caller.device_id)? {
             return Err(self.not_enrolled());
         }
-        let phone = matches!(caller.platform.as_str(), "ios" | "android");
+        let phone = is_phone_platform(&caller.platform);
         self.host.browser(
             &BrowserCall {
                 device_id: &caller.device_id,
@@ -785,7 +791,8 @@ impl Phone {
         self.need_admin(caller)?;
         let id = str_param(params, "id")?;
         Self::kind_ok(id, approval)?;
-        if approval && held_grant(params)? == "deny" {
+        if approval && rightkit_owner_approvals::phone_challenge::one_time_answer(params)? == "deny"
+        {
             self.confirms.deny(&caller.device_id, id)?;
             return Ok(json!({ "state": "denied" }));
         }
@@ -938,30 +945,32 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn held_grant(params: &Value) -> Result<&str, PhoneError> {
-    let word = params
-        .get("answer")
-        .or_else(|| params.get("grant"))
-        .and_then(Value::as_str)
-        .map(|word| {
-            if word == "always_here" {
-                "always"
-            } else {
-                word
-            }
-        })
-        .unwrap_or("once");
-    if !["once", "conversation", "always", "deny"].contains(&word) {
-        return Err(PhoneError::new(
-            "bad_answer",
-            "answer must be once, conversation, always or deny",
-        ));
+#[cfg(test)]
+mod owner_phone_tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::DevicePlatform;
+    use crate::identity::DeviceIdentity;
+    use crate::registry::RegistryStore;
+    use crate::test_support::{parsed, record, temp_dir};
+
+    #[test]
+    fn a_paired_phone_without_an_enrolled_key_is_not_the_owners() {
+        let root = temp_dir();
+        let phone = DeviceIdentity::from_seed(&[7; 32], DevicePlatform::Ios, None).unwrap();
+        RegistryStore::new(root.join("registry.json"))
+            .update(|registry| {
+                registry.devices.push(parsed(&record(&phone, json!({}))));
+                Ok(())
+            })
+            .unwrap();
+        let caller = Caller {
+            device_id: phone.device_id().to_string(),
+            pairing_id: format!("pairing-{}", phone.device_id()),
+            name: "phone".to_string(),
+            platform: "ios".to_string(),
+        };
+        assert!(!is_owner_phone(&root, &caller));
     }
-    if word != "once" && word != "deny" {
-        return Err(PhoneError::new(
-            "scope_wide_refused",
-            "sending and running are approved one at a time; a whole-conversation or always answer is not accepted for them",
-        ));
-    }
-    Ok(word)
 }

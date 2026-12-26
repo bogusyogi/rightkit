@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.1.0 (unpublished)
+
+- Security, written, not compiled: unpairing a phone ends the admin command it approved. `device.revoke` answers `stop_unconfirmed` where that cannot be confirmed (the phone is unpaired all the same); a phone revoked from elsewhere gives the event `device.phone.stop_unconfirmed` (`{deviceId, message}`).
+
+- Fixed (not compiled): a waiting message is kept when the registry cannot be read, instead of being deleted.
+
+- Security, written, not compiled: `ledger.history` takes the gate of `sync.*` (an owner-admitted computer of the owner's own), and removing `admit` closes that computer's open connections, its SSH tunnel with them.
+- Security, written, not compiled: `activity.lease` and `browser.*` (phone door and link) are taken only from a phone, an approved cloud agent or an admitted computer; a device without `admit` is refused.
+- Not compiled: `OwnerServices::push_key_changed`, called after a key set or clear that succeeded; the host no longer times it itself.
+- The share link's unreachable sentence is `rightkit_send::transport::UNREACHABLE`, shared with the hosts that filter it. Not compiled.
+- Additive, from a host, written, not compiled: `call_unlabelled` (a `device.*` call with no caller label: owner, link, owner-surface and preview checks), `circle_devices` (the active paired computers) and the `rightkit_engine_host::owner_run::OwnerRunLink` implementation of `DeviceLinkHost`.
+
+- Additive, written, not compiled: `LiveMesh::history_pairings`, the paired computers and the revoked ids from one read of the registry, from the app.
+
+- Additive, written, not compiled: `duty_request`, `kind_rule` and `phone_receive_on`, the rules in front of what a paired computer sends.
+
+- New crate: Prana's device link host. Written, not compiled.

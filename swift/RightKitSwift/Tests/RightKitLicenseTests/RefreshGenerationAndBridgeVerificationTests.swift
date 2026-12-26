@@ -195,6 +195,28 @@ private let leasedRecord = StoredLicense(status: "active", deviceId: "dev", acti
     #expect(license.leaseId == "lease_01HZX" && license.leaseGeneration == 3)
 }
 
+// MARK: Launch
+
+@MainActor
+@Test func launchSendsAnAdoptedRemovalBeforeTheSilentRefresh() async {
+    let host = newHost()
+    let gate = NetworkGate(hold: "nothing-is-held", otherBody: #"{"ok":true}"#)
+    GatedProtocol.registry.register(gate, host: host)
+    let legacy = InMemoryLicenseDeviceState()
+    legacy.set(Data("owed-token".utf8), forKey: "old.token")
+    let controller = LicenseController(
+        client: makeClient(host: host, store: InMemoryLicenseStore(leasedRecord)),
+        deviceState: InMemoryLicenseDeviceState())
+
+    await controller.resumeAtLaunch(adopting: legacy, activationTokenKey: "old.token", leaseRemovalsKey: "old.leases")
+
+    let paths = gate.paths
+    #expect(paths.first?.contains("deactivate") == true)
+    #expect(paths.dropFirst().contains { $0.contains("renew") })
+    #expect(legacy.data(forKey: "old.token") == nil)
+    #expect(controller.message.isEmpty)
+}
+
 // MARK: Compare-and-save refresh
 
 @MainActor

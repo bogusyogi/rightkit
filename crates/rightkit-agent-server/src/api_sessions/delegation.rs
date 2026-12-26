@@ -136,6 +136,15 @@ fn status_of(error: &CreateSessionError) -> StatusCode {
     }
 }
 
+/// The first characters of a delegated session's id.
+const SESSION_PREFIX: &str = "del-";
+
+/// Whether this is a delegated session. Its ceiling holds every effect for an approval (or
+/// allows none), so a stored allow rule does not apply to it or to its sub-agents.
+pub(crate) fn is_delegated(session_id: &str) -> bool {
+    session_id.starts_with(SESSION_PREFIX)
+}
+
 /// The native session id of one delegation: derived from the idempotency id and the payload
 /// digest, so a retry after a partial start finds its own session and a different payload under
 /// the same id can never attach to it.
@@ -145,7 +154,7 @@ fn delegated_session_id(idempotency_id: &str, digest: &str) -> String {
     hasher.update(b"\n");
     hasher.update(digest.as_bytes());
     let hex = hasher.finalize();
-    format!("del-{}", &hex[..std::cmp::min(32, hex.len())])
+    format!("{SESSION_PREFIX}{}", &hex[..std::cmp::min(32, hex.len())])
 }
 
 /// `POST /delegations/coding`.
@@ -404,4 +413,37 @@ pub(crate) async fn get_delegation_result(
         "verification": serde_json::Value::Null,
         "usage": serde_json::Value::Null,
     })))
+}
+
+#[cfg(test)]
+mod delegated_rule_tests {
+    use crate::api::{lock_recover, SessionRuntimeOptions};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stored_allow_does_not_apply_to_a_delegated_session() {
+        let mut state = crate::scratch_state::scratch_daemon();
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("rules.json");
+        std::fs::write(
+            &rules,
+            r#"{"user":[{"pattern":"write_file","effect":"allow"}],"projects":{}}"#,
+        )
+        .unwrap();
+        state.permission_rule_store_path = rules;
+        let decision = |id: &str| {
+            let live = state.create_session_with_options(
+                id,
+                None,
+                dir.path().to_str().unwrap(),
+                "t",
+                None,
+                SessionRuntimeOptions::default(),
+            );
+            let held = lock_recover(&live.permission_rules, "test.rules");
+            held.effective("write_file")
+        };
+        use rightkit_agent_policy::PermissionDecision::{Allow, Ask};
+        assert_eq!(decision("s-own"), Allow);
+        assert_eq!(decision("del-0123"), Ask);
+    }
 }

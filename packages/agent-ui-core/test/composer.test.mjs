@@ -148,6 +148,17 @@ test("clearing the composer clears its typed references", () => {
   assert.deepEqual(useReferenceStore.getState().references, []);
 });
 
+test("clearing the composer leaves prompt history", () => {
+  composer().rememberPrompt("older");
+  composer().changeComposer("draft in progress");
+  composer().navigateHistory(-1);
+  composer().clear();
+  assert.equal(composer().promptHistoryIndex, null);
+  assert.equal(composer().promptHistoryDraft, "");
+  composer().navigateHistory(1);
+  assert.equal(composer().composer, "");
+});
+
 test("a prompt compiles its sections in a fixed order", () => {
   const fields = { ...EMPTY_FIELDS, roleIds: ["debugger"], task: " T ", scope: "S", constraints: "C", styleSelections: [{ id: "concise", level: 3 }], style: "St" };
   const sections = compilePrompt(fields, BUILT_IN_ROLES, BUILT_IN_STYLES).split("\n\n");

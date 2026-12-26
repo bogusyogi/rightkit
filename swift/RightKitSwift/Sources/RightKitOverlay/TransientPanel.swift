@@ -13,6 +13,19 @@ public enum RightKitPointerPlacement {
         return origin
     }
 
+    /// An event's point, measured down from the top of the first screen, as a screen point.
+    public static func screenPoint(eventPoint: CGPoint, primaryHeight: CGFloat) -> CGPoint {
+        CGPoint(x: eventPoint.x, y: primaryHeight - eventPoint.y)
+    }
+
+    /// `centred` on the pointer of an event, inside the visible part of the screen it is on.
+    @MainActor
+    public static func centred(onEventPoint point: CGPoint, side: CGFloat) -> CGPoint {
+        let pointer = screenPoint(eventPoint: point, primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
+        let screen = RightKitDisplayLookup.screen(at: pointer) ?? NSScreen.main
+        return centred(on: pointer, side: side, within: screen?.visibleFrame)
+    }
+
     /// Centred `gap` below `pointer`, or above it when there is no room, `inset` from the side edges.
     public static func below(_ pointer: CGPoint, size: CGSize, gap: CGFloat, inset: CGFloat,
                              within frame: CGRect?) -> CGPoint {
@@ -22,6 +35,49 @@ public enum RightKitPointerPlacement {
             origin.x = min(max(origin.x, frame.minX + inset), frame.maxX - size.width - inset)
         }
         return origin
+    }
+}
+
+/// A click-through preview under the pointer. The one panel is reused, and only the item that opened it
+/// closes it, so leaving one item after entering the next does nothing.
+@MainActor
+public final class RightKitPointerPreview<ID: Equatable> {
+    private let gap: CGFloat
+    private let inset: CGFloat
+    private var panel: RightKitOverlayPanel?
+    private var shown: ID?
+
+    /// `gap` is the distance from the pointer, `inset` the least distance from the screen's side edges.
+    public init(gap: CGFloat, inset: CGFloat) {
+        self.gap = gap
+        self.inset = inset
+    }
+
+    /// Shows `content` at its fitting size.
+    public func show(_ id: ID, content: NSView, hiddenFromCapture: Bool) {
+        shown = id
+        let size = content.fittingSize
+        content.frame = NSRect(origin: .zero, size: size)
+        let panel = self.panel ?? RightKitOverlayPanel(
+            contentRect: .zero, configuration: RightKitOverlayPanelConfiguration(
+                collectionBehavior: RightKitOverlayPanelConfiguration.transientFullScreenAuxiliary,
+                hasShadow: true, startsClickThrough: true, hidesOnDeactivate: true))
+        self.panel = panel
+        panel.excludesFromCapture = hiddenFromCapture
+        panel.contentView = content
+        let mouse = NSEvent.mouseLocation
+        let screen = RightKitDisplayLookup.screen(at: mouse, containment: .mouseInRect) ?? NSScreen.main
+        let origin = RightKitPointerPlacement.below(mouse, size: size, gap: gap, inset: inset,
+                                                    within: screen?.visibleFrame)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    /// With no `id`, hides whatever is shown.
+    public func hide(_ id: ID? = nil) {
+        if let id, shown != id { return }
+        shown = nil
+        panel?.orderOut(nil)
     }
 }
 

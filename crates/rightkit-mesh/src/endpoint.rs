@@ -469,8 +469,8 @@ impl TrustGate {
             return true;
         }
         match self.trust.peer(endpoint) {
-            Some(peer) => !peer.guest || self.guest.contains(&alpn),
-            None => false,
+            Ok(Some(peer)) => !peer.guest || self.guest.contains(&alpn),
+            Ok(None) | Err(_) => false,
         }
     }
 }
@@ -577,6 +577,28 @@ pub struct MeshCounts {
     pub known_peers: usize,
     /// Live path watchers across every book.
     pub watcher_views: usize,
+}
+
+impl MeshCounts {
+    /// The counts as a log record, listing at most `peers_listed` per-peer figures.
+    pub fn record(&self, peers_listed: usize) -> serde_json::Value {
+        let listed: Vec<u32> = self
+            .open_per_peer
+            .iter()
+            .copied()
+            .take(peers_listed)
+            .collect();
+        serde_json::json!({
+            "pathPeers": self.path_peers,
+            "peersOpen": self.open_per_peer.len(),
+            "openPerPeer": listed,
+            "openTotal": self.open_per_peer.iter().map(|n| u64::from(*n)).sum::<u64>(),
+            "sharedSlots": self.shared_slots,
+            "accepted": self.accepted,
+            "knownPeers": self.known_peers,
+            "watcherViews": self.watcher_views,
+        })
+    }
 }
 
 type SharedKey = ([u8; 32], Vec<u8>);
@@ -890,16 +912,17 @@ impl Mesh {
     /// on the relay waits briefly for iroh to move it to the direct path ([`Mesh::settle`]); iroh
     /// keeps migrating it for as long as it lives.
     /// An active paired device, and for a guest only on `guest_alpns` (Pulse #492).
-    fn dialable(&self, peer: &[u8; 32], alpn: &[u8]) -> bool {
-        self.trust
-            .peer(peer)
-            .is_some_and(|info| !info.guest || self.guest_alpns.contains(&alpn))
+    fn dialable(&self, peer: &[u8; 32], alpn: &[u8]) -> Result<bool, MeshError> {
+        Ok(self
+            .trust
+            .peer(peer)?
+            .is_some_and(|info| !info.guest || self.guest_alpns.contains(&alpn)))
     }
 
     pub async fn connect(&self, peer: &[u8; 32], alpn: &[u8]) -> Result<Connection, MeshError> {
         // A protocol a not-yet-paired device may open (pairing) can be dialled before the pairing.
         let open = self.open_alpns.contains(&alpn);
-        if !open && !self.dialable(peer, alpn) {
+        if !open && !self.dialable(peer, alpn)? {
             return Err(MeshError::NotPaired);
         }
         self.dial(peer, alpn).await
@@ -925,7 +948,7 @@ impl Mesh {
             return self.connect(peer, alpn).await;
         }
         let key: SharedKey = (*peer, alpn.to_vec());
-        if !self.dialable(peer, alpn) {
+        if !self.dialable(peer, alpn)? {
             // Revoked or never paired: nothing cached for it may be handed out.
             if let Ok(mut map) = self.shared.lock()
                 && let Some(slot) = map.remove(&key)
@@ -994,12 +1017,12 @@ impl Mesh {
             }
             *guard = None;
             // Trust again: it may have been revoked while this caller waited on the lock.
-            if !self.dialable(peer, alpn) {
+            if !self.dialable(peer, alpn)? {
                 return Err(MeshError::NotPaired);
             }
             let connection = self.dial(peer, alpn).await?;
             // Revoked while dialling: refused (dropping the connection closes it).
-            if !self.dialable(peer, alpn) {
+            if !self.dialable(peer, alpn)? {
                 return Err(MeshError::NotPaired);
             }
             // The slot must still be the map's, with the generation it was read at, and the
@@ -1044,7 +1067,7 @@ impl Mesh {
     /// Start the background hello for `peer` (see `hello.rs`); a guest is never asked (the hello
     /// is not one of its protocols), so a guest's `peer_hello` stays `Unknown`.
     fn kick_hello(&self, peer: &[u8; 32]) {
-        if !self.dialable(peer, ALPN_HELLO) || !self.hello.needs_refresh(peer) {
+        if !self.dialable(peer, ALPN_HELLO).unwrap_or(false) || !self.hello.needs_refresh(peer) {
             return;
         }
         if let Ok(addr) = self.peer_addr(peer) {
@@ -1304,7 +1327,7 @@ impl Mesh {
         collections: &[(String, u64)],
     ) -> Result<Vec<(String, PullResult)>, MeshError> {
         let records = self.records.as_ref().ok_or(MeshError::Disabled)?;
-        let info = self.trust.peer(peer).ok_or(MeshError::NotPaired)?;
+        let info = self.trust.peer(peer)?.ok_or(MeshError::NotPaired)?;
         let connection = self
             .connect_shared(peer, crate::sync::ALPN_SYNC, false)
             .await?;
@@ -1740,6 +1763,16 @@ impl SyncMesh {
     /// See [`Mesh::peer_path`].
     pub fn peer_path(&self, peer: &[u8; 32]) -> Option<PeerPath> {
         self.mesh.peer_path(peer)
+    }
+
+    /// Whether a connection to `peer` is open on a path on the same network, seen within
+    /// `fresh_ms` of `now_ms`.
+    pub fn on_live_nearby_path(&self, peer: &[u8; 32], now_ms: u64, fresh_ms: u64) -> bool {
+        self.peer_path(peer).is_some_and(|path| {
+            path.live
+                && now_ms.saturating_sub(path.seen_ms) <= fresh_ms
+                && path.label == PathLabel::Nearby
+        })
     }
 
     /// See [`Mesh::close_peer`].

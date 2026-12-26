@@ -246,7 +246,7 @@ pub fn rasterize_scanned_pages(
     options: &RasterOptions,
 ) -> Result<Vec<RasterPage>, RasterError> {
     let doc = load_pdf(bytes).map_err(|_| RasterError::Malformed)?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(RasterError::Encrypted);
     }
     let numbers: Vec<u32> = doc.get_pages().keys().copied().collect();

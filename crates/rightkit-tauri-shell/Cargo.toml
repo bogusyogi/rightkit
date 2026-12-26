@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-tauri-shell"
-version = "0.9.0"
+version = "0.9.1"
 # Names this package for `DEP_RIGHTKIT_TAURI_SHELL_COMMANDS` (see build.rs).
 links = "rightkit_tauri_shell"
 edition = "2021"
@@ -37,7 +37,10 @@ content-devtools = ["tauri/devtools", "tauri/unstable"]
 qa-probes = []
 logs = ["dep:rightkit-logs"]
 # Native event delivery rechecks each live webview; Tauri gates webview lookup behind unstable.
-host-services = ["dep:rightkit-app-settings", "rightkit-app-settings/bridge", "dep:sha2", "tauri/unstable"]
+host-services = ["dep:rightkit-app-settings", "rightkit-app-settings/bridge", "dep:sha2", "multiwebview"]
+# Finds a window that holds a second webview. An app without `host-services` whose window gets one
+# (`rightkit-content-views`, `add_child`) selects this.
+multiwebview = ["tauri/unstable"]
 crash = ["dep:rightkit-crash"]
 license = ["host-services", "dep:rightkit-license", "dep:rightkit-credentials", "dep:rightkit-device", "dep:rightkit-http", "rightkit-fs/digest"]
 # Quick Access fill (Windows): a global hotkey, a native picker and verified typing over the engine sidecar.
@@ -48,6 +51,8 @@ start-refusal = ["dep:tauri-plugin-dialog"]
 app-update = ["host-services", "dep:rightkit-app-update"]
 update = ["host-services", "dep:tauri-plugin-updater", "dep:reqwest", "dep:sha2", "dep:tokio", "dep:rustls"]
 update-license = ["update", "dep:rightkit-license", "dep:url"]
+# `update::free`: the suite update host of an app that sells nothing, and the removal of its old licence items.
+update-free = ["update-license", "dep:rightkit-credentials"]
 # Native background checks only; host supplies cadence, readiness, headers & tier policy.
 background-update = ["dep:tauri-plugin-updater", "dep:tokio"]
 overlay = ["dep:rightkit-overlay"]

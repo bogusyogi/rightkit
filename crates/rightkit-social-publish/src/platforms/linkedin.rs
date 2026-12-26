@@ -377,7 +377,7 @@ fn check_kind_rules(item: &crate::wire::PublishMedia, url: &str) -> Result<(), F
 /// The title sent with a video or document: `settings.media_title` when given (a string of 1 to 100 characters
 /// with no control character), else for a document the first line of the caption cut to 60 characters (a
 /// document needs a title, UNVERIFIED), else none.
-fn media_title(payload: &crate::wire::PublishPayload) -> Result<Option<String>, Fail> {
+pub(crate) fn media_title(payload: &crate::wire::PublishPayload) -> Result<Option<String>, Fail> {
     match payload.settings.get("media_title") {
         None | Some(Value::Null) => {}
         Some(Value::String(t))
@@ -575,30 +575,25 @@ pub fn media_urn(kind: &str, body: &Value) -> Option<String> {
     }
 }
 
-/// `scheme://authority`, lowercased, of an http(s) URL.
-fn origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    (!authority.is_empty()).then(|| {
-        format!(
-            "{}://{}",
-            scheme.to_ascii_lowercase(),
-            authority.to_ascii_lowercase()
-        )
-    })
-}
-
 /// Whether the bearer token may go to `upload_url`: `Some(true)` on the platform's own origin (`base`) or on
 /// https linkedin.com or a subdomain, `Some(false)` for another https host (the bytes are sent without the
 /// token), `None` (refused) for any other scheme on another origin. The upload URL is named by the answer of
-/// the platform, so the token never follows it to a host that is not LinkedIn's.
+/// the platform, so the token never follows it to a host that is not LinkedIn's. A URL that is not
+/// [`crate::media::plain_url`] (one with a user name, password or backslash, among others) is
+/// refused: the client would call another host than the one compared here.
 pub fn upload_token_policy(base: &str, upload_url: &str) -> Option<bool> {
-    let target = origin(upload_url)?;
-    if origin(base).is_some_and(|own| own == target) {
+    if !crate::media::plain_url(upload_url) {
+        return None;
+    }
+    // Origin and host as the client reads them; an unreadable upload URL gets no bytes.
+    let target = rightkit_http::parse_url_target(upload_url).ok()?;
+    if rightkit_http::parse_url_target(base).is_ok_and(|own| own.origin() == target.origin()) {
         return Some(true);
     }
-    let rest = target.strip_prefix("https://")?;
-    let host = rest.split(':').next().unwrap_or(rest);
+    if target.scheme() != "https" {
+        return None;
+    }
+    let host = target.host();
     Some(host == "linkedin.com" || host.ends_with(".linkedin.com"))
 }
 
@@ -1452,6 +1447,23 @@ mod tests {
         assert_eq!(upload_token_policy(base, "http://other.example/x"), None);
         assert_eq!(upload_token_policy(base, "http://127.0.0.1:9001/x"), None);
         assert_eq!(upload_token_policy(base, "nonsense"), None);
+    }
+
+    #[test]
+    fn an_upload_url_the_client_would_read_otherwise_is_refused() {
+        let base = "http://127.0.0.1:9000/linkedin/acct";
+        for url in [
+            "https://x.linkedin.com:@evil.example/",
+            "https://user@www.linkedin.com/x",
+            "https://evil.example\\.linkedin.com/x",
+            "https://evil%2Elinkedin.com/x",
+            "https://www.ｌｉｎｋｅｄｉｎ.com/x",
+            "https://www.linkedin.com:99999/x",
+            "https:www.linkedin.com/x",
+            "https:///www.linkedin.com/x",
+        ] {
+            assert_eq!(upload_token_policy(base, url), None, "{url}");
+        }
     }
 
     #[test]

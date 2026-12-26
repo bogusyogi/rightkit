@@ -187,6 +187,7 @@ pub fn prepare(
         let signal = signal_mut(state, signal_id)?;
         signal.category = sorting.category;
         signal.sender_known = sorting.sender_known;
+        signal.sender_failed = sort::authentication_failed(mail);
         signal.advance(SignalState::Sorted)?;
         if sorting.category == Some(Category::Bulk) {
             signal.advance(SignalState::NoWork)?;
@@ -421,4 +422,73 @@ pub fn refresh_calendar(
     signal_mut(state, signal_id)?.reset();
     state.remove_facts_of(signal_id);
     prepare_calendar(state, signal_id, event, now)
+}
+
+#[cfg(test)]
+mod failed_sender_tests {
+    use super::*;
+    use crate::instruction::{
+        Action, ApprovalSource, Condition, OwnerApproval, StandingInstruction, Trigger,
+    };
+    use crate::signal::{NewSignal, Trust};
+
+    #[test]
+    fn a_mail_that_failed_its_sender_check_runs_no_sender_rule() {
+        let mut state = AssistState::default();
+        let mut rule = StandingInstruction::propose(
+            "r1",
+            Trigger::Mail {
+                category: None,
+                sender: Some("@bank.example".into()),
+            },
+            Condition::default(),
+            Action::Notify {
+                text: "bank".into(),
+            },
+            false,
+        );
+        rule.approve(OwnerApproval {
+            source: ApprovalSource::Setting,
+            revision: rule.revision,
+            approved_at: 1,
+            reference: "t".into(),
+            content_digest: String::new(),
+            scope: String::new(),
+        })
+        .unwrap();
+        rule.enabled = true;
+        state.instructions.insert(rule.id.clone(), rule);
+        let signal = Signal::admit(&NewSignal {
+            source: Source::Mail,
+            account: "a".into(),
+            message_id: "m".into(),
+            seen_at: 1,
+            trust: Trust::Outside,
+        });
+        let id = signal.id.clone();
+        state.signals.insert(id.clone(), signal);
+        let mail = InboundMail {
+            from: "Bank <alerts@bank.example>".into(),
+            subject: "s".into(),
+            headers: vec![("Authentication-Results".into(), "mx; dmarc=fail".into())],
+            plain_text: "hello".into(),
+            html: None,
+        };
+        assert!(prepare(&mut state, &id, &mail, 2).is_ok());
+        signal_mut(&mut state, &id)
+            .unwrap()
+            .advance(SignalState::Triaged)
+            .unwrap();
+        let report = finish_report(
+            &mut state,
+            &id,
+            "alerts@bank.example",
+            Vec::new(),
+            Vec::new(),
+            3,
+            false,
+        )
+        .unwrap();
+        assert!(report.fired.is_empty(), "{:?}", report.fired);
+    }
 }

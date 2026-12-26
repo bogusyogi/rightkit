@@ -30,6 +30,7 @@ fn a_spent_restart_budget_recovers_after_the_cooldown() {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    crate::test_support::data_root();
     let spawns = Arc::new(AtomicUsize::new(0));
     let policy = RestartPolicy::new(
         RestartMode::OnDemand,

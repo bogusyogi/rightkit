@@ -11,8 +11,8 @@ use rightkit_engine_host::call::CallError;
 use rightkit_fs::digest::sha256_bytes;
 use rightkit_media_gen_client::orchestrator::{Orchestrator, WaitOptions};
 use rightkit_media_gen_client::{
-    Error, GenerateSpec, JobListQuery, MediaKind, ProcessRunner, RawOutput, RequestEntry,
-    RequestState, Runner,
+    Commit, Error, GenerateSpec, JobListQuery, MediaKind, ProcessRunner, RawOutput, Recovery,
+    RequestEntry, RequestState, Runner,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -29,6 +29,8 @@ struct State {
     bad_sha: bool,
     ack_fails: bool,
     nope_accepted: bool,
+    /// `generate` refuses with this code before it creates a job.
+    refusal: Option<&'static str>,
     crash_next_generate: bool,
     running: bool,
     clean_on_ack: bool,
@@ -54,6 +56,7 @@ impl Default for State {
             bad_sha: false,
             ack_fails: false,
             nope_accepted: false,
+            refusal: None,
             crash_next_generate: false,
             running: false,
             clean_on_ack: false,
@@ -213,6 +216,9 @@ fn progress_line(id: &str, status: &str, stage: &str) -> Value {
 fn generate(st: &mut State, input: &Value) -> String {
     let model = input["model"].as_str().unwrap_or("");
     let rid = input["request_id"].as_str().unwrap_or("").to_string();
+    if let Some(code) = st.refusal {
+        return error(code, "refused before a job");
+    }
     if model == "nope" && !st.nope_accepted {
         return error("unknown_model", "no such model");
     }
@@ -625,6 +631,56 @@ fn a_permanent_rejection_is_journaled_and_never_retried() {
     ));
     assert!(o.recover().unwrap().is_empty());
     assert!(o.imports().unwrap().is_empty());
+}
+
+#[test]
+fn a_refusal_the_user_can_put_right_is_asked_again_only_when_submitted_again() {
+    for refusal in ["spend_cap", "no_credentials"] {
+        let h = harness();
+        let o = h.orchestrator();
+        h.fake.set(|st| st.refusal = Some(refusal));
+        for _ in 0..2 {
+            let err = o.submit(&spec(), Some("req-cap")).unwrap_err();
+            assert!(
+                matches!(err, Error::RequestFailed { ref code, .. } if code == refusal),
+                "{err:?}"
+            );
+            assert_eq!(o.request("req-cap").unwrap().state, RequestState::Failed);
+        }
+
+        // The limit is raised or the key stored: nothing is bought until the user asks again.
+        h.fake.set(|st| st.refusal = None);
+        assert!(o.recover().unwrap().is_empty());
+        let done = o.submit(&spec(), Some("req-cap")).unwrap();
+        assert!(!done.deduplicated);
+        let entry = o.request("req-cap").unwrap();
+        assert_eq!(entry.state, RequestState::Submitted);
+        assert_eq!(entry.job_id.as_deref(), Some(done.job_id.as_str()));
+        assert!(entry.error.is_none());
+    }
+}
+
+#[test]
+fn a_lost_reply_to_a_request_submitted_again_is_recovered_without_a_second_job() {
+    let h = harness();
+    let o = h.orchestrator();
+    h.fake.set(|st| st.refusal = Some("spend_cap"));
+    assert!(o.submit(&spec(), Some("req-cap")).is_err());
+    h.fake.set(|st| {
+        st.refusal = None;
+        st.crash_next_generate = true;
+    });
+    assert!(
+        o.submit(&spec(), Some("req-cap")).is_err(),
+        "the reply was lost"
+    );
+    assert_eq!(o.request("req-cap").unwrap().state, RequestState::Pending);
+
+    let out = o.recover().unwrap();
+    assert_eq!(out.len(), 1);
+    let sub = out[0].1.as_ref().unwrap();
+    assert_eq!(sub.job_id, "job-1");
+    assert!(sub.deduplicated);
 }
 
 #[test]
@@ -1149,4 +1205,65 @@ fn without_the_capability_labels_are_enforced_and_no_default_is_added() {
     )
     .unwrap();
     assert!(o.request("req-no-default").unwrap().params["duration"].is_null());
+}
+
+#[test]
+fn an_uncommitted_import_is_held_until_recovery_commits_it_once() {
+    let h = harness();
+    let o = h.orchestrator();
+    let rid = finished_request(&o);
+    o.import_unacked(&rid).unwrap();
+    // The host stopped here. Another operation's retry of acks must leave this one.
+    assert_eq!(o.flush_acks().unwrap(), 0);
+    assert!(!o.imports().unwrap()[0].acked);
+
+    let failed = o
+        .recover_results::<(), &str>(None, false, |_, _| Err("no room"))
+        .unwrap();
+    assert!(
+        matches!(failed.as_slice(), [(id, Recovery::CommitFailed { .. })] if *id == rid),
+        "{failed:?}"
+    );
+    assert!(!o.imports().unwrap()[0].acked);
+
+    let done = o
+        .recover_results::<(), &str>(None, false, |_, records| {
+            assert_eq!(records.len(), 1);
+            Ok(Commit::Done(()))
+        })
+        .unwrap();
+    assert!(
+        matches!(done.as_slice(), [(_, Recovery::Imported { assets: 1, .. })]),
+        "{done:?}"
+    );
+    assert!(o.imports().unwrap()[0].acked);
+    let again = o
+        .recover_results::<(), &str>(None, false, |_, _| Err("committed twice"))
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn recovering_a_refused_request_buys_nothing_without_retry_failed() {
+    let h = harness();
+    let o = h.orchestrator();
+    h.fake.set(|st| st.refusal = Some("spend_cap"));
+    o.submit(&spec(), Some("req-cap")).unwrap_err();
+    h.fake.set(|st| st.refusal = None);
+
+    let out = o
+        .recover_results::<(), ()>(Some("req-cap"), false, |_, _| Ok(Commit::Done(())))
+        .unwrap();
+    assert!(
+        matches!(
+            out.as_slice(),
+            [(_, Recovery::Refused(Error::RequestFailed { .. }))]
+        ),
+        "{out:?}"
+    );
+    assert!(o
+        .client()
+        .job_status_by_request("req-cap")
+        .unwrap()
+        .is_none());
 }

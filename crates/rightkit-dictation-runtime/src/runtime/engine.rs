@@ -77,6 +77,10 @@ pub struct EngineRuntime {
     /// like a normal Stop.
     pub(crate) pending_local_only: bool,
     pub(crate) stop_started_at: Option<Instant>,
+    /// Set once this host starts handing the speech service over: no new recording starts.
+    pub(crate) yielding: bool,
+    /// Session whose terminal frame the event pump has committed but not yet written.
+    pub(crate) unsent_final: Option<String>,
 }
 
 #[derive(Debug, Clone)]

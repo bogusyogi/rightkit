@@ -30,34 +30,29 @@ fn fail(error: PhoneError) -> Refusal {
     policy::fail(&error.code, error.message)
 }
 
-/// One `browser.*` call: the gate first, then the tool.
-pub fn run(host: &Host, settings: &Settings, call: &Call, args: &Value) -> Result<Value> {
-    policy::agent_gate(settings, call)?;
-    match call.tool.as_str() {
-        "browser.start" => start(host, args),
-        "browser.go" => go(args),
-        "browser.look" => look(args),
-        "browser.do" => act(host, call, args),
-        "browser.handoff" => handoff(args),
-        "browser.stop" => stop(args),
-        other => Err(Refusal::new(
-            "not_built",
-            format!("{other} is not built into this {}", host.app_name),
-        )),
-    }
+type Tool = fn(&Host, &Call, &Value) -> Result<Value>;
+
+/// Runs `call` when it names a `browser.*` tool, the gate first; `None` for any other.
+pub fn run(host: &Host, settings: &Settings, call: &Call, args: &Value) -> Option<Result<Value>> {
+    let tool: Tool = match call.tool.as_str() {
+        "browser.start" => |host, _, args| start(host, args),
+        "browser.go" => |_, _, args| go(args),
+        "browser.look" => |_, _, args| look(args),
+        "browser.do" => act,
+        "browser.handoff" => |_, _, args| handoff(args),
+        "browser.stop" => |_, _, args| stop(args),
+        _ => return None,
+    };
+    Some(policy::agent_gate(settings, call).and_then(|()| tool(host, call, args)))
 }
 
+/// Host and non-default port of an https address, as the browser reads it. One with a user name or
+/// password is refused.
 fn origin_of(url: &str) -> Option<(String, Option<u16>)> {
-    let rest = url.strip_prefix("https://")?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    match authority.rsplit_once(':') {
-        Some((host, port)) => Some((host.to_ascii_lowercase(), Some(port.parse().ok()?))),
-        None => Some((authority.to_ascii_lowercase(), None)),
-    }
+    let url = url::Url::parse(url).ok()?;
+    let plain = url.scheme() == "https" && url.username().is_empty() && url.password().is_none();
+    let host = url.host_str().filter(|_| plain)?;
+    Some((host.to_string(), url.port()))
 }
 
 pub fn verify_fill_target(
@@ -209,10 +204,17 @@ fn act(host: &Host, call: &Call, args: &Value) -> Result<Value> {
         name: &info.name,
         sensitive: info.sensitive,
     });
+    // A press lands on the focus, read now. One that cannot be read is not a text field.
+    let focus = match &act {
+        BrowserAct::Press { .. } => browser.focus_of(session).ok(),
+        _ => None,
+    };
+    let in_text_field = focus.as_ref().is_some_and(|f| f.in_text_field);
+    let focused = focus.map(|f| f.what).unwrap_or_default();
     let intent = match (&act, &control) {
         (BrowserAct::Fill { text, .. }, Some(control)) => Intent::Fill { control, text },
         (BrowserAct::Click { .. }, Some(control)) => Intent::Click { control },
-        (BrowserAct::Press { key }, _) => Intent::Press { key },
+        (BrowserAct::Press { key }, _) => Intent::Press { key, in_text_field },
         _ => Intent::Other,
     };
     let decision = policy::decide(&intent, || {
@@ -230,7 +232,7 @@ fn act(host: &Host, call: &Call, args: &Value) -> Result<Value> {
             .unwrap_or_default();
         let summary = match &act {
             BrowserAct::Press { key } => format!(
-                "press {key} in the agent's browser page on {host}: this may send, buy or publish what the focused control holds"
+                "press {key} in the agent's browser page on {host}, with the focus on \"{focused}\": this may send, buy or publish what the focused control holds"
             ),
             _ => format!(
                 "click \"{name}\" ({role}) in the agent's browser page on {host}: this may send, buy, publish or delete"
@@ -243,6 +245,7 @@ fn act(host: &Host, call: &Call, args: &Value) -> Result<Value> {
             url.as_bytes(),
             role.as_bytes(),
             name.as_bytes(),
+            focused.as_bytes(),
             format!("{act:?}").as_bytes(),
         ]);
         match args["approval"].as_str().filter(|a| !a.is_empty()) {

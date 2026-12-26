@@ -188,7 +188,8 @@ fn replace_case_insensitive(input: &str, replacements: &[(&str, String)]) -> Str
     for (needle, replacement) in replacements {
         let mut cursor = 0usize;
         loop {
-            let haystack = out[cursor..].to_lowercase();
+            // ASCII only, so a place found here is the same place in `out`; the words are ASCII.
+            let haystack = out[cursor..].to_ascii_lowercase();
             let Some(pos) = haystack.find(needle) else {
                 break;
             };
@@ -228,4 +229,19 @@ fn parse_date(s: &str) -> Option<rightkit_time::Date> {
 
 fn format_date(date: rightkit_time::Date) -> String {
     format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::replace_case_insensitive;
+
+    #[test]
+    fn a_letter_whose_lower_case_is_longer_does_not_move_the_match() {
+        // "İ" is two bytes and its lower case three.
+        let replacements = [("today", "2026-12-26".to_string())];
+        assert_eq!(
+            replace_case_insensitive("İ Today", &replacements),
+            "İ 2026-12-26"
+        );
+    }
 }

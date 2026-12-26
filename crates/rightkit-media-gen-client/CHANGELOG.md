@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3
+- Addition: `JournalData::find_asset`, an import by asset id or content hash. Not compiled.
+- Fix: an import its consumer has not committed is held (`JournalData::held`): `flush_acks` no longer acknowledges it, so the engine keeps the result until `ack_imports`. Not compiled.
+- `Orchestrator::recover_results` (module `recovery`): drives pending requests, imports finished ones and held ones, and acknowledges only what the caller's commit accepted. A request the engine refused is asked again only with `retry_failed`; a request whose commit failed or never ran is committed by the next recovery, and each request is reported once. Not compiled.
+- Additions: `Orchestrator::{refetch, cancel_job}`, `GenerationClient::catalog`, `ModelCatalog::rows`, `Error::wire_code`, `JournalData::{imported, holds, find_import}`, `RequestEntry::{spec, row}`, `generated_source::{generated_source_from_records, record_path, save_record, manifest_sha256}`.
+
+- Fix: a request refused for `spend_cap` or `no_credentials` can be submitted again under the same id once the limit is raised or the key is stored; before, the journaled refusal stood for good. `recover` still leaves it alone, so nothing is bought unasked. Not compiled. (audit 037-3)
+
 ## 0.1.2
 
 - Fix: a catalog row whose `min_duration_s` is above its `max_duration_s` states no range, as `models.durations` rows already did. It refused every duration. A length beyond 32 bits is ignored instead of cut.

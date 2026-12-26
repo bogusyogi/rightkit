@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { getShortcutBindingConflicts, type CustomizableShortcutAction, type ShortcutActionId } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
-import { normalizeCombo, type ShortcutCombo } from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
+import { getShortcutBindingConflicts, shortcutActionWords, type CustomizableShortcutAction, type ShortcutActionId } from "@rightkit/agent-ui-core/lib/shortcuts/schema";
+import { isRiskyBrowserShortcut, normalizeCombo, type ShortcutCombo } from "@rightkit/agent-ui-core/lib/shortcuts/bindings";
 import { rightKitShortcuts } from "@rightkit/agent-ui-core/lib/shortcuts/dispatcher";
-import { MODIFIER_KEYS, MAX_SHORTCUT_KEY_COUNT, SECOND_CHORD_TIMEOUT_MS, type ShortcutRecordingState, getPhysicalKeyCount, isCustomizableConflict, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
+import { MODIFIER_KEYS, MAX_SHORTCUT_KEY_COUNT, SECOND_CHORD_TIMEOUT_MS, type ShortcutRecordingState, classifyShortcutConflicts, getPhysicalKeyCount, settleShortcutRecordingState, updateShortcutRecordingState } from "./shortcutRecording.js";
 
 export interface UseShortcutRecordingOptions {
   action: CustomizableShortcutAction | null;
@@ -42,17 +42,25 @@ export function useShortcutRecording({ action, overrides, onSave, onOpenChange }
   }, [waitingForSecondChord]);
 
   const combo = normalizeCombo(recording.chords.join(" "));
-  const conflicts = action && combo ? getShortcutBindingConflicts(action.id, combo, overrides) : [];
-  const protectedConflict = conflicts.find((conflict) => !conflict.action.customizable && conflict.kind !== "contextual-prefix");
-  const customizableConflicts = conflicts.filter(isCustomizableConflict);
-  const prefixConflict = customizableConflicts.find((conflict) => conflict.kind === "prefix");
-  const exactConflict = customizableConflicts.find((conflict) => conflict.kind === "exact");
-  const contextualPrefixConflict = conflicts.find((conflict) => conflict.kind === "contextual-prefix");
+  const { blocked, protectedConflict, prefixConflict, exactConflict, contextualPrefixConflict } = classifyShortcutConflicts(
+    action && combo ? getShortcutBindingConflicts(action.id, combo, overrides) : [],
+  );
+  const canConfirm = Boolean(action && combo) && !blocked;
+  /** Conflicts are announced once the recording has settled, not while keys are still arriving. */
+  const notices = recording.settled
+    ? {
+        protectedConflict,
+        prefixConflict,
+        exactConflict,
+        contextualPrefixConflict,
+        risky: Boolean(combo && isRiskyBrowserShortcut(combo)),
+      }
+    : { protectedConflict: undefined, prefixConflict: undefined, exactConflict: undefined, contextualPrefixConflict: undefined, risky: false };
 
   const close = () => onOpenChange(false);
   const confirm = () => {
     if (!recording.settled) setRecording(settleShortcutRecordingState);
-    if (!action || !combo || protectedConflict || prefixConflict) return;
+    if (!action || !combo || blocked) return;
     onSave(action.id, combo, exactConflict?.action.id);
     close();
   };
@@ -88,6 +96,10 @@ export function useShortcutRecording({ action, overrides, onSave, onOpenChange }
     prefixConflict,
     exactConflict,
     contextualPrefixConflict,
+    canConfirm,
+    notices,
+    actionName: action ? shortcutActionWords(action.id) : "",
+    waiting: recording.chords.length === 0 && !recording.livePreview,
     close,
     confirm,
     handleRecordingEvent,

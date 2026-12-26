@@ -208,6 +208,20 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
     output
 }
 
+/// The name and search address of the chosen web engine; any other choice is Google.
+pub fn web_engine(choice: &str) -> (&'static str, &'static str) {
+    match choice {
+        "bing" => ("Bing", "https://www.bing.com/search?q="),
+        "duckduckgo" => ("DuckDuckGo", "https://duckduckgo.com/?q="),
+        _ => ("Google", "https://www.google.com/search?q="),
+    }
+}
+
+/// The address that opens `question` in ChatGPT.
+pub fn chatgpt_url(question: &str) -> String {
+    format!("https://chatgpt.com/?q={}", encode_query(question))
+}
+
 /// Percent-encodes a value for a URL query: only unreserved characters pass.
 pub fn encode_query(text: &str) -> String {
     let mut out = String::new();

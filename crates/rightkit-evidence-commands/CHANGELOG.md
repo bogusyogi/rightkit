@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- **Fixed** (not compiled): `init --write` ends with an error on a `.gitignore` it cannot read or that is not UTF-8; it treated it as empty and replaced it.
+
 - Requires `rightkit-evidence-application` 0.3.0.
 
 ## 0.2.1

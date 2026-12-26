@@ -99,8 +99,8 @@ pub use heartbeat::{
 };
 pub use hook::{
     aggregate_hook_status, normalize_hook_payload, project_hook_host_response,
-    HookDispatchMetadataV1, HookDispatchResultV1, HookEvent, HookExecutionMode, HookHostDecision,
-    HookHostResponseV1, HookInputEnvelopeV1, HookInvocationStatus, HookModuleId,
+    HookDispatchMetadataV1, HookDispatchResultV1, HookEvent, HookEventName, HookExecutionMode,
+    HookHostDecision, HookHostResponseV1, HookInputEnvelopeV1, HookInvocationStatus, HookModuleId,
     HookModuleOutputV1, HookModuleResultV1, HookModuleState, HookNormalizationError,
     HookPermissionDecision, HookSpecificOutputV1, HOOK_MODULE_DEADLINE_MS, HOOK_SCHEMA_VERSION,
 };

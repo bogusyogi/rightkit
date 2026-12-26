@@ -17,18 +17,36 @@ path = "src/lib.rs"
 # `synced`: these records as `rightkit-sync` families.
 sync = ["dep:rightkit-sync"]
 default = []
+# `duty_host`, `phone_act`, and the task halves of `phone_ask` and `phone_relay`: the services over a paired
+# phone and the task journal. Off by default so a host that wants only the inbox does not pull them.
+host = [
+    "dep:rightkit-agent-task-journal",
+    "dep:rightkit-device-link-core",
+    "dep:rightkit-job-queue",
+    "dep:rightkit-owner-approvals",
+    "dep:rightkit-presence",
+    "dep:rightkit-wait",
+]
 # The axum routes (`attention_routes`, `AttentionRouterState`). Off by default so a host that wants only the
 # inbox, routing and store logic does not pull axum.
 server = ["dep:axum"]
 
 [dependencies]
 rightkit-sync = { version = "0.4.6", path = "../rightkit-sync", default-features = false, features = ["cipher"], optional = true }
-rightkit-fs = { version = ">=0.4.15, <0.6", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+rightkit-fs = { version = ">=0.4.15, <0.6", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+# The command line (`cli`).
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 # The human request records (R4 14 section 3) the inbox carries; the contract does not depend on this crate.
-rightkit-agent-task-contract = { version = "0.1.3", path = "../rightkit-agent-task-contract" }
+rightkit-agent-task-contract = { version = "0.1.6", path = "../rightkit-agent-task-contract" }
 axum = { version = "0.8", optional = true }
+rightkit-agent-task-journal = { version = "0.2.0", path = "../rightkit-agent-task-journal", optional = true }
+rightkit-device-link-core = { version = "0.2.0", path = "../rightkit-device-link-core", optional = true }
+rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, features = ["store"], optional = true }
+rightkit-owner-approvals = { version = "0.1.6", path = "../rightkit-owner-approvals", optional = true }
+rightkit-presence = { version = "0.1.2", path = "../rightkit-presence", optional = true }
+rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 

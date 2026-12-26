@@ -24,13 +24,10 @@ pub(crate) fn display_width(text: &str) -> usize {
             .count()
 }
 
-/// Returns a scalar's terminal width, treating halfwidth sound marks as visible cells.
+/// Returns a scalar's terminal width: like Ratatui, one cell more than `unicode-width` for a
+/// halfwidth sound mark.
 pub(crate) fn char_width(ch: char) -> usize {
-    if matches!(ch, '\u{FF9E}' | '\u{FF9F}') {
-        1
-    } else {
-        UnicodeWidthChar::width(ch).unwrap_or(0)
-    }
+    UnicodeWidthChar::width(ch).unwrap_or(0) + usize::from(matches!(ch, '\u{FF9E}' | '\u{FF9F}'))
 }
 
 #[cfg(test)]
@@ -39,13 +36,24 @@ mod tests {
     use crate::transcript::line_truncation::line_width;
     use ratatui::text::Line;
 
+    /// The cells ratatui draws decide: width sums and the cursor must agree with them.
+    #[test]
+    fn display_width_is_the_cells_ratatui_draws() {
+        for text in ["ｶﾞﾊﾟ", "ｶﾞﾞ", "界ﾞ", "abc"] {
+            let mut buffer =
+                ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 40, 1));
+            let style = ratatui::style::Style::default();
+            let (end, _) = buffer.set_stringn(0, 0, text, 40, style);
+            assert_eq!(usize::from(end), display_width(text), "{text}");
+        }
+    }
     #[test]
     fn display_width_matches_ratatui_halfwidth_sound_marks_without_overflow() {
-        assert_eq!(display_width("ｶﾞﾊﾟ"), 4);
-        assert_eq!(display_width("ｶﾞﾞ"), 3);
-        assert_eq!(display_width("界ﾞ"), 3);
-        assert_eq!(char_width('\u{FF9E}'), 1);
-        assert_eq!(char_width('\u{FF9F}'), 1);
+        assert_eq!(display_width("ｶﾞﾊﾟ"), 6);
+        assert_eq!(display_width("ｶﾞﾞ"), 5);
+        assert_eq!(display_width("界ﾞ"), 4);
+        assert_eq!(char_width('\u{FF9E}'), 2);
+        assert_eq!(char_width('\u{FF9F}'), 2);
 
         let text = "a".repeat(65_536);
         assert_eq!(display_width(&text), 65_536);

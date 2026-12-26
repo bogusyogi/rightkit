@@ -2,6 +2,14 @@
 
 ## 0.2.2
 
+- **Fixed** (not compiled): a variant ledger with entries and no `matched` count is refused; it closed the gap as if everything matched had been examined.
+
+- **Fixed** (not compiled): tracked source in folders named `target`, `node_modules`, `.audit` or `.legion-cache` is inventoried; it was dropped by name.
+
+- **Fixed** (not compiled): the accessibility check no longer crashes on a letter of several bytes, and a `border:` rule no longer counts as giving a focus frame back.
+
+- **Security** (not compiled): excerpts mask every secret name-value pair of a line, not only the first, and a quoted value whatever signs it holds.
+
 - Requires `rightkit-agents` 0.4.0.
 
 ## 0.2.1

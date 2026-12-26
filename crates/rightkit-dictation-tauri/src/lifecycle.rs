@@ -94,6 +94,12 @@ pub fn dictation_interaction_active() -> bool {
         || DICTATION_TRIGGER_IN_FLIGHT.load(Ordering::SeqCst)
 }
 
+/// The `busy_reason` of a background sync host: a closed tag while a dictation is in progress.
+#[cfg(target_os = "macos")]
+pub fn background_sync_busy_reason() -> Option<&'static str> {
+    dictation_interaction_active().then_some("dictation_active")
+}
+
 /// Emit pill feedback for a trigger SYNCHRONOUSLY, before any of the slow work that lives inside
 /// the inner dictation calls: that work must never gate the user's acknowledgment. `recording` is
 /// true for a trigger that begins a new capture, false for one that ends or cancels one.
@@ -229,9 +235,13 @@ pub fn emit_observed_states(shell: &dyn DictationShell, observed: &[AppState]) {
 
 /// Announce a delivery recorded in history and, when the state leaves the transcript on the
 /// clipboard without a confirmed insertion, offer the clipboard-recovery popup.
-pub fn emit_delivery_recorded(shell: &dyn DictationShell, state: &AppState) {
+pub fn emit_delivery_recorded(
+    shell: &dyn DictationShell,
+    state: &AppState,
+    target: Option<&TargetSnapshot>,
+) {
     if let Some(delivery_id) = crate::state_decisions::delivered_record_id(state) {
-        emit_delivery_recorded_from_id(shell, delivery_id, None);
+        emit_delivery_recorded_from_id(shell, delivery_id, target);
     }
     // The mini-clipboard fallback popup is NOT gated on onboarding: if the pill is alive, the
     // clipboard fallback is fully active (a dropped dictation must always be recoverable).

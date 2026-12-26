@@ -20,12 +20,42 @@ export interface UseProvidersTabOptions {
   sessionId?: string | null;
   /** Models the host has configured, counted per provider. */
   settings: { models: readonly { provider: string }[] } | null;
-  onLoginCliProvider?: (provider: string) => void;
+  onLoginCliProvider?: (provider: string) => void | Promise<void>;
 }
 
 /** The sign-in button verifies an unqualified harness and signs in otherwise. */
 export function providerCardAction(snapshot: CliProviderCardSnapshot): CliProviderMutation {
   return snapshot.auth.state === "unqualified" ? "verify-harness" : "login";
+}
+
+export type ProviderHarnessState =
+  | { kind: "awaiting" }
+  | { kind: "verified"; ageLabel: string | null }
+  | { kind: "failed"; failedProbes: number };
+
+/** What a provider card says about one provider and whether its button can be used. */
+export function providerCardFacts(
+  snapshot: CliProviderCardSnapshot,
+  options: { pending: boolean; defaultIsolationMode: string },
+) {
+  const row = snapshot.attestation;
+  const harness: ProviderHarnessState = !row
+    ? { kind: "awaiting" }
+    : row.qualified
+      ? { kind: "verified", ageLabel: row.ageLabel ?? null }
+      : { kind: "failed", failedProbes: row.attestation.failedProbes.length };
+  return {
+    signIn: snapshot.auth.launchReady
+      ? ("launchReady" as const)
+      : snapshot.auth.detectedSignedIn
+        ? ("signedInElsewhere" as const)
+        : ("none" as const),
+    harness,
+    binaryVersion: row?.attestation.binaryVersion ?? null,
+    isolationMode: row?.attestation.isolationMode ?? options.defaultIsolationMode,
+    disabled: options.pending || !snapshot.binaryInstalled,
+    action: providerCardAction(snapshot),
+  };
 }
 
 /** CLI providers, the session's child provider policy and the counts a providers pane shows. */
@@ -94,7 +124,7 @@ export function useProvidersTab({
     try {
       const snapshot = await mutateCliProvider(config, provider, action);
       setProviders(snapshot.providers);
-      if (action === "login") onLoginCliProvider?.(provider);
+      if (action === "login") await onLoginCliProvider?.(provider);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Provider action failed");
     } finally {

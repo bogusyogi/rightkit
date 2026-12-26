@@ -1,7 +1,7 @@
 // Every string the workspace models produce. Defaults are neutral English; a host replaces any of them through
 // `WorkspaceLook.labels` or a model's `labels` option. Static page text (headings, buttons) is the host's own.
 import { useWorkspaceLook } from "../host.js";
-import { escapeHtml } from "../lib/html.js";
+import { meetInviteHtml } from "../lib/html.js";
 
 export interface CalendarLabels {
   calendarViewMonth: string;
@@ -44,6 +44,7 @@ export interface CalendarLabels {
   calendarRecurAll: string;
   calendarConfirmDelete(summary: string): string;
   calendarNeedsTitleAndStart: string;
+  calendarNeedsRepeatCount: string;
   calendarNeedsGuests: string;
   calendarCheckingAvailability: string;
   calendarAllFree: string;
@@ -201,6 +202,7 @@ export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
   calendarRecurAll: "All events",
   calendarConfirmDelete: (summary) => `Delete "${summary}"? Guests will be notified.`,
   calendarNeedsTitleAndStart: "Event needs a title and start time.",
+  calendarNeedsRepeatCount: "Enter a number of repeats from 1 to 730.",
   calendarNeedsGuests: "Add guests first.",
   calendarCheckingAvailability: "Checking…",
   calendarAllFree: "All guests are free.",
@@ -291,7 +293,7 @@ export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
   contactConfirmImport: (n, account) => `Import ${n} contact(s) into ${account}?`,
   contactImported: (done, total) => `Imported ${done} of ${total} contacts`,
   contactNoDuplicates: "No duplicate contacts found",
-  contactConfirmMerge: (n, name) => `Merge ${n} duplicate(s) into "${name}"?`,
+  contactConfirmMerge: (n, name) => `Merge ${n} duplicate(s) into "${name}"? Pictures of the duplicates are not kept.`,
   contactMerged: "Merged duplicates",
 
   meetNew: "New meeting",
@@ -299,9 +301,7 @@ export const DEFAULT_WORKSPACE_LABELS: WorkspaceLabels = {
   meetReady: (code) => `Meeting ready · ${code}`,
   meetInviteSubject: "Meeting invitation",
   meetInviteBody: (uri, code) =>
-    `<p>You're invited to a video call.</p>` +
-    (uri ? `<p>Join: <a href="${escapeHtml(uri)}">${escapeHtml(uri)}</a></p>` : "") +
-    (code ? `<p>Meeting code: ${escapeHtml(code)}</p>` : ""),
+    meetInviteHtml({ intro: "You're invited to a video call.", join: "Join", code: "Meeting code" }, uri, code),
   meetLinkAdded: "Meeting link added to a new email",
   meetInvalidCode: "Enter a valid meeting code or link (e.g. abc-defg-hij).",
   meetSeedTitle: "Meeting",

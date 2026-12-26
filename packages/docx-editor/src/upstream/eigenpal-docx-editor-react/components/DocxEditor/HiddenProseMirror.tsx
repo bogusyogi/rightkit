@@ -245,6 +245,9 @@ function stateToDocument(state: EditorState, originalDoc: Document | null): Docu
 // COMPONENT
 // ============================================================================
 
+/** Marks a transaction that finishes an edit begun before read mode was switched on. */
+export const COMMITS_EDIT = 'docxCommitsEdit';
+
 /**
  * HiddenProseMirror - Off-screen ProseMirror editor for keyboard input
  */
@@ -331,6 +334,10 @@ const HiddenProseMirrorComponent = forwardRef<HiddenProseMirrorRef, HiddenProseM
         // callback), before the constructor returns and viewRef.current is set.
         dispatchTransaction(this: EditorView, transaction: Transaction) {
           if (isDestroyingRef.current || this.isDestroyed) return;
+          // `editable` stops only typing. Every command dispatches here, so read mode is kept here.
+          if (readOnlyRef.current && transaction.docChanged && !transaction.getMeta(COMMITS_EDIT)) {
+            return;
+          }
 
           // Ensure viewRef is set — may be called during construction before
           // the `new EditorView()` assignment on the next line completes.

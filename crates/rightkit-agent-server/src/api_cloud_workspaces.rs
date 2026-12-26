@@ -40,6 +40,8 @@ use crate::api_cloud_forge::{
 
 const MAX_ACTIVE_WORKSPACES: usize = 20;
 const MAX_ERROR_CHARS: usize = 300;
+/// A clone that runs longer is stopped, so it cannot hold a clone slot for ever.
+const CLONE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const SHALLOW_DEPTH: &str = "50";
 const MANAGED_DIR: &str = "cloud-workspaces";
 
@@ -917,11 +919,17 @@ fn clone_blocking(job: CloneJob) -> Result<(PathBuf, String, String), String> {
         )
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null());
-    let output = command
-        .output()
-        .map_err(|error| scrub(&format!("git is not available: {error}")))?;
+    let output = rightkit_child_process::run_command(
+        rightkit_child_process::OwnedCommand::from_command(command),
+        None,
+        &rightkit_child_process::RunOptions::new(CLONE_TIMEOUT),
+    )
+    .map_err(|error| scrub(&format!("git is not available: {error}")))?;
+    if output.timed_out {
+        return Err("git clone exceeded its time limit and was stopped".into());
+    }
     if !output.status.success() {
-        return Err(scrub(&String::from_utf8_lossy(&output.stderr)));
+        return Err(scrub(&String::from_utf8_lossy(&output.stderr.bytes)));
     }
     let commit = git_line(&["rev-parse", "HEAD"], &job.checkout).map_err(|error| scrub(&error))?;
     let branch = git_line(&["rev-parse", "--abbrev-ref", "HEAD"], &job.checkout)

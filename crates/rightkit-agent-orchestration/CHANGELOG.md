@@ -2,6 +2,13 @@
 
 ## 0.2.0
 
+- `SequenceAnomalyDetector::observe` counted an action but never the step that led to it, so observed runs stayed unknown to it. It now records the transition. Not compiled. (audit viewright-001-2)
+- One queued peer message the fleet manifest no longer admitted made every later `TeamRuntime::receive_for` for that peer fail. It is now logged, skipped and left unacknowledged, and the rest are delivered. Not compiled. (audit viewright-001-3)
+- Benchmark tasks tb-001, tb-003, tb-008, tb-009 and tb-010 recorded a correct answer as a failure, or an untouched one as a pass. Their setup files and checks now measure the answer. Not compiled. (audit viewright-001-6)
+- A task whose done condition was "tests pass" or "no errors" failed on a summary such as "12 passed; 0 failed" or "0 errors". A count of no failures is now read as a pass, and "tests pass" refuses a count of errors. Not compiled.
+- Data loss fixed: `coding::supervision::enter_worktree` no longer resets an existing branch (`git worktree add -B`), which left its unpushed commits in the reflog alone. An existing branch is checked out where it stands. A `base_ref` for one is refused, and so is a name that differs from an existing branch only in case.
+- Data loss fixed: `exit_worktree` with `cleanup` no longer forces the removal. A checkout is kept when `unsaved_work` (new) finds something in it: changed or untracked files, an unfinished rebase or merge, commits it made that are on no branch, tag or remote, or another worktree. When the folder is gone already, git's entry for it goes too, unless it is the last name of such a commit or of an unfinished operation. Files git ignores are still removed with it.
+- Breaking: `enter_worktree` returns `EnteredWorktree` (`created` is false for a checkout that was already there), `exit_worktree` returns `WorktreeExit`, `plan_enter` takes `branch_exists`, `GitWorktreeExecutor::run` returns `GitOutput`; `plan_exit` and `WorktreeExitPlan` are gone.
 - Breaking: removed the unused modules `coding::{artifact_rollback, info_flow, roster_proof, router_proof, skill_agent}` and their re-exports (bogusyogi/rightkit#2006).
 - Requires `rightkit-agent-coding-tools` 0.3.0.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.

@@ -1,6 +1,8 @@
 [package]
 name = "rightkit-document-workspace"
-version = "0.4.0"
+version = "0.4.1"
+# Names this package for `DEP_RIGHTKIT_DOCUMENT_WORKSPACE_COMMANDS` (see build.rs).
+links = "rightkit_document_workspace"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Document workspace store: recent files, pinned files and folders, per-document view state and tab session in one SQLite file, with corruption quarantine and path purge."
@@ -26,6 +28,8 @@ tauri-host = [
     "docs-backend",
     "remote-images",
     "dep:tauri",
+    "dep:rightkit-agent-tools",
+    "dep:rightkit-daemon",
     "dep:tauri-plugin-dialog",
     "dep:rightkit-tauri-shell",
     "dep:rightkit-logs",
@@ -41,14 +45,16 @@ rightkit-logs = { version = "0.4.7", default-features = false, path = "../rightk
 rightkit-ocr = { version = "0.3.1", default-features = false, features = ["page"], path = "../rightkit-ocr", optional = true }
 rightkit-pdf = { version = "0.3.10", features = ["host", "forms", "redact"], path = "../rightkit-pdf", optional = true }
 dirs = "7.0.0"
-rightkit-docs = { version = "0.1.8", path = "../rightkit-docs", features = ["files"], optional = true }
+rightkit-agent-tools = { version = "0.4.12", path = "../rightkit-agent-tools", default-features = false, optional = true }
+rightkit-daemon = { version = "0.9.1", path = "../rightkit-daemon", optional = true }
+rightkit-docs = { version = "0.1.10", path = "../rightkit-docs", features = ["files"], optional = true }
 rightkit-file-watch = { version = "0.4.4", default-features = false, path = "../rightkit-file-watch" }
 rightkit-roots = { version = "0.3.4", path = "../rightkit-roots" }
 serde = { version = "1", features = ["derive"] }
 walkdir = { version = "2.5.0" }
 regex = { version = "1.13.1" }
 rightkit-db = { version = "0.5.3", features = ["bundled", "statement-cache"], path = "../rightkit-db" }
-rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "digest", "app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.6", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-app-settings = { version = "0.4.0", path = "../rightkit-app-settings" }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
@@ -57,15 +63,15 @@ base64 = "0.23"
 getrandom = "0.4"
 rightkit-http = { version = "0.4.2", path = "../rightkit-http", default-features = false, features = ["async"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
-tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
+tokio = { workspace = true, optional = true }
 url = { version = "2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell"] }
+windows = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
+tokio = { workspace = true }

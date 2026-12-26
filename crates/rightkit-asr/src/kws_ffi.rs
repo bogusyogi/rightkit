@@ -62,12 +62,6 @@ enum RuntimeSource {
 /// that irreversible installation permits only a retry of the same static source.
 static RUNTIME: Mutex<Option<RuntimeSource>> = Mutex::new(None);
 
-// Separate from RUNTIME: installing ort's API is irreversible even if creating
-// its environment subsequently fails. Access is serialized by the RUNTIME lock.
-#[cfg(target_os = "ios")]
-static STATIC_API_INSTALLED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 /// Bind ONNX Runtime for every spotter in this process. NULL asks for the process
 /// default: the runtime already bound here, else the one statically linked into the
 /// process (iOS only). Otherwise pass the absolute path of an ONNX Runtime shared
@@ -385,7 +379,7 @@ fn bind_runtime(requested: Option<PathBuf>) -> Result<(), String> {
     let source = match requested {
         Some(path) => {
             #[cfg(target_os = "ios")]
-            if STATIC_API_INSTALLED.load(std::sync::atomic::Ordering::Relaxed) {
+            if crate::static_ort::STATIC_API.installed() {
                 return Err(
                     "ONNX Runtime is already bound to the statically linked runtime; it cannot be replaced"
                         .into(),
@@ -411,7 +405,7 @@ fn runtime_ready() -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("ONNX Runtime is not bound; call rightkit_asr_kws_runtime_init first".into())
+        Err("ONNX Runtime is not bound; call rightkit_dictation_kws_runtime_init (asr alone: rightkit_asr_kws_runtime_init) first".into())
     }
 }
 
@@ -440,64 +434,9 @@ fn bind_library(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("initialise ONNX Runtime {}: {error}", path.display()))
 }
 
-/// iOS cannot load a separate ONNX Runtime library: the app links the static
-/// `onnxruntime.xcframework` (which Sherpa uses too). Hand ort that runtime's API
-/// table so it never tries to load one, then build rightkit_onnx's process
-/// environment (telemetry off, per-session thread pools) on it.
 #[cfg(target_os = "ios")]
 fn bind_static() -> Result<(), String> {
-    use rightkit_onnx::ort;
-
-    // SAFETY: `OrtGetApiBase` is ONNX Runtime's C entry point, resolved at link time
-    // against the static runtime. It takes no arguments and returns a pointer to a
-    // table with static lifetime.
-    let base = unsafe { ort::sys::OrtGetApiBase() };
-    if base.is_null() {
-        return Err("linked ONNX Runtime returned no API base".into());
-    }
-    // SAFETY: `base` is non-null and points at the runtime's static `OrtApiBase`;
-    // `GetVersionString` returns a static NUL-terminated string.
-    let version = unsafe { CStr::from_ptr(((*base).GetVersionString)()) }
-        .to_str()
-        .map_err(|_| "linked ONNX Runtime version string is not UTF-8".to_string())?;
-    // The same floor ort applies when it loads a library itself.
-    let minor = version
-        .split('.')
-        .nth(1)
-        .and_then(|minor| minor.parse::<u32>().ok())
-        .unwrap_or(0);
-    if minor < ort::MINOR_VERSION {
-        return Err(format!(
-            "linked ONNX Runtime {version} is older than the 1.{}.x this build requires",
-            ort::MINOR_VERSION
-        ));
-    }
-    // SAFETY: as above; `GetApi` returns null for an unsupported version.
-    let api = unsafe { ((*base).GetApi)(ort::sys::ORT_API_VERSION) };
-    if api.is_null() {
-        return Err(format!(
-            "linked ONNX Runtime {version} does not serve API version {}",
-            ort::sys::ORT_API_VERSION
-        ));
-    }
-    // Only a successful installation here proves which runtime ort holds.
-    // set_api(false) can mean another user installed an unrelated API table.
-    // Keep this proof before environment creation so a failed environment call
-    // may retry this same static binding, but cannot switch to a library path.
-    if !STATIC_API_INSTALLED.load(std::sync::atomic::Ordering::Relaxed) {
-        // SAFETY: `api` is non-null and points at the linked runtime's static
-        // table for the requested version, at least as long as ort's `OrtApi`.
-        if !ort::set_api(unsafe { (*api).clone() }) {
-            return Err(
-                "ONNX Runtime already holds an API binding not installed by rightkit_asr_kws_runtime_init; refusing the static binding"
-                    .into(),
-            );
-        }
-        STATIC_API_INSTALLED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    rightkit_onnx::ort_environment()
-        .map(|_| ())
-        .map_err(|error| format!("ONNX Runtime {version} environment: {error}"))
+    crate::static_ort::ios::bind_static_runtime()
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -583,5 +522,66 @@ unsafe fn write_error(error_out: *mut *mut c_char, message: &str) {
     if !error_out.is_null() {
         let message = CString::new(message.replace('\0', " ")).unwrap_or_default();
         unsafe { *error_out = message.into_raw() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn result_json_keeps_sherpa_shape_and_two_decimal_timestamps() {
+        // rightkit_asr::kws converts frames exactly as Sherpa's Convert() does.
+        let frame_seconds = (10.0f64 / 1000.0 * 4.0) as f32;
+        let result = KeywordResult {
+            keyword: "KEYWORD_STOP".into(),
+            tokens: vec!["Z".into(), "EH1".into(), "\"q\"".into()],
+            frames: vec![7, 30, 31],
+            timestamps: vec![
+                frame_seconds * 7.0,
+                frame_seconds * 30.0,
+                frame_seconds * 31.0,
+            ],
+        };
+        assert_eq!(
+            sherpa_result_json(&result),
+            r#"{"keyword": "KEYWORD_STOP", "timestamps": [0.28, 1.20, 1.24], "tokens": ["Z","EH1","\"q\""]}"#
+        );
+        assert_eq!(
+            sherpa_result_json(&KeywordResult::default()),
+            r#"{"keyword": "", "timestamps": [], "tokens": []}"#
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&sherpa_result_json(&result)).unwrap();
+        assert_eq!(parsed["timestamps"][0].as_f64(), Some(0.28));
+    }
+
+    #[test]
+    fn spotter_config_matches_the_shipped_sherpa_settings() {
+        let dir = Path::new("/payload/kws");
+        let config = spotter_config(dir, dir.join("keywords.txt"), 0.25, 8, 38).unwrap();
+        assert_eq!(config.encoder, dir.join(ENCODER_FILE));
+        assert_eq!(config.decoder, dir.join(DECODER_FILE));
+        assert_eq!(config.joiner, dir.join(JOINER_FILE));
+        assert_eq!(config.tokens, dir.join(TOKENS_FILE));
+        assert_eq!(config.keywords, Keywords::File(dir.join("keywords.txt")));
+        assert_eq!(config.features.sample_rate, SAMPLE_RATE);
+        assert_eq!(config.threads, 1);
+        assert_eq!(config.max_active_paths, 8);
+        assert_eq!(config.num_trailing_blanks, 0);
+        assert_eq!(config.keywords_score, 1.0);
+        assert_eq!(config.keywords_threshold, 0.25);
+        assert_eq!(config.active_path_ttl_frames, Some(38));
+        assert!(!config.trailing_blank_reset);
+        assert!(!config.softmax_f64);
+        let unbounded = spotter_config(dir, dir.join("k.txt"), 0.25, 8, 0).unwrap();
+        assert_eq!(unbounded.active_path_ttl_frames, None);
+    }
+
+    #[test]
+    fn spotter_config_rejects_unusable_arguments() {
+        let dir = Path::new("/payload/kws");
+        assert!(spotter_config(dir, dir.join("k.txt"), 0.25, 0, 38).is_err());
+        assert!(spotter_config(dir, dir.join("k.txt"), 0.25, -1, 38).is_err());
+        assert!(spotter_config(dir, dir.join("k.txt"), f32::NAN, 8, 38).is_err());
     }
 }

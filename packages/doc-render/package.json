@@ -14,6 +14,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./link": {
+      "types": "./dist/link.d.ts",
+      "import": "./dist/link.js"
+    },
     "./styles.css": "./styles.css",
     "./shiki.css": "./shiki.css"
   },
@@ -34,6 +38,7 @@
     "react": ">=18 <21"
   },
   "dependencies": {
+    "@rightkit/agent-ui-web": "workspace:^",
     "@types/mdast": "^4.0.4",
     "dompurify": "^3.4.18",
     "github-slugger": "^2.0.0",

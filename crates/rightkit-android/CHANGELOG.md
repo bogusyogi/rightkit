@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11
+
+- Fixed, **not compiled or tested**: `mesh.ChatThread` keeps text typed while a message is being sent.
+- Fixed, **not compiled or tested**: `ChatThreadSendTest` used `ChatHarness.entries`, which a data class does not have, so the mesh tests could not compile.
+
 ## 0.3.10
 - Added, not compiled (bogusyogi/rightkit#2960): `mesh.ChatHarness.displayName`, `SendReceipt.displayName`, `ChatsEmptyReason` with `MeshState.chatsEmptyReason`, and `PairingInput.code`. `MeshModel.pair` ignores a blank code.
 

@@ -162,10 +162,12 @@ impl Provider for LocalMusicGen {
                 false,
             )));
         }
-        if crate::qts::models::find_onnxruntime().is_none() {
+        if let Err(reason) = crate::qts::models::configure_onnxruntime() {
             return Some(Err(ProviderError::new(
                 "runtime_missing",
-                "onnxruntime is not installed (same runtime bundle as local TTS)",
+                format!(
+                    "onnxruntime is not available (same runtime bundle as local TTS): {reason}"
+                ),
                 false,
             )));
         }
@@ -502,8 +504,10 @@ mod engine {
             // Windows needs the DLL's directory on PATH too.
             #[cfg(windows)]
             {
-                let runtime = crate::qts::models::find_onnxruntime().ok_or_else(|| {
-                    ort_init_failure("ONNX Runtime shared library not configured by RightKit")
+                let runtime = crate::qts::models::configure_onnxruntime().map_err(|reason| {
+                    ort_init_failure(&format!(
+                        "ONNX Runtime shared library not configured by RightKit: {reason}"
+                    ))
                 })?;
                 rightkit_onnx::prepend_runtime_dir_to_path(&runtime);
             }
@@ -517,7 +521,7 @@ mod engine {
     /// Opening a present model file failed (corrupt file, unsupported opset, ...): non-retryable.
     fn load(path: &Path, threads: usize) -> Result<Session, ProviderError> {
         let built = (|| -> Result<Session, String> {
-            let mut b = Session::builder(rightkit_onnx::ort_environment().map_err(ort_err)?)
+            let mut b = Session::builder(rightkit_onnx::checked_environment().map_err(ort_err)?)
                 .map_err(ort_err)?;
             b = b
                 .with_optimization_level(GraphOptimizationLevel::Level3)

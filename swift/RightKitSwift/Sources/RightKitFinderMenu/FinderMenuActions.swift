@@ -3,9 +3,40 @@ import AppKit
 import FinderSync
 import notify
 
+/// The optional entries of a host's Finder menu. The bits are what crosses between the app and its
+/// extension, set for an entry that is hidden.
+public struct RightKitFinderMenuEntries: OptionSet, Equatable, Sendable {
+    public let rawValue: UInt64
+
+    public init(rawValue: UInt64) { self.rawValue = rawValue }
+
+    public static let cut = RightKitFinderMenuEntries(rawValue: 1)
+    public static let copyPath = RightKitFinderMenuEntries(rawValue: 2)
+    public static let openTerminal = RightKitFinderMenuEntries(rawValue: 4)
+
+    /// The entries a context menu offers: cutting only on selected items, nothing the person hid.
+    public static func offered(onItems: Bool, hidden: RightKitFinderMenuEntries) -> RightKitFinderMenuEntries {
+        let available: RightKitFinderMenuEntries = onItems ? [.cut, .copyPath, .openTerminal] : [.copyPath, .openTerminal]
+        return available.subtracting(hidden)
+    }
+}
+
 /// What the items of a Finder extension's context menu do. The extension keeps its titles, symbols
 /// and notification names. Safe to link into an app extension.
 public enum RightKitFinderMenuActions {
+    /// The entries the app has hidden.
+    public static func hiddenEntries(notification: String) -> RightKitFinderMenuEntries {
+        RightKitFinderMenuEntries(rawValue: hiddenItems(notification: notification))
+    }
+
+    @MainActor public static func publish(cut: Bool, copyPath: Bool, openTerminal: Bool, notification: String) {
+        var hidden: RightKitFinderMenuEntries = []
+        if !cut { hidden.insert(.cut) }
+        if !copyPath { hidden.insert(.copyPath) }
+        if !openTerminal { hidden.insert(.openTerminal) }
+        publishHiddenItems(hidden.rawValue, notification: notification)
+    }
+
     /// The 64-bit state the host app published under `notification`, 0 when it published none. Hosts
     /// use one bit per hidden item.
     public static func hiddenItems(notification: String) -> UInt64 {
@@ -69,6 +100,33 @@ public enum RightKitFinderMenuActions {
             return url.hasDirectoryPath
         }
         return values.isDirectory == true && values.isPackage != true
+    }
+}
+
+/// Has a Finder extension watch the whole startup disk and those of `volumes` that are mounted, in step
+/// with mounts, for as long as it lives.
+public final class RightKitFinderWatchedFolders: @unchecked Sendable {
+    private let volumes: [URL]
+    private var observers: [NSObjectProtocol] = []
+
+    public init(volumes: [URL]) {
+        self.volumes = volumes
+        update()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.update()
+            })
+        }
+    }
+
+    deinit {
+        observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+    }
+
+    private func update() {
+        let mounted = volumes.filter { FileManager.default.fileExists(atPath: $0.path) }
+        FIFinderSyncController.default().directoryURLs = Set([URL(fileURLWithPath: "/")] + mounted)
     }
 }
 #endif

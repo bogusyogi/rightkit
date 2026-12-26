@@ -33,7 +33,7 @@ import { base64ToBuffer } from "./blankDocx.js";
 import { docxEditCount, markDocxExport, noteDocxEdit } from "./docxExports.js";
 import { docxPrintMarkup } from "./docxPrint.js";
 import { printHtmlMarkup } from "@rightkit/document-core/app/documentPrinting";
-import { assertDocxWithinBudget } from "./docxBudget.js";
+import { assertDocxSafeToExpand } from "./docxInflation.js";
 import { repairDocxSectionGeometry } from "./docxSectionRepair.js";
 import { logError } from "@rightkit/document-core/state/diagnostics";
 import { toast } from "@rightkit/platform-ui/headless";
@@ -96,11 +96,16 @@ export function DocxPane({
   // ignored while this runs. Exports queue so two never overlap.
   const exportDocx = useCallback((): Promise<ArrayBuffer | null> => {
     const run = async (): Promise<ArrayBuffer | null> => {
-      const editCount = docxEditCount(documentPath);
       exportingRef.current = true;
       let out: unknown;
+      let editCount = 0;
+      const editor = ref.current;
       try {
-        out = await ref.current?.save();
+        // Before its first await the save puts the text of an open header or footer into the
+        // document, which counts as an edit that these bytes hold. Anything typed later does not.
+        const saving = editor?.save();
+        editCount = docxEditCount(documentPath);
+        out = await saving;
       } finally {
         exportingRef.current = false;
       }
@@ -112,6 +117,11 @@ export function DocxPane({
       else if (out instanceof Uint8Array)
         bytes = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
       if (bytes) markDocxExport(bytes, editCount);
+      // The editor answers a failed export with nothing. Every caller gets the bytes here, so it is told here.
+      else if (editor) {
+        logError("save:failed:docx-export");
+        toast("Couldn't save the Word document", "error");
+      }
       return bytes;
     };
     const next = lastExportRef.current.then(run, run);
@@ -366,7 +376,7 @@ export function DocxPane({
       void (async () => {
         try {
           const decoded = base64ToBuffer(initialBase64);
-          assertDocxWithinBudget(decoded);
+          await assertDocxSafeToExpand(decoded);
           const repaired = await repairDocxSectionGeometry(decoded);
           if (initialCancelled) return;
           loadBuffer(repaired);
@@ -402,7 +412,7 @@ export function DocxPane({
       })
       .then(async (b) => {
         if (cancelled) return;
-        assertDocxWithinBudget(b);
+        await assertDocxSafeToExpand(b);
         const repaired = await repairDocxSectionGeometry(b);
         if (cancelled) return;
         loadBuffer(repaired);

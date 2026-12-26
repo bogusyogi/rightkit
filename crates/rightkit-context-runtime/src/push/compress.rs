@@ -1045,6 +1045,24 @@ pub fn install_llmlingua_assets(assets: LlmlinguaAssets) -> bool {
     LLMLINGUA_ASSETS.set(assets).is_ok()
 }
 
+/// The model and tokenizer of the catalogued LLMLingua model in the host's model store
+/// `store`, fetched on first use.
+#[cfg(feature = "llmlingua-onnx")]
+pub fn llmlingua_assets_from_store(
+    store: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let installed = rightkit_models::suite::ModelStore::shared(store).ensure(
+        &rightkit_models::suite::catalog::LLMLINGUA_2_SMALL,
+        None,
+        &|| false,
+        |_| {},
+    )?;
+    Ok((
+        installed.dir.join("onnx").join("model.onnx"),
+        installed.dir.join("tokenizer.json"),
+    ))
+}
+
 #[cfg(feature = "llmlingua-onnx")]
 fn llmlingua_asset_paths() -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     if let Some(assets) = LLMLINGUA_ASSETS.get() {

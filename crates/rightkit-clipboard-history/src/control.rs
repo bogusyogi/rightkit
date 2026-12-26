@@ -27,7 +27,7 @@ pub enum Key {
     Down,
     Home,
     End,
-    /// The number row, `1` as 0.
+    /// The number row, `1` as 0, up to [`NUMBERED_CARDS`].
     Digit(usize),
     A,
     B,
@@ -38,6 +38,9 @@ pub enum Key {
     Z,
     Other,
 }
+
+/// The first cards that a digit key chooses, and so the ones that carry a number.
+pub const NUMBERED_CARDS: usize = 9;
 
 impl Key {
     /// The key a Windows virtual-key code stands for.
@@ -105,6 +108,43 @@ pub struct Naming {
     pub rename: Option<String>,
     /// The item a new board takes.
     pub add: Option<String>,
+}
+
+/// A passing message over the browser.
+pub struct Message {
+    pub text: String,
+    pub alert: bool,
+    pub at: Instant,
+    pub millis: u64,
+}
+
+/// What the line under the cards says; the host words it.
+pub enum Footer {
+    ConfirmDelete(usize),
+    ConfirmBoard {
+        name: String,
+        count: usize,
+    },
+    /// Another process is keeping the history.
+    Locked,
+    Message {
+        text: String,
+        alert: bool,
+    },
+    PinnedMegabytes(u64),
+    Items(usize),
+}
+
+/// Why the browser has no card to show; the host words it.
+pub enum Empty<'a> {
+    /// The history is from a newer version.
+    Newer,
+    Unreadable,
+    NoMatches,
+    History,
+    Pinned,
+    /// An empty board, with its name while the board is known.
+    Board(Option<&'a str>),
 }
 
 /// A deletion waiting for Return.
@@ -180,6 +220,26 @@ enum PressOn {
     Tab(String),
 }
 
+/// The names of the two tabs that are not boards.
+#[derive(Clone, Copy, Debug)]
+pub struct TabNames<'a> {
+    pub history: &'a str,
+    pub pinned: &'a str,
+}
+
+/// One pill of the tab row.
+pub struct TabPill {
+    pub label: String,
+    pub tab: Tab,
+    /// The id of its board, if it is a board.
+    pub board: Option<String>,
+    /// The colour of its dot, as `#RRGGBB`.
+    pub colour: Option<String>,
+    pub selected: bool,
+    /// Its name is being typed; `label` is what is typed so far.
+    pub editing: bool,
+}
+
 /// What the open browser shows and has picked.
 pub struct Browse {
     pub snap: Snapshot,
@@ -213,6 +273,109 @@ impl Default for Browse {
 }
 
 impl Browse {
+    /// The tab row: history, pinned, the boards in order, then the board being created. A board
+    /// being renamed reads what is typed.
+    pub fn tabs(&self, names: TabNames<'_>) -> Vec<TabPill> {
+        let fixed = |label: &str, view: View| TabPill {
+            label: label.to_string(),
+            selected: self.view == view,
+            tab: Tab::View(view),
+            board: None,
+            colour: None,
+            editing: false,
+        };
+        let typed = |naming: &Naming| naming.text.iter().collect::<String>();
+        let mut pills = vec![
+            fixed(names.history, View::History),
+            fixed(names.pinned, View::Pinned),
+        ];
+        for board in &self.snap.boards {
+            let renaming = self
+                .naming
+                .as_ref()
+                .filter(|naming| naming.rename.as_deref() == Some(board.id.as_str()));
+            let view = View::Board(board.id.clone());
+            pills.push(TabPill {
+                label: renaming.map_or_else(|| board.name.clone(), typed),
+                selected: self.view == view,
+                tab: Tab::View(view),
+                board: Some(board.id.clone()),
+                colour: Some(board.colour.clone()),
+                editing: renaming.is_some(),
+            });
+        }
+        if let Some(naming) = self.naming.as_ref().filter(|n| n.rename.is_none()) {
+            pills.push(TabPill {
+                label: typed(naming),
+                tab: Tab::New,
+                board: None,
+                colour: Some(model::PALETTE[7].1.to_string()),
+                selected: false,
+                editing: true,
+            });
+        }
+        pills
+    }
+
+    /// The footer in order of precedence: a waiting confirmation, a held history, a live
+    /// message, the pinned size, then the count of a narrowed list.
+    pub fn footer(&self, message: Option<&Message>) -> Option<Footer> {
+        match &self.confirm {
+            Some(Confirm::Delete(ids)) => return Some(Footer::ConfirmDelete(ids.len())),
+            Some(Confirm::Board(id)) => {
+                let board = self.snap.boards.iter().find(|b| b.id == *id)?;
+                let count = self
+                    .snap
+                    .items
+                    .iter()
+                    .filter(|item| item.boards.contains(id))
+                    .count();
+                return Some(Footer::ConfirmBoard {
+                    name: board.name.clone(),
+                    count,
+                });
+            }
+            None => {}
+        }
+        if self.snap.status == Status::Locked {
+            return Some(Footer::Locked);
+        }
+        if let Some(message) = message
+            && message.at.elapsed().as_millis() < u128::from(message.millis)
+        {
+            return Some(Footer::Message {
+                text: message.text.clone(),
+                alert: message.alert,
+            });
+        }
+        if let Some(mb) = self.snap.pinned_mb {
+            return Some(Footer::PinnedMegabytes(mb));
+        }
+        if !self.text().trim().is_empty() || self.panel.active() || self.stack_open.is_some() {
+            return Some(Footer::Items(self.total));
+        }
+        None
+    }
+
+    pub fn empty(&self) -> Empty<'_> {
+        match self.snap.status {
+            Status::Newer => Empty::Newer,
+            Status::Unreadable => Empty::Unreadable,
+            _ if !self.text().trim().is_empty() || self.panel.active() => Empty::NoMatches,
+            _ => match &self.view {
+                View::History => Empty::History,
+                View::Pinned => Empty::Pinned,
+                View::Board(id) => Empty::Board(
+                    self.snap
+                        .boards
+                        .iter()
+                        .find(|b| b.id == *id)
+                        .map(|b| b.name.as_str()),
+                ),
+            },
+        }
+    }
+
     pub fn new() -> Browse {
         Browse {
             snap: Snapshot {
@@ -1325,10 +1488,31 @@ mod tests {
     #[test]
     fn virtual_keys_read_as_the_browsers_keys() {
         assert_eq!(Key::from_vk(0x31), Key::Digit(0));
-        assert_eq!(Key::from_vk(0x39), Key::Digit(8));
+        assert_eq!(Key::from_vk(0x39), Key::Digit(NUMBERED_CARDS - 1));
         assert_eq!(Key::from_vk(0x30), Key::Other);
         assert_eq!(Key::from_vk(0x1B), Key::Escape);
         assert_eq!(Key::from_vk(0x5A), Key::Z);
+    }
+
+    #[test]
+    fn the_tab_row_ends_with_the_board_being_created() {
+        let mut browse = Browse::new();
+        browse.view = View::Pinned;
+        browse.naming = Some(Naming {
+            text: vec!['a', 'b'],
+            rename: None,
+            add: None,
+        });
+        let pills = browse.tabs(TabNames {
+            history: "History",
+            pinned: "Pinned",
+        });
+        let labels: Vec<&str> = pills.iter().map(|pill| pill.label.as_str()).collect();
+        assert_eq!(labels, ["History", "Pinned", "ab"]);
+        let selected: Vec<bool> = pills.iter().map(|pill| pill.selected).collect();
+        assert_eq!(selected, [false, true, false]);
+        assert!(pills[2].editing);
+        assert_eq!(pills[2].colour.as_deref(), Some(model::PALETTE[7].1));
     }
 
     #[test]

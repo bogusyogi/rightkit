@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -30,7 +31,7 @@ public struct SpotWording: Sendable {
 public final class SpotSession<Picture> {
     public private(set) var image: Picture?
     public private(set) var problem: String?
-    /// What the owner is typing. The host clears it when the view goes away.
+    /// What the owner is typing. It is dropped once sent and by `sceneChanged(active:)`.
     public var text = ""
 
     private var chain: Task<Void, Never>?
@@ -52,6 +53,33 @@ public final class SpotSession<Picture> {
         self.id = id
         self.wording = wording
         self.decode = decode
+    }
+
+    /// Runs `opened` only once the owner passes `confirmOwner`, the host's app lock. A host with no lock to ask
+    /// answers false, so the takeover stays shut.
+    public static func open(
+        reason: String, confirmOwner: @MainActor (_ reason: String) async -> Bool, opened: @MainActor () -> Void
+    ) async {
+        guard await confirmOwner(reason) else { return }
+        opened()
+    }
+
+    public var canSendText: Bool { !text.isEmpty }
+
+    /// Drops typed text when the app or the view goes away.
+    public func sceneChanged(active: Bool) {
+        if !active { text = "" }
+    }
+
+    /// Taps where the owner touched a picture shown at `size`.
+    public func tap(at point: CGPoint, in size: CGSize) {
+        push([.tap(x: min(max(point.x / size.width, 0), 1), y: min(max(point.y / size.height, 0), 1))])
+    }
+
+    public func sendText() {
+        guard canSendText else { return }
+        push([.text(text)])
+        text = ""
     }
 
     public func push(_ events: [SpotEvent]) {

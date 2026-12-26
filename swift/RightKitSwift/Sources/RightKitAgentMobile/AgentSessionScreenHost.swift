@@ -16,6 +16,7 @@ public protocol AgentModelRouting: AnyObject {
         accountID: String?, modelID: String?, accounts: [ProviderAccount], excludedAccountID: String
     ) -> (accountID: String?, modelID: String?)
     func preferredModel(for accountID: String) -> String?
+    func chooseOrchestrator(accountID: String?, modelID: String, excluding excluded: String) -> Bool
     func catalog(for accountID: String) -> [String]
     func setCatalog(_ modelIDs: [String], for accountID: String)
     func enabledModels(for accountID: String, constrainedTo modelIDs: [String]?) -> [String]
@@ -33,7 +34,12 @@ public struct AgentSessionLaunch: Sendable {
     public let cloudflare: LocalRuntimeCloudflareConfiguration?
     public let record: AgentSessionRecord<TranscriptMessage, UsageState>
     public let workspace: URL
-    public let workspaceTrust: String
+    public internal(set) var workspaceTrust: String
+    /// The enabled MCP connectors, with their credentials.
+    public let mcpServers: [LocalRuntimeMCPConfiguration]
+    /// Read as the engine is about to open, since the host may have waited: the trust to open with, or nil
+    /// when a newer launch has taken over.
+    var trustAtOpen: (@MainActor @Sendable () -> String?)? = nil
 }
 
 @MainActor
@@ -52,7 +58,10 @@ public struct AgentSessionScreenHost {
     public let continuedProcessing: (any AgentContinuedProcessing)?
     public let runtimeBridge: LocalRuntimeBridge
     public let makeGit: () -> LocalGitService
+    public let makeConnectors: @MainActor () -> LocalMCPConnectorStore
     public let launch: @MainActor (AgentSessionLaunch) async throws -> Void
+    /// Stops the microphone and anything being read aloud.
+    public let stopVoice: @MainActor () -> Void
 
     public init(
         providers: ProviderAccountStore,
@@ -69,7 +78,9 @@ public struct AgentSessionScreenHost {
         continuedProcessing: (any AgentContinuedProcessing)?,
         runtimeBridge: LocalRuntimeBridge,
         makeGit: @escaping () -> LocalGitService,
-        launch: @escaping @MainActor (AgentSessionLaunch) async throws -> Void
+        makeConnectors: @escaping @MainActor () -> LocalMCPConnectorStore,
+        launch: @escaping @MainActor (AgentSessionLaunch) async throws -> Void,
+        stopVoice: @escaping @MainActor () -> Void
     ) {
         self.providers = providers
         self.routing = routing
@@ -85,7 +96,9 @@ public struct AgentSessionScreenHost {
         self.continuedProcessing = continuedProcessing
         self.runtimeBridge = runtimeBridge
         self.makeGit = makeGit
+        self.makeConnectors = makeConnectors
         self.launch = launch
+        self.stopVoice = stopVoice
     }
 }
 
@@ -104,6 +117,7 @@ public struct AgentSessionScreenLabels: Sendable {
     public var chatStillRunning: String
     public var accountMissing: String
     public var workspaceMissing: String
+    public var trustUndecided: String
     public var generalChatUnavailable: String
     public var noCheckpoint: String
     public var forkNotResumable: String
@@ -135,6 +149,7 @@ public struct AgentSessionScreenLabels: Sendable {
         chatStillRunning: String,
         accountMissing: String,
         workspaceMissing: String,
+        trustUndecided: String,
         generalChatUnavailable: String,
         noCheckpoint: String,
         forkNotResumable: String,
@@ -165,6 +180,7 @@ public struct AgentSessionScreenLabels: Sendable {
         self.chatStillRunning = chatStillRunning
         self.accountMissing = accountMissing
         self.workspaceMissing = workspaceMissing
+        self.trustUndecided = trustUndecided
         self.generalChatUnavailable = generalChatUnavailable
         self.noCheckpoint = noCheckpoint
         self.forkNotResumable = forkNotResumable

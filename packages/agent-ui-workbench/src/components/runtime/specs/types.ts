@@ -172,3 +172,31 @@ export interface WorkflowSectionProps {
   rows: WorkflowSectionRow[];
   empty: string;
 }
+
+export interface SpecsRuntimePanelProps
+  extends SpecListPaneProps,
+    Pick<
+      SpecDetailPaneProps,
+      | "sessionSpecCompletion"
+      | "clarifyResult"
+      | "planResult"
+      | "checklistResult"
+      | "implementResult"
+      | "envelope"
+      | "trace"
+      | "onClarify"
+      | "onPlan"
+      | "onChecklist"
+      | "onAnalyze"
+      | "onImplement"
+      | "onBindSessionSpec"
+      | "onClearSessionSpec"
+    >,
+    Pick<SpecTaskEditorProps, "taskDraft" | "onTaskDraft" | "onAddTask"> {
+  activeSessionSpecId: string | null;
+  analysis: SpecAnalysisRun | null;
+  constitutionDecisions: ConstitutionDecision[];
+  constitutionDraft: SpecConstitutionDraft;
+  onConstitutionDraft: (patch: Partial<SpecConstitutionDraft>) => void;
+  onRecordConstitutionDecision: () => void;
+}

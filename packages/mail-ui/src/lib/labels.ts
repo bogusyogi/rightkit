@@ -14,6 +14,8 @@ export interface MailLabels {
   composeGroupNotAdded(name: string): string;
   composeAttachmentMissed(names: string): string;
   composeAttachmentsTooLarge(name: string, maxMb: number): string;
+  /** A forward opened without files of the original: their names, or null when they could not be listed. */
+  composeForwardFilesLeft(names: string | null): string;
   composeAiNotApplied: string;
   draftNotStored(textKept: boolean): string;
   composeGroupAdded(count: number, name: string): string;
@@ -48,6 +50,8 @@ export interface MailLabels {
   previewSheetNameTsv: string;
   previewTruncated: string;
   previewPdfTruncated(shown: number, total: number): string;
+  /** The spreadsheet preview's note when it shows less than the sheet holds; `columnLimit` is null when no columns were cut. */
+  previewSheetRows(shown: number, total: number, columnLimit: number | null): string;
 
   emailShowQuoted: string;
 
@@ -165,7 +169,11 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   composeGroupNotAdded: (name) => `"${name}" was not added: its draft is no longer open.`,
   composeAttachmentMissed: (names) => `${names} was not attached: its draft was closed before the file was ready.`,
   composeAttachmentsTooLarge: (name, maxMb) => `${name} was not attached: files on one message can total ${maxMb} MB.`,
-  composeAiNotApplied: "The rewrite was not applied because another draft is open now.",
+  composeForwardFilesLeft: (names) =>
+    names === null
+      ? "The original message's files were not attached: they could not be listed."
+      : `Not attached to this forward: ${names}. Attach these yourself before sending.`,
+  composeAiNotApplied: "The rewrite was not applied because the message has changed or another draft is open now.",
   draftNotStored: (textKept) =>
     textKept
       ? "The draft's files could not be saved on this computer; only its text is saved. Remove some files before you quit."
@@ -202,6 +210,8 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   previewSheetNameTsv: "Sheet 1 (TSV)",
   previewTruncated: "[Preview truncated]",
   previewPdfTruncated: (shown, total) => `Showing first ${shown} of ${total} pages.`,
+  previewSheetRows: (shown, total, columnLimit) =>
+    `Showing ${shown} of ${total} rows${columnLimit ? `, first ${columnLimit} columns` : ""}`,
 
   emailShowQuoted: "Show quoted text",
 
@@ -211,7 +221,7 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   downloadRiskyConfirm: (name) => `"${name}" is an executable or script type that can harm your computer. Download anyway?`,
   downloadScanning: (name) => `Saved ${name} — scanning…`,
   downloadThreat: (name) => `Warning: Antivirus scan flagged a threat in ${name}.`,
-  downloadClean: (name) => `Saved ${name} (scanned clean)`,
+  downloadClean: (name) => `Saved ${name} (no threat found)`,
   downloadNotScanned: (name) => `Saved ${name} (AV scan unavailable)`,
   attachmentNotFound: (name) => `Attachment not found: ${name}`,
   savedToDrive: (name) => `Saved ${name} to Drive`,
@@ -311,8 +321,15 @@ export const defaultMailLabels: Readonly<MailLabels> = {
   forwardFields: (fromName, fromAddr, date, subject, to) =>
     `From: ${fromName} <${fromAddr}>\nDate: ${date}\nSubject: ${subject}\nTo: ${to}`,
 
-  heldSummary: (messages, changes) =>
-    `${messages} message${messages === 1 ? "" : "s"} and ${changes} change${changes === 1 ? "" : "s"} from the older app ${messages + changes === 1 ? "was" : "were"} not sent.`,
+  heldSummary: (messages, changes) => {
+    const held = [
+      messages ? `${messages} message${messages === 1 ? "" : "s"}` : "",
+      changes ? `${changes} change${changes === 1 ? "" : "s"}` : "",
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    return `${held} from the older app ${messages + changes === 1 ? "was" : "were"} not sent.`;
+  },
   heldReview: "Review",
   heldTitle: "Not sent",
   heldWarning: "Check Sent first. The older app may already have sent this.",

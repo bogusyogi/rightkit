@@ -23,7 +23,55 @@ pub enum Route {
     Nearby,
 }
 
+impl Route {
+    /// The route a service's word names; `None` for any other word.
+    pub fn named(word: &str) -> Option<Self> {
+        match word {
+            "nearby" => Some(Route::Nearby),
+            "direct" => Some(Route::Direct),
+            "relay" => Some(Route::Relay),
+            _ => None,
+        }
+    }
+}
+
+/// What sort of machine a device is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Phone,
+    Computer,
+    Browser,
+    Terminal,
+    Server,
+    Unknown,
+}
+
 impl Device {
+    /// The kind the device says it is.
+    pub fn kind(&self) -> Kind {
+        match self.device_type.as_deref() {
+            Some("mobile") => Kind::Phone,
+            Some("desktop") => Kind::Computer,
+            Some("web") => Kind::Browser,
+            Some("headless") => Kind::Terminal,
+            Some("server") => Kind::Server,
+            _ => Kind::Unknown,
+        }
+    }
+
+    /// [`Device::kind`], else what the model names; for a picture of it.
+    pub fn shape(&self) -> Kind {
+        match self.kind() {
+            Kind::Unknown => match self.device_model.as_deref() {
+                Some("iOS" | "Android") => Kind::Phone,
+                Some("macOS" | "Windows") => Kind::Computer,
+                Some("Linux") => Kind::Server,
+                _ => Kind::Unknown,
+            },
+            kind => kind,
+        }
+    }
+
     pub fn is_paired(&self) -> bool {
         self.protocol.as_deref() == Some("mesh")
     }
@@ -51,13 +99,14 @@ impl Device {
     pub fn route(&self) -> Route {
         if self.is_offline() {
             Route::Offline
-        } else if self.path.as_deref() == Some("relay") {
-            Route::Relay
-        } else if self.path.as_deref() == Some("direct") {
-            Route::Direct
         } else {
-            Route::Nearby
+            self.named_route().unwrap_or(Route::Nearby)
         }
+    }
+
+    /// The route the service named for it; `None` when it named none.
+    pub fn named_route(&self) -> Option<Route> {
+        self.path.as_deref().and_then(Route::named)
     }
 
     /// One word to name it by where there is little room.
@@ -103,6 +152,42 @@ pub struct Incoming {
     pub verified: bool,
 }
 
+/// What a card says under an incoming request's title, one part at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IncomingNote {
+    /// The first file's name.
+    File(String),
+    /// The sender could not be confirmed.
+    Unconfirmed,
+    /// Its files go to the folder for unconfirmed senders.
+    SavesUnverified,
+    /// Its files go to the folder of this name; `None` is the service's own, the downloads.
+    SavesTo(Option<String>),
+}
+
+impl Incoming {
+    /// The parts to say, in order, with `save_dir` the folder the service saves to.
+    pub fn notes(&self, save_dir: Option<&str>) -> Vec<IncomingNote> {
+        let mut notes = Vec::new();
+        if !self.is_message
+            && let Some(file) = self.first_file.as_ref().filter(|file| !file.is_empty())
+        {
+            notes.push(IncomingNote::File(file.clone()));
+        }
+        if !self.verified {
+            notes.push(IncomingNote::Unconfirmed);
+            if !self.is_message {
+                notes.push(IncomingNote::SavesUnverified);
+            }
+        } else if !self.is_message {
+            notes.push(IncomingNote::SavesTo(
+                save_dir.map(super::files::folder_name),
+            ));
+        }
+        notes
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transfer {
     pub id: String,
@@ -122,9 +207,114 @@ pub struct Transfer {
     pub retryable: bool,
 }
 
+/// What a transfer's wire `state` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Active,
+    Done,
+    /// Held for a computer that is away.
+    Queued,
+    Declined,
+    Failed,
+    /// Waiting for the other side; any other word reads as this.
+    Waiting,
+}
+
+/// What a sending card says beside its byte count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileNote<'a> {
+    /// The file in progress and the count.
+    Position(usize, usize),
+    /// The name of the file in progress.
+    Current(&'a str),
+}
+
+/// How a transfer's card stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Waiting,
+    Active,
+    Done,
+    Problem,
+}
+
+impl Phase {
+    pub fn stage(self) -> Stage {
+        match self {
+            Phase::Active => Stage::Active,
+            Phase::Done => Stage::Done,
+            Phase::Queued | Phase::Waiting => Stage::Waiting,
+            Phase::Declined | Phase::Failed => Stage::Problem,
+        }
+    }
+}
+
 impl Transfer {
+    pub fn phase(&self) -> Phase {
+        match self.state.as_str() {
+            "active" => Phase::Active,
+            "done" => Phase::Done,
+            "queued" => Phase::Queued,
+            "declined" => Phase::Declined,
+            "failed" => Phase::Failed,
+            _ => Phase::Waiting,
+        }
+    }
+
+    /// The share to show: the bytes so far while active, the whole once done, else none.
+    pub fn progress(&self) -> Option<f32> {
+        match self.phase() {
+            Phase::Active => Some(self.fraction()),
+            Phase::Done => Some(1.0),
+            _ => None,
+        }
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        matches!(self.phase(), Phase::Active | Phase::Waiting)
+    }
+
+    pub fn can_retry(&self) -> bool {
+        self.phase() == Phase::Failed && self.retryable
+    }
+
     pub fn is_open(&self) -> bool {
         self.state == "active" || self.state == "waiting"
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.state == "waiting"
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.direction == "send"
+    }
+
+    /// The number of the file in progress and the count, when there is more than one.
+    pub fn file_position(&self) -> Option<(usize, usize)> {
+        (self.files_total > 1).then(|| {
+            (
+                (self.files_done + 1).min(self.files_total),
+                self.files_total,
+            )
+        })
+    }
+
+    /// The position among several files, else the current file's name when it has one.
+    pub fn file_note(&self) -> Option<FileNote<'_>> {
+        match self.file_position() {
+            Some((file, count)) => Some(FileNote::Position(file, count)),
+            None => self
+                .current
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .map(FileNote::Current),
+        }
+    }
+
+    /// How many files a finished transfer counts as, never none.
+    pub fn done_file_count(&self) -> usize {
+        self.files_total.max(1)
     }
 
     pub fn is_queued(&self) -> bool {
@@ -174,6 +364,13 @@ pub struct State {
     pub chat: Option<Chat>,
     pub chat_enabled: bool,
     pub chat_links: Vec<ChatLink>,
+}
+
+impl State {
+    /// The system keeps the service off the local network.
+    pub fn network_blocked(&self) -> bool {
+        self.local_network.as_deref() == Some("blocked")
+    }
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -346,6 +543,55 @@ mod tests {
         }
     }
 
+    fn incoming(verified: bool, is_message: bool) -> Incoming {
+        Incoming {
+            id: "i".into(),
+            from: "Phone".into(),
+            file_count: 1,
+            total_bytes: 2,
+            is_message,
+            preview: None,
+            first_file: Some("a.txt".into()),
+            verified,
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_senders_files_are_said_to_go_apart() {
+        use IncomingNote::{File, SavesTo, SavesUnverified, Unconfirmed};
+        let notes = |verified, message| incoming(verified, message).notes(Some("/home/u/In"));
+        assert_eq!(
+            notes(false, false),
+            [File("a.txt".into()), Unconfirmed, SavesUnverified]
+        );
+        assert_eq!(notes(false, true), [Unconfirmed]);
+        assert_eq!(
+            notes(true, false),
+            [File("a.txt".into()), SavesTo(Some("In".into()))]
+        );
+        assert_eq!(notes(true, true), []);
+    }
+
+    #[test]
+    fn only_a_named_route_is_given_as_named() {
+        let route = |path| device("macOS", path, None).named_route();
+        assert_eq!(route(Some("relay")), Some(Route::Relay));
+        assert_eq!(route(Some("direct")), Some(Route::Direct));
+        assert_eq!(route(Some("nearby")), Some(Route::Nearby));
+        assert_eq!(route(None), None);
+        assert_eq!(route(Some("other")), None);
+    }
+
+    #[test]
+    fn a_reachable_device_with_no_named_route_is_nearby() {
+        let route = |path, protocol| device("macOS", path, protocol).route();
+        assert_eq!(route(Some("relay"), Some("mesh")), Route::Relay);
+        assert_eq!(route(Some("direct"), Some("mesh")), Route::Direct);
+        assert_eq!(route(Some("other"), Some("mesh")), Route::Nearby);
+        assert_eq!(route(None, None), Route::Nearby);
+        assert_eq!(route(Some(""), Some("mesh")), Route::Offline);
+    }
+
     #[test]
     fn a_state_without_chat_enabled_is_not_read() {
         assert!(parse(br#"{"chat":{}}"#, 1024).is_none());
@@ -378,5 +624,45 @@ mod tests {
         assert!(!offline.takes_paste(true, false));
         assert!(!offline.takes_paste(false, true));
         assert!(device("macOS", Some("relay"), Some("mesh")).takes_paste(false, false));
+    }
+}
+
+#[cfg(test)]
+mod file_note_tests {
+    use super::*;
+
+    #[test]
+    fn a_position_outranks_the_current_name_and_done_counts_one() {
+        let mut transfer = Transfer {
+            id: "1".into(),
+            direction: "send".into(),
+            peer: String::new(),
+            state: "active".into(),
+            total_bytes: 0,
+            done_bytes: 0,
+            files_total: 0,
+            files_done: 0,
+            current: Some(String::new()),
+            saved_to: None,
+            saved_files: Vec::new(),
+            error: None,
+            message: None,
+            clipboard: false,
+            retryable: false,
+        };
+        assert_eq!(transfer.file_note(), None);
+        assert_eq!(transfer.done_file_count(), 1);
+        transfer.current = Some("a.txt".into());
+        assert_eq!(transfer.file_note(), Some(FileNote::Current("a.txt")));
+        transfer.files_total = 3;
+        assert_eq!(transfer.file_note(), Some(FileNote::Position(1, 3)));
+        assert_eq!(transfer.done_file_count(), 3);
+    }
+
+    #[test]
+    fn only_named_routes_are_read() {
+        assert_eq!(Route::named("relay"), Some(Route::Relay));
+        assert_eq!(Route::named("direct"), Some(Route::Direct));
+        assert_eq!(Route::named("other"), None);
     }
 }

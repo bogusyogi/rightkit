@@ -558,16 +558,17 @@ fn find_apps() -> Vec<PathBuf> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.ends_with(".app") {
                 found.push(path);
-            } else if !name.starts_with('.') && path.is_dir() {
+            } else if !name.starts_with('.')
                 // One level of grouping folders such as Utilities.
-                if let Ok(inner) = std::fs::read_dir(&path) {
-                    found.extend(
-                        inner
-                            .flatten()
-                            .map(|e| e.path())
-                            .filter(|p| p.extension().map(|x| x == "app").unwrap_or(false)),
-                    );
-                }
+                && path.is_dir()
+                && let Ok(inner) = std::fs::read_dir(&path)
+            {
+                found.extend(
+                    inner
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.extension().map(|x| x == "app").unwrap_or(false)),
+                );
             }
         }
     }
@@ -2476,14 +2477,9 @@ fn macos_version() -> Option<String> {
 
 /// Only https URLs with a host and no credentials.
 fn https_url(raw: &str) -> bool {
-    let Some(rest) = raw.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    raw.len() <= 2048
-        && !authority.is_empty()
-        && !authority.contains('@')
-        && !raw.chars().any(|c| c.is_whitespace() || c == '\0')
+    raw.starts_with("https://")
+        && raw.len() <= 2048
+        && rightkit_http::parse_url_target(raw).is_ok_and(|target| !target.has_userinfo())
 }
 
 /// Reads a feed over HTTPS: https only on the request and on every redirect hop (the client
@@ -3118,4 +3114,49 @@ pub fn open_store(url: Option<&str>) -> Result<(), String> {
         None => rightkit_child_process::launch_app("com.apple.AppStore"),
     }
     .map_err(|e| e.to_string())
+}
+
+/// The sentences of a Homebrew update job.
+#[derive(Clone, Copy)]
+pub struct BrewSentences {
+    pub running: &'static str,
+    pub done: &'static str,
+}
+
+/// What the Update button does for the app at `path`: a Homebrew upgrade in the background
+/// (`running`, reported through `emit` and `record`), or opening the app (`opened`) or its store
+/// page (`store`).
+pub fn start_update(
+    path: String,
+    words: BrewSentences,
+    record: fn(&str, bool),
+    emit: impl Fn(crate::apps::jobs::UpdateJob) + Send + 'static,
+) -> Result<String, String> {
+    use crate::apps::jobs::{UpdateJob, app_stem};
+    let action = update_action(&path)?;
+    match action {
+        UpdateAction::Homebrew { cask } => {
+            emit(UpdateJob::new(&path, "running", words.running.into()));
+            let name = app_stem(&path);
+            std::thread::spawn(move || match homebrew_upgrade(&cask) {
+                Ok(_) => {
+                    record(&name, true);
+                    emit(UpdateJob::new(&path, "done", words.done.into()))
+                }
+                Err(error) => {
+                    record(&name, false);
+                    emit(UpdateJob::new(&path, "failed", error))
+                }
+            });
+            Ok("running".into())
+        }
+        UpdateAction::Sparkle => {
+            open_app(&path)?;
+            Ok("opened".into())
+        }
+        UpdateAction::AppStore { url } => {
+            open_store(url.as_deref())?;
+            Ok("store".into())
+        }
+    }
 }

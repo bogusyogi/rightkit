@@ -2449,6 +2449,15 @@ fn preflight(operation: &FileOperation, ctx: &ToolContext) -> Result<(), String>
         .as_deref()
         .ok_or_else(|| format!("{} requires 'path'.", operation.operation))?;
     let path = crate::read_file::resolve_in_workspace(path_raw, &ctx.workspace_root)?;
+    // Whatever was approved, the folder the session works in is not an entry to remove.
+    if matches!(operation.operation.as_str(), "delete" | "trash" | "move")
+        && matches!(
+            (path.canonicalize(), ctx.workspace_root.canonicalize()),
+            (Ok(target), Ok(root)) if target == root
+        )
+    {
+        return Err("The workspace folder itself cannot be deleted, trashed or moved.".to_string());
+    }
     check_policy(operation.class(), &path, ctx)?;
     if matches!(operation.operation.as_str(), "copy" | "move") {
         // The source's bytes are read (copy) or relocated (move): a read-denied
@@ -3104,6 +3113,19 @@ mod tests {
             ExpectedPreimage::Revision(revision) => revision,
             ExpectedPreimage::Missing => panic!("expected existing preimage"),
         }
+    }
+
+    #[tokio::test]
+    async fn the_workspace_folder_itself_is_never_deleted() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("a")).unwrap();
+        std::fs::write(root.path().join("kept.txt"), "kept").unwrap();
+        for path in [".", "./", "a/.."] {
+            let args = json!({"operation": "delete", "path": path, "recursive": true});
+            let result = FileLifecycleTool.execute(args, &ctx(root.path())).await;
+            assert!(result.is_error, "{path}: {}", result.content);
+        }
+        assert!(root.path().join("kept.txt").exists());
     }
 
     #[test]

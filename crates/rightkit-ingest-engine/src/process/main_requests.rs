@@ -395,11 +395,7 @@ pub(super) fn spawn_model_request(eng: &Arc<Engine>, id: u64, method: EngineRequ
                 ),
             };
             if let Err(e) = super::main_stdio::write_frame_stdout(&response) {
-                eprintln!(
-                    "[{}] write Response failed: {e}",
-                    rightkit_ingest_protocol::host::host().engine_name
-                );
-                std::process::exit(6);
+                super::main_stdio::leave_unheard(&worker, &e);
             }
         });
     if let Err(e) = spawned {
@@ -579,11 +575,7 @@ pub(super) fn spawn_profile_request(eng: &Arc<Engine>, id: u64, method: EngineRe
                 ),
             };
             if let Err(e) = super::main_stdio::write_frame_stdout(&response) {
-                eprintln!(
-                    "[{}] write Response failed: {e}",
-                    rightkit_ingest_protocol::host::host().engine_name
-                );
-                std::process::exit(6);
+                super::main_stdio::leave_unheard(&worker, &e);
             }
         });
     if let Err(e) = spawned {
@@ -621,11 +613,7 @@ pub(super) fn spawn_probe_request(eng: &Arc<Engine>, id: u64, method: EngineRequ
                 ),
             };
             if let Err(e) = super::main_stdio::write_frame_stdout(&response) {
-                eprintln!(
-                    "[{}] write Response failed: {e}",
-                    rightkit_ingest_protocol::host::host().engine_name
-                );
-                std::process::exit(6);
+                super::main_stdio::leave_unheard(&worker, &e);
             }
         });
     if let Err(e) = spawned {

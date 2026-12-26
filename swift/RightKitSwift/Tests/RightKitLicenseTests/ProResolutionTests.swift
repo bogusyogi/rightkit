@@ -66,6 +66,22 @@ private func resolver(_ record: StoredLicense?, purchase: FakePurchase, sync: Bo
     #expect(dropped.state == .free(.unreachable("No verified App Store transaction is available yet.")))
 }
 
+@Test @MainActor func aRefundSeenOnReturnToTheFrontEndsProInTheSamePass() async {
+    let purchase = FakePurchase()
+    purchase.hasActivePurchase = true
+    purchase.hasPro = true
+    let pro = await resolver(nil, purchase: purchase, sync: false)
+    await pro.resolve()
+    #expect(pro.isPro)
+
+    let license = LicenseController(client: LicenseActivationClient(configuration: configuration(), store: InMemoryLicenseStore(nil)))
+    await pro.resolveOnForeground(license: license) {
+        purchase.hasActivePurchase = false
+        purchase.hasPro = false
+    }
+    #expect(!pro.isPro)
+}
+
 @Test func flagStateKeepsTheBooleanUnderItsOwnKey() {
     let suite = NSTemporaryDirectory() + "test.flag.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!

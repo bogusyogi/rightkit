@@ -1,6 +1,31 @@
 import { useEffect, useState } from "react";
 import { useAttentionStore } from "@rightkit/agent-ui-core/state/attentionStore";
-import type { DaemonConfig, QuietHoursWindow } from "@rightkit/agent-ui-core/lib/types";
+import type { AttentionState, DaemonConfig, QuietHoursWindow } from "@rightkit/agent-ui-core/lib/types";
+import { atLeastOne, atLeastZero } from "@rightkit/agent-ui-core/lib/utils";
+
+/** Every state, most urgent first. */
+export const ATTENTION_STATE_ORDER: readonly AttentionState[] = [
+  "needsInput",
+  "failed",
+  "working",
+  "unread",
+  "snoozed",
+  "complete",
+];
+
+/** States a user may set by hand. Snoozing is left out because it needs an end time. */
+export const SETTABLE_ATTENTION_STATES: readonly AttentionState[] = [
+  "unread",
+  "working",
+  "needsInput",
+  "failed",
+  "complete",
+];
+
+/** An action is blocked without an engine to ask and while that same action is in flight. */
+export function attentionActionBlocked(config: object | null, pending: string | null, action: string): boolean {
+  return !config || pending === action;
+}
 
 /** Attention panel state: loading, policy and quiet-hours drafts, density. */
 export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonConfig | null; workspaceRoot: string }) {
@@ -27,6 +52,7 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [quietHoursEnabled, setQuietHoursEnabled] = useState(false);
   const [quietHoursText, setQuietHoursText] = useState("");
+  const [quietHoursError, setQuietHoursError] = useState<string | null>(null);
   const [policyEnabled, setPolicyEnabled] = useState(true);
   const [policyQuietSpam, setPolicyQuietSpam] = useState(true);
   const [policyMaxItems, setPolicyMaxItems] = useState(50);
@@ -83,22 +109,49 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
         maxItemsPerSession: policyMaxItems,
         persistCompleteForHours: policyPersistHours,
       }),
-    saveQuietHoursDraft: () =>
-      config &&
-      void saveQuietHours(config, {
-        workspaceRoot,
-        enabled: quietHoursEnabled,
-        windows: parseQuietHoursWindows(quietHoursText),
-      }),
+    saveQuietHoursDraft: () => {
+      if (!config) return;
+      const windows = parseQuietHoursWindows(quietHoursText);
+      // Saving what could be read would drop the rest and empty the field.
+      const unread = quietHoursSegments(quietHoursText).find((segment) => !parseQuietHoursWindows(segment).length);
+      if (unread) {
+        setQuietHoursError(`Quiet hours were not saved: "${unread}" is not a window. Write HH:MM-HH:MM, for example 22:00-07:00.`);
+        return;
+      }
+      setQuietHoursError(null);
+      void saveQuietHours(config, { workspaceRoot, enabled: quietHoursEnabled, windows });
+    },
   };
 
+  const blockedFor = (action: string) => attentionActionBlocked(config, pending, action);
+
   return {
+    blocked: {
+      density: blockedFor("set-density"),
+      banner: blockedFor("deeplink"),
+      savePolicy: blockedFor("save-policy"),
+      saveQuietHours: blockedFor("save-quiet-hours"),
+    },
+    isStateBlocked: (itemId: string) => blockedFor(`state:${itemId}`),
     list,
     banner,
     density,
     policy,
     pending,
-    error,
+    /** Whether that action on that item is in flight. */
+    isItemPending: (action: "state" | "snooze" | "unsnooze", itemId: string) => pending === `${action}:${itemId}`,
+    /** A snoozed item offers to wake it, any other to snooze it for an hour. */
+    snoozeControl: (item: { id: string; state: AttentionState }) => {
+      const snoozed = item.state === "snoozed";
+      const action = snoozed ? "unsnooze" : "snooze";
+      return {
+        snoozed,
+        pending: pending === `${action}:${item.id}`,
+        blocked: blockedFor(`${action}:${item.id}`),
+        run: () => (snoozed ? actions.unsnooze(item.id) : actions.snoozeForHour(item.id)),
+      };
+    },
+    error: quietHoursError ?? error,
     setItemState,
     snoozeItem,
     unsnoozeItem,
@@ -117,9 +170,9 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
     policyQuietSpam,
     setPolicyQuietSpam,
     policyMaxItems,
-    setPolicyMaxItems,
+    setPolicyMaxItems: (raw: string) => setPolicyMaxItems(atLeastOne(raw)),
     policyPersistHours,
-    setPolicyPersistHours,
+    setPolicyPersistHours: (raw: string) => setPolicyPersistHours(atLeastZero(raw)),
     counts,
     currentDensity,
     needsDecisionCount,
@@ -127,15 +180,20 @@ export function useAttentionPanel({ config, workspaceRoot }: { config: DaemonCon
   };
 }
 
-export function parseQuietHoursWindows(input: string): QuietHoursWindow[] {
+function quietHoursSegments(input: string): string[] {
   return input
     .split(/[,\n]/)
     .map((segment) => segment.trim())
-    .filter(Boolean)
+    .filter(Boolean);
+}
+
+export function parseQuietHoursWindows(input: string): QuietHoursWindow[] {
+  return quietHoursSegments(input)
     .map((segment) => {
-      const match = segment.match(/^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/);
+      const match = segment.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
       if (!match) return null;
-      return { start: match[1], end: match[2] };
+      const [, fromHour, fromMinute, toHour, toMinute] = match;
+      return { start: `${fromHour.padStart(2, "0")}:${fromMinute}`, end: `${toHour.padStart(2, "0")}:${toMinute}` };
     })
     .filter((window): window is QuietHoursWindow => window !== null);
 }

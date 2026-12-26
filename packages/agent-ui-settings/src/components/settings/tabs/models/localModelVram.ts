@@ -18,3 +18,12 @@ export function localModelVram(
     detectedMb: model.detectedVramMb || null,
   };
 }
+
+/** Which VRAM figures are known for a model, so a host can word each case. */
+export function localModelVramFigures(model: Parameters<typeof localModelVram>[0]) {
+  const { targetMb, detectedMb } = localModelVram(model);
+  if (targetMb !== null && detectedMb !== null) return { kind: "both" as const, targetMb, detectedMb };
+  if (targetMb !== null) return { kind: "target" as const, targetMb };
+  if (detectedMb !== null) return { kind: "detected" as const, detectedMb };
+  return { kind: "unknown" as const };
+}

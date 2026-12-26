@@ -117,6 +117,8 @@ pub enum LaunchPolicyViolation {
     McpConfigMissingOrEmpty,
     SystemPolicyNotRunScoped,
     BypassPermissionsFlagPresent,
+    /// The launch does not say to load no setting files; the CLI's default loads them all.
+    SettingSourcesNotEmptied,
     /// A flag that can load code or configuration into a locked launch.
     ForbiddenLaunchFlag {
         flag: String,
@@ -170,6 +172,9 @@ impl std::fmt::Display for LaunchPolicyViolation {
                     host_names::display_name()
                 )
             }
+            LaunchPolicyViolation::SettingSourcesNotEmptied => f.write_str(
+                "the launch must pass an empty --setting-sources: setting files can carry hooks",
+            ),
             LaunchPolicyViolation::ForbiddenLaunchFlag { flag } => write!(
                 f,
                 "{flag} is refused: plugin and settings hooks would run commands outside the {} gate",
@@ -259,16 +264,36 @@ pub fn enforce_delegation_launch_policy(spec: &CliLaunchSpec) -> Result<(), Laun
         return Err(LaunchPolicyViolation::BypassPermissionsFlagPresent);
     }
     // Plugin hooks run any command as the user, whatever `--tools` says.
-    for flag in ["--plugin-dir", "--setting-sources"] {
-        let present = args.iter().any(|arg| {
-            arg.strip_prefix(flag)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+    let plugin_dir = args.iter().any(|arg| {
+        arg.strip_prefix("--plugin-dir")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+    });
+    if plugin_dir {
+        return Err(LaunchPolicyViolation::ForbiddenLaunchFlag {
+            flag: "--plugin-dir".to_string(),
         });
-        if present {
-            return Err(LaunchPolicyViolation::ForbiddenLaunchFlag {
-                flag: flag.to_string(),
-            });
+    }
+    // Setting files carry hooks too, a project's own among them, and the CLI loads every source
+    // unless it is given an empty list.
+    let mut none_loaded = false;
+    for (at, arg) in args.iter().enumerate() {
+        let sources = if *arg == "--setting-sources" {
+            Some(args.get(at + 1).copied().unwrap_or("?"))
+        } else {
+            arg.strip_prefix("--setting-sources=")
+        };
+        match sources {
+            None => {}
+            Some("") => none_loaded = true,
+            Some(_) => {
+                return Err(LaunchPolicyViolation::ForbiddenLaunchFlag {
+                    flag: "--setting-sources".to_string(),
+                })
+            }
         }
+    }
+    if !none_loaded {
+        return Err(LaunchPolicyViolation::SettingSourcesNotEmptied);
     }
     // The env-denial set must not have been weakened.
     let denied = harness_denied_env_vars();
@@ -507,7 +532,6 @@ mod tests {
             &["--plugin-dir", "/p"][..],
             &["--plugin-dir=/p"],
             &["--setting-sources", "user"],
-            &["--setting-sources="],
         ] {
             assert!(matches!(
                 enforce_delegation_launch_policy(&spec(extra)),
@@ -575,6 +599,21 @@ mod policy_tests {
         };
         enforce_delegation_launch_policy_for_legacy(&options)
             .expect("legacy launch shape must satisfy the delegation policy");
+    }
+
+    #[test]
+    fn a_launch_that_loads_setting_files_is_refused() {
+        // Without the flag the CLI loads every source, a project's own hooks among them.
+        let launch = tampered_launch(|launch| {
+            let at = launch
+                .argv
+                .iter()
+                .position(|arg| arg == "--setting-sources");
+            if let Some(at) = at {
+                launch.argv.drain(at..at + 2);
+            }
+        });
+        assert!(enforce_delegation_launch_policy(&launch).is_err());
     }
 
     fn tampered_launch(mutate: impl FnOnce(&mut CliLaunchSpec)) -> CliLaunchSpec {

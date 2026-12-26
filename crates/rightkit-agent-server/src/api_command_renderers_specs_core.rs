@@ -77,9 +77,11 @@ fn command_spec_analyze(state: &DaemonState, spec_id: &str) -> CommandResult {
             return command_err(format!("Spec not found: `{spec_id}`"));
         };
         let tasks = store.tasks(spec_id);
-        let run = rightkit_evidence::analyze_spec(
+        let decisions = store.constitution_decisions(spec_id);
+        let run = rightkit_evidence::analyze_spec_with_constitution_decisions(
             &spec,
             &tasks,
+            &decisions,
             format!("spec-slash-analysis-{}", crate::api::now_millis()),
             crate::api::now_iso(),
         );
@@ -188,4 +190,52 @@ fn command_spec_clarify(state: &DaemonState, spec_id: &str) -> CommandResult {
         output.push_str(&questions.join("\n"));
     }
     command_ok(output)
+}
+
+#[cfg(test)]
+mod spec_analyze_decision_tests {
+    use super::*;
+
+    #[test]
+    fn analyze_reports_a_recorded_constitution_violation() {
+        let state = crate::scratch_state::scratch_daemon();
+        let now = "2026-12-26T00:00:00Z".to_string();
+        {
+            let mut store = lock_recover(&state.specs, "state.specs");
+            store.upsert_spec(rightkit_evidence::FeatureSpec {
+                id: "spec-analyze-decision".into(),
+                workspace_root: "w".into(),
+                branch: None,
+                title: "Title".into(),
+                status: rightkit_evidence::SpecStatus::Planned,
+                source_prompt_hash: "h".into(),
+                user_stories: Vec::new(),
+                functional_requirements: Vec::new(),
+                success_criteria: Vec::new(),
+                assumptions: Vec::new(),
+                edge_cases: Vec::new(),
+                constitution_sources: Vec::new(),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            });
+            store.add_constitution_decision(rightkit_evidence::ConstitutionDecision {
+                id: "cd-1".into(),
+                spec_id: "spec-analyze-decision".into(),
+                source_path: "constitution.md".into(),
+                source_sha256: "sha256:abc".into(),
+                rule: "Changes need tests.".into(),
+                verdict: rightkit_evidence::ConstitutionDecisionVerdict::Violation,
+                rationale: "none".into(),
+                evidence_ids: Vec::new(),
+                created_at: now.clone(),
+                updated_at: now,
+            });
+        }
+        let result = command_spec_analyze(&state, "spec-analyze-decision");
+        assert!(
+            result.output.contains("constitution_violation"),
+            "{}",
+            result.output
+        );
+    }
 }

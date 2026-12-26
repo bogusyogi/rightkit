@@ -26,15 +26,21 @@ pub mod menu;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
+pub mod question;
+#[cfg(windows)]
 pub mod raii;
 #[cfg(windows)]
 pub mod screen;
+#[cfg(windows)]
+pub mod session;
 #[cfg(windows)]
 pub mod surface;
 #[cfg(windows)]
 pub mod text_layout;
 #[cfg(windows)]
 pub mod thumbnails;
+#[cfg(windows)]
+pub mod timer;
 
 #[cfg(all(windows, feature = "wic"))]
 pub mod wic;

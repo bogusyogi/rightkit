@@ -10,7 +10,18 @@ pub struct HostKeys {
     namespace: &'static str,
     app: &'static str,
     account: &'static str,
+    open: fn(Namespace) -> Result<Store, String>,
     sessions: DeviceSessions,
+}
+
+/// Refused while the credential store is not durable: a key kept there would be lost.
+fn open_os_store(namespace: Namespace) -> Result<Store, String> {
+    let store = Store::open(Config::new(namespace));
+    if store.is_durable() {
+        Ok(store)
+    } else {
+        Err("the OS credential store is guarded or unavailable on this computer".into())
+    }
 }
 
 impl HostKeys {
@@ -23,6 +34,23 @@ impl HostKeys {
             namespace,
             app,
             account,
+            open: open_os_store,
+            sessions: DeviceSessions::new(),
+        }
+    }
+
+    /// Keys in a store of the test's own, never the computer's.
+    #[cfg(all(test, feature = "runtime"))]
+    pub(crate) const fn in_store(
+        namespace: &'static str,
+        account: &'static str,
+        open: fn(Namespace) -> Result<Store, String>,
+    ) -> HostKeys {
+        HostKeys {
+            namespace,
+            app: "test.rightkit",
+            account,
+            open,
             sessions: DeviceSessions::new(),
         }
     }
@@ -31,16 +59,9 @@ impl HostKeys {
         self.app
     }
 
-    /// Refused while the credential store is not durable: a key kept there would be lost.
     pub fn manager(&self) -> Result<KeyManager, String> {
         let namespace = Namespace::new(self.namespace.to_string()).map_err(|e| e.to_string())?;
-        let store = Store::open(Config::new(namespace));
-        if !store.is_durable() {
-            return Err(
-                "the OS credential store is guarded or unavailable on this computer".into(),
-            );
-        }
-        KeyManager::new(store, self.account).map_err(|e| e.to_string())
+        KeyManager::new((self.open)(namespace)?, self.account).map_err(|e| e.to_string())
     }
 
     fn context(&self) -> Result<TransferContext, String> {
@@ -51,6 +72,15 @@ impl HostKeys {
     pub fn create(&self) -> Result<bool, String> {
         self.manager()?
             .create_if_absent()
+            .map(|(_, created)| created)
+            .map_err(|e| e.to_string())
+    }
+
+    /// [`HostKeys::create`] for a key that replaces one the owner gave up as lost
+    /// ([`crate::KeyManager::create_replacement`]).
+    pub fn create_replacement(&self, above: u32) -> Result<bool, String> {
+        self.manager()?
+            .create_replacement(above)
             .map(|(_, created)| created)
             .map_err(|e| e.to_string())
     }

@@ -100,14 +100,18 @@ async fn command_plugin_ui(
     };
     // A slot refresh may only read: a plugin manifest must not run a built-in command that
     // changes state (`/browser-consent grant`, `/permissions <mode>`, ...) by naming it here.
-    if let Some(entry) = rightkit_agent_skills::commands::resolve_query(
-        command.split_whitespace().next().unwrap_or(""),
-    ) {
-        if entry.effect != rightkit_agent_skills::commands::CommandEffect::Read {
+    // The registry judges a command by its name, and a command that reads can have sub-commands
+    // that change state (`/mcp logout`), so a built-in is named alone.
+    let mut words = command.split_whitespace();
+    if let Some(entry) = rightkit_agent_skills::commands::resolve_query(words.next().unwrap_or(""))
+    {
+        if entry.effect != rightkit_agent_skills::commands::CommandEffect::Read
+            || words.next().is_some()
+        {
             return CommandResult {
                 success: false,
                 output: format!(
-                    "Plugin UI slot `{}` names `/{command}`, which changes state; slot commands may only read.",
+                    "Plugin UI slot `{}` names `/{command}`; slot commands may only read, so a built-in command is named alone.",
                     slot.id
                 ),
                 action: CommandAction::None,
@@ -232,4 +236,28 @@ fn command_terminal_bench_tasks() -> CommandResult {
         );
     }
     command_ok(output)
+}
+
+#[cfg(test)]
+mod slot_guard_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_slot_cannot_run_a_built_in_sub_command() {
+        let plugins = tempfile::tempdir().unwrap();
+        let root = plugins.path().join("p");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("plugin.json"),
+            r#"{"id":"p","name":"P","version":"1","description":"d","entry":"e",
+            "providesCommands":["mcp logout x"],"enabled":true,
+            "uiSlots":[{"id":"a","slot":"status","command":"mcp logout x"}]}"#,
+        )
+        .unwrap();
+        let mut state = crate::scratch_state::scratch_daemon();
+        state.plugin_dir = plugins.path().to_path_buf();
+        let result = command_plugin_ui(&state, Some("a"), None).await;
+        assert!(!result.success, "{}", result.output);
+        assert!(result.output.contains("may only read"), "{}", result.output);
+    }
 }

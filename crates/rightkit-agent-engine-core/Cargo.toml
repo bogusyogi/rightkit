@@ -18,11 +18,11 @@ rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto"}
 rightkit-child-process = {version = "0.5.7", features = ["tokio"], path = "../rightkit-child-process"}
 rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-engine-protocol"}
 rightkit-cache = {version = "0.2.3", path = "../rightkit-cache"}
-rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction"], path = "../rightkit-fs"}
-rightkit-agent-policy = {version = "0.2.0", path = "../rightkit-agent-policy"}
+rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs"}
+rightkit-agent-policy = {version = "0.2.6", path = "../rightkit-agent-policy"}
 rightkit-agent-engine-history = {version = "0.1.1", path = "../rightkit-agent-engine-history"}
 rightkit-mcp = {version = "0.11.0", features = ["advanced-http", "agent_mcp"], path = "../rightkit-mcp"}
-rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools" }
+rightkit-agent-coding-tools = { version = "0.3.2", path = "../rightkit-agent-coding-tools" }
 rightkit-agent-config = { version = "0.2.0", path = "../rightkit-agent-config" }
 rightkit-sandbox = {version = "0.7.0", path = "../rightkit-sandbox", features = ["execution"]}
 rightkit-hooks = {version = "0.4.0", path = "../rightkit-hooks", features = ["agent_hooks"]}
@@ -31,10 +31,11 @@ rightkit-agent-engine-runtime-middleware = {version = "0.1.0", path = "../rightk
 rightkit-agent-telemetry = { version = "0.1.0", path = "../rightkit-agent-telemetry" }
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1"}
+url = {version = "2.5"}
 toml = {version = "1.1"}
 serde_yaml = {version = "0.9"}
 thiserror = {version = "2"}
-tokio = {version = "1", features = ["full"]}
+tokio = { workspace = true }
 async-trait = {version = "0.1"}
 futures = {version = "0.3"}
 rquickjs = {version = "=0.14.0", features = ["futures"], optional = true}
@@ -47,3 +48,6 @@ os-keyring = ["rightkit-agent-coding-tools/os-keyring", "rightkit-mcp/agent_mcp-
 host = ["os-keyring", "rightkit-agent-coding-tools/host", "rightkit-mcp/agent_mcp-host-env", "rightkit-hooks/agent_hooks-host-env", "dep:rquickjs"]
 # Crash-window fault points for a host's qualification runs: forwards the tools crate's. Never in a release build.
 qualification = ["rightkit-agent-coding-tools/qualification"]
+
+[dev-dependencies]
+tempfile = "3"

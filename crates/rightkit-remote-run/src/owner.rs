@@ -15,6 +15,7 @@ use rightkit_child_process::OutputCapture;
 use rightkit_fs::digest::sha256_file;
 use serde_json::{json, Value};
 
+use crate::peer::home;
 use crate::{argument_shows_as_written, bound_digest, shows_as_written, stop_tree, Refusal};
 
 const RUN_MAX: Duration = Duration::from_secs(10 * 60);
@@ -197,13 +198,6 @@ fn search_dirs() -> Vec<PathBuf> {
     }
 }
 
-fn home() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    rightkit_env::var_os(name)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-}
-
 fn resolve_program(name: &str) -> Result<PathBuf, Refusal> {
     let given = Path::new(name);
     let multi = given.components().count() > 1;
@@ -245,7 +239,12 @@ fn program_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn script_of(program: &Path, args: &[String]) -> Result<Option<(PathBuf, String)>, Refusal> {
+/// The script an interpreter would read, found as the run finds it: from `cwd`.
+fn script_of(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+) -> Result<Option<(PathBuf, String)>, Refusal> {
     let name = program_name(program);
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
     if !INTERPRETERS.contains(&stem) {
@@ -260,7 +259,7 @@ fn script_of(program: &Path, args: &[String]) -> Result<Option<(PathBuf, String)
     {
         return Ok(None);
     }
-    let path = Path::new(first);
+    let path = cwd.join(first);
     if !path.is_file() {
         return Ok(None);
     }
@@ -414,7 +413,6 @@ impl OwnerRuns {
         let program_sha = sha256_file(&program)
             .map_err(|_| refuse("program_unreadable", "the program cannot be read"))?;
         let args: Vec<String> = argv[1..].to_vec();
-        let script = script_of(&program, &args)?;
         let cwd = match string_param(params, "cwd") {
             Some(dir) => PathBuf::from(dir),
             None => home().ok_or_else(|| refuse("bad_request", "no home folder; pass --cwd"))?,
@@ -424,6 +422,7 @@ impl OwnerRuns {
             .ok()
             .filter(|p| p.is_dir())
             .ok_or_else(|| refuse("bad_cwd", "--cwd must be an existing absolute folder"))?;
+        let script = script_of(&program, &args, &cwd)?;
 
         self.sweep();
         let now = Instant::now();
@@ -771,5 +770,78 @@ impl OwnerRuns {
             truncated: out.truncated || err.truncated,
             timed_out,
         })
+    }
+}
+
+#[cfg(test)]
+mod relative_script_tests {
+    use super::*;
+
+    struct Host {
+        shown: Mutex<Vec<String>>,
+    }
+
+    impl OwnerHost for Host {
+        fn words(&self) -> OwnerWords {
+            OwnerWords {
+                tool: "t",
+                origin: "o",
+                bind_domain: "b",
+                argv_domain: "a",
+                no_approval_channel: "none",
+            }
+        }
+        fn local_proof(&self) -> bool {
+            true
+        }
+        fn summary_max(&self) -> usize {
+            10_000
+        }
+        fn pending_valid(&self) -> Duration {
+            Duration::from_secs(60)
+        }
+        fn request_approval(&self, _: &str, summary: &str) -> Result<String, Refusal> {
+            lock(&self.shown).push(summary.to_string());
+            Ok("approval".into())
+        }
+        fn approval_state(&self, _: &str) -> Result<String, Refusal> {
+            Ok("pending".into())
+        }
+        fn take_approval(&self, _: &str, _: &str, _: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn decline_approval(&self, _: &str, _: &str, _: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn new_id(&self) -> String {
+            "id".into()
+        }
+        fn record_security(&self, _: &str, _: Value) {}
+        fn append_activity(&self, _: &Value) {}
+        fn warn(&self, _: &str, _: Value) {}
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_script_is_bound_in_the_folder_it_runs_in() {
+        let folder =
+            std::env::temp_dir().join(format!("rk-relative-script-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("only-here.sh"), "true\n").unwrap();
+        let host: &'static Host = Box::leak(Box::new(Host {
+            shown: Mutex::new(Vec::new()),
+        }));
+        let runs: &'static OwnerRuns = Box::leak(Box::new(OwnerRuns::new(host)));
+        let params = serde_json::json!({
+            "op": "submit",
+            "reason": "test",
+            "argv": ["sh", "only-here.sh"],
+            "cwd": folder.to_str().unwrap(),
+        });
+        let answer = runs.serve(&params, "machine", false, None);
+        assert!(answer.is_ok(), "{answer:?}");
+        let shown = lock(&host.shown).join("\n");
+        assert!(shown.contains("| script "), "{shown}");
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

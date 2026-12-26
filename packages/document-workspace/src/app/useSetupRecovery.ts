@@ -6,7 +6,7 @@ import {
   type SetStateAction,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { LoadedDocument, ViewMode } from "@rightkit/document-core/documents/types";
+import type { LoadedDocument, ViewMode, FileFingerprint } from "@rightkit/document-core/documents/types";
 import type { ImageSaveFunction } from "@rightkit/media-ui";
 import type { DocumentTabs } from "./useDocumentTabs.js";
 import type { BlockDraftRegistry } from "@rightkit/document-core/app/blockDrafts";
@@ -37,7 +37,7 @@ interface SetupRecoveryDeps {
   setViews: Dispatch<SetStateAction<Record<string, ViewMode>>>;
   setDocxDirty: DocumentTabs["setDocxDirty"];
   restoreImageDirty: (path: string) => void;
-  fingerprints: MutableRefObject<Map<string, { mtimeMs: number; size: number }>>;
+  fingerprints: MutableRefObject<Map<string, FileFingerprint>>;
   withTabKey: <T extends LoadedDocument>(doc: T, existingKey?: string) => T;
 }
 

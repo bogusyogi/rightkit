@@ -5,7 +5,10 @@
 package proof
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/bogusyogi/rightkit/qa/go/liveapp"
@@ -71,3 +74,18 @@ func (p *Proof) Yes(what string, state bool, shown, src string) {
 // NotProven records something this journey did not prove. It is never an assertion: it is written to
 // the evidence so the receipt cannot be read as covering it.
 func (p *Proof) NotProven(what string) { p.note("NOT PROVEN " + what) }
+
+// Note logs text and appends it to notes.txt in dir, the journey's evidence; a note that cannot be written fails the
+// test.
+func Note(t owner.TB, dir, text string) {
+	t.Helper()
+	t.Logf("%s", text)
+	file, err := os.OpenFile(filepath.Join(dir, "notes.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		_, err = file.WriteString(text + "\n")
+		err = errors.Join(err, file.Close())
+	}
+	if err != nil {
+		t.Fatalf("write the journey note: %v", err)
+	}
+}

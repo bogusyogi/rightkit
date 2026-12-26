@@ -35,8 +35,8 @@
 //!    the session store (product name, journal-mode variable, browser artifact producer, latency
 //!    observer), bot messaging, orchestration, the attention crate (state folder, source-trust
 //!    header, default source), the daemon's source-trust header and HTTP user agent, and the
-//!    removal of inherited provider hooks (`OAUTH_CALLBACK_HOST`, `RECORD_REPLAY`,
-//!    `DISABLE_DEFAULT_MCP`, `REPLAY_CORPUS_DIR` under the shared and the host's prefix). The
+//!    removal of inherited provider hooks
+//!    (`rightkit_agent_config::remove_inherited_provider_hooks`, which holds the list). The
 //!    terminal-UI and hook crates are named by [`run`] itself from the configuration names.
 //! 4. **Options of this crate.** The [`host_options`] the host sets, every one of them once, and
 //!    the values it passes for the bundled skills, the web client files and the tool-registry
@@ -131,6 +131,7 @@ mod doctor;
 mod driver_host_runtime;
 mod effect_receipt_sink;
 mod evo_db;
+mod git_workspace;
 mod github_signin;
 mod goal_terminal;
 mod guest_shares;
@@ -163,7 +164,6 @@ mod loopback_adapter;
 mod main_runtime;
 mod mcp_server;
 mod membrane_binding;
-mod memory_save_tool;
 mod model_policy;
 mod native_transcript_exporter;
 mod observation;
@@ -229,6 +229,18 @@ fn install_crash_capture() {
     rightkit_crash::prune(&crash_dir, cli_log::crash_retention());
 }
 
+/// Runs `work` on its own thread and waits for it. A panic hook that panics
+/// aborts the process, and the exit clean-up prints when it fails, which panics
+/// when stderr is closed too; on another thread that panic ends only that thread.
+fn run_apart(work: impl FnOnce() + Send) {
+    std::thread::scope(|scope| {
+        // No thread, no clean-up: the exit still happens.
+        if let Ok(thread) = std::thread::Builder::new().spawn_scoped(scope, work) {
+            let _ = thread.join();
+        }
+    });
+}
+
 /// A reader that closes the pipe early (`{app} contract | head`) makes the next print fail with
 /// "Broken pipe". That is normal Unix behaviour, not a crash: exit quietly with 128 + SIGPIPE and
 /// write no crash report. Every other panic goes to the crash reporter as before.
@@ -242,6 +254,7 @@ fn exit_quietly_on_broken_pipe() {
             .or_else(|| payload.downcast_ref::<&str>().copied())
             .unwrap_or("");
         if message.contains("failed printing to std") && message.contains("Broken pipe") {
+            run_apart(|| cli_log::clean_up_before_exit(141));
             std::process::exit(141);
         }
         previous(info);
@@ -460,5 +473,74 @@ mod tests {
             Some("serve".into())
         );
         assert_eq!(words(&["--caller"]), None);
+    }
+}
+
+#[cfg(test)]
+mod broken_pipe_tests {
+    const CHILD: &str = "RK_TEST_BROKEN_PIPE_CHILD";
+
+    #[test]
+    fn a_panic_in_the_exit_clean_up_does_not_abort_the_hook() {
+        let name = "broken_pipe_tests::a_panic_in_the_exit_clean_up_does_not_abort_the_hook";
+        if std::env::var_os(CHILD).is_some() {
+            std::panic::set_hook(Box::new(|info| {
+                if info.payload().downcast_ref::<&str>() == Some(&"first") {
+                    super::run_apart(|| panic!("second"));
+                    std::process::exit(141);
+                }
+            }));
+            panic!("first");
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(141));
+    }
+
+    #[test]
+    fn a_broken_pipe_exit_writes_the_call_journal() {
+        let name = "broken_pipe_tests::a_broken_pipe_exit_writes_the_call_journal";
+        if std::env::var_os(CHILD).is_some() {
+            // The hook and the exit are process wide, so they run in a child.
+            crate::scratch_state::use_scratch_state();
+            super::exit_quietly_on_broken_pipe();
+            crate::cli_journal::begin(
+                "interactive",
+                "spend",
+                "in_app",
+                false,
+                "inline",
+                None,
+                None,
+            );
+            panic!("failed printing to stdout: Broken pipe");
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let state = std::env::temp_dir().join(format!("rk-agent-server-state-{}", child.id()));
+        assert_eq!(child.wait().unwrap().code(), Some(141));
+        let mut folders = vec![state.clone()];
+        let mut journal = String::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                if entry.path().is_dir() {
+                    folders.push(entry.path());
+                } else if entry.file_name() == "cli-journal.jsonl" {
+                    journal = std::fs::read_to_string(entry.path()).unwrap();
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(state);
+        assert!(journal.contains("\"interactive\""), "journal: {journal:?}");
     }
 }

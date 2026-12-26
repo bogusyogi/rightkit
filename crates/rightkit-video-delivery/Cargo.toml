@@ -1,0 +1,27 @@
+[package]
+name = "rightkit-video-delivery"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "A content brief to a delivery envelope: one render per platform group, QA on each, captions, thumbnail, envelope and export manifest, over a host trait."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_video_delivery"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-contracts = { version = "0.1.11", path = "../rightkit-contracts" }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3"] }
+rightkit-review = { version = "0.6.2", path = "../rightkit-review", features = ["render-qa"] }
+rightkit-timeline = { version = "0.1.2", path = "../rightkit-timeline" }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", features = ["engine-commands"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0" }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "each call runs the host's render and QA handlers once per platform group and returns; no thread, task, timer, listener or watcher in non-test src"

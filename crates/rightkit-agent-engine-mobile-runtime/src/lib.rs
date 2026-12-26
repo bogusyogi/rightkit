@@ -412,6 +412,9 @@ pub struct MobileRuntime {
     /// `drain_events`, and so a host that never drains at all still gets a
     /// durable record of everything that happened.
     journal_cursor: AtomicI64,
+    /// Tool names by call id, for the journal: a call can start in one mirrored batch and end in a
+    /// later one.
+    call_names: Mutex<HashMap<String, String>>,
 }
 
 /// Deterministic idempotency nonce for a journal record minted inside this
@@ -793,6 +796,7 @@ impl MobileRuntime {
             journal: Mutex::new(journal),
             audit_log,
             journal_cursor: AtomicI64::new(high_water),
+            call_names: Mutex::new(HashMap::new()),
         })
     }
 
@@ -842,18 +846,74 @@ impl MobileRuntime {
         let (steer_tx, steer_rx) = tokio::sync::mpsc::channel(16);
         engine.set_steer_receiver(steer_rx);
         self.set_steer_sender(Some(steer_tx));
-        let result = engine
-            .submit_user_message(text)
+        let result = self
+            .mirroring(engine.submit_user_message(text))
             .await
             .map_err(|error| RuntimeError::Engine(error.to_string()));
         self.close_steering(&mut engine);
         drop(engine);
+        // One audit entry per stopped turn, however often the host repeats its stop.
+        if *self.interrupt_tx.borrow() {
+            append_audit(
+                &self.audit_log,
+                crate::audit_log::AuditEventKind::TurnInterrupted,
+            );
+        }
         // ENG-18/33: mirror every event this turn published — including tool
         // outcomes, which is what makes an effect durable in the journal, not
         // just present in the process's in-memory conduit — regardless of
         // whether the host has drained them yet.
         self.journal_new_events();
         result
+    }
+
+    /// Runs `turn` while mirroring what it publishes: the conduit holds only the last events, so
+    /// waiting for the end loses the first ones of a long turn.
+    async fn mirroring<T>(&self, turn: impl std::future::Future<Output = T>) -> T {
+        use rightkit_agent_engine_core::conduit::ConduitReceive;
+        const BATCH: u64 = 128;
+        let mut live = self.conduit.subscribe();
+        tokio::pin!(turn);
+        let mut unmirrored = 0u64;
+        loop {
+            tokio::select! {
+                // Events first: what is waiting is mirrored before the turn publishes more.
+                biased;
+                received = live.recv() => {
+                    unmirrored += match received {
+                        ConduitReceive::Event(_) => 1,
+                        ConduitReceive::Lagged { missed } => missed,
+                        ConduitReceive::Closed => break,
+                    };
+                    if unmirrored >= BATCH {
+                        self.journal_new_events();
+                        unmirrored = 0;
+                    }
+                }
+                result = &mut turn => return result,
+            }
+        }
+        turn.await
+    }
+
+    /// The events after `after` that are still held. When some are gone already, says so and goes
+    /// on from the oldest one instead of returning nothing for good.
+    fn held_after(&self, after: i64) -> Vec<ProtocolEvent> {
+        use rightkit_agent_engine_core::conduit::ConduitReplay;
+        match self.conduit.replay_after(after) {
+            ConduitReplay::Events(events) => events,
+            ConduitReplay::ResyncRequired {
+                oldest_available_seq,
+                ..
+            } => {
+                eprintln!(
+                    "{}: events after {after} are no longer held; going on from {oldest_available_seq}",
+                    rightkit_agent_config::host_slug()
+                );
+                self.conduit
+                    .events_after(oldest_available_seq.saturating_sub(1))
+            }
+        }
     }
 
     /// Mirror every conduit event published since the last time this was
@@ -863,15 +923,18 @@ impl MobileRuntime {
     /// to mirror is simply a no-op).
     fn journal_new_events(&self) {
         let after = self.journal_cursor.load(Ordering::SeqCst);
-        let events = self.conduit.events_after(after);
+        let events = self.held_after(after);
         let Some(last) = events.last() else {
             return;
         };
         let last_seq = rightkit_agent_engine_core::conduit::seq_of(last);
         // ENG-93: the transcript's tool message carries only the call id, so
-        // resolve names from the call events of this same batch. A call whose
-        // name is not in the batch is recorded under its id.
-        let mut call_names: HashMap<String, String> = HashMap::new();
+        // resolve names from the call events seen so far. A call whose
+        // name was never seen is recorded under its id.
+        let mut call_names = self
+            .call_names
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for event in &events {
             if let ProtocolEvent::ToolCallStarted { call, .. }
             | ProtocolEvent::ToolApprovalRequested { call, .. } = event
@@ -1007,17 +1070,13 @@ impl MobileRuntime {
     pub fn interrupt(&self) {
         self.interrupt_tx
             .send_modify(|interrupted| *interrupted = true);
-        append_audit(
-            &self.audit_log,
-            crate::audit_log::AuditEventKind::TurnInterrupted,
-        );
     }
 
     /// Hand the host every event it has not yet seen, advancing the cursor.
     /// Safe to call while [`Self::submit`] is in flight on another thread.
     pub fn drain_events(&self) -> Vec<ProtocolEvent> {
         let after = self.cursor.load(Ordering::SeqCst);
-        let events = self.conduit.events_after(after);
+        let events = self.held_after(after);
         if let Some(last) = events.last() {
             self.cursor.store(
                 rightkit_agent_engine_core::conduit::seq_of(last),
@@ -1708,7 +1767,7 @@ mod steer_and_credential_tests {
 mod tests {
     use super::*;
 
-    fn config(root: PathBuf) -> RuntimeConfig {
+    pub(super) fn config(root: PathBuf) -> RuntimeConfig {
         RuntimeConfig {
             session_id: "s1".into(),
             workspace_root: root,
@@ -1934,6 +1993,52 @@ mod tests {
         assert!(!runtime.resolve_approval("no-such-call", true));
     }
 
+    #[tokio::test]
+    async fn a_repeated_stop_writes_one_audit_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config(dir.path().to_path_buf());
+        // A provider that takes the connection and never replies.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        cfg.provider.base_url = format!("https://{}/v1", listener.local_addr().unwrap());
+        // A model the catalog does not know is refused before any request is sent.
+        cfg.provider.model = "deepseek/deepseek-v4-pro".into();
+        let runtime = MobileRuntime::new(cfg).unwrap();
+        let (turn, _connection) = tokio::join!(runtime.submit("hello"), async {
+            // Stop only once the turn has reached the provider.
+            let connection = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    match listener.accept() {
+                        Ok((connection, _)) => break connection,
+                        Err(_) => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                    }
+                }
+            })
+            .await
+            .expect("the turn never reached the provider");
+            runtime.interrupt();
+            runtime.interrupt();
+            runtime.interrupt();
+            connection
+        });
+        assert!(
+            matches!(&turn, Err(RuntimeError::Engine(message)) if message == "run was interrupted"),
+            "{turn:?}"
+        );
+        let storage = runtime.audit_log.path().parent().unwrap().to_path_buf();
+        let stops = crate::audit_log::read_all(&storage, "s1")
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    crate::audit_log::AuditEventKind::TurnInterrupted
+                )
+            })
+            .count();
+        assert_eq!(stops, 1);
+    }
+
     /// `submit` blocks one OS thread for the whole call; this calls
     /// `drain_events`/`resolve_approval`/`cursor` from another thread while it runs, so that
     /// two threads use the same runtime at once.
@@ -1982,5 +2087,46 @@ mod tests {
         // must not move it.
         assert!(runtime.drain_events().is_empty());
         assert_eq!(runtime.cursor(), 42);
+    }
+}
+
+#[cfg(test)]
+mod long_turn_journal_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_turn_with_more_events_than_are_held_is_journalled_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = tests::config(dir.path().to_path_buf());
+        let runtime = MobileRuntime::new(config).unwrap();
+        let turn = async {
+            for n in 0..600 {
+                runtime
+                    .conduit
+                    .emit(|seq| ProtocolEvent::SessionTitleUpdated {
+                        session_id: "s".into(),
+                        seq,
+                        created_at: String::new(),
+                        title: n.to_string(),
+                    });
+                tokio::task::yield_now().await;
+            }
+        };
+        runtime.mirroring(turn).await;
+        // As a submitted turn does: what is left of the last batch is journalled after it.
+        runtime.journal_new_events();
+        let journal = runtime.journal.lock().unwrap();
+        let mirrored = journal
+            .replay(0)
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    crate::journal::JournalEventKind::ProtocolEvent { .. }
+                )
+            })
+            .count();
+        assert_eq!(mirrored, 600);
     }
 }

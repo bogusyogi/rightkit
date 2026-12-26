@@ -45,6 +45,28 @@ export interface EventInput {
   recurrence?: string | null;
 }
 
+/** What the user changed in an event. A field that is left out stays as it is on Google. */
+export interface EventPatch {
+  summary?: string;
+  description?: string;
+  location?: string;
+  startRfc3339?: string;
+  endRfc3339?: string;
+  /** How to read the two times above. */
+  allDay?: boolean;
+  /** Only for an event that had no set times before. */
+  timeZone?: string;
+  /** Set for a whole series, in place of the two times: how far the user moved the occurrence they saw, in
+   *  seconds on the clock on the wall. */
+  series?: { startShift: number; endShift: number };
+  addAttendees?: string[];
+  removeAttendees?: string[];
+  reminderMinutes?: number;
+  /** `true` adds a Meet link, `false` removes it. */
+  addMeet?: boolean;
+  recurrence?: string;
+}
+
 export interface TaskListInfo {
   id: string;
   title: string;
@@ -139,6 +161,7 @@ export type EventForm = {
   calendarId?: string;
   summary: string;
   start: string;
+  /** The last day of an all-day event, not the day after it. */
   end: string;
   allDay: boolean;
   attendees: string;
@@ -149,6 +172,8 @@ export type EventForm = {
   recurUntil: string;
   recurCount: string;
   recurByday: string[];
+  /** An edit: the form as it opened, and whether it stands for the whole series. */
+  original?: { form: EventForm; series: boolean };
 };
 
 /** The new-task form. */
@@ -169,7 +194,7 @@ export interface WorkspaceClient {
   listCalendars(accountId: string): Promise<CalendarInfo[]>;
   listEvents(accountId: string, calendarId: string, timeMin: string, timeMax: string): Promise<CalEvent[]>;
   createEvent(accountId: string, calendarId: string, ev: EventInput): Promise<CalEvent>;
-  updateEvent(accountId: string, calendarId: string, eventId: string, ev: EventInput): Promise<void>;
+  updateEvent(accountId: string, calendarId: string, eventId: string, ev: EventPatch): Promise<void>;
   deleteEvent(accountId: string, calendarId: string, eventId: string): Promise<void>;
   truncateEventSeries(accountId: string, calendarId: string, recurringEventId: string, occurrenceStart: string): Promise<void>;
   rsvpEvent(accountId: string, calendarId: string, eventId: string, selfEmail: string, response: string): Promise<void>;
@@ -201,7 +226,10 @@ export interface WorkspaceClient {
   searchRecipients(accountId: string, query: string): Promise<Recipient[]>;
   listAllContacts(accountId: string): Promise<ContactFull[]>;
   createContact(accountId: string, name: string, emails: string[], phones: string[]): Promise<void>;
+  /** Takes the lists as the form has them: an emptied line as an empty string. */
   updateContact(accountId: string, resourceName: string, etag: string, name: string, emails: string[], phones: string[]): Promise<void>;
+  /** Puts everything `duplicates` (resource names) hold into `resourceName`, then deletes them. */
+  mergeContacts(accountId: string, resourceName: string, duplicates: string[]): Promise<void>;
   deleteContact(accountId: string, resourceName: string): Promise<void>;
   listContactGroups(accountId: string): Promise<ContactGroup[]>;
   // Meet

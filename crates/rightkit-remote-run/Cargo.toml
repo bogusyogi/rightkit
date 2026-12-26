@@ -19,15 +19,17 @@ engine = [
     "rightkit-fs/fs",
     "dep:rightkit-child-process",
     "dep:rightkit-env",
+    "dep:rightkit-sandbox",
     "dep:rightkit-time",
     "dep:rightkit-wait",
     "dep:serde_json",
 ]
 
 [dependencies]
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest"] }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
 rightkit-child-process = { version = "0.5.20", path = "../rightkit-child-process", optional = true }
 rightkit-env = { version = "0.1.0", path = "../rightkit-env", optional = true }
+rightkit-sandbox = { version = "0.7.1", path = "../rightkit-sandbox", default-features = false, optional = true }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time", optional = true }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait", optional = true }
 serde_json = { version = "1.0.154", optional = true }

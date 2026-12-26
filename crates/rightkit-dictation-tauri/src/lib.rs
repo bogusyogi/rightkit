@@ -23,9 +23,15 @@ pub mod command_outcome;
 pub mod dictation_hotkeys;
 #[cfg(all(feature = "tray", not(any(target_os = "ios", target_os = "android"))))]
 pub mod dictation_tray;
+#[cfg(any(feature = "tray", feature = "host-services"))]
+pub mod engine_boot;
 pub mod engine_cache;
 pub mod file_transcribe;
 pub mod hotkey_gates;
+#[cfg(feature = "tauri")]
+pub mod launch_notices;
+#[cfg(feature = "host-services")]
+pub mod legal_receipt;
 pub mod model_update_prompt_events;
 pub mod onboarding_gates;
 pub mod onboarding_hotkeys;
@@ -33,11 +39,16 @@ pub mod pill_looks;
 #[cfg(feature = "tauri")]
 pub mod renderer_events;
 pub mod settings_effects;
+pub mod settings_import;
 pub mod settings_policy;
 #[cfg(feature = "tauri")]
 pub mod shell_events;
+#[cfg(all(feature = "tauri", target_os = "windows"))]
+pub mod user_hotkeys;
 pub mod vocabulary_commands;
 pub mod whisper_host;
+#[cfg(feature = "tauri")]
+pub mod window_return;
 
 pub mod dictation_control;
 pub mod engine_events;
@@ -46,6 +57,7 @@ pub mod focus_coverage;
 #[cfg(target_os = "macos")]
 pub mod focus_diagnostics;
 pub mod host;
+pub mod host_session;
 pub mod hotkey_wiring;
 pub mod lifecycle;
 pub mod mic_meter;

@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::names::{Names, label_in};
+use crate::usage_live::{Status, Usage};
+use rightkit_app_settings::{push_json_optional, push_json_string};
 
 /// Epoch seconds as RFC 3339; empty when out of range.
 pub fn rfc3339(epoch: u64) -> String {
@@ -38,6 +40,215 @@ pub fn limits(account: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The email a provider's row is labelled with. A Claude reading taken for a Claude Desktop
+/// account is not labelled with the command line's email.
+pub fn account_email(
+    id: &str,
+    reading: &Usage,
+    claude: impl FnOnce() -> Option<String>,
+    codex: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if id == "claude" {
+        if reading.account.is_some() {
+            None
+        } else {
+            claude()
+        }
+    } else {
+        codex()
+    }
+}
+
+/// The account a provider's card names: the reading's own, else as [`account_email`] gives it for
+/// the command line. `id` is empty for a card that is neither provider's own.
+pub fn card_account(
+    id: &str,
+    reading: &Usage,
+    claude: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    reading
+        .account
+        .clone()
+        .or_else(|| account_email(id, reading, claude, || None))
+}
+
+/// The publisher's words for the states a row reports as its last error.
+#[derive(Clone, Copy, Debug)]
+pub struct ErrorWords<'a> {
+    pub rate_limited: &'a str,
+    pub unavailable: &'a str,
+    pub offline: &'a str,
+    pub sign_in: &'a str,
+}
+
+/// One provider's account row as the publisher writes it.
+pub struct ProviderRow<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    /// The user has the provider switched on.
+    pub connected: bool,
+    pub uses_keychain: bool,
+    pub reading: &'a Usage,
+    pub sign_in_explanation: &'a str,
+    /// Written only while there is no reading.
+    pub sign_in_title: &'a str,
+    pub email: Option<&'a str>,
+    /// Written only once there is a reading.
+    pub summary: &'a str,
+    pub errors: ErrorWords<'a>,
+}
+
+/// Appends the row's JSON object; `more` adds the publisher's own members before it closes.
+pub fn push_provider_row(out: &mut String, row: &ProviderRow<'_>, more: impl FnOnce(&mut String)) {
+    let reading = row.reading;
+    let has_reading = !reading.windows.is_empty() || reading.status == Status::Ok;
+    out.push_str("{\"id\":");
+    push_json_string(out, row.id);
+    out.push_str(",\"name\":");
+    push_json_string(out, row.name);
+    out.push_str(&format!(
+        ",\"connected\":{},\"usesKeychain\":{},\"refusedAccess\":{},\"needsRenewal\":{},\"signInExplanation\":",
+        row.connected,
+        row.uses_keychain,
+        reading.status == Status::AccessDenied,
+        reading.status == Status::Expired,
+    ));
+    push_json_string(out, row.sign_in_explanation);
+    if !has_reading {
+        out.push_str(",\"signInTitle\":");
+        push_json_string(out, row.sign_in_title);
+    }
+    if has_reading {
+        out.push_str(",\"summary\":");
+        push_json_string(out, row.summary);
+    }
+    out.push_str(",\"label\":");
+    push_json_optional(out, row.email);
+    out.push_str(",\"plan\":");
+    push_json_optional(out, reading.plan.as_deref());
+    out.push_str(",\"limits\":[");
+    for (n, window) in reading
+        .windows
+        .iter()
+        .filter(|window| !window.unknown)
+        .enumerate()
+    {
+        if n > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        let label = match &window.group {
+            Some(group) => format!("{group} \u{b7} {}", window.label),
+            None => window.label.clone(),
+        };
+        push_json_string(out, &label);
+        out.push_str(&format!(
+            ",\"usedFraction\":{}",
+            if window.fraction.is_finite() {
+                window.fraction
+            } else {
+                0.0
+            }
+        ));
+        if let Some(seconds) = window.seconds() {
+            out.push_str(&format!(",\"seconds\":{seconds}"));
+        }
+        out.push('}');
+    }
+    out.push(']');
+    if has_reading && let Some(updated) = reading.updated {
+        out.push_str(",\"lastReadAt\":");
+        push_json_string(out, &rfc3339(updated));
+    }
+    let error = match reading.status {
+        Status::RateLimited => Some(row.errors.rate_limited),
+        Status::Unavailable => Some(row.errors.unavailable),
+        Status::Offline => Some(row.errors.offline),
+        Status::SignIn => Some(row.errors.sign_in),
+        _ => None,
+    };
+    if has_reading && let Some(error) = error {
+        out.push_str(",\"lastError\":");
+        push_json_string(out, error);
+    }
+    more(out);
+    out.push('}');
+}
+
+/// Which of the publisher's sign-in explanations a row carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInHelp {
+    SignIn,
+    Expired,
+    AccessDenied,
+    /// Nothing to do with the sign-in: the reading speaks for itself.
+    Reading,
+}
+
+pub fn sign_in_help(status: Status) -> SignInHelp {
+    match status {
+        Status::SignIn => SignInHelp::SignIn,
+        Status::Expired => SignInHelp::Expired,
+        Status::AccessDenied => SignInHelp::AccessDenied,
+        _ => SignInHelp::Reading,
+    }
+}
+
+/// Whose sign-in a row's reading came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountSource {
+    ClaudeDesktop,
+    ClaudeCode,
+    Codex,
+}
+
+/// A reading with an account is Claude Desktop's.
+pub fn account_source(id: &str, reading: &Usage) -> AccountSource {
+    match id {
+        "claude" if reading.account.is_some() => AccountSource::ClaudeDesktop,
+        "claude" => AccountSource::ClaudeCode,
+        _ => AccountSource::Codex,
+    }
+}
+
+/// A row's summary line: the address, the plan and `via`, the publisher's words for the source.
+/// Claude Desktop's reading states no plan of the account shown.
+pub fn account_line(
+    source: AccountSource,
+    reading: &Usage,
+    email: Option<&str>,
+    via: String,
+) -> String {
+    let plan = reading
+        .plan
+        .as_deref()
+        .filter(|_| source != AccountSource::ClaudeDesktop);
+    let mut parts: Vec<String> = Vec::new();
+    parts.extend(email.map(str::to_string));
+    parts.extend(plan.map(str::to_string));
+    parts.push(via);
+    parts.join(" \u{b7} ")
+}
+
+/// The members only the Claude row has; `accounts` and `cli_account` are JSON.
+pub fn push_claude_members(
+    out: &mut String,
+    notice: Option<&str>,
+    accounts: &str,
+    cli_account: Option<&str>,
+) {
+    if let Some(notice) = notice {
+        out.push_str(",\"notice\":");
+        push_json_string(out, notice);
+    }
+    out.push_str(",\"claudeAccounts\":");
+    out.push_str(accounts);
+    if let Some(cli) = cli_account {
+        out.push_str(",\"claudeCliAccount\":");
+        out.push_str(cli);
+    }
 }
 
 /// Where a published snapshot came from.
@@ -250,4 +461,20 @@ pub fn shared_accounts(report: &Value) -> Vec<Value> {
         })
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod card_account_tests {
+    use super::{Usage, card_account};
+
+    #[test]
+    fn a_card_names_the_readings_account_before_the_command_lines() {
+        let line = || Some("line@example.test".to_string());
+        let mut reading = Usage::waiting();
+        assert_eq!(card_account("claude", &reading, line), line());
+        assert_eq!(card_account("", &reading, line), None);
+        reading.account = Some("own@example.test".to_string());
+        assert_eq!(card_account("claude", &reading, line), reading.account);
+        assert_eq!(card_account("", &reading, line), reading.account);
+    }
 }

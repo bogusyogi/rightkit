@@ -14,13 +14,32 @@ export function useExecutionBackendDrafts(backend: ExecutionBackendConfig, docto
   return { resourceDraft, setResourceDraft, networkDraft, setNetworkDraft, networkDirty, verdict };
 }
 
-export function resourceLimitsFormState(backend: ExecutionBackendConfig, draft: ResourceLimitsDraft) {
+/** The default backend stays enabled, and only an enabled backend can become the default. */
+export function executionBackendActions(backend: {
+  enabled: boolean;
+  isDefault: boolean;
+  enabledPending: boolean;
+  defaultPending: boolean;
+}) {
+  return {
+    canToggleEnabled: !backend.isDefault && !backend.enabledPending,
+    canSetDefault: !backend.isDefault && backend.enabled && !backend.defaultPending,
+  };
+}
+
+export function resourceLimitsFormState(
+  backend: ExecutionBackendConfig,
+  draft: ResourceLimitsDraft,
+  pending = false,
+) {
   const baseline = resourceLimitsDraft(backend);
   const dirty =
     draft.cpu !== baseline.cpu ||
     draft.memoryMb !== baseline.memoryMb ||
     draft.diskMb !== baseline.diskMb;
-  return { dirty, valid: resourceDraftValid(draft) };
+  const valid = resourceDraftValid(draft);
+  /** Only a changed, valid draft is saved, one save at a time. */
+  return { dirty, valid, canSave: dirty && valid && !pending };
 }
 
 export function useCoreSandboxTierDraft(settings: CoreSandboxSettings | null) {

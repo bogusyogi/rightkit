@@ -102,10 +102,39 @@ impl InventorySource for FilesystemInventorySource {
         } else {
             git_project_files(&self.root)
         };
+        // A folder is not dropped for its name (`target`, `node_modules`, ...) where the list of
+        // tracked files says it holds source; only those files of it are taken.
+        let tracked = match &frozen {
+            Some((snapshot, side)) => Some(
+                match side {
+                    SnapshotSide::Selected => &snapshot.manifest.files,
+                    SnapshotSide::Base => &snapshot.manifest.base_files,
+                }
+                .keys()
+                .cloned()
+                .collect(),
+            ),
+            None => git_tracked_files(&self.root),
+        }
+        .unwrap_or_default();
+        let kept_folders: std::collections::HashSet<String> = tracked
+            .iter()
+            .filter(|path| path_in_excluded_directory(path))
+            .flat_map(|path| {
+                path.match_indices('/')
+                    .map(|(at, _)| path[..at].to_string())
+            })
+            .collect();
+        let root = self.root.clone();
         let walker = WalkDir::new(&self.root)
             .follow_links(false)
             .into_iter()
-            .filter_entry(included_entry);
+            .filter_entry(move |entry| {
+                included_entry(entry)
+                    || entry.path().strip_prefix(&root).is_ok_and(|relative| {
+                        kept_folders.contains(&relative.to_string_lossy().replace('\\', "/"))
+                    })
+            });
         for entry in walker {
             let entry = entry.map_err(|error| {
                 AuditError::Invalid(format!("could not inventory repository: {error}"))
@@ -122,6 +151,9 @@ impl InventorySource for FilesystemInventorySource {
             })?;
             let path = relative.to_string_lossy().replace('\\', "/");
             if path == ".legion-audit-snapshot" {
+                continue;
+            }
+            if path_in_excluded_directory(&path) && !tracked.contains(&path) {
                 continue;
             }
             if let Some((snapshot, side)) = &frozen {
@@ -705,9 +737,13 @@ fn swift_package_dependencies(text: &str) -> BTreeSet<String> {
 /// Paths (relative to `root`, `/`-separated) git treats as part of the
 /// project, or `None` when `root` is not inside a git work tree or git is
 /// unavailable, in which case the plain walk is the inventory.
+/// The files git tracks, when `root` is in a work tree.
+fn git_tracked_files(root: &Path) -> Option<std::collections::HashSet<String>> {
+    git_files(root, &["ls-files", "-z", "--cached"])
+}
+
 fn git_project_files(root: &Path) -> Option<std::collections::HashSet<String>> {
-    const MAX_GIT_OUTPUT: u64 = 256 * 1024 * 1024;
-    let stdout = crate::trusted_git::run_stdout(
+    git_files(
         root,
         &[
             "ls-files",
@@ -716,6 +752,14 @@ fn git_project_files(root: &Path) -> Option<std::collections::HashSet<String>> {
             "--others",
             "--exclude-standard",
         ],
+    )
+}
+
+fn git_files(root: &Path, arguments: &[&str]) -> Option<std::collections::HashSet<String>> {
+    const MAX_GIT_OUTPUT: u64 = 256 * 1024 * 1024;
+    let stdout = crate::trusted_git::run_stdout(
+        root,
+        arguments,
         std::time::Duration::from_secs(120),
         MAX_GIT_OUTPUT,
     )?;
@@ -1878,5 +1922,36 @@ mod tests {
             )
             .unwrap();
         assert_eq!(nested.entries.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod tracked_folder_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_tracked_file_in_a_folder_named_target_is_inventoried() {
+        let root = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root.path())
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "--quiet"]);
+        std::fs::create_dir_all(root.path().join("src/target")).unwrap();
+        std::fs::create_dir_all(root.path().join("target")).unwrap();
+        std::fs::write(root.path().join("src/target/lib.rs"), "pub fn f() {}\n").unwrap();
+        std::fs::write(root.path().join("target/built.rs"), "// output\n").unwrap();
+        git(&["add", "src/target/lib.rs"]);
+        let inventory = FilesystemInventorySource::new(root.path())
+            .unwrap()
+            .inventory("repo")
+            .unwrap();
+        let paths: Vec<&str> = inventory.paths().collect();
+        assert!(paths.contains(&"src/target/lib.rs"), "{paths:?}");
+        assert!(!paths.contains(&"target/built.rs"), "{paths:?}");
     }
 }

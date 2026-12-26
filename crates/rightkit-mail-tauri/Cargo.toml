@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 # Pinned as the app pins it: the handler lists the shell commands these features enable.
-rightkit-tauri-shell = { version = "=0.9.0", default-features = false, features = ["wv2-0_39", "host-services", "license", "update-license", "logs", "crash"], path = "../rightkit-tauri-shell" }
+rightkit-tauri-shell = { version = "=0.9.1", default-features = false, features = ["wv2-0_39", "host-services", "license", "update-license", "logs", "crash"], path = "../rightkit-tauri-shell" }
 rightkit-mail-engine = { version = "0.2.0", path = "../rightkit-mail-engine" }
 rightkit-mail-store = { version = "0.4.0", path = "../rightkit-mail-store" }
 rightkit-mail-gateway = { version = "0.2.1", path = "../rightkit-mail-gateway" }
@@ -29,7 +29,7 @@ rightkit-power = { version = "0.2.1", path = "../rightkit-power" }
 rightkit-presence = { version = "0.1.2", path = "../rightkit-presence" }
 rightkit-daemon = { version = "0.9.9", path = "../rightkit-daemon" }
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
-rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "app-dirs"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.5", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-roots = { version = "0.3.3", path = "../rightkit-roots" }
 rightkit-crash = { version = "0.4.5", default-features = false, path = "../rightkit-crash" }
 rightkit-license = { version = "0.3.6", features = ["client", "update-auth"], path = "../rightkit-license" }

@@ -18,6 +18,7 @@
 //! Mechanisms: host `tray.rs` Quit (engine shutdown before exit), `hub_window` (close hides,
 //! Dock reopen restores), host `RunEvent::Reopen`, host `window_state` save hooks.
 
+use crate::shell_window::shell_window;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -899,7 +900,7 @@ fn note_minimized_for_idle(app: &AppHandle<Wry>, label: &str) {
     {
         return;
     }
-    if let Some(w) = app.get_webview_window(label) {
+    if let Some(w) = shell_window(app, label) {
         crate::idle::note_minimized(app, w.is_minimized().unwrap_or(false));
     }
 }
@@ -982,8 +983,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                         && !state.exiting.load(Ordering::SeqCst)
                     {
                         api.prevent_close();
-                        let destroyed = app
-                            .get_webview_window(label)
+                        let destroyed = shell_window(app, label)
                             .and_then(|w| crate::windows::hide_or_destroy(app, &w).ok())
                             .unwrap_or(false);
                         if !destroyed {
@@ -1021,8 +1021,7 @@ pub(crate) fn run_event(app: &AppHandle<Wry>, event: &RunEvent) {
                     .filter_map(|p| std::fs::canonicalize(p).ok())
                     .filter_map(|p| state.broker.grant_normalized(p).ok())
                     .collect();
-                let scale = app
-                    .get_webview_window(label)
+                let scale = shell_window(app, label)
                     .and_then(|w| w.scale_factor().ok())
                     .filter(|s| s.is_finite() && *s > 0.0)
                     .unwrap_or(1.0);

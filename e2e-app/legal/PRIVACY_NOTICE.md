@@ -1,6 +1,6 @@
 # RkE2E Privacy Notice
 
-**Damned Ventures LLC** publishes RkE2E.
+**Rotten Hand LLC, doing business as Orthic Labs**, publishes RkE2E.
 
 ## What we receive
 
@@ -12,4 +12,4 @@ RkE2E is not directed to anyone under 18.
 
 ## Contact
 
-Questions or rights requests: hello@orthiclabs.com. Company contact: legal@damnedventures.com.
+Questions or rights requests: hello@orthiclabs.com. Company contact: hello@orthiclabs.com.

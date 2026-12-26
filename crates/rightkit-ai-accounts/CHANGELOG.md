@@ -1,7 +1,23 @@
 # Changelog
 
 ## 0.1.7
+- Additive, moved from a host, not compiled: `book::apply_owner_command`.
+- Additive, moved from a host, not compiled: `usage_live::{RingCard, source_name}`, what the card of a ring holds by the name it is shown under, and the name of the place a reading came from.
+- Additive, moved from an app, not compiled: `publisher_process::PublisherSeen::running`.
+- Additive, moved from a host, not compiled: `profile_watch::ProfileWatch::found`, the named scan behind the watcher's switch.
+- Additive, moved from a host, not compiled: `usage_live::{LineState, SessionState}`, `Usage::line_state`, `LimitWindow::{known_fraction, known_pace}`, `AgentSession::state`, `switcher::Slot::can_switch`, `switcher::Phase::busy` and `published_usage::card_account`.
+- Additive, moved from an app, not compiled: module `published_read`, a usage report read back for a person (`headline`, `windows_line`, `account_rows`, `snapshot_age`).
+- Additive, moved from a host, not compiled: `usage_live::{LimitName, LimitWindow::limit_name, LimitWindow::is_counted, Provider::from_id}`; `published_usage::{SignInHelp, sign_in_help, AccountSource, account_source, account_line, push_claude_members}`.
+- Additive, moved from a host, not compiled: `usage_live::Usage::daily_pace`.
+- Additive, moved from a host, written, not compiled: `published_usage::account_email`, `ProviderRow`, `ErrorWords` and `push_provider_row`, the publisher side of the account rows. Adds `rightkit-app-settings`.
+- Fixed: an account on a domain such as `right.co.uk` is no longer named "Co"; the automatic name is the label before `co`, `com`, `org`, `net`, `ac`, `gov` or `edu` when the domain has three or more labels. Written, not compiled.
+- Added, moved from a host: `usage_live::Usage::brief`, the first three plain readings with whole percentages. Not compiled.
 
+- Additive, from a host: `profile_watch`. Written, not compiled.
+- Moved from a host, not compiled: `usage_live::{record_reading, last_saved_reading}` (limit windows to the account book and back), `sync_card::SyncCard` (the chat sync behind a card), the reading of Codex's `auth.json` and the English limit-label lengths. `UsageHost` loses `codex_tokens`, `Wording` loses `label_length`, and `CodexTokens` is no longer exported.
+- Added, moved from a host: `desktop_app` (Claude Desktop data folder, running check, signed-in account, account folders, cached usage). `usage_live::UsageHost` loses `desktop_account`, `desktop_reading`, `read_bounded` and `object_member` and gains `desktop_bytes_read`. Not compiled.
+- `Block::until`, `Extras::unused_resets`, `Usage::reading_age` and `Usage::age_matters`: what a usage card shows of a reading. Moved from a host. Not compiled.
+- Additive: `cli`, the account command; written, not compiled.
 - Additive, moved from a host. `switcher_card::Switcher`: the list refresh and press sequence behind a Claude Desktop account card; the host implements `SwitcherHost`. Not compiled or run.
 - Additive, moved from a host: `runs` (accounts listed within a wait, automatic sync with repointing, apply across the account folders) and `published_usage::report` with `shared_accounts`. Not compiled.
 - Added: `usage_live`, the live Claude and Codex usage poll loop (backoff, saved readings, command-line profiles, other accounts' last readings, the usage endpoints, the Claude sign-in file and `claude /usage`). The host passes its words (`Wording`), switches, log, account book, Desktop cache and Codex tokens (`UsageHost`) and its file names and intervals (`UsageConfig`). Moved from Pulse's `windows/src/usage.rs`. Adds `rightkit-env`, `rightkit-http` and, on Windows, `windows`. Not compiled here.

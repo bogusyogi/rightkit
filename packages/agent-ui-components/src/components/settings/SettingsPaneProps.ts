@@ -2,7 +2,7 @@ import type {
   RuntimePaneProps,
   RuntimeTab,
 } from "@rightkit/agent-ui-workbench/components/runtime/runtimePaneTypes";
-import type TerminalPane from "@rightkit/terminal-ui/components/TerminalPane";
+import type { TerminalPaneProps } from "@rightkit/terminal-ui/hooks/useTerminalPaneLayout";
 import type { TasksPaneProps } from "@rightkit/agent-ui-workbench/components/workbench/taskState";
 import type { PermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 import type { CliAccountProfileView } from "@rightkit/agent-ui-core/lib/daemon/config-host";
@@ -43,6 +43,7 @@ import type {
   SettingsToolsetsResponse,
   SkillGovernanceResponse,
   SkillItem,
+  SkillReadResponse,
   SkillOptimizationRun,
   SkillProvenanceReviewResponse,
   SupportBundle,
@@ -125,7 +126,7 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   lspActionPending: string | null;
   lspError: string | null;
   selectedSession: SessionRow | null;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   permissionRules: PermissionRuleRow[];
   permissionRuleDraft: PermissionRuleDraft;
   permissionRuleActionPending: string | null;
@@ -145,6 +146,8 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   skills: SkillItem[];
   selectedSkillSlug: string | null;
   selectedSkillContent: string;
+  /** The skill as another writer left it, after a save on an older version was refused. */
+  skillConflict: SkillReadResponse | null;
   skillGovernance: SkillGovernanceResponse | null;
   skillOptimizationRuns: SkillOptimizationRun[];
   skillDraftProvenanceReview: SkillProvenanceReviewResponse | null;
@@ -176,7 +179,7 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   onNewSessionControls: (controls: NewSessionControls) => void;
   onCreateExecutionWorkspace: () => void;
   runtimePaneProps?: RuntimePaneProps<PaneTab>;
-  terminalPaneProps?: Parameters<typeof TerminalPane>[0];
+  terminalPaneProps?: TerminalPaneProps;
   tasksPaneProps?: TasksPaneProps;
   config: DaemonConfig | null;
   cliAccountProfiles?: CliAccountProfileView[];
@@ -255,6 +258,8 @@ export interface SettingsPaneProps<PaneTab extends RuntimeTab = RuntimeTab> {
   onSkillTrainingEpochDraft: (draft: SkillTrainingEpochDraft) => void;
   onInstallSkill: () => void;
   onSaveSkill: () => void;
+  onReReadSkill: () => void;
+  onKeepSkillDraft: () => void;
   onToggleSkill: () => void;
   onDeleteSkill: () => void;
   onQuarantineSkillProposal: () => void;

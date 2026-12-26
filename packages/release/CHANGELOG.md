@@ -1,4 +1,10 @@
 # Changelog
+## 0.6.120-rc.46
+- The candidate's own release changes on top of the published rc.45.
+- Audit fixes (bogusyogi/rightkit#2960): `install.ps1` stops only processes inside its own folder and quotes the signer; the Linux `install.sh` without its own installer works in its own `rightkit-app` folder and leaves the rest of the share folder alone. NSIS: a per-machine install starts the app as the person; a failed swap over kept files puts them back; a renamed program keeps the downgrade refusal and one rollback copy (`RK_FIND_INSTALLED_EXE`, `RK_RUN_AS_PERSON`); recursive deletes unmake folder links first; adjacent legacy uninstall entries are all removed. The engine host script reads, copies and removes the old account's state only as that account. A release fails when a system named in `releasePolicy.qa.installKind` has no development target. A skill whose effects are written on one line is no longer marked as phone-capable, and a list of effects or host requirements that cannot be read stops the bundle. An upgraded Linux install keeps a link where the program was and clears the old program files. The engine host script finds state it cannot move before it stops anything. The uninstaller says when app data could not be deleted.
+- The content of this tree. rc.39 is published from the RightPass cut of main (bogusyogi/rightkit#2960), whose runtime budget classes and ownership manifest are its own tree's, so this tree cannot reuse that number.
+- Installer, server-script and release-policy fixes (audit r6-01..12), and catalog owners for `rightkit-stremio` and `rightkit-stream-server`. The entries for these fixes are below.
+- The release candidate's tree on top of rc.40: its runtime budget classes and ownership manifest (bogusyogi/rightkit#2960).
 
 ## 0.6.120-rc.45
 - `macPackage.helperApps`: a nested helper `.app` in the Mac app, signed inside out with its own entitlements; an app wildcard entitlement that reaches into a helper is refused. Never run on a Mac: try it before relying on it.
@@ -1293,12 +1299,10 @@ Fixes found on the 2026-11-03 Mac and Dell trace runs of 0.6.29; proved on the D
 
 ## 0.6.15
 
-
 - **`--no-broker` reaches the compile stage (rightkit#1326):** every child the gate starts under a `--no-broker` exception runs `rustright cargo|rustc|rustdoc` directly instead of through the installed client, so `right-release stage-sidecar` and the other compile steps no longer stop with "a root request cannot run inside a managed snapshot" (9401214a6).
 - 0.6.14 was published by the owner from 0e0784779 without npm provenance; 0.6.15 is published from GitHub with provenance (publish-npm-owner.yml).
 
 ## 0.6.14
-
 
 One release: the route probe and the carrier cutover.
 
@@ -1500,8 +1504,6 @@ Staged as 0.6.7: 0.6.5 is live and 0.6.6 publishes from `main` first, so these b
 - **Deterministic check first; the doctor refuses what the build refuses (rightkit#982; invariants P1, P12).** `rightkit-gate check` and `right-release check` run the app rules (G13–G21, moved verbatim from `scripts/preflight.mjs` into `app-check.mjs`, shipped in the package) on committed files only: no install, compile, broker or network. Every command that builds, packages, signs, uploads or runs tests (16 commit-mode, 5 worktree-mode; the README lists them) refuses to start on an unlisted finding, and no flag skips it. An app's `.rightkit/app-check-baseline.json` entry needs `issue`, `added` and a `sunset` at most 90 days after `added`; the central file's shape is refused in an app file. Admission (`admission.mjs`: files, host and network rows) runs in the doctor by default (`--inspect` lists findings as information, `--strict` makes NOT RUN host rows blocking, `--admission` stays as a no-op alias) and at the start of `build` before any lock, install, registry resolution or slot; `--dry-run` equals admission. `refusals.json` classifies 331 refusal sites with 0 build-only, and `doctor-parity.test.mjs` holds the ratchet and runs the parity cases that prove the doctor and the build print the same text. `ReleaseRefusal` collects every package-contract and hosted-workflow finding in one run; one stale RightKit pin is one blocking problem (dependent checks print as not run). The pre-push hook runs the check before the gate; `install-hook` writes it and `right-release hooks install` aliases it. A declared lint or typecheck is held to the build's own absolute limit, never the 60 s version-probe cap.
 
 - **The class A rustfmt scan passes on a full run (rightkit#915).** With no last-green baseline the shared CI scans every tracked file, and two kinds of file could never pass, so no full native run went green and none ever recorded the baseline that would end full runs. A patched `vendor/` file keeps upstream formatting while its bytes match a reviewed `patched` record in `vendor/upstream-files.json` (`base`: the upstream file's sha256; `sha256`: the patched bytes; `note`: the `vendor/` file describing the patch); an incomplete record, a record outside `vendor/`, or any later edit puts it back under rustfmt. Generated Rust (bindgen output, or rustfmt's `@generated` marker in the first five lines) is not rustfmt-checked. `vendor/upstream-files.json` now records the 15 verbatim `tauri-runtime-wry` 2.12.2 sources (checked against the published crate) and its patched `src/lib.rs`. Tests: 73/73 in `deterministic-scans.test.mjs`; a full-tree plan's `rustfmt:2021` (1,834 files) and `rustfmt:2024` (13 files) rows pass.
-
-
 
 ## 0.6.4 (2026-10-24, npm; publish run 40070329055)
 

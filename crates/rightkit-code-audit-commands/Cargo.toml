@@ -7,7 +7,7 @@ description = "Code audit command logic (audit, assurance, coverage, minimize, r
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "data/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [lib]
 name = "rightkit_code_audit_commands"
@@ -16,7 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 clap = { version = "4.6.7", features = ["derive"] }
 hex = { version = "0.4.3" }
-rightkit-code-audit-engine = { version = "0.2.0", path = "../rightkit-code-audit-engine" }
+rightkit-code-audit-engine = { version = "0.2.2", path = "../rightkit-code-audit-engine" }
 rightkit-code-audit-provider-sdk = { version = "0.1.0", path = "../rightkit-code-audit-provider-sdk" }
 rightkit-evidence-application = { version = "0.3.0", path = "../rightkit-evidence-application" }
 rightkit-evidence-commands = { version = "0.3.0", path = "../rightkit-evidence-commands" }
@@ -24,9 +24,9 @@ rightkit-evidence-contracts = { version = "0.1.0", path = "../rightkit-evidence-
 rightkit-evidence-effects = { version = "0.1.0", path = "../rightkit-evidence-effects" }
 rightkit-evidence-report = { version = "0.1.0", path = "../rightkit-evidence-report" }
 rightkit-policy-rules = { version = "0.1.0", path = "../rightkit-policy-rules" }
-rightkit-review = { version = "0.6.0", path = "../rightkit-review", features = ["code", "minimize"] }
+rightkit-review = { version = "0.6.2", path = "../rightkit-review", features = ["code", "minimize"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 sha2 = { version = "0.11" }
-tokio = { version = "1.54.1", features = ["full"] }
+tokio = { workspace = true }
 tokio-util = { version = "0.7.20", features = ["rt"] }

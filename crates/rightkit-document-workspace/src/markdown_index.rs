@@ -53,7 +53,8 @@ pub fn index_markdown_folder(
         .max_depth(if recursive { MAX_DEPTH } else { 1 })
         .follow_links(false)
         .into_iter()
-        .filter_entry(|e| !(e.file_type().is_dir() && is_skipped_dir(e.path())));
+        // The folder the person opened is read whatever its name; the rule is for what is inside.
+        .filter_entry(|e| e.depth() == 0 || !(e.file_type().is_dir() && is_skipped_dir(e.path())));
 
     for entry in walker {
         let entry =
@@ -188,5 +189,17 @@ mod tests {
         rel.sort();
         assert_eq!(rel, ["a.md", "notes/b.markdown"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_named_like_a_build_folder_can_itself_be_opened() {
+        let dir = std::env::temp_dir()
+            .join(format!("rightkit-docws-mdroot-{}", std::process::id()))
+            .join("build");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.md"), "# Alpha").unwrap();
+        let found = index_markdown_folder(&dir.join("a.md"), false).unwrap();
+        assert_eq!(found.files.len(), 1);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

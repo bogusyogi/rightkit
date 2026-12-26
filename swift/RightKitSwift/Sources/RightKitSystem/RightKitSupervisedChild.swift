@@ -1,6 +1,7 @@
 import Foundation
 
 #if os(macOS)
+import AppKit
 import Darwin
 
 /// How often and how fast a crashing child is restarted.
@@ -272,6 +273,22 @@ public final class RightKitSupervisedChild {
         let pid = process.processIdentifier
         intentionalStops.insert(pid)
         RightKitProcesses.stop([pid], grace: grace)
+    }
+
+    /// ``terminate(grace:)``, then stops this process's other children with `executableSuffix` and asks
+    /// every remaining copy of the app `bundleIdentifier` to quit.
+    public func terminateEveryCopy(executableSuffix: String, bundleIdentifier: String) {
+        let me = getpid()
+        var pids = RightKitProcesses.processes(withExecutableSuffix: executableSuffix)
+            .filter { $0.parentPID == me }.map(\.pid)
+        let spawned = processIdentifier
+        terminate()
+        pids.removeAll { $0 == spawned }
+        if !pids.isEmpty { RightKitProcesses.stop(pids) }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+        where !app.isTerminated && !pids.contains(app.processIdentifier) && app.processIdentifier != spawned {
+            app.terminate()
+        }
     }
 
     private func publish() {

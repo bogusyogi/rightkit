@@ -38,7 +38,7 @@ pub(crate) fn load(index: usize, bytes: &[u8]) -> Result<Document, MergeError> {
         index,
         message: e.to_string(),
     })?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(MergeError::Encrypted(index));
     }
     Ok(doc)

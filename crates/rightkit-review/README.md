@@ -64,6 +64,7 @@ Run it with `RuleSet::evaluate_with` or `run_repair_loop_with`. Kind names start
 
 ## Cargo features
 
+- `engine-commands` (off by default): `render_qa::cmd`, the engine methods `qa.run`, `qa.list` and `package.build`; the application passes `render_qa::cmd::QaHost`. Includes `render-qa`.
 - `phone` (off by default): the phone review and pause surface, `phone::PhoneSurface`, `TokenRegistry` and the `ReviewHost` trait (rightkit#1489). It serves `GET /review/api/jobs`, `POST /review/api/jobs/{id}/approve|reject|resolve|pause` and `POST /review/api/account/pause` on a `rightkit-daemon-remote` host (feature `remote`; the daemon host was `rightkit-daemon`'s `remote` feature until rightkit-daemon 0.7.0). Tokens are per device and bound to one account, stored as HMAC-SHA256 and verified in constant time; stale revisions, wrong job states and autonomous pairings answer `409`; failed authentication is rate limited. See the module docs for the wire contract.
 - The other features (`code`, `minimize`, `render-qa`) are described in the manifest.
 
@@ -182,3 +183,14 @@ measurements, malformed policies, Unicode captions & timestamp overflow.
 ## Final-render QA (feature `render-qa`)
 
 `rightkit_review::render_qa` probes a rendered file, writes a report and receipt into the project, and packages the render for social platforms only when its QA verifies. Tests that need ffmpeg read `RIGHTKIT_FFMPEG` and `RIGHTKIT_FFPROBE` and print `SKIP` when they are unset.
+
+Receipts are unkeyed, so `package_render` does not rely on their verdict: it runs the gate's measurements again on the render, under the current preset thresholds, and refuses a failure or a report whose file size, video size, duration, frame rate, codecs or streams differ from the render.
+
+Known limits:
+- `speech.retranscription` needs the speech engine and the kept words, so it is not run again. Every report must name it, but nothing outside the report records that it was asked for, so a forged report can claim it passed or was not requested, including over a real failure.
+- The intended duration comes from `<render>.render.json`, itself a project file, so a forged record can state the length of a truncated render. Without a record, packaging expects the project's main timeline length, so a variant, short or clip export needs its record, as does packaging again from an earlier package's copy of one; a project that cannot be read refuses every render without a record. The intended frame rate is not re-checked.
+- Allowed black, freeze and silence windows passed to `qa_gate` are not recorded, so packaging judges without them.
+- The critic runs again only where its binary is installed.
+- The packaged report and receipt are the stored ones; their evidence values are not compared with the new measurements.
+- `verify_package` has no ffmpeg: it checks files against each other and measures nothing, so a forged package folder can pass it. `requalify_package` measures again.
+- Only packaging measures again. `verify_receipt` and callers that reuse a stored verdict do not.

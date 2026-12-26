@@ -522,6 +522,25 @@ fn keep_background_tracker(session_id: &str, tracker: BackgroundTracker) {
         .push(tracker);
 }
 
+/// Per session, the files that had changed when a command tracked between turns exited. Only the
+/// names are kept: the command's workspace manifest (up to `MANIFEST_MAX_TOTAL_BYTES`) is dropped
+/// with its tracker.
+#[cfg(feature = "host")]
+fn exited_changes() -> std::sync::MutexGuard<
+    'static,
+    std::collections::HashMap<String, std::collections::BTreeSet<std::path::PathBuf>>,
+> {
+    static EXITED: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, std::collections::BTreeSet<std::path::PathBuf>>,
+        >,
+    > = std::sync::OnceLock::new();
+    EXITED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(feature = "host")]
 #[derive(Default)]
 struct Turns {
@@ -571,6 +590,19 @@ async fn scan_since(
 async fn settle_background_tracker(session_id: &str, shell_id: Option<&str>, turn_over: bool) {
     for mut tracker in take_background_trackers(session_id, shell_id) {
         if tracker.between_turns {
+            if !tracker.still_running() {
+                if let Some(now) = scan_since(&tracker.workspace, &tracker.before).await {
+                    let changed = tracker.before.changes_to(&now);
+                    if !changed.is_empty() {
+                        exited_changes()
+                            .entry(session_id.to_string())
+                            .or_default()
+                            .extend(changed);
+                    }
+                    tracker.settled.notify_one();
+                    continue;
+                }
+            }
             keep_background_tracker(session_id, tracker);
             continue;
         }
@@ -739,6 +771,7 @@ pub async fn begin_turn_file_tracking(session_id: &str, turn: u64) {
 
 #[cfg(feature = "host")]
 async fn restart_background_trackers(session_id: &str) {
+    exited_changes().remove(session_id);
     for mut tracker in take_background_trackers(session_id, None) {
         if !tracker.still_running() {
             tracker.settled.notify_one();
@@ -768,7 +801,10 @@ pub async fn background_changes_since_turn(session_id: &str) -> Vec<std::path::P
         .filter(|tracker| tracker.between_turns)
         .map(|tracker| (tracker.workspace.clone(), tracker.before.clone()))
         .collect();
-    let mut changed = std::collections::BTreeSet::new();
+    let mut changed = exited_changes()
+        .get(session_id)
+        .cloned()
+        .unwrap_or_default();
     for (workspace, before) in states {
         if let Some(now) = scan_since(&workspace, &before).await {
             changed.extend(before.changes_to(&now));
@@ -783,6 +819,7 @@ pub async fn background_changes_since_turn(session_id: &str) -> Vec<std::path::P
 pub async fn rebase_background_file_tracking(session_id: &str) {
     let turn = turn_running(session_id);
     let _order = turn.lock().await;
+    exited_changes().remove(session_id);
     for mut tracker in take_background_trackers(session_id, None) {
         if let Some(now) = scan_since(&tracker.workspace, &tracker.before).await {
             tracker.before = now;
@@ -1213,5 +1250,38 @@ mod change_record_tests {
             "edited by hand"
         );
         take_background_trackers("between-turns", None);
+    }
+
+    #[cfg(feature = "host")]
+    #[tokio::test]
+    async fn a_command_that_exits_between_turns_leaves_names_and_no_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let session = "exited-between-turns";
+        std::fs::write(root.join("a.txt"), "one").unwrap();
+        let before = std::sync::Arc::new(WorkspaceManifest::take(root));
+        let manifest = std::sync::Arc::downgrade(&before);
+        keep_background_tracker(
+            session,
+            BackgroundTracker {
+                // Not in the store, so it reads as exited.
+                shell_id: "none".into(),
+                workspace: root.to_path_buf(),
+                before,
+                store: Default::default(),
+                settled: Default::default(),
+                between_turns: true,
+            },
+        );
+        std::fs::write(root.join("a.txt"), "written by the command").unwrap();
+        // What the watcher does when the command ends.
+        settle_background_tracker(session, Some("none"), false).await;
+        assert!(manifest.upgrade().is_none());
+        assert_eq!(
+            background_changes_since_turn(session).await,
+            vec![root.join("a.txt")]
+        );
+        begin_turn_file_tracking(session, new_file_tracking_turn()).await;
+        assert!(background_changes_since_turn(session).await.is_empty());
     }
 }

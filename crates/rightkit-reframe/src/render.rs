@@ -6,14 +6,14 @@ use crate::media::{blake3_file, probe, run_error, Tools};
 use crate::plan::{PlanMode, ReframePlan};
 use rightkit_ffmpeg::runner::run_capture_with;
 use rightkit_ffmpeg::{CancellationToken, FfmpegCommand, RunOptions};
-use rightkit_fs::{atomic_write, publish_file};
+use rightkit_fs::{atomic_write, publish_file, sweep_owned_temps, OwnedTemp};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 pub const RECEIPT_SCHEMA: &str = "cutright.reframe.render-receipt.v1";
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// Label of this crate's temps, so that the sweep never takes another writer's.
+const TEMP_OWNER: &str = "rightkit-reframe:render";
 
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -129,6 +129,22 @@ pub fn command_file_text(cmds: &[(f64, u32, u32)]) -> String {
     s
 }
 
+/// The `sendcmd` file name. It is written into the filter graph unescaped, so every
+/// character of the output stem that could end or extend a filter is replaced.
+fn command_file_name(stem: &str) -> String {
+    let safe: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{safe}.reframe.cmd")
+}
+
 /// The video filter chain (`sendcmd` only when the path actually moves).
 pub fn filter_chain(plan: &ReframePlan, cmd_file_name: Option<&str>, x0: u32, y0: u32) -> String {
     let mut chain = Vec::new();
@@ -208,7 +224,7 @@ pub fn render(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     std::fs::create_dir_all(&dir)?;
-    rightkit_fs::sweep_stale_temps(&dir, Duration::ZERO).map_err(std::io::Error::from)?;
+    sweep_owned_temps(&dir, TEMP_OWNER).map_err(std::io::Error::from)?;
     let stem = out
         .file_stem()
         .and_then(|s| s.to_str())
@@ -223,18 +239,13 @@ pub fn render(
         "m4v" => "mp4",
         ext => ext,
     };
-    let leaf = out
-        .file_name()
-        .ok_or_else(|| ReframeError::Invalid("output needs a file name".into()))?;
-    let mut temp_name = std::ffi::OsString::from(".");
-    temp_name.push(leaf);
-    temp_name.push(format!(
-        ".rktmp-{}-{}-0",
-        std::process::id(),
-        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let part = dir.join(temp_name);
-    let cmd_name = format!("{stem}.reframe.cmd");
+    if out.file_name().is_none() {
+        return Err(ReframeError::Invalid("output needs a file name".into()));
+    }
+    // Dropping it removes what was not published.
+    let temp = OwnedTemp::create(out, TEMP_OWNER).map_err(std::io::Error::from)?;
+    let part = temp.path().to_path_buf();
+    let cmd_name = command_file_name(stem);
     let cmd_path = dir.join(&cmd_name);
 
     let cmds = crop_commands(plan, fps);
@@ -405,5 +416,18 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ReframeError::NotApproved(_)), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod command_file_tests {
+    use super::command_file_name;
+
+    #[test]
+    fn an_output_name_cannot_add_a_filter() {
+        assert_eq!(
+            command_file_name("a,hflip;[x]='b':c"),
+            "a_hflip__x___b__c.reframe.cmd"
+        );
     }
 }

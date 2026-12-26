@@ -211,28 +211,15 @@ pub fn hashtag_count(text: &str) -> usize {
     count
 }
 
-/// True for a plain `https://` URL with a host, no user info, no spaces or control characters.
-fn plain_https_url(url: &str, longest: usize) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    url.len() <= longest
-        && !authority.is_empty()
-        && !authority.contains('@')
-        && !url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-}
-
-/// The host of a plain `https://` URL, lowercase, without user info (already refused) or port.
-fn host_of(url: &str) -> &str {
-    let rest = url.strip_prefix("https://").unwrap_or(url);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.starts_with('[') {
-        return authority;
+/// The host of a plain `https://` URL of at most `longest` characters, as the client reads it
+/// (lowercase, no brackets, one trailing dot removed). `None` for userinfo, spaces, control
+/// characters, backslashes or a host that cannot be read one way.
+fn media_host(url: &str, longest: usize) -> Option<String> {
+    if !url.starts_with("https://") || url.len() > longest {
+        return None;
     }
-    authority.split(':').next().unwrap_or("")
+    let target = rightkit_http::parse_url_target(url).ok()?;
+    (!target.has_userinfo()).then(|| target.host().to_string())
 }
 
 /// True when `host` cannot be a public media host: `localhost` and its subdomains, `.local` and `.internal`
@@ -240,13 +227,13 @@ fn host_of(url: &str) -> &str {
 /// and an IPv6 literal. Meta must be able to fetch the URL, so these can never work; they are refused before
 /// any request. `.test` is NOT refused: the mock platform's media host is `media.mock.test`.
 fn private_host(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
     host == "localhost"
         || host.ends_with(".localhost")
         || host.ends_with(".local")
         || host.ends_with(".internal")
-        || host.starts_with('[')
-        || rightkit_http::parse_host_ip(&host).is_some()
+        // An IPv6 literal; the reader gives it without brackets.
+        || host.contains(':')
+        || rightkit_http::parse_host_ip(host).is_some()
 }
 
 /// The media URL checks that need no request (#153): a plain `https` URL with a host (no user info, spaces or
@@ -254,12 +241,12 @@ fn private_host(host: &str) -> bool {
 /// The reachability check (a HEAD or ranged GET of the URL before the container create) and the object-storage
 /// upload that produces the URL are NOT done here: they need the HTTP client (machine.rs, http.rs).
 pub fn check_media_url(url: &str) -> Result<(), String> {
-    if !plain_https_url(url, MAX_MEDIA_URL) {
+    let Some(host) = media_host(url, MAX_MEDIA_URL) else {
         return Err(format!(
             "media URL must be a public https:// URL with a host, no user info and no spaces (at most {MAX_MEDIA_URL} characters)"
         ));
-    }
-    if private_host(host_of(url)) {
+    };
+    if private_host(&host) {
         return Err(
             "media URL host is a local, internal or address-literal host that Instagram cannot fetch; use a public host name"
                 .to_string(),
@@ -735,6 +722,16 @@ mod tests {
             "https://127.0.0.1/a.mp4",
             "https://10.0.0.5:8443/a.mp4",
             "https://[::1]/a.mp4",
+            "https://localhost./a.mp4",
+            "https://printer.local./a.mp4",
+            "https://%6Cocalhost/a.mp4",
+            "https://ｌｏｃａｌｈｏｓｔ/a.mp4",
+            "https://cdn.example.com@127.0.0.1/a.mp4",
+            "https://cdn.example.com\\@127.0.0.1/a.mp4",
+            "https://127.1/a.mp4",
+            "https://cdn.example.com:99999/a.mp4",
+            "https:cdn.example.com/a.mp4",
+            "https:///cdn.example.com/a.mp4",
         ] {
             assert!(check_media_url(bad).is_err(), "{bad:?}");
             assert!(

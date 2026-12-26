@@ -17,7 +17,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 rightkit-agent-engine-protocol = {version = "0.5.0", path = "../rightkit-agent-engine-protocol"}
-rightkit-agent-policy = {version = "0.2.0", path = "../rightkit-agent-policy"}
+rightkit-agent-policy = {version = "0.2.6", path = "../rightkit-agent-policy"}
 rightkit-agent-engine-core = {version = "0.3.0", path = "../rightkit-agent-engine-core", default-features = false}
 rightkit-agent-coding-tools = { version = "0.3.0", path = "../rightkit-agent-coding-tools" }
 rightkit-llm = {version = "0.9.0", path = "../rightkit-llm", features = ["agent_providers"]}
@@ -31,11 +31,11 @@ rightkit-agent-orchestration = {version = "0.2.0", path = "../rightkit-agent-orc
 async-trait = {version = "0.1"}
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1"}
-tokio = {version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"]}
+tokio = { workspace = true }
 url = {version = "2"}
 git2 = {version = "0.21.0", default-features = false, features = ["vendored-libgit2"]}
 rightkit-http = {version = "0.4.0", default-features = false, features = ["async"], path = "../rightkit-http"}
-rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction"], path = "../rightkit-fs"}
+rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs"}
 rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto"}
 rightkit-job-queue = {version = "0.6.0", default-features = false, path = "../rightkit-job-queue"}
 wuff = {version = "0.2.9"}

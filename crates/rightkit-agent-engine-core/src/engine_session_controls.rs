@@ -457,6 +457,28 @@ impl SessionEngine {
         self.context_tool_dispatcher = Some(dispatcher);
     }
 
+    /// The attached question broker, giving up as soon as the turn is stopped.
+    pub(in crate::engine) fn stoppable_questioner(
+        &self,
+    ) -> Option<Arc<dyn rightkit_agent_coding_tools::UserQuestioner>> {
+        let inner = self.questioner.clone()?;
+        Some(Arc::new(StoppableQuestioner {
+            inner,
+            interrupt: self.interrupt_rx.clone(),
+        }))
+    }
+
+    /// The attached plan broker, giving up as soon as the turn is stopped.
+    pub(in crate::engine) fn stoppable_plan_exit(
+        &self,
+    ) -> Option<Arc<dyn rightkit_agent_coding_tools::PlanExit>> {
+        let inner = self.plan_exit.clone()?;
+        Some(Arc::new(StoppablePlanExit {
+            inner,
+            interrupt: self.interrupt_rx.clone(),
+        }))
+    }
+
     /// Attach a plan-exit callback used by the `exit_plan_mode` tool.
     pub fn set_plan_exit(&mut self, plan_exit: Arc<dyn rightkit_agent_coding_tools::PlanExit>) {
         self.plan_exit = Some(plan_exit);
@@ -781,7 +803,8 @@ impl SessionEngine {
     }
 
     /// Tell `FileChanged` hooks about each file this reply's own tool calls changed. Edits made
-    /// outside the agent's tools are not seen: the engine runs no file watcher.
+    /// outside the agent's tools are not seen: the engine runs no file watcher. A stop is checked before
+    /// each file's hooks start; those already running are left to end.
     pub(super) async fn run_file_changed_hooks(
         &mut self,
         turn_results: &std::collections::HashMap<String, rightkit_agent_coding_tools::ToolResult>,
@@ -795,6 +818,10 @@ impl SessionEngine {
             .map(|mutation| mutation.path.display().to_string())
             .collect();
         for path in paths {
+            if self.interrupt_is_pending() {
+                self.note_skipped_hook("FileChanged", None);
+                break;
+            }
             self.run_lifecycle_hooks("FileChanged", &[("RIGHTKIT_HOOK_FILE", path)])
                 .await;
         }
@@ -966,7 +993,7 @@ impl SessionEngine {
     /// Reads the last logged post-call envelope; falls back to the
     /// UsageAccount estimate only before the first completed call of the
     /// session.
-    fn pressure_meter_tokens(&self) -> u64 {
+    pub(super) fn pressure_meter_tokens(&self) -> u64 {
         let guard = envelope_ledger()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1585,8 +1612,8 @@ impl SessionEngine {
                 // The failed summary request is still billable, but it did not
                 // replace the full model-facing context.
                 self.usage.context_tokens = previous_context_tokens;
-                if let Some(usage) = compaction_usage {
-                    self.emit_compaction_usage(usage);
+                if compaction_usage.is_some() {
+                    self.emit_compaction_usage();
                 }
                 // Mechanism 6 (breaker), CR-17: route the failure through the
                 // SAME persistent breaker every attempt for this session
@@ -1634,8 +1661,8 @@ impl SessionEngine {
             ));
             if !compaction_reduces_tokens(tokens_before, tokens_after_estimate) {
                 self.usage.context_tokens = previous_context_tokens;
-                if let Some(usage) = compaction_usage {
-                    self.emit_compaction_usage(usage);
+                if compaction_usage.is_some() {
+                    self.emit_compaction_usage();
                 }
                 crate::compactor::note_attempt_failed_with_class(
                     &self.session_id,
@@ -1765,8 +1792,8 @@ impl SessionEngine {
                 Err(error) => {
                     record_external_failure(error.class, &snapshot);
                     self.usage.context_tokens = previous_context_tokens;
-                    if let Some(usage) = compaction_usage {
-                        self.emit_compaction_usage(usage);
+                    if compaction_usage.is_some() {
+                        self.emit_compaction_usage();
                     }
                     return Err(EngineError::Compaction(format!(
                         "pre-compaction transcript archive failed; context retained: {error}"
@@ -1779,8 +1806,8 @@ impl SessionEngine {
                 &snapshot,
             );
             self.usage.context_tokens = previous_context_tokens;
-            if let Some(usage) = compaction_usage {
-                self.emit_compaction_usage(usage);
+            if compaction_usage.is_some() {
+                self.emit_compaction_usage();
             }
             return Err(EngineError::Compaction(
                 "pre-compaction transcript archive unavailable; context retained".into(),
@@ -1853,8 +1880,8 @@ impl SessionEngine {
         // usage. Until then, avoid immediately retriggering the same summary.
         self.usage.context_tokens = tokens_after;
         self.reset_pressure_from_rebuilt_context(tokens_after);
-        if let Some(usage) = compaction_usage {
-            self.emit_compaction_usage(usage);
+        if compaction_usage.is_some() {
+            self.emit_compaction_usage();
         }
         Ok(CompactionOutcome {
             compacted: true,
@@ -2046,14 +2073,15 @@ impl SessionEngine {
         });
     }
 
-    fn emit_compaction_usage(&mut self, usage: crate::compactor::CompactionUsage) {
+    pub(super) fn emit_compaction_usage(&mut self) {
         let sid = self.session_id.clone();
         self.emit(|seq| ProtocolEvent::UsageUpdated {
             session_id: sid,
             seq,
             created_at: now_iso(),
-            prompt_tokens: usage.prompt_tokens as i32,
-            completion_tokens: usage.completion_tokens as i32,
+            // Session totals, as in every `UsageUpdated`; the summary call is already in them.
+            prompt_tokens: self.usage.prompt_tokens.min(i32::MAX as u64) as i32,
+            completion_tokens: self.usage.completion_tokens.min(i32::MAX as u64) as i32,
             cost_usd: self.usage.cost_usd,
             context_tokens: self.usage.context_tokens as i32,
             context_percent: self.usage.context_percent(0),
@@ -2145,7 +2173,9 @@ impl SessionEngine {
     /// Remove the last user message and everything after it from the transcript.
     /// Returns the text of the removed message, or None if there was nothing to rewind.
     pub fn trim_before_last_user(&mut self) -> Option<String> {
-        self.transcript.trim_before_last_user()
+        let removed = self.transcript.trim_before_last_user()?;
+        self.forget_rewound_context();
+        Some(removed)
     }
 
     /// Rewind to an earlier user prompt: drop it and everything after it from
@@ -2155,8 +2185,11 @@ impl SessionEngine {
         matches: impl Fn(&str) -> bool,
         nth_from_end: usize,
     ) -> Option<String> {
-        self.transcript
-            .trim_before_user_matching(matches, nth_from_end)
+        let removed = self
+            .transcript
+            .trim_before_user_matching(matches, nth_from_end)?;
+        self.forget_rewound_context();
+        Some(removed)
     }
 
     /// Rewind that keeps what it removed: the chosen prompt and everything
@@ -2166,13 +2199,33 @@ impl SessionEngine {
         matches: impl Fn(&str) -> bool,
         nth_from_end: usize,
     ) -> Option<Vec<TranscriptMessage>> {
-        self.transcript
-            .take_tail_from_user_matching(matches, nth_from_end)
+        let removed = self
+            .transcript
+            .take_tail_from_user_matching(matches, nth_from_end)?;
+        self.forget_rewound_context();
+        Some(removed)
     }
 
     /// Put back messages a rewind removed (redo).
     pub fn restore_messages(&mut self, messages: Vec<TranscriptMessage>) {
         self.transcript.extend_messages(messages);
+        self.forget_rewound_context();
+    }
+
+    /// After a rewind or redo, what was read and how full the context is no longer describe
+    /// what the model sees.
+    fn forget_rewound_context(&mut self) {
+        self.read_cache.clear();
+        // An inline image costs its image tokens, not its base64 read as text.
+        let messages = self.transcript.messages();
+        let text = crate::compactor::estimate_transcript_tokens(
+            &crate::image_eviction::without_inline_image_payloads(messages),
+        );
+        let images = crate::image_eviction::inline_image_count(messages)
+            .saturating_mul(crate::compaction_policy::IMAGE_TOKEN_COST);
+        let tokens = u64::from(text).saturating_add(images);
+        self.usage.context_tokens = tokens;
+        self.reset_pressure_from_rebuilt_context(tokens);
     }
 
     pub(super) fn emit(&self, make: impl FnOnce(i64) -> ProtocolEvent) {
@@ -2248,5 +2301,94 @@ struct ClearCompactionInstructions(Arc<dyn crate::compactor::FallibleSummarizer>
 impl Drop for ClearCompactionInstructions {
     fn drop(&mut self) {
         self.0.set_instructions(None);
+    }
+}
+
+/// `wait`'s answer, or nothing once the turn is stopped. A wait that watches the stop itself is read
+/// first, so it can clean up after itself.
+pub(in crate::engine) async fn until_stopped<F: std::future::Future>(
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+    wait: F,
+) -> Option<F::Output> {
+    let stopped = async move {
+        match interrupt {
+            Some(rx) => crate::engine::engine_loop::wait_for_interrupt_signal(rx).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        answer = wait => Some(answer),
+        () = stopped => None,
+    }
+}
+
+struct StoppableQuestioner {
+    inner: Arc<dyn rightkit_agent_coding_tools::UserQuestioner>,
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+impl rightkit_agent_coding_tools::UserQuestioner for StoppableQuestioner {
+    fn supports_sandbox_grants(&self) -> bool {
+        self.inner.supports_sandbox_grants()
+    }
+
+    fn ask(
+        &self,
+        questions: serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>,
+    > {
+        let answer = self.inner.ask(questions);
+        let interrupt = self.interrupt.clone();
+        Box::pin(async move {
+            until_stopped(interrupt, answer)
+                .await
+                .unwrap_or_else(|| Err("question cancelled: turn interrupted".to_string()))
+        })
+    }
+}
+
+struct StoppablePlanExit {
+    inner: Arc<dyn rightkit_agent_coding_tools::PlanExit>,
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+impl rightkit_agent_coding_tools::PlanExit for StoppablePlanExit {
+    fn present(
+        &self,
+        plan: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, String>> + Send>> {
+        let decision = self.inner.present(plan);
+        let interrupt = self.interrupt.clone();
+        Box::pin(async move {
+            until_stopped(interrupt, decision)
+                .await
+                .unwrap_or_else(|| Err("plan approval cancelled: turn interrupted".to_string()))
+        })
+    }
+
+    fn take_context_reset(&self) -> Option<String> {
+        self.inner.take_context_reset()
+    }
+
+    fn context_reset_pending(&self) -> bool {
+        self.inner.context_reset_pending()
+    }
+}
+
+/// `work`, unless the turn is stopped first: then it is dropped, and never polled when the stop was
+/// already there, so it starts nothing.
+pub(in crate::engine) async fn unless_stopped<F: std::future::Future>(
+    interrupt: Option<tokio::sync::watch::Receiver<bool>>,
+    work: F,
+) -> Option<F::Output> {
+    let Some(rx) = interrupt else {
+        return Some(work.await);
+    };
+    tokio::select! {
+        biased;
+        () = crate::engine::engine_loop::wait_for_interrupt_signal(rx) => None,
+        output = work => Some(output),
     }
 }

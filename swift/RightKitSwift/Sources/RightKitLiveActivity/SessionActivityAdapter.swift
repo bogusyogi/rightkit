@@ -1,73 +1,9 @@
 // One conversation as a Live Activity source. The host maps its transcript to a status and supplies
 // the bot and the wording.
-#if canImport(ActivityKit) && os(iOS)
-import Combine
-import Foundation
-
 public enum SessionActivityStatus: Equatable, Sendable {
-    case waiting(requestId: String, title: String, detail: String, options: [String], isPermission: Bool)
+    case waiting(requestId: String, title: String, detail: String, options: [String], refusal: String?, isPermission: Bool)
     case working(line: String)
     case idle
-}
-
-@MainActor
-public final class SessionActivityAdapter: AgentActivityEventAdapter {
-    public let sessionID: String
-    private let responder: @MainActor (String, String) async -> Void
-    private let subject = CurrentValueSubject<AgentActivityState, Never>(.init())
-
-    public init(
-        sessionID: String,
-        responder: @escaping @MainActor (String, String) async -> Void
-    ) {
-        self.sessionID = sessionID
-        self.responder = responder
-    }
-
-    public var liveActivityState: AnyPublisher<AgentActivityState, Never> {
-        subject.eraseToAnyPublisher()
-    }
-
-    public func publish(_ status: SessionActivityStatus, bot: AgentActivityBot) {
-        switch status {
-        case let .waiting(requestId, title, detail, options, isPermission):
-            subject.send(.init(updates: [.init(
-                bot: bot,
-                kind: .needsYou,
-                line: detail.isEmpty ? title : detail,
-                card: .init(
-                    isPending: true,
-                    requestId: requestId,
-                    options: options,
-                    isPermission: isPermission,
-                    title: title
-                )
-            )]))
-        case let .working(line):
-            subject.send(.init(updates: [.init(
-                bot: bot,
-                kind: .working,
-                line: line
-            )]))
-        case .idle:
-            subject.send(.init())
-        }
-    }
-
-    public func answer(
-        threadId: String,
-        requestId: String,
-        choice: String,
-        isPermission: Bool
-    ) async {
-        guard threadId == sessionID else { return }
-        await responder(requestId, choice)
-    }
-
-    /// Clears this source's activity.
-    public func end() {
-        subject.send(.init())
-    }
 }
 
 /// What a waiting conversation is asking for.
@@ -97,19 +33,85 @@ extension SessionActivityStatus {
         requestID: String, title: String, detail: String,
         request: SessionActivityRequest, labels: SessionActivityLabels
     ) -> Self {
-        let options: [String]
+        let refusal: String?
         switch request {
-        case .toolApproval: options = [labels.deny, labels.approve]
-        case .plan: options = [labels.reject, labels.approve]
-        case .question: options = []
+        case .toolApproval: refusal = labels.deny
+        case .plan: refusal = labels.reject
+        case .question: refusal = nil
         }
         return .waiting(
             requestId: requestID, title: title, detail: detail,
-            options: options, isPermission: request == .toolApproval)
+            options: refusal.map { [$0, labels.approve] } ?? [], refusal: refusal,
+            isPermission: request == .toolApproval)
     }
 
     public static func busy(_ lastText: String?, labels: SessionActivityLabels) -> Self {
         .working(line: lastText ?? labels.working)
+    }
+}
+
+#if canImport(ActivityKit) && os(iOS)
+import Combine
+import Foundation
+
+@MainActor
+public final class SessionActivityAdapter: AgentActivityEventAdapter {
+    public let sessionID: String
+    private let responder: @MainActor (String, String) async -> Void
+    private let subject = CurrentValueSubject<AgentActivityState, Never>(.init())
+
+    public init(
+        sessionID: String,
+        responder: @escaping @MainActor (String, String) async -> Void
+    ) {
+        self.sessionID = sessionID
+        self.responder = responder
+    }
+
+    public var liveActivityState: AnyPublisher<AgentActivityState, Never> {
+        subject.eraseToAnyPublisher()
+    }
+
+    public func publish(_ status: SessionActivityStatus, bot: AgentActivityBot) {
+        switch status {
+        case let .waiting(requestId, title, detail, options, refusal, isPermission):
+            subject.send(.init(updates: [.init(
+                bot: bot,
+                kind: .needsYou,
+                line: detail.isEmpty ? title : detail,
+                card: .init(
+                    isPending: true,
+                    requestId: requestId,
+                    options: options,
+                    refusal: refusal,
+                    isPermission: isPermission,
+                    title: title
+                )
+            )]))
+        case let .working(line):
+            subject.send(.init(updates: [.init(
+                bot: bot,
+                kind: .working,
+                line: line
+            )]))
+        case .idle:
+            subject.send(.init())
+        }
+    }
+
+    public func answer(
+        threadId: String,
+        requestId: String,
+        choice: String,
+        isPermission: Bool
+    ) async {
+        guard threadId == sessionID else { return }
+        await responder(requestId, choice)
+    }
+
+    /// Clears this source's activity.
+    public func end() {
+        subject.send(.init())
     }
 }
 

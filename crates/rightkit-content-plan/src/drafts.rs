@@ -98,8 +98,9 @@ pub fn allowed_hosts(platform: &str) -> Option<&'static [&'static str]> {
 /// the only host the link names.
 pub fn https_host(url: &str) -> Result<String, Fail> {
     rightkit_social_analytics::links::public_https(url, "posted_url")?;
-    let authority = url[8..].split(['/', '?', '#']).next().unwrap_or("");
-    Ok(authority.to_ascii_lowercase())
+    rightkit_http::parse_url_target(url)
+        .map(|target| target.host().to_string())
+        .map_err(|why| ("bad_input", format!("posted_url cannot be read: {why}")))
 }
 
 /// The host check for a posted link. Returns `table` when the host is allowed, or `any_https` with a
@@ -181,5 +182,16 @@ mod tests {
         );
         assert_eq!(https_host("https://x.com/status/1").unwrap(), "x.com");
         assert!(https_host("http://x.com/").is_err());
+        for url in ["https://X.com./status/1", "https://x.com/a@evil.example"] {
+            assert_eq!(https_host(url).unwrap(), "x.com", "{url}");
+        }
+        for url in [
+            "https://x.com@evil.example/",
+            "https://x.com\\@evil.example/",
+            "https://x%2Ecom/",
+            "https:x.com/status/1",
+        ] {
+            assert!(https_host(url).is_err(), "{url}");
+        }
     }
 }

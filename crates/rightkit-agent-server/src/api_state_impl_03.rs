@@ -107,6 +107,9 @@ impl DaemonState {
         parent_session_id: Option<&str>,
         options: SessionRuntimeOptions,
     ) -> Arc<LiveSession> {
+        // A new session may take the id of a deleted one. (A dormant session is revived through
+        // another path, which does not lift the mark.)
+        lock_recover(&self.deleted_session_ids, "deleted_session_ids").remove(id);
         self.create_session_seeded_with_options(
             SessionIdentity {
                 id,

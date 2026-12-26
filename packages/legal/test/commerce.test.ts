@@ -12,7 +12,7 @@ function manifest(): LegalManifest {
     suite: "right-suite-desktop",
     appKey: "heardright",
     productName: "HeardRight",
-    licensor: "Damned Ventures LLC",
+    licensor: "Rotten Hand LLC, doing business as Orthic Labs",
     effectiveDate: "2026-07-16",
     acceptanceVersion: "heardright-2026-07-16-v1",
     documents: [

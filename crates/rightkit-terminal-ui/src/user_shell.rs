@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// Hard stop for a user command; the host awaits it, so it must be bounded.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the result waits for output after the shell itself has ended.
+const DRAIN: Duration = Duration::from_secs(2);
 /// Output kept per stream (tail wins: errors are usually last).
 const MAX_STREAM_BYTES: usize = 48 * 1024;
 /// Lines shown in the transcript; the model gets the same bounded text.
@@ -180,11 +182,15 @@ pub fn spawn(command: &str, cwd: &Path) -> ShellJob {
                         Err(_) => break None,
                     }
                 };
-                // A killed shell may leave grandchildren holding the pipes;
-                // do not wait on readers after a kill.
+                // Grandchildren can hold the pipes long after the shell ended (`sleep 30 &`):
+                // wait a moment for the rest of the output, and not at all after a kill.
                 if !timed_out && !cancelled {
-                    for reader in readers {
-                        let _ = reader.join();
+                    let ended = Instant::now();
+                    while readers.iter().any(|reader| !reader.is_finished())
+                        && ended.elapsed() < DRAIN
+                        && !cancel_flag.load(Ordering::SeqCst)
+                    {
+                        std::thread::sleep(Duration::from_millis(15));
                     }
                 }
                 let _ = tx.send((status.and_then(|s| s.code()), timed_out, cancelled));
@@ -372,6 +378,22 @@ pub fn frame_with_pending_context(prompt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_child_does_not_hold_the_result() {
+        let workspace = tempfile::tempdir().unwrap();
+        let job = spawn("echo started; sleep 30 &", workspace.path());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut finished = job.try_finish();
+        while finished.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            finished = job.try_finish();
+        }
+        let finished = finished.expect("the result within 5 s of the shell ending");
+        assert_eq!(finished.exit_code, Some(0));
+        assert!(finished.output.contains("started"), "{}", finished.output);
+    }
 
     #[test]
     fn parse_distinguishes_bang_and_double_bang() {

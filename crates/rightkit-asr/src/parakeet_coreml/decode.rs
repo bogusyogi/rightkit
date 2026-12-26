@@ -13,7 +13,9 @@
 use super::{CoreMlParakeet, ENCODER_DIM};
 use crate::error::{Error, Result};
 use crate::parakeet_core::policy::PruningMode;
-use crate::parakeet_core::tdt_beam::{force_time_advance, rank_top_k, rnnt_step, tdt_step, BeamHyp};
+use crate::parakeet_core::tdt_beam::{
+    carry_predictor_cache, force_time_advance, rank_top_k, rnnt_step, tdt_step, BeamHyp,
+};
 use crate::whisper::coreml::bridge::{ml_f16, ml_i32, read_f16};
 use objc2::rc::autoreleasepool;
 use std::collections::{BTreeMap, HashMap};
@@ -53,17 +55,6 @@ impl DecodeStats {
         self.forced_advances += other.forced_advances;
         self.predictor_cache_hits += other.predictor_cache_hits;
     }
-}
-
-/// Blank descendants retain the exact predictor output; any emission changes
-/// `last_tok`/state, so its cached projection is invalid.
-fn carry_predictor_cache(
-    enabled: bool,
-    parent_hits: usize,
-    child_hits: usize,
-    predictor: &Predictor,
-) -> Option<Predictor> {
-    (enabled && child_hits == parent_hits).then(|| predictor.clone())
 }
 
 fn nz(e: String) -> Error {

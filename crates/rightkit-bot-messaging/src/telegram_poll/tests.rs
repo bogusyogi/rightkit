@@ -46,6 +46,7 @@ struct FakeDaemonState {
     created_sessions: Arc<Mutex<Vec<Value>>>,
     recorded_bindings: Arc<Mutex<Vec<Value>>>,
     fanout_messages: Arc<Mutex<Vec<Value>>>,
+    interrupts: Arc<AtomicUsize>,
 }
 
 async fn spawn_router(router: Router) -> (u16, JoinHandle<()>) {
@@ -67,7 +68,7 @@ async fn fake_telegram_handler(
         state.polls.fetch_add(1, Ordering::SeqCst);
         if state
             .non_ok_polls_remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
                 if remaining > 0 {
                     Some(remaining - 1)
                 } else {
@@ -84,7 +85,7 @@ async fn fake_telegram_handler(
         }
         let result = if state
             .update_batches_remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
                 if remaining > 0 {
                     Some(remaining - 1)
                 } else {
@@ -184,6 +185,11 @@ async fn fake_daemon_handler(State(state): State<FakeDaemonState>, req: Request<
         .into_response();
     }
 
+    if method == Method::POST && path == "/sessions/telegram-default/interrupt" {
+        state.interrupts.fetch_add(1, Ordering::SeqCst);
+        return Json(serde_json::json!({ "ok": true })).into_response();
+    }
+
     if method == Method::GET && path == "/sessions/telegram-default/events/history" {
         return Json(Vec::<rightkit_agent_engine_protocol::ProtocolEvent>::new()).into_response();
     }
@@ -227,7 +233,7 @@ async fn long_poll_loop_submits_message_and_sends_reply_against_local_telegram_a
     for _ in 0..100 {
         let submitted = daemon.fanout_messages.lock().unwrap().len();
         let replies = telegram.sent_messages.lock().unwrap().len();
-        if submitted >= 2 && replies >= 2 {
+        if submitted >= 1 && replies >= 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -247,15 +253,12 @@ async fn long_poll_loop_submits_message_and_sends_reply_against_local_telegram_a
     assert_eq!(bindings[1]["sessionId"], "telegram-default");
 
     let fanout = daemon.fanout_messages.lock().unwrap().clone();
-    assert_eq!(fanout.len(), 2, "fanout: {fanout:?}");
+    assert_eq!(fanout.len(), 1, "fanout: {fanout:?}");
     assert_eq!(fanout[0]["text"], "hello from telegram");
     assert_eq!(fanout[0]["source"], "telegram-long-poll");
     assert_eq!(fanout[0]["targetKey"], "7001");
     assert_eq!(fanout[0]["sessionId"], "telegram-default");
-    assert_eq!(fanout[1]["text"], "/stop");
-    assert_eq!(fanout[1]["source"], "telegram-long-poll");
-    assert_eq!(fanout[1]["targetKey"], "7001");
-    assert_eq!(fanout[1]["sessionId"], "telegram-default");
+    assert_eq!(daemon.interrupts.load(Ordering::SeqCst), 1);
 
     let created = daemon.created_sessions.lock().unwrap().clone();
     assert_eq!(created.len(), 1, "created: {created:?}");
@@ -312,8 +315,7 @@ async fn long_poll_loop_recovers_after_transient_telegram_failure() {
     ));
 
     for _ in 0..100 {
-        let submitted = daemon.fanout_messages.lock().unwrap().len();
-        if submitted >= 2 {
+        if daemon.interrupts.load(Ordering::SeqCst) >= 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -328,10 +330,33 @@ async fn long_poll_loop_recovers_after_transient_telegram_failure() {
         "expected retry after transient failure"
     );
     let fanout = daemon.fanout_messages.lock().unwrap().clone();
-    assert_eq!(fanout.len(), 2, "fanout: {fanout:?}");
+    assert_eq!(fanout.len(), 1, "fanout: {fanout:?}");
+    assert_eq!(daemon.interrupts.load(Ordering::SeqCst), 1);
     let runtime = runtime_status.lock().unwrap().clone();
     assert!(runtime.last_success_at.is_some(), "runtime: {runtime:?}");
     assert_eq!(runtime.last_error, None);
     assert_eq!(runtime.consecutive_failures, 0);
     assert_eq!(runtime.next_retry_ms, None);
+}
+
+#[tokio::test]
+async fn a_chat_starts_following_at_the_end_of_the_history() {
+    let event = ProtocolEvent::RunFailed {
+        session_id: "s1".into(),
+        seq: 7,
+        created_at: "t".into(),
+        error: "old".into(),
+        kind: String::new(),
+        hint: String::new(),
+    };
+    let config = TelegramConfig {
+        bot_token: "t".into(),
+        allowed_users: vec![1],
+        default_session: "s1".into(),
+    };
+    let bot = TelegramBot::new(crate::StubDaemon::new().with_events(vec![event]), &config);
+    let (mut sessions, mut cursors) = (HashMap::new(), HashMap::new());
+    follow_chat(&bot, 10, &mut sessions, &mut cursors).await;
+    let (_, replies) = bot.event_replies_after(10, cursors[&10]).await.unwrap();
+    assert!(replies.is_empty());
 }

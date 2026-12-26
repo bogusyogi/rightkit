@@ -18,6 +18,9 @@ pub struct VerifyBudgets {
     /// Wall-clock bound for one verifier unit. Applied on top of the
     /// aggregate; a unit may finish earlier but never later than this.
     pub per_verifier: Duration,
+    /// Wall-clock bound for a unit that runs the project's tests: building and running them takes
+    /// minutes in a larger project. Keep `aggregate` at least as long.
+    pub per_test: Duration,
     /// Wall-clock bound for one file inside a multi-file unit (the LSP
     /// diagnostics op per file). Mirrors the post-edit diagnostics seam's
     /// per-file timeout.
@@ -33,8 +36,9 @@ pub struct VerifyBudgets {
 impl Default for VerifyBudgets {
     fn default() -> Self {
         Self {
-            aggregate: Duration::from_secs(30),
+            aggregate: Duration::from_secs(11 * 60),
             per_verifier: Duration::from_secs(15),
+            per_test: Duration::from_secs(10 * 60),
             // Mirrors the 8s per-file bound the post-edit diagnostics seam
             // uses for the same `lsp diagnostics` op.
             per_verifier_file: Duration::from_secs(8),

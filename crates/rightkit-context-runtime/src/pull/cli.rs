@@ -26,7 +26,8 @@ pub fn run(
     accepted_receipt_versions: Vec<u32>,
 ) -> Result<(), String> {
     let raw = read_input(&candidate_set).map_err(|e| format!("read input: {e}"))?;
-    let ccs: ContextCandidateSetV1 = serde_json::from_str(&raw)
+    let (ccs, overlay_unreadable) = serde_json::from_str(&raw)
+        .and_then(ContextCandidateSetV1::from_host_value)
         .map_err(|e| format!("candidate_set is not a ContextCandidateSet v1: {e}"))?;
     let versions = if accepted_receipt_versions.is_empty() {
         vec![2]
@@ -43,6 +44,7 @@ pub fn run(
         scope_grant_present: false,
         consumer_resolvers: Vec::new(),
         reserved_lanes: None,
+        overlay_identity_unreadable: overlay_unreadable,
     };
     match plan(&input) {
         Ok(out) => print_output(&out),
@@ -61,7 +63,7 @@ fn read_input(path: &Path) -> io::Result<String> {
 }
 
 fn print_output(out: &PlannerOutput) -> Result<(), String> {
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "packet": out.packet,
         "receipts": out.receipts,
         "providerStatus": out.provider_status,
@@ -70,6 +72,9 @@ fn print_output(out: &PlannerOutput) -> Result<(), String> {
         "sourceGeneration": out.source_generation,
         "structuredEvent": out.structured_event,
     });
+    if let Some(diagnostic) = &out.overlay_identity_diagnostic {
+        payload["overlayIdentityDiagnostic"] = serde_json::Value::String(diagnostic.clone());
+    }
     crate::cli::emit_stdout(format_args!(
         "{}",
         serde_json::to_string_pretty(&payload).map_err(|e| format!("serialize: {e}"))?

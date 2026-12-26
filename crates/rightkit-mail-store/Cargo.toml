@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-mail-store"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index."
@@ -23,7 +23,7 @@ sqlcipher-system = ["rightkit-db/sqlcipher-system"]
 base64 = "0.22"
 getrandom = "0.4"
 rightkit-db = { version = "0.5.13", default-features = false, features = ["bundled", "cipher", "statement-cache", "encrypted-lifecycle"], path = "../rightkit-db" }
-rightkit-search = { version = "0.4.1", default-features = false, path = "../rightkit-search" }
+rightkit-search = { version = "0.4.8", default-features = false, path = "../rightkit-search" }
 rightkit-mail = { version = "0.1.4", path = "../rightkit-mail" }
 mail-parser = "1.0.6"
 rightkit-google-apis = { version = "0.3.0", path = "../rightkit-google-apis" }
@@ -32,12 +32,12 @@ rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 rightkit-embed = { version = "0.7.0", path = "../rightkit-embed" }
 rightkit-models = { version = "0.7.10", path = "../rightkit-models" }
 rightkit-onnx = { version = "0.3.0", default-features = false, path = "../rightkit-onnx" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "app-dirs", "digest", "lock"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-job-queue = { version = "0.6.0", features = ["store"], path = "../rightkit-job-queue" }
 rightkit-app-settings = { version = "0.4.0", default-features = false, features = ["sql"], path = "../rightkit-app-settings" }
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
+tokio = { workspace = true }
 serde_json = { version = "1" }
 sqlite-vec = { version = "0.1" }
 zerocopy = { version = "0.8" }

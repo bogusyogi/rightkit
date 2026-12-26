@@ -70,7 +70,7 @@
 //!   PATCH /schedules/{id}                               → patch a workspace schedule
 //!   GET  /skills                                       → managed local skill inventory
 //!   GET  /skills/{slug}                                 → read a managed local skill
-//!   POST /skills/install                               → install/update a local skill
+//!   POST /skills/install                               → install a local skill (409 when another has its name)
 //!   GET  /plugins/marketplace                          → list/search plugin marketplace catalog
 //!   POST /plugins/marketplace/sync                     → trusted checksum-pinned marketplace sync
 //!   POST /plugins/marketplace/{id}/install              → trusted checksum-pinned marketplace install
@@ -261,11 +261,12 @@ pub(crate) use api_state::{
 };
 pub(crate) use api_state::{
     build_subagent_fork, cleanup_finished_subagent_worktree, cleanup_subagent_worktree,
-    lock_recover, missing_provider_key_message, plain_worktree_refusal, prepare_subagent_workspace,
-    record_engine_unavailable_reason, record_subagent_runtime_span, BudgetDecision,
-    DaemonSubagentSupervisor, DriverToolRequest, RouteOverrides, RunBudgetLedger,
-    RunSubagentBudget, SessionRuntimeOptions, SubagentFork, SubagentIdentity,
-    SubagentLifecycleMark, SubagentSpan, SubagentSpanExecution, SubagentSpanSubject,
+    inherited_child_root, lock_recover, missing_provider_key_message, plain_worktree_refusal,
+    prepare_subagent_workspace, record_engine_unavailable_reason, record_subagent_runtime_span,
+    worktree_kept_note, BudgetDecision, DaemonSubagentSupervisor, DriverToolRequest,
+    RouteOverrides, RunBudgetLedger, RunSubagentBudget, SessionRuntimeOptions, SubagentFork,
+    SubagentIdentity, SubagentLifecycleMark, SubagentSpan, SubagentSpanExecution,
+    SubagentSpanSubject,
 };
 pub use api_state::{
     DaemonSettingsStore, DaemonState, EngineConfig, LiveSession, PendingElicitation,

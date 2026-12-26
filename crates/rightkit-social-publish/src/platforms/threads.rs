@@ -214,16 +214,7 @@ pub fn create_container(
 /// True for an `https://` URL with a host, no user info, no whitespace or control characters, at most
 /// `MAX_MEDIA_URL` characters (Meta fetches it, so it must be public https).
 fn public_https_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.is_empty()
-        && !authority.contains('@')
-        && url.len() <= MAX_MEDIA_URL
-        && !url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    url.starts_with("https://") && url.len() <= MAX_MEDIA_URL && crate::media::plain_url(url)
 }
 
 /// The media items of a payload as [`MediaRef`]s: image or video only, each with a public https URL, none or

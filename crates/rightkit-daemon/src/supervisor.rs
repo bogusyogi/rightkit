@@ -496,13 +496,13 @@ where
     })
 }
 
-/// A probe for [`supervise`]: connect to the child's service with the child's own secret, verify
-/// the host when `expect` is given, and call `ping`. True only for a `{"pong": true}` answer.
-/// `timeout` bounds one probe (connect, hello and the call). Use [`HostExpectation`] whenever the
-/// secret is sent: a secret goes to whatever answered at the endpoint.
+/// A probe for [`supervise`]: verify the host is the program `expect` names, connect with the
+/// child's own secret and call `ping`. True only for a `{"pong": true}` answer.
+/// `timeout` bounds one probe (connect, hello and the call). The probe sends the child's secret, so
+/// `expect` names the program that may receive it.
 pub fn ping_probe(
     config: ClientConfig,
-    expect: Option<HostExpectation>,
+    expect: HostExpectation,
     timeout: Duration,
 ) -> impl FnMut(&PrivateChild) -> bool + Send + 'static {
     move |child| {
@@ -510,10 +510,7 @@ pub fn ping_probe(
             .clone()
             .secret(child.secret().clone())
             .deadline(Some(timeout));
-        let client = match &expect {
-            Some(expect) => Client::connect_expecting(&config, expect).ok(),
-            None => Client::connect_config(&config).ok(),
-        };
+        let client = Client::connect_expecting(&config, &expect).ok();
         match client {
             Some(client) => matches!(
                 client.call("ping", json!({})),

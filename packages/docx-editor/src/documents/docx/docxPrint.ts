@@ -1,3 +1,6 @@
+import { renderAllPagesNow } from "@eigenpal/docx-editor-core/layout-painter";
+import { localOnlyPrintMarkup } from "@rightkit/document-core/app/documentPrinting";
+
 const PRINTABLE_PAGE_CONTENT = ".layout-page-content, .layout-page-header, .layout-page-footer";
 const PRINTABLE_MARKUP = "img, svg, canvas, table, hr";
 
@@ -13,6 +16,8 @@ function hasPrintableContent(page: Element): boolean {
  * editor but becomes a second blank sheet when its DOM is printed. Keep all real pages, including
  * a deliberate blank page in the middle, while removing only empty trailing renderer artifacts. */
 export function docxPrintMarkup(source: Element): string {
+  // From 8 pages up the engine paints only the pages near the view; the others are empty shells.
+  renderAllPagesNow(source as HTMLElement);
   const clone = source.cloneNode(true) as HTMLElement;
   clone.style.cssText = "display:block;margin:0;padding:0;";
   const pages = Array.from(clone.querySelectorAll<HTMLElement>(".layout-page"));
@@ -28,5 +33,6 @@ export function docxPrintMarkup(source: Element): string {
       page.style.pageBreakAfter = "always";
     }
   }
-  return clone.outerHTML;
+  // The pages hold the file's content: printing them must not fetch what the file names.
+  return localOnlyPrintMarkup(clone.outerHTML);
 }

@@ -5,12 +5,19 @@
 //! types (`rightkit_memory_core::{MemoryTier, MemoryEntry}`). The engine owns ranking, tiering and
 //! retrieval; this crate ships no embedder and no retrieval router.
 
+#[cfg(feature = "host")]
+pub mod auto_enrol;
 pub mod backend;
 pub mod consolidation_status;
 pub mod enrolment;
+#[cfg(feature = "host")]
+pub mod host_client;
 pub mod membrane;
 pub mod screening;
 pub mod store;
+#[cfg(feature = "transcript-host")]
+pub mod transcript_host;
+pub mod transcript_sources;
 
 pub use consolidation_status::{
     ConsolidationRunOutcome, ConsolidationRunStatus, ConsolidationStatusState,

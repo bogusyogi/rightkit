@@ -16,6 +16,18 @@ public enum AgentSessionLink: Equatable, Sendable {
     case project(ref: String)
     case git(ref: String)
     case pullRequests(ref: String)
+
+    public init(_ route: WorkspaceDeepLinkRoute) {
+        switch route {
+        case .pairing: self = .pairing
+        case .sessions: self = .sessions
+        case .session: self = .session
+        case .newSession: self = .newSession
+        case .localProject(let ref): self = .project(ref: ref)
+        case .localGit(let ref): self = .git(ref: ref)
+        case .localPullRequests(let ref): self = .pullRequests(ref: ref)
+        }
+    }
 }
 
 /// The screen changes a link can ask for.
@@ -52,6 +64,15 @@ public struct AgentSessionLinkActions {
 }
 
 extension AgentSessionScreenModel {
+    /// Acts on a waiting route. It stays waiting while the connected sessions are on screen.
+    public func openPending(
+        _ route: WorkspaceDeepLinkRoute?, showingConnectedSessions: Bool, hasPairedComputer: Bool,
+        host: AgentSessionScreenHost, actions: AgentSessionLinkActions
+    ) {
+        guard let route, !showingConnectedSessions else { return }
+        open(AgentSessionLink(route), hasPairedComputer: hasPairedComputer, host: host, actions: actions)
+    }
+
     public func open(
         _ link: AgentSessionLink, hasPairedComputer: Bool,
         host: AgentSessionScreenHost, actions: AgentSessionLinkActions
@@ -238,6 +259,16 @@ extension AgentSessionScreenModel {
         if !enabled.contains(selectedModelId ?? "") {
             selectedModelId = host.routing.preferredModel(for: accountID) ?? enabled.first
         }
+    }
+
+    /// Whether there is a model to choose from, loading the list first. An open chat always loads, as the
+    /// list may be another account's, and reports a failure; the launcher shows `modelFetchError` itself.
+    public func prepareModelChoice(noModels: String, host: AgentSessionScreenHost) async -> Bool {
+        let inChat = !isLauncherState
+        if inChat || availableModels.isEmpty { await loadModels(host: host) }
+        guard availableModels.isEmpty else { return true }
+        if inChat { startError = modelFetchError ?? noModels }
+        return false
     }
 
     public func loadModels(host: AgentSessionScreenHost) async {

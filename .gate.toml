@@ -96,6 +96,12 @@ reads = [
   "packages/release/secret-scan.mjs", "scripts/preflight.mjs",
 ]
 
+# What the daily Chrome update may write, restore and commit.
+[[check]]
+id = "chrome-update-stage"
+kind = "node"
+cmd = "node --test scripts/ci/chrome-update-stage.test.mjs"
+reads = ["scripts/ci/chrome-update-stage.test.mjs", "scripts/ci/chrome-update.mjs"]
 [[check]]
 id = "ci-gate-start"
 kind = "node"
@@ -143,7 +149,7 @@ build = [
 ]
 
 [workspace.rightkit-qa]
-features = "in-app-shot"
+features = "control,in-app-shot"
 extra_build = [
   { systems = ["macos"], cmd = "xcrun swiftc -O crates/rightkit-qa/macos/owner-pass-key/main.swift -o \"$GATE_TARGET_DIR/release/owner-pass-key\"", outputs = ["release/owner-pass-key"] },
 ]
@@ -180,6 +186,8 @@ features = "client"
 features = "commands"
 
 # The same for these: preflight refuses a crate whose tests sit behind a feature no step turns on (scripts/ci/unrun-tests.mjs).
+[workspace.rightkit-sync-keys]
+features = "runtime,report"
 
 [workspace.rightkit-mcp]
 features = "agent_mcp,advanced-http,agent_mcp-host-env"
@@ -190,6 +198,9 @@ extra_tests = ["cargo test -p rightkit-mcp --locked --release --features agent_m
 
 [workspace.rightkit-agent-coding-tools]
 features = "host"
+
+[workspace.rightkit-agent-skills]
+features = "skill-library"
 
 [workspace.rightkit-agent-tools]
 # grants-sqlite leaves the SQLite provider to the host; right-ctl built here has no host, and Windows has no system SQLite.
@@ -240,7 +251,7 @@ extra_tests = [
 features = "llmlingua-onnx"
 
 [workspace.rightkit-agents]
-features = "driver_host,session,agent_acp"
+features = "driver_host,session,agent_acp,agent_host"
 
 [workspace.rightkit-android]
 features = "models,vault-jni"
@@ -262,6 +273,7 @@ extra_reads = ["crates/rightkit-android/android", "crates/rightkit-android/andro
 timeout_s = 3600
 setup = [
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 dependencies" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 -Prightkit.mesh=true dependencies" },
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client dependencies" },
 ]
 build = [
@@ -270,11 +282,15 @@ build = [
 ]
 tests = [
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 test" },
+  { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android -Prightkit.skipNativeCheck=true -Prightkit.ndkVersion=27.0.12077973 -Prightkit.mesh=true test" },
   { systems = ["windows"], cmd = "crates\\rightkit-android\\gradlew.bat --no-daemon -p crates\\rightkit-android\\android-agent-client test" },
 ]
 
 [workspace.rightkit-build-script]
 features = "swift,windows-resources"
+
+[workspace.rightkit-dictation-core]
+features = "settings-store"
 
 [workspace.rightkit-dictation-ffi]
 features = "session"
@@ -305,16 +321,20 @@ features = "tracing,timeline"
 # Only these tests: with the feature on, the service tests would announce themselves on the real network.
 
 [workspace.rightkit-send]
+features = "mesh"
 extra_b = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib --no-run" }]
 extra_tests = [{ systems = ["macos"], cmd = "cargo test -p rightkit-send --locked --release --features bonjour --lib bonjour::" }]
 # The application picks the SQLite library; Windows has none of its own to link.
+
+[workspace.rightkit-speech-client]
+features = "dictation"
 
 [workspace.rightkit-bench]
 extra_b = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib --no-run" }]
 extra_tests = [{ systems = ["macos", "linux"], cmd = "cargo test -p rightkit-bench --locked --release --features sqlite --lib sqlite::" }]
 
 [workspace.rightkit-video-project]
-features = "channel-recipe"
+features = "channel-recipe,engine-commands"
 
 [workspace.rightkit-ocr]
 features = "page"
@@ -335,12 +355,12 @@ features = "assembly"
 features = "bridge,sql"
 
 [workspace.rightkit-asr]
-features = "cohere,onnx-tdt"
+features = "cohere,onnx-tdt,kws-ffi"
 extra_b = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib --no-run"]
 extra_tests = ["cargo test -p rightkit-asr --locked --release --features xnnpack --lib xnnpack"]
 
 [workspace.rightkit-browser]
-features = "host-env,cookie-export,install"
+features = "host-env,cookie-export,install,secret-fill"
 
 [workspace.rightkit-child-process]
 features = "tokio"
@@ -354,6 +374,12 @@ features = "execution"
 [workspace.rightkit-daemon]
 features = "app-client,engine-cli,remote-loopback"
 
+[workspace.rightkit-agent-task-contract]
+features = "cli"
+
+[workspace.rightkit-remote-run]
+features = "engine"
+
 [workspace.rightkit-fs]
 features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
 
@@ -361,7 +387,7 @@ features = "fs,app-dirs,toolchain-lease,transaction,blake3,zip"
 features = "playback"
 
 [workspace.rightkit-hooks]
-features = "agent_hooks-host-env"
+features = "agent_hooks-host-env,forward"
 
 [workspace.rightkit-prompt-recipes]
 features = "commands"
@@ -399,7 +425,7 @@ extra_tests = ["cargo test -p rightkit-db --locked --release --features bundled 
 features = "license-client"
 
 [workspace.rightkit-memory-client]
-features = "agent_host"
+features = "agent_host,transcript-host"
 
 [workspace.rightkit-qa-host]
 features = "history"
@@ -409,6 +435,9 @@ features = "engine"
 
 [workspace.rightkit-vault-mcp]
 features = "broker"
+
+[workspace.rightkit-scheduler]
+features = "sync,jobs"
 
 [workspace.rightkit-sync]
 # history-recovery leaves the SQLCipher provider to the host; the build here picks the one the tests link.
@@ -427,24 +456,33 @@ features = "content,supervisor"
 features = "circle-keys,devicelink"
 
 [workspace.rightkit-remote-gateway]
-features = "mcp-server"
+features = "agent-run,engine-door,mcp-server,profile"
 
 [workspace.rightkit-spend]
 features = "project-budgets"
 
+[workspace.rightkit-assist]
+features = "host,journal,google"
+
+[workspace.rightkit-agent-engine-attention]
+features = "host"
+
+[workspace.rightkit-disk-cleanup]
+features = "encode"
+
 [workspace.rightkit-agent-task-journal]
-features = "cli-run,tool-broker"
+features = "cli-run,drive-sync,engine-methods,link-replay,tool-broker"
 
 [workspace.rightkit-contrast]
 features = "engine-commands"
 
 [workspace.rightkit-tauri-shell]
-features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-license,workspace-tools"
+features = "app-lock,background-update,companion,crash,daemon-host,dictation,host-services,image-pixels,license,logs,menubar-helper,overlay,pdf-host,pro-bridge,qa-probes,quick-fill,resident-attach,start-refusal,update,update-free,update-license,workspace-tools"
 
 # Its two desktop tests are ignored by default; this keeps them compiling and leaves the program to run by hand.
 
 [workspace.rightkit-overlay-win]
-features = "interactive-desktop"
+features = "interactive-desktop,takeover-loop,uia"
 
 # Registers a product's plugin with the coding harnesses; Go products import it, others build cmd/right-plugin.
 
@@ -552,7 +590,8 @@ package = [
 [workspace.agent-ui-core]
 dir = "packages/agent-ui-core"
 kind = "node"
-extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
+# Its tests compare the daemon client, events and sandbox switches with these sources outside the package.
+extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "crates/rightkit-agent-server", "crates/rightkit-agent-engine-protocol", "crates/rightkit-agent-coding-tools", "packages/agent-ui-web/src"]
 setup = [
   { cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] },
   # Its workspace dependencies only, in pnpm's order; their dist is ignored by git.
@@ -603,7 +642,7 @@ kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]
 setup = [{ cmd = "pnpm install --frozen-lockfile --ignore-scripts --offline", reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"] }]
 build = ["pnpm run build"]
-tests = ["pnpm run typecheck"]
+tests = ["pnpm run typecheck", "pnpm run test"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-agent-ui-web.tgz\"", outputs = ["rightkit-agent-ui-web.tgz"] },
@@ -1059,7 +1098,7 @@ package = [
 dir = "."
 kind = "node"
 systems = ["macos"]
-extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include"]
+extra_reads = ["Package.swift", "swift/RightKitSwift", "scripts/ci/publish-swift.mjs", "scripts/swift-root-manifest.mjs", "scripts/mesh-ffi-header.mjs", "crates/rightkit-mesh-ffi/src/lib.rs", "crates/rightkit-mesh-ffi/include", "crates/rightkit-remote-gateway/src/settings.rs", "crates/rightkit-remote-gateway/src/owner_settings.rs"]
 timeout_s = 3600
 # The link probe one folder down takes RightKitSwift by path: it must still build against it (its own run-probe.sh reads the binary).
 tests = ["node scripts/ci/publish-swift.mjs qualify", "xcrun swift build --package-path swift/RightKitSwift/LinkProbes/SpeechNoApple"]
@@ -1086,7 +1125,7 @@ dir = "packages/release"
 kind = "node"
 extra_reads = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/ci"]
 b = ["node --check bin/rightkit-gate.mjs"]
-tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs"]
+tests = ["node --test apple-profile-renew.test.mjs ios-package-recipe.test.mjs ios-testflight.test.mjs model-delivery-preflight.test.mjs release-refusals.e2e.test.mjs sign-half.test.mjs sign-half-review.test.mjs nsis-payload.test.mjs nsis-in-place-rollback.test.mjs private-dev-entry.test.mjs linux-guest.test.mjs server-scripts.test.mjs build-stamp.test.mjs install-facts.test.mjs"]
 package = [
   { systems = ["windows"], cmd = "pnpm pack --out \"%GATE_TARGET_DIR%\\rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"%GATE_TARGET_DIR%\\rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
   { systems = ["macos", "linux"], cmd = "pnpm pack --out \"$GATE_TARGET_DIR/rightkit-release.tgz\" && pnpm --dir ../ci pack --out \"$GATE_TARGET_DIR/rightkit-ci.tgz\"", outputs = ["rightkit-release.tgz", "rightkit-ci.tgz"] },
@@ -1157,10 +1196,12 @@ package = [
 ]
 
 [workspace.rightkit-motion]
-features = "assemble,browser-source,encode,engine-commands,server"
+features = "assemble,browser-source,encode,engine-commands,project,server"
 
 [workspace.rightkit-http]
 features = "async,gzip,http2,untrusted"
+[workspace.rightkit-notifications]
+features = "apns-http"
 
 [workspace.rightkit-oauth]
 features = "gateway-async,google,server"
@@ -1177,16 +1218,14 @@ features = "engine-commands"
 features = "native,still-finish"
 
 [workspace.rightkit-search]
-features = "filename-index"
+features = "filename-index,workspace-grep"
 
 [workspace.rightkit-typeset]
 features = "latex,embedded-fonts"
 
-[workspace.rightkit-disk-cleanup]
-features = "encode"
+[workspace.rightkit-edit-plan]
+features = "engine-commands"
 
-[workspace.rightkit-speech-client]
-features = "dictation"
+[workspace.rightkit-shorts]
+features = "engine-commands"
 
-[workspace.rightkit-scheduler]
-features = "sync,jobs"

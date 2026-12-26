@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.3
+- Docs and tests only: a drawn wordmark (`Wordmark` from `@rightkit/platform-ui/react` 0.4.9) goes in the existing `heading` prop; without it the app name is still drawn as text.
+
 ## 0.4.2 — unpublished staging
 
 Additive. Every default is unchanged.

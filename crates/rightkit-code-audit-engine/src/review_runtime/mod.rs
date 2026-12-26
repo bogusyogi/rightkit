@@ -2112,6 +2112,7 @@ pub fn run(run_dir: &Path, options: &RuntimeOptions) -> Result<Value, AuditError
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::snapshot::tests::writable;
     struct JsonInputFixture(PathBuf);
     impl JsonInputFixture {
         fn new() -> Self {
@@ -2372,9 +2373,7 @@ pub(crate) mod tests {
         });
         let mut sizer = InitialRequestSizer::default();
         sizer.request_bytes(std::slice::from_ref(&work)).unwrap();
-        let mut permissions = fs::metadata(&snapshot.manifest_path).unwrap().permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(&snapshot.manifest_path, permissions).unwrap();
+        writable(&snapshot.manifest_path);
         let mut bytes = fs::read(&snapshot.manifest_path).unwrap();
         bytes.push(b'\n');
         fs::write(&snapshot.manifest_path, bytes).unwrap();
@@ -2395,12 +2394,6 @@ pub(crate) mod tests {
             {"path":"file.rs", "mode":"skeleton", "sourceSide":"selected", "content":"source"}
         ]);
         work
-    }
-
-    fn writable(path: &Path) {
-        let mut permissions = fs::metadata(path).unwrap().permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(path, permissions).unwrap();
     }
 
     #[test]

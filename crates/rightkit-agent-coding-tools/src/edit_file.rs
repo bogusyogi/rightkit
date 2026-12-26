@@ -306,6 +306,8 @@ impl Tool for EditFileTool {
             return None;
         }
         let path = crate::read_file::resolve_in_workspace(path_str, &ctx.workspace_root).ok()?;
+        // The preview shows the file, so the read rules apply to it.
+        crate::read_file::enforce_path_deny(ctx, &path, crate::read_file::PathAccess::Read).ok()?;
         let content = std::fs::read_to_string(&path).ok()?;
 
         let updated = match crate::read_file::resolve_hashline_block(old_string_raw, &content)
@@ -335,6 +337,14 @@ mod tests {
         let ctx = ctx(root);
         ctx.file_service.record_read(file, true).unwrap();
         ctx
+    }
+
+    #[tokio::test]
+    async fn the_preview_shows_nothing_of_a_file_that_may_not_be_read() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "KEY=secret-value\n").unwrap();
+        let args = json!({"path": ".env", "old_string": "secret", "new_string": "other"});
+        assert_eq!(EditFileTool.preview(&args, &ctx(dir.path())).await, None);
     }
 
     async fn read_hashline(ctx: &ToolContext, file: &std::path::Path, line: usize) -> String {

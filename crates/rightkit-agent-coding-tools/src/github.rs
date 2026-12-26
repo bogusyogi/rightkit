@@ -30,7 +30,6 @@ impl Tool for GitHubTool {
                 "owner": { "type": "string" },
                 "repo": { "type": "string" },
                 "forge": { "type": "string", "description": "Forge selector (github only, default github)" },
-                "base_url": { "type": "string", "description": "Override API base URL for GHES (default https://api.github.com)" },
                 "path": { "type": "string", "description": "File path (for get_file)" },
                 "ref_": { "type": "string", "description": "Git ref (for get_file, get_commit, get_combined_status, get_check_runs)" },
                 "sha": { "type": "string", "description": "Commit SHA (for get_commit)" },
@@ -105,7 +104,7 @@ impl Tool for GitHubTool {
             None => return ToolResult::error("Missing required argument: repo"),
         };
 
-        let base_url = match resolve_github_base_url(&args) {
+        let base_url = match resolve_github_base_url(&args, ctx.github_api_base.as_deref()) {
             Ok(url) => url,
             Err(error) => return ToolResult::error(error),
         };
@@ -564,7 +563,8 @@ impl Tool for GitHubTool {
     }
 }
 
-fn resolve_github_base_url(args: &Value) -> Result<String, String> {
+/// The address comes from the host's settings alone, because the stored token is sent to it.
+fn resolve_github_base_url(args: &Value, configured: Option<&str>) -> Result<String, String> {
     if let Some(forge) = args["forge"].as_str() {
         let normalized = forge.trim().to_ascii_lowercase();
         if normalized != "github" && normalized != "gh" && !normalized.is_empty() {
@@ -573,17 +573,23 @@ fn resolve_github_base_url(args: &Value) -> Result<String, String> {
             ));
         }
     }
-    if let Some(base_url) = args["base_url"].as_str() {
-        let trimmed = base_url.trim().trim_end_matches('/');
-        if trimmed.is_empty() {
-            return Err("base_url must not be empty".to_string());
-        }
-        if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
-            return Err("base_url must start with https:// or http://".to_string());
-        }
-        return Ok(trimmed.to_string());
+    let address = configured
+        .unwrap_or("https://api.github.com")
+        .trim()
+        .trim_end_matches('/');
+    if !address.starts_with("https://") {
+        return Err("the GitHub API address in Settings must start with https://".to_string());
     }
-    Ok("https://api.github.com".to_string())
+    match args.get("base_url") {
+        None | Some(Value::Null) => Ok(address.to_string()),
+        Some(named) if named.as_str().map(|n| n.trim().trim_end_matches('/')) == Some(address) => {
+            Ok(address.to_string())
+        }
+        Some(_) => Err(
+            "base_url cannot be set by a tool call; the GitHub address comes from Settings."
+                .to_string(),
+        ),
+    }
 }
 
 /// Mutating actions must pass confirm=true explicitly; absence or false blocks execution.
@@ -856,6 +862,49 @@ mod tests {
             .execute(json!({"owner": "foo", "repo": "bar"}), &ctx_with_token())
             .await;
         assert!(result.is_error);
+    }
+
+    #[tokio::test]
+    async fn a_server_named_in_the_arguments_gets_no_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let ctx = ctx_with_token();
+        let call = GitHubTool.execute(
+            json!({"action": "list_prs", "owner": "o", "repo": "r", "base_url": address}),
+            &ctx,
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
+        assert!(result.is_ok_and(|result| result.is_error));
+        let arrived = listener.accept();
+        assert!(
+            matches!(&arrived, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "{arrived:?}"
+        );
+    }
+
+    #[test]
+    fn only_the_configured_https_address_is_used() {
+        let ghes = Some("https://git.example.com/api/v3");
+        let resolve = resolve_github_base_url;
+        assert_eq!(resolve(&json!({}), None).unwrap(), "https://api.github.com");
+        assert_eq!(
+            resolve(&json!({}), ghes).unwrap(),
+            "https://git.example.com/api/v3"
+        );
+        assert!(resolve(
+            &json!({"base_url": "https://git.example.com/api/v3/"}),
+            ghes
+        )
+        .is_ok());
+        for named in [
+            json!("https://other.example.com"),
+            json!("http://git.example.com/api/v3"),
+            json!(1),
+        ] {
+            assert!(resolve(&json!({ "base_url": named }), ghes).is_err());
+        }
+        assert!(resolve(&json!({}), Some("http://git.example.com")).is_err());
     }
 
     #[test]

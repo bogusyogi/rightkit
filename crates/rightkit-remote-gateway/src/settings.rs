@@ -241,9 +241,11 @@ pub const HARD_AGENT_BROWSER_MINUTES: u64 = 240;
 /// verifies the caller's executable and, for a change that makes a gate less safe, the host app PIN, and
 /// owner app collects the change from the engine and applies it itself. docs/settings.md lists them.
 ///
-/// This list is the source of truth. The owner app (`HubBridge.swift` `protectedKeys`), Windows
-/// (`settings.rs` `PROTECTED_KEYS`) and the hub (`api.ts` `PROTECTED_KEYS`) keep copies, and
-/// `scripts/check-protected-keys.mjs` fails when the four lists or their prefix rules differ.
+/// This list is the source of truth. The Windows app takes it through `rightkit-notch-settings`.
+/// The settings generator compares a manifest with the generated copy in `@rightkit/config`
+/// (`packages/config/scripts/protected-keys.mjs` writes it). `RightKitSwift` keeps a copy for the Mac
+/// owner app (`RightKitApprovals/RemoteGatewayPolicy.swift` `protectedKeys`), as does the hub
+/// (`api.ts` `PROTECTED_KEYS`).
 pub const PROTECTED_KEYS: &[&str] = &[
     KEY_CHAT_UNLOCK,
     KEY_CHAT_UNLOCK_MINUTES,
@@ -317,7 +319,7 @@ pub fn is_protected(key: &str) -> bool {
 }
 
 /// The prefixes that make any key under them owner-only (`is_protected`), so a later addition is
-/// protected by default. Mirrored in `HubBridge.swift`, Windows `settings.rs` and `api.ts`.
+/// protected by default. Mirrored in `RightKitApprovals/RemoteGatewayPolicy.swift` and `api.ts`.
 pub const PROTECTED_PREFIXES: &[&str] = &["remoteFormFill", "remoteScreen", "agentDomains"];
 
 /// Defaults, as docs/settings.md states them.
@@ -1031,6 +1033,22 @@ impl Settings {
         Ok(())
     }
 
+    /// The profile switches as the profile service reads them, with [`Settings::require_profile`]'s
+    /// refusal as its denial.
+    #[cfg(feature = "profile")]
+    pub fn profile_access(&self) -> rightkit_profile::service::Access {
+        rightkit_profile::service::Access {
+            enabled: self.profile,
+            switches: rightkit_profile::Switches {
+                health: self.profile_health,
+                money: self.profile_money,
+            },
+            denied: self.require_profile().err().map(|refusal| {
+                rightkit_profile::service::Refusal::new(refusal.code, refusal.message)
+            }),
+        }
+    }
+
     /// What sync needs (ME-4): `sync`. The code is `sync_off`.
     pub fn require_sync(&self) -> Result<()> {
         if !self.sync {
@@ -1249,5 +1267,28 @@ fn cap(value: &Value, default: u64, hard: u64) -> u64 {
     match number {
         Some(n) if n >= 1 => n.min(hard),
         _ => default,
+    }
+}
+
+#[cfg(all(test, feature = "profile"))]
+mod profile_access_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_that_is_off_is_denied_and_each_switch_is_carried() {
+        let off = Settings::default().profile_access();
+        assert!(!off.enabled && !off.switches.health && !off.switches.money);
+        assert_eq!(
+            off.denied.map(|refusal| refusal.code.to_string()),
+            Some("profile_off".into())
+        );
+        let on = Settings {
+            profile: true,
+            profile_money: true,
+            ..Settings::default()
+        }
+        .profile_access();
+        assert!(on.enabled && !on.switches.health && on.switches.money);
+        assert!(on.denied.is_none());
     }
 }

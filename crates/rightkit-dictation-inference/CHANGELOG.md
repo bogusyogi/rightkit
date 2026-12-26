@@ -1,7 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The CoreML Whisper decode loop, mel front end, filter file and logits filters, the whisper.cpp struct declarations and the Whisper language table come from `rightkit-asr`; public paths and behaviour are unchanged. Needs the `rightkit-asr` release that adds `whisper::coreml::greedy` and `whisper::abi`. Not compiled; needs an ASR parity run on macOS and Windows. (RightKit audit C1)
+
 ## 0.3.0
 
+- Whisper removed "um" from German and Portuguese speech, where it is a word. It is now removed only when the locked or detected language is English. Needs the `rightkit-asr` release that adds `strip_mandatory_fillers_text_for`. Not compiled.
+- CoreML array functions come from `rightkit-asr`: a shape that disagrees with the data is an error and a write past the end panics, instead of writing outside the array. Needs the `rightkit-asr` release that exports them.
 - Breaking: `TriggerAudioCut` gains a variant, so an exhaustive match adds an arm. `TriggerAudioCut::EmptyPreCommand`, and trigger audio is cut from the first voiced sample. Requires `rightkit-asr` 0.6.0.
 
 ## 0.2.5

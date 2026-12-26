@@ -1,7 +1,9 @@
 //! What was already announced, kept across restarts: the reset time a spent limit was raised
-//! for, and the level each drive last reached. The caller reads and writes the file.
+//! for, and the level each drive last reached. The caller names the file.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A reset time this close to the announced one is the same limit.
 const SAME_RESET_SECONDS: u64 = 120;
@@ -59,6 +61,125 @@ pub fn already_raised(stored: Option<u64>, resets_at: Option<u64>, set: impl FnO
     false
 }
 
+/// [`Levels`] kept in a file, read at first use and written when a value changes.
+pub struct FileLevels {
+    /// The file, or `None` to keep the levels in memory only.
+    path: fn() -> Option<PathBuf>,
+    not_written: fn(&rightkit_fs::FsError),
+    levels: Mutex<Option<Levels>>,
+}
+
+impl FileLevels {
+    pub const fn new(
+        path: fn() -> Option<PathBuf>,
+        not_written: fn(&rightkit_fs::FsError),
+    ) -> Self {
+        Self {
+            path,
+            not_written,
+            levels: Mutex::new(None),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Levels>> {
+        self.levels.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl LevelStore for FileLevels {
+    fn stored(&self, key: &str) -> Option<u64> {
+        self.lock()
+            .get_or_insert_with(|| {
+                (self.path)()
+                    .and_then(|path| std::fs::read_to_string(path).ok())
+                    .map(|text| Levels::parse(&text))
+                    .unwrap_or_default()
+            })
+            .get(key)
+    }
+
+    fn store(&self, key: &str, value: u64) {
+        if self.stored(key) == Some(value) {
+            return;
+        }
+        let failed = {
+            let mut guard = self.lock();
+            let levels = guard.get_or_insert_with(Levels::default);
+            levels.set(key, value);
+            (self.path)()
+                .and_then(|path| rightkit_fs::atomic_write(&path, levels.format().as_bytes()).err())
+        };
+        if let Some(error) = failed {
+            (self.not_written)(&error);
+        }
+    }
+}
+
+/// A drive that newly reads worse than before.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DriveRise<'a> {
+    Volume {
+        /// Index into the volumes given.
+        index: usize,
+        /// The root without its trailing backslash.
+        name: &'a str,
+        full: bool,
+        percent: u32,
+    },
+    /// A drive whose own health check warns.
+    Health { name: &'a str },
+}
+
+/// While the hub's drive health check is on and the hub runs, the hub owns the health warnings
+/// and the notch raises none.
+pub fn drop_hub_owned_warnings<T>(
+    warnings: &mut Vec<T>,
+    hub_check_on: bool,
+    hub_running: impl FnOnce() -> bool,
+) {
+    if !warnings.is_empty() && hub_check_on && hub_running() {
+        warnings.clear();
+    }
+}
+
+/// One pass over the volumes (root and used share) and the failing drives. A share of `full` or
+/// more is full, of `filling` or more is filling.
+pub fn drive_rises<'a>(
+    rise: &mut LevelRise,
+    store: &dyn LevelStore,
+    volumes: &[(&'a str, f32)],
+    failing: &'a [String],
+    filling: f32,
+    full: f32,
+) -> Vec<DriveRise<'a>> {
+    let mut out = Vec::new();
+    let mut pass = rise.pass(store);
+    for (index, &(root, fraction)) in volumes.iter().enumerate() {
+        let level = if fraction >= full {
+            2
+        } else if fraction >= filling {
+            1
+        } else {
+            0
+        };
+        let name = root.trim_end_matches('\\');
+        if let Some(level) = pass.rise(&format!("volume|{name}"), level) {
+            out.push(DriveRise::Volume {
+                index,
+                name,
+                full: level >= 2,
+                percent: (fraction * 100.0).round() as u32,
+            });
+        }
+    }
+    for name in failing {
+        if pass.rise(&format!("smart|{name}"), 2).is_some() {
+            out.push(DriveRise::Health { name });
+        }
+    }
+    out
+}
+
 /// A drive's level as last seen: 0 fine, 1 filling, 2 full.
 #[derive(Debug, Default)]
 pub struct LevelRise {
@@ -113,5 +234,19 @@ impl Drop for LevelPass<'_> {
         let seen = std::mem::take(&mut self.seen);
         self.rise.levels.retain(|key, _| seen.contains(key));
         self.rise.seeded = true;
+    }
+}
+
+#[cfg(test)]
+mod hub_owned_tests {
+    use super::drop_hub_owned_warnings;
+
+    #[test]
+    fn the_hub_owns_warnings_only_when_its_check_is_on_and_it_runs() {
+        for (on, running, kept) in [(true, true, 0), (true, false, 1), (false, true, 1)] {
+            let mut warnings = vec!["disk"];
+            drop_hub_owned_warnings(&mut warnings, on, || running);
+            assert_eq!(warnings.len(), kept);
+        }
     }
 }

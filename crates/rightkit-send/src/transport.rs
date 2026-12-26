@@ -100,6 +100,27 @@ pub enum FileDelivery {
     SavedNoReceipt,
 }
 
+/// The detail of an unreachable peer when nothing more is known.
+pub const UNREACHABLE: &str = "That device can't be reached.";
+
+/// The detail of [`SmallFailure::Unreachable`], trimmed, when it says more than [`UNREACHABLE`].
+pub fn useful_detail(detail: &str) -> Option<&str> {
+    let detail = detail.trim();
+    (!detail.is_empty() && detail != UNREACHABLE).then_some(detail)
+}
+
+/// The name a person reads for a peer's platform token; an unknown token stays as it is.
+pub fn platform_name(token: &str) -> String {
+    match token.to_lowercase().as_str() {
+        "mac" | "macos" => "macOS".into(),
+        "windows" => "Windows".into(),
+        "linux" => "Linux".into(),
+        "ios" => "iOS".into(),
+        "android" => "Android".into(),
+        _ => token.to_string(),
+    }
+}
+
 /// Why one small item did not go, typed. The words are the host's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -382,20 +403,7 @@ pub fn strict_relative(name: &str) -> Result<Vec<String>, NameProblem> {
             if part.ends_with('.') || part.ends_with(' ') {
                 return Err(NameProblem::TrailingDotOrSpace);
             }
-            let stem = part
-                .split('.')
-                .next()
-                .unwrap_or("")
-                .trim_end_matches(' ')
-                .to_ascii_uppercase();
-            let reserved = matches!(
-                stem.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-                && stem.len() == 4
-                && stem.as_bytes()[3].is_ascii_digit()
-                && stem.as_bytes()[3] != b'0');
-            if reserved {
+            if rightkit_fs::names::is_windows_reserved_name(part) {
                 return Err(NameProblem::ReservedDeviceName);
             }
         }
@@ -1015,5 +1023,32 @@ impl Receiver {
 
     fn forget_manifest(&self, from: &TrustSubject, id: &str) {
         lock(&self.state).manifests.forget(from, id);
+    }
+}
+
+#[cfg(test)]
+mod wording_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_name_is_refused_on_windows() {
+        for name in ["COM\u{b9}", "a/lpt\u{b2}.txt", "CONIN$"] {
+            let want = cfg!(windows).then_some(NameProblem::ReservedDeviceName);
+            assert_eq!(strict_relative(name).err(), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_generic_sentence_adds_nothing() {
+        assert_eq!(useful_detail("  "), None);
+        assert_eq!(useful_detail(UNREACHABLE), None);
+        assert_eq!(useful_detail(" It is asleep. "), Some("It is asleep."));
+    }
+
+    #[test]
+    fn a_platform_token_reads_as_its_name() {
+        assert_eq!(platform_name("MacOS"), "macOS");
+        assert_eq!(platform_name("ios"), "iOS");
+        assert_eq!(platform_name("BeOS"), "BeOS");
     }
 }

@@ -18,7 +18,7 @@
 // Storage: the decision logic is pure functions over `&mut Vec<InboxItem>`. The host persists
 // through `InboxStore::update`, one atomic read-modify-write. `FileInboxStore` follows the
 // crate's existing pattern (`<state-dir>/attention/inbox.json`, `lock_attention_state`,
-// `atomic_write`, damaged-file set-aside); `MemoryInboxStore` is for hosts that keep items
+// `atomic_write`; a damaged file is an error); `MemoryInboxStore` is for hosts that keep items
 // elsewhere. Storage failures are returned, never swallowed.
 
 use std::collections::BTreeSet;
@@ -133,6 +133,10 @@ pub struct InboxItem {
     /// When it reached a terminal state.
     #[serde(default)]
     pub resolved_at: Option<i64>,
+    /// When the state last changed after the item was raised: what a replicated copy is compared
+    /// by. Absent on an item that never changed.
+    #[serde(default)]
+    pub changed_at: Option<i64>,
     #[serde(default)]
     pub deliveries: Vec<InboxDelivery>,
     /// The human request this item carries (R4 `14`), with its responses, receipt, locators and
@@ -393,6 +397,7 @@ pub fn raise_with(
         snooze_until: deferred.as_ref().map(|d| d.until),
         expires_at: new.expires_at,
         resolved_at: if expired { Some(now) } else { None },
+        changed_at: None,
         deliveries: Vec::new(),
         human: None,
         receipt,
@@ -441,9 +446,10 @@ pub fn mark_handled(items: &mut [InboxItem], id: &str, now: i64) -> Transition {
 
 /// The version a replicated item is compared by, in milliseconds.
 pub fn synced_version(item: &InboxItem) -> i64 {
-    item.resolved_at
-        .unwrap_or(item.created_at)
-        .max(item.created_at)
+    [item.resolved_at, item.changed_at]
+        .into_iter()
+        .flatten()
+        .fold(item.created_at, i64::max)
         .saturating_mul(1000)
 }
 
@@ -458,6 +464,7 @@ pub fn merge_synced_items(items: &mut Vec<InboxItem>, incoming: Vec<InboxItem>) 
                 local.state = remote.state;
                 local.resolved_at = remote.resolved_at;
                 local.snooze_until = remote.snooze_until;
+                local.changed_at = remote.changed_at;
             }
             Some(_) => {}
         }
@@ -475,6 +482,7 @@ pub fn snooze(items: &mut [InboxItem], id: &str, until: i64, now: i64) -> Transi
     }
     item.state = InboxState::Snoozed;
     item.snooze_until = Some(until);
+    item.changed_at = Some(now);
     Transition::Applied
 }
 
@@ -570,6 +578,7 @@ pub fn tick(
         if item.state == InboxState::Snoozed && item.snooze_until.is_none_or(|at| at <= now) {
             item.state = InboxState::Open;
             item.snooze_until = None;
+            item.changed_at = Some(now);
             item.deliveries.clear();
             report.woken.push(item.id.clone());
         }
@@ -894,7 +903,9 @@ impl InboxStore for MemoryInboxStore {
 }
 
 /// Items kept in `<state-dir>/attention/inbox.json` under a workspace root, with the same
-/// serialisation lock, atomic write and damaged-file set-aside as the rest of the crate.
+/// serialisation lock and atomic write as the rest of the crate. A file that exists and cannot be
+/// read or parsed is an error and stays where it is: an empty Inbox in its place would count as
+/// every item deleted once it is synced.
 pub struct FileInboxStore {
     pub workspace_root: String,
 }
@@ -915,7 +926,17 @@ impl InboxStore for FileInboxStore {
     fn update<R>(&self, f: impl FnOnce(&mut Vec<InboxItem>) -> R) -> Result<R, String> {
         let _guard = super::lock_attention_state();
         let path = self.path();
-        let mut items = super::read_json::<Vec<InboxItem>>(&path).unwrap_or_default();
+        let mut items: Vec<InboxItem> = match std::fs::read(&path) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map_err(|e| format!("the Inbox file '{}' is damaged: {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                return Err(format!(
+                    "the Inbox file '{}' could not be read: {e}",
+                    path.display()
+                ))
+            }
+        };
         let before = serde_json::to_string(&items).map_err(|e| e.to_string())?;
         let result = f(&mut items);
         let after = serde_json::to_string(&items).map_err(|e| e.to_string())?;
@@ -2445,6 +2466,8 @@ fn revise_inner(
     next.transition(RequestState::Pending)?;
     let key = next.dedup_key.clone();
     rec.request = next;
+    // The proof answered the earlier revision.
+    rec.receipt = None;
     rec.redeliveries = 0;
     rec.sessions.clear();
     let locator = issue_locator(rec, entropy, now_ms)?;
@@ -2454,6 +2477,7 @@ fn revise_inner(
     item.expires_at = Some(secs_ceil(expires_at_ms));
     item.state = InboxState::Open;
     item.snooze_until = None;
+    item.changed_at = Some(secs_floor(now_ms));
     item.deliveries.clear();
     Ok(reference)
 }
@@ -2756,5 +2780,172 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
         self.store
             .update(|items| redeliver_human_request(items, request_id, entropy, now_ms))
             .map_err(HumanError::Store)?
+    }
+}
+
+#[cfg(test)]
+mod file_store_tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_inbox_file_is_an_error_and_stays_in_place() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = FileInboxStore::new(dir.path().to_string_lossy());
+        assert_eq!(store.update(|items| items.len()), Ok(0));
+        let path = store.path();
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(&path, "[{").expect("write");
+        for _ in 0..2 {
+            assert!(store.update(|items| items.len()).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&path).expect("kept"), "[{");
+    }
+}
+
+/// The answer a parked task is resumed with.
+#[cfg(feature = "host")]
+impl From<HumanWake> for rightkit_agent_task_journal::AnsweredWait {
+    fn from(wake: HumanWake) -> Self {
+        Self {
+            answer: serde_json::to_value(&wake.result).unwrap_or(serde_json::Value::Null),
+            request_id: wake.request_id,
+            task_id: wake.task_id,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod wake_tests {
+    use super::*;
+    use rightkit_agent_task_journal::AnsweredWait;
+
+    fn wake(request_id: &str) -> HumanWake {
+        HumanWake {
+            request_id: request_id.to_string(),
+            revision: 1,
+            task_id: "task-1".to_string(),
+            agent_id: "agent".to_string(),
+            step_id: "step".to_string(),
+            state: rightkit_agent_task_contract::human_request::RequestState::Denied,
+            wakes_task: false,
+            result: rightkit_agent_task_contract::human_request::ModelVisibleResult::Denied,
+        }
+    }
+
+    #[test]
+    fn an_ended_request_carries_its_task_and_result_to_the_parked_wait() {
+        let wait = AnsweredWait::from(wake("request-1"));
+        assert_eq!(wait.request_id, "request-1");
+        assert_eq!(wait.task_id, "task-1");
+        assert_eq!(wait.answer, serde_json::json!({ "status": "denied" }));
+    }
+}
+
+#[cfg(test)]
+mod synced_snooze_tests {
+    use super::*;
+
+    #[test]
+    fn a_snooze_reaches_the_other_copy() {
+        let mut here = Vec::new();
+        let new = NewInboxItem {
+            id: "one".to_string(),
+            finding: "a finding".to_string(),
+            rule: "rule".to_string(),
+            check_id: "check".to_string(),
+            fact_ids: vec!["fact".to_string()],
+            evidence_ids: Vec::new(),
+            proposed_actions: Vec::new(),
+            confidence: None,
+            missing_information: Vec::new(),
+            urgent: false,
+            expires_at: None,
+        };
+        raise(&mut here, new, 100).expect("raise");
+        let mut there = here.clone();
+        assert_eq!(snooze(&mut there, "one", 1_000, 200), Transition::Applied);
+        merge_synced_items(&mut here, there);
+        assert_eq!(here[0].state, InboxState::Snoozed);
+        assert_eq!(here[0].snooze_until, Some(1_000));
+    }
+}
+
+#[cfg(test)]
+mod revised_proof_tests {
+    use super::*;
+    use rightkit_agent_task_contract::human_request::{
+        ActionBinding, DeliveryPolicy, VersionedInputSchema, HUMAN_RECEIPT_SCHEMA_VERSION,
+    };
+
+    #[test]
+    fn a_revised_request_takes_a_new_proof() {
+        let context = HumanRequestContext {
+            tenant: "tenant".into(),
+            subject: PersonScope::new("person", None),
+            responder: "person".into(),
+            agent_id: "agent".into(),
+            task_id: "task".into(),
+            checkpoint_id: "checkpoint".into(),
+            step_id: "step".into(),
+            policy_epoch: 1,
+        };
+        let proposal = HumanRequestProposal {
+            kind: RequestKind::Question,
+            purpose: "Confirm".into(),
+            schema: VersionedInputSchema {
+                schema_id: "schema".into(),
+                version: 1,
+                fields: Vec::new(),
+            },
+            binding: ActionBinding {
+                operation_digest: None,
+                destination: None,
+                expected_revision: None,
+                resource: None,
+                effect_ref: None,
+            },
+            sensitivity: Sensitivity::Ordinary,
+            delivery: DeliveryPolicy::default(),
+            expires_at_ms: 100_000,
+        };
+        let policy = HumanPolicy {
+            trusted_verifiers: vec!["adapter".into()],
+            ..HumanPolicy::default()
+        };
+        let receipt = |id: &str, revision: u64, outcome: ReceiptOutcome| HumanReceipt {
+            schema_version: HUMAN_RECEIPT_SCHEMA_VERSION,
+            receipt_id: id.into(),
+            request_id: "request".into(),
+            request_revision: revision,
+            scope: PersonScope::new("person", None),
+            outcome,
+            verified: true,
+            verifier: Some("adapter".into()),
+            approval_ref: None,
+            handle: None,
+            masked_label: None,
+            granted_scope: Vec::new(),
+            evidence_ref: None,
+            committed_at_ms: 2_000,
+        };
+        let mut items = Vec::new();
+        raise_human_request(
+            &mut items,
+            &context,
+            proposal,
+            "request".into(),
+            &[7; 32],
+            &policy,
+            1_000,
+        )
+        .expect("raise");
+        let held = receipt("first", 1, ReceiptOutcome::NeedsReview);
+        commit_verified_human_receipt(&mut items, held, &policy, 2_000).expect("held");
+        revise_human_request(&mut items, "request", 200_000, &[8; 32], &policy, 3_000)
+            .expect("revise");
+        let proof = receipt("second", 2, ReceiptOutcome::Verified);
+        let report = commit_verified_human_receipt(&mut items, proof, &policy, 4_000)
+            .expect("the new proof");
+        assert_eq!(report.state, RequestState::Satisfied);
     }
 }

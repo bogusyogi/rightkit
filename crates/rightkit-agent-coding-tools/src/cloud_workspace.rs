@@ -95,8 +95,11 @@ struct CloudRunState {
 type WorkspaceKey = (String, ExecutionTarget);
 type RunKey = (String, ExecutionTarget, String);
 
-fn workspace_registry() -> &'static Mutex<HashMap<WorkspaceKey, CloudWorkspaceHandle>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<WorkspaceKey, CloudWorkspaceHandle>>> = OnceLock::new();
+/// Each handle with a digest of the settings it was made for.
+type Workspaces = Mutex<HashMap<WorkspaceKey, (String, CloudWorkspaceHandle)>>;
+
+fn workspace_registry() -> &'static Workspaces {
+    static REGISTRY: OnceLock<Workspaces> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -120,26 +123,71 @@ fn now_ms() -> u64 {
 /// `(session_id, target)` returns the existing handle rather than
 /// provisioning a second workspace, so a retried request after a dropped
 /// connection cannot silently double-provision.
-pub fn provision_workspace(
+pub async fn provision_workspace(
     session_id: &str,
     target: ExecutionTarget,
     config: &CloudEndpointConfig,
 ) -> CloudWorkspaceHandle {
-    let key = (session_id.to_string(), target);
-    let mut registry = workspace_registry()
+    if let Some(handle) = ready_workspace(session_id, target, config) {
+        return handle;
+    }
+    let answer = crate::cloud_endpoint::verify_endpoint(config).await;
+    let status = match answer.error {
+        None if answer.reachable => CloudWorkspaceStatus::Ready,
+        error => CloudWorkspaceStatus::Failed {
+            reason: error.unwrap_or_else(|| "the endpoint did not answer".to_string()),
+        },
+    };
+    record_workspace(session_id, target, config, status)
+}
+
+fn settings_digest(config: &CloudEndpointConfig) -> String {
+    rightkit_fs::digest::sha256_bytes(
+        format!("{}\n{}", config.base_url, config.credential).as_bytes(),
+    )
+}
+
+/// The workspace already ready for exactly these settings.
+fn ready_workspace(
+    session_id: &str,
+    target: ExecutionTarget,
+    config: &CloudEndpointConfig,
+) -> Option<CloudWorkspaceHandle> {
+    workspace_registry()
         .lock()
-        .expect("workspace registry poisoned");
-    if let Some(existing) = registry.get(&key) {
-        return existing.clone();
+        .expect("workspace registry poisoned")
+        .get(&(session_id.to_string(), target))
+        .filter(|(settings, handle)| {
+            *settings == settings_digest(config)
+                && matches!(handle.status, CloudWorkspaceStatus::Ready)
+        })
+        .map(|(_, handle)| handle.clone())
+}
+
+/// Keeps a handle for these settings; one already ready for them stays as it is.
+fn record_workspace(
+    session_id: &str,
+    target: ExecutionTarget,
+    config: &CloudEndpointConfig,
+    status: CloudWorkspaceStatus,
+) -> CloudWorkspaceHandle {
+    if let Some(handle) = ready_workspace(session_id, target, config) {
+        return handle;
     }
     let handle = CloudWorkspaceHandle {
         workspace_id: format!("{}:{}:{}", session_id, target.as_str(), now_ms()),
         target,
         base_url: config.base_url.clone(),
-        status: CloudWorkspaceStatus::Ready,
+        status,
         created_at_unix_ms: now_ms(),
     };
-    registry.insert(key, handle.clone());
+    workspace_registry()
+        .lock()
+        .expect("workspace registry poisoned")
+        .insert(
+            (session_id.to_string(), target),
+            (settings_digest(config), handle.clone()),
+        );
     handle
 }
 
@@ -151,7 +199,7 @@ pub fn mark_workspace_failed(session_id: &str, target: ExecutionTarget, reason: 
     let mut registry = workspace_registry()
         .lock()
         .expect("workspace registry poisoned");
-    if let Some(handle) = registry.get_mut(&key) {
+    if let Some((_, handle)) = registry.get_mut(&key) {
         handle.status = CloudWorkspaceStatus::Failed { reason };
     }
 }
@@ -162,7 +210,7 @@ pub fn lookup_workspace(session_id: &str, target: ExecutionTarget) -> Option<Clo
         .lock()
         .expect("workspace registry poisoned")
         .get(&key)
-        .cloned()
+        .map(|(_, handle)| handle.clone())
 }
 
 /// Start (or resume tracking of) a run inside a workspace. Calling this
@@ -444,26 +492,66 @@ mod run_tests {
         .expect("valid config")
     }
 
+    #[tokio::test]
+    async fn an_endpoint_that_does_not_answer_is_not_ready_and_new_settings_are_asked_anew() {
+        let at = |url: &str| -> CloudEndpointConfig {
+            serde_json::from_value(serde_json::json!({"baseUrl": url, "credential": "c"}))
+                .expect("valid config")
+        };
+        let session = "sess-unreachable";
+        let first =
+            provision_workspace(session, ExecutionTarget::Cloud, &at("http://127.0.0.1:9")).await;
+        assert!(matches!(first.status, CloudWorkspaceStatus::Failed { .. }));
+        let second =
+            provision_workspace(session, ExecutionTarget::Cloud, &at("http://127.0.0.1:8")).await;
+        assert_eq!(second.base_url, "http://127.0.0.1:8");
+    }
+
     #[test]
     fn provisioning_is_idempotent_per_session_and_target() {
         let session_id = "sess-provision-idempotent";
-        let a = provision_workspace(session_id, ExecutionTarget::Cloud, &config());
-        let b = provision_workspace(session_id, ExecutionTarget::Cloud, &config());
+        let a = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
+        let b = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
         assert_eq!(a.workspace_id, b.workspace_id);
     }
 
     #[test]
     fn different_targets_get_different_workspaces() {
         let session_id = "sess-provision-targets";
-        let cloud = provision_workspace(session_id, ExecutionTarget::Cloud, &config());
-        let computer = provision_workspace(session_id, ExecutionTarget::Computer, &config());
+        let cloud = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
+        let computer = record_workspace(
+            session_id,
+            ExecutionTarget::Computer,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
         assert_ne!(cloud.workspace_id, computer.workspace_id);
     }
 
     #[test]
     fn run_keeps_executing_and_appending_events_while_disconnected() {
         let session_id = "sess-run-disconnect";
-        let ws = provision_workspace(session_id, ExecutionTarget::Cloud, &config());
+        let ws = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
         start_run(
             session_id,
             ExecutionTarget::Cloud,
@@ -497,7 +585,12 @@ mod run_tests {
     #[test]
     fn reconnect_resumes_from_cursor_without_duplicating_effects() {
         let session_id = "sess-run-resume";
-        let ws = provision_workspace(session_id, ExecutionTarget::Cloud, &config());
+        let ws = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
         start_run(
             session_id,
             ExecutionTarget::Cloud,
@@ -533,7 +626,12 @@ mod run_tests {
     #[test]
     fn completed_run_is_not_resurrected_by_reconnect() {
         let session_id = "sess-run-completed";
-        let ws = provision_workspace(session_id, ExecutionTarget::Cloud, &config());
+        let ws = record_workspace(
+            session_id,
+            ExecutionTarget::Cloud,
+            &config(),
+            CloudWorkspaceStatus::Ready,
+        );
         start_run(
             session_id,
             ExecutionTarget::Cloud,

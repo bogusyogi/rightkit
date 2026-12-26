@@ -7,8 +7,6 @@ use rightkit_launcher::json::Value;
 pub trait Wording: Sync {
     fn window_label(&self, label: &WindowLabel) -> String;
     fn group_label(&self, group: &str) -> String;
-    /// The length a label held as text stands for, in seconds.
-    fn label_length(&self, label: &str) -> Option<u64>;
     fn session_limit_reached(&self) -> String;
     fn limit_reached(&self, label: &str) -> String;
     fn daily_pace_label(&self) -> String;
@@ -24,6 +22,15 @@ pub enum Provider {
 
 impl Provider {
     pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Codex];
+
+    /// The provider of a published account row's id, `claude` or `codex`.
+    pub fn from_id(id: &str) -> Option<Provider> {
+        match id {
+            "claude" => Some(Provider::Claude),
+            "codex" => Some(Provider::Codex),
+            _ => None,
+        }
+    }
 
     pub fn index(self) -> usize {
         match self {
@@ -66,7 +73,32 @@ pub struct LimitWindow {
 
 pub const DAILY_PACE_KEY: &str = "daily_pace";
 
+/// What a spent limit window is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitName<'a> {
+    FiveHour,
+    Session,
+    Weekly,
+    /// The window's own label.
+    Label(&'a str),
+}
+
 impl LimitWindow {
+    /// Whether an alert reads the window: the account's own, with a figure still known.
+    pub fn is_counted(&self) -> bool {
+        !self.unknown && self.group.is_none()
+    }
+
+    /// `session` says the session limit was reached, otherwise a longer one.
+    pub fn limit_name(&self, session: bool) -> LimitName<'_> {
+        match self.key.as_str() {
+            _ if session && self.seconds() == Some(5 * 3600) => LimitName::FiveHour,
+            _ if session => LimitName::Session,
+            "weekly_all" | "secondary" => LimitName::Weekly,
+            _ => LimitName::Label(&self.label),
+        }
+    }
+
     pub fn is_plan_window(&self) -> bool {
         self.group.is_none()
             && matches!(
@@ -89,6 +121,16 @@ impl LimitWindow {
             _ => {}
         }
         self.length
+    }
+
+    /// The used fraction; `None` for a window whose figure is not known.
+    pub fn known_fraction(&self) -> Option<f32> {
+        (!self.unknown).then_some(self.fraction)
+    }
+
+    /// [`Self::pace`] of a window whose figure is known.
+    pub fn known_pace(&self, now: u64) -> Option<f64> {
+        self.known_fraction().and_then(|_| self.pace(now))
     }
 
     pub fn pace(&self, now: u64) -> Option<f64> {
@@ -181,6 +223,19 @@ pub enum Summary<'a> {
     Status(Status),
 }
 
+/// What a short line about a reading can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineState {
+    NotConnected,
+    NoReading,
+    /// The figures, which are current.
+    Current,
+    /// Nothing to show, and the status says why.
+    Failed,
+    /// The figures of an earlier reading, with when it was taken if that is known.
+    Last(Option<u64>),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extras {
     pub credits: Option<String>,
@@ -192,6 +247,24 @@ pub struct Extras {
 pub struct Block {
     pub reason: String,
     pub resets_at: Option<u64>,
+}
+
+impl Block {
+    /// The reset time, while it is still ahead of `now`.
+    pub fn until(&self, now: u64) -> Option<u64> {
+        self.resets_at.filter(|reset| *reset > now)
+    }
+}
+
+impl Extras {
+    /// The unused resets, when there are any: how many, and the next expiry still ahead of `now`.
+    pub fn unused_resets(&self, now: u64) -> Option<(u32, Option<u64>)> {
+        let resets = self.resets.as_ref().filter(|resets| resets.available > 0)?;
+        Some((
+            resets.available,
+            resets.next_expiry.filter(|expiry| *expiry > now),
+        ))
+    }
 }
 
 pub(super) fn block_of(wording: &dyn Wording, windows: &[LimitWindow]) -> Option<Block> {
@@ -219,6 +292,30 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// The first three plain readings (no group, known) as labels with whole percentages.
+    pub fn brief(&self) -> Vec<(&str, i32)> {
+        self.windows
+            .iter()
+            .filter(|window| window.group.is_none() && !window.unknown)
+            .take(3)
+            .map(|window| {
+                let percent = (window.fraction * 100.0).round() as i32;
+                (window.label.as_str(), percent)
+            })
+            .collect()
+    }
+
+    pub fn line_state(&self) -> LineState {
+        let empty = self.brief().is_empty();
+        match self.status {
+            Status::SignIn => LineState::NotConnected,
+            Status::Ok | Status::Waiting if empty => LineState::NoReading,
+            Status::Ok => LineState::Current,
+            _ if empty => LineState::Failed,
+            _ => LineState::Last(self.updated),
+        }
+    }
+
     pub const fn waiting() -> Self {
         Self {
             status: Status::Waiting,
@@ -234,6 +331,19 @@ impl Usage {
             },
             source: "",
         }
+    }
+
+    /// The seconds since the windows shown were read; `None` without windows or a reading.
+    pub fn reading_age(&self, now: u64) -> Option<u64> {
+        self.updated
+            .filter(|_| !self.windows.is_empty())
+            .map(|updated| now.saturating_sub(updated))
+    }
+
+    /// Whether a reading of this `age` should say how old it is: the last poll did not succeed,
+    /// or it is older than `busy_poll_seconds`, for a source polled that often while busy.
+    pub fn age_matters(&self, age: u64, busy_poll_seconds: Option<u64>) -> bool {
+        self.status != Status::Ok || busy_poll_seconds.is_some_and(|poll| age > poll)
     }
 
     /// What the summary says, and the age to add when the figures are not current.
@@ -268,16 +378,41 @@ impl Usage {
     pub fn is_stale(&self) -> bool {
         self.status != Status::Ok && !self.windows.is_empty()
     }
+
+    /// The day's pace window, when there is one.
+    pub fn daily_pace(&self) -> Option<&LimitWindow> {
+        self.windows.iter().find(|w| w.key == DAILY_PACE_KEY)
+    }
 }
 
-fn label_length(wording: &dyn Wording, label: &WindowLabel) -> Option<u64> {
+/// The length an English limit label stands for, in seconds: `Weekly limit`, `Monthly limit` or
+/// `<count>m|h|d limit`. Readings saved without a length, and labels held as text, carry it only
+/// there.
+pub(super) fn english_length(label: &str) -> Option<u64> {
+    match label {
+        "Weekly limit" => return Some(7 * 86_400),
+        "Monthly limit" => return Some(30 * 86_400),
+        _ => {}
+    }
+    let body = label.strip_suffix(" limit")?;
+    let (count, unit) = body.split_at(body.find(|c: char| !c.is_ascii_digit())?);
+    let count: u64 = count.parse().ok()?;
+    match unit {
+        "m" => Some(count * 60),
+        "h" => Some(count * 3600),
+        "d" => Some(count * 86_400),
+        _ => None,
+    }
+}
+
+fn label_length(label: &WindowLabel) -> Option<u64> {
     match label {
         WindowLabel::Minutes(count) => Some(count * 60),
         WindowLabel::Hours(count) => Some(count * 3600),
         WindowLabel::Days(count) => Some(count * 86_400),
         WindowLabel::WeeklyLimit => Some(7 * 86_400),
         WindowLabel::MonthlyLimit => Some(30 * 86_400),
-        WindowLabel::Other(text) => wording.label_length(text),
+        WindowLabel::Other(text) => english_length(text),
         _ => None,
     }
 }
@@ -286,7 +421,7 @@ pub(super) fn worded(wording: &dyn Wording, found: Vec<windows::LimitWindow>) ->
     found
         .into_iter()
         .map(|window| LimitWindow {
-            length: label_length(wording, &window.label),
+            length: label_length(&window.label),
             key: window.key,
             group: window.group.map(|group| wording.group_label(&group)),
             label: wording.window_label(&window.label),
@@ -322,4 +457,42 @@ pub fn unknown_past_reset(mut windows: Vec<LimitWindow>, now: u64) -> Vec<LimitW
         window.unknown = true;
     }
     windows
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    fn window(unknown: bool) -> LimitWindow {
+        LimitWindow {
+            key: "session".to_string(),
+            group: None,
+            label: "Session".to_string(),
+            fraction: 0.5,
+            resets_at: Some(3_600),
+            unknown,
+            length: None,
+        }
+    }
+
+    #[test]
+    fn an_unknown_window_has_no_figure_and_no_pace() {
+        assert_eq!(window(true).known_fraction(), None);
+        assert_eq!(window(true).known_pace(0), None);
+        assert_eq!(window(false).known_fraction(), Some(0.5));
+        assert!(window(false).known_pace(0).is_some());
+    }
+
+    #[test]
+    fn a_line_shows_old_figures_as_old() {
+        let mut usage = Usage::waiting();
+        assert_eq!(usage.line_state(), LineState::NoReading);
+        usage.status = Status::Offline;
+        assert_eq!(usage.line_state(), LineState::Failed);
+        usage.windows.push(window(false));
+        usage.updated = Some(7);
+        assert_eq!(usage.line_state(), LineState::Last(Some(7)));
+        usage.status = Status::Ok;
+        assert_eq!(usage.line_state(), LineState::Current);
+    }
 }

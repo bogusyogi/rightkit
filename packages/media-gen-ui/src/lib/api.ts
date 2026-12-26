@@ -407,6 +407,8 @@ export interface Submitted {
   job_id: string;
   status: string;
   est_usd: number;
+  /** The engine already had a job under this `request_id`: this is that job and nothing was sent. */
+  deduplicated?: boolean;
 }
 
 /** `refusal` is the engine's refusal of this request that the user has just agreed to. */
@@ -461,7 +463,8 @@ export const fetchJobResult = async (jobId: string) => normalizeResult(await com
 export async function fetchJobList(limit = 50): Promise<JobStatus[]> {
   return listOf<unknown>(await command<unknown>('job.list', { limit }), 'jobs').map(normalizeJob);
 }
-export const cancelJob = (jobId: string) => command<unknown>('job.cancel', { job_id: jobId });
+/** The engine's record after the cancel. It may be held (`outcome_unknown`) instead of cancelled. */
+export const cancelJob = async (jobId: string) => normalizeJob(await command<unknown>('job.cancel', { job_id: jobId }));
 export const fetchSpendStatus = () => command<SpendStatus>('spend.status');
 export const setSpendCap = (capUsd: number) => command<unknown>('spend.set_cap', { cap_usd: capUsd });
 /** A number sets the UTC-month cap; `null` clears it. The daily cap is left as it is. */
@@ -620,7 +623,8 @@ export interface RouteAlternative {
   model: string;
   cloud: boolean;
   states: { configured: boolean; installed: boolean | null; qualified: boolean | null; usable: boolean };
-  est_usd: number;
+  /** `null` when no price is known (`est_source` is `unknown`). */
+  est_usd: number | null;
   est_source: string;
   eligible: boolean;
   reason: string;

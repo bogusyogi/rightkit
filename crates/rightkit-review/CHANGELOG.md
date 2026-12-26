@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.2 (unreleased)
+
+- Additive: `ladder::Ladder` serializes (with the schema tag, checked on the way back) and gains `set_level` and `set_policy`. Not compiled. (RightKit audit, autonomy ladder)
+- Fix (feature `render-qa`): `qa.list` no longer counts any `not_applicable` check as an issue, so a render without captions is not held short of passed. Not compiled.
+- Additive (feature `engine-commands`): `render_qa::clip_gate::gate_clip`, the quality gate of `clip.export` over a `QaHost`, moved from CutRight. Not compiled.
+- Additive (feature `engine-commands`): `render_qa::batch` (`batch_qa`, `cached_batch_qa`, `gate_timeline`), the QA evidence of a `rightkit_video_project::batch` output, moved from CutRight. Requires `rightkit-video-project` 0.1.6. Not compiled.
+- Additive (feature `engine-commands`, new dependency `rightkit-transcribe`): `render_qa::cmd::ServiceRetranscriber`, the speech-service `Retranscriber` and the engine evidence it records, moved from CutRight; the application passes its run settings and words. Not compiled.
+- Fix (feature `render-qa`): receipt verification refuses a passing report that lacks any check the gate always runs, so a hand-written pass with few or no checks no longer packages. Receipts stay unkeyed: a complete forged report still verifies. Not compiled.
+- Security (feature `render-qa`): `package_render` measures the render again and refuses a failure or a report that does not match it, so a complete forged report no longer packages. Packaging now decodes the whole render and judges it without the allowed windows a `qa_gate` caller passed; a render record that describes other bytes is refused. What is not re-checked is listed under "Known limits" in the README. Not compiled.
+- Security (feature `render-qa`): `package_render` holds a render with no `<render>.render.json` to the project's main timeline length, so a truncated render no longer packages once its record is removed. A project that cannot be read, or has an empty timeline, refuses such a render. Not compiled.
+- Security (feature `render-qa`): every report names `speech.retranscription` (not applicable unless requested) and receipt verification refuses a pass without it. `CHECK_VERSION` is 5, so earlier QA results must be run again. `qa.run`'s `retranscription` result and `qa.list`'s `issues` count are unchanged for runs that did not ask for it. Not compiled.
+- Additive (feature `render-qa`): `render_qa::critic::run_stdio(program)`, the critic as a process, so a host can ship it in its own binary. `rightkit-render-critic` calls it. Not compiled.
+- Additive (feature `engine-commands`): `render_qa::cmd`, the engine methods `qa.run`, `qa.list` and `package.build`, moved from CutRight; the application passes `QaHost` (its `QaTools`, speech engine, default preset and no-render words). `render_qa::files` (feature `render-qa`) finds the newest render and caption sidecar and lists stored reports. Not compiled.
+- Security (feature `render-qa`): `package_render` refuses a symbolic link or junction anywhere between the project folder and the package folder or zip it replaces, so a linked `exports` can no longer replace and delete a folder outside the project.
+- Security (feature `engine-commands`): `qa.run` and `package.build` refuse captions, sidecar or caller-named, reached through a link inside the project that leads outside it. A caller's `captions` path outside the project still reads as before.
+- Extracting a thumbnail no longer calls `rightkit_fs::sweep_stale_temps` on the output folder: that call removes nothing, so behaviour is unchanged. Not compiled.
+
+
 ## 0.6.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.6.0 requires 0.4.9. The 0.6.0 manifest on crates.io stays as published; this version carries the new requirements.

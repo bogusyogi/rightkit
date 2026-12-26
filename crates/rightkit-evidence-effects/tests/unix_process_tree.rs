@@ -101,3 +101,19 @@ async fn normal_exit_cleans_grandchild_process_group() {
     assert!(output.process_tree.reaped);
     assert!(output.process_tree.detail.is_some());
 }
+
+#[tokio::test]
+async fn a_descendant_in_its_own_session_does_not_hold_run_open() {
+    // The grandchild leaves the process group and keeps stdout; the group cleanup cannot reach it.
+    let script = "use POSIX; $| = 1; print 'started'; if (fork) { sleep 1; exit 0 } POSIX::setsid(); sleep 30";
+    let mut request = launch("/usr/bin/perl", &["-e", script]);
+    request.timeout_ms = 20_000;
+    let process = UnixProcess::new();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), process.run(request))
+        .await
+        .expect("run must return while the descendant still holds the pipe")
+        .expect("direct process should spawn");
+
+    assert_eq!(output.stdout, b"started");
+    assert_eq!(output.exit_code, Some(0));
+}

@@ -27,3 +27,23 @@ extension TranscriptMessage {
         return next >= 0 ? next : index
     }
 }
+
+extension TranscriptApprovalKind {
+    /// Whether the card can be answered where it is shown: a plan or a question needs its host to handle it.
+    public func canBeAnswered(resolvesPlans: Bool, answersQuestions: Bool) -> Bool {
+        switch self {
+        case .plan: resolvesPlans
+        case .question: answersQuestions
+        case .toolApproval, .none: true
+        }
+    }
+}
+
+extension TranscriptMessage {
+    public var versionCount: Int { priorVersions.count + 1 }
+
+    public func canStepVersionBack(viewing index: Int?) -> Bool { versionPosition(viewing: index) != 0 }
+
+    /// Nil is the current text, the newest there is.
+    public func canStepVersionForward(viewing index: Int?) -> Bool { index != nil }
+}

@@ -19,3 +19,10 @@ public enum StoreAppVersion {
         ReleaseChangelog.compareVersions(current, latest) == .orderedAscending
     }
 }
+
+extension StoreAppVersion {
+    /// An update is offered only when there is a store page to open and it holds a newer version.
+    public static func offersUpdate(storeURL: URL?, current: String, latest: String) -> Bool {
+        storeURL != nil && isNewer(latest, than: current)
+    }
+}

@@ -47,9 +47,8 @@ export function skillRowState(
   installedSlugs: string[] | Set<string>,
   operationLoading: string | null,
 ) {
-  return {
-    installed: hasInstalledSkill(installedSlugs, skill.skillId),
-    valid: toMarketplaceSkillSlug(skill.skillId) !== null,
-    pending: operationLoading === skill.id,
-  };
+  const installed = hasInstalledSkill(installedSlugs, skill.skillId);
+  const valid = toMarketplaceSkillSlug(skill.skillId) !== null;
+  const pending = operationLoading === skill.id;
+  return { installed, valid, pending, canInstall: !installed && valid && !pending };
 }

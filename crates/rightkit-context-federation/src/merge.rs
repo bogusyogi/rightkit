@@ -378,7 +378,7 @@ fn fuse_rrf_normalized(
             provider.clone(),
             u32::try_from(candidates.len()).unwrap_or(u32::MAX),
         );
-        let estimated_tokens = candidates.iter().fold(0u32, |total, candidate| {
+        let estimated_tokens = candidates.iter().fold(0u64, |total, candidate| {
             total.saturating_add(candidate.estimated_tokens)
         });
         let generation = providers
@@ -407,7 +407,7 @@ fn fuse_rrf_normalized(
                 overlay_identity: None,
             },
             provider_ceiling: ProviderCeilingV1 {
-                max_candidates: u32::try_from(candidates.len()).unwrap_or(u32::MAX),
+                max_candidates: u64::try_from(candidates.len()).unwrap_or(u64::MAX),
                 max_estimated_tokens: estimated_tokens,
             },
             candidates,

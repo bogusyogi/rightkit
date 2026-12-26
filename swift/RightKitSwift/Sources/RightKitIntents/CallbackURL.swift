@@ -95,6 +95,27 @@ public enum CallbackURLHandler {
         )
     }
 
+    /// The URL `parse` reads back as this action and these parameters.
+    public static func url(
+        scheme: String, action: CallbackURLAction, parameters: KeyValuePairs<String, String> = [:],
+        source: String? = nil
+    ) -> URL? {
+        var items = parameters.map { ($0.key, $0.value) }
+        if let source { items.append(("x-source", source)) }
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "x-callback-url"
+        components.path = "/" + action.rawValue
+        // `parse` decodes a value once more than URLComponents does, so it is encoded once more here.
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        if !items.isEmpty {
+            components.queryItems = items.map {
+                URLQueryItem(name: $0.0, value: $0.1.addingPercentEncoding(withAllowedCharacters: unreserved))
+            }
+        }
+        return components.url
+    }
+
     private static func sanitizedRedirect(_ raw: String, _ allowedRedirectSchemes: Set<String>) -> URL? {
         guard let decoded = raw.removingPercentEncoding,
               let url = URL(string: decoded),

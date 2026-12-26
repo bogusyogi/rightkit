@@ -43,14 +43,78 @@ public struct SpeechNativeTextCore: Sendable {
     private let detokenizeJSON: Detokenize
     private let messages: Messages
 
-    public init(condition: @escaping Condition, detokenize: @escaping Detokenize, messages: Messages) {
+    private let policyOverride: String?
+
+    /// `policyOverride` replaces the policy of every conditioning call; see ``launchPolicyOverride``.
+    public init(condition: @escaping Condition, detokenize: @escaping Detokenize, messages: Messages,
+                policyOverride: String? = nil) {
         conditionSamples = condition
         detokenizeJSON = detokenize
         self.messages = messages
+        self.policyOverride = policyOverride
+    }
+
+    /// The `--eval-conditioning=<policy>` launch argument of an evaluation run. Debug builds only.
+    public static var launchPolicyOverride: String? {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--eval-conditioning=") })?
+            .split(separator: "=", maxSplits: 1).last.map(String.init)
+        #else
+        return nil
+        #endif
+    }
+
+    /// A library call that fills an owned buffer: it runs on the JSON, hands the buffer to `read` once,
+    /// then releases it and returns the library's status.
+    public typealias OwnedBytesCall = @Sendable (
+        _ json: UnsafePointer<UInt8>?, _ length: Int,
+        _ read: (_ bytes: UnsafeMutablePointer<UInt8>?, _ count: Int) -> Void
+    ) -> Int32
+
+    public static func ownedBytesDetokenizer(_ call: @escaping OwnedBytesCall) -> Detokenize {
+        { json in
+            var bytes: Data? = Data()
+            let status: Int32 = json.withUnsafeBytes { raw -> Int32 in
+                call(raw.bindMemory(to: UInt8.self).baseAddress, raw.count) { pointer, count in
+                    bytes = count > 0 ? pointer.map { Data(bytes: $0, count: count) } : Data()
+                }
+            }
+            return (status, bytes)
+        }
+    }
+
+    /// Passes `input` to a library call that returns a string it owns, or nil, and releases it.
+    public static func ownedString(
+        _ input: String,
+        call: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?,
+        free: (UnsafeMutablePointer<CChar>) -> Void
+    ) -> String? {
+        input.withCString { pointer in
+            guard let output = call(pointer) else { return nil }
+            defer { free(output) }
+            return String(cString: output)
+        }
+    }
+
+    /// A Parakeet engine from an installed, validated directory that conditions and detokenizes
+    /// through this core, tuned by the host's environment keys.
+    public func parakeetEngine(
+        modelDirectory: URL,
+        keys: ParakeetEnvironmentKeys,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> ParakeetEngine {
+        var options = ParakeetOptions()
+        options.apply(environment: environment, keys: keys)
+        options.conditioningPolicy = policyOverride ?? options.conditioningPolicy
+        return try ParakeetEngine(
+            modelDirectory: modelDirectory, options: options, requireReadyMarker: true,
+            conditioning: { try self.condition($0, sampleRate: $1, policy: $2) },
+            detokenization: { try self.detokenize($0) })
     }
 
     /// Returns `samples` untouched when empty or when the policy is `raw`.
     public func condition(_ samples: [Float], sampleRate: UInt32, policy: String) throws -> [Float] {
+        let policy = policyOverride ?? policy
         guard !samples.isEmpty, policy.lowercased() != "raw" else { return samples }
         var conditioned = samples
         let accepted = conditioned.withUnsafeMutableBufferPointer { conditionSamples($0, sampleRate) }

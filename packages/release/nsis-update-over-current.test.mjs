@@ -67,8 +67,8 @@ const FAIL = {
 };
 
 /** An installer and its uninstaller. `files` is { "<path under the folder>": content }; MAIN.exe is the program. */
-function build(root, app, { version = 1, files, fail, defines = [], required, documentsApp = false } = {}) {
-  const dir = path.join(root, `v${version}-${fail ?? "ok"}-${required ? "short" : "full"}`);
+function build(root, app, { version = 1, files, fail, defines = [], required, documentsApp = false, installMode = "currentUser" } = {}) {
+  const dir = path.join(root, `v${version}-${fail ?? "ok"}-${required ? "short" : "full"}-${installMode}`);
   const main = `${app.main}.exe`;
   const content = files ?? Object.fromEntries([main, "app.dat", ...app.resources, ...app.binaries].map((rel) => [rel, `${rel} ${version}`]));
   const payload = path.join(dir, "payload");
@@ -85,7 +85,7 @@ function build(root, app, { version = 1, files, fail, defines = [], required, do
     `OutFile "${installer}"`, `Name "${app.app}"`,
     `!define PRODUCTNAME "${name}"`, "!define MANUFACTURER \"RightKitTest\"", `!define MAINBINARYNAME "${app.main}"`,
     `!define MAINBINARYSRCPATH "${at(payload, main)}"`, `!define VERSION "${version}.0.0"`,
-    "!define INSTALLMODE \"currentUser\"", `!define BUNDLEID "test.rightkit.${app.app}"`,
+    `!define INSTALLMODE "${installMode}"`, `!define BUNDLEID "test.rightkit.${app.app}"`,
     "!define UNINSTKEY \"Software\\RightKitTest\\${PRODUCTNAME}\"",
     "!define MANUKEY \"Software\\RightKitTest\\maker\"", "!define MANUPRODUCTKEY \"${MANUKEY}\\${PRODUCTNAME}\"",
     "!define RK_KEEP_APP_DATA", ...defines.map((define) => `!define ${define}`),
@@ -356,4 +356,95 @@ test("8 a junction inside the install folder: its target survives update, failed
   survives();
   assert.equal(uninstall(root, target), 0);
   survives();
+});
+
+const regSet = (key, name, value) => assert.equal(spawnSync("reg", ["add", key, "/v", name, "/d", value, "/f"]).status, 0);
+const beside = (root, prefix) => fs.readdirSync(root).filter((name) => name.startsWith(prefix));
+
+test("an update that renames the program still refuses an older build and keeps one rollback copy", options, (t) => {
+  const app = named("Renamed");
+  const renamed = { ...app, main: "demo2" };
+  const { root, key } = scene(t, app);
+  // Named after the product, so a folder without the new program name is not refused as someone else's.
+  const target = path.join(root, `RkTest${app.app}`);
+  const installed = (name, version) => { regSet(key, "MainBinaryName", `${name}.exe`); regSet(key, "DisplayVersion", `${version}.0.0`); };
+  assert.equal(install(build(root, app, { version: 3 }), target), 0);
+  // Stands for the uninstall entry, which the template writes after the blocks built here.
+  installed("demo", 3);
+  assert.equal(install(build(root, renamed, { version: 2 }), target), 2);
+  complete(target, app, 3);
+  assert.equal(install(build(root, renamed, { version: 4 }), target), 0);
+  complete(target, renamed, 4);
+  installed("demo2", 4);
+  // Rotates the copy that still holds the old program name.
+  assert.equal(install(build(root, renamed, { version: 5 }), target), 0);
+  complete(target, renamed, 5);
+  assert.deepEqual(beside(root, `RkTest${app.app}.`), [`RkTest${app.app}.nsis-previous`]);
+});
+
+test("a failed swap over a folder of kept files puts that folder back", options, (t) => {
+  const app = named("KeptBack");
+  const { root } = scene(t, app);
+  const target = path.join(root, `RkTest${app.app}`);
+  for (const rel of app.data) put(target, rel, "mine");
+  assert.equal(install(build(root, app, { version: 2, fail: "swap" }), target), 2);
+  kept(target, app);
+  assert.deepEqual(beside(root, `RkTest${app.app}.kept-`), []);
+});
+
+test("the app is started through one macro that drops the installer's elevation", documents, (t) => {
+  for (const file of [appHooks, documentHooks]) {
+    const source = fs.readFileSync(file, "utf8").replace(/!macro RK_RUN_AS_PERSON[\s\S]*?!macroend/, "");
+    assert.doesNotMatch(source, /^\s*Exec '"\$INSTDIR\\\$\{(EXE|RK_MAIN_EXE)\}/m, file);
+  }
+  const app = named("PerMachine");
+  const { root } = scene(t, app);
+  // Compiled, not run: a per-machine installer needs an administrator.
+  build(root, app, { version: 2, documentsApp: true, installMode: "perMachine" });
+});
+
+test("legacy cleanup removes adjacent uninstall entries and never follows a junction", options, (t) => {
+  const { root } = scene(t, named("Legacy"));
+  const uninstallRoot = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+  const keys = ["a", "b"].map((suffix) => `${uninstallRoot}\\RkTestLegacy-${process.pid}-${suffix}`);
+  t.after(() => keys.forEach((key) => spawnSync("reg", ["delete", key, "/f"])));
+  const label = `RkTest legacy ${process.pid}`;
+  for (const key of keys) regSet(key, "DisplayName", label);
+  put(path.join(root, "outside"), "theirs.txt", "theirs");
+  put(path.join(root, "legacy"), "old.exe", "old");
+  fs.symlinkSync(path.join(root, "outside"), path.join(root, "legacy", "link"), "junction");
+  const exe = path.join(root, "cleanup.exe");
+  compile(`${exe}.nsi`, ["Unicode true", "RequestExecutionLevel user", "SilentInstall silent", "!include LogicLib.nsh", `!include "${appHooks}"`, `OutFile "${exe}"`, "Section",
+    `!insertmacro RK_REMOVE_LEGACY_UNINSTALL_ENTRY "${label}"`, `!insertmacro RK_REMOVE_LEGACY_INSTALL_DIR "${root}" "legacy"`, "SectionEnd", ""].join("\n"));
+  assert.equal(run(exe, ["/S"]), 0);
+  for (const key of keys) assert.notEqual(spawnSync("reg", ["query", key]).status, 0, key);
+  assert.ok(!fs.existsSync(path.join(root, "legacy")));
+  assert.equal(text(path.join(root, "outside"), "theirs.txt"), "theirs");
+});
+
+test("a folder whose link cannot be removed is kept, and the log says so", options, (t) => {
+  const { root } = scene(t, named("Stuck"));
+  const stuck = path.join(root, "legacy");
+  const link = path.join(stuck, "link");
+  put(path.join(root, "outside"), "theirs.txt", "theirs");
+  put(stuck, "old.exe", "old");
+  fs.symlinkSync(path.join(root, "outside"), link, "junction");
+  const acl = (...args) => assert.equal(spawnSync("icacls", args).status, 0, args.join(" "));
+  // Neither the link nor its folder lets it go. Taken back here, for the temp folder could not be removed with it on.
+  acl(link, "/deny", "*S-1-1-0:(D)", "/L");
+  acl(stuck, "/deny", "*S-1-1-0:(DC)");
+  try {
+    const exe = path.join(root, "cleanup.exe");
+    const log = path.join(root, "said.txt");
+    compile(`${exe}.nsi`, ["Unicode true", "RequestExecutionLevel user", "SilentInstall silent", "!include LogicLib.nsh", `!include "${appHooks}"`, `OutFile "${exe}"`,
+      "!macro RkLog TEXT", `FileOpen $9 "${log}" a`, 'FileWrite $9 "${TEXT}"', "FileClose $9", "!macroend",
+      "Section", `!insertmacro RK_REMOVE_LEGACY_INSTALL_DIR "${root}" "legacy"`, "SectionEnd", ""].join("\n"));
+    assert.equal(run(exe, ["/S"]), 0);
+    assert.equal(text(stuck, "old.exe"), "old");
+    assert.equal(text(path.join(root, "outside"), "theirs.txt"), "theirs");
+    assert.match(fs.readFileSync(log, "utf8"), /could not be removed/);
+  } finally {
+    acl(stuck, "/remove:d", "*S-1-1-0");
+    acl(link, "/remove:d", "*S-1-1-0", "/L");
+  }
 });

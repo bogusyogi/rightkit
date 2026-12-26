@@ -262,6 +262,10 @@ impl StandingInstruction {
                     }
                 }
                 if let Some(pattern) = sender {
+                    // Anyone can write a From line.
+                    if signal.sender_failed {
+                        return false;
+                    }
                     let pattern = pattern.trim().to_ascii_lowercase();
                     let address = sender_address.trim().to_ascii_lowercase();
                     let hit = if let Some(domain) = pattern.strip_prefix('@') {

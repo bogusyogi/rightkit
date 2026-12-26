@@ -15,6 +15,7 @@ use std::path::Path;
 
 use crate::cuts::ActionGroup;
 use crate::editorial;
+use rightkit_ffmpeg::mono16k::stream_16k_mono;
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_timeline::{Action, Fps, SourceId, Ticks};
 use rightkit_transcript::Transcript;
@@ -30,6 +31,7 @@ use rightkit_video_project::engine::{
     analysis_dir, bad, find_source, load_envelope, load_transcript, timemap_path,
     transcript_exists, write_json,
 };
+use rightkit_video_project::waveform::RmsEnvelope;
 
 /// How one source was analysed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,62 +139,18 @@ pub fn cut_preset(name: &str) -> Result<crate::cuts::Preset, ProjectError> {
     }
 }
 
-/// Decodes the first audio stream of `source` to 16 kHz mono f32 with the editing ffmpeg at
-/// `ffmpeg` (no `PATH` lookup). Sample 0 is the first decoded sample of the source's audio.
-fn decode_16k_mono(ffmpeg: &Path, source: &Path) -> Result<Vec<f32>, String> {
-    use rightkit_ffmpeg::decode::{decode_pcm_f32, DecodeOptions};
-    use rightkit_ffmpeg::runner::RunError;
-    use rightkit_ffmpeg::verify_ffmpeg_handle;
-
-    if !ffmpeg.is_file() {
-        return Err(format!(
-            "ffmpeg path {} is not a file (no PATH lookup is performed)",
-            ffmpeg.display()
-        ));
-    }
-    if !source.is_file() {
-        return Err(format!("source {} does not exist", source.display()));
-    }
-    let timeout = std::time::Duration::from_secs(10);
-    let binary = verify_ffmpeg_handle(ffmpeg, rightkit_ffmpeg::EXPORT_ASS_ZIMG_VARIANT, timeout)
-        .or_else(|_| verify_ffmpeg_handle(ffmpeg, rightkit_ffmpeg::EXPORT_ASS_VARIANT, timeout))
-        .map_err(|e| format!("ffmpeg verification failed: {e}"))?;
-    let options = DecodeOptions {
-        sample_rate: 16_000,
-        channels: 1,
-        ..DecodeOptions::default()
-    }
-    .with_audio_stream_index(Some(0));
-    let samples = decode_pcm_f32(&binary, source, &options).map_err(|err| match err {
-        RunError::Failed {
-            status,
-            stderr_tail,
-        } => {
-            let stderr = stderr_tail.trim().to_string();
-            if stderr.contains("matches no streams") || stderr.contains("Stream map") {
-                "source has no decodable audio".to_string()
-            } else {
-                format!("ffmpeg failed to decode audio ({status}): {stderr}")
-            }
-        }
-        other => format!("decoding audio: {other}"),
-    })?;
-    if samples.is_empty() {
-        return Err("source has no decodable audio".to_string());
-    }
-    Ok(samples)
-}
-
 /// Per-10 ms RMS envelope for a source (same layout as the transcribe path).
 fn audio_envelope(tools: &MediaTools, media: &Path) -> Result<Vec<f32>, ProjectError> {
-    decode_16k_mono(&tools.ffmpeg, media)
-        .map_err(|e| bad(format!("decoding {} for analysis: {e}", media.display())))
-        .map(|samples| {
-            samples
-                .chunks(160)
-                .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
-                .collect()
-        })
+    let variants = [
+        rightkit_ffmpeg::EXPORT_ASS_ZIMG_VARIANT,
+        rightkit_ffmpeg::EXPORT_ASS_VARIANT,
+    ];
+    let mut envelope = RmsEnvelope::default();
+    stream_16k_mono(&tools.ffmpeg, &variants, media, &mut |piece| {
+        envelope.push(piece)
+    })
+    .map_err(|e| bad(format!("decoding {} for analysis: {e}", media.display())))?;
+    Ok(envelope.finish())
 }
 
 fn visual_plan(
@@ -679,6 +637,8 @@ pub fn m_autoedit_apply(
         save_evidence()?;
         return Ok(json!({
             "status": "already_applied",
+            // This call created none of them.
+            "clips": {"video": [], "audio": []},
             "group": group.id,
             "sources": resolved.len(),
             "revision": pw.revision_summary(),
@@ -691,6 +651,7 @@ pub fn m_autoedit_apply(
         "status": "applied",
         "rules": tuned.report,
         "group": group.id,
+        "clips": {"video": group.video_clip_ids, "audio": group.audio_clip_ids},
         "sources": resolved.len(),
         "revision": pw.revision_summary(),
         "applied": resolved.iter().map(|(pl, r)| json!({

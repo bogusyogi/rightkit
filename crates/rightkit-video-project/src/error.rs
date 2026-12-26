@@ -1,5 +1,22 @@
+use std::sync::OnceLock;
+
 use rightkit_timeline::TimelineError;
 use thiserror::Error;
+
+static PRODUCT_NAME: OnceLock<&'static str> = OnceLock::new();
+
+/// The host's product name, as the refusal of a folder that is not its project says it. Set once
+/// at startup; the first name stays. Unset, the refusal names no product.
+pub fn set_product_name(name: &'static str) {
+    let _ = PRODUCT_NAME.set(name);
+}
+
+fn project_kind() -> String {
+    match PRODUCT_NAME.get() {
+        Some(name) => format!("{name} project"),
+        None => "project".into(),
+    }
+}
 
 /// Every failure the project layer reports. [`ProjectError::code`] is the stable
 /// machine-readable code used in the engine's JSON errors.
@@ -7,7 +24,7 @@ use thiserror::Error;
 pub enum ProjectError {
     #[error("{0}")]
     BadInput(String),
-    #[error("{0} is not a CutRight project (no project.json)")]
+    #[error("{0} is not a {kind} (no project.json)", kind = project_kind())]
     NotAProject(String),
     #[error("{0}")]
     ProjectExists(String),
@@ -110,5 +127,18 @@ impl From<TimelineError> for ProjectError {
             | TimelineError::Integrity { .. } => ProjectError::Corrupt(e.to_string()),
             other => ProjectError::Edit(other),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_not_a_project_is_named_after_the_hosts_product_only() {
+        let refusal = || ProjectError::NotAProject("d".into()).to_string();
+        assert_eq!(refusal(), "d is not a project (no project.json)");
+        set_product_name("Demo");
+        assert_eq!(refusal(), "d is not a Demo project (no project.json)");
     }
 }

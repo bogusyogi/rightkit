@@ -1,6 +1,0 @@
-/* Layout exceptions the editing components need beyond @rightkit/react-shell. */
-
-.rk-badge svg { flex: none; }
-
-/* Native selects kept for M2 exception b12 (published Select forwards no id/aria-describedby/data-testid). */
-.cr-select { appearance: auto; }

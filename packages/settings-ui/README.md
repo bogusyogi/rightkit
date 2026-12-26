@@ -314,6 +314,14 @@ Under `search={false}` the hooks are inert: `SettingsPanel` with `search={false}
 
 Outside a provider every hook is inert: rows render, nothing is hidden, groups and sections are not empty, a hit's `matches` is `true` and `mark` returns the text, and the status is empty. The hooks set no `id`s, no `role`s other than what you ask for, and no `data-` attributes beyond `data-setting-id`, `data-hit`, `data-empty` and `hidden`.
 
+## Launcher list drafts
+
+`useLauncherDraft(raw, onSave, labels)` (`./launcher-lists-logic`) keeps unsaved edits until the `raw` that carries them arrives.
+
+- After a Save, `raw` must hold the values handed to `onSave`. Key order and formatting are free; a missing list reads as empty.
+- A host that changes a value on the way (sorts a list, rewrites a path, adds a field to an entry) is read as an outside change.
+- Show `outsideChanged`: the next `save()` then writes nothing and returns `false`, the one after it overwrites, and `reload()` takes the saved copy.
+
 ## Licence (0.7.0)
 
 `licenseSection` and `useLicenseSection` work on the `LicenseView` of `@rightkit/license` 0.3. The client's `status()` reads it, `activate(key)` and `deactivate()` resolve it, and `view.tier`, `view.features`, `view.lifecycle` and `view.message` drive the display. Expiry and grace come from `view.lifecycle`, computed natively, so there is no `graceDays` option and no local clock check. Status and lifecycle text come from the package's fixed message codes (`LICENSE_MESSAGES`, `licenseMessage`). The renderer never shows server text, and an error shows the fixed text of a `LicenseClientError` (or the generic text for any other error).

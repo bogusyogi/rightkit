@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-review"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared review capability for the content pipeline: deterministic checks over a media or text description, declared holds, a capped repair loop, an advisory judge interface, and versioned verdict records."
@@ -24,6 +24,8 @@ minimize = ["dep:regex", "dep:sha2", "dep:hex", "dep:thiserror", "serde_json/pre
 # Final-render QA gate and social packaging (moved from CutRight's cutright-qa): ffmpeg probes, a typed report bound to the
 # render's BLAKE3, content-addressed receipts, per-platform packages and the out-of-process `rightkit-render-critic`.
 render-qa = ["dep:rightkit-video-project", "dep:rightkit-timeline", "dep:rightkit-ffmpeg", "dep:rightkit-fs", "dep:rightkit-child-process", "dep:chrono", "dep:tempfile", "dep:thiserror"]
+# Engine methods `qa.run`, `qa.list` and `package.build` (`render_qa::cmd`) for an engine built on rightkit-engine-host.
+engine-commands = ["render-qa", "dep:rightkit-engine-host", "dep:rightkit-transcript", "dep:rightkit-transcribe", "rightkit-video-project/engine-commands"]
 # Phone review and pause surface over a daemon's public routes (rightkit#1489): per-device HMAC-stored bearer tokens bound to
 # one account, approve, reject, resolve and pause routes, autonomy gating, failed-auth rate limiting and revision 409s.
 # Pulls the `remote` host of rightkit-daemon-remote, so only a host that already carries it enables this.
@@ -42,16 +44,24 @@ thiserror = { version = "2.0.20", optional = true }
 icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data"], optional = true }
 chrono = { version = "0.4", features = ["serde", "clock"], optional = true }
 tempfile = { version = "3", optional = true }
-rightkit-video-project = { version = "0.1.0", path = "../rightkit-video-project", optional = true }
+rightkit-video-project = { version = "0.2.0", path = "../rightkit-video-project", optional = true }
 rightkit-timeline = { version = "0.1.0", path = "../rightkit-timeline", optional = true }
 rightkit-ffmpeg = { version = "0.3.0", path = "../rightkit-ffmpeg", default-features = false, optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "blake3", "zip"], optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs", "blake3", "zip"], optional = true }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process", optional = true }
 rightkit-daemon = { version = "0.9.0", path = "../rightkit-daemon", default-features = false, optional = true }
 rightkit-daemon-remote = { version = "0.1.0", path = "../rightkit-daemon-remote", features = ["remote"], optional = true }
 ring = { version = "0.17", optional = true }
+rightkit-engine-host = { version = "0.2.0", path = "../rightkit-engine-host", optional = true }
+rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript", optional = true }
+rightkit-transcribe = { version = "0.1.0", path = "../rightkit-transcribe", optional = true }
 
 # Citationberg is pulled by rightkit-typeset through rightkit-captions (video-project); see the vendored fix.
+# `project_paths` and its tests build without features.
+[dev-dependencies]
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"] }
+tempfile = "3"
+
 [[bin]]
 name = "rightkit-render-critic"
 path = "src/bin/rightkit-render-critic.rs"

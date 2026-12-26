@@ -5,6 +5,8 @@
 //! packaged only when the project holds a QA receipt for its exact BLAKE3, the
 //! receipt and report verify, and the report passed. Otherwise a typed error:
 //! [`QaError::QaMissing`], [`QaError::ReceiptInvalid`] or [`QaError::QaFailed`].
+//! The stored verdict alone is not enough: [`package_render`] measures the render again and
+//! refuses when it fails or differs from what the report claims (limits in the README).
 //! The finished package carries copies of the report and receipt and its own
 //! manifest; [`verify_package`] re-checks all of it without the project.
 
@@ -13,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use rightkit_ffmpeg::FfmpegCommand;
 use rightkit_video_project::worker::{spawn_ffmpeg, wait_with_output, StdioMode, StdioPolicy};
+use rightkit_video_project::{Access, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -235,12 +238,6 @@ fn extract_thumbnail(
     width_max: u32,
     dest: &Path,
 ) -> Result<(), QaError> {
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    rightkit_fs::sweep_stale_temps(dir, std::time::Duration::ZERO)
-        .map_err(|e| QaError::io("sweeping thumbnail temps", e.into()))?;
     let output = rightkit_fs::AtomicWriter::create(dest, rightkit_fs::AtomicOptions::default())
         .map_err(|e| QaError::io("staging thumbnail", e.into()))?;
     let mut cmd = FfmpegCommand::new();
@@ -298,7 +295,122 @@ fn write_json(path: &Path, v: &impl Serialize) -> Result<(), QaError> {
     atomic_write(path, t.as_bytes())
 }
 
-/// Builds the package for one platform. Refuses unless the render's QA verified and passed.
+/// Refuses a replace that a link below `from` would steer somewhere else.
+fn refuse_links(from: &Path, replaced: &[PathBuf]) -> Result<(), QaError> {
+    for target in replaced {
+        let link = crate::project_paths::link_below(from, target)
+            .map_err(|e| QaError::io(format!("checking {}", target.display()), e))?;
+        if let Some(link) = link {
+            return Err(QaError::BadInput(format!(
+                "{} is a link; a package is never written through one",
+                link.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The duration the renderer recorded beside the render (`<render>.render.json`); `None` for a
+/// render without a record.
+fn recorded_duration_ms(render: &Path, render_hash: &str) -> Result<Option<i64>, QaError> {
+    let mut path = render.as_os_str().to_owned();
+    path.push(".render.json");
+    let path = PathBuf::from(path);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(QaError::io(format!("reading {}", path.display()), e)),
+    };
+    let bad = |what: &str| QaError::ReceiptInvalid(format!("{} {what}", path.display()));
+    let record: Value = serde_json::from_slice(&bytes).map_err(|_| bad("is not JSON"))?;
+    if record["output_blake3"].as_str() != Some(render_hash) {
+        return Err(bad("describes other bytes than the render"));
+    }
+    match record["duration_ms"].as_i64() {
+        Some(ms) if ms > 0 => Ok(Some(ms)),
+        _ => Err(bad("has no duration")),
+    }
+}
+
+/// The length the render must have: its record's, which differs from the main timeline's for a
+/// variant or short. A render without a record is held to the project's main timeline, so
+/// removing the record never lifts the check.
+fn expected_duration_ms(req: &PackageRequest, render_hash: &str) -> Result<i64, QaError> {
+    if let Some(ms) = recorded_duration_ms(&req.render, render_hash)? {
+        return Ok(ms);
+    }
+    let refused = |why: String| {
+        QaError::ReceiptInvalid(format!(
+            "{} has no render record and {why}",
+            req.render.display()
+        ))
+    };
+    let project = Project::open(&req.project_dir, Access::Read)
+        .map_err(|e| refused(format!("the project timeline cannot be read: {e}")))?;
+    QaExpect::from_timeline(project.timeline())
+        .duration_ms
+        .filter(|ms| *ms > 0)
+        .ok_or_else(|| refused("the project timeline is empty".into()))
+}
+
+/// Judges the render again from its own bytes. The report and receipt are files that anyone
+/// who can write the project can author, so their pass is not taken on trust. `claimed.spec`
+/// is the current preset: [`verify_receipt`] refused anything else.
+fn remeasure(
+    tools: &QaTools,
+    req: &PackageRequest,
+    render_hash: &str,
+    claimed: &QaReport,
+) -> Result<(), QaError> {
+    let expect = QaExpect {
+        duration_ms: Some(expected_duration_ms(req, render_hash)?),
+        captions_srt: req.captions_srt.clone(),
+        ..QaExpect::default()
+    };
+    let measured = run_qa(tools, &req.render, &claimed.spec, &expect)?;
+    if !measured.passed() {
+        return Err(QaError::QaFailed {
+            render_blake3: render_hash.into(),
+            failing: measured.blocking_ids(),
+        });
+    }
+    let (said, is) = (&claimed.media, &measured.media);
+    // A float read back from JSON may differ in its last bit.
+    let same_fps = match (said.fps, is.fps) {
+        (Some(a), Some(b)) => (a - b).abs() < 1e-6,
+        (a, b) => a == b,
+    };
+    let differs = [
+        ("render hash", measured.render.blake3 != render_hash),
+        (
+            "file size",
+            claimed.render.size_bytes != measured.render.size_bytes,
+        ),
+        (
+            "video size",
+            (said.width, said.height) != (is.width, is.height),
+        ),
+        ("duration", said.duration_ms != is.duration_ms),
+        ("frame rate", !same_fps),
+        (
+            "codecs",
+            (&said.video_codec, &said.audio_codec) != (&is.video_codec, &is.audio_codec),
+        ),
+        (
+            "streams",
+            (said.has_video, said.has_audio) != (is.has_video, is.has_audio),
+        ),
+    ];
+    match differs.iter().find(|(_, differs)| *differs) {
+        Some((what, _)) => Err(QaError::ReceiptInvalid(format!(
+            "the report's {what} does not match the render"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Builds the package for one platform. Refuses unless the render's QA verified and passed, and
+/// the render still passes when measured again.
 pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOutcome, QaError> {
     // 1. The gate: receipt for these exact bytes, verified, passing.
     let render_hash = blake3_file(&req.render)
@@ -331,6 +443,8 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
     let rules = req.platform.rules();
     check_platform(&rules, req.platform, report)?;
     check_metadata(&rules, req.platform, &req.metadata)?;
+    // After the cheap refusals: this decodes the whole render.
+    remeasure(tools, req, &render_hash, report)?;
 
     // 4. Build the folder.
     let out_root = req
@@ -338,6 +452,18 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
         .clone()
         .unwrap_or_else(|| req.project_dir.join("exports"));
     let final_dir = out_root.join(req.platform.id());
+    let zip_path = out_root.join(format!("{}.zip", req.platform.id()));
+    // Under the project every folder on the way is judged; a caller's folder elsewhere is its own.
+    let link_root = if out_root.starts_with(&req.project_dir) {
+        req.project_dir.as_path()
+    } else {
+        out_root.as_path()
+    };
+    let mut replaced = vec![final_dir.clone()];
+    if req.zip {
+        replaced.push(zip_path.clone());
+    }
+    refuse_links(link_root, &replaced)?;
     fs::create_dir_all(&out_root)
         .map_err(|e| QaError::io(format!("creating {}", out_root.display()), e))?;
     // Same-volume staging leaves any existing approved package intact on failure.
@@ -457,7 +583,6 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
     let manifest = verify_package(&dir)?;
 
     let zip = if req.zip {
-        let zip_path = out_root.join(format!("{}.zip", req.platform.id()));
         let mut entries: Vec<(String, PathBuf)> = manifest
             .files
             .iter()
@@ -481,6 +606,8 @@ pub fn package_render(tools: &QaTools, req: &PackageRequest) -> Result<PackageOu
     } else {
         None
     };
+    // Again: copying the render leaves time for the folder to have changed.
+    refuse_links(link_root, &replaced)?;
     rightkit_fs::publish_dir(&dir, &final_dir)
         .map_err(|e| QaError::io("publishing package directory", std::io::Error::other(e)))?;
     let zip = zip

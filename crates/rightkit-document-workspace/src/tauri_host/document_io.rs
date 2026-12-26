@@ -1,7 +1,7 @@
 //! Document read, write, copy, revoke, sibling-image and watch commands over
 //! `crate::document_io`.
 
-use crate::document_io::{self, WriteBody};
+use crate::document_io::{self, WriteBody, WrittenDocument};
 use crate::{Db, DocsBackend, FileFingerprint, RawDocument, WorkspaceError, WriteDocumentResult};
 use tauri::{AppHandle, Manager};
 
@@ -47,29 +47,25 @@ pub async fn write_document(
 
 /// Raw bodies carry the bytes in the IPC body and the path in a header
 /// ([`DocumentHost::write_path_header`], hex-encoded UTF-8), so the DOCX never passes through a JS
-/// base64 encode. A JSON `{path, contentBase64}` body is still accepted.
+/// base64 encode. A JSON `{path, contentBase64}` body is still accepted. Either form may carry the
+/// digest of the file the edit started from; a file that changed since is left as it is.
 #[tauri::command]
 pub async fn write_document_base64(
     request: tauri::ipc::Request<'_>,
     app: AppHandle,
-) -> Result<(), WorkspaceError> {
+) -> Result<WrittenDocument, WorkspaceError> {
     let body = match request.body() {
         tauri::ipc::InvokeBody::Raw(bytes) => WriteBody::Raw(bytes),
         tauri::ipc::InvokeBody::Json(value) => WriteBody::Json(value),
     };
     let headers = request.headers();
     let path_header = app.state::<DocumentHost>().write_path_header;
-    let (path, payload) = document_io::parse_write_request(body, path_header, |name| {
+    let request = document_io::parse_write_request(body, path_header, |name| {
         headers.get(name).and_then(|v| v.to_str().ok())
     })
     .map_err(WorkspaceError::Io)?;
     blocking(move || {
-        document_io::write_document_payload(
-            app.state::<PathBroker>().inner(),
-            &DocsBackend,
-            &path,
-            payload,
-        )
+        document_io::save_document(app.state::<PathBroker>().inner(), &DocsBackend, request)
     })
     .await
 }
@@ -111,9 +107,22 @@ pub async fn list_sibling_images(
     .await
 }
 
+/// `digest` also reads the whole file for its SHA-256.
 #[tauri::command]
-pub fn file_fingerprint(path: String, app: AppHandle) -> Result<FileFingerprint, WorkspaceError> {
-    document_io::file_fingerprint(app.state::<PathBroker>().inner(), &DocsBackend, &path)
+pub async fn file_fingerprint(
+    path: String,
+    digest: Option<bool>,
+    app: AppHandle,
+) -> Result<FileFingerprint, WorkspaceError> {
+    blocking(move || {
+        document_io::file_fingerprint(
+            app.state::<PathBroker>().inner(),
+            &DocsBackend,
+            &path,
+            digest.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 #[tauri::command]

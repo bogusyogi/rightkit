@@ -217,6 +217,9 @@ async fn open_session_handler<S: BrowserWorkspaceServices>(
     if !verdict.allowed {
         return Err(capability_denied_response(&verdict));
     }
+    if state.services.is_paused(&session_id) {
+        return Err(paused_response());
+    }
     let decision = state.services.host_policy_decision(&session_id, &req.url);
     let navigation_trust = state.services.navigation_trust(&session_id);
     workspace_ssrf_check(
@@ -947,11 +950,14 @@ async fn host_policy_set_handler<S: BrowserWorkspaceServices>(
     if host.is_empty() {
         return Err(missing_field("host"));
     }
-    if host.contains('/') || host.contains(' ') {
+    // A look-up is by host alone, so a rule with a port would match nothing. An IPv6 address
+    // is written in brackets, as a URL's host is.
+    let ipv6 = host.starts_with('[') && host.ends_with(']');
+    if host.contains('/') || host.contains(' ') || (host.contains(':') && !ipv6) {
         return Err(workspace_error(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "host must be a bare hostname.".into(),
+            "host must be a bare hostname, with no port.".into(),
         ));
     }
     if req.trusted_private_network == Some(true) && req.decision != HostPolicyDecision::Allow {
@@ -1042,4 +1048,89 @@ async fn profile_get_handler<S: BrowserWorkspaceServices>(
         .map(|browser| json!({"sessionId": browser.id, "profile": browser.profile()}))
         .collect();
     Ok(Json(json!({ "profiles": profiles })))
+}
+
+#[cfg(test)]
+mod paused_open_tests {
+    use super::*;
+    use crate::api::{lock_recover, SessionRuntimeOptions};
+    use crate::api_browser_workspace::services::DaemonBrowserWorkspaceServices;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_workspace_refuses_to_open_a_browser() {
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().to_str().unwrap();
+        lock_recover(&state.workspace_trust_store, "test.trust")
+            .projects
+            .insert(
+                crate::api::workspace_trust_key(root),
+                crate::api_stores::WorkspaceTrustRecord {
+                    trust: "trusted".to_string(),
+                    approved_by: Some("--trust-workspace".to_string()),
+                    updated_at: String::new(),
+                },
+            );
+        state.create_session_with_options(
+            "paused-open",
+            None,
+            root,
+            "paused",
+            None,
+            SessionRuntimeOptions {
+                permission_mode: Some(rightkit_agent_policy::PermissionMode::Bypass),
+                ..SessionRuntimeOptions::default()
+            },
+        );
+        let services = Arc::new(DaemonBrowserWorkspaceServices::new(state));
+        services.set_paused("paused-open", true).await;
+        let routes = RoutesState {
+            services,
+            state: BrowserWorkspaceState::new(),
+        };
+        // An empty address is refused before any browser starts, so nothing is launched here.
+        let result = open_session_handler(
+            State(routes),
+            Path("paused-open".to_string()),
+            Json(OpenWorkspaceRequest { url: String::new() }),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|(status, _)| status),
+            Some(StatusCode::CONFLICT)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_block_written_with_a_port_is_refused() {
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = tempfile::tempdir().unwrap();
+        state.create_session_with_options(
+            "host-with-port",
+            None,
+            workspace.path().to_str().unwrap(),
+            "policy",
+            None,
+            SessionRuntimeOptions::default(),
+        );
+        let routes = RoutesState {
+            services: Arc::new(DaemonBrowserWorkspaceServices::new(state)),
+            state: BrowserWorkspaceState::new(),
+        };
+        let result = host_policy_set_handler(
+            State(routes),
+            Path("host-with-port".to_string()),
+            Json(HostPolicyRequest {
+                host: "example.com:8080".into(),
+                decision: HostPolicyDecision::Block,
+                trusted_private_network: None,
+                trusted_cidrs: None,
+            }),
+        )
+        .await;
+        assert_eq!(
+            result.err().map(|(status, _)| status),
+            Some(StatusCode::BAD_REQUEST)
+        );
+    }
 }

@@ -18,11 +18,6 @@ pub(crate) use rightkit_web_extract::{
     ArticleExtract, ArticleSource, FetchMetadata, BROWSER_SCRAPE_TIMEOUT,
 };
 
-/// Pruned text and its BM25 fit selection; the filters always run (no switch turns them off).
-pub(crate) fn apply_article_filters(text: &str) -> (String, String) {
-    rightkit_web_extract::filters::apply_article_filters(text, true)
-}
-
 /// The app's address policy and `rightkit-http` client behind the package's `ArticleNet`.
 struct EngineNet;
 

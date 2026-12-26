@@ -18,6 +18,18 @@ public enum AppleSyncToggle {
         await resolveEntitlement()
         return conflicts
     }
+
+    /// When the sync screen appears with sync on: transcript sync is switched on again, then run.
+    @MainActor
+    public static func resume(
+        _ enabled: Bool,
+        setTranscripts: @MainActor (Bool) async -> Void,
+        sync: @MainActor () async -> Void
+    ) async {
+        guard enabled else { return }
+        await setTranscripts(true)
+        await sync()
+    }
 }
 
 public extension TranscriptCloudSyncStatus {
@@ -25,5 +37,14 @@ public extension TranscriptCloudSyncStatus {
     var unavailableMessage: String {
         if case let .unavailable(message) = self { return message }
         return ""
+    }
+
+    /// The state's name for a log line.
+    var name: String {
+        switch self {
+        case .ready: "ready"
+        case .disabled: "disabled"
+        case .unavailable: "unavailable"
+        }
     }
 }

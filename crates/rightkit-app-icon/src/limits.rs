@@ -548,22 +548,6 @@ pub(crate) fn validate_png(
 
 // ---- manifest logo path screening ----------------------------------------------------------------------
 
-fn is_reserved_windows_name(segment: &str) -> bool {
-    let base = segment
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches(' ');
-    let upper = base.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-        && upper.len() == 4
-        && upper.as_bytes()[3].is_ascii_digit()
-        && upper.as_bytes()[3] != b'0')
-}
-
 /// Screen a logo path taken from a manifest and return its plain components. Refused: empty,
 /// over-long, NUL or control characters, `: * ? " < > |` (drive prefixes, alternate data streams,
 /// wildcards), a leading separator (rooted or UNC), `..`, a Windows device name, a trailing dot
@@ -590,7 +574,10 @@ pub(crate) fn logo_rel_components(logo: &str) -> Result<Vec<String>, Reject> {
             ".." => return Err(Reject::BadPath),
             _ => {}
         }
-        if segment.ends_with('.') || segment.ends_with(' ') || is_reserved_windows_name(segment) {
+        if segment.ends_with('.')
+            || segment.ends_with(' ')
+            || rightkit_fs::names::is_windows_reserved_name(segment)
+        {
             return Err(Reject::BadPath);
         }
         out.push(segment.to_string());
@@ -661,4 +648,21 @@ pub(crate) fn walk_files(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_logo_path_naming_a_device_is_refused() {
+        for logo in [
+            "Assets/COM\u{b9}.png",
+            "lpt\u{b3}/logo.png",
+            "Assets\\CONIN$",
+            "conout$.png",
+        ] {
+            assert_eq!(logo_rel_components(logo), Err(Reject::BadPath), "{logo}");
+        }
+    }
 }

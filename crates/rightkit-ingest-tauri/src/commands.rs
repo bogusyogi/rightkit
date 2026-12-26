@@ -137,8 +137,9 @@ pub use commands_jobs::{add_jobs, add_pasted_image, add_pasted_image_with_submit
 
 use commands_auth_helpers::{
     auth_subdir, build_auth_status, canonical_platform_name, command_output_detail,
-    cookie_header_from_netscape_file, has_instagram_session_cookie, normalize_instagram_cookies,
-    push_auth_snapshot_to_engine, resolve_browser_executable, validate_auth_url,
+    cookie_header_from_netscape_file, has_instagram_session_cookie, instagram_rows_only,
+    normalize_instagram_cookies, push_auth_snapshot_to_engine, resolve_browser_executable,
+    validate_auth_url,
 };
 
 /// Cancel an in-flight job. The error from the engine flows through to the UI

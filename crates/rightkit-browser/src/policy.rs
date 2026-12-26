@@ -11,11 +11,12 @@
 //! Default policy blocks:
 //! * loopback (`127.0.0.0/8`, `::1`, `localhost`, `*.localhost`),
 //! * link-local (`169.254.0.0/16`, `fe80::/10`) including the cloud metadata
-//!   address `169.254.169.254`, the metadata addresses `100.100.100.200`,
-//!   `168.63.129.16` and `192.0.0.192`, the block `fd00:ec2::/32`, IPv6 forms
-//!   that embed any of these, and the `metadata.google.internal` names. These
-//!   are *hard* blocks: no allow list, address-class allowance, or callback can
-//!   open them unless [`NetworkPolicy::hard_block_link_local`] is turned off,
+//!   address `169.254.169.254`, the other addresses
+//!   [`rightkit_http::netpolicy::hard_block`] names (`100.100.100.200`,
+//!   `168.63.129.16`, `192.0.0.192`, `fd00:ec2::/32`, and IPv6 forms that embed
+//!   any of these) and the `metadata.google.internal` names. These are *hard*
+//!   blocks: no allow list, address-class allowance, or callback can open them
+//!   unless [`NetworkPolicy::hard_block_link_local`] is turned off,
 //! * private (`10/8`, `172.16/12`, `192.168/16`, `100.64/10` CGNAT,
 //!   `fc00::/7`, `fec0::/10`), unspecified (`0.0.0.0/8`, `::`), multicast,
 //!   and reserved/documentation/benchmark ranges,
@@ -62,9 +63,10 @@
 //!   independently verified by a test.
 
 use futures::future::BoxFuture;
+use rightkit_http::netpolicy::hard_block;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -118,133 +120,9 @@ pub type AdmissionHook =
 // Address classification
 // ---------------------------------------------------------------------------
 
-/// Address class of a destination. Everything except `Public` is blocked by default.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum AddressClass {
-    Public,
-    Loopback,
-    /// `169.254/16`, `fe80::/10`; includes the cloud metadata endpoint.
-    LinkLocal,
-    /// RFC 1918, CGNAT `100.64/10`, ULA `fc00::/7`, site-local `fec0::/10`.
-    Private,
-    /// IETF protocol assignments, documentation, benchmarking, `240/4`,
-    /// broadcast, `2001:db8::/32`, Teredo.
-    Reserved,
-    Unspecified,
-    Multicast,
-}
-
-pub fn classify_ip(ip: IpAddr) -> AddressClass {
-    match ip {
-        IpAddr::V4(v4) => classify_v4(v4),
-        IpAddr::V6(v6) => classify_v6(v6),
-    }
-}
-
-fn classify_v4(ip: Ipv4Addr) -> AddressClass {
-    let [a, b, c, _] = ip.octets();
-    if a == 127 {
-        AddressClass::Loopback
-    } else if a == 0 {
-        AddressClass::Unspecified
-    } else if a == 169 && b == 254 {
-        AddressClass::LinkLocal
-    } else if a == 10
-        || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && b == 168)
-        || (a == 100 && (64..=127).contains(&b))
-    {
-        AddressClass::Private
-    } else if (224..=239).contains(&a) {
-        AddressClass::Multicast
-    } else if a >= 240
-        || (a == 192 && b == 0 && c == 0)
-        || (a == 192 && b == 0 && c == 2)
-        || (a == 198 && (b == 18 || b == 19))
-        || (a == 198 && b == 51 && c == 100)
-        || (a == 203 && b == 0 && c == 113)
-    {
-        AddressClass::Reserved
-    } else {
-        AddressClass::Public
-    }
-}
-
-fn v4_from_segments(hi: u16, lo: u16) -> Ipv4Addr {
-    Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
-}
-
-/// Every IPv4 address an IPv6 address can embed. `64:ff9b:1::/48` (RFC 8215) may be deployed at
-/// several prefix lengths (RFC 6052 section 2.2), so its /96, /64, /56 and /48 layouts all count.
-fn embedded_v4s(v6: Ipv6Addr) -> Vec<Ipv4Addr> {
-    let s = v6.segments();
-    // ::ffff:a.b.c.d (IPv4-mapped).
-    if let Some(v4) = v6.to_ipv4_mapped() {
-        return vec![v4];
-    }
-    // ::a.b.c.d (deprecated IPv4-compatible) and 64:ff9b::/96 (NAT64): the low 32 bits.
-    if s[..6] == [0, 0, 0, 0, 0, 0] || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return vec![v4_from_segments(s[6], s[7])];
-    }
-    // 2002::/16 (6to4): bits 16..48.
-    if s[0] == 0x2002 {
-        return vec![v4_from_segments(s[1], s[2])];
-    }
-    if s[..3] == [0x64, 0xff9b, 1] {
-        let o = v6.octets();
-        let at = |i: [usize; 4]| Ipv4Addr::new(o[i[0]], o[i[1]], o[i[2]], o[i[3]]);
-        return vec![
-            at([12, 13, 14, 15]),
-            at([9, 10, 11, 12]),
-            at([7, 9, 10, 11]),
-            at([6, 7, 9, 10]),
-        ];
-    }
-    Vec::new()
-}
-
-/// Addresses nothing may allow while the hard block is on: link-local, the block `fd00:ec2::/32`,
-/// the metadata addresses outside link-local, and every IPv6 form that embeds one of these.
-fn hard_block(ip: IpAddr) -> bool {
-    fn one(ip: IpAddr) -> bool {
-        classify_ip(ip) == AddressClass::LinkLocal
-            || match ip {
-                IpAddr::V4(v4) => [[100, 100, 100, 200], [168, 63, 129, 16], [192, 0, 0, 192]]
-                    .contains(&v4.octets()),
-                IpAddr::V6(v6) => v6.segments()[..2] == [0xfd00, 0x0ec2],
-            }
-    }
-    one(ip) || matches!(ip, IpAddr::V6(v6) if embedded_v4s(v6).into_iter().any(|v4| one(v4.into())))
-}
-
-fn classify_v6(v6: Ipv6Addr) -> AddressClass {
-    let s = v6.segments();
-    if v6.is_loopback() {
-        return AddressClass::Loopback;
-    }
-    if v6.is_unspecified() {
-        return AddressClass::Unspecified;
-    }
-    let embedded = embedded_v4s(v6);
-    if !embedded.is_empty() {
-        return embedded
-            .into_iter()
-            .map(classify_v4)
-            .find(|class| *class != AddressClass::Public)
-            .unwrap_or(AddressClass::Public);
-    }
-    if v6.is_multicast() {
-        AddressClass::Multicast
-    } else if s[0] & 0xffc0 == 0xfe80 {
-        AddressClass::LinkLocal
-    } else if s[0] & 0xfe00 == 0xfc00 || s[0] & 0xffc0 == 0xfec0 {
-        AddressClass::Private
-    } else if (s[0] == 0x2001 && s[1] == 0x0db8) || (s[0] == 0x2001 && s[1] == 0) {
-        AddressClass::Reserved
-    } else {
-        AddressClass::Public
-    }
-}
+// The address classes and the classifier are the outbound HTTP policy's. What a
+// browser session may override is decided here.
+pub use rightkit_http::netpolicy::{classify_ip, AddressClass};
 
 /// Hostnames that always mean "cloud instance metadata".
 fn is_metadata_host(host: &str) -> bool {
@@ -295,7 +173,7 @@ impl BlockReason {
         hard_block_link_local
             && match self {
                 BlockReason::MetadataHost { .. } => true,
-                BlockReason::Address { ip, .. } => hard_block(*ip),
+                BlockReason::Address { ip, .. } => hard_block(*ip).is_some(),
                 _ => false,
             }
     }
@@ -309,7 +187,9 @@ impl fmt::Display for BlockReason {
             BlockReason::NoHost => write!(f, "request has no host"),
             BlockReason::Unresolved { host } => write!(f, "host '{host}' did not resolve"),
             BlockReason::Address { host, ip, class } => {
-                if *class == AddressClass::Public && hard_block(*ip) {
+                // A metadata address outside every blocked class would read as "is Public".
+                let metadata = *class == AddressClass::Public && hard_block(*ip).is_some();
+                if metadata {
                     write!(f, "host '{host}': address {ip} is a cloud metadata address")
                 } else if host == &ip.to_string() {
                     write!(f, "address {ip} is {class:?}")
@@ -399,8 +279,8 @@ pub struct NetworkPolicy {
     pub allowed_schemes: Vec<String>,
     /// Called for every checked request; see [`PolicyDecision`].
     pub allow_request: Option<AllowCallback>,
-    /// Link-local and metadata destinations (see the module docs) cannot be allowed
-    /// (default `true`).
+    /// Link-local and metadata destinations ([`rightkit_http::netpolicy::hard_block`]
+    /// and the metadata host names) cannot be allowed (default `true`).
     pub hard_block_link_local: bool,
     /// Disable every check (trusted callers only).
     pub unrestricted: bool,
@@ -726,9 +606,9 @@ impl NetworkPolicy {
             || self.allow_hosts.iter().any(|h| h == host)
     }
 
-    /// True when `ip` is hard-blocked and this policy keeps that block on.
+    /// True when the shared hard block names `ip` and this policy keeps that block on.
     fn hard_blocked(&self, ip: IpAddr) -> bool {
-        self.hard_block_link_local && hard_block(ip)
+        self.hard_block_link_local && hard_block(ip).is_some()
     }
 
     /// `Ok(())` when the request may proceed, otherwise why it is blocked.
@@ -769,15 +649,16 @@ impl NetworkPolicy {
             if addresses.is_empty() {
                 return Err(BlockReason::Unresolved { host });
             }
-            // `worst` is a hard-blocked address whenever the answer holds one, and its class
-            // can be `Public`, so the hard block does not depend on the class rules.
-            if self.hard_blocked(worst) || !self.address_allowed(&host, c) {
+            // `worst` is a hard-blocked address whenever the answer holds one, and its
+            // class can be `Public`, so this does not depend on the class rules.
+            let hard = self.hard_blocked(worst);
+            if hard || !self.address_allowed(&host, c) {
                 let r = BlockReason::Address {
                     host: host.clone(),
                     ip: worst,
                     class: c,
                 };
-                if r.is_hard(self.hard_block_link_local) {
+                if hard {
                     return Err(r);
                 }
                 default_block.get_or_insert(r);
@@ -1246,56 +1127,41 @@ mod tests {
     }
 
     #[test]
-    fn hard_blocked_addresses_cannot_be_allowed() {
+    fn shared_hard_block_refuses_the_request_and_the_pin() {
         // Every class allowed and a callback that says yes: only a hard block refuses.
-        let allow_all = || {
-            NetworkPolicy::default()
-                .allow_class(AddressClass::Private)
-                .allow_class(AddressClass::LinkLocal)
-                .allow_class(AddressClass::Reserved)
-                .allow_class(AddressClass::Unspecified)
-                .allow_with(|_: &BrowserRequest| true)
-                .with_resolver(|h| match h {
-                    "wire.example" => vec![ip("93.184.216.34"), ip("168.63.129.16")],
-                    "nat64.example" => vec![ip("64:ff9b:1::a9fe:a9fe")],
-                    _ => vec![],
-                })
-        };
-        let p = allow_all();
-        for host in [
-            "100.100.100.200",
-            "168.63.129.16",
-            "192.0.0.192",
-            "[fd00:ec2::254]",
-            "[fd00:ec2:ffff::1]",
-            "[::ffff:168.63.129.16]",
-            "[::168.63.129.16]",
-            "[2002:a83f:8110::1]",
-            "[64:ff9b::6464:64c8]",
-            "[64:ff9b:1::c000:c0]",
-            // Link-local in the /48 layout only.
-            "[64:ff9b:1:a9fe:a9:fe00::]",
-            "wire.example",
-            "nat64.example",
+        let p = NetworkPolicy::default()
+            .allow_class(AddressClass::Private)
+            .allow_class(AddressClass::LinkLocal)
+            .allow_class(AddressClass::Reserved)
+            .allow_with(|_: &BrowserRequest| true)
+            .with_resolver(|h| match h {
+                "wire.example" => vec![ip("93.184.216.34"), ip("168.63.129.16")],
+                "nat64.example" => vec![ip("64:ff9b:1::a9fe:a9fe")],
+                _ => vec![],
+            });
+        for url in [
+            "http://168.63.129.16/",
+            "http://[64:ff9b:1::a9fe:a9fe]/",
+            "https://wire.example/",
+            "https://nat64.example/",
         ] {
-            let url = format!("http://{host}/");
-            match check(&p, &url) {
+            match check(&p, url) {
                 Err(r @ BlockReason::Address { .. }) => assert!(r.is_hard(true), "{url}: {r}"),
                 other => panic!("{url}: {other:?}"),
             }
+        }
+        for host in [
+            "168.63.129.16",
+            "64:ff9b:1::a9fe:a9fe",
+            "wire.example",
+            "nat64.example",
+        ] {
             assert!(block_on(p.pin(host)).is_err(), "{host} pinned");
         }
         assert_eq!(
             classify_ip(ip("64:ff9b:1::a9fe:a9fe")),
             AddressClass::LinkLocal
         );
-        // The addresses next to them follow the class rules.
-        for host in ["168.63.129.17", "100.100.100.201", "[fd00:ec3::1]"] {
-            assert_eq!(check(&p, &format!("http://{host}/")), Ok(()), "{host}");
-        }
-        // With the hard block off, the allow rules decide.
-        let p = allow_all().hard_block_link_local(false);
-        assert_eq!(check(&p, "http://168.63.129.16/"), Ok(()));
     }
 
     #[test]

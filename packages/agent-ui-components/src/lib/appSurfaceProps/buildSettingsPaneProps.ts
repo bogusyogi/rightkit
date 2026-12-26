@@ -30,7 +30,7 @@ export type BuildSettingsPanePropsParams = {
   settingsTab: SettingsTab;
   setSettingsTab: (tab: SettingsTab) => void;
   selected: SettingsPaneProps["selectedSession"];
-  permissionMode: PermissionMode;
+  permissionMode: PermissionMode | null;
   selectPermissionMode?: (mode: PermissionMode) => Promise<void>;
   permissionModeCycle?: () => Promise<void>;
   orchestration: Pick<
@@ -232,6 +232,7 @@ export function buildSettingsPaneProps(
     skills: skills.skills,
     selectedSkillSlug: skills.selectedSkillSlug,
     selectedSkillContent: skills.selectedSkillContent,
+    skillConflict: skills.skillConflict,
     skillGovernance: skills.skillGovernance,
     skillOptimizationRuns: skills.skillOptimizationRuns,
     skillDraftProvenanceReview: skills.skillDraftProvenanceReview,
@@ -353,6 +354,10 @@ export function buildSettingsPaneProps(
     onSkillTrainingEpochDraft: skills.setSkillTrainingEpochDraft,
     onInstallSkill: () => void skills.submitSkillInstall(),
     onSaveSkill: () => void skills.saveSelectedSkill(),
+    onReReadSkill: () => {
+      if (skills.selectedSkillSlug) void skills.inspectSkill(skills.selectedSkillSlug);
+    },
+    onKeepSkillDraft: skills.keepSkillDraft,
     onToggleSkill: () => void skills.toggleSelectedSkill(),
     onDeleteSkill: () => void skills.deleteSelectedSkill(),
     onQuarantineSkillProposal: () => void skills.quarantineSelectedSkillProposal(),

@@ -458,38 +458,19 @@ pub fn check_base_url(raw: &str, allow_remote: bool) -> Result<String, Fail> {
         return Err(bad("must be a URL with no spaces or control characters"));
     }
     let lower = url.to_ascii_lowercase();
-    let rest = if lower.starts_with("http://") {
-        &url[7..]
-    } else if lower.starts_with("https://") {
-        &url[8..]
-    } else {
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return Err(bad("must start with http:// or https://"));
-    };
-    if rest.contains(['?', '#']) {
+    }
+    if url.contains(['?', '#']) {
         return Err(bad("must not carry a query or fragment"));
     }
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
+    // Host and port as the client reads them.
+    let target = rightkit_http::parse_url_target(url).map_err(|why| bad(&why.to_string()))?;
+    if target.has_userinfo() {
         return Err(bad("must name a host, with no user or credentials"));
     }
-    let (host, port) = if authority.starts_with('[') {
-        match authority.find(']') {
-            Some(end) => (&authority[..=end], &authority[end + 1..]),
-            None => return Err(bad("has an unclosed [ in the host")),
-        }
-    } else {
-        match authority.find(':') {
-            Some(at) => (&authority[..at], &authority[at..]),
-            None => (authority, ""),
-        }
-    };
-    if !port.is_empty() {
-        let digits = port.strip_prefix(':').unwrap_or("");
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(bad("has a port that is not a number"));
-        }
-    }
-    let loopback = host.eq_ignore_ascii_case("localhost")
+    let host = target.host();
+    let loopback = host == "localhost"
         || rightkit_http::parse_host_ip(host).is_some_and(|parsed| {
             parsed.is_canonical
                 && rightkit_http::netpolicy::classify_ip(parsed.addr)
@@ -613,6 +594,20 @@ mod tests {
         assert!(check_base_url("https://graph.example.com", false).is_err());
         assert!(check_base_url("http://127.0.0.1@evil.example", false).is_err());
         assert!(check_base_url("https://graph.example.com", true).is_ok());
+        for url in [
+            "http://localhost%2Eevil.example",
+            "http://ｌｏｃａｌｈｏｓｔ",
+            "http://localhost\\@evil.example",
+            "http://localhost:80@evil.example",
+            "http://localhost.evil.example",
+            "http://localhost:99999",
+            "http://127.1",
+            "http:localhost",
+            "http:///localhost",
+        ] {
+            assert!(check_base_url(url, false).is_err(), "{url}");
+        }
+        assert!(check_base_url("http://localhost.:1", false).is_ok());
         let mut settings = EndpointSettings::default();
         assert_eq!(
             base_url(&settings, "x", None).unwrap_err().0,

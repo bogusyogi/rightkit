@@ -175,6 +175,15 @@ export function skillSourceLabel(skill: SkillItem): string {
   return scope.charAt(0).toUpperCase() + scope.slice(1);
 }
 
+export function skillDisplayName(skill: SkillItem): string {
+  return skill.name || skill.slug;
+}
+
+/** The hover text of a skill: its description, else what triggers it, else its slug. */
+export function skillHoverText(skill: SkillItem): string {
+  return skill.description || skill.trigger || skill.slug;
+}
+
 export function pickPopoverItem(
   item: PopoverItem,
   handlers: {
@@ -186,4 +195,9 @@ export function pickPopoverItem(
   if (item.kind === "command") handlers.onPickCommand(item.command);
   else if (item.kind === "mention") handlers.onPickMention(item.mention);
   else handlers.onPickSkill(item.skill);
+}
+
+/** Compaction is offered only when it is possible and the host can carry it out. */
+export function offersCompaction(onCompact: (() => void) | undefined, canCompact: boolean): boolean {
+  return canCompact && Boolean(onCompact);
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+- Security (not compiled): the phishing scan reads a link's host with the `url` crate (new dependency), as a browser does, so IDNA, percent-encoded, legacy IPv4, trailing-dot and no-`//` spellings are flagged.
+
+- Security (not compiled): a link to a raw IP address written with a backslash or user data got no warning.
+
 ## 0.1.4
 - Search: `from:a OR from:b` searched only b, and a repeated filter such as `label:work -label:done` replaced the first. Both are now refused by name. Not compiled.
 - Search: `-subject:`, `-filename:`, `-has:`, a negated date or size and `-is:starred` were applied as if not negated. They are now refused by name; `-is:read` and `-is:unread` work. Not compiled.

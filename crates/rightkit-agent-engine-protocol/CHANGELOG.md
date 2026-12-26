@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Security, not compiled: `secret_scan` takes its shapes from `rightkit_logs::secrets` (new dependency). More is found, with new placeholder kinds; a quoted value with spaces goes whole.
+
 ## 0.5.0
 
 - **Security:** `secret_scan` finds a value behind an escaped quote (JSON inside text). A quoted value ends at the quote that opened it. Member names and numbers under a secret name are masked. New `rename_members`, `replace_secrets`, `replace_json_secrets`, `replace_argument_secrets`, `redacted_placeholder`: one walker for the session mask and the mask at the provider boundary. Not compiled.

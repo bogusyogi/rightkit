@@ -28,13 +28,10 @@ pub(crate) struct SqliteMailReadRepo {
 }
 
 impl SqliteMailReadRepo {
-    pub async fn list_outbox(&self) -> Result<Vec<db::OutboxRow>, String> {
+    /// Every outbox row, for a drain: [`db::list_outbox`] is capped for the view.
+    pub async fn list_outbox_all(&self) -> Result<Vec<db::OutboxRow>, String> {
         let started = std::time::Instant::now();
-        let app = &self.app;
-        // `db::list_outbox` is a small scan over the `outbox` table; the
-        // reader connection is fine (the table is the local mirror of
-        // outbox state, never in the middle of a network fetch).
-        let r = with_reader_async(app, OP_LIST_OUTBOX, db::list_outbox).await;
+        let r = with_reader_async(&self.app, OP_LIST_OUTBOX, db::list_outbox_all).await;
         record(OP_LIST_OUTBOX, started);
         r
     }

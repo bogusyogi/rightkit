@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-gateway"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Core of a local agent gateway, with no product verbs: agent registry (hashed pairing keys, levels, scopes, revoke), the gate's ordered checks over a static method table, one audit row per call, the door a call came by, stable refusal codes, untrusted-content wrapping and secret redaction."
@@ -21,12 +21,14 @@ default = ["sql"]
 sql = ["dep:rightkit-db", "dep:rightkit-crypto", "dep:getrandom", "dep:rightkit-fs", "dep:rightkit-agent-tools"]
 
 [dependencies]
+# The one table of secret shapes.
+rightkit-logs = { version = "0.4.9", default-features = false, path = "../rightkit-logs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rightkit-approvals = { version = "0.2.0", default-features = false, path = "../rightkit-approvals" }
 getrandom = { version = "0.4", optional = true }
 rightkit-db = { version = "0.5.2", default-features = false, path = "../rightkit-db", optional = true }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["digest"], path = "../rightkit-fs", optional = true }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs", optional = true }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto", optional = true }
 # The one grant record (rightkit#2126): an agent's level, scopes, tools and skills are views of its grant.
 rightkit-agent-tools = { version = "0.4.8", default-features = false, features = ["grants-sqlite"], path = "../rightkit-agent-tools", optional = true }

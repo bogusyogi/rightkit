@@ -39,9 +39,10 @@ realfft = "3"
 libm = { version = "0.2.16", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.0", features = ["ndarray", "half"] }
+unicode-normalization = "0.1"
+rightkit-onnx = { path = "../rightkit-onnx", version = "0.3.4", features = ["ndarray", "half"] }
 rightkit-transcript = { version = "0.4.0", path = "../rightkit-transcript" }
-rightkit-vad = { version = "0.2.0", path = "../rightkit-vad", default-features = false }
+rightkit-vad = { version = "0.2.1", path = "../rightkit-vad", default-features = false }
 # Optional since 0.2.0: only the `whisper-tokenizers` feature pulls the HF tokenizers
 # crate (and its C regex build). Parakeet CoreML and ONNX TDT paths do not need it.
 tracing = { version = "0.1", optional = true }
@@ -54,7 +55,7 @@ libloading = "0.9"
 rightkit-ffmpeg = { path = "../rightkit-ffmpeg", version = "0.3.6" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_SystemInformation"], optional = true }
+windows-sys = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 ={ version = "0.6", features = ["exception"] }

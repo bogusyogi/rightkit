@@ -85,6 +85,10 @@ pub enum PdfEditError {
     VerificationFailed,
     #[error("target changed before save")]
     WriteConflict,
+    /// A write over the source was refused because the file no longer holds what was opened. Wire
+    /// `code` is `write_conflict`, the same as [`PdfEditError::WriteConflict`].
+    #[error("the file was changed by another program")]
+    ChangedElsewhere,
 }
 
 /// Renders characters for [`PdfEditError::MissingGlyphs`]: quoted, `Debug`-escaped (so a control
@@ -122,7 +126,7 @@ impl PdfEditError {
             PdfEditError::EncryptedDocument => "encrypted_document",
             PdfEditError::AnnotationSerializationFailed => "annotation_serialization_failed",
             PdfEditError::VerificationFailed => "verification_failed",
-            PdfEditError::WriteConflict => "write_conflict",
+            PdfEditError::WriteConflict | PdfEditError::ChangedElsewhere => "write_conflict",
         }
     }
 }

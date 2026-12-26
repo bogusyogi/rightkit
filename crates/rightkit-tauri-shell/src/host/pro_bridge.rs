@@ -1073,6 +1073,9 @@ macro_rules! supported_pro_bridge_commands {
             $crate::host::pro_bridge::SupportedProBridgeStatus,
             ::std::string::String,
         > {
+            // The page must be the app's own, not only its window: the shell's commands ask both.
+            $crate::caller_gate::require_app_caller(&webview)
+                .map_err(|_| "forbidden".to_string())?;
             $crate::host::pro_bridge::authorize_stand_in(
                 webview.label(),
                 "pro_bridge_status",
@@ -1090,6 +1093,9 @@ macro_rules! supported_pro_bridge_commands {
             app: ::tauri::AppHandle<::tauri::Wry>,
             enabled: bool,
         ) -> ::std::result::Result<(), ::std::string::String> {
+            // The page must be the app's own, not only its window: the shell's commands ask both.
+            $crate::caller_gate::require_app_caller(&webview)
+                .map_err(|_| "forbidden".to_string())?;
             $crate::host::pro_bridge::authorize_stand_in(
                 webview.label(),
                 "pro_bridge_set_sync_enabled",
@@ -1109,6 +1115,9 @@ macro_rules! supported_pro_bridge_commands {
             app: ::tauri::AppHandle<::tauri::Wry>,
             suppressed: bool,
         ) -> ::std::result::Result<(), ::std::string::String> {
+            // The page must be the app's own, not only its window: the shell's commands ask both.
+            $crate::caller_gate::require_app_caller(&webview)
+                .map_err(|_| "forbidden".to_string())?;
             $crate::host::pro_bridge::authorize_stand_in(
                 webview.label(),
                 "pro_bridge_suppress_consumption",
@@ -1127,6 +1136,9 @@ macro_rules! supported_pro_bridge_commands {
             webview: ::tauri::Webview<::tauri::Wry>,
             app: ::tauri::AppHandle<::tauri::Wry>,
         ) -> ::std::result::Result<(), ::std::string::String> {
+            // The page must be the app's own, not only its window: the shell's commands ask both.
+            $crate::caller_gate::require_app_caller(&webview)
+                .map_err(|_| "forbidden".to_string())?;
             $crate::host::pro_bridge::authorize_stand_in(
                 webview.label(),
                 "pro_bridge_after_activation",

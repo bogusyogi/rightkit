@@ -29,15 +29,15 @@ pub fn grapheme_width(g: &str) -> usize {
     // unicode-width returns 0 for combining marks and control characters;
     // a lone unprintable grapheme still occupies a cell when rendered as a
     // replacement glyph, so floor non-empty input at 1.
-    let w = UnicodeWidthStr::width(g);
+    let w = display_width(g);
     if w == 0 && !g.is_empty() { 1 } else { w }
 }
 
 /// Returns the display width Ratatui uses for terminal text without its `u16` limit.
 ///
 /// Lifted from the Codex donor (`width.rs @ 444da310`): matches Ratatui's
-/// terminal-cell semantics while retaining `usize` precision for long lines,
-/// and counts halfwidth sound marks that `unicode-width` reports as 0.
+/// terminal-cell semantics while retaining `usize` precision for long lines:
+/// like Ratatui, it adds one cell per halfwidth sound mark to the `unicode-width` sum.
 pub(crate) fn display_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
         + text
@@ -46,13 +46,10 @@ pub(crate) fn display_width(text: &str) -> usize {
             .count()
 }
 
-/// Returns a scalar's terminal width, treating halfwidth sound marks as visible cells.
+/// Returns a scalar's terminal width: like Ratatui, one cell more than `unicode-width` for a
+/// halfwidth sound mark.
 pub(crate) fn char_width(ch: char) -> usize {
-    if matches!(ch, '\u{FF9E}' | '\u{FF9F}') {
-        1
-    } else {
-        UnicodeWidthChar::width(ch).unwrap_or(0)
-    }
+    UnicodeWidthChar::width(ch).unwrap_or(0) + usize::from(matches!(ch, '\u{FF9E}' | '\u{FF9F}'))
 }
 
 fn single_char(g: &str) -> Option<char> {
@@ -68,6 +65,20 @@ mod tests {
     #[test]
     fn a_tab_takes_a_fixed_number_of_columns() {
         assert_eq!(grapheme_width("\t"), TAB_WIDTH);
+    }
+
+    /// The cells ratatui draws decide: the cursor and wrapping must agree with them.
+    #[test]
+    fn widths_are_the_cells_ratatui_draws() {
+        // One grapheme each: plain, combining, wide, and the two halfwidth sound marks.
+        for text in ["a", "e\u{301}", "界", "ｶﾞ", "ﾊﾟ", "\u{FF9E}"] {
+            let mut buffer =
+                ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 40, 1));
+            let style = ratatui::style::Style::default();
+            let (end, _) = buffer.set_stringn(0, 0, text, 40, style);
+            assert_eq!(usize::from(end), grapheme_width(text), "{text}");
+            assert_eq!(usize::from(end), display_width(text), "{text}");
+        }
     }
 
     #[test]

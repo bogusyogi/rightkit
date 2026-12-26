@@ -8,6 +8,8 @@
 #[cfg(windows)]
 pub mod auto_quit;
 #[cfg(windows)]
+pub mod key_router;
+#[cfg(windows)]
 pub mod keys;
 #[cfg(windows)]
 pub mod occupancy;
@@ -18,3 +20,5 @@ pub mod services;
 pub mod tasklist;
 #[cfg(windows)]
 pub mod window_layout;
+#[cfg(windows)]
+pub mod window_shortcuts;

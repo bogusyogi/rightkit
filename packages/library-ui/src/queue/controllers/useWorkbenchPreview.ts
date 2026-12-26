@@ -3,7 +3,7 @@ import type { JobInfo, TranscriptDetail } from "../contract.js";
 import { useFlash } from "../lib/flash.js";
 import { useTranscript } from "../lib/transcriptHooks.js";
 import { copyTextToClipboard } from "../lib/workbench.js";
-import { countWords } from "../../reader/ReaderParts.js";
+import { countWords } from "../../reader/text.js";
 
 /** Transcript load, word count and copy state of a job preview. */
 export function useWorkbenchPreview(args: {

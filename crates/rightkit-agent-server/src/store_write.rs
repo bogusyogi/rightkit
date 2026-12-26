@@ -43,6 +43,12 @@ pub(crate) fn with_store_lock<T>(
     label: &str,
     update: impl FnOnce() -> T,
 ) -> Result<T, String> {
+    let _held = lock_store(path, label)?;
+    Ok(update())
+}
+
+/// The lock of [`with_store_lock`], held until the returned value is dropped.
+pub(crate) fn lock_store(path: &Path, label: &str) -> Result<rightkit_fs::lock::FileLock, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -51,7 +57,7 @@ pub(crate) fn with_store_lock<T>(
     let mut options = rightkit_fs::lock::LockOptions::wait(STORE_LOCK_WAIT).labeled(label);
     // Holders keep the lock for one small file's read and write, so a short poll is cheap.
     options.poll = std::time::Duration::from_millis(10);
-    rightkit_fs::lock::with_lock(Path::new(&lock_name), &options, update)
+    rightkit_fs::lock::FileLock::acquire(Path::new(&lock_name), &options)
         .map_err(|error| format!("{} is locked: {error}", path.display()))
 }
 

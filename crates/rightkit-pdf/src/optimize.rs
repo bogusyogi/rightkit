@@ -206,7 +206,7 @@ pub fn optimize_with_progress(
         }
     };
     let mut doc = load_pdf(source).map_err(|e| OptimizeError::Parse(e.to_string()))?;
-    if doc.is_encrypted() {
+    if crate::inspect::is_protected(&doc) {
         return Err(OptimizeError::Encrypted);
     }
     let mut report = OptimizeReport {

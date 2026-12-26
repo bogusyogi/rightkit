@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-transcribe",
+  "capabilities": [
+    {
+      "capability": "file-transcribe",
+      "summary": "A media file to a word-timed transcript: source hash, 16 kHz decode, voice activity, words from the shared speech service, validation, stage events, cancel and a run report.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

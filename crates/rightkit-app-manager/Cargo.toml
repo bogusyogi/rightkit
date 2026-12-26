@@ -15,19 +15,24 @@ path = "src/lib.rs"
 
 [dependencies]
 rightkit-disk-cleanup = { version = "0.2.7", path = "../rightkit-disk-cleanup" }
+rightkit-app-cli = { version = "0.1.0", path = "../rightkit-app-cli" }
 rightkit-system-monitor = { version = "0.3.5", path = "../rightkit-system-monitor" }
 rightkit-child-process = { version = "0.5.7", path = "../rightkit-child-process" }
-rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
-rightkit-http = { version = "0.4.0", default-features = false, path = "../rightkit-http" }
+rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
+rightkit-http = { version = "0.4.4", default-features = false, path = "../rightkit-http" }
+rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
+rightkit-launcher = { version = "0.2.4", path = "../rightkit-launcher" }
+rightkit-app-icon = { version = "0.1.2", path = "../rightkit-app-icon" }
 libc = { version = "0.2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 sysinfo = { version = "0.40" }
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
+windows = { workspace = true }
 winreg = "0.56"
 rightkit-file-watch = { version = "0.4.5", default-features = false, path = "../rightkit-file-watch" }
 rightkit-wait = { version = "0.1.0", path = "../rightkit-wait" }
+rightkit-win-ui = { version = "0.1.4", path = "../rightkit-win-ui" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rightkit-db = { version = "0.5.13", path = "../rightkit-db", default-features = false, features = ["bundled"] }

@@ -1,8 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, **not built or tested**: a save with a header or footer still open no longer leaves the document marked unsaved.
+
 ## 0.2.3
 
+- Fixed: Page setup reads and changes the section the cursor is in. With the cursor in an earlier section it showed and changed the last one. (audit mailright-013-4)
+- Fixed: a comment inside a tracked change could be saved as a reply to another comment with the same number, and be deleted with it.
+- Fixed: Print and Save as PDF hold every page of a document of 8 pages or more. Pages away from the view came out blank or were left off.
+- Fixed: a crafted Word file could pass the size check before opening, through shifted or miscounted ZIP records or a part larger than it declares. All are refused.
+- Fixed: Print and Save as PDF no longer load anything from the network that a Word file names.
 - Ships its own host-toolbar editor adapter, so an app needs no patch and no bundler alias for `@eigenpal/docx-editor-react`.
+- Fixed: undo and redo act only in the document that has the focus, one edit at a time and in order, also for headers, footers, page setup and notes. Before, undo in one document could take back work in another.
+- Fixed: letters typed while a save is running are in the next save.
+- Fixed: a removed header or footer and a changed page setup are saved without a further text edit.
+- Fixed: a save holds the text of a header or footer that is still open, and typing there marks the document as changed.
+- Fixed: comments that share words with another, or sit on a link or field, stay in the file. After an edit of their paragraph they are attached to the whole paragraph.
+- Fixed: comments added after a save are kept in a file that had none, a reply or a resolved thread marks the document as changed, and undo brings a comment back with its text.
+- Fixed: a new comment on words that carry one keeps the older one, a comment without a mark can be deleted in the rail, and deleting the last comment empties the file's comment parts.
+- Fixed: text typed in a header is kept when a footer is opened next or the header is removed and brought back, and a redraw of the pages no longer rebuilds the open header.
+- Fixed: Delete and the find and link keys act only in the editor that has the focus.
+- Fixed: read mode refuses every change of the document, also from the comment and change cards, the right-click menus and the link key.
+- Fixed: Replace, Next and Previous go by the text as it is after an edit, and a replacement takes the formatting of the words it replaces.
+- Fixed: a chosen font size is no longer doubled.
+- Fixed: with the cursor in a link, the link dialog changes that link. Mail addresses, `#bookmark` and upper-case addresses are kept as such, and the link popup completes an address like the dialog does.
+- Fixed: Enter on Cancel, or on another button of a dialog, presses that button instead of applying the dialog.
+- Fixed: a failed export says so instead of looking like nothing happened.
+- Fixed: Markdown export keeps the text of fields, content controls, moved text and formulas, and escapes a bar in a table cell once.
 
 ## 0.2.2
 

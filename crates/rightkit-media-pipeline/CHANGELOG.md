@@ -2,6 +2,9 @@
 
 ## 0.3.0
 
+- Fixed: a prompt template filled a value that itself contained `{name}` again, so the prompt sent to the provider depended on the order of the inputs and could change from run to run. Each placeholder is now filled once, in one pass. Not compiled. (audit rightpass-016-9)
+- Fixed: a translation glossary whose target held a later term's source (`cat` to `dog`, then `dog` to `horse`) turned `cat` into `horse`. Each term is now replaced once, in one pass, and the glossary check uses the same pass. Not compiled. (audit rightpass-016-12)
+- Fixed: `studio.production.build` called the video hand-off `ready` for a product reference on this computer, which the video view refuses. It is `blocked` with the reason `video_local_ref` now, and `image_url` is set only for an http(s) reference. Not compiled. (audit viewright-044-1)
 - **Breaking**: requires `rightkit-media-gen` 0.3.0, whose types are in this crate's API. A step that would upload a local file to fal stops with `upload_confirmation_required`.
 - Security: a run id, a workflow's step ids and `out_name` of `cutright_finish` must be plain names. `..` or a slash in one could read or write outside the folder it names a file in.
 - Security: probe, compose, transcribe, dubbing, finishing, motion and brief commands and a run's inputs refuse a network or device path from its text, before the disk is asked (`rightkit_media_gen::caller_path`, 0.2.5). On Windows, looking at such a path contacts that server.

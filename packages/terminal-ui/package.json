@@ -11,14 +11,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./components/PersistentTerminal": {
-      "types": "./dist/components/PersistentTerminal.d.ts",
-      "import": "./dist/components/PersistentTerminal.js"
-    },
-    "./components/TerminalPane": {
-      "types": "./dist/components/TerminalPane.d.ts",
-      "import": "./dist/components/TerminalPane.js"
-    },
     "./components/terminalSlot": {
       "types": "./dist/components/terminalSlot.d.ts",
       "import": "./dist/components/terminalSlot.js"
@@ -30,6 +22,10 @@
     "./hooks/useTerminalPaneLayout": {
       "types": "./dist/hooks/useTerminalPaneLayout.d.ts",
       "import": "./dist/hooks/useTerminalPaneLayout.js"
+    },
+    "./hooks/usePersistentTerminal": {
+      "types": "./dist/hooks/usePersistentTerminal.d.ts",
+      "import": "./dist/hooks/usePersistentTerminal.js"
     },
     "./package.json": "./package.json"
   },
@@ -54,6 +50,7 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "jsdom": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",

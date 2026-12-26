@@ -1,8 +1,9 @@
 //! Site-root grants and the capped relative reads of an HTML preview. The containment rules are
 //! `rightkit_tauri_shell::site`; which files mark a root and which names are denied are the host's
-//! [`DocumentHost::site_policy`] and [`DocumentHost::asset_policy`].
+//! [`DocumentHost::site_policy`] and [`asset_policy`].
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rightkit_tauri_shell::site::{self, SitePolicy};
 use tauri::State;
@@ -109,6 +110,18 @@ pub fn revoke_site_root(token: String, broker: State<PathBroker>) -> Result<(), 
     broker.revoke_site_root(&token).map_err(broker_error)
 }
 
+/// The containment policy of relative links, assets and scripts: the shared credential deny list
+/// plus the repository dotfiles a document link never opens.
+pub(crate) fn asset_policy() -> &'static SitePolicy {
+    static POLICY: OnceLock<SitePolicy> = OnceLock::new();
+    POLICY.get_or_init(|| {
+        SitePolicy::default()
+            .deny(".gitignore")
+            .deny(".gitattributes")
+            .deny(".editorconfig")
+    })
+}
+
 pub(crate) fn is_safe_relative_document_link(policy: &SitePolicy, path: &std::path::Path) -> bool {
     site::is_safe_document_link(path, policy, documents::is_openable_format)
 }
@@ -129,9 +142,9 @@ pub fn grant_relative_file(
         &broker,
         host.app_name,
     )?;
-    let target = site::resolve_link_in_root(&root_dir, &base_dir, &rel, &host.asset_policy)
+    let target = site::resolve_link_in_root(&root_dir, &base_dir, &rel, asset_policy())
         .map_err(|e| broker_error(e.message().to_string()))?;
-    if !is_safe_relative_document_link(&host.asset_policy, &target) {
+    if !is_safe_relative_document_link(asset_policy(), &target) {
         return Err(WorkspaceError::UnsupportedFormat(format!(
             "linked file type is not openable in {}",
             host.app_name
@@ -156,7 +169,7 @@ pub async fn read_relative_asset(
         &broker,
         host.app_name,
     )?;
-    let policy = host.asset_policy.clone();
+    let policy = asset_policy().clone();
     // Authorization above is a cheap broker/path check; the resolve (canonicalize) + capped read
     // is the heavy part and runs off the IPC thread.
     tauri::async_runtime::spawn_blocking(move || {
@@ -184,7 +197,7 @@ pub async fn read_relative_script(
         &broker,
         host.app_name,
     )?;
-    let policy = host.asset_policy.clone();
+    let policy = asset_policy().clone();
     // Same split as read_relative_asset: authorization stays on the caller, resolve + read moves
     // off the IPC thread.
     tauri::async_runtime::spawn_blocking(move || {

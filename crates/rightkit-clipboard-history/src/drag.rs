@@ -16,7 +16,7 @@ use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-use windows::Win32::System::Com::STREAM_SEEK_END;
+use windows::Win32::System::Com::STREAM_SEEK_SET;
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::UI::Shell::{
     CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, FD_ATTRIBUTES, FD_FILESIZE, FD_UNICODE,
@@ -405,9 +405,9 @@ unsafe extern "system" fn data_get_data(
             let Some(stream) = SHCreateMemStream(Some(bytes)) else {
                 return E_OUTOFMEMORY;
             };
-            // GetData transfers bytes from zero through the returned cursor. This is a
-            // fresh stream for each request. A failed seek drops its reference here.
-            if let Err(error) = stream.Seek(0, STREAM_SEEK_END, None) {
+            // The receiver reads from the stream's cursor, so it is handed out at the start. This is
+            // a fresh stream for each request. A failed seek drops its reference here.
+            if let Err(error) = stream.Seek(0, STREAM_SEEK_SET, None) {
                 return error.code().0;
             }
             stream.into_raw()
@@ -736,5 +736,54 @@ pub fn run(carried: Drag) -> Outcome {
     Outcome {
         accepted: landing.is_none() && result == DRAGDROP_S_DROP && effect != 0,
         landing,
+    }
+}
+
+#[cfg(test)]
+mod content_stream_tests {
+    use super::*;
+    use windows::Win32::System::Com::{IStream, STREAM_SEEK_CUR};
+
+    #[test]
+    fn the_file_content_stream_is_handed_out_at_its_start() {
+        let png = b"not really a PNG, only its bytes".to_vec();
+        let mut object = DataObject {
+            vtbl: &DATA_VTBL,
+            refs: AtomicU32::new(1),
+            formats: vec![(1, png.clone())],
+            virtual_png: Some(VirtualPng {
+                contents: 2,
+                png: 1,
+            }),
+        };
+        let format = FormatEtc {
+            format: 2,
+            device: std::ptr::null_mut(),
+            aspect: DVASPECT_CONTENT,
+            index: 0,
+            medium: TYMED_ISTREAM,
+        };
+        let mut medium = StgMedium {
+            medium: 0,
+            handle: std::ptr::null_mut(),
+            release: std::ptr::null_mut(),
+        };
+        // SAFETY: both pointers are live locals; the medium's stream is released below.
+        unsafe {
+            assert_eq!(data_get_data(&mut object, &format, &mut medium), S_OK);
+            let stream = IStream::from_raw(medium.handle);
+            let mut position = u64::MAX;
+            stream
+                .Seek(0, STREAM_SEEK_CUR, Some(&mut position))
+                .unwrap();
+            assert_eq!(position, 0);
+            let mut bytes = vec![0u8; png.len()];
+            let mut read = 0;
+            stream
+                .Read(bytes.as_mut_ptr().cast(), png.len() as u32, Some(&mut read))
+                .ok()
+                .unwrap();
+            assert_eq!((read as usize, bytes), (png.len(), png));
+        }
     }
 }

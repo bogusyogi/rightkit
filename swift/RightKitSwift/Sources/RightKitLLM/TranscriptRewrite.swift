@@ -59,6 +59,22 @@ public struct CloudTranscriptRewriter: Sendable {
         self.prompts = prompts
     }
 
+    /// A rewriter that refuses an answer repeating the request envelope of `schemas`.
+    public init(userAgent: String, schemas: TranscriptRewriteSchemas, prompts: TranscriptRewritePrompts) {
+        let schema = schemas.polish.lowercased().commonPrefix(with: schemas.other.lowercased())
+        self.init(
+            client: TranscriptPolishClient(
+                userAgent: userAgent,
+                outputGuard: PolishOutputGuard(
+                    envelopeSchemaPrefix: "schema:" + schema,
+                    envelopeMarkers: ["\nmode:l", "\nsource_json:"]
+                )
+            ),
+            schemas: schemas,
+            prompts: prompts
+        )
+    }
+
     public func userPrompt(_ input: String, mode: TranscriptRewriteMode) -> String {
         TranscriptEnvelope.prompt(schema: schemas[mode], mode: mode.rawValue, source: input)
     }

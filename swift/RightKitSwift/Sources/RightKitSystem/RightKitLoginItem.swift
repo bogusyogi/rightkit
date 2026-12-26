@@ -64,10 +64,14 @@ public struct RightKitLoginItem: Sendable {
     /// re-point the one registration at a path that goes away. When set, `setEnabled` refuses unless
     /// the running bundle is exactly here.
     public let requiredInstallPath: String?
+    /// False compares the running bundle with `requiredInstallPath` as written, so a link at that path
+    /// does not admit the copy it points to.
+    public let followsInstallPathLinks: Bool
 
-    public init(kind: Kind = .mainApp, requiredInstallPath: String? = nil) {
+    public init(kind: Kind = .mainApp, requiredInstallPath: String? = nil, followsInstallPathLinks: Bool = true) {
         self.kind = kind
         self.requiredInstallPath = requiredInstallPath
+        self.followsInstallPathLinks = followsInstallPathLinks
     }
 
     private var service: SMAppService {
@@ -81,23 +85,27 @@ public struct RightKitLoginItem: Sendable {
     public var status: RightKitLoginItemStatus { RightKitLoginItemStatus(service.status) }
     public var isEnabled: Bool { status == .enabled }
 
-    /// Whether `bundleURL` (symlinks resolved) is exactly `expectedPath`. Pure.
-    public static func isInstalled(bundleURL: URL, at expectedPath: String) -> Bool {
-        bundleURL.resolvingSymlinksInPath().path == URL(fileURLWithPath: expectedPath).resolvingSymlinksInPath().path
+    /// Whether `bundleURL` (symlinks resolved) is exactly `expectedPath`, itself resolved only with
+    /// `followingLinks`. Pure.
+    public static func isInstalled(bundleURL: URL, at expectedPath: String, followingLinks: Bool = true) -> Bool {
+        let expected = followingLinks ? URL(fileURLWithPath: expectedPath).resolvingSymlinksInPath().path : expectedPath
+        return bundleURL.resolvingSymlinksInPath().path == expected
     }
 
     /// True when this process may own the login item: no required path, or running from it.
     public var isAtRequiredInstallPath: Bool {
         guard let requiredInstallPath else { return true }
-        return Self.isInstalled(bundleURL: Bundle.main.bundleURL, at: requiredInstallPath)
+        return Self.isInstalled(
+            bundleURL: Bundle.main.bundleURL, at: requiredInstallPath, followingLinks: followsInstallPathLinks)
     }
 
     /// Registers or unregisters, then reads the status back. Throws `notAtExpectedInstallPath` before
     /// touching anything when the install-path rule fails (unregistering is always allowed).
     /// A thrown system error is returned as `error` only when the status does not
-    /// already show success or pending approval.
+    /// already show success or pending approval. A failed unregister is reported while the item is still
+    /// enabled, or with `reportsUnlessUnregistered` in every state but not registered.
     @discardableResult
-    public func setEnabled(_ enabled: Bool) throws -> (status: RightKitLoginItemStatus, outcome: RightKitLoginItemOutcome, error: String?) {
+    public func setEnabled(_ enabled: Bool, reportsUnlessUnregistered: Bool = false) throws -> (status: RightKitLoginItemStatus, outcome: RightKitLoginItemOutcome, error: String?) {
         if enabled, !isAtRequiredInstallPath {
             throw RightKitLoginItemError.notAtExpectedInstallPath(
                 expected: requiredInstallPath ?? "", actual: Bundle.main.bundleURL.resolvingSymlinksInPath().path)
@@ -111,7 +119,10 @@ public struct RightKitLoginItem: Sendable {
         let status = self.status
         let outcome = enabled
             ? RightKitLoginItemOutcome.afterRegister(threw: failure != nil, status: status)
-            : RightKitLoginItemOutcome(reportsError: failure != nil && status == .enabled, opensSettings: false, isEnabled: status == .enabled)
+            : RightKitLoginItemOutcome(
+                reportsError: failure != nil
+                    && (reportsUnlessUnregistered ? status != .notRegistered : status == .enabled),
+                opensSettings: false, isEnabled: status == .enabled)
         return (status, outcome, outcome.reportsError ? failure : nil)
     }
 
@@ -137,6 +148,103 @@ public struct RightKitLoginItem: Sendable {
     public static func register() throws { try SMAppService.mainApp.register() }
 
     public static func unregister() throws { try SMAppService.mainApp.unregister() }
+
+    /// Registers or unregisters the running app. Refused both ways, before anything is touched, unless
+    /// the app runs from `path`.
+    public static func set(_ enabled: Bool, onlyFrom path: String) throws {
+        guard isInstalled(bundleURL: Bundle.main.bundleURL, at: path) else {
+            throw RightKitLoginItemError.notAtExpectedInstallPath(
+                expected: path, actual: Bundle.main.bundleURL.resolvingSymlinksInPath().path)
+        }
+        if enabled { try register() } else { try unregister() }
+    }
+
+    /// Why `set` did not go through.
+    public struct Refusal {
+        /// What a switch should show now.
+        public let isEnabled: Bool
+        /// The system's error; nil when the app is not running from the required path.
+        public let systemError: (any Error)?
+
+        init(_ error: any Error, isEnabled: Bool) {
+            self.isEnabled = isEnabled
+            systemError = error is RightKitLoginItemError ? nil : error
+        }
+    }
+
+    /// `set`, answering nil when it went through.
+    public static func refusal(setting enabled: Bool, onlyFrom path: String) -> Refusal? {
+        do {
+            try set(enabled, onlyFrom: path)
+            return nil
+        } catch {
+            return Refusal(error, isEnabled: isEnabled)
+        }
+    }
+}
+
+/// What happened while retiring an agent an earlier build registered.
+public enum RightKitRetiredAgentEvent: Equatable, Sendable {
+    case retired
+    /// Unregistering failed; the job is then booted out of launchd.
+    case unregisterFailed(String)
+    case bootedOut(Bool)
+}
+
+extension RightKitLoginItem {
+    /// Removes the launch agent `label` an earlier build registered. Does nothing when it is not
+    /// registered. `environment` and `note` may run off the main thread.
+    @MainActor
+    public static func retireAgent(
+        label: String, environment: @escaping @Sendable () -> [String: String],
+        note: @escaping @Sendable (RightKitRetiredAgentEvent) -> Void
+    ) {
+        let agent = RightKitLoginItem(kind: .agent(plistName: "\(label).plist"))
+        let before = agent.status
+        guard before == .enabled || before == .requiresApproval else { return }
+        guard let failure = (try? agent.setEnabled(false, reportsUnlessUnregistered: true))?.error else {
+            note(.retired)
+            return
+        }
+        note(.unregisterFailed(failure))
+        Task.detached(priority: .utility) {
+            note(.bootedOut(RightKitLaunchAgent().bootOut(label: label, environment: environment())))
+        }
+    }
+}
+
+/// Follows a login item that waits for the person's approval until it is settled.
+@MainActor
+public final class RightKitLoginItemWatch {
+    private let read: @Sendable () -> RightKitLoginItemStatus
+    private let lasting: TimeInterval
+    private let loop: RightKitPollLoop
+
+    public convenience init(_ item: RightKitLoginItem, every interval: TimeInterval = 3, lasting: TimeInterval = 600) {
+        self.init(every: interval, lasting: lasting, read: { item.status })
+    }
+
+    init(every interval: TimeInterval, lasting: TimeInterval, read: @escaping @Sendable () -> RightKitLoginItemStatus) {
+        self.read = read
+        self.lasting = lasting
+        loop = RightKitPollLoop(every: interval, tolerance: 0)
+    }
+
+    /// Reads the status off the main thread and hands on each reading, the last one included.
+    public func start(_ seen: @escaping @MainActor (RightKitLoginItemStatus) -> Void) {
+        let until = Date().addingTimeInterval(lasting)
+        loop.stop()
+        loop.start { [weak self] in
+            self?.loop.run { [weak self] in
+                guard let read = self?.read else { return }
+                let status = await Task.detached(priority: .utility) { read() }.value
+                seen(status)
+                if status != .requiresApproval || Date() > until { self?.loop.stop() }
+            }
+        }
+    }
+
+    public func stop() { loop.stop() }
 }
 
 extension RightKitPermissionProbes {

@@ -29,6 +29,40 @@ fn find_provider<'a>(providers: Providers<'a>, id: &str) -> GenResult<&'a dyn Pr
         .ok_or_else(|| GenError::new("unknown_provider", format!("unknown provider: {id}")))
 }
 
+/// The provider's table price of this request's model, 0 where it has none.
+fn table_usd(provider: &dyn Provider, req: &GenRequest) -> f64 {
+    provider
+        .models()
+        .iter()
+        .find(|m| m.model == req.model && m.kind == req.kind)
+        .map_or(0.0, |m| m.est_usd)
+}
+
+/// `params.estimate_usd` is the caller's own figure: it may raise what is counted against a cap, never lower it
+/// below the table price.
+fn table_floor(provider: &dyn Provider, req: &GenRequest, est: f64) -> f64 {
+    if req.params.get("estimate_usd").is_none() {
+        return est;
+    }
+    est.max(table_usd(provider, req))
+}
+
+/// The same floor for a route with no table price (Higgsfield): the provider's quote, asked without the caller's
+/// figure. It sends the request to the provider.
+fn quoted_floor(provider: &dyn Provider, req: &GenRequest, est: f64) -> GenResult<f64> {
+    if req.params.get("estimate_usd").is_none() || table_usd(provider, req) > 0.0 {
+        return Ok(est);
+    }
+    let mut bare = req.clone();
+    if let Some(params) = bare.params.as_object_mut() {
+        params.remove("estimate_usd");
+    }
+    let quote = provider
+        .estimate_usd(&bare)
+        .map_err(|e| GenError::new(e.code, e.message))?;
+    ledger::quantize_usd(est.max(quote))
+}
+
 /// `credentials.status` → `{providers:[{id, configured}]}` (live keychain check).
 pub fn credentials_status(ctx: &Context, input: &Value) -> GenResult<Value> {
     credentials_status_with(ctx, &providers::registry(), input)
@@ -351,9 +385,11 @@ pub fn generate_routed_with(
     } else {
         None
     };
+    let priced_req = priced.as_ref().unwrap_or(&req);
     let est = provider
-        .estimate_usd(priced.as_ref().unwrap_or(&req))
+        .estimate_usd(priced_req)
         .map_err(|e| GenError::new(e.code, e.message))?;
+    let est = table_floor(provider, priced_req, est);
     // The ledger counts micro-USD: the estimate is rounded up to one here, so the figure a dry run
     // reports, the job stores and the reservation holds are the same number.
     let est = ledger::quantize_usd(est)?;
@@ -411,6 +447,16 @@ pub fn generate_routed_with(
     }
 
     let db = store::open(ctx)?;
+    // A new job on a route with no table price is held to the provider's own quote. Never on a dry run: asking
+    // for a quote sends the request.
+    let est = if request_id.is_some_and(|rid| store::get_job_by_request(&db, rid).is_ok()) {
+        est
+    } else {
+        quoted_floor(provider, priced_req, est)?
+    };
+    if let Some(b) = &budget {
+        ledger::check_budget(b, est)?;
+    }
     // Advisory early refusal; the authoritative reservation happens per attempt.
     if let Some(rid) = request_id {
         if store::get_job_by_request(&db, rid).is_err() {
@@ -688,7 +734,14 @@ fn with_progress(db: &store::Db, job: &store::Job, events: bool) -> GenResult<Va
 /// `{project, reserved_usd, actual_usd, run_reserved_usd, run_actual_usd}` when the job carries a
 /// caller budget (stored with it) or this process runs under one; `None` otherwise.
 fn spend_for(db: &store::Db, job: &store::Job) -> GenResult<Option<Value>> {
-    let budget = ledger::CallerBudget::from_request_json(&job.request_json)?;
+    // A report, not a reservation: a job whose stored request is unreadable stays visible, with no
+    // budget of its own to show. `ledger::SpendHook` is where it is refused.
+    let readable = serde_json::from_str::<Value>(&job.request_json).is_ok_and(|v| v.is_object());
+    let budget = if readable {
+        ledger::CallerBudget::from_request_json(&job.request_json)?
+    } else {
+        None
+    };
     ledger::spend_report(db, &job.job_id, budget.as_ref())
 }
 
@@ -912,7 +965,15 @@ pub fn job_cancel_with(ctx: &Context, providers: Providers, input: &Value) -> Ge
     }
     let job = store::cancel(&db, id)?;
     if job.status == "cancelled" {
-        ledger::release_unreconciled(&mut db, id)?;
+        // A runner that holds the job may be waiting for a paid request's reply. The reservation
+        // stays until that reply settles it: releasing it now would lose the charge and, with it,
+        // the result.
+        let reply_awaited = job.provider_job_id.is_none()
+            && find_provider(providers, &job.provider).is_ok_and(|p| p.needs_key())
+            && jobs::try_lock(ctx, id)?.is_none();
+        if !reply_awaited {
+            ledger::release_unreconciled(&mut db, id)?;
+        }
         let req: GenRequest = serde_json::from_str(&job.request_json)
             .map_err(|e| GenError::new("bad_request", e.to_string()))?;
         find_provider(providers, &job.provider)?
@@ -1070,11 +1131,30 @@ pub fn spend_acknowledge_overrun(ctx: &Context, input: &Value) -> GenResult<Valu
     ledger::acknowledge_overruns(&store::open(ctx)?, note)
 }
 
+/// A cancelled job keeps its reservation while its runner waits for a paid reply (`job_cancel`).
+/// With the job's lock free that runner is gone and no reply will come: count the attempt as spent
+/// at its estimate, because the provider may have run it.
+fn settle_dead_cancels(ctx: &Context, db: &mut store::Db) -> GenResult<()> {
+    for id in ledger::cancelled_with_open_attempts(db)? {
+        let Some(_lock) = jobs::try_lock(ctx, &id)? else {
+            continue;
+        };
+        // Read again under the lock: the runner may have settled it before letting go.
+        for attempt in ledger::open_attempts(db, &id)? {
+            if let Some(reserved) = ledger::attempt_reserved(db, &id, attempt)? {
+                ledger::reconcile(db, &id, attempt, reserved)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Jobs that are not terminal, are not held as `outcome_unknown` and whose
 /// lock is free; the sidecar and any engine process start call this, then
 /// spawn `job.run` for each.
 pub fn recoverable_jobs(ctx: &Context) -> GenResult<Vec<String>> {
-    let db = store::open(ctx)?;
+    let mut db = store::open(ctx)?;
+    settle_dead_cancels(ctx, &mut db)?;
     let mut out = Vec::new();
     for id in store::runnable_ids(&db)? {
         // Holding the lock briefly proves nobody else is running it.
@@ -1228,6 +1308,77 @@ mod tests {
         fn fetch(&self, _o: &Output) -> Result<(Vec<u8>, String), ProviderError> {
             Err(ProviderError::new("nope", "no network", false))
         }
+    }
+
+    static PRICED_MODELS: [ModelInfo; 2] = [
+        ModelInfo {
+            provider: "fake-priced",
+            model: "listed",
+            kind: Kind::Voice,
+            label: "Fake model with a table price",
+            est_usd: 0.5,
+            durations: Durations::NONE,
+        },
+        ModelInfo {
+            provider: "fake-priced",
+            model: "quoted",
+            kind: Kind::Voice,
+            label: "Fake model priced by quote",
+            est_usd: 0.0,
+            durations: Durations::NONE,
+        },
+    ];
+
+    /// Takes the caller's figure, as Replicate, Muapi and Higgsfield do; quotes 2.0 without one.
+    struct FakePriced;
+
+    impl Provider for FakePriced {
+        fn id(&self) -> &'static str {
+            "fake-priced"
+        }
+        fn models(&self) -> &'static [ModelInfo] {
+            &PRICED_MODELS
+        }
+        fn needs_key(&self) -> bool {
+            false
+        }
+        fn estimate_usd(&self, r: &GenRequest) -> Result<f64, ProviderError> {
+            Ok(r.params
+                .get("estimate_usd")
+                .and_then(Value::as_f64)
+                .unwrap_or(2.0))
+        }
+        fn submit(&self, _r: &GenRequest, _k: &str) -> Result<SubmitOutcome, ProviderError> {
+            Err(ProviderError::new("invalid_request", "never run", false))
+        }
+        fn poll(&self, _r: &GenRequest, _id: &str, _k: &str) -> Result<PollOutcome, ProviderError> {
+            Err(ProviderError::new("invalid_request", "never run", false))
+        }
+        fn test_key(&self, _k: &str) -> Result<(), ProviderError> {
+            Ok(())
+        }
+        fn fetch(&self, _o: &Output) -> Result<(Vec<u8>, String), ProviderError> {
+            Err(ProviderError::new("nope", "no network", false))
+        }
+    }
+
+    #[test]
+    fn a_callers_low_estimate_does_not_lower_what_is_counted() {
+        let dir = Dir::new();
+        let ctx = Context::new(dir.0.clone()).with_credentials(Arc::new(NoCredentialAccess));
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(FakePriced)];
+        let counted = |model: &str, stated: f64, dry_run: bool| {
+            let input = json!({"kind":"voice", "provider":"fake-priced", "model":model,
+                "prompt":"hi", "params":{"estimate_usd": stated}});
+            generate_with(&ctx, &providers, &input, dry_run).unwrap()["est_usd"]
+                .as_f64()
+                .unwrap()
+        };
+        assert_eq!(counted("listed", 0.000001, true), 0.5);
+        assert_eq!(counted("listed", 0.000001, false), 0.5);
+        assert_eq!(counted("listed", 3.0, false), 3.0);
+        assert_eq!(counted("quoted", 0.000001, false), 2.0);
+        assert_eq!(counted("quoted", 4.0, false), 4.0);
     }
 
     /// A fresh engine data folder under the system temporary folder, removed on drop.
@@ -1392,6 +1543,8 @@ mod tests {
         idempotent: bool,
         /// Poll fails with this error.
         poll_error: Option<ProviderError>,
+        /// Run once while the next `submit_job` is out.
+        mid_submit: Option<Box<dyn FnOnce() + Send>>,
     }
 
     struct Fake(Arc<Mutex<State>>);
@@ -1464,6 +1617,10 @@ mod tests {
                 .unwrap()
                 .keys
                 .push(idempotency_key.to_string());
+            let hook = self.0.lock().unwrap().mid_submit.take();
+            if let Some(hook) = hook {
+                hook();
+            }
             self.submit(r, key)
         }
         fn submit_is_idempotent(&self) -> bool {
@@ -2193,6 +2350,47 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_while_a_paid_submit_is_out_keeps_the_charge_and_the_result() {
+        for sync in [true, false] {
+            let e = env();
+            e.st.lock().unwrap().sync = sync;
+            let id = new_job(&e, None);
+            let (ctx, st, job) = (e.ctx.clone(), e.st.clone(), id.clone());
+            e.st.lock().unwrap().mid_submit = Some(Box::new(move || {
+                let providers: Vec<Box<dyn Provider>> = vec![Box::new(Fake(st))];
+                job_cancel_with(&ctx, &providers, &json!({"job_id": job})).unwrap();
+            }));
+            let v = run_job_with(&e.ctx, &e.providers, &id, &fast()).unwrap();
+            assert_eq!(v["status"], "cancelled");
+            assert_eq!(ledger_row(&e, &id, 1), (1.0, Some(1.0)));
+            // A result that came with the reply is indexed.
+            let assets = store::open(&e.ctx).unwrap().artifacts(&id).unwrap();
+            assert_eq!(assets.len(), usize::from(sync));
+            // An id the provider gave after the cancel stays on record.
+            let events = store::events(&store::open(&e.ctx).unwrap(), &id).unwrap();
+            let kept = events
+                .iter()
+                .any(|ev| ev["message"].as_str().is_some_and(|m| m.contains("job p1")));
+            assert_eq!(kept, !sync);
+        }
+    }
+
+    #[test]
+    fn a_cancelled_job_whose_runner_died_is_counted_as_spent_at_the_next_start() {
+        let e = env();
+        let id = new_job(&e, None);
+        crash_after_reserve(&e, &id);
+        let runner = jobs::try_lock(&e.ctx, &id).unwrap();
+        job_cancel_with(&e.ctx, &e.providers, &json!({"job_id": id})).unwrap();
+        // The runner still holds the job: its reservation is left to the reply.
+        recoverable_jobs(&e.ctx).unwrap();
+        assert_eq!(ledger_row(&e, &id, 1), (1.0, None));
+        drop(runner);
+        recoverable_jobs(&e.ctx).unwrap();
+        assert_eq!(ledger_row(&e, &id, 1), (1.0, Some(1.0)));
+    }
+
+    #[test]
     fn cancelling_releases_the_open_reservation() {
         let e = env();
         let id = new_job(&e, None);
@@ -2748,7 +2946,7 @@ mod tests {
             .unwrap()
             .read(|c| {
                 Ok(
-                    c.query_row("SELECT COUNT(*) FROM genright_spend_attempts", [], |r| {
+                    c.query_row("SELECT COUNT(*) FROM media_gen_spend_attempts", [], |r| {
                         r.get(0)
                     })?,
                 )

@@ -1,6 +1,7 @@
 #if os(macOS)
 import Combine
 import Foundation
+import RightKitEngineClient
 import RightKitPresentation
 
 public struct RightKitLauncherChatPanel: Equatable, Sendable {
@@ -19,20 +20,10 @@ public struct RightKitLauncherChatPanel: Equatable, Sendable {
     }
 }
 
-public struct RightKitLauncherAnswer: Sendable {
-    public let answer: String
-    public let provider: String?
-
-    public init(answer: String, provider: String?) {
-        self.answer = answer
-        self.provider = provider
-    }
-}
-
 /// The open question in a launcher: asking, keeping the answer, and composing it for display.
 @MainActor
 public final class RightKitLauncherAnswerSession: ObservableObject {
-    public typealias Request = @MainActor (_ question: String) async throws -> RightKitLauncherAnswer
+    public typealias Request = @MainActor (_ question: String) async throws -> EngineAnswer
 
     @Published public private(set) var panel: RightKitLauncherChatPanel?
     @Published public private(set) var display: ResponseDisplay?

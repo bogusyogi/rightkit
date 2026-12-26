@@ -1,8 +1,8 @@
 //! # rightkit-vad
 //!
 //! Product-neutral voice activity detection. Owns the Silero scorer (loaded
-//! from a caller-supplied ONNX file or embedded bytes; nothing is bundled or
-//! downloaded), the frame protocol, and the span/chunking policy. Owns no
+//! from a caller-supplied ONNX file or embedded bytes; nothing is downloaded,
+//! and a model is bundled only with the `bundled-model` feature), the frame protocol, and the span/chunking policy. Owns no
 //! dictation, push-to-talk or command policy: callers decide what a span means.
 //!
 //! Layers, each usable alone:
@@ -19,6 +19,7 @@
 //!   dropped, because Silero is recurrent. A scorer failure yields `None`
 //!   ("unknown"), never silence.
 
+pub mod conditioning;
 #[cfg(feature = "silero")]
 mod scorer;
 #[cfg(feature = "silero")]
@@ -35,6 +36,10 @@ pub use spans::{
     RmsCalibration, Span, SpanOptions, VadConfig,
 };
 pub use stream::{FrameStream, FrameVerdicts};
+
+/// The Silero VAD v5 16 kHz model (ONNX op 15, MIT; licence in `assets/NOTICE.txt`).
+#[cfg(feature = "bundled-model")]
+pub const SILERO_VAD_16K: &[u8] = include_bytes!("../assets/silero_vad_16k_op15.onnx");
 
 /// Silero v5 16 kHz frame size (32 ms).
 pub const FRAME_SAMPLES: usize = 512;

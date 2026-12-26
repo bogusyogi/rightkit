@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-reddit-reader",
+  "capabilities": [
+    {
+      "capability": "reddit-reader",
+      "summary": "Reddit thread reader rules: anonymous listing read, per-thread checks, scoped store and list over a host port; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

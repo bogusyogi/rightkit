@@ -2,6 +2,24 @@
 
 ## 0.3.0
 
+- **Fixed** (not compiled): a stock picture whose download failed is tried again when the run is resumed; its page was counted as done.
+
+- Fixed, not compiled, money: a caller's `params.estimate_usd` of almost nothing passed every spend cap. It now counts no lower than the model's table price, and on Higgsfield, which has none, no lower than the provider's quote (asked for a new job, not on a dry run).
+- Fixed, not compiled, money: Stable Audio 2.5 was reserved at $0.05 a clip and bills $0.20, so a spend cap admitted four times what it allowed. Both music models took up to 600 seconds; they make 190 (2.5) and 47.
+- Fixed, not compiled: one unreadable entry ended the gallery walk of its folder and the rest was missing. The walk goes on, and each such entry counts in `skipped_path_count`. (audit mailright-015-3)
+- Fixed, not compiled: with a cap below what was already spent, free local work (estimate 0) was refused. A zero estimate is no longer checked against any limit; its attempt row is still kept. (audit mailright-015-2)
+- Fixed, not compiled, money: cancelling a paid request before its reply came released its reservation. The reply then failed with `spend_already_settled`, so a charged result counted in no cap and got no asset row. The reservation now stays until the reply settles it; if the process dies first, the next start (`recoverable_jobs`) counts it as spent at its estimate. A provider job id that arrives after the cancel is written in a job event. (audit mailright-015-1)
+- Added `reference_sources` (configured image folders: a newest-first listing over every file, network and device paths refused before disk access) and `reference_run` (one locked image run with dry run, the one-time upload approval, and at most one job per request even when its record cannot be written). The host supplies folders, project rules, styles, prompt and locks. Written, not compiled.
+- Fixed, money: a stored request that cannot be read is refused at the spend reservation (`invalid_caller_budget`) and by `CallerBudget::from_request_json`; it was read as having no caller budget. Jobs stored without a budget are unchanged, and `job.status` still shows such a job. Written, not compiled.
+- Fixed: a local Blender video without transparency (turntable, exploded view, film) failed to encode, because it asked for `libx264`, which the bundled ffmpeg does not carry. It now uses the platform H.264 encoder by `rightkit_ffmpeg::h264_rule`. Not compiled. (audit viewright-012-2)
+- Fixed, security: a network path in `params.image_path` of `wan2gp-i2v` was looked up on disk, which on Windows contacts that server. It is now refused from its text. Not compiled. (audit viewright-012-3)
+- Fixed: a Higgsfield request failed `price_unknown` when the key was in the key store and not in the environment. The price is now asked with the stored key of the host's context. Not compiled. (audit viewright-012-4)
+- Fixed, privacy: routing (`media.route`, and a `generate` that names no provider) no longer asks Higgsfield for a price. It read the stored key and sent the prompt before `privacy: local_only` was applied. A route's Higgsfield price is unknown unless the request states `params.estimate_usd`; a request that goes to Higgsfield is still priced with the stored key. Not compiled.
+- **Breaking**, money: a cloud route with no price is `est_usd: null`, `est_source: unknown` (was: 0, which ranked first under `spend: cheapest`). Such a route, or one whose estimate for the request failed, is never chosen by price; naming it still works. `routing::Candidate::est_usd` is `Option<f64>`. Not compiled.
+  - Step for GenRight, whose route panel is its own copy: show `est_usd: null` as price unknown.
+- Fixed: a local Blender video without transparency was rendered in full before a missing H.264 encoder was reported. It is now refused before Blender starts. Not compiled.
+- Fixed, data loss: a voice batch with an `output_dir` wrote `line-001.mp3` and so on over files of that name already in the folder. It now takes the next free name (`line-001 (1).mp3`) and never replaces a file; `studio.voices.export` with an `output_dir` does the same for its audio, zip and `manifest.json`. Read the names from the answer. Not compiled. (audit viewright-042-1)
+- Fixed: a WAV export without normalising copied the MP3 a cloud voice returns into a file named `.wav`. It is converted now, so this export needs ffmpeg too (`ffmpeg_missing`). A source that is already WAV is copied as before. Not compiled. (audit viewright-042-2)
 - **Breaking**, security: a local file goes to the user's fal storage only with the user's one-time approval of exactly those files and their contents. `confirm_fal_upload` is refused as an unknown field; a request field alone uploads nothing.
   - A refused request (`upload_confirmation_required`) names the approval in `details.approval` (`kind`, `id`) and the request to approve in `details.request`. The app mints a token for it and runs the request again with `approval_token` and `approval_nonce`.
   - The host installs the check with `host::set_consent_check`. Without one, nothing local is uploaded.
@@ -19,6 +37,7 @@
   6. The app's own pages send neither old field. `FalUploadConfirm` and `approveRefused` in `@rightkit/media-gen-ui` 0.3.0 show the flow.
 - Security: a path named by a caller is refused from its text when it is a network or device path (two leading slashes in any mix), before the disk is asked. On Windows, looking at `\\server\share` contacts that server and can send it the user's login. Covers `asset.import`, `asset.delete`, the avatar and lip-sync inputs, the voice clone, import, batch and export paths, the local Blender and local image inputs, and every upload to fal storage. A drive path in its long form (`\\?\C:\..`), as this crate itself returns on Windows, stays accepted.
 - New `caller_path`: the check, for crates that take paths for this one.
+- When ONNX Runtime cannot be configured, the music and lipsync errors now say why instead of only that it is not installed.
 
 ## 0.2.4
 

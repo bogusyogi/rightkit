@@ -190,6 +190,42 @@ pub enum Row {
     Tiles(Vec<Item>),
 }
 
+/// The one popup card up: sharing's first, then an installer's, a disk image's and the copy
+/// burst's. The later ones are asked only when nothing came before.
+pub fn popup_by_precedence<P>(
+    sharing: Option<P>,
+    installer: impl FnOnce() -> Option<P>,
+    disk_image: impl FnOnce() -> Option<P>,
+    copy_burst: impl FnOnce() -> Option<P>,
+) -> Option<P> {
+    sharing
+        .or_else(installer)
+        .or_else(disk_image)
+        .or_else(copy_burst)
+}
+
+/// How a computer's box stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceState {
+    Offline,
+    Disabled,
+    Default,
+    Ready,
+}
+
+/// The state an [`Item::Device`]'s switches amount to, offline first.
+pub fn device_state(offline: bool, enabled: bool, default: bool) -> DeviceState {
+    if offline {
+        DeviceState::Offline
+    } else if !enabled {
+        DeviceState::Disabled
+    } else if default {
+        DeviceState::Default
+    } else {
+        DeviceState::Ready
+    }
+}
+
 /// One received item in a `Row::Tiles`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
@@ -270,6 +306,36 @@ impl CardContent {
     }
 }
 
+/// Appends the meters of an account's windows: meters of one group share a titled box, and
+/// `details` go before the first grouped window, or after the last window when none is grouped.
+pub fn push_windows(
+    rows: &mut Vec<Row>,
+    windows: impl IntoIterator<Item = (Option<String>, Row)>,
+    details: Vec<Row>,
+) {
+    let mut details = Some(details);
+    for (group, meter) in windows {
+        if group.is_some() {
+            rows.extend(details.take().into_iter().flatten());
+        }
+        let shares_box = matches!(
+            rows.last(),
+            Some(Row::Group { title, .. }) if Some(title) == group.as_ref()
+        );
+        if let (true, Some(Row::Group { rows: inner, .. })) = (shares_box, rows.last_mut()) {
+            inner.push(meter);
+        } else if let Some(title) = group {
+            rows.push(Row::Group {
+                title,
+                rows: vec![meter],
+            });
+        } else {
+            rows.push(meter);
+        }
+    }
+    rows.extend(details.into_iter().flatten());
+}
+
 /// A card and what each of its buttons does, `A` being the host's action. A button with no
 /// action reads dimmed.
 #[derive(Clone, Debug, PartialEq)]
@@ -298,6 +364,60 @@ impl<A: Clone> Panel<A> {
             actions,
             head,
         }
+    }
+
+    /// Gives every slot of the nth [`Row::Session`] the action of the nth process, where that
+    /// session has one.
+    pub fn session_actions(
+        &mut self,
+        processes: Vec<Option<(u32, u64)>>,
+        action: impl Fn(u32, u64) -> A,
+    ) {
+        let rows = self
+            .content
+            .rows
+            .iter()
+            .zip(&mut self.actions)
+            .filter(|(row, _)| matches!(row, Row::Session { .. }));
+        for ((_, slots), process) in rows.zip(processes) {
+            if let Some((pid, started_ms)) = process {
+                slots.fill(Some(action(pid, started_ms)));
+            }
+        }
+    }
+
+    /// Gives every slot of row `row` the same action.
+    pub fn fill_row(&mut self, row: usize, action: A) {
+        if let Some(slots) = self.actions.get_mut(row) {
+            slots.fill(Some(action));
+        }
+    }
+
+    /// The first of the rows' actions that `pick` takes.
+    pub fn first_of<T>(&self, pick: impl Fn(A) -> Option<T>) -> Option<T> {
+        self.actions
+            .iter()
+            .flatten()
+            .flatten()
+            .cloned()
+            .find_map(pick)
+    }
+
+    /// A press on a panel that asks a question, answered from the panel as it was drawn: the
+    /// question it was drawn for and the answer under `hit`, `None` when the press was on no
+    /// answer. `None` altogether when the panel asks nothing. Whatever holds the card's place by
+    /// now is not looked at, so a press never answers a question the person did not see.
+    pub fn drawn_answer<Q, C>(
+        &self,
+        hit: Option<Hit>,
+        ask: impl Fn(A) -> Option<(Q, C)>,
+    ) -> Option<(Q, Option<C>)> {
+        let question = self.first_of(|action| ask(action).map(|(question, _)| question))?;
+        let answer = hit
+            .and_then(|hit| self.action(hit))
+            .and_then(&ask)
+            .map(|(_, answer)| answer);
+        Some((question, answer))
     }
 
     pub fn row(&mut self, row: Row, action: Option<A>) {
@@ -336,5 +456,69 @@ impl<A: Clone> Panel<A> {
                 .cloned()
                 .flatten(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Action {
+        Ask(u8, bool),
+        Close,
+    }
+
+    fn ask(action: Action) -> Option<(u8, bool)> {
+        match action {
+            Action::Ask(question, answer) => Some((question, answer)),
+            Action::Close => None,
+        }
+    }
+
+    fn question(id: u8) -> Panel<Action> {
+        let mut panel = Panel::default();
+        panel.buttons(
+            Row::Buttons {
+                buttons: Vec::new(),
+                close: true,
+            },
+            vec![
+                Some(Action::Ask(id, true)),
+                Some(Action::Ask(id, false)),
+                Some(Action::Close),
+            ],
+        );
+        panel
+    }
+
+    #[test]
+    fn a_press_is_answered_from_the_panel_it_landed_on() {
+        let panel = question(7);
+        assert_eq!(
+            panel.drawn_answer(Some(Hit::Row(0, 1)), ask),
+            Some((7, Some(false)))
+        );
+        assert_eq!(
+            panel.drawn_answer(Some(Hit::Row(0, 2)), ask),
+            Some((7, None))
+        );
+        assert_eq!(panel.drawn_answer(None, ask), Some((7, None)));
+    }
+
+    #[test]
+    fn a_panel_that_asks_nothing_has_no_answer() {
+        let mut panel: Panel<Action> = Panel::default();
+        panel.row(Row::Note("done".into()), Some(Action::Close));
+        assert_eq!(panel.drawn_answer(Some(Hit::Row(0, 0)), ask), None);
+    }
+
+    #[test]
+    fn a_filled_row_takes_the_action_in_every_slot() {
+        let mut panel = question(1);
+        panel.fill_row(0, Action::Close);
+        assert_eq!(panel.actions, vec![vec![Some(Action::Close); 3]]);
+        panel.fill_row(4, Action::Close);
+        assert_eq!(panel.actions.len(), 1);
     }
 }

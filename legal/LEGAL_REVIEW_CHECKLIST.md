@@ -6,7 +6,7 @@ Give this checklist, the master documents, HeardRight schedule/privacy notice, c
 
 - Is the two-basis model — individual use (Free/Pro, one natural person, own/controlled devices, own freelance work) vs enterprise use (any use by or for an Organization, on its devices, or that it pays for or directs; per-Seat under an Enterprise Order) — a clear and enforceable dividing line in target markets, including the 30-day cure once enterprise use begins?
 - Does the grant preserve the intended “internal use only; no modification, redistribution, resale, hosting, or copying beyond necessary use/backup” while respecting non-waivable US/EU interoperability, backup, transfer, and consumer rights?
-- Are Wyoming governing law and business venue appropriate for Damned Ventures LLC, with sufficient consumer carve-outs?
+- Are Wyoming governing law and business venue appropriate for Rotten Hand LLC, doing business as Orthic Labs, with sufficient consumer carve-outs?
 - Are warranty exclusions, the US$25/12-month fee cap, indirect-damage exclusion, and IP/payment carve-outs valid and commercially sensible for consumer and business sales?
 - Are termination, key revocation, refund, chargeback, product-lifetime updates, and discontinued online services described without conflicting with public marketing or consumer law?
 - Does the clickwrap create adequate proof for anonymous free users and online commercial purchasers without unnecessary personal data?

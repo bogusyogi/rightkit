@@ -153,7 +153,7 @@ pub fn build_whisper_runtime_status() -> WhisperRuntimeStatus {
         runtime_root: String::new(),
         model_ok: false,
         model_path: String::new(),
-        tdt_model_ok: crate::speech::service_running(),
+        tdt_model_ok: rightkit_speech_client::service_running(),
         tdt_model_path: None,
         tdt_has_timing: true,
     }
@@ -237,7 +237,7 @@ fn run_doctor_probes(
     paths: &EnginePaths,
 ) -> (bool, bool, bool, bool, bool, bool) {
     std::thread::scope(|scope| {
-        let speech = scope.spawn(crate::speech::service_running);
+        let speech = scope.spawn(rightkit_speech_client::service_running);
         let ocr = scope.spawn(crate::ocr::is_available);
         let ort = scope.spawn(|| ort_probes(settings, paths));
         let ytdlp = scope.spawn(|| command_available_ytdlp(paths));

@@ -24,12 +24,7 @@ pub(crate) const TARGET_NOFILE_SOFT: u64 = 8_192;
 /// Exit the process after the call's one journal line is written (headless
 /// R19). Every exit of a CLI call goes through here.
 fn cli_exit(code: i32) -> ! {
-    // `std::process::exit` runs no destructor, so a browser this process launched would outlive it (issue 465).
-    rightkit_agent_coding_tools::browser::close_owned_browsers_at_exit(
-        std::time::Duration::from_secs(3),
-    );
-    crate::cli_journal::finish(code);
-    crate::cli_log::flush();
+    crate::cli_log::clean_up_before_exit(code);
     std::process::exit(code)
 }
 
@@ -113,9 +108,20 @@ fn stdin_is_pipe_or_file() -> bool {
     kind == libc::S_IFIFO || kind == libc::S_IFREG
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn stdin_is_pipe_or_file() -> bool {
-    false
+    use std::os::windows::io::AsRawHandle;
+    handle_is_pipe_or_file(std::io::stdin().as_raw_handle())
+}
+
+#[cfg(windows)]
+fn handle_is_pipe_or_file(handle: std::os::windows::io::RawHandle) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK, FILE_TYPE_PIPE};
+    // SAFETY: the call only reads the type of a handle this process holds.
+    matches!(
+        unsafe { GetFileType(handle) },
+        FILE_TYPE_DISK | FILE_TYPE_PIPE
+    )
 }
 
 /// A pipe that is open but silent (an inherited handle nobody writes to) must not
@@ -130,9 +136,43 @@ fn stdin_has_data_or_eof() -> bool {
     unsafe { libc::poll(&mut fd, 1, 1500) > 0 }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn stdin_has_data_or_eof() -> bool {
-    false
+    use std::os::windows::io::AsRawHandle;
+    handle_has_data_or_eof(std::io::stdin().as_raw_handle())
+}
+
+#[cfg(windows)]
+fn handle_has_data_or_eof(handle: std::os::windows::io::RawHandle) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    // SAFETY: the call only reads the type of a handle this process holds.
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return true;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    loop {
+        let mut waiting = 0_u32;
+        // SAFETY: no buffer is passed, so nothing is read; `waiting` outlives the call.
+        let open = unsafe {
+            PeekNamedPipe(
+                handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut waiting,
+                std::ptr::null_mut(),
+            )
+        } != 0;
+        // A peek that fails means the writer is gone: end of input.
+        if !open || waiting > 0 {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// `-p -` reads the whole prompt from stdin; `-p "text"` with piped stdin appends
@@ -169,6 +209,39 @@ fn print_prompt_with_stdin(prompt: String) -> Result<String, String> {
     )
     .map(|input| input.prompt)
     .map_err(|error| error.to_string())
+}
+
+#[cfg(all(test, windows))]
+mod piped_stdin_tests {
+    use std::io::Write as _;
+    use std::os::windows::io::AsRawHandle as _;
+
+    #[test]
+    fn a_pipe_with_data_or_at_its_end_is_read_and_a_silent_one_is_not() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        assert!(super::handle_is_pipe_or_file(reader.as_raw_handle()));
+        assert!(!super::handle_has_data_or_eof(reader.as_raw_handle()));
+        writer.write_all(b"log line").unwrap();
+        assert!(super::handle_has_data_or_eof(reader.as_raw_handle()));
+        let (ended, gone) = std::io::pipe().unwrap();
+        drop(gone);
+        assert!(super::handle_has_data_or_eof(ended.as_raw_handle()));
+    }
+}
+
+#[cfg(test)]
+mod launch_flag_tests {
+    #[test]
+    fn local_model_flags_start_the_session() {
+        for flags in [
+            &["--oss"][..],
+            &["--local-provider", "ollama"],
+            &["--local-provider=ollama"],
+        ] {
+            let args: Vec<String> = ["app"].iter().chain(flags).map(|a| a.to_string()).collect();
+            assert!(super::interactive_layout_invocation(&args), "{flags:?}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -656,7 +729,7 @@ fn print_launch_run_argv(
 /// the process with the run's exit code). Returns only on a launch error.
 async fn run_print_launch(launch: LaunchCli, prompt: String) {
     let mut launch = launch;
-    let session = match interactive_session::resolve_launch_session(&launch).await {
+    let session = match interactive_session::resolve_launch_session(&launch, None).await {
         Ok(session) => session,
         Err(error) => {
             eprintln!("{error}");
@@ -729,6 +802,7 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
             | "--dry-run"
             | "--trust-workspace"
             | "--fork"
+            | "--oss"
             | "--json"
             | "--stream-json"
             | "--bare"
@@ -742,6 +816,7 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
             // generic subcommand error.
             "--model"
             | "--models"
+            | "--local-provider"
             | "--provider"
             | "--effort"
             | "--workspace"
@@ -794,7 +869,8 @@ fn interactive_layout_invocation(args: &[String]) -> bool {
                 || flag.starts_with("--append-system-prompt-file=")
                 || flag.starts_with("--add-dir=")
                 || flag.starts_with("--output-last-message=")
-                || flag.starts_with("--mcp-config=") =>
+                || flag.starts_with("--mcp-config=")
+                || flag.starts_with("--local-provider=") =>
             {
                 index += 1
             }
@@ -1044,6 +1120,8 @@ async fn async_main(mut cli: Cli) {
                     &reason,
                 ));
             }
+            // `--continue` looks in the folder the run was started for, not in a new worktree.
+            let continue_within = gate_workspace.clone();
             // `--worktree`: the run's workspace is a new git worktree of this repository,
             // made only now that the workspace is known to be trusted (and never for a dry run).
             if let Some(given) = args.worktree.clone() {
@@ -1099,7 +1177,8 @@ async fn async_main(mut cli: Cli) {
                     provider: args.provider.clone(),
                     ..LaunchCli::default()
                 };
-                match interactive_session::resolve_launch_session(&launch).await {
+                let within = Some(continue_within.as_str());
+                match interactive_session::resolve_launch_session(&launch, within).await {
                     Ok(Some(session)) => run_session_id = Some(session.id),
                     Ok(None) => {}
                     Err(error) => {
@@ -1874,9 +1953,9 @@ fn split_rpc_timeout(run_args: Vec<String>) -> Result<(Vec<String>, Option<u64>)
             break;
         }
         if arg == FLAG {
-            let value = args
-                .next()
-                .ok_or_else(|| format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'"))?;
+            let value = args.next().ok_or_else(|| {
+                format!("a value is required for '{FLAG} <APPROVAL_TIMEOUT_SECS>'")
+            })?;
             timeout = Some(parse(&value)?);
         } else if let Some(value) = arg.strip_prefix("--approval-timeout-secs=") {
             timeout = Some(parse(value)?);

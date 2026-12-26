@@ -23,10 +23,21 @@ extension ComputerFeed {
                 await refreshAdmin(client: client)
                 await refreshBrowser(client: client)
                 if peer.platform.hasDesktopSections { await refreshSpot(client: client) }
-                if !locked() { await refreshReceived(client: client) }
+                await pickUpReceived(client: client, locked: locked)
             }
             try? await Task.sleep(for: .seconds(4))
         }
+    }
+
+    /// Takes what the computer sent, unless the app is locked.
+    public func pickUpReceived(client: any ComputerClient, locked: @MainActor () -> Bool) async {
+        if !locked() { await refreshReceived(client: client) }
+    }
+
+    /// The owner's pull to refresh: the chats, then what the computer sent.
+    public func pullToRefresh(client: any ComputerClient, locked: @MainActor () -> Bool) async {
+        await refresh(client: client)
+        await pickUpReceived(client: client, locked: locked)
     }
 
     /// The line under the chat list: when the list is from, or why it could not be read.
@@ -53,6 +64,14 @@ extension ComputerFeed {
 }
 
 extension ComputerList {
+    /// The first read of the list, then of the circle. `setUp` runs when a computer is already paired, so
+    /// first-run setup counts as done.
+    public func start(setUp: @MainActor () -> Void) async {
+        await reload()
+        await syncCircle()
+        if isSetUp { setUp() }
+    }
+
     /// Looks for a takeover on every reachable desktop every 5 seconds until cancelled.
     public func watchSpots(client: any ComputerClient, locked: @MainActor () -> Bool) async {
         while !Task.isCancelled {
@@ -92,6 +111,23 @@ extension ComputerList {
             feeds[peer.id].map { (feed: $0, paths: paths(peer)) }
         }
         await ComputerFeed.follow(watched) { await self.syncCircle() }
+    }
+
+    /// The chosen tab, or `home` once its computer is no longer paired.
+    public func tab(_ chosen: String, home: String) -> String {
+        chosen == home || peers.contains { $0.id == chosen } ? chosen : home
+    }
+
+    /// The chat a tapped notification opens, taken once its computer is in the list. A chat the computer has
+    /// not listed is rebuilt from its id.
+    public func takeOpenRequest(from notifier: ReplyNotifier) -> (peerID: String, chat: ChatSummary)? {
+        guard loaded, let open = notifier.pendingOpen, let feed = feeds[open.peerID] else { return nil }
+        notifier.pendingOpen = nil
+        let kind = String(open.chatID.prefix { $0 != ":" })
+        let chat = feed.chats.first { $0.id == open.chatID } ?? ChatSummary(
+            id: open.chatID, peer: feed.peer, title: open.title, harness: Harness(kind: kind),
+            lastActivity: .now, busy: false, account: nil)
+        return (open.peerID, chat)
     }
 
     /// A computer is paired and no pairing is under way, so first-run setup is done.

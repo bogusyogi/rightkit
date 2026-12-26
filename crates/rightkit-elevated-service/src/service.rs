@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::File;
@@ -5,7 +6,7 @@ use std::io::Write;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rightkit_daemon::{
@@ -52,6 +53,10 @@ const WRONG_PER_REQUEST: u32 = 3;
 const WRONG_GLOBAL: usize = 5;
 const WRONG_BY_ID_CAP: usize = 1024;
 const WRONG_WINDOW: Duration = Duration::from_secs(60);
+/// How often a stop reports progress while it waits, well inside the reported wait hint.
+const STOP_POLL: Duration = Duration::from_millis(500);
+/// How long a stop waits for connections to send their replies once no command is running.
+const STOP_REPLY_LIMIT: Duration = Duration::from_secs(5);
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -83,12 +88,21 @@ pub fn install_dir() -> PathBuf {
     app_dir(env_dir("ProgramFiles", r"C:\Program Files"))
 }
 
+const LOG_MAX: u64 = 4 * 1024 * 1024;
+
 pub(crate) fn log(kind: &str, line: &str) {
     let text = format!("{} {kind} {line}", now_ms());
+    let file = data_dir().join("admin.log");
+    // One earlier file is kept.
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() > LOG_MAX)
+        && std::fs::rename(&file, data_dir().join("admin.log.1")).is_err()
+    {
+        // Still open elsewhere: a later line rotates it.
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(data_dir().join("admin.log"))
+        .open(file)
     {
         writeln!(file, "{text}").unwrap_or_default();
     }
@@ -202,12 +216,25 @@ fn str_field<'a>(request: &'a Value, key: &str, max: usize) -> Option<&'a str> {
     request.get(key)?.as_str().filter(|s| plain_text(s, max))
 }
 
+fn stopping_refusal() -> Value {
+    refusal("busy", "the service is stopping; nothing ran")
+}
+
+thread_local! {
+    /// The server end of the connection this thread serves; 0 outside one, where nothing is resolved.
+    static CALLER_PIPE: Cell<isize> = const { Cell::new(0) };
+}
+
+fn caller() -> policy::LookUp {
+    policy::LookUp::Pipe(CALLER_PIPE.get())
+}
+
 fn handle_check(request: &Value) -> Value {
     let Some(argv) = string_list(request.get("argv")) else {
         return refusal("invalid", "the command is missing");
     };
     let cwd = request.get("cwd").and_then(Value::as_str);
-    match policy::resolve(&argv, cwd) {
+    match policy::resolve(&argv, cwd, caller()) {
         Ok(r) => json!({ "ok": true, "argv": r.argv, "cwd": r.cwd, "program": r.program_id }),
         Err(r) => refusal(r.code, &r.message),
     }
@@ -287,33 +314,19 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             return refusal(code, &message);
         }
     };
-    match consume(&format!("n:{nonce}")) {
-        Ok(true) => {}
-        Ok(false) => {
-            log(
-                "denied",
-                &format!("nonce_used id={id} hash={hash} pid={pid}"),
-            );
-            return refusal("nonce_used", "that approval was already used; nothing ran");
-        }
-        Err(()) => {
-            return refusal(
-                "state_unwritable",
-                "the service cannot record the approval as used, so it will not run it",
-            );
-        }
+    if run::stopping() {
+        return stopping_refusal();
     }
-
-    let resolve_same = || {
-        policy::resolve(&argv, Some(cwd))
-            .ok()
-            .filter(|r| r.argv == argv && r.cwd == cwd && r.program_id == program)
-    };
-    if resolve_same().is_none() {
-        return refusal(
+    let resolve_same = || match policy::resolve(&argv, Some(cwd), caller()) {
+        Ok(r) if r.argv == argv && r.cwd == cwd && r.program_id == program => Ok(r),
+        Err(r) if r.code.starts_with("caller_") => Err(refusal(r.code, &r.message)),
+        _ => Err(refusal(
             "program_changed",
             "the program or folder is not the one that was approved; nothing ran",
-        );
+        )),
+    };
+    if let Err(reply) = resolve_same() {
+        return reply;
     }
 
     {
@@ -345,6 +358,33 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             "another approved command is running; try again when it ends",
         );
     };
+    // Held until this function returns, so a switch-off is answered only when the command is over.
+    let Some(phone) = str_field(request, "phoneId", 128) else {
+        return refusal("invalid", "the request is incomplete");
+    };
+    let Some(_claim) = run::claim(phone, issued) else {
+        return refusal(
+            "revoked",
+            "administrator access was switched off; nothing ran",
+        );
+    };
+    // Used up only now: a refusal above leaves the approval to be sent again.
+    match consume(&format!("n:{nonce}")) {
+        Ok(true) => {}
+        Ok(false) => {
+            log(
+                "denied",
+                &format!("nonce_used id={id} hash={hash} pid={pid}"),
+            );
+            return refusal("nonce_used", "that approval was already used; nothing ran");
+        }
+        Err(()) => {
+            return refusal(
+                "state_unwritable",
+                "the service cannot record the approval as used, so it will not run it",
+            );
+        }
+    }
 
     let Some(sid) = owner_sid() else {
         return refusal(
@@ -401,12 +441,13 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
 
     // `approved.held` keeps the program and the named files unchangeable from this check until
     // `run::execute` has seen the process end; it is dropped after that call, below.
-    let Some(approved) = resolve_same() else {
-        return refusal(
-            "program_changed",
-            "the program or folder changed after it was approved; nothing ran",
-        );
+    let approved = match resolve_same() {
+        Ok(approved) => approved,
+        Err(reply) => return reply,
     };
+    if run::stopping() {
+        return stopping_refusal();
+    }
     match consume(id) {
         Ok(true) => {}
         Ok(false) => {
@@ -429,9 +470,17 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
             argv[0]
         ),
     );
-    let line = policy::command_line(&argv);
+    // What runs is what is held, by the held files' own paths.
+    let line = policy::command_line(&approved.argv);
     let env = policy::environment(&run::temp_dir(&data_dir()));
-    let result = run::execute(&token, &argv[0], &line, cwd, &env, secret.as_bytes());
+    let result = run::execute(
+        &token,
+        &approved.argv[0],
+        &line,
+        &approved.cwd,
+        &env,
+        secret.as_bytes(),
+    );
     drop(approved.held);
     match result {
         Ok(out) => {
@@ -460,6 +509,23 @@ fn run_checked(request: &Value, secret: &str, pid: u32) -> Value {
         Err(RunError::WrongPassword) => {
             refusal("logon_failed", "Windows could not check the password")
         }
+    }
+}
+
+/// How long a switch-off waits for the phone's command to end before saying it has not.
+const SWITCH_OFF_LIMIT: Duration = Duration::from_secs(30);
+
+fn handle_stop(request: &Value) -> Value {
+    let Some(phone) = str_field(request, "phoneId", 128) else {
+        return refusal("invalid", "the phone is missing");
+    };
+    if run::switch_off(phone, now_ms(), SWITCH_OFF_LIMIT) {
+        json!({ "ok": true })
+    } else {
+        refusal(
+            "still_running",
+            "the command did not end; it may still be running",
+        )
     }
 }
 
@@ -498,6 +564,12 @@ fn handle_line(line: &[u8], pid: u32) -> Value {
             ownerkeys::list()
         }
         Some("run") => handle_run(&request, password, pid),
+        Some("stop") => {
+            if let Some(text) = password {
+                wipe_string(text);
+            }
+            handle_stop(&request)
+        }
         _ => {
             if let Some(text) = password {
                 wipe_string(text);
@@ -605,8 +677,11 @@ fn serve(pipe: SendHandle) {
             "forbidden",
             &format!("this program is not the {} owner's", config().app_name),
         ),
+        Some(_) if run::stopping() => stopping_refusal(),
         Some(pid) => match read_line(&file) {
             Ok(mut line) => {
+                // Only after the read: Windows will not impersonate a client it has had no data from.
+                CALLER_PIPE.set(pipe.0 as isize);
                 let reply = handle_line(&line, pid);
                 wipe(&mut line);
                 reply
@@ -713,6 +788,14 @@ fn serve_forever(owner: &str) -> Result<(), String> {
 static STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
 
 fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE, exit: u32) {
+    report_checkpoint(state, exit, 0);
+}
+
+fn report_checkpoint(
+    state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
+    exit: u32,
+    checkpoint: u32,
+) {
     let handle = SERVICE_STATUS_HANDLE(STATUS_HANDLE.load(Ordering::SeqCst) as *mut c_void);
     let status = SERVICE_STATUS {
         dwServiceType: SERVICE_WIN32_OWN_PROCESS,
@@ -724,7 +807,7 @@ fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
         },
         dwWin32ExitCode: exit,
         dwServiceSpecificExitCode: 0,
-        dwCheckPoint: 0,
+        dwCheckPoint: checkpoint,
         dwWaitHint: 10_000,
     };
     // SAFETY: `handle` is the status handle the service control manager gave `service_main`
@@ -738,12 +821,43 @@ fn report(state: windows::Win32::System::Services::SERVICE_STATUS_CURRENT_STATE,
     }
 }
 
-/// Ends the running program's job, then exits only when the run is over. `run_checked` holds
-/// `RUN_LOCK` until `run::execute` has seen its process end and the pinned files are released, so
-/// taking the lock is that wait. Nothing is held while waiting for it.
+/// Returns once no command is running and the connection workers have ended, calling `pending`
+/// before each wait. `run_checked` holds `RUN_LOCK` until `run::execute` has seen its process end
+/// and the pinned files are released, so that wait has no limit. The workers then only have their
+/// result to log and their reply to send; one still busy after `reply_limit` (a client that never
+/// writes or reads) is left behind. The lock is returned so that no command starts afterwards.
+fn wait_until_idle(
+    poll: Duration,
+    reply_limit: Duration,
+    mut pending: impl FnMut(),
+) -> MutexGuard<'static, ()> {
+    let idle = loop {
+        match RUN_LOCK.try_lock() {
+            Ok(guard) => break guard,
+            Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                pending();
+                std::thread::sleep(poll);
+            }
+        }
+    };
+    let since = Instant::now();
+    while WORKERS.load(Ordering::SeqCst) > 0 && since.elapsed() < reply_limit {
+        pending();
+        std::thread::sleep(poll);
+    }
+    idle
+}
+
+/// Ends the running program's job, then exits once the run is over and its reply has been sent,
+/// reporting stop-pending progress to the service manager meanwhile.
 fn stop_and_exit() {
     run::stop();
-    let _idle = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut checkpoint = 0;
+    let _idle = wait_until_idle(STOP_POLL, STOP_REPLY_LIMIT, || {
+        checkpoint += 1;
+        report_checkpoint(SERVICE_STOP_PENDING, 0, checkpoint);
+    });
     report(SERVICE_STOPPED, 0);
     std::process::exit(0);
 }
@@ -948,6 +1062,10 @@ pub fn install(owner: &str) -> Result<(), String> {
             data.display()
         ));
     }
+    // Keys with no owner on record are not this owner's either.
+    if owner_sid().is_none_or(|before| before != owner) {
+        forget(&["phones.json", "owner-keys.json"]);
+    }
     std::fs::write(data.join("owner.sid"), format!("{owner}\n")).map_err(|e| e.to_string())?;
 
     let dir = install_dir();
@@ -1027,6 +1145,16 @@ pub fn install(owner: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn forget(names: &[&str]) {
+    for name in names {
+        if let Err(error) = std::fs::remove_file(data_dir().join(name))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log("failed", &format!("{name} was not removed: {error}"));
+        }
+    }
+}
+
 pub fn uninstall() -> Result<(), String> {
     if !is_elevated() {
         return Err("uninstall must run elevated".to_string());
@@ -1055,14 +1183,8 @@ pub fn uninstall() -> Result<(), String> {
         )),
         Err(error) => Some(format!("cannot remove {}: {error}", install.display())),
     };
-    if let Err(error) = std::fs::remove_file(data_dir().join("owner.sid"))
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        log(
-            "failed",
-            &format!("the owner record was not removed: {error}"),
-        );
-    }
+    // The approval keys go with the owner record: a later install may be another person's.
+    forget(&["owner.sid", "phones.json", "owner-keys.json"]);
     log("install", "uninstalled");
     leftover.map_or(Ok(()), Err)
 }
@@ -1084,6 +1206,49 @@ mod tests {
             "cwd": r"C:\Windows\System32",
             "issuedMs": issued,
         })
+    }
+
+    #[test]
+    fn a_stop_waits_for_the_running_command_and_its_worker_but_not_for_a_stuck_one() {
+        static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        WORKERS.fetch_add(1, Ordering::SeqCst);
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let slot = WorkerSlot;
+            let running = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            locked.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            drop(running);
+            // The reply is sent after the command's lock is free.
+            std::thread::sleep(Duration::from_millis(100));
+            RELEASED.store(true, Ordering::SeqCst);
+            drop(slot);
+        });
+        is_locked.recv().unwrap();
+        let mut reports = 0;
+        let idle = wait_until_idle(Duration::from_millis(10), Duration::from_secs(30), || {
+            reports += 1
+        });
+        assert!(RELEASED.load(Ordering::SeqCst));
+        assert!(reports > 0);
+        drop(idle);
+        worker.join().unwrap();
+
+        WORKERS.fetch_add(1, Ordering::SeqCst);
+        let stuck = WorkerSlot;
+        drop(wait_until_idle(
+            Duration::from_millis(10),
+            Duration::from_millis(50),
+            || {},
+        ));
+        drop(stuck);
+    }
+
+    #[test]
+    fn a_stop_names_its_phone_and_answers_at_once_when_nothing_runs() {
+        assert_eq!(handle_line(br#"{"op":"stop"}"#, 1)["code"], "invalid");
+        let reply = handle_line(br#"{"op":"stop","phoneId":"dev_idle"}"#, 1);
+        assert_eq!(reply["ok"], true);
     }
 
     #[test]

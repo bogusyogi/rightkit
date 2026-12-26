@@ -1,34 +1,11 @@
-use regex::Regex;
+use rightkit_logs::secrets;
 use std::path::Path;
-use std::sync::LazyLock;
 
-static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    vec![
-        Regex::new(r"\bsk-[A-Za-z0-9_-]{16,}\b").expect("valid secret regex"),
-        Regex::new(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b").expect("valid secret regex"),
-        Regex::new(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b").expect("valid secret regex"),
-        Regex::new(r"\bAKIA[0-9A-Z]{16}\b").expect("valid secret regex"),
-        Regex::new(r"\bxox[bap]-[A-Za-z0-9-]{10,}\b").expect("valid secret regex"),
-        Regex::new(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}").expect("valid secret regex"),
-        Regex::new(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b")
-            .expect("valid secret regex"),
-        Regex::new(
-            r#"(?im)\b(?:[a-z0-9]+_)*(?:password|passphrase|api[_-]?key|secret|token)(?:_[a-z0-9]+)*["']?[ \t]*[:=][ \t]*(?:"(?:[^"\\\n]|\\.)+\\?(?:"|$)|'(?:[^'\\\n]|\\.)+\\?(?:'|$)|\S{6,})"#,
-        )
-        .expect("valid secret regex"),
-        Regex::new(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\z)",
-        )
-        .expect("valid secret regex"),
-    ]
-});
-
+/// `text` with each secret (the shapes of `rightkit_logs::secrets`), and the word that names it,
+/// replaced by `[REDACTED]`. A quoted value under a secret name goes at any length.
 pub fn redact_for_egress(text: &str) -> String {
-    SECRET_PATTERNS
-        .iter()
-        .fold(text.to_owned(), |value, pattern| {
-            pattern.replace_all(&value, "[REDACTED]").into_owned()
-        })
+    let found = secrets::find(text.as_bytes(), |value, quoted| quoted || value.len() >= 6);
+    secrets::replace(text, &found, true, |_| "[REDACTED]")
 }
 
 pub(crate) fn is_sensitive_path(path: &str) -> bool {

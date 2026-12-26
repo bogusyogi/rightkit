@@ -14,6 +14,9 @@ credentials, HTTP policy). The rental label prefix, the Vast `client_id` and the
 workdir use the host settings namespace (`rightkit_media_gen::host::HostConfig::settings_namespace`),
 so a host keeps finding the rentals it created before the move.
 
+`spec.ssh.workdir` (and `spec.vast.workdir`) is `~/<folder>` or an absolute folder below the first
+one, never a home folder itself, with only letters, digits and `- _ . + @ , =`: teardown removes it.
+
 Local model management (catalogue, installs, governor) is `rightkit-media-gen-models`.
 
 Moved into RightKit from `genright-studio` (`model_management/remote.rs`, `rental.rs` and the worker

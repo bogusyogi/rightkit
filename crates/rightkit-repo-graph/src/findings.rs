@@ -628,7 +628,14 @@ fn paths(req: &BlueprintRequest) -> Vec<String> {
     req.input
         .get("paths")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(norm).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(norm)
+                // "." is the whole repository: an empty prefix would match nothing.
+                .filter(|path| !path.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 fn filter_bundle(v: &mut Value, p: &[String]) {

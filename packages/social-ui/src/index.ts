@@ -1,34 +1,14 @@
-// Generated entry: every module whose exports do not collide with an earlier one.
-// Every module is also importable directly by subpath, e.g. `<package>/lib/foo`.
+// Root entry: the operator data layer, hooks and shell seam. Screens and components are not exported (a host
+// keeps its own). Mock modules are not exported from the root: they load only through `./data` selectDataSource,
+// behind the dev/QA guard. Every module is also importable directly by subpath, e.g. `<package>/lib/foo`.
 
 export * from "./appName.js";
-export * from "./components/ScopeSelect.js";
-export * from "./components/Shared.js";
 export * from "./data/derive.js";
 export * from "./data/draftRules.js";
 export * from "./data/engine/engineDataSource.js";
 export * from "./data/engine/errors.js";
 export * from "./data/engine/mapping.js";
 export * from "./data/engine/protocol.js";
-export * from "./data/mock/devSource.js";
-export * from "./data/mock/fixtures-analytics.js";
-export * from "./data/mock/fixtures-briefs.js";
-export * from "./data/mock/fixtures-content.js";
-export * from "./data/mock/fixtures-digests.js";
-export * from "./data/mock/fixtures-drafts.js";
-export * from "./data/mock/fixtures-gate.js";
-export * from "./data/mock/fixtures-hooks.js";
-export * from "./data/mock/fixtures-inbox.js";
-export * from "./data/mock/fixtures-links.js";
-export * from "./data/mock/fixtures-memory.js";
-export * from "./data/mock/fixtures-ops.js";
-export * from "./data/mock/fixtures-optimise.js";
-export * from "./data/mock/fixtures-pacing.js";
-export * from "./data/mock/fixtures-publish.js";
-export * from "./data/mock/fixtures-store.js";
-export * from "./data/mock/fixtures-variants.js";
-export * from "./data/mock/fixtures.js";
-export * from "./data/mock/mockDataSource.js";
 export * from "./data/money.js";
 export * from "./data/platforms.js";
 export * from "./data/time.js";
@@ -36,24 +16,3 @@ export * from "./data/types.js";
 export * from "./hooks/useAsync.js";
 export * from "./lib/host.js";
 export * from "./lib/shell.js";
-export * from "./screens/AccountsScreen.js";
-export * from "./screens/AnalyticsScreen.js";
-export * from "./screens/ApprovalsScreen.js";
-export * from "./screens/BriefsScreen.js";
-export * from "./screens/CalendarScreen.js";
-export * from "./screens/CampaignsScreen.js";
-export * from "./screens/ChannelMemoryScreen.js";
-export * from "./screens/ContentScreen.js";
-export * from "./screens/DigestsScreen.js";
-export * from "./screens/DraftsScreen.js";
-export * from "./screens/FailuresScreen.js";
-export * from "./screens/HookTestsScreen.js";
-export * from "./screens/InboxScreen.js";
-export * from "./screens/LinksScreen.js";
-export * from "./screens/PacingScreen.js";
-export * from "./screens/PublishJobsScreen.js";
-export * from "./screens/SuggestionsScreen.js";
-export * from "./screens/TextGateScreen.js";
-export * from "./screens/ThreadsScreen.js";
-export * from "./screens/TypedBriefsScreen.js";
-export * from "./screens/labels.js";

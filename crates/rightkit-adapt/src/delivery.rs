@@ -1,6 +1,6 @@
 //! Preference-specific delivery & effectiveness receipts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -181,6 +181,33 @@ pub fn select_delivery_candidates(
     candidates: &[PreferenceDeliveryCandidateV1],
     context: &PreferenceDeliveryContextV1,
 ) -> PreferenceDeliveryPlanV1 {
+    plan_delivery(candidates, context, None)
+}
+
+/// [`select_delivery_candidates`] for a query: a record whose rule shares no whole word with
+/// the query (case ignored) is omitted as `query_nonmatch`. The filter does not rank, leaves
+/// precedence between records as it is, and applies before the record budgets.
+pub fn select_delivery_candidates_matching(
+    candidates: &[PreferenceDeliveryCandidateV1],
+    context: &PreferenceDeliveryContextV1,
+    query: &str,
+) -> PreferenceDeliveryPlanV1 {
+    plan_delivery(candidates, context, Some(query))
+}
+
+fn words(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn plan_delivery(
+    candidates: &[PreferenceDeliveryCandidateV1],
+    context: &PreferenceDeliveryContextV1,
+    query: Option<&str>,
+) -> PreferenceDeliveryPlanV1 {
+    let query_words = query.map(words);
     let mut ordered: Vec<&PreferenceDeliveryCandidateV1> = candidates.iter().collect();
     ordered.sort_by_key(|candidate| {
         let core = candidate.class == RecordClass::StandingPreference
@@ -268,7 +295,13 @@ pub fn select_delivery_candidates(
         // omission reason. A bad seal still fails closed whenever the envelope
         // would otherwise permit directive delivery.
         let base_reason = base_omission_reason(candidate, context)
-            .or_else(|| conflict_reasons.get(&candidate.record_id).copied());
+            .or_else(|| conflict_reasons.get(&candidate.record_id).copied())
+            .or_else(|| {
+                query_words
+                    .as_ref()
+                    .is_some_and(|wanted| wanted.is_disjoint(&words(&candidate.rule)))
+                    .then_some("query_nonmatch")
+            });
         let rule_chars = candidate.rule.chars().count();
         let layer_full = if core {
             core_count >= context.max_core_records

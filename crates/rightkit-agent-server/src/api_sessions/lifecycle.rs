@@ -653,6 +653,7 @@ pub(crate) async fn delete_session_handler(
         if let Some(tx) = &live.interrupt_tx {
             let _ = tx.send(true);
         }
+        live.kill_background_shells();
     }
 
     // CR-17: release the per-session compaction coordinator.
@@ -678,6 +679,11 @@ pub(crate) async fn delete_session_handler(
         rightkit_agent_engine_core::retire_session_compaction_state(session_id);
     }
     if !deleted_persisted && !had_live {
+        // Nothing was there, so the id is not marked as deleted.
+        let mut tombstones = lock_recover(&state.deleted_session_ids, "deleted_session_ids");
+        for session_id in &newly_tombstoned {
+            tombstones.remove(session_id);
+        }
         return Err(StatusCode::NOT_FOUND);
     }
     // Storage rule 35: deleting a session also removes its files (shell-output copies, trace,
@@ -1293,6 +1299,8 @@ async fn fork_session_once(
     if state.get_session(&id).is_some() {
         return Err(StatusCode::CONFLICT);
     }
+    // The id may be that of a deleted session.
+    lock_recover(&state.deleted_session_ids, "deleted_session_ids").remove(&id);
     let id_for_storage = id.clone();
     let parent_id_for_storage = parent_id.clone();
     let title_override = body.title;
@@ -1332,10 +1340,22 @@ async fn fork_session_once(
                 serde_json::Value::String(parent_id_for_storage.clone()),
             );
         }
+        // The fork is a top session, which a resume does not check against its source's: a
+        // sub-session's stored folder is checked here.
+        let workspace_root = match workspace_override {
+            Some(root) => root,
+            None if parent_row.parent_session_id.is_some() => {
+                let rows = store
+                    .list_sessions()
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                crate::api::inherited_child_root(&parent_row, &rows).ok_or(StatusCode::FORBIDDEN)?
+            }
+            None => parent_row.workspace_root.clone(),
+        };
         let row = rightkit_agent_engine_storage::SessionRow {
             id: id_for_storage.clone(),
             title: title.clone(),
-            workspace_root: workspace_override.unwrap_or_else(|| parent_row.workspace_root.clone()),
+            workspace_root,
             created_at: now.clone(),
             updated_at: now,
             parent_session_id: None,
@@ -1783,6 +1803,7 @@ pub(crate) async fn kill_session(
     if let Some(tx) = &live.interrupt_tx {
         let _ = tx.send(true);
     }
+    live.kill_background_shells();
     // DFX-03: a kill is scoped to the session's whole subtree. Every live descendant (a
     // background sub-agent included) is interrupted, so none keeps running its tools after
     // the session that started it was killed.
@@ -1790,6 +1811,7 @@ pub(crate) async fn kill_session(
         if let Some(tx) = &descendant.interrupt_tx {
             let _ = tx.send(true);
         }
+        descendant.kill_background_shells();
     }
     if let Some(store) = state.storage.clone() {
         let now = now_iso();
@@ -2019,6 +2041,7 @@ pub(crate) async fn patch_session(
                 if let Some(interrupt) = &live.interrupt_tx {
                     let _ = interrupt.send(true);
                 }
+                live.kill_background_shells();
                 lock_recover(&state.sessions, "sessions").remove(&id);
                 state
                     .resume_session(&id)
@@ -2158,6 +2181,7 @@ async fn apply_live_session_status(
             if let Some(tx) = &live.interrupt_tx {
                 let _ = tx.send(true);
             }
+            live.kill_background_shells();
         }
         crate::daemon_state::set_session_config_grant(id, false);
     } else if status == "running" {
@@ -2175,8 +2199,8 @@ async fn apply_live_session_status(
 /// The rule is the same on every OS, because a session can move between hosts:
 /// ids Windows cannot hold as a directory name are refused everywhere too
 /// (the characters `: * ? " < > |`, a trailing `.` or space, and the reserved
-/// device names `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with
-/// or without an extension). Windows rejects or rewrites those names (`...`
+/// device names of [`rightkit_fs::names::is_windows_reserved_name`], with or
+/// without an extension). Windows rejects or rewrites those names (`...`
 /// resolves to the parent directory), so the isolation worktree would fall
 /// back to running in place (audit 2026-11-05 round 2, finding 5).
 pub(super) fn is_safe_client_session_id(id: &str) -> bool {
@@ -2189,23 +2213,7 @@ pub(super) fn is_safe_client_session_id(id: &str) -> bool {
         })
         && !id.ends_with('.')
         && !id.ends_with(' ')
-        && !is_windows_reserved_name(id)
-}
-
-/// Whether `name` is a Windows device name (`CON`, `NUL`, `COM1`, `LPT9`, ...),
-/// in any case, alone or followed by an extension (`nul.txt`) or trailing spaces.
-fn is_windows_reserved_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
-    let upper = stem.to_ascii_uppercase();
-    match upper.as_str() {
-        "CON" | "PRN" | "AUX" | "NUL" => true,
-        _ => {
-            let bytes = upper.as_bytes();
-            bytes.len() == 4
-                && (upper.starts_with("COM") || upper.starts_with("LPT"))
-                && (b'1'..=b'9').contains(&bytes[3])
-        }
-    }
+        && !rightkit_fs::names::is_windows_reserved_name(id)
 }
 
 /// Where a fork's history copy is read from and written to (audit 2026-11-05
@@ -2301,8 +2309,30 @@ mod client_session_id_tests {
     #[test]
     fn ids_windows_cannot_hold_as_a_directory_are_refused_everywhere() {
         for id in [
-            "x:y", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "...", "a.", "a ", "CON", "con",
-            "Nul", "nul.txt", "AUX", "PRN", "COM1", "com9.log", "LPT1", "CON .x",
+            "x:y",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "...",
+            "a.",
+            "a ",
+            "CON",
+            "con",
+            "Nul",
+            "nul.txt",
+            "AUX",
+            "PRN",
+            "COM1",
+            "com9.log",
+            "LPT1",
+            "CON .x",
+            "COM\u{b9}",
+            "lpt\u{b2}.txt",
+            "CONIN$",
+            "conout$.log",
         ] {
             assert!(!is_safe_client_session_id(id), "{id:?}");
         }
@@ -2541,6 +2571,16 @@ mod stored_row_permission_mode_tests {
                 .await
                 .expect("binding row");
             assert_eq!(bound["permissionMode"], *expected, "binding row {id}");
+            // The session a message wakes, with no mode from the client, runs in that mode.
+            let live = state
+                .resume_session(id)
+                .await
+                .unwrap_or_else(|| panic!("{id} resumes"));
+            assert_eq!(
+                crate::api::session_row(&live)["permissionMode"],
+                *expected,
+                "resumed {id}"
+            );
         }
     }
 
@@ -2577,5 +2617,129 @@ mod stored_row_permission_mode_tests {
         assert_eq!(response["session"]["id"], "fork-child");
         assert_eq!(response["session"]["permissionMode"], "plan");
         assert_eq!(response["session"]["driverKind"], "claude");
+    }
+}
+
+#[cfg(test)]
+mod removed_session_shell_tests {
+    use super::*;
+    use rightkit_agent_coding_tools::background_shell::{
+        spawn_background, spawn_background_program_with_kind_and_target, BgExecutionTarget,
+        BgStatus,
+    };
+    use rightkit_agent_coding_tools::process_resource_authority as authority;
+    use rightkit_agent_engine_core::conduit::ConduitReceive;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removed_session_ends_its_shells_but_not_its_terminal() {
+        let _ = authority::install_process_resource_profile(authority::ResourceProfile::Expanded);
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = std::env::temp_dir();
+        let (program, flag, command) = if cfg!(windows) {
+            ("cmd", "/C", "ping -n 60 127.0.0.1")
+        } else {
+            ("sh", "-c", "sleep 60")
+        };
+        for way in ["delete", "kill", "archive"] {
+            let id = format!("removed-shells-{way}");
+            let live =
+                state.create_session(&id, None, &workspace.to_string_lossy(), "shells", None);
+            // Let the engine's watcher serve one interrupt first. While the flag stays up it does
+            // not fire again, as for the shells of a finished turn: only the removal can end them.
+            let mut events = live.conduit.subscribe();
+            live.interrupt_tx
+                .as_ref()
+                .expect("an engine session")
+                .send(true)
+                .expect("the engine listens");
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                loop {
+                    match events.recv().await {
+                        ConduitReceive::Event(
+                            ProtocolEvent::OrchestrationObservationRecorded { observation, .. },
+                        ) if observation.kind == "background_shell_cancel" => break,
+                        ConduitReceive::Closed => panic!("the interrupt was not handled"),
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .expect("the watcher serves the interrupt");
+            let shell = spawn_background(command.into(), &workspace, &live.background_shells, None)
+                .expect("shell");
+            let terminal = spawn_background_program_with_kind_and_target(
+                program.into(),
+                vec![flag.into(), command.into()],
+                command.into(),
+                &workspace,
+                &live.background_shells,
+                None,
+                BgExecutionTarget::default(),
+                false,
+                "terminalSession",
+            )
+            .expect("terminal");
+            let found = |shell_id: &str| {
+                lock_recover(&live.background_shells, "test.background_shells")[shell_id].clone()
+            };
+            assert!(found(&shell).status() == BgStatus::Running, "{way}");
+            match way {
+                "delete" => {
+                    let _ =
+                        delete_session_handler(State(state.clone()), Path(id), HeaderMap::new())
+                            .await
+                            .expect("delete");
+                }
+                "kill" => {
+                    let _ = kill_session(State(state.clone()), Path(id), HeaderMap::new())
+                        .await
+                        .expect("kill");
+                }
+                _ => apply_live_session_status(&state, &id, "archived")
+                    .await
+                    .expect("archive"),
+            }
+            // `kill` answers true only if nothing signalled the process before.
+            assert!(!found(&shell).kill(), "{way}: the shell was left running");
+            assert!(found(&terminal).kill(), "{way}: the terminal was signalled");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tombstone_tests {
+    use super::*;
+    use crate::api::SessionRuntimeOptions;
+
+    fn marked(state: &DaemonState, id: &str) -> bool {
+        lock_recover(&state.deleted_session_ids, "deleted_session_ids").contains(id)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_deleted_id_can_be_used_again_and_an_unknown_one_is_not_marked() {
+        let state = crate::scratch_state::scratch_daemon();
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().to_str().unwrap();
+        let delete = |id: &str| {
+            delete_session_handler(State(state.clone()), Path(id.to_string()), HeaderMap::new())
+        };
+        let create = || {
+            state.create_session_with_options(
+                "used-again",
+                None,
+                root,
+                "t",
+                None,
+                SessionRuntimeOptions::default(),
+            )
+        };
+
+        assert_eq!(delete("never-was").await.err(), Some(StatusCode::NOT_FOUND));
+        assert!(!marked(&state, "never-was"));
+
+        create();
+        let _ = delete("used-again").await.expect("deleted");
+        create();
+        assert!(!marked(&state, "used-again"));
     }
 }

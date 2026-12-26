@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.1.9
+- Continuous corners are painted with `rightkit_overlay::squircle` (needs 0.2.5). Not compiled.
+- Changed, moved from a host, not compiled: `lease_runner::LeaseHost` and `takeover_runner::TakeoverHost` replace `current` and `end` with `ask` and `tell`; the runners build the requests. rightkit-automation is no longer optional.
+- Moved from a host, not compiled. Additive: `splash_card::{CardActions, CardHooks, CardPress, NoteWork}` and `splash_progress::local_taskbar_clock` (Windows; adds the `Win32_System_SystemInformation` feature of `windows-sys`).
+
+- Additive, moved from a host, not compiled: `uia::{lease_tree, takeover_tree, TakeoverNames}` behind the new feature `uia`, which adds `rightkit-a11y-win`.
 - `splash::SplashEvent::log_line`: the event name and detail line a host logs. Moved from a host app. Additive. (bogusyogi/heardright#349)
 
 - New Windows modules `takeover_window` and `lease_window`: the popups, system controls and message loops of a takeover and of a lease banner, with class names, titles, words and colours from the host; `show` takes where it sits as a `TakeoverPlace`. Moved from Pulse's `spot_takeover.rs` and `lease_overlay.rs`. Adds `rightkit-wait`. Not compiled.
@@ -8,6 +13,7 @@
 - New module `takeover_request` (portable), moved from a host: reads the engine's takeover request and settles the lit rectangle. Adds `serde_json`. Not compiled.
 - New module `splash_card` (moved from HeardRight, bogusyogi/heardright#349): `CardState`, the `SplashModel` of a stalled-aware card (loader, stall flag, status note, hover, wallpaper), `run_note` for a background action and `WallpaperOnce`. The app gives its buttons, image type, clock, button rectangles, stages and labels (`SplashCard`). Additive.
 - New module `takeover_layout` (portable): `Px`, the four shades around a lit hole and the card's place beside it. Moved from Pulse's `windows/src/spot_takeover.rs`. Not compiled.
+- Additive, moved from a host: `lease_runner` (the thread of a lease banner), `takeover_runner` (the thread of a takeover; new feature `takeover-loop`, which adds `rightkit-automation`), `LeaseStage::from_reply`, `response_layout::{one_line, phase_line}`. Not compiled or run.
 
 ## 0.1.8
 

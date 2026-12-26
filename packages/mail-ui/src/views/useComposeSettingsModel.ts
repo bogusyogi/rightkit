@@ -58,18 +58,29 @@ export function useComposeSettingsModel(useStore: <T>(selector: (state: AppState
     setSnipName("");
     setSnipBody("");
   };
-  const outboxRows = outbox.map((o) => ({
-    id: o.id,
-    accountId: o.account_id,
-    state:
+  const outboxRows = outbox.map((o) => {
+    const state: OutboxState =
       o.status === "scheduled" && o.send_at
-        ? { kind: "scheduled" as const, sendAt: o.send_at }
-        : { kind: "status" as const, status: o.status },
-    /** Failed with every attempt used: only "Send again" sends it. */
-    givenUp: o.given_up,
-  }));
+        ? { kind: "scheduled", sendAt: o.send_at }
+        : { kind: "status", status: o.status };
+    return {
+      id: o.id,
+      accountId: o.account_id,
+      state,
+      /** The row's own status, "scheduled" included: for search text. */
+      status: o.status,
+      /** What the row is called: the host words a scheduled send, given its local date and time;
+       *  any other row shows its status. */
+      label: (scheduled: (when: string) => string): string =>
+        state.kind === "scheduled" ? scheduled(new Date(state.sendAt).toLocaleString()) : state.status,
+      /** Failed with every attempt used: only "Send again" sends it. */
+      givenUp: o.given_up,
+    };
+  });
   return {
     activeAccount, outbox, outboxRows, signature, setSignatureState, aliases, aliasKey, setSigAlias,
+    /** True when there is more than one From address, so a signature per address makes sense. */
+    hasAliasChoice: aliases.length > 1,
     aliasSignature: aliasSigs[aliasKey] ?? "", snippets, snipName, snipBody, setSnipName,
     setSnipBody, cancelQueuedSend, sendQueuedAgain, saveSignature, saveAliasSignature, deleteSnippet, addSnippet,
   };

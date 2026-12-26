@@ -21,14 +21,23 @@ globset = {version = "0.4"}
 regex = {version = "1"}
 toml = {version = "1.1"}
 url = {version = "2"}
+flate2 = { version = "1", default-features = false, features = ["zlib"], optional = true }
 rightkit-agent-config = {version = "0.2.0", path = "../rightkit-agent-config"}
 # `host_catalog`: the `SkillCatalog` trait this crate implements (serde only, no cycle).
 rightkit-agent-host-traits = {version = "0.1.3", path = "../rightkit-agent-host-traits"}
 # `digest`: SHA-256 of a skill file for project-skill activation. `fs`: the no-follow read open.
-rightkit-fs = {version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs"]}
+rightkit-fs = {version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"]}
+
+[[bin]]
+name = "rightkit-skill-library"
+path = "src/bin/rightkit-skill-library.rs"
+required-features = ["skill-library"]
 
 [features]
 default = []
+# `library`: skill-library format rules, manifest and deterministic package, and their program.
+# flate2 runs on C zlib: the archive's bytes are zlib's.
+skill-library = ["dep:flate2"]
 
 [dev-dependencies]
 tempfile = { version = "3" }

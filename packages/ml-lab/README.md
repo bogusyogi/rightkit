@@ -16,6 +16,8 @@ relative to the working directory.
 | Entry | What it does |
 |---|---|
 | `wer/score-asr-wer.mjs` (bin `rk-asr-wer`, import `@rightkit/ml-lab/wer`) | Scores `hypotheses.jsonl` against `id_to_truth.json`: corpus WER, WER by group and duration bucket, latency percentiles, missing rows, optional exact-term recovery (`--terms`, `--term-group`). `--self-test` runs its hand-checked cases. |
+| `wer/score-canonical-eval.py` | Scores a canonical-eval corpus (`_scorer_private/id_to_truth.json`, `corpus-lock.json`) with `pico_eval.norm` and `jiwer`: corpus WER, WER by group, RTF, optional JSON report (`--report-corpus` names the corpus in it). |
+| `coreml/pico_eval.py` | Runs converted Parakeet CoreML stages over an `eval_set.json` with greedy context bias and long-audio windows (Apple Silicon Mac); its `norm()` is the canonical scorer's. |
 | `asr-bakeoff/CONTRACT.md` | The one input and output contract every adapter and the scorer follow. |
 | `asr-bakeoff/adapters/<model>/adapter.py` | Name-blind inference adapters, each pinned to one model revision: ARK-ASR 0.6B and 3B, Canary 1B Flash, Canary-Qwen 2.5B, Cohere Transcribe, Granite Speech 4.1 2B, Higgs Audio v3 STT, MOSS Transcribe 2B, Nemotron 3.5 ASR 0.6B, Qwen3-ASR 1.7B. `--dry-run` validates a manifest without loading weights. |
 | `asr-bakeoff/bundle-qualify.mjs` (bin `rk-bundle-qualify`, import `@rightkit/ml-lab/bundle-qualify`) | Checks a candidate's complete download (weights, tokenizer, vocoder, runtime) against a byte cap from sizes alone, before anything is downloaded. |

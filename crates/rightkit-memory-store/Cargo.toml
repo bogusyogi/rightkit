@@ -16,12 +16,16 @@ path = "src/lib.rs"
 [dependencies]
 rightkit-logs = { version = "0.4.0", default-features = false, path = "../rightkit-logs" }
 rightkit-time = { version = "0.1.5", path = "../rightkit-time" }
-rightkit-context-protocol = { version = "0.2.0", path = "../rightkit-context-protocol" }
+rightkit-context-protocol = { version = "0.3.0", path = "../rightkit-context-protocol" }
 rightkit-db = { version = "0.5.12", features = ["bundled"], path = "../rightkit-db" }
-rightkit-fs = { version = "0.5.4", features = ["lock", "digest"], path = "../rightkit-fs" }
+rightkit-fs = { version = "0.5.4", features = ["fs", "lock", "json", "digest", "transaction", "app-dirs"], path = "../rightkit-fs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 thiserror = { version = "2" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2" }
+
+[dev-dependencies]
+# The host picks the SQLCipher provider on rightkit-db. The crate's own tests seal stores, so they link one.
+rightkit-db = { version = "0.5.12", features = ["sqlcipher-libtomcrypt"], path = "../rightkit-db" }

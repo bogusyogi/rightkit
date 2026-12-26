@@ -1,6 +1,20 @@
 # Changelog
 
 ## 0.4.3
+
+- **Fixed** (not compiled): a `boards.json` that is locked or does not parse gives `Status::Unreadable` and is not written; it counted as no boards and was overwritten, so their items lost protection.
+
+- **Fixed** (not compiled), Windows: the content stream of a dragged image is handed out at its start; it was at its end, so a receiver reading from there got nothing.
+
+- **Security** (not compiled), Windows: the decrypted images a multi-item paste writes to the temporary folder are removed when the burst ends or is dismissed, 30 s after a paste, and at start; they stayed until the next burst.
+- Additive, moved from a host, not compiled: `model::{Detail, FileSummary}`, `model::Item::{detail, file_summary, colour_value}` and (Windows) `control::NUMBERED_CARDS`.
+
+- Additive: `model::Item::spoken`, the words something may name an item by; a concealed item gives none. Not compiled or run.
+- Additive, moved from a host, not compiled: `strip::tab_row_scroll` and (Windows) `control::{TabNames, TabPill}` with `Browse::tabs`.
+- Additive, moved from a host: `win::Offered::is_text`, the offer as a paste target asks it. Not compiled.
+- Additive, moved from a host, not compiled: `strip::Surface`, `model::Item::any_missing`, `paste::Choice::default_paste` and (Windows) `app_colours::AppColours::source_colour`.
+- Additive, moved from a host: `control::Browse::footer` and `empty` with `Footer`, `Empty` and `Message`. Not compiled or run.
+- Additive, moved from a host. `browse::ring_items` and `browse::first_line`: the entries of a quick-paste ring and their one-line hint. Not compiled or run.
 - Additive, moved from a host. `card_cache` (Windows): `CardCache` (thumbnails and file paths of the cards shown) and `preview_content`. Not compiled or run.
 - Additive, moved from a host. `control` (Windows): what keys, mouse, drag and menu commands do to an open clipboard browser (`Browse`, `BrowserControl`); the host keeps drawing, layout and wording. `app_colours::AppColours`: the source-app colour cache in `appcolours.json`, format unchanged. Not compiled or run.
 
@@ -9,6 +23,7 @@
 - `win::read_path_bufs`, `win::read_image`, `win::bmp_file`, `win::Offered`/`win::offered`, `drag::drag_paths` and `drag::drag_text`. Moved from Pulse's `windows/src/send_sys.rs` and `send_drag.rs`. Not compiled.
 - Additive, moved from a host. `strip`: `StripScroll` (scroll position of a strip of equal cards: clamp, reveal the selected card, wheel) and `StripGeometry` (run, limit, step, selection move). Not compiled or run.
 - `win::set_paths` and `win::hdrop_bytes` take any `AsRef<OsStr>` paths (`String` as before, or `PathBuf`), so a path that is not valid Unicode is written unchanged.
+- Additive, moved from a host. `win::OpenRules` (one-act clipboard opens with the host's retries, size limit and picture folder) and `shelf::file_rows`. Not compiled or run.
 
 ## 0.4.2
 

@@ -2,7 +2,7 @@
 //! group leader leaves at once. The leader and the member are this test's own children, so it
 //! reaps both; the supervisor is this test binary run again (`RK_STUBBORN_ROLE`), which ties the
 //! leader's group and is then SIGKILLed. The control: a leader that leaves on its own while the
-//! supervisor lives ends the watchdog, and its member keeps running.
+//! supervisor lives keeps its members running, and the watchdog ends when the group is empty.
 //!
 //! Three orders are driven: the supervisor first; the leader first with the supervisor just after
 //! it; and both gone before the watchdog, held by `SIGSTOP`, runs again. Not covered: a leader
@@ -119,18 +119,75 @@ fn a_leader_that_left_on_its_own_leaves_its_members_running() {
 
     leader.0.kill().expect("end the leader");
     leader.0.wait().expect("reap the leader");
-
-    let left = Instant::now();
-    while !watchdogs(&marker, supervisor_pid).is_empty() {
-        assert!(
-            left.elapsed() < Duration::from_secs(10),
-            "the watchdog stayed after its leader left"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    std::thread::sleep(Duration::from_secs(1));
     assert!(
         member.0.try_wait().expect("member status").is_none(),
         "the member was signalled although the supervisor lives"
+    );
+    assert_eq!(
+        watchdogs(&marker, supervisor_pid).len(),
+        1,
+        "the watchdog stays while the group holds a process"
+    );
+
+    member.0.kill().expect("end the member");
+    member.0.wait().expect("reap the member");
+    let emptied = Instant::now();
+    while !watchdogs(&marker, supervisor_pid).is_empty() {
+        assert!(
+            emptied.elapsed() < Duration::from_secs(10),
+            "the watchdog stayed after its group was empty"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The leader leaves, and the supervisor dies long afterwards: the member still goes.
+#[test]
+fn a_member_is_killed_when_the_supervisor_dies_long_after_the_leader() {
+    if ran_as_supervisor() {
+        return;
+    }
+
+    let mut leader = Owned(
+        Command::new("sleep")
+            .arg("300")
+            .process_group(0)
+            .spawn()
+            .expect("leader starts"),
+    );
+    let group = i32::try_from(leader.0.id()).expect("pid");
+    let mut member = Owned(
+        Command::new("sh")
+            .args(["-c", "trap '' TERM; echo ready; exec sleep 300"])
+            .process_group(group)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("member starts"),
+    );
+    wait_for_line(member.0.stdout.take().expect("stdout"), "ready");
+    let mut supervisor = start_supervisor(
+        "a_member_is_killed_when_the_supervisor_dies_long_after_the_leader",
+        leader.0.id(),
+        "rk-unused",
+    );
+
+    leader.0.kill().expect("end the leader");
+    leader.0.wait().expect("reap the leader");
+    std::thread::sleep(Duration::from_secs(1));
+    supervisor.0.kill().expect("SIGKILL the supervisor");
+    supervisor.0.wait().expect("reap the supervisor");
+
+    let killed = Instant::now();
+    let mut status = None;
+    while status.is_none() && killed.elapsed() < Duration::from_secs(10) {
+        status = member.0.try_wait().expect("member status");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        status.and_then(|status| status.signal()),
+        Some(libc::SIGKILL),
+        "the member that ignores SIGTERM is killed"
     );
 }
 

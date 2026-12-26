@@ -326,6 +326,16 @@ pub enum Offered {
     Other,
 }
 
+impl Offered {
+    /// Whether what is offered is text; `None` when nothing is offered.
+    pub fn is_text(self) -> Option<bool> {
+        match self {
+            Offered::Nothing => None,
+            offered => Some(offered == Offered::Text),
+        }
+    }
+}
+
 pub fn offered() -> Offered {
     if [CF_HDROP, CF_DIB, formats().png].into_iter().any(available) {
         Offered::Other
@@ -508,6 +518,41 @@ pub fn replace_with_text(open: &Open, text: &str, on_empty_failed: impl FnOnce()
     set_text(open, text)
 }
 
+/// The clipboard as one host opens it for a single act: how long it waits between tries, the
+/// largest payload it takes and where a picture read from it is written.
+pub struct OpenRules {
+    /// The pauses between tries to open, in milliseconds; one try more than there are pauses.
+    pub waits: &'static [u64],
+    pub max: usize,
+    /// The folder under the temporary directory for [`read_clip`]'s picture.
+    pub folder: &'static str,
+    pub stem: &'static str,
+}
+
+impl OpenRules {
+    /// [`read_clip`], or [`Clip::Empty`] when the clipboard cannot be opened.
+    pub fn read(&self) -> Clip {
+        let folder = std::env::temp_dir().join(self.folder);
+        Open::acquire(self.waits).map_or(Clip::Empty, |open| {
+            read_clip(&open, self.max, &folder, self.stem)
+        })
+    }
+
+    pub fn write_files(
+        &self,
+        paths: &[std::path::PathBuf],
+        on_empty_failed: impl FnOnce(),
+    ) -> bool {
+        Open::acquire(self.waits)
+            .is_some_and(|open| replace_with_paths(&open, paths, self.max, on_empty_failed))
+    }
+
+    pub fn write_text(&self, text: &str, on_empty_failed: impl FnOnce()) -> bool {
+        Open::acquire(self.waits)
+            .is_some_and(|open| replace_with_text(&open, text, on_empty_failed))
+    }
+}
+
 #[cfg(test)]
 mod bmp_tests {
     use super::bmp_file;
@@ -533,5 +578,17 @@ mod bmp_tests {
     fn a_short_or_truncated_dib_is_refused() {
         assert!(bmp_file(&[0u8; 8]).is_none());
         assert!(bmp_file(&dib(8)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Offered;
+
+    #[test]
+    fn an_empty_clipboard_offers_neither_text_nor_anything_else() {
+        assert_eq!(Offered::Nothing.is_text(), None);
+        assert_eq!(Offered::Text.is_text(), Some(true));
+        assert_eq!(Offered::Other.is_text(), Some(false));
     }
 }

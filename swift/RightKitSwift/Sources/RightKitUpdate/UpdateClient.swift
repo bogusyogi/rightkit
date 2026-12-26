@@ -221,6 +221,7 @@ public actor UpdateClient {
         switch error {
         case .rateLimited: return "The update server is limiting checks. Try again later."
         case let .network(text): return "Couldn't reach the update server (\(text))."
+        case let .httpStatus(code): return "Couldn't reach the update server (HTTP \(code))."
         case let .invalidFeed(text): return "The update information was not usable (\(text))."
         case .missingAsset: return "This release has nothing to install."
         case .insecureURL: return "The update's download address is not HTTPS, so it was refused."

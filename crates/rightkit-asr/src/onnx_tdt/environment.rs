@@ -116,7 +116,7 @@ pub(crate) fn windows_shared_pool_active() -> crate::onnx_tdt::Result<bool> {
                 diagnostics: Vec::new(),
             };
             // Deferred: commits options only (telemetry off, shared pool 1 inter / windows_cpu_threads intra,
-            // no spin). The C environment is materialized below through rightkit_onnx::ort_environment().
+            // no spin). The C environment is materialized below through rightkit_onnx::checked_environment().
             init_environment_with_options(
                 &selection,
                 &EnvironmentInitOptions {
@@ -132,7 +132,7 @@ pub(crate) fn windows_shared_pool_active() -> crate::onnx_tdt::Result<bool> {
 
             // Materialize the one process environment through RightKit (ort rc.14 owns a single
             // Environment; building one directly is refused). On failure sessions use private pools.
-            rightkit_onnx::ort_environment()
+            rightkit_onnx::checked_environment()
                 .map_err(|error| format!("shared environment creation: {error}"))?;
             tracing::info!(
                 inter_threads = 1,

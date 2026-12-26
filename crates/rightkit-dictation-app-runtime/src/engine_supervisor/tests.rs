@@ -233,6 +233,7 @@ fn revocation_ack_requires_cancel_reply_without_error() {
 fn revoke_with_ack_does_not_spawn_a_sidecar_when_none_runs() {
     use super::revocation::RevocationOutcome;
     use rightkit_dictation_core::engine::StopKind;
+    crate::test_support::data_root();
     let (supervisor, _rx) = super::EngineSupervisor::new(false);
     let frame = sidecar_frame(
         EngineSchemaName::TranscribingStarted,
@@ -252,6 +253,7 @@ fn revoke_with_ack_does_not_spawn_a_sidecar_when_none_runs() {
 
 #[test]
 fn supervisor_final_wait_tracks_per_session() {
+    crate::test_support::data_root();
     let (supervisor, _rx) = super::EngineSupervisor::new(false);
     assert!(!supervisor.final_wait_expired("s"));
     supervisor.note_recording_started("s");
@@ -284,6 +286,7 @@ fn repeated_start_demands_cannot_reset_the_restart_breaker() {
         Duration::from_millis(5),
     )
     .unwrap();
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::with_parts(
         policy,
         Arc::new(Mutex::new(None)),
@@ -335,6 +338,73 @@ thread_local! {
     static KEYS_ELIGIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Held by the tests that write or read the process-wide polish policy.
+#[cfg(unix)]
+static L3_POLICY_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The provider is process-wide and set once, so every test that needs one installs this one.
+#[cfg(unix)]
+fn install_test_config() {
+    let _ = crate::install_supervisor_config_provider(|| crate::SupervisorConfig {
+        ai_polish_enabled: KEYS_ELIGIBLE.get(),
+        product_provider_ready: KEYS_ELIGIBLE.get(),
+        ..Default::default()
+    });
+}
+
+/// A change whose restart waits for a file job holds at once: the recorded policy is what the next
+/// config push sends, and an engine that does not take the new keys loses cloud consent.
+#[cfg(unix)]
+#[test]
+fn a_change_applied_without_a_restart_records_the_policy_and_fails_closed() {
+    use rightkit_job_queue::{OwnedCommand, RestartMode, RestartPolicy};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let _policy = L3_POLICY_TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    install_test_config();
+    let consent = || super::l3_policy_value()["cloud_consent"] == true;
+    let policy = RestartPolicy::new(
+        RestartMode::OnDemand,
+        3,
+        Duration::from_secs(60),
+        Duration::from_millis(1),
+        Duration::from_millis(5),
+    )
+    .unwrap();
+    // Says hello and never acknowledges a key hand-off.
+    crate::test_support::data_root();
+    let (supervisor, _events) = super::EngineSupervisor::with_parts(
+        policy,
+        Arc::new(Mutex::new(None)),
+        false,
+        || {
+            let mut command = OwnedCommand::new("/bin/sh");
+            command.env_allowlist(["PATH"]);
+            command.command_mut().arg("-c").arg(
+                r#"printf '%s\n' '{"type":"hello","engine":"t","version":"t/1","contract_version":1,"instance":"i"}'; while IFS= read -r line; do case "$line" in *shutdown*) exit 0;; esac; done"#,
+            );
+            Ok(command)
+        },
+    );
+
+    KEYS_ELIGIBLE.set(true);
+    assert_eq!(supervisor.apply_l3_policy_now(), Ok(()));
+    assert!(consent());
+    KEYS_ELIGIBLE.set(false);
+    assert_eq!(supervisor.apply_l3_policy_now(), Ok(()));
+    assert!(!consent(), "switched off: the next push carries no consent");
+
+    assert!(supervisor.start().is_ok());
+    KEYS_ELIGIBLE.set(true);
+    assert!(supervisor.apply_l3_policy_now().is_err());
+    assert!(!consent(), "the engine may still hold the old keys");
+    assert!(supervisor.is_running(), "an engine in use is left alone");
+    supervisor.shutdown();
+}
+
 /// engine-runtime#8, engine-runtime#c1. `KeyGate` keeps a generation's failed delivery for good,
 /// so one lost ack left a cloud-polish user unable to start dictation until a settings change or
 /// a relaunch. The failed generation is retired: the next `start()` spawns a fresh one that is
@@ -347,11 +417,7 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    let _ = crate::install_supervisor_config_provider(|| crate::SupervisorConfig {
-        ai_polish_enabled: KEYS_ELIGIBLE.get(),
-        product_provider_ready: KEYS_ELIGIBLE.get(),
-        ..Default::default()
-    });
+    install_test_config();
     KEYS_ELIGIBLE.set(true);
 
     let spawns = Arc::new(AtomicUsize::new(0));
@@ -366,6 +432,7 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     .unwrap();
     // Says hello, then reads stdin forever without ever acknowledging the key hand-off; it leaves
     // when asked to shut down or when stdin closes.
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::with_parts(
         policy,
         Arc::new(Mutex::new(None)),
@@ -403,6 +470,119 @@ fn a_failed_key_delivery_retires_its_generation_and_the_next_start_redelivers() 
     assert!(supervisor.generation() > failed_generation);
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
     supervisor.shutdown();
+}
+
+/// A running engine whose key hand-off failed during a recording. It never answers a file request,
+/// and creates `seen` when one reaches it.
+#[cfg(unix)]
+fn engine_with_a_failed_hand_off(
+    seen: &std::path::Path,
+) -> (
+    super::EngineSupervisor,
+    std::sync::mpsc::Receiver<super::SupervisorEvent>,
+) {
+    use rightkit_job_queue::{OwnedCommand, RestartMode, RestartPolicy};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    install_test_config();
+    let _ = std::fs::remove_file(seen);
+    let policy = RestartPolicy::new(
+        RestartMode::OnDemand,
+        3,
+        Duration::from_secs(60),
+        Duration::from_millis(1),
+        Duration::from_millis(5),
+    )
+    .unwrap();
+    let marker = seen.to_path_buf();
+    crate::test_support::data_root();
+    let (supervisor, events) = super::EngineSupervisor::with_parts(
+        policy,
+        Arc::new(Mutex::new(None)),
+        false,
+        move || {
+            let mut command = OwnedCommand::new("/bin/sh");
+            command.env_allowlist(["PATH"]);
+            command.command_mut().arg("-c").arg(
+                r#"printf '%s\n' '{"type":"hello","engine":"t","version":"t/1","contract_version":1,"instance":"i"}'; while IFS= read -r line; do case "$line" in *shutdown*) exit 0;; *file_transcription_request*) : > "$0";; esac; done"#,
+            ).arg(&marker);
+            Ok(command)
+        },
+    );
+    KEYS_ELIGIBLE.set(true);
+    assert!(supervisor.start_without_keys().is_ok());
+    let claim = supervisor.claim_provider_keys_for_start();
+    assert!(supervisor.deliver_claimed_provider_keys(claim).is_err());
+    (supervisor, events)
+}
+
+#[cfg(unix)]
+fn file_request() -> EngineFrame {
+    sidecar_frame(
+        EngineSchemaName::FileTranscriptionRequest,
+        "transcribe_file:1",
+        None,
+        Some(EnginePayload::FileTranscriptionRequest {
+            path: "a.wav".into(),
+            verbatim: false,
+        }),
+    )
+}
+
+#[cfg(unix)]
+fn wait_for_marker(seen: &std::path::Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !seen.exists() {
+        assert!(std::time::Instant::now() < deadline, "no file request");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dictation_leaves_the_engine_to_a_running_file_and_retires_it_afterwards() {
+    let seen = std::env::temp_dir().join(format!("rk-file-kept-{}", std::process::id()));
+    let (supervisor, _events) = engine_with_a_failed_hand_off(&seen);
+    let failed = supervisor.generation();
+    let frame = file_request();
+
+    std::thread::scope(|scope| {
+        let file = scope.spawn(|| supervisor.call(&frame, std::time::Duration::from_secs(3)));
+        wait_for_marker(&seen);
+        assert!(supervisor.start_without_keys().is_ok());
+        assert_eq!(supervisor.generation(), failed, "the file keeps its engine");
+        assert!(file.join().unwrap().is_err(), "the stub never answers");
+    });
+
+    assert!(supervisor.start_without_keys().is_ok());
+    assert!(supervisor.generation() > failed, "the retirement was kept");
+    supervisor.shutdown();
+    let _ = std::fs::remove_file(&seen);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removed_key_the_engine_did_not_take_retires_it_even_under_a_file() {
+    let _policy = L3_POLICY_TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let seen = std::env::temp_dir().join(format!("rk-file-stale-{}", std::process::id()));
+    let (supervisor, _events) = engine_with_a_failed_hand_off(&seen);
+    let failed = supervisor.generation();
+    let frame = file_request();
+
+    std::thread::scope(|scope| {
+        let file = scope.spawn(|| supervisor.call(&frame, std::time::Duration::from_secs(30)));
+        wait_for_marker(&seen);
+        KEYS_ELIGIBLE.set(false);
+        assert!(supervisor.apply_l3_policy_now().is_err());
+        assert!(supervisor.start_without_keys().is_ok());
+        assert!(supervisor.generation() > failed, "privacy before the file");
+        assert!(file.join().unwrap().is_err());
+    });
+    supervisor.shutdown();
+    let _ = std::fs::remove_file(&seen);
 }
 
 #[test]
@@ -444,6 +624,7 @@ fn capability_gate_requires_the_advertised_string() {
 
 #[test]
 fn idle_supervisor_without_a_sidecar_needs_no_restart_or_message() {
+    crate::test_support::data_root();
     let (supervisor, _events) = super::EngineSupervisor::new(false);
     assert_eq!(supervisor.reconfigure_l3_live(), Ok(true));
 }

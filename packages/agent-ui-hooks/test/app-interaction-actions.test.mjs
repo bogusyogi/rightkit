@@ -5,11 +5,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useAppInteractionActions } from "@rightkit/agent-ui-hooks/hooks/app/useAppInteractionActions";
 import { useComposerStore } from "@rightkit/agent-ui-core/state/composerStore";
 import { useReferenceStore } from "@rightkit/agent-ui-core/state/referenceStore";
+import { restoreQueuedMessage } from "@rightkit/agent-ui-hooks/hooks/app/restoreQueuedMessage";
+import { setPermissionMode } from "@rightkit/agent-ui-core/lib/daemon";
 
 const config = { url: "http://127.0.0.1:9171", token: "fake-token" };
 const real = {};
 let calls;
 let commandResult;
+let holdModeWrite;
+let answerModeWrite;
 
 beforeEach(() => {
   for (const name of ["fetch", "window", "localStorage"]) real[name] = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -25,6 +29,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: { setTimeout: () => 0 } });
   calls = [];
   commandResult = { action: "none", output: "", success: true };
+  holdModeWrite = false;
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
     writable: true,
@@ -33,6 +38,11 @@ beforeEach(() => {
       const text = await request.text();
       const path = new URL(request.url).pathname;
       calls.push({ method: request.method, path, body: text ? JSON.parse(text) : undefined });
+      if (holdModeWrite && path.endsWith("/permission-mode")) {
+        return new Promise((resolve) => {
+          answerModeWrite = (status) => resolve(Response.json({}, { status }));
+        });
+      }
       return Response.json(path === "/commands/execute" ? commandResult : {});
     },
   });
@@ -47,7 +57,7 @@ afterEach(() => {
   useReferenceStore.setState({ references: [] });
 });
 
-function mount() {
+function mount(overrides = {}) {
   const seen = { rows: [], log: [] };
   const note = (name) => (...args) => {
     seen.log.push([name, ...args]);
@@ -87,6 +97,7 @@ function mount() {
     newSession: async () => null,
     newSessionDriverKind: "native",
     readySessionId: "s1",
+    ...overrides,
   };
   let actions;
   renderToStaticMarkup(createElement(function Probe() {
@@ -97,6 +108,36 @@ function mount() {
 }
 
 const named = (seen, name) => seen.log.filter((entry) => entry[0] === name);
+
+test("writing to a reopened plan session leaves its permission mode alone", async () => {
+  const { actions } = mount();
+  await actions.sendSessionMessage("look around");
+  assert.equal(calls.filter((call) => call.path === "/sessions/s1/messages").length, 1);
+  assert.deepEqual(calls.filter((call) => call.path.includes("permission")), []);
+});
+
+async function pickThenSend(status) {
+  holdModeWrite = true;
+  const mounted = mount();
+  const picked = setPermissionMode(config, "s1", "plan").then(() => "written", () => "refused");
+  const sent = mounted.actions.sendSessionMessage("go");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(calls.map((call) => call.path), ["/sessions/s1/permission-mode"]);
+  answerModeWrite(status);
+  await Promise.all([picked, sent]);
+  return mounted.seen;
+}
+
+test("a message sent right after a mode pick goes out once the daemon has the mode", async () => {
+  await pickThenSend(200);
+  assert.deepEqual(calls.map((call) => call.path), ["/sessions/s1/permission-mode", "/sessions/s1/messages"]);
+});
+
+test("a message is not sent when the mode pick before it fails", async () => {
+  const seen = await pickThenSend(500);
+  assert.deepEqual(calls.map((call) => call.path), ["/sessions/s1/permission-mode"]);
+  assert.deepEqual(seen.rows, []);
+});
 
 test("the typed command is echoed into the transcript", async () => {
   const { actions, seen } = mount();
@@ -158,4 +199,38 @@ test("typed references go into the optimistic row and the request before they ar
   assert.deepEqual(seen.rows[0].attachments.map((reference) => reference.id), ["repo:example/tool"]);
   assert.deepEqual(useReferenceStore.getState().references, []);
   assert.equal(useComposerStore.getState().composer, "");
+});
+
+test("editing a sent message keeps the unsent draft and its references", async () => {
+  const reference = (id) => ({
+    id,
+    kind: "repository",
+    destination: `https://example.invalid/${id}`,
+    filename: id,
+    provenance: { source: "composer", createdAt: "2026-01-01T00:00:00Z", trust: "user" },
+  });
+  useComposerStore.setState({ composer: "half typed", promptHistoryIndex: null, attachments: [] });
+  useReferenceStore.setState({ references: [reference("draft-ref")] });
+  const { actions } = mount({
+    messages: [{ $kind: "user", id: "u1", content: "sent before", attachments: [reference("sent-ref")] }],
+  });
+  await actions.editMessage("u1");
+  assert.equal(useComposerStore.getState().composer, "sent before\nhalf typed");
+  assert.deepEqual(useReferenceStore.getState().references.map((item) => item.id), ["draft-ref", "sent-ref"]);
+});
+
+test("editing a queued message keeps the draft held behind a recalled prompt", () => {
+  const image = (data) => ({ type: "image", data, mimeType: "image/png" });
+  useComposerStore.setState({
+    composer: "older",
+    promptHistory: ["older"],
+    promptHistoryIndex: 0,
+    promptHistoryDraft: "half typed",
+    attachments: [image("draft")],
+  });
+  restoreQueuedMessage({ id: "q1", text: "queued", attachments: [image("queued")] });
+  const state = useComposerStore.getState();
+  assert.equal(state.composer, "queued\nhalf typed");
+  assert.deepEqual(state.attachments.map((item) => item.data), ["queued", "draft"]);
+  assert.equal(state.promptHistoryIndex, null);
 });

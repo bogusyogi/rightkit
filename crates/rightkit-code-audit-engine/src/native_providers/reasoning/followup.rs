@@ -483,7 +483,7 @@ pub(super) fn variant_receipt_paths(
 
 /// Called by the variant-lens ingest: seal `<followup>/variant-ledger.json`
 /// from the authenticated receipts plus the host-recorded per-part inputs. The
-/// optional result field `variantLedger` carries `unresolved`, `matched` and
+/// optional result field `variantLedger` carries `unresolved`, `matched` (required with entries) and
 /// `rootCause {rule, sink, missingControl}`; otherwise the signature derives
 /// from the packet's variant seeds. Unresolved variants keep the pass
 /// incomplete.
@@ -544,6 +544,13 @@ pub(super) fn record_variant_pass(
         Err(error) => return Err(io(error, "could not read the variant ledger input")),
     };
     let key = part.map_or_else(|| "0".to_owned(), |number| number.to_string());
+    // A missing count would read as zero and then be raised to what was examined, closing the gap
+    // with nothing said about the places never looked at.
+    if !entries.is_empty() && submitted.get("matched").is_none_or(Value::is_null) {
+        return Err(invalid(
+            "variantLedger.matched is missing: a ledger with entries says how many places matched",
+        ));
+    }
     input["parts"][&key] = json!({"entries": entries, "matched": count("matched")?});
     if input.get("rootCause").is_none() {
         let seeds = packet
@@ -1687,4 +1694,25 @@ fn check(
 /// True when `<run>/followup` exists (compiled or not yet verified).
 pub fn exists(run_dir: &Path) -> bool {
     fs::metadata(run_dir.join(FOLLOWUP_DIR).join("plan.json")).is_ok()
+}
+
+#[cfg(test)]
+mod missing_count_tests {
+    use super::*;
+
+    #[test]
+    fn a_ledger_with_entries_and_no_matched_count_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = json!({"followupOf": {"analysisPaths": ["src/a.rs"]}});
+        let entry = |id: &str| {
+            json!({
+                "id": id, "path": "src/a.rs", "anchor": "x",
+                "disposition": "confirmed", "reason": "same shape",
+            })
+        };
+        let result = json!({"variantLedger": {"entries": [entry("one"), entry("two")]}});
+        let refused = record_variant_pass(dir.path(), &plan, &json!({}), &result, None)
+            .expect_err("a missing count must not read as zero");
+        assert!(refused.to_string().contains("matched"), "{refused}");
+    }
 }

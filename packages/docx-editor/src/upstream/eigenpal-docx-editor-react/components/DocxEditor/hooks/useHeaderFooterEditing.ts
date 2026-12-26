@@ -2,11 +2,9 @@ import { useCallback, useMemo } from 'react';
 import type {
   Document,
   HeaderFooter,
-  BlockContent,
   SectionProperties,
 } from '@eigenpal/docx-editor-core/types/document';
 import { resolveHeaderFooter } from '@eigenpal/docx-editor-core/layout-bridge';
-import { proseDocToBlocks } from '@eigenpal/docx-editor-core/prosemirror/conversion';
 import type { InlineHeaderFooterEditorRef } from '../../InlineHeaderFooterEditor';
 
 /**
@@ -23,7 +21,9 @@ import type { InlineHeaderFooterEditorRef } from '../../InlineHeaderFooterEditor
  */
 export function useHeaderFooterEditing({
   document,
+  documentRef,
   pushDocument,
+  focusBody,
   hfEditorRef,
   containerRef,
   initialSectionProperties,
@@ -34,7 +34,10 @@ export function useHeaderFooterEditing({
   setHfEditIsFirstPage,
 }: {
   document: Document | null;
+  /** The document with every edit so far. */
+  documentRef: React.RefObject<Document | null>;
   pushDocument: (doc: Document) => void;
+  focusBody: () => void;
   hfEditorRef: React.RefObject<InlineHeaderFooterEditorRef | null>;
   containerRef: React.RefObject<HTMLDivElement | null>;
   initialSectionProperties: SectionProperties | undefined;
@@ -60,9 +63,43 @@ export function useHeaderFooterEditing({
       };
     }, [document, initialSectionProperties, finalSectionProperties]);
 
+  // Puts the text typed in the open header or footer into the document. The editor stays open.
+  const commitHeaderFooter = useCallback(() => {
+    const content = hfEditorRef.current?.takeChanges();
+    const latest = documentRef.current;
+    if (!content || !hfEditPosition || !latest?.package) return;
+
+    const pkg = latest.package;
+    const sectionProps = pkg.document?.finalSectionProperties;
+    const refs =
+      hfEditPosition === 'header' ? sectionProps?.headerReferences : sectionProps?.footerReferences;
+    const targetType = hfEditIsFirstPage ? 'first' : 'default';
+    const activeRef =
+      refs?.find((r) => r.type === targetType) ??
+      refs?.find((r) => r.type === 'default') ??
+      refs?.find((r) => r.type === 'first') ??
+      refs?.[0];
+    const mapKey = hfEditPosition === 'header' ? 'headers' : 'footers';
+    const map = pkg[mapKey];
+    if (!activeRef?.rId || !map) return;
+
+    const updated: HeaderFooter = {
+      type: hfEditPosition,
+      hdrFtrType: activeRef.type as 'default' | 'first' | 'even',
+      ...map.get(activeRef.rId),
+      content,
+    };
+    const newMap = new Map(map);
+    newMap.set(activeRef.rId, updated);
+    pushDocument({ ...latest, package: { ...pkg, [mapKey]: newMap } });
+  }, [hfEditorRef, documentRef, hfEditPosition, hfEditIsFirstPage, pushDocument]);
+
   const handleHeaderFooterDoubleClick = useCallback(
     (position: 'header' | 'footer', pageNumber?: number) => {
-      const sectProps = document?.package?.document?.finalSectionProperties;
+      // Another header or footer may be open, with text typed in it.
+      commitHeaderFooter();
+      const latest = documentRef.current;
+      const sectProps = latest?.package?.document?.finalSectionProperties;
       const isFirstPage = sectProps?.titlePg === true && (pageNumber ?? 1) === 1;
       const hf = isFirstPage
         ? position === 'header'
@@ -78,13 +115,14 @@ export function useHeaderFooterEditing({
       }
 
       // Materialise an empty header/footer so the user can start typing.
-      if (!document?.package) return;
-      const pkg = document.package;
+      if (!latest?.package) return;
+      const pkg = latest.package;
       const sectionProps = pkg.document?.finalSectionProperties;
       if (!sectionProps) return;
 
       const hdrFtrType = isFirstPage ? 'first' : 'default';
-      const rId = `rId_new_${position}_${hdrFtrType}`;
+      // Never an id used before: in a saved file it still points to the part it was made for.
+      const rId = `rId_new_${position}_${hdrFtrType}_${Date.now()}`;
       const emptyHf: HeaderFooter = {
         type: position === 'header' ? 'header' : 'footer',
         hdrFtrType,
@@ -119,7 +157,7 @@ export function useHeaderFooterEditing({
       });
 
       const newDoc: Document = {
-        ...document,
+        ...latest,
         package: {
           ...pkg,
           [mapKey]: newMap,
@@ -143,80 +181,31 @@ export function useHeaderFooterEditing({
       footerContent,
       firstPageHeaderContent,
       firstPageFooterContent,
-      document,
+      commitHeaderFooter,
+      documentRef,
       pushDocument,
       setHfEditPosition,
       setHfEditIsFirstPage,
     ]
   );
 
-  const handleHeaderFooterSave = useCallback(
-    (content: BlockContent[]) => {
-      if (!hfEditPosition || !document?.package) {
-        setHfEditPosition(null);
-        return;
-      }
-
-      const pkg = document.package;
-      const sectionProps = pkg.document?.finalSectionProperties;
-      const refs =
-        hfEditPosition === 'header'
-          ? sectionProps?.headerReferences
-          : sectionProps?.footerReferences;
-      const targetType = hfEditIsFirstPage ? 'first' : 'default';
-      const activeRef =
-        refs?.find((r) => r.type === targetType) ??
-        refs?.find((r) => r.type === 'default') ??
-        refs?.find((r) => r.type === 'first') ??
-        refs?.[0];
-      const mapKey = hfEditPosition === 'header' ? 'headers' : 'footers';
-      const map = pkg[mapKey];
-
-      if (activeRef?.rId && map) {
-        const existing = map.get(activeRef.rId);
-        const updated: HeaderFooter = {
-          type: hfEditPosition,
-          hdrFtrType: activeRef.type as 'default' | 'first' | 'even',
-          ...existing,
-          content,
-        };
-        const newMap = new Map(map);
-        newMap.set(activeRef.rId, updated);
-
-        const newDoc: Document = {
-          ...document,
-          package: {
-            ...pkg,
-            [mapKey]: newMap,
-          },
-        };
-        pushDocument(newDoc);
-      }
-
-      setHfEditPosition(null);
-    },
-    [hfEditPosition, hfEditIsFirstPage, document, pushDocument, setHfEditPosition]
-  );
-
-  const handleBodyClick = useCallback(() => {
+  const closeHeaderFooter = useCallback(() => {
     if (!hfEditPosition) return;
-    // Save current HF contents (if dirty) then close.
-    const view = hfEditorRef.current?.getView();
-    if (view) {
-      const blocks = proseDocToBlocks(view.state.doc);
-      handleHeaderFooterSave(blocks);
-    } else {
-      setHfEditPosition(null);
-    }
-  }, [hfEditPosition, handleHeaderFooterSave, hfEditorRef, setHfEditPosition]);
+    commitHeaderFooter();
+    setHfEditPosition(null);
+    focusBody();
+  }, [hfEditPosition, commitHeaderFooter, setHfEditPosition, focusBody]);
 
   const handleRemoveHeaderFooter = useCallback(() => {
-    if (!hfEditPosition || !document?.package) {
+    // Undo brings the header back with what was typed in it.
+    commitHeaderFooter();
+    const latest = documentRef.current;
+    if (!hfEditPosition || !latest?.package) {
       setHfEditPosition(null);
       return;
     }
 
-    const pkg = document.package;
+    const pkg = latest.package;
     const sectionProps = pkg.document?.finalSectionProperties;
     const refKey = hfEditPosition === 'header' ? 'headerReferences' : 'footerReferences';
     const mapKey = hfEditPosition === 'header' ? 'headers' : 'footers';
@@ -235,7 +224,7 @@ export function useHeaderFooterEditing({
       const newRefs = (refs ?? []).filter((r) => r.rId !== activeRef.rId);
 
       const newDoc: Document = {
-        ...document,
+        ...latest,
         package: {
           ...pkg,
           [mapKey]: newMap,
@@ -254,7 +243,16 @@ export function useHeaderFooterEditing({
     }
 
     setHfEditPosition(null);
-  }, [hfEditPosition, hfEditIsFirstPage, document, pushDocument, setHfEditPosition]);
+    focusBody();
+  }, [
+    commitHeaderFooter,
+    documentRef,
+    hfEditPosition,
+    hfEditIsFirstPage,
+    pushDocument,
+    setHfEditPosition,
+    focusBody,
+  ]);
 
   const getHfTargetElement = useCallback(
     (pos: 'header' | 'footer'): HTMLElement | null => {
@@ -272,8 +270,8 @@ export function useHeaderFooterEditing({
     firstPageHeaderContent,
     firstPageFooterContent,
     handleHeaderFooterDoubleClick,
-    handleHeaderFooterSave,
-    handleBodyClick,
+    commitHeaderFooter,
+    closeHeaderFooter,
     handleRemoveHeaderFooter,
     getHfTargetElement,
   };

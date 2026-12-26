@@ -11,7 +11,8 @@ use serde_json::Value;
 use crate::circle::CIRCLE_REVOKE_TTL_MS;
 use crate::host_support::OutboxEntry;
 use crate::link::DeviceLink;
-use crate::{DevicePlatform, PairedDevice, Registry};
+use crate::policy::is_phone;
+use crate::{LinkError, PairedDevice, Registry};
 
 /// A fresh message is retried soon until it is this old.
 const QUICK_AGE_MS: u64 = 10 * 60 * 1000;
@@ -85,10 +86,11 @@ pub struct Undelivered {
 pub trait PumpHost {
     fn stopped(&self) -> bool;
     fn now_ms(&self) -> u64;
-    /// The registry's record of `device_id`, when it can be read and holds one.
-    fn record(&self, device_id: &str) -> Option<PairedDevice>;
+    /// The registry's record of `device_id`: `Ok(None)` when it holds none, `Err` when it cannot be
+    /// read, which keeps the message.
+    fn record(&self, device_id: &str) -> Result<Option<PairedDevice>, LinkError>;
     /// The message of `entry`, signed for this attempt; `None` drops the entry.
-    fn build(&self, entry: &OutboxEntry, now_ms: u64) -> Option<Value>;
+    fn build(&self, entry: &OutboxEntry, now_ms: u64) -> Result<Option<Value>, LinkError>;
     fn deliver(
         &self,
         record: &PairedDevice,
@@ -121,22 +123,46 @@ pub fn pump(outbox: &Outbox<'_>, removal_method: &str, host: &dyn PumpHost) -> b
             host.expired(&entry);
             continue;
         }
-        let Some(record) = host.record(&entry.recipient) else {
-            outbox.remove(&entry.id);
-            continue;
+        // A registry or message that cannot be read now says nothing about the entry: it waits.
+        let fresh = now.saturating_sub(entry.created_ms) < QUICK_AGE_MS;
+        let record = match host.record(&entry.recipient) {
+            Ok(Some(record)) => record,
+            Ok(None) => {
+                outbox.remove(&entry.id);
+                continue;
+            }
+            Err(_) => {
+                quick |= fresh;
+                continue;
+            }
         };
         if !record.is_active() {
             outbox.remove(&entry.id);
             continue;
         }
-        let restored = removal && host.record(&entry.subject).is_some_and(|d| d.is_active());
-        if restored {
-            outbox.remove(&entry.id);
-            continue;
+        if removal {
+            match host.record(&entry.subject) {
+                Ok(subject) if subject.as_ref().is_some_and(PairedDevice::is_active) => {
+                    outbox.remove(&entry.id);
+                    continue;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    quick |= fresh;
+                    continue;
+                }
+            }
         }
-        let Some(params) = host.build(&entry, now) else {
-            outbox.remove(&entry.id);
-            continue;
+        let params = match host.build(&entry, now) {
+            Ok(Some(params)) => params,
+            Ok(None) => {
+                outbox.remove(&entry.id);
+                continue;
+            }
+            Err(_) => {
+                quick |= fresh;
+                continue;
+            }
         };
         if unreachable.contains(&entry.recipient) {
             host.mail(&entry, &record, params);
@@ -172,11 +198,7 @@ pub fn pump(outbox: &Outbox<'_>, removal_method: &str, host: &dyn PumpHost) -> b
 
 /// Whether circle messages are sent to this device: active and not a phone.
 pub fn pushable(record: &PairedDevice) -> bool {
-    record.is_active()
-        && !matches!(
-            record.device.platform,
-            DevicePlatform::Ios | DevicePlatform::Android
-        )
+    record.is_active() && !is_phone(record)
 }
 
 /// Who hears of the newly paired `new_id`.
@@ -232,26 +254,24 @@ pub fn build(
     entry: &OutboxEntry,
     relay: impl FnOnce() -> Option<String>,
     now: u64,
-) -> Option<Value> {
+) -> Result<Option<Value>, LinkError> {
     let method = entry.method.as_str();
-    if method == methods.members {
-        link.make_member_list(&entry.recipient, relay().as_deref(), now)
-            .ok()
-            .and_then(|m| serde_json::to_value(&m).ok())
+    Ok(if method == methods.members {
+        to_value(&link.make_member_list(&entry.recipient, relay().as_deref(), now)?)
     } else if method == methods.introduce {
-        link.make_introduction(&entry.subject, &entry.recipient, now)
-            .ok()
-            .and_then(|m| serde_json::to_value(&m).ok())
+        to_value(&link.make_introduction(&entry.subject, &entry.recipient, now)?)
     } else if method == methods.check_key {
-        link.make_check_key_update(&entry.recipient, now)
-            .ok()
-            .flatten()
-            .and_then(|m| serde_json::to_value(&m).ok())
+        link.make_check_key_update(&entry.recipient, now)?
+            .and_then(|message| to_value(&message))
     } else if method == methods.revoke {
-        serde_json::to_value(link.make_circle_revoke(&entry.subject, &entry.recipient, now)).ok()
+        to_value(&link.make_circle_revoke(&entry.subject, &entry.recipient, now))
     } else {
         entry.signed.clone()
-    }
+    })
+}
+
+fn to_value(message: &impl serde::Serialize) -> Option<Value> {
+    serde_json::to_value(message).ok()
 }
 
 /// The signed removal of `target` for every member told of it: who, the message, when it lapses.
@@ -270,4 +290,62 @@ pub fn revocations(
             Some((to, value, expires))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod unreadable_registry_tests {
+    use super::*;
+
+    struct Unreadable;
+
+    impl PumpHost for Unreadable {
+        fn stopped(&self) -> bool {
+            false
+        }
+        fn now_ms(&self) -> u64 {
+            1
+        }
+        fn record(&self, _device_id: &str) -> Result<Option<PairedDevice>, LinkError> {
+            Err(LinkError::Vault(
+                "the registry could not be read".to_string(),
+            ))
+        }
+        fn build(&self, _entry: &OutboxEntry, _now_ms: u64) -> Result<Option<Value>, LinkError> {
+            Ok(None)
+        }
+        fn deliver(
+            &self,
+            _record: &PairedDevice,
+            _entry: &OutboxEntry,
+            _params: &Value,
+        ) -> Result<(), Undelivered> {
+            Ok(())
+        }
+        fn mail(&self, _entry: &OutboxEntry, _record: &PairedDevice, _params: Value) {}
+        fn expired(&self, _entry: &OutboxEntry) {}
+        fn refused(&self, _entry: &OutboxEntry, _code: &str) {}
+    }
+
+    #[test]
+    fn a_message_waits_while_the_registry_cannot_be_read() {
+        let dir = crate::test_support::temp_dir();
+        let io = Mutex::new(());
+        let outbox = Outbox {
+            dir: &dir,
+            path: dir.join("outbox.json"),
+            io: &io,
+            failed: &|_| {},
+        };
+        outbox.push(OutboxEntry {
+            id: "one".into(),
+            recipient: "device".into(),
+            method: "removal".into(),
+            subject: "other".into(),
+            created_ms: 0,
+            expires_ms: 10,
+            signed: None,
+        });
+        pump(&outbox, "removal", &Unreadable);
+        assert_eq!(outbox.load().len(), 1);
+    }
 }

@@ -35,7 +35,9 @@ use rightkit_llm::agent_providers::client::{
 use rightkit_llm::agent_providers::KeyStoreBackend;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::Ordering;
 
+use crate::api::lock_recover;
 use crate::api::DaemonState;
 
 type ApiError = (StatusCode, Json<Value>);
@@ -506,12 +508,46 @@ struct SelectBody {
     thread_started: Option<bool>,
 }
 
+/// Whether the daemon holds a turn of this chat. A client's `threadStarted: false` cannot lift the
+/// same-home rule over one. A history that cannot be read counts as a turn.
+async fn session_has_run(state: &DaemonState, session_id: &str) -> bool {
+    let live = state.get_session(session_id);
+    let in_memory = live.as_ref().is_some_and(|live| {
+        live.pending_admissions.load(Ordering::SeqCst) > 0
+            || live.accepting_prompts.load(Ordering::SeqCst) > 0
+    });
+    if in_memory {
+        return true;
+    }
+    let Some(storage) = state.storage.clone() else {
+        return live
+            .is_some_and(|live| !lock_recover(&live.transcript, "session.transcript").is_empty());
+    };
+    let id = session_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        storage
+            .blocking_lock()
+            .session_ids_with_chat_history()
+            .map(|ran| ran.contains(&id))
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or(true)
+}
+
 async fn put_session_account(
+    State(state): State<DaemonState>,
     Path(session_id): Path<String>,
     Json(body): Json<SelectBody>,
 ) -> Result<Json<Value>, ApiError> {
+    let thread_started = if session_has_run(&state, &session_id).await {
+        Some(true)
+    } else {
+        body.thread_started
+    };
     let keys = os_keys();
-    Ctx::live(&keys)?.set_session(&session_id, body.account_id.as_deref(), body.thread_started)?;
+    Ctx::live(&keys)?.set_session(&session_id, body.account_id.as_deref(), thread_started)?;
     invalidate_snapshot();
     Ok(Json(json!({ "ok": true })))
 }
@@ -934,5 +970,17 @@ mod tests {
             .unwrap();
         store.set_session_account("s", None).unwrap();
         assert_eq!(store.resolve(Some("s"), None).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_turn_the_daemon_holds_cannot_be_called_not_started() {
+        let mut storage = rightkit_agent_engine_storage::Storage::open_in_memory().unwrap();
+        storage
+            .append_event("ran", "userMessageSubmitted", r#"{"text":"hello"}"#)
+            .unwrap();
+        let state = crate::scratch_state::scratch_daemon()
+            .with_storage(crate::api::SharedStorage::new(storage));
+        assert!(session_has_run(&state, "ran").await);
+        assert!(!session_has_run(&state, "new").await);
     }
 }

@@ -843,22 +843,47 @@ pub fn retrieved(thread: &str, id: &str) {
 
 /// The text a hook run claimed or wrote for message `id` in any hook inbox (Codex, Claude or a
 /// `hook-inbox` harness) of chat `session`, for `<cli> chat inbox --id`. Changes nothing; `None`
-/// for any miss.
-pub fn kept_body(session: &str, id: &str) -> Option<String> {
+/// for any miss. A Claude chat is always proven (`Caller::detected`), so `claude-inbox` is read
+/// only for a proven caller: an unproven one has only a variable's word for its chat id.
+pub fn kept_body(session: &str, id: &str, proven: bool) -> Option<String> {
+    kept_body_under(&chat_root()?, session, id, proven)
+}
+
+fn kept_body_under(chat: &Path, session: &str, id: &str, proven: bool) -> Option<String> {
     if !safe_component(session) || !safe_component(id) {
         return None;
     }
-    let root = chat_root()?;
-    [root.join("codex-inbox"), root.join("claude-inbox")]
-        .into_iter()
+    std::iter::once(chat.join("codex-inbox"))
+        .chain(proven.then(|| chat.join("claude-inbox")))
         .chain(
-            std::fs::read_dir(root.join("hook-inbox"))
+            std::fs::read_dir(chat.join("hook-inbox"))
                 .into_iter()
                 .flatten()
                 .flatten()
                 .map(|harness| harness.path()),
         )
         .find_map(|root| kept_body_in(&root.join(session).join("claimed"), id))
+}
+
+/// Whether any hook inbox of chat `session` under the chat folder `chat` (Codex, Claude or a
+/// `hook-inbox` harness) holds message `id`: waiting, claimed or handed to the chat.
+pub(super) fn holds(chat: &Path, session: &str, id: &str) -> bool {
+    if !safe_component(session) || !safe_component(id) {
+        return false;
+    }
+    [chat.join("codex-inbox"), chat.join("claude-inbox")]
+        .into_iter()
+        .chain(
+            std::fs::read_dir(chat.join("hook-inbox"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|harness| harness.path()),
+        )
+        .any(|root| {
+            let dir = root.join(session);
+            dir.join(format!("{id}.txt")).exists() || handed_to_chat(&dir.join("claimed"), id, true)
+        })
 }
 
 /// `kept_body` for one `claimed` folder: the newest `.sent` or `.claimed` file of `id`.
@@ -2221,6 +2246,26 @@ mod body_tests {
                 text: "the body".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn an_unproven_caller_cannot_read_a_claude_chats_kept_body() {
+        let root = std::env::temp_dir().join(format!("chat-kept-proof-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (inbox, session) in [
+            ("claude-inbox", "claude-1"),
+            ("codex-inbox", "thread-1"),
+            ("hook-inbox/muse", "muse-1"),
+        ] {
+            let claimed = root.join(inbox).join(session).join("claimed");
+            std::fs::create_dir_all(&claimed).expect("an inbox");
+            emitted(&claimed, "m-1", 5, session);
+        }
+        let read = |session, proven| kept_body_under(&root, session, "m-1", proven);
+        assert_eq!(read("claude-1", false), None);
+        assert_eq!(read("claude-1", true).as_deref(), Some("claude-1"));
+        assert_eq!(read("thread-1", false).as_deref(), Some("thread-1"));
+        assert_eq!(read("muse-1", false).as_deref(), Some("muse-1"));
     }
 
     #[test]

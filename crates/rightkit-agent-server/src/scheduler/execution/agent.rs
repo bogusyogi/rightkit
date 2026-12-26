@@ -220,10 +220,15 @@ async fn fire_schedule_inner(
     {
         Ok((_, false)) => {
             // R8: a prompt that reached no engine (no usable provider key, so the session was
-            // answered with the missing-key notice) is a failed run, never a run left submitted.
-            let reason =
-                "scheduled prompt reached no engine: the session has no usable provider key"
-                    .to_string();
+            // answered with the missing-key notice, or the session was refused) is a failed run,
+            // never a run left submitted.
+            let reason = state
+                .get_session(session_id)
+                .and_then(|session| session.isolation_refusal.clone())
+                .unwrap_or_else(|| {
+                    "scheduled prompt reached no engine: the session has no usable provider key"
+                        .to_string()
+                });
             warn!(schedule_id = %entry.id, "{reason}");
             record_schedule_failure(root, entry, session_id, &reason)
         }

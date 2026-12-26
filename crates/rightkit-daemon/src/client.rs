@@ -131,8 +131,9 @@ impl ClientConfig {
     }
 
     /// Send `secret` on the `hello` and on every request, for a host that requires one (see
-    /// [`ServiceConfig::private_secret`](crate::ServiceConfig::private_secret)). Pair it with
-    /// [`Client::connect_expecting`]: a secret goes to whatever answered at the endpoint.
+    /// [`ServiceConfig::private_secret`](crate::ServiceConfig::private_secret)). Connect with
+    /// [`Client::connect_expecting`]: [`Client::connect_config`] refuses a secret, because it
+    /// would go to whatever answered at the endpoint.
     pub fn secret(mut self, secret: PrivateSecret) -> Self {
         self.secret = Some(secret);
         self
@@ -316,6 +317,13 @@ impl Client {
     /// and [`ClientConfig::ignore_env_overrides`] is honoured. The host is still not
     /// authenticated (see [`Client::connect`]); this hardens only where the client looks.
     pub fn connect_config(config: &ClientConfig) -> Result<Client, ServiceError> {
+        // The hello carries the secret: it goes only to a host that was verified.
+        if config.secret.is_some() {
+            return Err(ServiceError::new(
+                "host_unverified",
+                "a client that sends a secret connects with connect_expecting",
+            ));
+        }
         let suite = config.resolve_suite().map_err(suite_error)?;
         Self::connect_bounded(
             &suite,

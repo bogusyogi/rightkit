@@ -5,7 +5,7 @@ export type { CodeBlockProps } from "./CodeBlock.js";
 export { renderMarkdownToHtml } from "./htmlString.js";
 export type { MarkdownHtmlOptions } from "./htmlString.js";
 export { remarkHighlight, remarkPreserveSoftBreaks, remarkAutolinkFlag } from "./remarkPhrasing.js";
-export { parseMarkdown, parseToTree, clearMarkdownParseCache, getMarkdownParseCacheEntryCount, getMarkdownParseCacheBytes, configureMarkdownParseCache, DEFAULT_PARSE_CACHE_MAX_BYTES } from "./parseMarkdown.js";
+export { parseMarkdown, parseToTree, normalizeMarkdownSource, clearMarkdownParseCache, getMarkdownParseCacheEntryCount, getMarkdownParseCacheBytes, configureMarkdownParseCache, DEFAULT_PARSE_CACHE_MAX_BYTES } from "./parseMarkdown.js";
 export type { ParseOptions } from "./parseMarkdown.js";
 export { safeLinkHref, safeImageHref, sanitizeHtml, sanitizeMarkdownHtml, isSafeUri } from "./security.js";
 export { sanitizeFullHtmlDocument, sanitizeKatexHtml, sanitizeMermaidSvg, filterStyle } from "./htmlProfiles.js";

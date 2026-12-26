@@ -2,11 +2,14 @@
 //! ffprobe, then the timeline `RegisterSource` action. Every step is idempotent, so
 //! re-running after a crash or retry converges on the same project.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use rightkit_fs::FsError;
 use rightkit_fs::{copy_verified_with_digest, AtomicWriteOptions, DigestAlgorithm};
-use rightkit_timeline::{Action, SourceId, SourceInfo};
+use rightkit_timeline::{Action, SourceId, SourceInfo, Timeline};
 
 use crate::error::ProjectError;
 use crate::probe::{probe_file, ProbeSummary};
@@ -96,6 +99,84 @@ pub fn verify_record(project: &Project, record: &SourceRecord) -> Result<PathBuf
         });
     }
     Ok(path)
+}
+
+/// [`verify_record`] for a source named by id; an id the project does not register is refused.
+pub fn verify_id(project: &Project, id: &SourceId) -> Result<PathBuf, ProjectError> {
+    let record = project
+        .source_record(id)
+        .ok_or_else(|| ProjectError::SourceNotFound(format!("{id} (not registered)")))?;
+    verify_record(project, record)
+}
+
+/// Verifies every source `timeline` lists, as a render of a derived timeline requires before it
+/// does anything else.
+pub fn verify_timeline(project: &Project, timeline: &Timeline) -> Result<(), ProjectError> {
+    for source in &timeline.sources {
+        verify_id(project, &source.id)?;
+    }
+    Ok(())
+}
+
+/// Verifies, once each, every registered source a video or audio clip of `timeline` places, so an
+/// integrity error precedes the finishing and framing gates of a render.
+pub fn verify_placed(project: &Project, timeline: &Timeline) -> Result<(), ProjectError> {
+    let mut seen = BTreeSet::new();
+    let video = timeline
+        .video_tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| &c.source));
+    let audio = timeline
+        .audio_tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| &c.source));
+    for id in video.chain(audio) {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(record) = project.source_record(id) {
+            verify_record(project, record)?;
+        }
+    }
+    Ok(())
+}
+
+/// Path, size and mtime of a file that hashed to its id.
+type VerifiedKey = (PathBuf, u64, Option<SystemTime>);
+
+/// Which files already hashed to their id, so an unchanged file is not hashed again. A changed
+/// file misses and is hashed; a mismatch is never remembered.
+#[derive(Debug, Default)]
+pub struct VerifiedSources(Mutex<BTreeMap<VerifiedKey, SourceId>>);
+
+impl VerifiedSources {
+    pub const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+
+    /// [`verify_record`], without the hash when this file already passed it.
+    pub fn verify(
+        &self,
+        project: &Project,
+        record: &SourceRecord,
+    ) -> Result<PathBuf, ProjectError> {
+        let path = project.source_path(record);
+        // Stat before hashing: if the file changes mid-hash, the stored key carries the older
+        // metadata, so the next check sees a different mtime and hashes again.
+        let key = std::fs::metadata(&path)
+            .ok()
+            .map(|m| (path.clone(), m.len(), m.modified().ok()));
+        if let (Some(key), Ok(cache)) = (&key, self.0.lock()) {
+            if cache.get(key) == Some(&record.id) {
+                return Ok(path);
+            }
+        }
+        let verified = verify_record(project, record)?;
+        if let (Some(key), Ok(mut cache)) = (key, self.0.lock()) {
+            cache.insert(key, record.id.clone());
+        }
+        Ok(verified)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -235,6 +316,21 @@ pub fn add_source_progress(
     })
 }
 
+/// Refuses a project-relative path that is not inside `media/`.
+pub(crate) fn require_media_rel(rel: &str) -> Result<(), ProjectError> {
+    let safe = rel.starts_with(&format!("{MEDIA_DIR}/"))
+        && !rel.contains("..")
+        && !rel.contains('\\')
+        && !rel.contains("//");
+    if safe {
+        Ok(())
+    } else {
+        Err(ProjectError::BadInput(format!(
+            "in-place source {rel:?} must be a path under {MEDIA_DIR}/"
+        )))
+    }
+}
+
 /// Registers a file that already lives inside the project (for example a GenRight
 /// import under `media/`) without copying it again. `rel` is project-relative with
 /// forward slashes and must stay inside `media/`; the file's BLAKE3 must equal
@@ -245,15 +341,7 @@ pub fn register_in_place(
     rel: &str,
     expected_blake3: Option<&str>,
 ) -> Result<SourceReport, ProjectError> {
-    let safe = rel.starts_with(&format!("{MEDIA_DIR}/"))
-        && !rel.contains("..")
-        && !rel.contains('\\')
-        && !rel.contains("//");
-    if !safe {
-        return Err(ProjectError::BadInput(format!(
-            "in-place source {rel:?} must be a path under {MEDIA_DIR}/"
-        )));
-    }
+    require_media_rel(rel)?;
     let file = project.dir.join(rel);
     if !file.is_file() {
         return Err(ProjectError::SourceNotFound(file.display().to_string()));
@@ -320,6 +408,32 @@ pub fn register_in_place(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_verified_file_that_changes_is_hashed_again() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("a.bin");
+        fs::write(&file, b"hello").unwrap();
+        let (id, size) = hash_file(&file).unwrap();
+        let fps = rightkit_timeline::Fps::new(30, 1).unwrap();
+        let dir = d.path().join("project");
+        Project::init(&dir, None, fps).unwrap();
+        let project = Project::open(&dir, crate::Access::Read).unwrap();
+        let record = SourceRecord {
+            id,
+            name: "a.bin".into(),
+            mode: SourceMode::Reference,
+            path: file.to_string_lossy().into_owned(),
+            size,
+            added: String::new(),
+        };
+        let verified = VerifiedSources::new();
+        verified.verify(&project, &record).unwrap();
+        verified.verify(&project, &record).unwrap();
+        fs::write(&file, b"changed").unwrap();
+        let error = verified.verify(&project, &record).unwrap_err();
+        assert!(matches!(error, ProjectError::SourceHashMismatch { .. }));
+    }
 
     #[test]
     fn hash_matches_blake3_of_bytes() {

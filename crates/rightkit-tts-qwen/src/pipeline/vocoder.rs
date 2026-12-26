@@ -27,7 +27,7 @@ fn ort_err(err: impl std::fmt::Display) -> Qwen3TtsError {
 /// `rightkit-onnx` owns (an earlier `init_environment*` call picks the runtime; otherwise the
 /// default options apply). Errors are not cached, so a later retry can succeed.
 fn ensure_ort_init() -> Result<(), Qwen3TtsError> {
-    rightkit_onnx::ort_environment()
+    rightkit_onnx::checked_environment()
         .map(|_| ())
         .map_err(ort_err)
 }
@@ -840,7 +840,7 @@ impl Vocoder {
         provider: VocoderExecutionProvider,
         required: bool,
     ) -> Result<Session, Qwen3TtsError> {
-        let environment = rightkit_onnx::ort_environment().map_err(ort_err)?;
+        let environment = rightkit_onnx::checked_environment().map_err(ort_err)?;
         let mut builder = Session::builder(environment).map_err(ort_err)?;
         builder = builder
             .with_optimization_level(GraphOptimizationLevel::Level3)

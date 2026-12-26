@@ -216,7 +216,10 @@ fn openapi_request_schema(method: &str, path: &str) -> Option<Value> {
         | ("post", "/workflows/{id}/versions/{version_id}/validate")
         | ("post", "/workflows/{id}/versions/{version_id}/publish")
         | ("post", "/workflow-triggers/{id}/occurrences")
-        | ("post", "/workflow-optimizations/{id}/rollback") => Some(sv_empty_request()),
+        | ("post", "/workflow-optimizations/{id}/rollback")
+        | ("post", "/attachment-uploads/{id}/commit") => Some(sv_empty_request()),
+        ("post", "/attachment-uploads") => Some(sv_start_upload_request()),
+        ("put", "/attachment-uploads/{id}") => Some(sv_upload_chunk_request()),
         ("post", "/fs/watch/{client_id}") => Some(sv_fs_watch_request()),
         ("post", "/adapt/proposals/apply") => Some(sv_adapt_proposal_request()),
         ("post", "/delegations/coding") => Some(sv_delegation_request()),

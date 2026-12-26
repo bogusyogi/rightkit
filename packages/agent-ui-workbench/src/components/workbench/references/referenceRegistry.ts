@@ -1,6 +1,7 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 
 import type { ReferenceObject } from "@rightkit/agent-ui-core/lib/types/references";
+import { splitTextReferences, type TextReferenceSegment } from "../textReferences.js";
 
 // Module-level registry for inline-reference resolution. `MarkdownText.tsx`
 // resolves a URL/destination string to a `ReferenceObject` (if any) by calling
@@ -115,4 +116,35 @@ export function buildInlineReferenceResolver(
       return reference ? { reference } : undefined;
     },
   };
+}
+
+/** The known reference behind a path or @mention in plain text, or `undefined` when there is none. */
+export function renderSegmentReference(
+  segment: Exclude<TextReferenceSegment, { kind: "text" }>,
+  Link: ComponentType<ReferenceLinkProps>,
+): ReactNode | undefined {
+  return segment.kind === "path"
+    ? renderInlineReference(segment.text, segment.text, Link)
+    : renderInlineReference(`@${segment.name}`, undefined, Link);
+}
+
+export type TextReferencePart =
+  | { kind: "text"; text: string }
+  | { kind: "path"; text: string }
+  | { kind: "reference"; node: ReactNode };
+
+/**
+ * Plain text split into what to render: text, a known reference, or a path nothing is known about.
+ * A mention nothing is known about stays text. Undefined when the text holds no reference.
+ */
+export function textReferenceParts(
+  value: string,
+  Link: ComponentType<ReferenceLinkProps>,
+): TextReferencePart[] | undefined {
+  return splitTextReferences(value)?.map((segment): TextReferencePart => {
+    if (segment.kind === "text") return segment;
+    const node = renderSegmentReference(segment, Link);
+    if (node !== undefined) return { kind: "reference", node };
+    return segment.kind === "path" ? segment : { kind: "text", text: `@${segment.name}` };
+  });
 }

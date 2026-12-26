@@ -925,8 +925,10 @@ pub fn acquire_with(
                     skipped.push(json!({"key": key, "reason": e.code, "message": e.message}));
                     done.push(key);
                 }
-                // Transport and provider errors are not final: the item is retried on resume.
+                // Transport and provider errors are not final: the item is retried on resume, so
+                // the page stays unfinished.
                 Err(e) => {
+                    finished_page = false;
                     skipped.push(json!({"key": key, "reason": e.code, "message": e.message}));
                 }
             }
@@ -1307,6 +1309,26 @@ mod tests {
             .all(|u| !u.contains("images.pexels.test")));
         assert!(!ctx.library_dir().exists());
         assert!(!dir.join("acquire").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_picture_whose_download_failed_is_tried_again_on_resume() {
+        let (ctx, dir) = ctx_with_keys();
+        let input = json!({"provider": "pexels", "query": "bike", "run": "retry-test"});
+        let search = ("api.pexels.com/v1/search", Ok(pexels_page(&[1])));
+        let failing = Mock::new(vec![
+            search.clone(),
+            ("images.pexels.test/photos/1.jpg", Err(503)),
+        ]);
+        let first = acquire_with(&ctx, &failing, &input, false).unwrap();
+        assert!(first["assets"].as_array().unwrap().is_empty(), "{first}");
+        let working = Mock::new(vec![
+            search,
+            ("images.pexels.test/photos/1.jpg", Ok(png(1))),
+        ]);
+        let second = acquire_with(&ctx, &working, &input, false).unwrap();
+        assert_eq!(second["assets"][0]["provider_id"], "1", "{second}");
         let _ = fs::remove_dir_all(dir);
     }
 

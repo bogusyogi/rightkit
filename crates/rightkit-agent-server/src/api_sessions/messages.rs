@@ -189,6 +189,7 @@ pub(crate) async fn post_message(
             if let Some(tx) = &existing.interrupt_tx {
                 let _ = tx.send(true);
             }
+            existing.kill_background_shells();
             drop(existing);
             lock_recover(&state.sessions, "sessions").remove(&id);
             state
@@ -406,6 +407,7 @@ pub(crate) async fn post_message(
     };
     evt005_qualification_fault("after_admission_before_dispatch");
     let user_message_id = format!("user-{user_seq}");
+    let _accepting = live.accept_prompt();
     // The transcript guard must not be part of this future's state: holding a
     // std MutexGuard across the await below makes the handler non-Send and the
     // axum route fails to compile. A block scope guarantees it is released.
@@ -480,7 +482,8 @@ pub(crate) async fn post_message(
     )
     .orchestration
     .conductor_routing()
-        && require_license_feature(&state, "routing").is_ok();
+        && require_license_feature(&state, "routing").is_ok()
+        && live.isolation_refusal.is_none();
     let classifier = state.dispatch_classifier();
     let dispatch_conduit = live.conduit.clone();
     let dispatch_session_id = id.clone();
@@ -556,7 +559,7 @@ pub(crate) async fn post_message(
                 let message = TranscriptMessage::Assistant {
                     id: format!("assistant-{}", now_millis()),
                     created_at: now_iso(),
-                    content: crate::api::missing_provider_key_message(),
+                    content: direct_live.no_engine_reply(),
                     reasoning_content: None,
                     tool_calls: Vec::new(),
                     pinned: false,
@@ -1284,11 +1287,21 @@ pub(crate) async fn rewind_session(
     )?;
     let canonical = match body.as_ref() {
         Some(Json(request)) => serde_json::json!({
-            "point": request.point.as_ref().map(|point| serde_json::json!({
-                "text": point.text,
-                "nthFromEnd": point.nth_from_end,
-                "createdAt": point.created_at,
-            })),
+            "point": request.point.as_ref().map(|point| {
+                let mut canonical = serde_json::json!({
+                    "text": point.text,
+                    "nthFromEnd": point.nth_from_end,
+                    "createdAt": point.created_at,
+                });
+                // Added only when sent, so a stored digest without them still matches.
+                if let Some(id) = &point.message_id {
+                    canonical["messageId"] = serde_json::json!(id);
+                }
+                if let Some(revision) = &point.history_revision {
+                    canonical["historyRevision"] = serde_json::json!(revision);
+                }
+                canonical
+            }),
             "mode": request.mode,
         }),
         None => serde_json::Value::Null,
@@ -1337,6 +1350,8 @@ async fn rewind_session_once(
                 text: point.text,
                 nth_from_end: point.nth_from_end,
                 created_at: point.created_at,
+                message_id: point.message_id,
+                history_revision: point.history_revision,
             };
             if mode != super::rewind::RewindMode::Conversation {
                 if let Some(refusal) = super::rewind::lease_refusal(&state, &id).await {
@@ -1359,6 +1374,9 @@ async fn rewind_session_once(
                     serde_json::json!({"path": path, "reason": reason})
                 }).collect::<Vec<_>>(),
             });
+            if let Some(kept_dir) = report.kept_dir {
+                answer["keptDir"] = serde_json::Value::String(kept_dir);
+            }
             if !report.background_shells_running.is_empty() {
                 answer["backgroundShellsRunning"] = serde_json::Value::Array(
                     report
@@ -1426,6 +1444,10 @@ pub(crate) struct RewindPointRequest {
     pub text: String,
     pub nth_from_end: usize,
     pub created_at: String,
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub history_revision: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1468,6 +1490,7 @@ pub(crate) async fn redo_session(
             "fileConflicts": report.file_conflicts.into_iter().map(|(path, reason)| {
                 serde_json::json!({"path": path, "reason": reason})
             }).collect::<Vec<_>>(),
+            "keptDir": report.kept_dir,
         }))),
         Err(refusal) => Err((
             StatusCode::CONFLICT,
@@ -1490,6 +1513,8 @@ pub(crate) async fn rewind_points_handler(
                 "text": point.text,
                 "nthFromEnd": point.nth_from_end,
                 "createdAt": point.created_at,
+                "messageId": point.message_id,
+                "historyRevision": point.history_revision,
             })
         })
         .collect::<Vec<_>>())))

@@ -2,6 +2,13 @@
 
 ## 0.4.1
 
+- `membrane` types now come from `rightkit-context-protocol` (new dependency, without its `observable` feature), named with `EventKind`; same JSON. Not compiled. (RightKit audit.)
+- Fixed: a `url` hook on `PreCommit` was never sent. It is now posted once per commit gate run, and its body carries the staged diff as a command hook's environment does. Secrets in that diff are redacted in the `url` body; a command hook still reads it whole. `ConfiguredHooks::warnings` says when `PreCommit` has no command hook, in the hook files, so they cannot deny a commit (hooks set by environment variable are not looked at), and names every event with an `mcp` hook that is never run. Not compiled or run.
+- `forward`: a sibling program is found through the links on the located one; `Program::installed_first` takes the installed binary before `PATH`; `Route::quiet` discards the program's standard error. Breaking for `Program` and `Route` literals. Not compiled or run.
+- Fixed: `forward::dispatch` on Unix replaces the forwarder with the program on a route that neither fails open nor is quiet, so a harness that reads the hook's parent finds itself and not the forwarder. Not compiled or run.
+- Fixed: a large staged diff no longer keeps every `PreCommit` hook from starting. The diff is `diff` in the event JSON; one too large for the environment reaches a hook that declares `"stdin": true`, and any other denies the commit naming the size. On Windows `RIGHTKIT_HOOK_RESULT` is cut to the size a variable may have. Not compiled.
+- Fixed: the hook dry run (`POST /hooks/test`) reads the answer as a session does: a denial or stop given as JSON with exit 0 was shown as proceeding. Not compiled.
+- Added to `forward`, moved from a host: `Route`, `dispatch` and `started_as`. Not compiled or run.
 - Added feature `forward`: `forward::Program` locates an installed program's binary, and `forward::run` hands a hook to it with the Windows user folders restored, optionally failing open.
 
 ## 0.4.0

@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-social-triggers",
+  "capabilities": [
+    {
+      "capability": "social-triggers",
+      "summary": "Engagement-triggered actions: comment-keyword rules, proposals a person approves, per-account approval pacing and outcome recording, over host store, text gate and private-reply ports.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -223,11 +223,15 @@ fn staged_diff(repo: &Repository, paths: &[String]) -> Result<String, String> {
         .map_err(|error| format!("Read staged diff: {error}"))?;
     let mut output = Vec::new();
     diff.print(git2::DiffFormat::Patch, |_delta, _hunk, line| {
-        if matches!(line.origin(), '+' | '-' | ' ') {
-            output.push(line.origin() as u8);
+        // Returning false makes libgit2 report an error, after the index is already written: stop
+        // collecting and let it go on.
+        if output.len() <= 256 * 1024 {
+            if matches!(line.origin(), '+' | '-' | ' ') {
+                output.push(line.origin() as u8);
+            }
+            output.extend_from_slice(line.content());
         }
-        output.extend_from_slice(line.content());
-        output.len() <= 256 * 1024
+        true
     })
     .map_err(|error| format!("Format staged diff: {error}"))?;
     if output.len() > 256 * 1024 {
@@ -1094,6 +1098,18 @@ mod tests {
 
     fn ctx(root: &std::path::Path, mode: PermissionMode) -> ToolContext {
         ToolContext::new("git-write-test", root, mode, WorkspaceTrust::Trusted)
+    }
+
+    #[tokio::test]
+    async fn staging_a_large_file_succeeds_with_a_shortened_preview() {
+        let (dir, _repo) = init_repo();
+        let large = "a line of text\n".repeat(20 * 1024);
+        std::fs::write(dir.path().join("large.txt"), large).unwrap();
+        let args = json!({"operation":"stage", "paths":["large.txt"]});
+        let context = ctx(dir.path(), PermissionMode::Bypass);
+        let staged = GitWriteTool.execute(args, &context).await;
+        assert!(!staged.is_error, "{}", staged.content);
+        assert!(staged.content.contains("staged diff truncated"));
     }
 
     #[tokio::test]

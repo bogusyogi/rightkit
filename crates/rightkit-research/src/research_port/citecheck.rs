@@ -186,12 +186,12 @@ fn grade(sentence: &str, evidence: &Value) -> (String, String) {
         .map(|found| found.as_str().replace(',', ""))
         .collect();
     let blob = support_blob(evidence);
-    let blob_numbers = blob.replace(',', "");
-    if !numbers.is_empty()
-        && !numbers
-            .iter()
-            .all(|number| blob_numbers.contains(number.as_str()))
-    {
+    // Whole numbers: "2" is not proven by "12" or by "2026".
+    let blob_numbers: BTreeSet<String> = number_re()
+        .find_iter(&blob)
+        .map(|found| found.as_str().replace(',', ""))
+        .collect();
+    if !numbers.is_empty() && !numbers.iter().all(|number| blob_numbers.contains(number)) {
         return (
             "unsupported".to_string(),
             format!(
@@ -307,6 +307,13 @@ mod tests {
 
     fn evidence_row(id: &str, body: &str) -> Value {
         json!({"id": id, "body_plain": body, "title": "", "locator": "s1"})
+    }
+
+    #[test]
+    fn a_number_is_not_proven_by_a_longer_one() {
+        let evidence = vec![evidence_row("e1", "The price rose by 12 dollars in 2026.")];
+        let report = check("The price rose by 2 dollars [+e1].\n", &evidence).unwrap();
+        assert_eq!(report["ok"], false, "{report}");
     }
 
     #[test]

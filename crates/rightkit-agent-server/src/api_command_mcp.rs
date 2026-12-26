@@ -145,19 +145,27 @@ fn mcp_command_transport(
     let mut config = server.config.clone();
     let env_vars = std::env::vars().collect::<std::collections::HashMap<_, _>>();
     rightkit_mcp::agent_mcp::expand_server_env(&mut config, &env_vars);
-    let access_token = rightkit_mcp::agent_mcp::McpOAuthCredentialStore::get(&server.name)
+    let stored = rightkit_mcp::agent_mcp::McpOAuthCredentialStore::get(&server.name)
         .ok()
-        .flatten()
-        .filter(|tokens| tokens.token_type.eq_ignore_ascii_case("bearer"))
-        .map(|tokens| tokens.access_token);
+        .flatten();
+    // Contract R2: a config that reuses the server's name with another address gets no token.
+    let token_for = |url: &str| stored.and_then(|tokens| tokens.bearer_for_server(url));
 
     match config {
-        rightkit_mcp::agent_mcp::McpServerConfig::Http(c) => Arc::new(
-            rightkit_mcp::agent_mcp::HttpTransport::with_access_token(c.url, access_token),
-        ),
-        rightkit_mcp::agent_mcp::McpServerConfig::Sse(c) => Arc::new(
-            rightkit_mcp::agent_mcp::SseTransport::with_access_token(c.url, access_token),
-        ),
+        rightkit_mcp::agent_mcp::McpServerConfig::Http(c) => {
+            let access_token = token_for(&c.url);
+            Arc::new(rightkit_mcp::agent_mcp::HttpTransport::with_access_token(
+                c.url,
+                access_token,
+            ))
+        }
+        rightkit_mcp::agent_mcp::McpServerConfig::Sse(c) => {
+            let access_token = token_for(&c.url);
+            Arc::new(rightkit_mcp::agent_mcp::SseTransport::with_access_token(
+                c.url,
+                access_token,
+            ))
+        }
         rightkit_mcp::agent_mcp::McpServerConfig::Stdio(c) => {
             let workspace_root = std::env::current_dir()
                 .unwrap_or_else(|_| PathBuf::from("."))
@@ -313,7 +321,7 @@ fn command_mcp_summary(state: &DaemonState, args: &[String]) -> CommandResult {
 }
 
 async fn command_mcp_tools(state: &DaemonState, workspace_args: &[String]) -> CommandResult {
-    let servers = match mcp_command_servers(state, workspace_args) {
+    let mut servers = match mcp_command_servers(state, workspace_args) {
         Ok(servers) => servers,
         Err(e) => return command_err(e),
     };
@@ -324,6 +332,9 @@ async fn command_mcp_tools(state: &DaemonState, workspace_args: &[String]) -> Co
         ));
     }
 
+    // Discovery starts the servers, so one this channel may not use is left out before it.
+    let channels = mcp_command_manager(&servers);
+    servers.retain(|server| channels.is_channel_allowed(&server.name, "desktop"));
     let manager = mcp_command_manager(&servers);
     let result =
         tokio::time::timeout(std::time::Duration::from_secs(12), manager.discover_all()).await;
@@ -331,11 +342,6 @@ async fn command_mcp_tools(state: &DaemonState, workspace_args: &[String]) -> Co
         Ok(tools) => tools,
         Err(_) => return command_err("MCP tools probe timed out."),
     };
-    tools.retain(|tool| {
-        rightkit_mcp::agent_mcp::parse_qualified_name(&tool.name)
-            .map(|(server, _)| manager.is_channel_allowed(&server, "desktop"))
-            .unwrap_or(true)
-    });
     tools.retain(|tool| {
         rightkit_mcp::agent_mcp::parse_qualified_name(&tool.name)
             .map(|(server, _)| manager.is_tool_allowed_by_mutating_policy(&server, tool))
@@ -667,17 +673,26 @@ async fn command_mcp_logout(state: &DaemonState, args: &[String]) -> CommandResu
         Ok(tokens) => tokens,
         Err(e) => return command_err(format!("Failed to read MCP credentials for {server}: {e}")),
     };
+    let mut revoked = false;
     if let (Some(candidate), Some(tokens)) = (candidate, stored.as_ref()) {
         if let Some(oauth) = candidate.oauth.as_ref() {
-            if let Err(e) = rightkit_mcp::agent_mcp::revoke_oauth_tokens(oauth, tokens).await {
-                return command_err(format!("MCP logout revoke failed for {server}: {e}"));
-            }
+            revoked = match rightkit_mcp::agent_mcp::revoke_oauth_tokens(oauth, tokens).await {
+                Ok(revoked) => revoked,
+                Err(e) => {
+                    return command_err(format!("MCP logout revoke failed for {server}: {e}"));
+                }
+            };
         }
     }
+    let status = match (revoked, stored.is_some()) {
+        (true, _) => "credentials revoked and deleted.",
+        (false, true) => {
+            "credentials deleted here. They were not revoked: the configuration names no revocation address on the host that issued them."
+        }
+        (false, false) => "no stored credentials.",
+    };
     match rightkit_mcp::agent_mcp::McpOAuthCredentialStore::delete(server) {
-        Ok(()) => command_ok(format!(
-            "**MCP logout: {server}**\nStatus: credentials revoked when supported and deleted."
-        )),
+        Ok(()) => command_ok(format!("**MCP logout: {server}**\nStatus: {status}")),
         Err(e) => command_err(format!(
             "Failed to delete MCP credentials for {server}: {e}"
         )),

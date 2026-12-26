@@ -48,14 +48,22 @@ public struct WatchCaptureLibrary: @unchecked Sendable {
     }
 
     /// Re-adds & re-queues every journalled recording whose audio exists. The journal entry is
-    /// cleared only after `enqueue` returns.
+    /// cleared only after `enqueue` returns. A recording that was still running when the app ended has a
+    /// journalled length of 0 and is sent only when its file can be read; otherwise the file stays.
     public func recover(into recordings: inout [WatchCaptureRecording],
+                        maximumDuration: TimeInterval = WatchRecordingDelivery().maximumDuration,
                         enqueue: (WatchCaptureRecording, URL) -> Void,
                         record: (String, [String: Any]) -> Void) {
         guard let directory = try? directory() else { return }
         let pendingFinalizations = journal.loadPendingFinalizations()
+        func length(of pending: WatchFinalizationRecord) -> TimeInterval {
+            WatchCaptureLength(
+                file: WatchCaptureLength.seconds(in: directory.appendingPathComponent(pending.fileName)),
+                clock: pending.duration
+            ).reported(maximum: maximumDuration)
+        }
         if let newest = pendingFinalizations.first(where: {
-            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0.fileName).path)
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0.fileName).path) && length(of: $0) > 0
         }) {
             journal.rememberLatestRecordingID(newest.id)
         }
@@ -80,11 +88,19 @@ public struct WatchCaptureLibrary: @unchecked Sendable {
                     ])
                     continue
                 }
+                let duration = length(of: pending)
+                guard duration > 0 else {
+                    record("recording_orphan_pending", [
+                        "recording_id": pending.id.uuidString,
+                        "reason": "audio_unreadable",
+                    ])
+                    continue
+                }
                 recording = WatchCaptureRecording(
                     id: pending.id,
                     fileName: pending.fileName,
                     startedAt: pending.startedAt,
-                    duration: pending.duration,
+                    duration: duration,
                     byteCount: byteCount
                 )
                 recordings.insert(recording, at: 0)

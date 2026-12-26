@@ -6,6 +6,156 @@ use super::*;
 /// How long the shell waits for the engine to acknowledge a file-transcription cancel.
 const FILE_CANCEL_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// One [`transcribe_file`] at a time: a job's time limit must not run out while it queues
+/// behind another. Taken before the runtime lock, never while holding it.
+static FILE_JOB_TURN: StdMutex<()> = StdMutex::new(());
+static FILE_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether [`transcribe_file`] is using the engine. The job does not hold the runtime lock, so
+/// whoever restarts or replaces the engine reads this under that lock first. Quit does not.
+pub fn file_job_running() -> bool {
+    FILE_JOBS.load(Ordering::SeqCst) > 0
+}
+
+pub(crate) struct FileJob;
+
+impl FileJob {
+    pub(crate) fn begin() -> Self {
+        FILE_JOBS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for FileJob {
+    fn drop(&mut self) {
+        FILE_JOBS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Transcribe a file and save it to history, holding the runtime lock only to ready the engine
+/// and to save the row, so dictation and Quit go on while the engine decodes. Blocking (up to
+/// [`SIDECAR_FILE_TRANSCRIBE_TIMEOUT_MAX_SECS`]): call it off the UI thread and without the
+/// runtime lock.
+pub fn transcribe_file(
+    path: std::path::PathBuf,
+    verbatim: bool,
+) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
+    let _turn = FILE_JOB_TURN.lock().unwrap_or_else(|p| p.into_inner());
+    let (supervisor, job) = {
+        let mut runtime = crate::runtime_lock::runtime_lock_for_commands()?;
+        let RuntimeApp::Engine(engine) = &mut *runtime;
+        engine.ensure_engine_ready()?;
+        (engine.engine_supervisor_handle(), FileJob::begin())
+    };
+    // The engine pauses file work while the user dictates, so a limit sized to the file would run
+    // out during a dictation. The engine fails a job that stops making progress by itself.
+    let timeout = Duration::from_secs(SIDECAR_FILE_TRANSCRIBE_TIMEOUT_MAX_SECS);
+    let out = decode_file(&supervisor, &path, verbatim, timeout);
+    drop(job);
+    let record = out
+        .as_ref()
+        .ok()
+        .and_then(|out| file_history_record(&path, &out.text));
+    if let Some(record) = record {
+        let saved = crate::runtime_lock::runtime_lock_for_commands().and_then(|mut runtime| {
+            let RuntimeApp::Engine(engine) = &mut *runtime;
+            engine.push_history_record(record)
+        });
+        if let Err(err) = saved {
+            crate::telemetry::log_message("file_transcribe_history", &err);
+        }
+    }
+    // A model or language change held back for the job goes now; during a dictation the next
+    // start sends it.
+    if crate::sidecar::dictation_idle() {
+        crate::sidecar::sync_sidecar_runtime_snapshot_best_effort("file_job_ended");
+    }
+    out
+}
+
+/// The engine's file transcription. Needs a ready engine, not the runtime lock.
+fn decode_file(
+    supervisor: &EngineSupervisor,
+    path: &std::path::Path,
+    verbatim: bool,
+    timeout: Duration,
+) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
+    let request_id = format!("transcribe_file:{}", supervisor.next_request_id());
+    let frame = engine_supervisor::build_request(
+        &request_id,
+        EngineSchemaName::FileTranscriptionRequest,
+        None,
+        Some(EnginePayload::FileTranscriptionRequest {
+            path: path.to_string_lossy().to_string(),
+            verbatim,
+        }),
+    );
+    match supervisor.call(&frame, timeout) {
+        Ok(response) => EngineRuntime::file_transcript_from_frame(&response),
+        Err(error) => {
+            // The wait ended (timeout or failure): tell the engine to drop the job instead
+            // of decoding for a caller that has gone.
+            cancel_file_transcription(supervisor, &request_id);
+            Err(error)
+        }
+    }
+}
+
+/// Ask the running engine to stop the file transcription started by `target_request_id`.
+/// Best effort: never spawns an engine, and a failed cancel only costs the engine's own
+/// stall timeout.
+fn cancel_file_transcription(supervisor: &EngineSupervisor, target_request_id: &str) {
+    if !supervisor.is_running() {
+        return;
+    }
+    let frame = file_transcription_cancel_frame(
+        &format!("cancel_file:{}", supervisor.next_request_id()),
+        target_request_id,
+    );
+    if let Err(error) = supervisor.call(&frame, FILE_CANCEL_TIMEOUT) {
+        crate::telemetry::log_message("file_transcribe_cancel", &error);
+    }
+}
+
+/// The history row of a file transcript, source-tagged so it is recoverable like a dictation.
+/// `None` for an empty transcript. It is saved without setting `last_delivery`: a file transcript
+/// should not become the pill's "repaste last" target.
+fn file_history_record(path: &std::path::Path, text: &str) -> Option<DeliveryRecord> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "audio file".to_string());
+    let target = rightkit_transcript_library::delivery::TargetSnapshot {
+        process_id: None,
+        process_name: None,
+        window_title: None,
+        window_handle: None,
+        focused_control_handle: None,
+        foreground_target: None,
+        focused_text_input: None,
+        is_elevated: None,
+        stop_continuity: None,
+        exe_path: None,
+    };
+    let id = rightkit_transcript_library::delivery::next_delivery_id(0);
+    Some(
+        rightkit_transcript_library::delivery::DeliveryRecord::new(
+            id,
+            text.to_string(),
+            rightkit_transcript_library::delivery::DeliveryOutcome::CopiedFallback {
+                reason: rightkit_transcript_library::delivery::CopyFallbackReason::NoTextField,
+            },
+            target,
+        )
+        .with_source(
+            rightkit_transcript_library::delivery::DeliverySource::FileTranscription { file_name },
+        ),
+    )
+}
+
 /// The request that stops the engine's file transcription started by `target_request_id`.
 fn file_transcription_cancel_frame(
     request_id: &str,
@@ -122,6 +272,8 @@ impl EngineRuntime {
         self.ensure_engine_ready()
     }
 
+    /// Never call this from a UI thread, and prefer [`crate::runtime::transcribe_file`]: this
+    /// method keeps the caller's runtime lock for the whole job, so dictation and Quit wait.
     pub fn transcribe_file(
         &mut self,
         path: std::path::PathBuf,
@@ -130,92 +282,23 @@ impl EngineRuntime {
     }
 
     /// [`Self::transcribe_file`] with the choice of a verbatim transcript (no text pipeline).
+    /// The same warning applies: it holds the runtime lock for the whole job.
     pub fn transcribe_file_options(
         &mut self,
         path: std::path::PathBuf,
         verbatim: bool,
     ) -> Result<rightkit_dictation_core::engine::FileTranscript, String> {
         self.ensure_engine_ready()?;
+        // No dictation starts while the caller holds the lock, so the limit follows the file.
         let timeout = sidecar_file_transcribe_timeout(&path);
-        let sidecar = &self.sidecar;
-        let request_id = format!("transcribe_file:{}", sidecar.supervisor.next_request_id());
-        let frame = engine_supervisor::build_request(
-            &request_id,
-            EngineSchemaName::FileTranscriptionRequest,
-            None,
-            Some(EnginePayload::FileTranscriptionRequest {
-                path: path.to_string_lossy().to_string(),
-                verbatim,
-            }),
-        );
-        let response = match self.sidecar_call_with_timeout(frame, timeout) {
-            Ok(response) => response,
-            Err(error) => {
-                // The wait ended (timeout or failure): tell the engine to drop the job instead
-                // of decoding for a caller that has gone.
-                self.cancel_sidecar_file_transcription(&request_id);
-                return Err(error);
-            }
-        };
-        let out = Self::file_transcript_from_frame(&response)?;
-        // Persist the result to history (source-tagged) so file transcriptions are
-        // recoverable like dictation. A history write failure must never fail
-        // the transcription the user is waiting on. Does NOT
-        // set last_delivery — a file transcript should not become the pill's "repaste
-        // last" target.
-        if !out.text.trim().is_empty() {
-            let file_name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "audio file".to_string());
-            let target = rightkit_transcript_library::delivery::TargetSnapshot {
-                process_id: None,
-                process_name: None,
-                window_title: None,
-                window_handle: None,
-                focused_control_handle: None,
-                foreground_target: None,
-                focused_text_input: None,
-                is_elevated: None,
-                stop_continuity: None,
-                exe_path: None,
-            };
-            let id = rightkit_transcript_library::delivery::next_delivery_id(0);
-            let record = rightkit_transcript_library::delivery::DeliveryRecord::new(
-                id,
-                out.text.clone(),
-                rightkit_transcript_library::delivery::DeliveryOutcome::CopiedFallback {
-                    reason: rightkit_transcript_library::delivery::CopyFallbackReason::NoTextField,
-                },
-                target,
-            )
-            .with_source(
-                rightkit_transcript_library::delivery::DeliverySource::FileTranscription {
-                    file_name,
-                },
-            );
+        let out = decode_file(&self.sidecar.supervisor, &path, verbatim, timeout)?;
+        // A history write failure must never fail the transcription the user is waiting on.
+        if let Some(record) = file_history_record(&path, &out.text) {
             if let Err(err) = self.push_history_record(record) {
                 crate::telemetry::log_message("file_transcribe_history", &err);
             }
         }
         Ok(out)
-    }
-
-    /// Ask the running engine to stop the file transcription started by `target_request_id`.
-    /// Best effort: never spawns an engine, and a failed cancel only costs the engine's own
-    /// stall timeout.
-    fn cancel_sidecar_file_transcription(&self, target_request_id: &str) {
-        let supervisor = &self.sidecar.supervisor;
-        if !supervisor.is_running() {
-            return;
-        }
-        let frame = file_transcription_cancel_frame(
-            &format!("cancel_file:{}", supervisor.next_request_id()),
-            target_request_id,
-        );
-        if let Err(error) = supervisor.call(&frame, FILE_CANCEL_TIMEOUT) {
-            crate::telemetry::log_message("file_transcribe_cancel", &error);
-        }
     }
 
     /// Append a record to history WITHOUT touching `last_delivery` (used for file
@@ -471,9 +554,19 @@ impl EngineRuntime {
             .map_err(|err| err.to_string())
     }
 
+    pub fn count_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
+        Ok(self.own_history_ids_before(cutoff_ms)?.len())
+    }
+
     pub fn prune_history_before(&mut self, cutoff_ms: u64) -> Result<usize, String> {
+        let expired_ids = self.own_history_ids_before(cutoff_ms)?;
+        self.delete_ids_and_resync(expired_ids)
+    }
+
+    /// Rows older than the cutoff that this device may delete.
+    fn own_history_ids_before(&mut self, cutoff_ms: u64) -> Result<Vec<String>, String> {
         self.ensure_history_loaded()?;
-        let deleted_ids = self
+        Ok(self
             .all_history_records()?
             .iter()
             .filter(|record| record.delivered_at_ms < cutoff_ms)
@@ -482,8 +575,7 @@ impl EngineRuntime {
                     .contains(&rightkit_transcript_library::history::record_origin(record))
             })
             .map(|record| record.delivery_id.clone())
-            .collect::<Vec<_>>();
-        self.delete_ids_and_resync(deleted_ids)
+            .collect())
     }
 
     pub fn update_history_item(

@@ -54,3 +54,34 @@ export async function undoRunFiles(
   }
   return { status: "done", reverted, failed };
 }
+
+export interface UndoRunNoticeWording {
+  unavailable: string;
+  nothing: string;
+  reverted: (reverted: number) => string;
+  partly: (reverted: number, failed: number) => string;
+}
+
+/** What to tell the user after an undo, and how serious it is. */
+export function undoRunNotice(
+  outcome: UndoRunFilesOutcome,
+  wording: UndoRunNoticeWording,
+): { message: string; tone: "error" | "info" | "success" } {
+  if (outcome.status === "unavailable") return { message: wording.unavailable, tone: "error" };
+  if (outcome.status === "nothing") return { message: wording.nothing, tone: "info" };
+  return outcome.failed === 0
+    ? { message: wording.reverted(outcome.reverted), tone: "success" }
+    : { message: wording.partly(outcome.reverted, outcome.failed), tone: "error" };
+}
+
+/** Undo those files and tell the user what happened, through the host's notifier. */
+export async function reportUndoRunFiles(
+  config: Parameters<typeof undoRunFiles>[0],
+  workspaceRoot: Parameters<typeof undoRunFiles>[1],
+  files: Parameters<typeof undoRunFiles>[2],
+  wording: UndoRunNoticeWording,
+  notify: (message: string, tone: "error" | "info" | "success") => void,
+): Promise<void> {
+  const notice = undoRunNotice(await undoRunFiles(config, workspaceRoot, files), wording);
+  notify(notice.message, notice.tone);
+}

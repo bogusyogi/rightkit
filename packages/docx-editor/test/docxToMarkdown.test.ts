@@ -41,4 +41,28 @@ describe("docxModelToMarkdown", () => {
   it("returns a single newline for an empty document", () => {
     expect(docxModelToMarkdown(model([]))).toBe("\n");
   });
+
+  it("escapes a bar in a cell once", () => {
+    const cell = (...content: unknown[]) => ({ content: [para(content)] });
+    const md = docxModelToMarkdown(
+      model([{ type: "table", rows: [{ cells: [cell(run("a|b")), cell({ type: "hyperlink", href: "https://example.com/?q=a|b", children: [run("site")] })] }] }]),
+    );
+    expect(md).toContain("| a\\|b | [site](https://example.com/?q=a%7Cb) |");
+  });
+
+  it("keeps the text of fields, content controls, moved text and formulas", () => {
+    const md = docxModelToMarkdown(
+      model([
+        para([
+          { type: "simpleField", content: [run("one ")] },
+          { type: "complexField", fieldCode: [run("PAGE")], fieldResult: [run("two ")] },
+          { type: "inlineSdt", content: [run("three "), { type: "mathEquation", plainText: "x+y " }] },
+          { type: "moveTo", content: [run("four")] },
+          { type: "moveFrom", content: [run("gone")] },
+          { type: "deletion", content: [run("gone")] },
+        ]),
+      ]),
+    );
+    expect(md).toBe("one two three x+y four\n");
+  });
 });

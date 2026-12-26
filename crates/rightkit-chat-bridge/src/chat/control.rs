@@ -421,7 +421,14 @@ fn settle(store: &Store, id: &str) -> bool {
 pub fn settle_unkept(store: &Store, request: &Request) {
     if !settle(store, &request.id) {
         let value = json!({"op": request.op, "args": request.args});
-        keep_dropped(store, &value);
+        if !keep_dropped(store, &value) {
+            // `reply` removes the claim, so nothing tries this one again.
+            super::sendlog::event(
+                rightkit_logs::Level::Warn,
+                "chat.request.dropped_unkept",
+                json!({}),
+            );
+        }
     }
 }
 
@@ -572,8 +579,10 @@ fn claim_into(store: &Store, out: &mut Vec<(Request, ClaimGuard)>) -> io::Result
         if safe
             && !fresh
             && let Some(value) = &value
+            && !keep_dropped(store, value)
         {
-            keep_dropped(store, value);
+            // Left claimed: `recover_stale_claims` tries again.
+            continue;
         }
         let Some(value) = value.filter(|_| safe && fresh) else {
             let _ = fs::remove_file(&claim);
@@ -619,21 +628,22 @@ pub fn reply(store: &Store, id: &str, value: &Value) {
 
 /// A request dropped unanswered (it expired while the hub was stopped or behind): a delivery's
 /// message is kept in its chat's inbox, once (`chat::keep_unanswered`), since its sender may
-/// have been told the hub had it. Nothing is kept while Chat is off.
-fn keep_dropped(store: &Store, value: &Value) {
+/// have been told the hub had it. Nothing is kept while Chat is off. False when the message
+/// could not be kept, so its request must stay.
+fn keep_dropped(store: &Store, value: &Value) -> bool {
     if value["op"] != "deliver" || !store.chat_enabled() {
-        return;
+        return true;
     }
     let Some(session) = value["args"]["session"].as_str().filter(|s| !s.is_empty()) else {
-        return;
+        return true;
     };
     let Some(env) = value["args"]["envelope"]
         .as_str()
         .and_then(|text| super::links::decode_envelope_local(text).ok())
     else {
-        return;
+        return true;
     };
-    super::keep_unanswered(store, session, &env);
+    super::keep_unanswered(store, session, &env)
 }
 
 fn older_than(path: &Path, limit: Duration) -> bool {
@@ -677,8 +687,23 @@ pub fn recover_stale_claims(store: &Store) {
                 .and_then(|v| v["ts"].as_u64())
                 .is_none_or(|ts| now_ms().saturating_sub(ts) >= REQUEST_TTL_MS);
             if answered || expired {
-                if !answered && let Some(value) = &value {
-                    keep_dropped(store, value);
+                if !answered
+                    && let Some(value) = &value
+                    && !keep_dropped(store, value)
+                {
+                    static LOGGED: std::sync::Once = std::sync::Once::new();
+                    LOGGED.call_once(|| {
+                        super::sendlog::event(
+                            rightkit_logs::Level::Warn,
+                            "chat.request.unkept",
+                            json!({}),
+                        );
+                    });
+                    // Kept for another try, a claim's age (`CLAIM_STALE`) from now.
+                    if let Ok(opened) = fs::OpenOptions::new().write(true).open(&path) {
+                        let _ = opened.set_modified(SystemTime::now());
+                    }
+                    continue;
                 }
                 let _ = fs::remove_file(&path);
             } else {

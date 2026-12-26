@@ -234,10 +234,12 @@ impl Tool for ViewImageTool {
         // Return a structured image content block. The [image-block] prefix is a
         // convention the Tauri transcript renderer detects to render inline <img>
         // instead of showing the raw data URL.
+        let data_url = format!("data:{mime};base64,{encoded}");
         ToolResult::ok(format!(
-            "[image-block]\npath: {}\nsize: {size} bytes\nmime: {mime}\ndimensions: {dimensions}\ndata_url: data:{mime};base64,{encoded}",
+            "[image-block]\npath: {}\nsize: {size} bytes\nmime: {mime}\ndimensions: {dimensions}\ndata_url: {data_url}",
             path.display(),
         ))
+        .with_image(data_url)
     }
 }
 

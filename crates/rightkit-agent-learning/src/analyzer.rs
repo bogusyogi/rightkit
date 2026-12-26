@@ -59,14 +59,7 @@ impl DailyAnalyzer {
 
         let mut error_counts: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
-        let frustration_phrases = [
-            "not working",
-            "still broken",
-            "wrong again",
-            "failed",
-            "error",
-            "crash",
-        ];
+        let frustration_phrases = ["not working", "still broken", "wrong again"];
 
         for session in sessions {
             // Count errors and failures.
@@ -80,15 +73,16 @@ impl DailyAnalyzer {
                 *error_counts.entry(error.clone()).or_insert(0) += 1;
             }
 
-            // Check for frustration signals in session summary or errors.
+            // Frustration is what the person said while steering. Tool errors are not.
             let has_frustration = session
-                .errors
+                .notable_decisions
                 .iter()
-                .chain(session.notable_decisions.iter())
-                .any(|text| {
+                .filter_map(|text| text.strip_prefix("human steering:"))
+                .any(|said| {
+                    let said = said.to_lowercase();
                     frustration_phrases
                         .iter()
-                        .any(|phrase| text.to_lowercase().contains(phrase))
+                        .any(|phrase| said.contains(phrase))
                 });
 
             // Surface review candidates based on failure/error patterns.
@@ -136,5 +130,38 @@ impl DailyAnalyzer {
         report.repeated_failures = repeated;
 
         report
+    }
+}
+
+#[cfg(test)]
+mod frustration_tests {
+    use super::*;
+
+    struct One(SessionSummary);
+
+    impl AnalyzerSource for One {
+        fn recent_sessions(&self) -> Vec<SessionSummary> {
+            vec![self.0.clone()]
+        }
+    }
+
+    fn flagged(errors: &[&str], decisions: &[&str]) -> usize {
+        let session = SessionSummary {
+            session_id: "s".into(),
+            tool_calls: 1,
+            errors: errors.iter().map(|text| text.to_string()).collect(),
+            succeeded: true,
+            notable_decisions: decisions.iter().map(|text| text.to_string()).collect(),
+        };
+        DailyAnalyzer::new()
+            .analyze(&One(session))
+            .review_candidates
+            .len()
+    }
+
+    #[test]
+    fn a_tool_error_is_not_the_persons_frustration() {
+        assert_eq!(flagged(&["error: build failed"], &[]), 0);
+        assert_eq!(flagged(&[], &["human steering: it is still broken"]), 1);
     }
 }

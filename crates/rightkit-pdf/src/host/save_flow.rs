@@ -468,7 +468,8 @@ pub fn prepare_redact_save(
 ) -> Result<StagedToolSave<crate::redact::RedactReport>, ToolFailure> {
     let (bytes, actual) = source.read_current()?;
     let outcome = super::redact_apply::apply(&bytes, areas)?;
-    super::redact_apply::verify_saved(&outcome.bytes, areas)?;
+    super::redact_apply::verify_saved_against(&outcome.bytes, areas, &outcome.removed_text)?;
+    super::redact_apply::remember(&outcome.bytes, outcome.removed_text);
     let report = outcome.report;
     let meta = stage_prepared_save_against_base(
         store,
@@ -486,13 +487,22 @@ pub fn prepare_redact_save(
     Ok(StagedToolSave::new(meta, report))
 }
 
-/// Reads a saved file back and checks that no content remains under any area.
+/// Reads a saved file back and checks that no content remains under any area, and nowhere the
+/// removed text. A file that is not the candidate of a redaction prepared by this process cannot be
+/// checked and is refused.
 #[cfg(feature = "redact")]
 pub fn verify_redacted_file(
     read_path: &Path,
     areas: &[super::redact_apply::RedactAreaInput],
 ) -> Result<(), ToolFailure> {
-    super::redact_apply::verify_saved(&read(read_path)?, areas)?;
+    let bytes = read(read_path)?;
+    let removed_text = super::redact_apply::removed_from(&bytes).ok_or(
+        crate::redact::RedactError::VerificationFailed {
+            page: areas.first().map_or(1, |area| area.page),
+            what: "the removed text of this file is not held, so it cannot be checked",
+        },
+    )?;
+    super::redact_apply::verify_saved_against(&bytes, areas, &removed_text)?;
     Ok(())
 }
 
@@ -526,6 +536,13 @@ pub trait SaveHost {
     fn read_source(&self, source_path: &str) -> Result<Vec<u8>, PdfEditError>;
     /// Replaces the file at `path` atomically. `false` when nothing was saved.
     fn write(&self, path: &str, bytes: &[u8]) -> bool;
+    /// A save over the source: [`write`](Self::write), refused when the file at `path` no longer
+    /// has `expected_sha256`. A host that can compare at the moment of replacing overrides this;
+    /// by default only the check made before the write applies.
+    fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
+        let _ = expected_sha256;
+        self.write(path, bytes)
+    }
     /// Called after a successful write.
     fn written(&self, path: &Path);
 }
@@ -551,19 +568,38 @@ pub fn commit_save(
             return Err(PdfEditError::WriteConflict);
         }
     }
+    // The source is read only for a save onto it, and its digest was then found unchanged.
+    let mut replaced: Option<String> = None;
     let (source_path, candidate_bytes, result) = resolve_commit_with(
         store,
         token,
         target_path,
         crate::commit::same_file,
-        |source_path| host.read_source(source_path),
+        |source_path| {
+            let bytes = host.read_source(source_path)?;
+            replaced = Some(document_sha256(&bytes));
+            Ok(bytes)
+        },
     )?;
 
     let write_path = host
         .authorize_write(&result.target_path)
         .ok_or(PdfEditError::WriteConflict)?;
-    if !host.write(&write_path, &candidate_bytes) {
-        return Err(PdfEditError::VerificationFailed);
+    let written = match replaced.as_deref() {
+        Some(expected) => host.write_over(&write_path, &candidate_bytes, expected),
+        None => host.write(&write_path, &candidate_bytes),
+    };
+    if !written {
+        // A save over the source is also refused when the file no longer holds what was read.
+        let changed = replaced.as_deref().is_some_and(|expected| {
+            host.read_source(&source_path)
+                .is_ok_and(|now| document_sha256(&now) != expected)
+        });
+        return Err(if changed {
+            PdfEditError::ChangedElsewhere
+        } else {
+            PdfEditError::VerificationFailed
+        });
     }
     host.written(Path::new(&write_path));
     store.invalidate_source(&source_path);
@@ -615,6 +651,7 @@ mod tests {
         root: PathBuf,
         written: RefCell<Vec<PathBuf>>,
         fail_write: bool,
+        changed_elsewhere: bool,
     }
 
     impl SaveHost for Host {
@@ -628,6 +665,13 @@ mod tests {
         }
         fn write(&self, path: &str, bytes: &[u8]) -> bool {
             !self.fail_write && std::fs::write(path, bytes).is_ok()
+        }
+        fn write_over(&self, path: &str, bytes: &[u8], expected_sha256: &str) -> bool {
+            if self.changed_elsewhere {
+                std::fs::write(path, b"theirs").expect("another program writes");
+            }
+            std::fs::read(path).is_ok_and(|now| document_sha256(&now) == expected_sha256)
+                && self.write(path, bytes)
         }
         fn written(&self, path: &Path) {
             self.written.borrow_mut().push(path.to_path_buf());
@@ -655,6 +699,7 @@ mod tests {
                     root,
                     written: RefCell::new(Vec::new()),
                     fail_write: false,
+                    changed_elsewhere: false,
                 },
                 source,
                 original,
@@ -795,6 +840,25 @@ mod tests {
         assert_eq!(
             std::fs::read(&fixture.source).expect("read back"),
             fixture.original
+        );
+    }
+
+    #[test]
+    fn a_save_over_the_source_keeps_a_change_made_during_the_write() {
+        let mut fixture = Fixture::new("changed-elsewhere");
+        let store = PdfSaveTokenStore::default();
+        let staged = fixture.stage(&store);
+        fixture.host.changed_elsewhere = true;
+        let refusal =
+            commit_save(&store, &staged.token, None, &fixture.host, &silent).expect_err("refused");
+        assert_eq!(refusal.code(), "write_conflict");
+        assert_eq!(
+            refusal.to_string(),
+            "the file was changed by another program"
+        );
+        assert_eq!(
+            std::fs::read(&fixture.source).expect("read back"),
+            b"theirs"
         );
     }
 

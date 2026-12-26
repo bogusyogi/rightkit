@@ -3,7 +3,7 @@ use super::*;
 #[allow(unused_imports)]
 use super::{delivery_history::*, engine::*, engine_impl::*, engine_support::*};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn selected_text_matches_live(expected: Option<&str>, live: Option<&str>) -> bool {
     let Some(expected) = expected.map(str::trim).filter(|text| !text.is_empty()) else {
         return false;
@@ -64,7 +64,8 @@ pub(crate) struct FinalizeCapture {
     /// mirroring `send_enter`/`pending_send_enter`). Phase 2 runs ASR and L0
     /// local polish to completion exactly like a normal Stop, but skips the
     /// cloud L1/L2/L3 polish and ai-transform (prompt/summarize) lanes so a
-    /// cancelled utterance's text is never sent to the cloud.
+    /// cancelled utterance's text is never sent to the cloud. The words go to
+    /// history as spoken: no command, keystroke or selection read runs.
     /// Named `local_only_stop` (not `local_only`) to avoid colliding with
     /// the unrelated local `local_only` STRING binding phase 2 already uses
     /// for the deterministic L0-polished text (see `finalize_phase2_process`).
@@ -395,7 +396,12 @@ pub(crate) fn finalize_unlocked_typed(
             // `ipc/dispatch.rs`).
             let _ = rt.begin_stop(session_id, send_enter, false);
         }
-        rt.finalize_phase1_capture_typed(session_id, result, audio_secs, standalone_action)
+        let phase1 =
+            rt.finalize_phase1_capture_typed(session_id, result, audio_secs, standalone_action);
+        if matches!(phase1, FinalizePhase1::Done(_)) {
+            rt.unsent_final = Some(session_id.to_string());
+        }
+        phase1
     };
     let (capture, generation) = match phase1 {
         FinalizePhase1::Done(result) => return result,
@@ -408,6 +414,8 @@ pub(crate) fn finalize_unlocked_typed(
     let is_current = move || check_runtime.lock().sequence_matches(generation);
     let commit = finalize_phase2_process(capture, &is_current)?;
     let mut rt = runtime.lock();
+    // Same lock as the commit: a yielding host never sees the session ended with nothing owed.
+    rt.unsent_final = Some(session_id.to_string());
     Ok(rt.finalize_phase3_commit(session_id, generation, commit))
 }
 
@@ -631,8 +639,9 @@ pub(crate) fn finalize_phase2_process(
     // dictation here — one source of truth (catalog command, app launch, or
     // macOS shortcut), so the two can't drift. KWS owns zephyr stop/send/cancel;
     // matching final-ASR phrases remain dictation here.
+    let standalone_action = standalone_action.filter(|_| !local_only_stop);
     let auto_fired_standalone = standalone_action.is_some();
-    if !auto_fired_standalone {
+    if !local_only_stop && !auto_fired_standalone {
         if let Some(commit) = chain_commit(
             &session_id,
             &transcript,
@@ -648,6 +657,9 @@ pub(crate) fn finalize_phase2_process(
         // `classify_tapped` runs the classifier `classify_action` wraps; the match below is
         // `classify_action`'s own mapping, so the value is unchanged.
         use crate::command_classify::CommandClassification;
+        if local_only_stop {
+            return None;
+        }
         match crate::command_classify::classify_tapped(
             &transcript,
             crate::settings::is_pro(),
@@ -821,7 +833,7 @@ pub(crate) fn finalize_phase2_process(
     // fresh stop-time UIA/AX capture so the selection—not the command word—
     // becomes the L2/L3 source and the active selection receives the paste.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let selected_transform_from_ax = if ai_transform.is_none() {
+    let selected_transform_from_ax = if !local_only_stop && ai_transform.is_none() {
         captured_field
             .as_ref()
             .and_then(|field| {
@@ -887,7 +899,8 @@ pub(crate) fn finalize_phase2_process(
     // a clipboard-preserving synthetic Ctrl+C. Runs in the UNLOCKED phase 2,
     // so the fetch's ~300ms worst-case poll never holds the runtime mutex.
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    if !selected_transform_from_ax
+    if !local_only_stop
+        && !selected_transform_from_ax
         && ai_transform.is_none()
         && rightkit_text_polish::text_pipeline::is_bare_summarize_trigger(&transcript)
     {
@@ -1267,8 +1280,17 @@ mod last_delivery_capture_tests {
     }
 
     fn capture_for(runtime: &mut EngineRuntime, transcript: &str) -> FinalizeCapture {
+        capture_stopped(runtime, transcript, false)
+    }
+
+    fn capture_stopped(
+        runtime: &mut EngineRuntime,
+        transcript: &str,
+        local_only: bool,
+    ) -> FinalizeCapture {
+        crate::test_support::data_root();
         runtime.begin_recording("s1", None, None).unwrap();
-        runtime.begin_stop("s1", false, false).unwrap();
+        runtime.begin_stop("s1", false, local_only).unwrap();
         let result = Ok(crate::worker::FinalTranscript {
             text: transcript.to_string(),
             tokens: Vec::new(),
@@ -1300,6 +1322,28 @@ mod last_delivery_capture_tests {
         let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
         let capture = capture_for(&mut runtime, "delete that");
         assert_eq!(capture.last_delivery_text, None);
+    }
+
+    /// A cancel and a lost microphone end this way: the words are kept, never carried out.
+    #[test]
+    fn a_stop_that_ends_in_history_keeps_a_command_as_words() {
+        let mut runtime = EngineRuntime::new(std::path::PathBuf::from("."));
+        let mut capture = capture_stopped(&mut runtime, "uppercase that", true);
+        capture.standalone_action = Some(
+            rightkit_voice_commands::command::CommandAction::LastPasteTransform {
+                transform: "upper".to_string(),
+            },
+        );
+        let commit = finalize_phase2_process(capture, &|| true).unwrap();
+        match commit.outcome {
+            FinalizeOutcome::Transcript {
+                text, cancelled, ..
+            } => {
+                assert!(cancelled);
+                assert!(text.to_lowercase().contains("uppercase that"), "{text}");
+            }
+            other => panic!("expected the words, got {other:?}"),
+        }
     }
 }
 

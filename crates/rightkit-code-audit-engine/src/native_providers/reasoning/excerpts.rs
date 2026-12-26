@@ -164,6 +164,41 @@ fn language_for(path: &str) -> &'static str {
     }
 }
 
+/// The span of the value that starts at `from`: the inside of a quoted text, whatever signs it
+/// holds, or an unquoted long opaque token. Short texts and code are not values.
+fn secret_value(line: &str, from: usize) -> Option<(usize, usize)> {
+    let rest = line.get(from..)?;
+    let start = from + (rest.len() - rest.trim_start().len());
+    let value = &line[start..];
+    if let Some(quote) = value
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))
+    {
+        let mut escaped = false;
+        for (at, c) in value.char_indices().skip(1) {
+            if c == quote && !escaped {
+                // At least four characters inside the quotes.
+                return (at > 4).then_some((start + 1, start + at));
+            }
+            escaped = c == '\\' && !escaped;
+        }
+        // A quote left open: the rest of the line belongs to it.
+        return (value.len() > 4).then_some((start + 1, line.len()));
+    }
+    let end = value
+        .find(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ';' | '{' | '}' | '[' | ']' | '(' | ')')
+        })
+        .unwrap_or(value.len());
+    let token = &value[..end];
+    let opaque = token.len() >= 16
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '='));
+    opaque.then_some((start, start + end))
+}
+
 /// Redacts secret-shaped tokens on one line: `KEY = "..."`/`KEY: "..."`
 /// assignments whose value looks like a long opaque token, plus a few
 /// well-known key-material markers. Conservative and line-local by design
@@ -194,7 +229,6 @@ pub(crate) fn redact_secrets(line: &str) -> (String, bool) {
         "AIza",
     ];
 
-    let lower = line.to_ascii_lowercase();
     let mut redacted = false;
     let mut out = line.to_string();
 
@@ -206,35 +240,34 @@ pub(crate) fn redact_secrets(line: &str) -> (String, bool) {
         return (out, true);
     }
 
-    // Try the first `=` (assignment, covers typed declarations such as
-    // `NAME: &str = "..."`) and the first `:` (key/value forms).
-    for separator in ['=', ':'] {
-        let Some(equals) = line.find(separator) else {
+    // Every `=` and `:` of the line: the name is what stands before it since the last boundary,
+    // the value what follows. Spans are found first and replaced from the end.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (at, sign) in line.match_indices(['=', ':']) {
+        // `auth::Validator` is a path, not a name and its value.
+        if sign == ":" && (line[..at].ends_with(':') || line[at + 1..].starts_with(':')) {
             continue;
-        };
-        let (name, rest) = line.split_at(equals);
-        let name_lower = name.to_ascii_lowercase();
-        let looks_like_secret_name = SECRET_NAME_HINTS
-            .iter()
-            .any(|hint| name_lower.contains(hint));
-        let value = &rest[1..];
-        // Strip quoting and JSON/array punctuation around the value so
-        // `{ "api_key": "…" }` and `key = "…",` are both recognised, and
-        // accept the base64 alphabet (`+`, `=`) as opaque token characters.
-        let value_trimmed = value.trim_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ';' | ',' | '{' | '}' | '[' | ']')
-        });
-        let looks_like_opaque_value = value_trimmed.len() >= 16
-            && value_trimmed.chars().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '=')
-            });
-        if looks_like_secret_name && looks_like_opaque_value {
-            out = format!("{name}={}", "[REDACTED]");
-            redacted = true;
-            break;
+        }
+        let start = line[..at]
+            .rfind(['{', ',', ';', '(', ')'])
+            .map_or(0, |boundary| boundary + 1);
+        let name = line[start..at].to_ascii_lowercase();
+        if !SECRET_NAME_HINTS.iter().any(|hint| name.contains(hint)) {
+            continue;
+        }
+        if let Some(span) = secret_value(line, at + 1) {
+            spans.push(span);
         }
     }
-    let _ = lower;
+    spans.sort_unstable();
+    let mut limit = line.len();
+    for (from, to) in spans.into_iter().rev() {
+        if to <= limit {
+            out.replace_range(from..to, "[REDACTED]");
+            limit = from;
+            redacted = true;
+        }
+    }
     (out, redacted)
 }
 
@@ -1584,6 +1617,7 @@ pub(crate) fn partition_review_set_with_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::tests::writable;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1621,12 +1655,6 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(full, content).unwrap();
-    }
-
-    fn writable(path: &Path) {
-        let mut permissions = fs::metadata(path).unwrap().permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(path, permissions).unwrap();
     }
 
     #[test]
@@ -2315,5 +2343,31 @@ mod tests {
         );
         assert_eq!(partition.parts[0].paths, vec!["a/x.rs", "b/x.rs"]);
         assert_eq!(partition.parts[0].excerpts.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod every_pair_tests {
+    use super::redact_secrets;
+
+    #[test]
+    fn every_name_and_value_of_a_line_is_looked_at() {
+        // Built at run time so secret scanners do not flag test data.
+        let value = ["abc", "d3f!@#", "ghij", "klmnop"].concat();
+        for line in [
+            format!(r#"{{"user":"x","password":"{value}"}}"#),
+            format!(r#"let u = load(); let password = "{value}";"#),
+            format!(r#"let password: &str = "{value}";"#),
+        ] {
+            let (out, redacted) = redact_secrets(&line);
+            assert!(redacted, "{line}");
+            assert!(!out.contains(&value), "{out}");
+        }
+        for plain in [
+            "let token = next_token(&mut input);",
+            r#"{"user":"somebody"}"#,
+        ] {
+            assert_eq!(redact_secrets(plain), (plain.to_string(), false));
+        }
     }
 }

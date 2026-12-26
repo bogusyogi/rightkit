@@ -52,6 +52,45 @@ pub(crate) fn require_https(
     })
 }
 
+/// A `Host` header replaces the name the server reads, so a caller's own must name the URL
+/// that was judged, on every hop: `host:port`, or `host` alone when the URL writes no port.
+/// Nothing is sent otherwise.
+pub(crate) fn require_same_host(
+    headers: &[(String, String)],
+    url: &Url,
+) -> Result<(), crate::error::HttpError> {
+    let host = url.host_str().unwrap_or("");
+    let judged = host.strip_suffix('.').unwrap_or(host);
+    let same = |value: &str| {
+        let value = value.trim_matches(|c| c == ' ' || c == '\t');
+        let (name, port) = match value.rsplit_once(':') {
+            // `[::1]` holds colons and no port.
+            Some((name, port)) if !port.ends_with(']') => (name, Some(port)),
+            _ => (value, None),
+        };
+        let name = name.strip_suffix('.').unwrap_or(name);
+        name.eq_ignore_ascii_case(judged)
+            && match port {
+                Some(port) => url
+                    .port_or_known_default()
+                    .is_some_and(|judged| port == judged.to_string()),
+                None => url.port().is_none(),
+            }
+    };
+    if headers
+        .iter()
+        .all(|(name, value)| !name.eq_ignore_ascii_case("host") || same(value))
+    {
+        return Ok(());
+    }
+    Err(crate::error::HttpError::AddressDenied {
+        host: host.to_string(),
+        addr: None,
+        class: None,
+        reason: "the Host header names another host or port than the URL".to_string(),
+    })
+}
+
 pub(crate) fn is_redirect_status(status: u16) -> bool {
     (300..400).contains(&status) && status != 304
 }

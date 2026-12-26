@@ -55,6 +55,8 @@ pub mod ladder;
 pub mod minimize;
 #[cfg(feature = "phone")]
 pub mod phone;
+#[cfg(any(test, feature = "render-qa"))]
+mod project_paths;
 pub mod qa;
 mod record;
 #[cfg(feature = "render-qa")]
