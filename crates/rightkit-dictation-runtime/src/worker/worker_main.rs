@@ -238,12 +238,59 @@ fn drain_capture_final(cap: &mut WorkerCapture, _cut: &CaptureCut) -> Result<Fin
     cap.read_f32(usize::MAX).map(FinalClip::Tail)
 }
 
+/// A timed recording closes its native epoch. A resident recording reads from the
+/// streaming resampler alone, then pauses the same stream for the next session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CapturePolicy {
+    Timed,
+    Resident,
+}
+
+impl CapturePolicy {
+    pub(super) fn current() -> Self {
+        if crate::resident_capture() {
+            Self::Resident
+        } else {
+            Self::Timed
+        }
+    }
+
+    pub(super) fn needs_epoch(self, attempt: Option<u64>) -> bool {
+        self == Self::Timed && attempt.is_some()
+    }
+
+    fn retire_after_session(self, attempt: Option<u64>) -> bool {
+        self.needs_epoch(attempt)
+    }
+
+    fn early_resume(self) -> bool {
+        self == Self::Timed
+    }
+}
+
+/// Translate only a valid release age into the resident stream's monotonic timeline.
+/// This is a streaming sample ceiling, never a claim of sample-exact native provenance.
+fn resident_release_instant(edge: rightkit_audio::capture::CaptureEdge) -> Result<Instant, String> {
+    use rightkit_audio::capture::capture_edge_now;
+    let received = Instant::now();
+    let now = capture_edge_now().map_err(|err| err.to_string())?;
+    if edge.version != now.version || edge.clock != now.clock || edge.nanos >= 1_000_000_000 {
+        return Err("invalid resident capture edge".into());
+    }
+    Duration::new(now.seconds, now.nanos)
+        .checked_sub(Duration::new(edge.seconds, edge.nanos))
+        .and_then(|age| received.checked_sub(age))
+        .ok_or_else(|| "resident release outside the capture clock".into())
+}
+
 impl Worker {
     fn run(&mut self) {
         loop {
             // Previous lifecycle has consumed its samples & metrics. A precise epoch cannot
             // safely resume through CPAL: retire only that stream before the next command.
-            if self.session.is_none() && self.session_attempt.take().is_some() {
+            if self.session.is_none()
+                && CapturePolicy::current().retire_after_session(self.session_attempt.take())
+            {
                 self.capture.stream = None;
                 self.capture.cancel_warmup();
                 self.reopen_retired_capture = true;
@@ -332,6 +379,26 @@ impl Worker {
     /// `session_seal_failed`, no cut is applied, the stop finalizes the buffer as it is) or when
     /// there is no session.
     fn seal_session(&mut self, release: CaptureRelease) -> bool {
+        // Resident streams do not own a native epoch. Apply the ordinary streaming
+        // release limit, including zero samples if the press ended before resume.
+        let release = match (CapturePolicy::current(), release) {
+            (CapturePolicy::Resident, CaptureRelease::Exact(edge)) => {
+                if self.session_sealed {
+                    return matches!(
+                        self.session_seal_provenance,
+                        Some(CaptureRelease::Legacy(_))
+                    );
+                }
+                if self.session_seal_failed || self.session.is_none() {
+                    return false;
+                }
+                match edge.and_then(resident_release_instant) {
+                    Ok(instant) => CaptureRelease::Legacy(instant),
+                    Err(error) => return self.keep_unsealed(error),
+                }
+            }
+            (_, release) => release,
+        };
         if let CaptureRelease::Exact(edge) = release {
             if self.session_sealed {
                 if self.session_seal_provenance.as_ref()
@@ -789,7 +856,8 @@ impl Worker {
                 // Idle stream only: a recording, wake listening or a suspended mic already owns
                 // (or forbids) delivery, and the capture device ignores a warm-up it cannot
                 // adopt or whose attempt is already closed.
-                if self.session.is_none()
+                if CapturePolicy::current().early_resume()
+                    && self.session.is_none()
                     && !self.wake.is_active()
                     && !self.windows_lifecycle.suspended
                 {
@@ -1160,5 +1228,35 @@ impl Worker {
                 self.wake.fail_recovery(&self.asr_executor);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn resident_manual_capture_keeps_the_stream_and_uses_only_the_streaming_buffer() {
+        let policy = CapturePolicy::Resident;
+        assert!(!policy.needs_epoch(Some(1)));
+        assert!(!policy.retire_after_session(Some(1)));
+        assert!(!policy.early_resume());
+        assert!(CapturePolicy::Timed.needs_epoch(Some(1)));
+        assert!(CapturePolicy::Timed.retire_after_session(Some(1)));
+        assert!(!CapturePolicy::Timed.retire_after_session(None));
+    }
+
+    #[test]
+    fn a_resident_release_keeps_its_age_and_rejects_invalid_clocks() {
+        let mut edge = rightkit_audio::capture::capture_edge_now().unwrap();
+        let after = Instant::now();
+        assert!(resident_release_instant(edge).unwrap() <= after + Duration::from_millis(1));
+        edge.nanos = 1_000_000_000;
+        assert!(resident_release_instant(edge).is_err());
+        edge.nanos = 0;
+        edge.seconds = u64::MAX;
+        assert!(resident_release_instant(edge).is_err());
+        edge.version = 0;
+        assert!(resident_release_instant(edge).is_err());
     }
 }

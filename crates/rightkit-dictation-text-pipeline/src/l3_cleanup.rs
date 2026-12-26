@@ -17,6 +17,18 @@ mod state;
 mod transport;
 mod wire;
 
+static PLATFORM_POLISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Select the desktop's two-model dictation policy during host setup, before
+/// processing requests. Consent, eligibility and the provider remain unchanged.
+pub fn use_platform_polish() {
+    PLATFORM_POLISH.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn platform_polish() -> bool {
+    PLATFORM_POLISH.load(std::sync::atomic::Ordering::Acquire)
+}
+
 // Public API.
 pub use lanes::{
     app_polish_outcome, app_polish_outcome_with_receipts, cleanup_enabled, prompt_polish_outcome,

@@ -9,9 +9,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, MutexGuard};
 
-use super::prompts::{
-    is_app_prompt_version, PROMPT_POLISH_VERSION, PROMPT_VERSION, SUMMARY_PROMPT_VERSION,
-};
+use super::prompts::{is_app_prompt_version, PROMPT_POLISH_VERSION, SUMMARY_PROMPT_VERSION};
 use super::state::{
     Circuit, CleanupHealth, Provider, ProviderSpec, ATTEMPTS, CIRCUIT, CIRCUIT_OPENS, FAILURES,
     LOCAL_FALLBACKS, SKIPS, SUCCESSES,
@@ -44,7 +42,36 @@ pub(crate) fn provider_timeout_for_budget(total: Duration) -> Duration {
     total / 2
 }
 
-/// Hard wall-clock ceiling for the whole cloud lane of one L1 dictation polish:
+/// Desktop budgets for a primary and a same-provider backup. Windows gives
+/// the backup a full attempt even when the first call consumed most of the time.
+pub(crate) fn platform_timeouts(input: &str, windows: bool) -> (Duration, Duration) {
+    if windows {
+        let millis = (1_500 + 2 * input.chars().count() as u64).min(8_000);
+        let total = Duration::from_millis(millis);
+        (total, total.mul_f32(0.67).max(Duration::from_millis(1_500)))
+    } else {
+        let total = total_timeout_for_input(input);
+        (total, provider_timeout_for_budget(total))
+    }
+}
+
+pub(crate) fn platform_attempt_budget(
+    remaining: Duration,
+    attempts_left: usize,
+    cap: Duration,
+    windows: bool,
+) -> Duration {
+    if !windows {
+        return fair_attempt_budget(remaining, attempts_left, cap);
+    }
+    if attempts_left == 1 {
+        cap
+    } else {
+        remaining.min(cap)
+    }
+}
+
+/// Default hard wall-clock ceiling for the whole cloud lane of one L1 dictation polish:
 /// exactly one attempt, no same-provider fallback. Dictation is on the user's
 /// stop-to-paste critical path (field evidence 2026-10-23: a 1.5 s timeout plus
 /// a 1.0 s fallback cost 1.6 s on a 93 ms ASR), so a slow or rejected answer
@@ -81,6 +108,9 @@ pub(crate) fn lane_timeouts(input: &str, prompt_version: &str) -> (Duration, Dur
     let scaled = total_timeout_for_input(input);
     if !is_dictation_lane(prompt_version) {
         return (scaled, provider_timeout_for_budget(scaled));
+    }
+    if super::platform_polish() {
+        return platform_timeouts(input, cfg!(target_os = "windows"));
     }
     let total = l1_dictation_cloud_budget(input);
     (total, total)
@@ -269,12 +299,16 @@ pub(crate) fn trace_result(
     );
 }
 
-pub(crate) fn trace_skip(reason: &'static str, circuit_state: &'static str) {
+pub(crate) fn trace_skip(
+    reason: &'static str,
+    circuit_state: &'static str,
+    prompt_version: &'static str,
+) {
     tracing::debug!(
         reason,
         circuit_state,
-        product_level = product_level(PROMPT_VERSION),
-        prompt_version = PROMPT_VERSION,
+        product_level = product_level(prompt_version),
+        prompt_version,
         "l3_cleanup_skip"
     );
 }
@@ -283,13 +317,14 @@ pub(crate) fn trace_skip_with_operation(
     operation_id: &str,
     reason: &'static str,
     circuit_state: &'static str,
+    prompt_version: &'static str,
 ) {
     tracing::debug!(
         operation_id = %operation_id,
         reason,
         circuit_state,
-        product_level = product_level(PROMPT_VERSION),
-        prompt_version = PROMPT_VERSION,
+        product_level = product_level(prompt_version),
+        prompt_version,
         "l3_cleanup_skip"
     );
 }
