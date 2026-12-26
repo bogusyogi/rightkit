@@ -33,6 +33,12 @@ public struct MobileCapabilityClient: Sendable {
         let error: String?
     }
 
+    private struct CatalogRequest: Encodable {
+        let fetchedResourcePacks: [String]
+        let onDeviceInferenceAvailable: Bool
+        let wasmComputeAvailable: Bool
+    }
+
     private let catalogCall: Call
     private let probeCall: Call
     private let free: Free
@@ -55,13 +61,8 @@ public struct MobileCapabilityClient: Sendable {
     public func catalog<Report: Decodable>(
         resourcePacks: [String], onDeviceInferenceAvailable: Bool = false, wasmComputeAvailable: Bool
     ) async throws -> Report {
-        struct Request: Encodable {
-            let fetchedResourcePacks: [String]
-            let onDeviceInferenceAvailable: Bool
-            let wasmComputeAvailable: Bool
-        }
         let envelope: Envelope<Report> = try await dispatch(
-            Request(
+            CatalogRequest(
                 fetchedResourcePacks: resourcePacks,
                 onDeviceInferenceAvailable: onDeviceInferenceAvailable,
                 wasmComputeAvailable: wasmComputeAvailable
