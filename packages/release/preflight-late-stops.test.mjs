@@ -133,7 +133,7 @@ test("the registries, the store and the signing agent are asked through collectR
   const root = appFixture(t, { packageJson: JSON.stringify({ dependencies: { "@rightkit/release": RC38 } }), qa: true });
   const calls = [];
   const checks = await collectReleasePreflight({
-    config: { app: "demo", version: "0.1.194", qa: {} }, appRoot: root, repoRoot: root, platform: "mac",
+    config: { app: "demo", version: "0.1.194", qa: {} }, appRoot: root, repoRoot: root, platform: "mac", publishing: true,
     lateStopDeps: { ...quiet, fetchImpl: standIn({ npm: 404, store: 403, calls }), signingAgent: agentDown },
   });
   const byName = Object.fromEntries(checks.map((check) => [check.name, check]));
@@ -150,7 +150,7 @@ test("the registries, the store and the signing agent are asked through collectR
 test("when no registry, store or agent answers, each is a warning naming what was not checked, never a pass", async (t) => {
   const root = appFixture(t, { packageJson: JSON.stringify({ dependencies: { "@rightkit/release": RC38 } }), qa: true });
   const checks = await collectReleasePreflight({
-    config: { app: "demo", version: "0.1.194", qa: {} }, appRoot: root, repoRoot: root, platform: "mac",
+    config: { app: "demo", version: "0.1.194", qa: {} }, appRoot: root, repoRoot: root, platform: "mac", publishing: true,
     lateStopDeps: { ...quiet, fetchImpl: standIn({ down: true }), signingAgent: () => { throw new Error("no agent socket"); } },
   });
   const byName = Object.fromEntries(checks.map((check) => [check.name, check]));
@@ -223,7 +223,7 @@ test("the other system's commit is asked in preflight with the publication's own
     if (url.startsWith("https://api.cloudflare.com/")) return new Response(JSON.stringify({ success: true, result: { id: "stand-in-key", status: "active" } }), { status: 200, headers: { "content-type": "application/json" } });
     return new Response("", { status: 404 });
   };
-  const run = (headers) => lateStopChecks({ appRoot: root, repoRoot: root, platform: "mac", app: "demo", config: { app: "demo", version: "0.1.194", qa: {} }, commit: COMMIT_MINE,
+  const run = (headers) => lateStopChecks({ appRoot: root, repoRoot: root, platform: "mac", app: "demo", config: { app: "demo", version: "0.1.194", qa: {} }, commit: COMMIT_MINE, publishing: true,
     deps: { ...quiet, fetchImpl: stored(headers), signingSession: () => ({ guiRunner: false, reason: "Aqua" }) } });
   const other = (await run({ "x-amz-meta-commit": COMMIT_OTHER })).find((check) => check.name === "other-system-commit");
   assert.equal(other.status, "fail");
@@ -231,4 +231,26 @@ test("the other system's commit is asked in preflight with the publication's own
   const older = (await run({})).find((check) => check.name === "other-system-commit");
   assert.equal(older.status, "warn");
   assert.match(older.detail, /not checked/);
+});
+
+test("a build-only run reads no token and asks no store; a publishing run does", async (t) => {
+  const root = appFixture(t);
+  const tokenAsked = [];
+  const deps = { ...quiet, fetchImpl: standIn({}), resolveToken: () => { tokenAsked.push(true); return "stand-in-token"; } };
+  const build = await lateStopChecks({ appRoot: root, repoRoot: root, platform: "mac", publishing: false, deps: { ...deps, signingSession: () => ({ guiRunner: false, reason: "Aqua" }) } });
+  assert.equal(tokenAsked.length, 0);
+  assert.equal(build.some((check) => check.name === "upload-key"), false);
+  await lateStopChecks({ appRoot: root, repoRoot: root, platform: "mac", publishing: true, deps: { ...deps, signingSession: () => ({ guiRunner: false, reason: "Aqua" }) } });
+  assert.equal(tokenAsked.length, 1);
+});
+
+test("a signing agent loaded in launchd but silent is busy, a warning; one not loaded fails", async (t) => {
+  const root = appFixture(t);
+  const session = { signingSession: () => ({ guiRunner: true, reason: "stand-in SSH session" }) };
+  const busy = await lateStopChecks({ appRoot: root, repoRoot: root, platform: "mac", deps: { ...quiet, ...session, fetchImpl: standIn({}), signingAgent: () => ({ running: false, loaded: true, code: "MAC_SIGNING_AGENT_TIMEOUT" }) } });
+  assert.equal(busy.find((check) => check.name === "signing-agent").status, "warn");
+  const down = await lateStopChecks({ appRoot: root, repoRoot: root, platform: "mac", deps: { ...quiet, ...session, fetchImpl: standIn({}), signingAgent: () => ({ running: false, loaded: false, code: "MAC_SIGNING_AGENT_UNAVAILABLE" }) } });
+  const fix = down.find((check) => check.name === "signing-agent").fix;
+  assert.equal(down.find((check) => check.name === "signing-agent").status, "fail");
+  assert.match(fix, /right-release signing-agent install/);
 });

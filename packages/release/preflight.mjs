@@ -146,7 +146,7 @@ function commandVersion(command, args = ["--version"]) {
 export async function collectReleasePreflight({
   config, configPath, appRoot, repoRoot, platform, nativeLayout, target = config.targets?.[platform],
   pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null,
-  signOnly = false, dryRun = false, commit = releaseSource?.commit, lateStopDeps = {},
+  signOnly = false, dryRun = false, publishing = false, commit = releaseSource?.commit, lateStopDeps = {},
 }) {
   let ownershipScope = null;
   let ownershipScopeError = null;
@@ -181,7 +181,7 @@ export async function collectReleasePreflight({
     checks.push(...await lateStopChecks({
       appRoot, repoRoot: releaseSource?.mode === "snapshot" ? releaseSource.checkout : repoRoot, platform, app: config.app, config,
       sealedDir: repoRoot ? path.join(repoRoot, ".right-release", "sealed") : null,
-      freeGb: appRoot ? freeDiskGb(nearestExisting(appRoot) ?? appRoot) : null, commit, deps: lateStopDeps,
+      freeGb: appRoot ? freeDiskGb(nearestExisting(appRoot) ?? appRoot) : null, commit, publishing, deps: lateStopDeps,
     }));
   }
   if (!["mac", "win"].includes(platform) || !target) return checks;

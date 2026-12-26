@@ -274,9 +274,10 @@ async function signingAgentQuestion(deps) {
   const session = deps.signingSession ? deps.signingSession() : detectMacSigningSession({ env: deps.env ?? process.env });
   if (!session.guiRunner) return [ok("signing-agent", `this session signs in place (${session.reason}); the signing agent is not used by this release, so it is not asked`)];
   const status = deps.signingAgent ? await deps.signingAgent() : signingAgentStatus();
-  return [status?.running
-    ? ok("signing-agent", `this session signs through the signing agent (${session.reason}); the agent answers its health request`)
-    : fail("signing-agent", `this session signs through the signing agent (${session.reason}); the agent does not answer${status?.code ? ` (${status.code})` : ""}`, "start the Mac signing agent before the release")];
+  if (status?.running) return [ok("signing-agent", `this session signs through the signing agent (${session.reason}); the agent answers its health request`)];
+  // Loaded but silent is busy (a notarization or a signing is its work) or starting: not a fault, so it is a warning. Not loaded is a fault.
+  if (status?.loaded) return [warn("signing-agent", `this session signs through the signing agent (${session.reason}); the agent is loaded but did not answer its health request in time (busy with its work, or starting); not checked, not a stop`, null)];
+  return [fail("signing-agent", `this session signs through the signing agent (${session.reason}); the agent is not loaded${status?.code ? ` (${status.code})` : ""}`, "install and start it: right-release signing-agent install; check it with right-release signing-agent status")];
 }
 
 // The pins question: exact pins, the lock files' versions of the app's direct dependencies, and the registry's answer for each.
@@ -307,7 +308,11 @@ async function pinsQuestion({ appRoot, read, httpGet }) {
   const describe = ({ pin, reason }) => `${pin.name}@${pin.version} (${pin.file}): ${reason}`;
   if (answer.missing.length || contradictions.length) {
     const detail = [...contradictions, ...answer.missing.map(describe)].join("; ");
-    return [fail("pins", detail, "publish that version first, or pin and lock one the registry has")];
+    // A lock that contradicts a pin is brought to the pin by an install (pnpm install; gate lock for Cargo.lock), then the lock is committed.
+    const fix = contradictions.length
+      ? "install so the lock matches the pin (pnpm install for package.json, gate lock for Cargo.lock), then commit the lock"
+      : "publish that version first, or pin one the registry has";
+    return [fail("pins", detail, fix)];
   }
   if (answer.yanked.length || answer.unknown.length) {
     const parts = [];
@@ -320,7 +325,7 @@ async function pinsQuestion({ appRoot, read, httpGet }) {
 
 // One list of every late-stop cause for this release, so that one run names all of them. Questions that get no answer are warnings.
 export async function lateStopChecks({
-  appRoot, repoRoot = appRoot, platform, app = null, config = {}, sealedDir = null, freeGb = null, commit = null, deps = {},
+  appRoot, repoRoot = appRoot, platform, app = null, config = {}, sealedDir = null, freeGb = null, commit = null, publishing = false, deps = {},
 }) {
   const { fetchImpl = fetch, exists = existsSync } = deps;
   const httpGet = deps.httpGet ?? defaultHttpGet(fetchImpl);
@@ -329,9 +334,11 @@ export async function lateStopChecks({
   let credentialsPromise = null;
   const credentials = () => {
     credentialsPromise ??= (async () => {
-      const { resolveCloudflareApiToken } = await import("./protected-credentials.mjs");
+      const { createCredentialStore, readKeychainSecret, resolveCloudflareApiToken } = await import("./protected-credentials.mjs");
       const { deriveR2S3Credentials } = await import("./r2-s3-multipart.mjs");
-      const token = deps.resolveToken ? deps.resolveToken() : resolveCloudflareApiToken({ required: true });
+      // The keychain read is bounded here: a keychain window must not hold the preflight. The publishing step keeps its own, unbounded read.
+      const keychain = createCredentialStore({ readKeychain: (args) => readKeychainSecret({ ...args, timeoutMs: QUESTION_LIMIT_MS }) });
+      const token = deps.resolveToken ? deps.resolveToken() : resolveCloudflareApiToken({ required: true, credentialStore: keychain });
       return deriveR2S3Credentials(token, { fetchImpl: bounded });
     })();
     return credentialsPromise;
@@ -340,7 +347,8 @@ export async function lateStopChecks({
 
   const questions = [];
   if (appRoot) questions.push([["pins"], () => pinsQuestion({ appRoot, read, httpGet })]);
-  if (platform === "mac" || platform === "win") {
+  // The store and the token are asked only by a run that publishes; a build-only run reads no credential.
+  if (publishing && (platform === "mac" || platform === "win")) {
     questions.push([["upload-key", "other-system-commit"], () => storeQuestions({ app, platform, version: config.version, commit, credentials, fetchImpl: bounded })]);
   }
   if (platform === "mac") questions.push([["signing-agent"], () => signingAgentQuestion(deps)]);

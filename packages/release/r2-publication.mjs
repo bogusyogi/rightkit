@@ -137,7 +137,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
     let journal = read(journalFile);
     if (journal) {
       assert(journal.id === id && journal.schema === 1 && /^r2-[a-zA-Z0-9]{6}$/.test(journal.backup) && journal.before?.length === objects.length,
-        "another or invalid R2 operation is pending at " + journalFile);
+        "another or invalid R2 operation is pending at " + journalFile + (journal.resume ? `; finish it with: ${journal.resume}` : ""));
       if (body) body.manifest.pub_date = journal.pubDate;
     }
     // Watches: a rollback that followed an uncertain answer left a watch of the app's last such release. Its registration may
@@ -164,7 +164,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
       } else if (watch.id === id || Date.now() - Date.parse(watch.watchSince) > WATCH_MS) {
         rmSync(file, { force: true });
       } else {
-        watching.push(watch.version);
+        watching.push({ version: watch.version, resume: watch.resume });
       }
     }
     const feed = await store.feed();
@@ -198,7 +198,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
         status: active ? "already-verified" : "verified",
         ...((watchRepaired || journal?.lateRegistration) && { lateRegistration: true, note: "the registration arrived after the rollback; the new objects were put back" }),
         ...(settledWatches.length && { settles: settledWatches.map(({ watch }) => `${watch.version}, whose registration landed after its rollback, is replaced by ${version} for every user`).join("; ") }),
-        ...(watching.length && { watching: `a registration of ${watching.join(", ")} may still land for ${app} ${platform}; look again in ten minutes with the command of that release` }),
+        ...(watching.length && { watching: `a registration of ${watching.map((w) => w.version).join(", ")} may still land for ${app} ${platform}; look again in ten minutes with: ${watching.map((w) => w.resume).join(" ; ")}` }),
       };
     };
     if (active) return record(await verifyPublished(plan, store), previous?.id === id ? previous.registrationId : journal?.registrationId);
@@ -212,7 +212,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
         if (snapshot) verifyArtifactFile(path.join(folder, String(i)), snapshot);
         before.push(snapshot);
       }
-      journal = { schema: 1, ...identity, id, before, channel: channelState(plan, feed), backup: path.basename(folder), phase: "upload", pubDate: body?.manifest.pub_date };
+      journal = { schema: 1, ...identity, id, before, channel: channelState(plan, feed), backup: path.basename(folder), phase: "upload", pubDate: body?.manifest.pub_date, resume: `right-release publish-update --release ${releaseId} --platform ${plan.platform} --tier ${tier}` };
       save(journalFile, journal);
     }
     const folder = path.join(stateDir, journal.backup);
@@ -251,6 +251,8 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
         for (const object of plan.objects) assert(same(object, await store.read(object)), "unverified upload: " + object.key);
       } catch (error) {
         await rollback();
+        // The old objects are back and the feed still names the old version: nothing is left to resume.
+        rmSync(journalFile, { force: true });
         throw error;
       }
       journal.phase = body ? "register" : "verify";
@@ -295,6 +297,8 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
           if (DEFINITE_REJECTIONS.includes(error.status)) {
             journal.sent = false;
             await rollback();
+            // Restored and the feed still on the old version: the journal has nothing left to do, and a corrected release may go out.
+            rmSync(journalFile, { force: true });
             throw new Error(`registration of ${version} was rejected (${error.message}); the feed still names the previous version, so the replaced objects were restored. Run ${resume} to publish again.`);
           }
           if (attempt < REGISTER_TRIES) { await sleep(pauseMs * attempt); continue; }
@@ -313,7 +317,7 @@ export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sea
             break;
           }
           // The journal of this rollback is replaced by a watch: a later run of any release of this app and platform looks at the feed first.
-          save(lane + ".watch.json", { schema: 1, phase: "watch", id, app, platform, tier, version, targets: body.manifest.platforms, resume, watchSince: new Date().toISOString() });
+          save(lane + ".watch.json", { schema: 1, phase: "watch", id, releaseId, app, platform, tier, version, targets: body.manifest.platforms, resume, watchSince: new Date().toISOString() });
           rmSync(journalFile, { force: true });
           throw new Error(`registration of ${version} gave no answer after ${REGISTER_TRIES} tries and two looks ${LATE_LOOK_MS / 1000} s apart (${error.message}); the feed still names the previous version, so the replaced objects were restored. A registration may still land, and then users are served a notice for files that are not there until the new files are put back. Look again in ten minutes with: ${resume}`);
         }

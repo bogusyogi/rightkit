@@ -388,3 +388,50 @@ test("a late registration whose objects cannot be put back keeps the journal and
   assert.equal(store.registrations.length, registrationsBefore, "the feed already names the new version: no second POST");
   assert.ok(!existsSync(journalOf(dir)));
 });
+
+test("a definite rejection leaves no journal: the next release of the app goes out", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  store.onRegister = () => { throw status(422); };
+  await assert.rejects(run(plan, store, dir), (error) => /restored/.test(error.message));
+  assert.ok(!existsSync(journalOf(dir)), "the restored rollback leaves nothing to resume");
+  store.onRegister = ({ commit }) => { commit(); return "reg-next"; };
+  const result = await run(fixtureR2(dir, "1.2.0"), store, dir);
+  assert.equal(result.status, "verified");
+  assert.deepEqual(store.content.get(KEY).bytes, NEW);
+});
+
+test("the same release rejected twice is rejected the same way, not refused as a pending operation", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  store.onRegister = () => { throw status(422); };
+  await assert.rejects(run(plan, store, dir), (error) => /restored/.test(error.message));
+  await assert.rejects(run(plan, store, dir), (error) => /was rejected/.test(error.message) && !/pending/.test(error.message));
+  assert.deepEqual(store.content.get(KEY).bytes, OLD);
+});
+
+test("a pending journal refusal names the command that finishes the pending release", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  store.onRegister = () => { store.feedDown = true; throw status(500); };
+  await assert.rejects(run(plan, store, dir));
+  assert.ok(existsSync(journalOf(dir)));
+  store.feedDown = false;
+  await assert.rejects(run(fixtureR2(dir, "1.2.0"), store, dir), (error) =>
+    /another or invalid R2 operation is pending/.test(error.message) &&
+    /right-release publish-update --release fixture-1.1.0-aaaaaaaa --platform win --tier patch/.test(error.message));
+});
+
+test("the watching note names the command that finishes the watched release", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-b2-R-r2-"));
+  const plan = fixtureR2(dir);
+  const store = storeR2(plan);
+  await neverLands(plan, store, dir);
+  store.onRegister = ({ commit }) => { commit(); return "reg-next"; };
+  const result = await run(fixtureR2(dir, "1.2.0"), store, dir);
+  assert.equal(result.status, "verified");
+  assert.match(result.watching, /right-release publish-update --release fixture-1.1.0-aaaaaaaa --platform win --tier patch/);
+});
