@@ -2,8 +2,10 @@
 //!
 //! Requests travel as `rightkit-job-queue` contract frames (`{type:"request", id, method, params}`).
 //! A named command keeps its own name as the method (`settings.get`, `job.status`, ...); requests
-//! that belong to the engine itself carry [`ENGINE_METHOD_PREFIX`] so no command name can collide
-//! with them. [`INIT_METHOD`] is always the first request a supervisor sends to an engine process.
+//! that belong to the engine itself carry [`ENGINE_METHOD_PREFIX`]. Registration does not reject a
+//! command under that prefix, and the sidecar answers `engine.init` and `engine.health` itself, so
+//! command names must avoid the prefix.
+//! [`INIT_METHOD`] is always the first request a supervisor sends to an engine process.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

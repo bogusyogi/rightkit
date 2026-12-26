@@ -21,6 +21,7 @@
 
 - Additive: `params` (`Failure`, `Reply`, `req`, `opt`, `coded`, `out`, `plain`), param reading and reply shaping for a method table. Not compiled here.
 - Fixed: a `--caller` given with no value is refused as a usage error instead of being ignored with its environment fallback. Not compiled.
+- An engine that prints a complete JSON reply and leaves stdout open to a child no longer fails after two seconds. Not compiled.
 
 ## 0.2.2
 

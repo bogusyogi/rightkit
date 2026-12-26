@@ -243,7 +243,10 @@ impl Runner for EngineProcess {
                 return Err(self.spawn_error(source));
             }
         }
-        if !stdout.is_complete() || !stderr.is_complete() {
+        // A grandchild may hold the pipes open. The engine has exited and its own output was read, so
+        // a whole object on stdout is the whole reply.
+        let complete = stdout.is_complete() && stderr.is_complete();
+        if !complete && !is_whole_object(&stdout_bytes.bytes) {
             return Err(CallError::BadOutput {
                 command: label,
                 detail: "output pipes did not reach EOF after the engine exited".into(),
@@ -261,6 +264,11 @@ impl Runner for EngineProcess {
             code: status.code(),
         })
     }
+}
+
+/// True when `bytes` is one whole JSON object; a prefix of an object never is.
+fn is_whole_object(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|value| value.is_object())
 }
 
 /// The JSON objects among the engine's stderr lines (its NDJSON progress), in order.
@@ -401,6 +409,31 @@ fn tail(s: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pipe_left_open_after_a_whole_object_still_yields_it() {
+        let dir = std::env::temp_dir().join(format!("engine-call-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = dir.join("fake-engine");
+        // The background sleep inherits both pipes and keeps them open after the engine exits.
+        std::fs::write(&script, "#!/bin/sh\nprintf '{}'\nsleep 20 &\n").expect("fixture");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .expect("fixture mode");
+        }
+        let out = EngineProcess::new(script.clone()).run(&["job", "status"], None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.expect("the fixture engine runs").stdout.trim(), "{}");
+    }
+
+    #[test]
+    fn only_a_whole_object_counts_as_a_complete_reply() {
+        assert!(is_whole_object(br#"{"ok":true}"#));
+        assert!(is_whole_object(b"{}\n"));
+        assert!(!is_whole_object(br#"{"ok":tr"#));
+        assert!(!is_whole_object(b"12"));
+    }
 
     #[test]
     fn a_payload_never_reaches_the_command_line() {
