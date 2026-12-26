@@ -832,6 +832,8 @@ fn scrub_system_reminder_blocks(content: &str) -> String {
         out.push_str(&remaining[..start]);
         let after_start = &remaining[start + "<system-reminder>".len()..];
         let Some(end) = after_start.find("</system-reminder>") else {
+            // An unclosed tag is not a block: keep the rest of the message.
+            out.push_str(&remaining[start..]);
             break;
         };
         remaining = &after_start[end + "</system-reminder>".len()..];
@@ -970,5 +972,17 @@ mod gap_read_tests {
             epoch: 1,
         };
         assert!(callbacks.stop_source("s").is_err());
+    }
+
+    #[test]
+    fn an_unclosed_reminder_tag_keeps_the_rest_of_the_message() {
+        assert_eq!(
+            scrub_system_reminder_blocks("A <system-reminder> B"),
+            "A <system-reminder> B"
+        );
+        assert_eq!(
+            scrub_system_reminder_blocks("A <system-reminder>x</system-reminder> B"),
+            "A  B"
+        );
     }
 }

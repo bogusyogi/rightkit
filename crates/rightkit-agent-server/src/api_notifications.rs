@@ -240,6 +240,8 @@ async fn dismiss_notification_handler(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     enforce_trusted_source_authority(&headers)?;
     let root = notification_workspace_root(&query);
+    // Held across load and save, as the other writers do, so an overlapping write is not lost.
+    let _guard = rightkit_agent_engine_attention::lock_attention_state();
     let path = notifications_store_path(&root);
     let mut rows = load_notifications(&root).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let Some(row) = rows.iter_mut().find(|row| row.id == id) else {

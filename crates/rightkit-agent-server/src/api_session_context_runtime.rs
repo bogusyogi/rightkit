@@ -669,25 +669,44 @@ fn reminder_text(
     crate::api_sessions::rewind::wrap_system_reminder(&sections.join("\n\n"))
 }
 
+/// Plain user text with its reminder appended; the text is never read as content parts.
+pub(crate) fn decorate_user_text_with_system_reminder(text: &str, reminder: &str) -> String {
+    let reminder = reminder.trim();
+    if reminder.is_empty() {
+        return text.to_string();
+    }
+    format!("{text}\n\n{reminder}")
+}
+
+/// Stored payloads: a JSON array of content parts gets the reminder as an extra text part.
 pub(crate) fn decorate_user_payload_with_system_reminder(payload: &str, reminder: &str) -> String {
     let reminder = reminder.trim();
     if reminder.is_empty() {
         return payload.to_string();
     }
 
-    if payload.trim_start().starts_with('[') {
-        if let Ok(mut parts) = serde_json::from_str::<Vec<serde_json::Value>>(payload) {
-            parts.push(serde_json::json!({
-                "type": "text",
-                "text": format!("\n\n{reminder}")
-            }));
-            if let Ok(serialized) = serde_json::to_string(&parts) {
-                return serialized;
-            }
+    if let Some(mut parts) = content_parts(payload) {
+        parts.push(serde_json::json!({
+            "type": "text",
+            "text": format!("\n\n{reminder}")
+        }));
+        if let Ok(serialized) = serde_json::to_string(&parts) {
+            return serialized;
         }
     }
 
     format!("{payload}\n\n{reminder}")
+}
+
+/// The content parts of a message with attachments: a JSON array of objects that each name a
+/// `type`. Any other text, including text that happens to be a JSON array, is `None`.
+fn content_parts(payload: &str) -> Option<Vec<serde_json::Value>> {
+    if !payload.trim_start().starts_with('[') {
+        return None;
+    }
+    let parts = serde_json::from_str::<Vec<serde_json::Value>>(payload).ok()?;
+    let typed = |part: &serde_json::Value| part.get("type").is_some_and(|kind| kind.is_string());
+    (!parts.is_empty() && parts.iter().all(typed)).then_some(parts)
 }
 
 pub(crate) fn remote_channel_engine_payload(
@@ -695,9 +714,10 @@ pub(crate) fn remote_channel_engine_payload(
     trust: &TrustEnvelope,
     reminder: &str,
 ) -> String {
-    decorate_user_payload_with_system_reminder(&trust.boundary_wrapped_content(text), reminder)
+    decorate_user_text_with_system_reminder(&trust.boundary_wrapped_content(text), reminder)
 }
 
+/// `text` may be the content parts of a message with images, which must stay a JSON array.
 pub(crate) fn direct_message_engine_payload(
     text: &str,
     trust: &TrustEnvelope,
@@ -1009,11 +1029,7 @@ impl EnvironmentSnapshot {
         self.cwd == other.cwd
             && self.status == other.status
             && self.is_primary == other.is_primary
-            && self
-                .shell
-                .as_ref()
-                .zip(other.shell.as_ref())
-                .is_none_or(|(current, previous)| current == previous)
+            && self.shell == other.shell
     }
 }
 
@@ -1146,4 +1162,50 @@ pub(crate) fn resolved_shell() -> Option<String> {
     std::env::var_os("SHELL")
         .or_else(|| std::env::var_os("COMSPEC"))
         .map(|value| value.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod plain_user_text_tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_that_looks_like_an_array_is_not_rewritten() {
+        assert_eq!(
+            decorate_user_text_with_system_reminder("[1]", "r"),
+            "[1]\n\nr"
+        );
+        assert_eq!(decorate_user_text_with_system_reminder("hi", " "), "hi");
+    }
+
+    #[test]
+    fn a_message_with_an_image_keeps_its_parts() {
+        let parts = r#"[{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"u"}}]"#;
+        let sent = decorate_user_payload_with_system_reminder(parts, "r");
+        let sent: Vec<serde_json::Value> = serde_json::from_str(&sent).unwrap();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[1]["type"], "image_url");
+        assert_eq!(sent[2]["text"], "\n\nr");
+        assert_eq!(
+            decorate_user_payload_with_system_reminder("[1]", "r"),
+            "[1]\n\nr"
+        );
+    }
+
+    #[test]
+    fn a_shell_that_appears_is_an_environment_change() {
+        let without = EnvironmentSnapshot {
+            cwd: "/w".into(),
+            status: EnvironmentStatus::Available,
+            shell: None,
+            is_primary: false,
+        };
+        let with = EnvironmentSnapshot {
+            cwd: "/w".into(),
+            status: EnvironmentStatus::Available,
+            shell: Some("zsh".into()),
+            is_primary: false,
+        };
+        assert!(!with.has_same_diff_value(&without));
+        assert!(!without.has_same_diff_value(&with));
+    }
 }

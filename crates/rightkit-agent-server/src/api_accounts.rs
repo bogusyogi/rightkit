@@ -181,15 +181,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn remove_api_key(&self, id: &str) -> Result<(), ApiError> {
-        self.store
-            .remove_api_key_account(id)
-            .map_err(accounts_err)?;
+        // Key first: a failed key delete keeps the entry, so a retry can still find it.
         delete_account_key_with(self.keys, id).map_err(|error| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": format!("credential store: {error}") })),
             )
-        })
+        })?;
+        self.store
+            .remove_api_key_account(id)
+            .map_err(accounts_err)?;
+        Ok(())
     }
 
     /// Link an existing folder. Nothing in the folder is opened except `.claude.json` when the
@@ -781,6 +783,71 @@ mod tests {
                 Some(_) => KeyDelete::Changed,
             })
         }
+    }
+
+    /// Key store whose delete fails until `healthy` is set; everything else is in memory.
+    struct FlakyDeleteKeys {
+        inner: NoKeys,
+        healthy: std::sync::atomic::AtomicBool,
+    }
+
+    impl KeyStoreBackend for FlakyDeleteKeys {
+        fn get(&self, service: &str, key: &str) -> Result<String, KeyStoreError> {
+            self.inner.get(service, key)
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
+            self.inner.set(service, key, value)
+        }
+
+        fn create(&self, service: &str, key: &str, value: &str) -> Result<bool, KeyStoreError> {
+            self.inner.create(service, key, value)
+        }
+
+        fn delete(&self, service: &str, key: &str) -> Result<(), KeyStoreError> {
+            if self.healthy.load(std::sync::atomic::Ordering::SeqCst) {
+                self.inner.delete(service, key)
+            } else {
+                Err(KeyStoreError::Keyring("store is locked".into()))
+            }
+        }
+
+        fn delete_if_equals(
+            &self,
+            service: &str,
+            key: &str,
+            expected: &str,
+        ) -> Result<KeyDelete, KeyStoreError> {
+            self.inner.delete_if_equals(service, key, expected)
+        }
+    }
+
+    #[test]
+    fn a_key_that_will_not_delete_keeps_its_account_for_a_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keys = FlakyDeleteKeys {
+            inner: NoKeys::default(),
+            healthy: std::sync::atomic::AtomicBool::new(false),
+        };
+        let c = Ctx {
+            store: AccountStore::at(tmp.path().join("accounts.json")),
+            keys: &keys,
+            subscriptions: Vec::new(),
+            links: LinkedProfileStore::at(
+                tmp.path().join("linked-profiles.json"),
+                Some(tmp.path().to_path_buf()),
+            ),
+        };
+        let entry = c
+            .store
+            .add_api_key_account("work", "openai")
+            .ok()
+            .expect("entry");
+        assert!(c.remove_api_key(&entry.id).is_err());
+        assert!(c.find(&entry.id).ok().flatten().is_some());
+        keys.healthy
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(c.remove_api_key(&entry.id).is_ok());
     }
 
     fn sub(label: &str, home: &str, source: AccountSource) -> SubscriptionAccount {

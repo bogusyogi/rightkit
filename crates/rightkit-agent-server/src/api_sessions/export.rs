@@ -73,6 +73,8 @@ fn clean(content: &str) -> String {
         out.push_str(&remaining[..start]);
         let after = &remaining[start + "<system-reminder>".len()..];
         let Some(end) = after.find("</system-reminder>") else {
+            // An unclosed tag is not a block: keep the rest of the message.
+            out.push_str(&remaining[start..]);
             break;
         };
         remaining = &after[end + "</system-reminder>".len()..];
@@ -127,4 +129,14 @@ fn escape_html(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+#[cfg(test)]
+mod unclosed_reminder_tests {
+    use super::*;
+
+    #[test]
+    fn an_unclosed_reminder_tag_keeps_the_rest_of_the_message() {
+        assert!(clean("a <system-reminder> b").contains('b'));
+    }
 }

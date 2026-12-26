@@ -38,6 +38,8 @@ async fn run_compare_handler(
     }
 }
 
+const MAX_COMPARE_MODELS: usize = 8;
+
 /// Legacy model-based blind comparison using OpenRouter.
 async fn run_model_compare(
     state: &DaemonState,
@@ -45,7 +47,7 @@ async fn run_model_compare(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let prompt = body.prompt.ok_or(StatusCode::BAD_REQUEST)?;
     let models = body.models.ok_or(StatusCode::BAD_REQUEST)?;
-    if models.len() < 2 {
+    if models.len() < 2 || models.len() > MAX_COMPARE_MODELS {
         return Err(StatusCode::BAD_REQUEST);
     }
     let key = rightkit_llm::agent_providers::load_api_key("openrouter").unwrap_or_default();
@@ -94,7 +96,7 @@ async fn run_agent_compare(
     let task = body.task.ok_or(StatusCode::BAD_REQUEST)?;
     let variant_a = body.variant_a.ok_or(StatusCode::BAD_REQUEST)?;
     let variant_b = body.variant_b.ok_or(StatusCode::BAD_REQUEST)?;
-    let workspace = body.workspace_path.unwrap_or_default();
+    let workspace = canonical_bakeoff_workspace(&body.workspace_path.unwrap_or_default())?;
     let spawn_options = rightkit_agent_coding_tools::SubagentSpawnOptions {
         max_iterations: body.max_turns,
         ..rightkit_agent_coding_tools::SubagentSpawnOptions::default()
@@ -103,21 +105,28 @@ async fn run_agent_compare(
     let session_id = format!("compare-{}", now_millis());
     let _live = state.create_session(&session_id, None, &workspace, "Agent compare", None);
 
-    let output_a = match state
-        .spawn(&variant_a, &task, &session_id, spawn_options.clone())
-        .await
+    let output_a = match tokio::time::timeout(
+        std::time::Duration::from_secs(DEFAULT_TIMEOUT_SECONDS),
+        state.spawn(&variant_a, &task, &session_id, spawn_options.clone()),
+    )
+    .await
     {
-        Ok(output) => output,
-        Err(e) => format!("(variant_a error: {e})"),
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => format!("(variant_a error: {e})"),
+        Err(_) => "(variant_a error: timed out)".to_string(),
     };
 
-    let output_b = match state
-        .spawn(&variant_b, &task, &session_id, spawn_options)
-        .await
+    let output_b = match tokio::time::timeout(
+        std::time::Duration::from_secs(DEFAULT_TIMEOUT_SECONDS),
+        state.spawn(&variant_b, &task, &session_id, spawn_options),
+    )
+    .await
     {
-        Ok(output) => output,
-        Err(e) => format!("(variant_b error: {e})"),
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => format!("(variant_b error: {e})"),
+        Err(_) => "(variant_b error: timed out)".to_string(),
     };
+    crate::api_clients::terminate_sessions(state, std::slice::from_ref(&session_id));
 
     let candidates = vec![
         rightkit_agent_orchestration::coding::Candidate {
@@ -211,39 +220,47 @@ fn bounded_benchmark_output(text: impl Into<String>) -> String {
 pub(crate) async fn record_benchmark_history(
     state: &DaemonState,
     report: &rightkit_agent_orchestration::coding::BenchmarkReport,
-) {
-    record_benchmark_history_with_detail(state, report, None).await;
+) -> Result<(), String> {
+    record_benchmark_history_with_detail(state, report, None).await
 }
 
 async fn record_benchmark_history_with_detail(
     state: &DaemonState,
     report: &rightkit_agent_orchestration::coding::BenchmarkReport,
     detail: Option<rightkit_agent_engine_storage::BenchmarkDetail>,
-) {
-    if let Some(storage) = &state.storage {
-        let storage2 = storage.clone();
-        let bid = format!("bench-{}", now_millis());
-        let role2 = report.role.clone();
-        let model2 = report.model.clone();
-        let suite = report.benchmark_suite.clone();
-        let repeats2 = report.repeats;
-        let successes2 = report.successes;
-        let ts = now_iso();
-        let _ = tokio::task::spawn_blocking(move || {
-            let s = storage2.blocking_lock();
-            let _ = s.record_benchmark_with_detail(
-                &bid,
-                &role2,
-                &model2,
-                &suite,
-                repeats2,
-                successes2,
-                &ts,
-                detail.as_ref(),
-            );
-        })
-        .await;
-    }
+) -> Result<(), String> {
+    let Some(storage) = &state.storage else {
+        return Ok(());
+    };
+    let storage2 = storage.clone();
+    let bid = format!("bench-{}", now_millis());
+    let logged_id = bid.clone();
+    let role2 = report.role.clone();
+    let model2 = report.model.clone();
+    let suite = report.benchmark_suite.clone();
+    let repeats2 = report.repeats;
+    let successes2 = report.successes;
+    let ts = now_iso();
+    tokio::task::spawn_blocking(move || {
+        let s = storage2.blocking_lock();
+        let written = s.record_benchmark_with_detail(
+            &bid,
+            &role2,
+            &model2,
+            &suite,
+            repeats2,
+            successes2,
+            &ts,
+            detail.as_ref(),
+        );
+        written.map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|error| {
+        tracing::error!(run_id = %logged_id, %error, "benchmark history write failed");
+        error
+    })
 }
 
 /// Adapter-backed verification launch for live benchmark owners. The legacy
@@ -252,7 +269,7 @@ async fn record_benchmark_history_with_detail(
 pub(crate) async fn managed_verification_shell_command(
     command: &str,
     workspace_root: &std::path::Path,
-) -> Result<(i32, String), String> {
+) -> Result<(i32, String, String), String> {
     let adapter = rightkit_agent_coding_tools::shell::NativeCommandSandboxAdapter;
     {
         let context = rightkit_sandbox::execution::ProcessLaunchContext {
@@ -301,13 +318,19 @@ pub(crate) async fn managed_verification_shell_command(
             },
             async {
                 let mut bytes = Vec::new();
-                tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut bytes).await
+                tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut bytes)
+                    .await
+                    .map(|_| bytes)
             }
         );
         let bytes = stdout_result.map_err(|e| e.to_string())?;
-        stderr_result.map_err(|e| e.to_string())?;
+        let stderr_bytes = stderr_result.map_err(|e| e.to_string())?;
         let status = child.wait().await.map_err(|e| format!("{e:?}"))?;
-        Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+        Ok((
+            status,
+            String::from_utf8_lossy(&bytes).into_owned(),
+            String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        ))
     }
 }
 
@@ -362,4 +385,20 @@ pub(crate) async fn run_managed_command(spec: ManagedCommandSpec) -> Result<(i32
     stderr_result.map_err(|e| e.to_string())?;
     let status = child.wait().await.map_err(|e| format!("{e:?}"))?;
     Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+#[cfg(test)]
+mod verify_output_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failing_verify_keeps_its_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let (status, _stdout, stderr) =
+            managed_verification_shell_command("echo boom >&2; exit 1", dir.path())
+                .await
+                .unwrap();
+        assert_ne!(status, 0);
+        assert!(stderr.contains("boom"));
+    }
 }

@@ -2,6 +2,25 @@
 
 ## 0.5.0
 
+- An ACP permission request the client never answers is denied after 5 minutes, so the prompt no longer hangs. Not compiled.
+- ACP accepts at most 64 requests at once (the rest get a busy error), and each new ACP session gets a unique id. Not compiled.
+- Removing an API key deletes the key before its account entry, so a failed delete can be retried. Not compiled.
+- Benchmark and compare runs: `repeats` outside 1 to 10 is refused; agent and verify steps time out; a failed history write is an error; a failed verify reports its stderr; the terminal-bench workspace is private and removed after the run; compare refuses a workspace that is not a directory and more than 8 models; sessions a run creates are torn down. Not compiled.
+- Bakeoff traces are created new with owner-only permissions, and each run writes to its own folder. Not compiled.
+- A bakeoff worktree that fails leaves no registration in the repository. Not compiled.
+- A failed read of the benchmark list is an error, not an empty history. Not compiled.
+- Annotation text reaches the agent wrapped as untrusted, and an annotation is marked sent only after the send succeeds. Not compiled.
+- Viewports above 16384 px or a scale above 4 are refused, and dev-server probes run at the same time. Not compiled.
+- Plain user text that looks like a JSON array is no longer rewritten as content parts. Not compiled.
+- A schema type list accepts any listed type, and an object schema with `additionalProperties: false` and no properties accepts no keys. Not compiled.
+- Export keeps the rest of a message with an unclosed system-reminder tag. Not compiled.
+- A hook counts as having a timeout only when it declares one. Not compiled.
+- A notification dismiss holds the attention lock, so an overlapping write is not lost. Not compiled.
+- A tasks file above 16 MiB is refused before it is read. Not compiled.
+- A shell that appears or disappears counts as an environment change. Not compiled.
+- A failed partial-reply save is logged and not marked as written. Not compiled.
+- Out-of-order event reads and seen-file writes no longer block a runtime worker or interleave. Not compiled.
+
 - Fixed, not compiled: when a project rule cannot be saved, the answer says that it stays allowed in this session.
 - Fixed, not compiled: a shared store that cannot be read or merged is an error and left as it is, where other processes' changes were lost; an ACP session id cannot name another daemon address.
 - Fixed (not compiled): a pause also stops the agent's own tool from opening a browser.

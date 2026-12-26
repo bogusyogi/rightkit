@@ -143,13 +143,18 @@ pub(crate) fn spawn_event_persister(
                     // an uncommitted predecessor still takes the reorder path.
                     let gap = seq.saturating_sub(next_seq);
                     if gap <= rightkit_agent_engine_core::conduit::MAX_HISTORY_EVENTS as i64 {
-                        let committed = store.lock().await.events_in_range(
-                            &session_id,
-                            next_seq,
-                            seq - 1,
-                            gap as usize,
-                        );
-                        if let Ok(rows) = committed {
+                        let committed = {
+                            let store = store.clone();
+                            let sid = session_id.clone();
+                            let (from, to, count) = (next_seq, seq - 1, gap as usize);
+                            tokio::task::spawn_blocking(move || {
+                                let storage = store.blocking_lock();
+                                let rows = storage.events_in_range(&sid, from, to, count);
+                                rows
+                            })
+                            .await
+                        };
+                        if let Ok(Ok(rows)) = committed {
                             if rows.len() == gap as usize
                                 && rows.iter().enumerate().all(|(index, row)| {
                                     row.seq == next_seq.saturating_add(index as i64)
@@ -205,7 +210,24 @@ pub(crate) fn spawn_event_persister(
             } else {
                 None
             };
-            let payload = serde_json::to_string(&ev).unwrap_or_default();
+            let payload = match serde_json::to_string(&ev) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    conduit_for_commit.latch_persistence_failure(format!(
+                        "event serialization failed at seq {}: {error}",
+                        meta.seq
+                    ));
+                    let previous = persistence_state.snapshot();
+                    persistence_state.update(
+                        rightkit_agent_engine_storage::EventPersistenceSnapshot {
+                            last_published_seq: previous.last_published_seq,
+                            last_persisted_seq: previous.last_persisted_seq,
+                            last_error: Some(format!("event serialization failed: {error}")),
+                        },
+                    );
+                    continue;
+                }
+            };
             let kind = serde_json::from_str::<serde_json::Value>(&payload)
                 .ok()
                 .and_then(|value| {
@@ -427,7 +449,9 @@ pub(crate) fn spawn_partial_reply_snapshotter(
                     let store = store.clone();
                     let sid = session_id.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        let _ = store.blocking_lock().clear_partial_reply(&sid);
+                        if let Err(error) = store.blocking_lock().clear_partial_reply(&sid) {
+                            tracing::warn!(session_id = %sid, %error, "partial reply clear failed");
+                        }
                     })
                     .await;
                 }
@@ -438,23 +462,32 @@ pub(crate) fn spawn_partial_reply_snapshotter(
             {
                 unsaved_bytes = 0;
                 last_flush = std::time::Instant::now();
-                written = true;
                 let store = store.clone();
                 let sid = session_id.clone();
                 let snapshot = text.clone();
                 let deleted = deleted_session_ids.clone();
-                let _ = tokio::task::spawn_blocking(move || {
+                let saved = tokio::task::spawn_blocking(move || {
                     if lock_recover(&deleted, "deleted_session_ids").contains(&sid) {
-                        return;
+                        return false;
                     }
-                    let _ = store.blocking_lock().save_partial_reply(
+                    match store.blocking_lock().save_partial_reply(
                         &sid,
                         anchor_seq,
                         &snapshot,
                         &now_iso(),
-                    );
+                    ) {
+                        Ok(_) => true,
+                        Err(error) => {
+                            tracing::warn!(session_id = %sid, %error, "partial reply save failed");
+                            false
+                        }
+                    }
                 })
-                .await;
+                .await
+                .unwrap_or(false);
+                if saved {
+                    written = true;
+                }
             }
         }
     });

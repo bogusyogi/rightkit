@@ -130,6 +130,9 @@ impl AcpTransport {
     }
 }
 
+/// Most requests handled at once; more are refused with a busy error.
+const MAX_IN_FLIGHT_REQUESTS: usize = 64;
+
 /// Runs the stdio loop: reads lines on a blocking thread, feeds each parsed
 /// line through the transport's response interceptor, and dispatches
 /// whatever isn't a correlated response to `on_request`. Returns the process
@@ -145,6 +148,7 @@ where
     let on_request = Arc::new(on_request);
     let (line_tx, mut line_rx) = mpsc::unbounded_channel::<Result<Value, String>>();
     let mut request_tasks = tokio::task::JoinSet::new();
+    let in_flight = Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
 
     let read_handle = tokio::task::spawn_blocking(move || {
         let mut reader = reader;
@@ -187,6 +191,26 @@ where
         let Some(request) = transport.intercept_response(parsed) else {
             continue;
         };
+        // Requests beyond the cap are refused, never queued: waiting here would
+        // stop the reader from delivering the permission answers the handlers need.
+        let is_request = request.get("id").is_some() && request.get("method").is_some();
+        let permit = if is_request {
+            match in_flight.clone().try_acquire_owned() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    let busy = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": request.get("id").cloned().unwrap_or(Value::Null),
+                        "error": {"code": -32000, "message": "too many requests in flight"},
+                    });
+                    let writer = transport.clone();
+                    let _ = tokio::task::spawn_blocking(move || writer.send_line(&busy)).await;
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         // Prompt handling can issue an outbound permission request and then
         // await its correlated response. Keep this reader loop free to
         // intercept that response (or an inbound cancel notification);
@@ -194,8 +218,10 @@ where
         let transport = transport.clone();
         let on_request = on_request.clone();
         request_tasks.spawn(async move {
+            let _permit = permit;
             if let Some(response) = on_request(request, transport.clone()).await {
-                let _ = transport.send_line(&response);
+                // Blocking stdout write kept off the runtime workers.
+                let _ = tokio::task::spawn_blocking(move || transport.send_line(&response)).await;
             }
         });
     }
@@ -212,4 +238,37 @@ where
     }
     let _ = read_handle.await;
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_requests_keep_in_flight_handlers_bounded() {
+        let mut input = String::new();
+        for id in 0..10_000 {
+            input.push_str(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"noop\"}}\n"
+            ));
+        }
+        let live = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let (live_handle, peak_handle) = (live.clone(), peak.clone());
+        let handler = move |_request: Value, _transport: AcpTransport| {
+            let (live, peak) = (live_handle.clone(), peak_handle.clone());
+            async move {
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                live.fetch_sub(1, Ordering::SeqCst);
+                None::<Value>
+            }
+        };
+        run(Cursor::new(input.into_bytes()), Vec::<u8>::new(), handler).await;
+        assert!(peak.load(Ordering::SeqCst) <= MAX_IN_FLIGHT_REQUESTS);
+    }
 }

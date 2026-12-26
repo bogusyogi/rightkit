@@ -352,11 +352,12 @@ pub async fn handle_session_new(
     let request: acp::NewSessionRequest =
         serde_json::from_value(params).map_err(|e| acp::AcpError::invalid_params(e.to_string()))?;
     let workspace_root = trusted_workspace_root(&request.cwd)?;
-    let session_id = format!("acp-{}", now_millis());
-    client
+    let session_id = format!("acp-{}", rightkit_agent_engine_protocol::uuid_v7());
+    let created = client
         .create_session(&session_id, &workspace_root, "ACP session")
         .await
         .map_err(|e| acp::AcpError::internal_error(format!("failed to create session: {e}")))?;
+    reject_existing_session(&created)?;
     serde_json::to_value(acp::NewSessionResponse { session_id })
         .map_err(|e| acp::AcpError::internal_error(e.to_string()))
 }
@@ -516,9 +517,23 @@ pub async fn handle_session_delete(
         .map_err(|e| acp::AcpError::internal_error(e.to_string()))
 }
 
-pub fn now_millis() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
+/// A create the daemon answered as existing must not hand back a shared session id.
+fn reject_existing_session(created: &Value) -> Result<(), acp::AcpError> {
+    if created.get("alreadyExists").and_then(Value::as_bool) == Some(true) {
+        return Err(acp::AcpError::internal_error(
+            "failed to create session: session id already exists".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod existing_session_tests {
+    use super::*;
+
+    #[test]
+    fn existing_session_answer_is_refused() {
+        assert!(reject_existing_session(&json!({"id": "a", "alreadyExists": true})).is_err());
+        assert!(reject_existing_session(&json!({"id": "a"})).is_ok());
+    }
 }

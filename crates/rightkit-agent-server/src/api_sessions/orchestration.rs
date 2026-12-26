@@ -279,7 +279,10 @@ pub(crate) async fn get_artifacts(
         Some(live) => {
             let artifacts = lock_recover(&live.artifacts, "session.artifacts").clone();
             if artifacts.is_empty() {
-                load_stored_artifacts(&state, &id).await.unwrap_or_default()
+                load_stored_artifacts(&state, &id)
+                    .await
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                    .unwrap_or_default()
             } else {
                 persist_artifacts_snapshot(&state, &id, &artifacts).await;
                 artifacts
@@ -287,6 +290,7 @@ pub(crate) async fn get_artifacts(
         }
         None => load_stored_artifacts(&state, &id)
             .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .ok_or(StatusCode::NOT_FOUND)?,
     };
     let rows: Vec<serde_json::Value> = artifacts

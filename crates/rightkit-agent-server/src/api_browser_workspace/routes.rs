@@ -449,6 +449,9 @@ async fn get_viewport_handler<S: BrowserWorkspaceServices>(
     ))
 }
 
+const MAX_VIEWPORT_PX: u32 = 16_384;
+const MAX_DEVICE_SCALE_FACTOR: f64 = 4.0;
+
 async fn viewport_handler<S: BrowserWorkspaceServices>(
     State(state): State<RoutesState<S>>,
     Path(session_id): Path<String>,
@@ -458,18 +461,22 @@ async fn viewport_handler<S: BrowserWorkspaceServices>(
     if !verdict.allowed {
         return Err(capability_denied_response(&verdict));
     }
-    if req.width == 0 || req.height == 0 {
+    if req.width == 0
+        || req.height == 0
+        || req.width > MAX_VIEWPORT_PX
+        || req.height > MAX_VIEWPORT_PX
+    {
         return Err(workspace_error(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "Viewport width/height must be positive.".into(),
+            format!("Viewport width/height must be 1..={MAX_VIEWPORT_PX} px."),
         ));
     }
-    if req.device_scale_factor <= 0.0 {
+    if !(req.device_scale_factor > 0.0 && req.device_scale_factor <= MAX_DEVICE_SCALE_FACTOR) {
         return Err(workspace_error(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "deviceScaleFactor must be > 0.".into(),
+            format!("deviceScaleFactor must be > 0 and <= {MAX_DEVICE_SCALE_FACTOR}."),
         ));
     }
     let info = ViewportInfo {
@@ -708,13 +715,17 @@ async fn dev_servers_handler<S: BrowserWorkspaceServices>(
         return Err(capability_denied_response(&verdict));
     }
     let candidates: Vec<u16> = vec![3000, 5173, 8000, 8080, 4200];
-    let mut discovered: Vec<Value> = Vec::new();
-    for port in candidates {
+    let probes = candidates.into_iter().map(|port| async move {
         let url = format!("http://127.0.0.1:{port}/");
-        if probe_loopback(&url).await {
-            discovered.push(json!({"port": port, "url": url}));
-        }
-    }
+        let open = probe_loopback(&url).await;
+        (port, url, open)
+    });
+    let discovered: Vec<Value> = futures_util::future::join_all(probes)
+        .await
+        .into_iter()
+        .filter(|(_, _, open)| *open)
+        .map(|(port, url, _)| json!({"port": port, "url": url}))
+        .collect();
     Ok(Json(json!({
         "sessionId": session_id,
         "servers": discovered,

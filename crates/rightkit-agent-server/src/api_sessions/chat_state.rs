@@ -296,27 +296,22 @@ pub(crate) fn seen_snapshot() -> HashMap<String, String> {
 /// Record that a chat was opened now. Returns the time recorded.
 pub(crate) fn mark_seen(session_id: &str) -> String {
     let now = rightkit_agent_engine_protocol::now_iso();
-    let snapshot = {
-        let mut cache = seen_cache().lock().unwrap_or_else(|e| e.into_inner());
-        let map = cache.get_or_insert_with(load_seen_from_disk);
-        map.insert(session_id.to_string(), now.clone());
-        map.clone()
-    };
-    persist_seen(&snapshot);
+    // Written under the cache lock, so concurrent writers cannot interleave or reorder.
+    let mut cache = seen_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let map = cache.get_or_insert_with(load_seen_from_disk);
+    map.insert(session_id.to_string(), now.clone());
+    persist_seen(map);
     now
 }
 
 /// Drop a deleted chat's marker.
 pub(crate) fn forget_seen(session_id: &str) {
-    let snapshot = {
-        let mut cache = seen_cache().lock().unwrap_or_else(|e| e.into_inner());
-        let map = cache.get_or_insert_with(load_seen_from_disk);
-        if map.remove(session_id).is_none() {
-            return;
-        }
-        map.clone()
-    };
-    persist_seen(&snapshot);
+    let mut cache = seen_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let map = cache.get_or_insert_with(load_seen_from_disk);
+    if map.remove(session_id).is_none() {
+        return;
+    }
+    persist_seen(map);
 }
 
 fn persist_seen(map: &HashMap<String, String>) {

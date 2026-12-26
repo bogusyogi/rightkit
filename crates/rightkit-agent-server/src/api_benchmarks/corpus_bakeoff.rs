@@ -295,7 +295,16 @@ async fn run_corpus_bakeoff_handler(
 ) -> Result<Json<CorpusBakeoffResponse>, (StatusCode, Json<Value>)> {
     enforce_trusted_source_authority(&headers)
         .map_err(|status| corpus_http_error(status, "trusted operator authority required"))?;
-    let loaded = load_corpus_manifest(Path::new(&request.manifest_path))
+    // Manifest reads and Git calls block, so they run off the runtime workers.
+    let manifest_file = PathBuf::from(&request.manifest_path);
+    let loaded = tokio::task::spawn_blocking(move || load_corpus_manifest(&manifest_file))
+        .await
+        .map_err(|_| {
+            corpus_http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "corpus manifest load failed",
+            )
+        })?
         .map_err(|error| corpus_http_error(error.status, &error.message))?;
     let system_prompt_sha256 = crate::api::shipping_prompt_digest();
     if let Some(profile) = &loaded.profile {
@@ -336,6 +345,7 @@ async fn run_corpus_bakeoff_handler(
         .measurement
         .as_ref()
         .map(|measurement| measurement.echo.clone());
+    let checked_sha256 = loaded.manifest_sha256.clone();
     let first_body = loaded.body;
     // One outer timeout covers every repetition. Repetitions run one after the other, each
     // from a freshly loaded body so the first one is the manifest exactly as today.
@@ -346,9 +356,24 @@ async fn run_corpus_bakeoff_handler(
             let mut body = match first_body.take() {
                 Some(body) => body,
                 None => {
-                    load_corpus_manifest(&manifest_path)
-                        .map_err(|error| (error.status, error.message))?
-                        .body
+                    let path = manifest_path.clone();
+                    let reloaded = tokio::task::spawn_blocking(move || load_corpus_manifest(&path))
+                        .await
+                        .map_err(|_| {
+                            (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "corpus manifest reload failed".to_string(),
+                            )
+                        })?
+                        .map_err(|error| (error.status, error.message))?;
+                    // The digest checked before the first repetition must still hold.
+                    if reloaded.manifest_sha256 != checked_sha256 {
+                        return Err((
+                            StatusCode::CONFLICT,
+                            "corpus manifest changed during the run".to_string(),
+                        ));
+                    }
+                    reloaded.body
                 }
             };
             if repetition > 0 {
@@ -951,14 +976,14 @@ fn clean_workspace_git_identity(
             cwd: workspace.to_path_buf(),
             env: Vec::new(),
         };
-        let result = std::thread::spawn(move || {
-            tokio::runtime::Runtime::new()
+        let run = super::run_managed_command(spec);
+        let result = match tokio::runtime::Handle::try_current() {
+            // Already on the daemon's blocking pool: reuse its runtime.
+            Ok(handle) => handle.block_on(run),
+            Err(_) => tokio::runtime::Runtime::new()
                 .map_err(|_| "runtime unavailable".to_string())
-                .and_then(|runtime| runtime.block_on(super::run_managed_command(spec)))
-        })
-        .join()
-        .map_err(|_| "managed Git worker panicked".to_string())
-        .and_then(|result| result);
+                .and_then(|runtime| runtime.block_on(run)),
+        };
         result
             .map_err(|_| CorpusLoadError::bad("task workspace Git command is unavailable"))
             .and_then(|(status, stdout)| {

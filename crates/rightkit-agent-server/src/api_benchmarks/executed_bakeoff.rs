@@ -150,7 +150,7 @@ pub(crate) struct ExecutedBakeoffRuntimeConfig {
     /// executors share.
     run_artifacts: Arc<std::sync::Mutex<BTreeMap<(String, String), ExecutedRunArtifact>>>,
     task_case_nonces: BTreeMap<String, String>,
-    run_directory_id: u64,
+    run_directory_id: String,
     workspace_root: String,
     task_workspace_roots: BTreeMap<String, String>,
     coding_verifiers: BTreeMap<String, RuntimeCodingVerifier>,
@@ -353,7 +353,7 @@ pub(crate) async fn run_live_executed_bakeoff(
     let runtime_config = ExecutedBakeoffRuntimeConfig {
         run_artifacts: run_artifacts.clone(),
         task_case_nonces,
-        run_directory_id: RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+        run_directory_id: rightkit_agent_engine_protocol::uuid_v7(),
         workspace_root: body.workspace_root,
         task_workspace_roots,
         coding_verifiers,
@@ -1041,7 +1041,7 @@ async fn record_run_artifact(
         .get(request.task_id.as_str())
         .cloned()
         .unwrap_or_else(|| request.task_id.as_str().to_string());
-    let mut lines = Vec::new();
+    let mut trace = RunTraceWriter::open(state, config, &case_nonce, role);
     let (mut input, mut cached, mut output) = (0i64, 0i64, 0i64);
     let mut reported = false;
     if let Some(storage) = state.storage.clone() {
@@ -1070,11 +1070,11 @@ async fn record_run_artifact(
                         output += output_tokens;
                     }
                 }
-                lines.push(row.payload_json);
+                trace.write_line(&row.payload_json);
             }
         }
     }
-    let trace_path = write_run_trace(state, config, &case_nonce, role, &lines);
+    let trace_path = trace.finish();
     let tokens = |value: i64| reported.then(|| value.max(0) as u64);
     let cost = record.observed_cost_usd;
     let artifact = ExecutedRunArtifact {
@@ -1092,13 +1092,70 @@ async fn record_run_artifact(
         .insert((case_nonce, role.to_string()), artifact);
 }
 
-fn write_run_trace(
+/// Streams one run's raw events into its trace file as they are read. The file is created new
+/// (never overwritten) and, on Unix, readable only by its owner.
+struct RunTraceWriter {
+    path: Option<PathBuf>,
+    file: Option<std::io::BufWriter<std::fs::File>>,
+}
+
+impl RunTraceWriter {
+    fn open(
+        state: &DaemonState,
+        config: &ExecutedBakeoffRuntimeConfig,
+        case_nonce: &str,
+        role: &str,
+    ) -> Self {
+        let Some(path) = run_trace_path(state, config, case_nonce, role) else {
+            return Self {
+                path: None,
+                file: None,
+            };
+        };
+        let file = match create_trace_file(&path) {
+            Ok(file) => Some(std::io::BufWriter::new(file)),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "bakeoff trace file not written");
+                None
+            }
+        };
+        Self {
+            path: Some(path),
+            file,
+        }
+    }
+
+    fn write_line(&mut self, line: &str) {
+        use std::io::Write;
+        let (Some(file), Some(path)) = (self.file.as_mut(), self.path.as_ref()) else {
+            return;
+        };
+        if let Err(error) = writeln!(file, "{line}") {
+            tracing::warn!(path = %path.display(), %error, "bakeoff trace write failed");
+            self.file = None;
+        }
+    }
+
+    fn finish(self) -> Option<String> {
+        use std::io::Write;
+        let mut file = self.file?;
+        let path = self.path?;
+        match file.flush() {
+            Ok(()) => Some(path.to_string_lossy().to_string()),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "bakeoff trace file not written");
+                None
+            }
+        }
+    }
+}
+
+fn run_trace_path(
     state: &DaemonState,
     config: &ExecutedBakeoffRuntimeConfig,
     case_nonce: &str,
     role: &str,
-    lines: &[String],
-) -> Option<String> {
+) -> Option<PathBuf> {
     let state_root = Path::new(&state.database_path)
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())?;
@@ -1113,27 +1170,36 @@ fn write_run_trace(
             })
             .collect::<String>()
     };
-    let directory = state_root
-        .join("bakeoff-runs")
-        .join(config.run_directory_id.to_string());
-    let path = directory.join(format!(
-        "{}-{}.events.jsonl",
-        file_safe(case_nonce),
-        file_safe(role)
-    ));
-    let mut body = lines.join("\n");
-    if !body.is_empty() {
-        body.push('\n');
-    }
-    let written = std::fs::create_dir_all(&directory).and_then(|_| std::fs::write(&path, body));
-    match written {
-        Ok(()) => Some(path.to_string_lossy().to_string()),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "bakeoff trace file not written");
-            None
-        }
-    }
+    Some(
+        state_root
+            .join("bakeoff-runs")
+            .join(&config.run_directory_id)
+            .join(format!(
+                "{}-{}.events.jsonl",
+                file_safe(case_nonce),
+                file_safe(role)
+            )),
+    )
 }
+
+fn create_trace_file(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    private_file_options(&mut options);
+    options.open(path)
+}
+
+#[cfg(unix)]
+fn private_file_options(options: &mut std::fs::OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+}
+
+#[cfg(not(unix))]
+fn private_file_options(_options: &mut std::fs::OpenOptions) {}
 
 fn create_bakeoff_parent(
     state: &DaemonState,
@@ -1324,7 +1390,17 @@ impl BakeoffWorktree {
 
 impl Drop for BakeoffWorktree {
     fn drop(&mut self) {
+        // Drop cannot await the managed helper: remove the registration synchronously first,
+        // so error paths leave no entry in the user's repository, then the directory.
+        // After `cleanup` the directory is gone and there is nothing left to do.
         if self.path.exists() {
+            let _ = rightkit_child_process::command_std("git")
+                .arg("-C")
+                .arg(&self.repository_root)
+                .args(["worktree", "remove", "--force"])
+                .arg(&self.path)
+                .stdin(std::process::Stdio::null())
+                .output();
             let _ = std::fs::remove_dir_all(&self.path);
         }
     }
@@ -1414,19 +1490,8 @@ impl Drop for BakeoffSessionGuard {
         let ids = descendant_session_ids(&self.state, &self.parent_id);
         lock_recover(&self.state.deleted_session_ids, "deleted_session_ids")
             .extend(ids.iter().cloned());
-        let removed = {
-            let mut sessions = lock_recover(&self.state.sessions, "sessions");
-            ids.iter()
-                .filter_map(|session_id| sessions.remove(session_id))
-                .collect::<Vec<_>>()
-        };
-        for live in removed {
-            if let Some(tx) = &live.interrupt_tx {
-                let _ = tx.send(true);
-            }
-            lock_recover(&live.pending_questions, "session.pending_questions").clear();
-            lock_recover(&live.pending_plans, "session.pending_plans").clear();
-        }
+        let ids_vec: Vec<String> = ids.iter().cloned().collect();
+        crate::api_clients::stop_live_sessions(&self.state, &ids_vec, true);
         if let Some(storage) = self.state.storage.clone() {
             let deferred_storage = storage.clone();
             if let Ok(store) = storage.try_lock() {

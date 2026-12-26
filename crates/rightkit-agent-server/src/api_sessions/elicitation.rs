@@ -7,22 +7,33 @@ use axum::{
 };
 use serde::Deserialize;
 
+fn type_matches(value: &serde_json::Value, type_name: &str) -> bool {
+    match type_name {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "number" => value.is_number(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        _ => false,
+    }
+}
+
 fn matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
     if let Some(options) = schema.get("enum").and_then(serde_json::Value::as_array) {
         if !options.contains(value) {
             return false;
         }
     }
-    let valid_type = match schema.get("type").and_then(serde_json::Value::as_str) {
-        Some("object") => value.is_object(),
-        Some("array") => value.is_array(),
-        Some("string") => value.is_string(),
-        Some("number") => value.is_number(),
-        Some("integer") => value.as_i64().is_some() || value.as_u64().is_some(),
-        Some("boolean") => value.is_boolean(),
-        Some("null") => value.is_null(),
-        Some(_) => false,
-        None => true,
+    let valid_type = match schema.get("type") {
+        Some(serde_json::Value::String(name)) => type_matches(value, name),
+        // A list of types (for example [string, null]) accepts any of them.
+        Some(serde_json::Value::Array(names)) => names
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .any(|name| type_matches(value, name)),
+        _ => true,
     };
     if !valid_type {
         return false;
@@ -50,13 +61,14 @@ fn matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -> bool
             }
         }
         if schema.get("additionalProperties") == Some(&serde_json::Value::Bool(false)) {
-            if let Some(properties) = schema
+            // No declared properties means no key is allowed.
+            let none = serde_json::Map::new();
+            let properties = schema
                 .get("properties")
                 .and_then(serde_json::Value::as_object)
-            {
-                if object.keys().any(|key| !properties.contains_key(key)) {
-                    return false;
-                }
+                .unwrap_or(&none);
+            if object.keys().any(|key| !properties.contains_key(key)) {
+                return false;
             }
         }
     }
@@ -112,4 +124,25 @@ pub(crate) async fn resolve_elicitation(
         .send(response)
         .map_err(|_| StatusCode::NOT_FOUND)?;
     Ok(Json(serde_json::json!({ "resolved": true })))
+}
+
+#[cfg(test)]
+mod schema_check_tests {
+    use super::matches_schema;
+    use serde_json::json;
+
+    #[test]
+    fn a_type_list_and_closed_empty_objects_are_enforced() {
+        assert!(!matches_schema(
+            &json!(5),
+            &json!({"type": ["string", "null"]})
+        ));
+        assert!(matches_schema(
+            &json!(null),
+            &json!({"type": ["string", "null"]})
+        ));
+        let closed = json!({"type": "object", "additionalProperties": false});
+        assert!(!matches_schema(&json!({"x": 1}), &closed));
+        assert!(matches_schema(&json!({}), &closed));
+    }
 }
