@@ -138,7 +138,8 @@ pub fn validate_method_id(id: &str) -> Result<(), TableError> {
                 '*' | '?' | '[' | ']' | '{' | '}' | '/' | '%' | '#' | '\\'
             )
     };
-    if id.chars().any(bad) {
+    // The host answers `rk.` methods itself, so a service method under it is never reached.
+    if id.chars().any(bad) || id.starts_with(crate::chunk::RESERVED_PREFIX) {
         return Err(TableError::BadMethod(id.to_string()));
     }
     Ok(())
@@ -277,6 +278,16 @@ mod tests {
             .method("echo", MethodPolicy::local(["*"]))
             .method("both", MethodPolicy::local(["a"]).and_remote(["s1"]))
             .method("up", MethodPolicy::remote(["s2"]))
+    }
+
+    #[test]
+    fn a_method_under_the_reserved_prefix_is_refused() {
+        assert!(MethodTable::new()
+            .try_method("rk.fetch", MethodPolicy::local(["*"]))
+            .is_err());
+        assert!(MethodTable::new()
+            .try_method("rkx.fetch", MethodPolicy::local(["*"]))
+            .is_ok());
     }
 
     #[test]

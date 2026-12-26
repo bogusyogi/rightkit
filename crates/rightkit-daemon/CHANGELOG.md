@@ -6,6 +6,12 @@
 - Fixed, not compiled: a bounded engine call's wait for the answer is shortened by what the connection took.
 - Fixed, not compiled: a bounded engine call no longer waits for the connection beyond its total; `read_record` refuses an oversized file before reading it.
 - `daemon_http_client` reads the daemon's host with the `url` crate. Not compiled. (audit 022-1)
+- Fixed: a Windows app whose install location is a UNC or relative path is no longer reported as installed. Not compiled.
+- Fixed: `event_follow` hands each frame to its handler at least once, even with `Retry { tries: 0 }`. Not compiled.
+- Fixed: the Windows logon task refuses an XML directory that another local account can write. Not compiled.
+- Fixed: a LAN browse keeps each instance once and stops at 256 instances. Not compiled.
+- Fixed: a license snapshot connect refusal that is not retryable is reported as refused, not unreachable. Not compiled.
+- Fixed: a service method under the reserved `rk.` prefix is refused when registered. Not compiled.
 
 ## 0.9.12
 - Additive, moved from an app, not compiled: `resident_run::always_on_switch`.

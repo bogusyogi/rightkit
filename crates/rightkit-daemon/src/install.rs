@@ -602,6 +602,24 @@ impl ScheduledTask {
     }
 }
 
+/// The staged XML must not be replaceable by another local account before schtasks reads it.
+#[cfg(windows)]
+fn refuse_shared_dir(dir: &Path) -> io::Result<()> {
+    if crate::instance_mutex::is_restricted_path(dir, |_, _, _| {}) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the task XML directory is not owned by this user alone",
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+fn refuse_shared_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// `schtasks /Create /XML` reads the file in its own encoding; the file is UTF-16 LE with a BOM,
 /// which the declaration above says.
 fn utf16_le_with_bom(text: &str) -> Vec<u8> {
@@ -616,6 +634,7 @@ impl ServiceManager for ScheduledTask {
     fn install(&self, spec: &ServiceSpec) -> io::Result<()> {
         let xml = Self::task_xml(spec)?;
         std::fs::create_dir_all(&self.xml_dir)?;
+        refuse_shared_dir(&self.xml_dir)?;
         let path = self.xml_dir.join(format!("{}.xml", spec.name));
         write_atomic(&path, &utf16_le_with_bom(&xml))?;
         let result = run_ok(
