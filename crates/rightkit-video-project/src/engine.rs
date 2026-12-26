@@ -376,7 +376,6 @@ pub fn settings_object(path: &Path) -> Result<Map<String, Value>, ProjectError> 
     Ok(open_settings(path, false)?.get())
 }
 
-/// Finishing defaults the Settings screen saves app-wide. A project's own value wins;
 pub const PROJECT_FONT_KEY: &str = "font";
 pub const PROJECT_FONT_HASH_KEY: &str = "font_blake3";
 
@@ -464,6 +463,17 @@ pub fn settings_error(path: &Path, e: rightkit_app_settings::Error) -> ProjectEr
     }
 }
 
+/// The render record beside an mp4, or the reason it could not be read.
+fn render_record(rp: &Path) -> (Option<Value>, Value) {
+    if !rp.is_file() {
+        return (None, Value::Null);
+    }
+    match read_json::<Value>(rp) {
+        Ok(v) => (Some(v), Value::Null),
+        Err(e) => (None, json!(e.to_string())),
+    }
+}
+
 pub fn renders_list(dir: &Path) -> Result<Value, ProjectError> {
     let p = Project::open(dir, Access::Read)?;
     let renders = p.dir.join("renders");
@@ -489,8 +499,10 @@ pub fn renders_list(dir: &Path) -> Result<Value, ProjectError> {
                     rp.push(".render.json");
                     PathBuf::from(rp)
                 });
-                let record = record
-                    .and_then(|rp| rp.is_file().then(|| read_json::<Value>(&rp).ok()).flatten());
+                let (record, record_error) = match record {
+                    Some(rp) => render_record(&rp),
+                    None => (None, Value::Null),
+                };
                 // Automation's retention.import binds to these flattened fields:
                 // export hash, rendered revision (timeline cursor), duration and the
                 // source↔output time map — same data as `record`, stable shape.
@@ -511,6 +523,7 @@ pub fn renders_list(dir: &Path) -> Result<Value, ProjectError> {
                     "duration_ms": flat.as_ref().map(|f| f["duration_ms"].clone()),
                     "time_map": flat.as_ref().map(|f| f["time_map"].clone()),
                     "record": record,
+                    "record_error": record_error,
                 }));
             }
         }
@@ -575,5 +588,18 @@ mod tests {
         assert_eq!(reply, json!({"job": "r1", "cancelled": true}));
         let error = cancel_job(&json!({}), |_| panic!("nothing to cancel")).unwrap_err();
         assert!(matches!(error, ProjectError::BadInput(m) if m == "missing param: job"));
+    }
+
+    #[test]
+    fn a_truncated_render_record_is_reported_not_dropped() {
+        let temp = tempfile::tempdir().unwrap();
+        let record = temp.path().join("out.mp4.render.json");
+        std::fs::write(&record, r#"{"output_blake3": "ab"#).unwrap();
+        let (value, error) = render_record(&record);
+        assert!(value.is_none());
+        assert!(error.as_str().unwrap().contains("out.mp4.render.json"));
+        let (value, error) = render_record(&temp.path().join("absent.render.json"));
+        assert!(value.is_none());
+        assert!(error.is_null());
     }
 }

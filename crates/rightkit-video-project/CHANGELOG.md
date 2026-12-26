@@ -45,6 +45,8 @@
 - The refusal of a folder that is not a project names the product the host sets with `error::set_product_name`, and none when unset. Not compiled.
 - Additive, moved from CutRight: `transcribe` (feature `transcribe`, the `transcribe` command over `rightkit-transcribe`; the host supplies speech options and wording) and, under `engine-commands`, `waveform` (`rms_envelope`, `media.waveform` peaks and their cache). `engine::check_settings_values` and `engine::source_duration_ms` are the settings store's value rules and the transcript length cap, now public; `finishing::room_tone_on` is new. Requires `rightkit-ffmpeg` 0.3.6. Not compiled.
 - `place`: append, narration, music bed, B-roll splice and silent windows for media under `media/`, with host-named tracks, `short_hash` and `bounded_source_end`. A still refuses a hash that is not 64 hex digits and an image outside `media/`. Not compiled.
+- The renders list reports a render record that cannot be read in a new record_error field instead of silently showing null. Not compiled.
+
 ## 0.1.5 (unpublished)
 - New, moved from CutRight: `relink` (verify every registered source, relink only to identical bytes, append-only history) and, under `engine-commands`, `cmd::project` (`project.init`/`show`, `source.add`, `edit`, `undo`, `redo`, request parsing; the host runs `render` and supplies `ProjectHost`), `cmd::sources` (`source.list`/`verify`/`relink`) and `cmd::projects::m_projects_list` with its card index (adds optional `rightkit-db`). Not compiled.
 - Additive, from a host: `doctor_rows` (feature `doctor-rows`), the `data_dir`, `resource_dir`, `editing_ffmpeg` and `hdr_to_sdr` rows of a video engine's doctor report. Written, not compiled.

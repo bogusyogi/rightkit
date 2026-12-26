@@ -83,9 +83,11 @@ pub fn parse_seconds(text: &str) -> Option<Ticks> {
     while frac.len() < 9 {
         frac.push('0');
     }
-    let nanos = secs * 1_000_000_000 + frac.parse::<i128>().ok()?;
+    let nanos = secs
+        .checked_mul(1_000_000_000)?
+        .checked_add(frac.parse::<i128>().ok()?)?;
     let ticks = rightkit_timeline::time::round_div_half_down(
-        nanos * rightkit_timeline::TICKS_PER_SECOND as i128,
+        nanos.checked_mul(rightkit_timeline::TICKS_PER_SECOND as i128)?,
         1_000_000_000,
     );
     i64::try_from(ticks).ok().map(Ticks)
@@ -252,6 +254,11 @@ mod tests {
         assert_eq!(parse_seconds("N/A"), None);
         assert_eq!(parse_seconds("-1.0"), None);
         assert_eq!(parse_seconds(""), None);
+    }
+
+    #[test]
+    fn an_absurd_integer_part_is_refused_not_overflowed() {
+        assert_eq!(parse_seconds("99999999999999999999999999999999999.0"), None);
     }
 
     /// RightKit's exact nanoseconds (from the printed text) round to the same ticks as

@@ -18,7 +18,7 @@
 //! acceleration bound.
 //!
 //! Everything in this module is pure (no I/O, no process spawns, no clock
-//! reads) so it is exhaustively unit-testable: `reframe.rs` is the only
+//! reads) so it is exhaustively unit-testable: `rightkit-reframe` is the only
 //! caller, and it owns sampling frames, invoking the Vision worker, loading
 //! transcripts/manual anchors, and writing the resulting artifacts.
 //!
@@ -93,7 +93,7 @@ pub struct OcrBox {
     pub y1: f64,
 }
 
-/// One sampled instant on the OUTPUT timeline. `reframe.rs` builds one of
+/// One sampled instant on the OUTPUT timeline. `rightkit-reframe` builds one of
 /// these per sample per segment; everything downstream in this module is a
 /// pure function of a `Vec<TrackSample>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -529,7 +529,7 @@ fn step_toward_target(
 /// One segment's collapsed anchor: the confidence-weighted centroid of every
 /// smoothed track point that falls within `[output_start_ms, output_end_ms)`,
 /// or (if none do — a degenerate zero-length or unsampled segment) the
-/// nearest point by time. This is what `reframe.rs` writes into the
+/// nearest point by time. This is what `rightkit-reframe` writes into the
 /// per-segment `anchors[]` array that `final_render.rs` consumes; the full
 /// per-sample resolution lives only in the separate `reframe-track.json`
 /// artifact.
@@ -943,10 +943,7 @@ mod tests {
         );
     }
 
-    /// Manual anchors override everything: even with strong, unambiguous
-    /// face evidence pulling elsewhere, a manual anchor on a sample wins
-    /// outright with full confidence and is never blended with detector
-    /// evidence.
+    /// A small face wobble is followed; a dead zone holds the crop still when asked.
     #[test]
     fn a_small_wobble_is_followed_unless_a_dead_zone_is_asked_for() {
         let samples = [
@@ -963,6 +960,8 @@ mod tests {
         assert_eq!(held[1].center_x, held[0].center_x);
     }
 
+    /// A manual anchor wins outright at full confidence, never blended with
+    /// detector evidence, however strong that evidence is.
     #[test]
     fn manual_anchor_overrides_detector_evidence_outright() {
         let mut overridden = sample(0, vec![face(0.1, 0.1, 0.99)]);
@@ -990,7 +989,7 @@ mod tests {
         assert_eq!(first, second);
     }
 
-    /// `collapse_segment_anchor` produces exactly the shape `reframe.rs`
+    /// `collapse_segment_anchor` produces exactly the shape `rightkit-reframe`
     /// needs for the per-segment `anchors[]` array `final_render.rs`
     /// requires: one weighted-centroid point per segment window.
     #[test]
