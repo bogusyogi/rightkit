@@ -15,7 +15,7 @@ use crate::policy::Guard;
 use std::collections::HashSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,7 +34,16 @@ const MAX_FIXTURE_CONNECTIONS: usize = 128;
 pub(crate) struct FixtureProxyPolicy {
     pub server_endpoint: SocketAddr,
     pub permitted_urls: Arc<HashSet<String>>,
+    /// The bound on the browser's launch, in force until `lease_ends` is set.
     pub expires_at: Instant,
+    /// The end of the caller's lease, set when the browser answers.
+    pub lease_ends: Arc<OnceLock<Instant>>,
+}
+
+impl FixtureProxyPolicy {
+    fn expiry(&self) -> Instant {
+        self.lease_ends.get().copied().unwrap_or(self.expires_at)
+    }
 }
 
 /// One connection the proxy made, with the address it pinned.
@@ -216,7 +225,7 @@ fn validate_fixture_policy(policy: &FixtureProxyPolicy) -> io::Result<()> {
             "fixture URL allowlist must not be empty",
         ));
     }
-    if Instant::now() >= policy.expires_at {
+    if Instant::now() >= policy.expiry() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "fixture proxy policy is already expired",
@@ -252,7 +261,7 @@ fn parse_fixture_request(
     policy: &FixtureProxyPolicy,
     now: Instant,
 ) -> Result<FixtureRequest, &'static str> {
-    if now >= policy.expires_at {
+    if now >= policy.expiry() {
         return Err("fixture proxy policy expired");
     }
     if !trailing.is_empty() {
@@ -394,7 +403,7 @@ async fn serve_fixture(
     log: Arc<Mutex<Vec<PinnedConnection>>>,
     policy: FixtureProxyPolicy,
 ) -> io::Result<()> {
-    if Instant::now() >= policy.expires_at {
+    if Instant::now() >= policy.expiry() {
         let reason = "fixture proxy policy expired";
         guard.denied_network(
             None,
@@ -649,6 +658,7 @@ mod tests {
             server_endpoint: endpoint,
             permitted_urls: Arc::new(urls.iter().map(|url| (*url).to_string()).collect()),
             expires_at: Instant::now() + Duration::from_secs(60),
+            lease_ends: Arc::default(),
         }
     }
 

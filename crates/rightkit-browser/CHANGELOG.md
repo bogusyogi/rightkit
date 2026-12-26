@@ -4,6 +4,9 @@
 
 - Addresses are classed and hard-blocked by `rightkit_http::netpolicy`, the HTTP clients' classifier, in place of this crate's own copy. New dependency: `rightkit-http`. Not compiled.
 - **Security:** `fill_secret` reads the claimed and the page's origin with the `url` crate, as the browser does. Not compiled. (audit 022-1)
+- A fixture's lease (`expires_after_ms`) starts when its browser answers, not when the launch is asked; the launch has its own 60 s bound. Expiry after that is as before. Not compiled.
+- Confined fixture sessions on macOS need macOS 26; on macOS 15 the launch is refused (`ConfinementUnavailable`) and the confinement is not widened for it.
+- Known limit, for a next version: find a Chrome switch that keeps a headless start away from the window server, so the profile also works on macOS 15.
 
 ## 0.3.18
 

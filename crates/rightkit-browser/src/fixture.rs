@@ -362,11 +362,18 @@ impl FixtureMonitor {
     }
 }
 
+/// The longest a fixture's browser may take to answer. The caller's lease starts after that.
+#[cfg(any(target_os = "macos", windows))]
+const LAUNCH_BOUND: Duration = Duration::from_secs(60);
+
 /// Opaque execution authority for one immutable source bundle and one closed action list.
 ///
 /// Test/QA only: not for shipped app sessions. Its Chrome runs with `--no-sandbox` because the
 /// outer confinement (Seatbelt on macOS, AppContainer on Windows) confines the whole tree;
 /// ordinary `BrowserSession::launch` never does.
+///
+/// On macOS it needs macOS 26: on macOS 15 the launch is refused with `ConfinementUnavailable`,
+/// since Chrome starts there only with window server access, which the profile does not grant.
 pub struct FixtureSession {
     server: Arc<tokio::sync::Mutex<Option<FixtureServer>>>,
     browser: Arc<BrowserSession>,
@@ -595,20 +602,44 @@ impl FixtureSession {
 
         #[cfg(target_os = "macos")]
         {
-            let now = Instant::now();
-            let deadline = now + Duration::from_millis(intent.expires_after_ms);
-            let expires_at_unix_ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                .saturating_add(u128::from(intent.expires_after_ms));
+            // The lease starts when the browser answers; until then the launch has its own bound.
+            let lease = Duration::from_millis(intent.expires_after_ms);
+            let launch_by = Instant::now() + LAUNCH_BOUND;
+            let lease_ends = Arc::new(std::sync::OnceLock::new());
             let server = Arc::new(tokio::sync::Mutex::new(Some(server)));
             let setup_server = server.clone();
             let intent_for_setup = intent.clone();
             let cleanup_lock = Arc::new(tokio::sync::Mutex::new(()));
             let cleanup_evidence = Arc::new(Mutex::new(FixtureCleanupEvidence::pending()));
             let mut browser_slot: Option<BrowserSession> = None;
+            let proxy_policy = {
+                let server_ref = server.lock().await;
+                let server = server_ref.as_ref().ok_or_else(|| {
+                    FixtureError::FixtureServerNotOwned("server is closed".into())
+                })?;
+                FixtureProxyPolicy {
+                    server_endpoint: server.addr(),
+                    permitted_urls: server.permitted_urls(),
+                    expires_at: launch_by,
+                    lease_ends: lease_ends.clone(),
+                }
+            };
+            let launched = tokio::time::timeout_at(
+                tokio::time::Instant::from_std(launch_by),
+                BrowserSession::launch_fixture(proxy_policy),
+            )
+            .await;
+            let deadline = Instant::now() + lease;
+            let _ = lease_ends.set(deadline);
+            let expires_at_unix_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .saturating_add(u128::from(intent.expires_after_ms));
             let setup = async {
+                browser_slot = Some(launched.map_err(|_| {
+                    FixtureError::Revoked("fixture expired while launching browser".into())
+                })??);
                 let server_ref = setup_server.lock().await;
                 let server = server_ref.as_ref().ok_or_else(|| {
                     FixtureError::FixtureServerNotOwned("server is closed".into())
@@ -621,12 +652,6 @@ impl FixtureSession {
                     server.instance_id(),
                     FixtureConfinementBackend::MacosSeatbeltProxy,
                 );
-                let proxy_policy = FixtureProxyPolicy {
-                    server_endpoint: server.addr(),
-                    permitted_urls: server.permitted_urls(),
-                    expires_at: deadline,
-                };
-                browser_slot = Some(BrowserSession::launch_fixture(proxy_policy).await?);
                 let browser = browser_slot.as_ref().ok_or_else(|| {
                     FixtureError::Browser("owned browser was lost during fixture launch".into())
                 })?;
@@ -775,13 +800,10 @@ impl FixtureSession {
         }
         #[cfg(windows)]
         {
-            let now = Instant::now();
-            let deadline = now + Duration::from_millis(intent.expires_after_ms);
-            let expires_at_unix_ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                .saturating_add(u128::from(intent.expires_after_ms));
+            // The lease starts when the browser answers; until then the launch has its own bound.
+            let lease = Duration::from_millis(intent.expires_after_ms);
+            let launch_by = Instant::now() + LAUNCH_BOUND;
+            let lease_ends = Arc::new(std::sync::OnceLock::new());
             let server = Arc::new(tokio::sync::Mutex::new(Some(server)));
             // Snapshot immutable metadata before Chrome launch. Holding this lock
             // through navigation deadlocks Fetch fulfillment's sole request pump.
@@ -796,21 +818,33 @@ impl FixtureSession {
             let cleanup_evidence = Arc::new(Mutex::new(FixtureCleanupEvidence::pending()));
             let mut browser_slot: Option<BrowserSession> = None;
             let mut fetch_slot: Option<JoinHandle<()>> = None;
+            let launched = tokio::time::timeout_at(
+                tokio::time::Instant::from_std(launch_by),
+                BrowserSession::launch_fixture(FixtureProxyPolicy {
+                    server_endpoint,
+                    permitted_urls: Arc::default(),
+                    expires_at: launch_by,
+                    lease_ends: lease_ends.clone(),
+                }),
+            )
+            .await;
+            let deadline = Instant::now() + lease;
+            let _ = lease_ends.set(deadline);
+            let expires_at_unix_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .saturating_add(u128::from(intent.expires_after_ms));
             let setup = async {
+                browser_slot = Some(launched.map_err(|_| {
+                    FixtureError::Revoked("fixture expired while launching browser".into())
+                })??);
                 let binding_id = binding_id();
                 let policy_digest = policy_digest(
                     &intent.exact_url,
                     &intent.fixture_source_digest,
                     &server_instance_id,
                     FixtureConfinementBackend::WindowsAppcontainerPipeFulfillment,
-                );
-                browser_slot = Some(
-                    BrowserSession::launch_fixture(FixtureProxyPolicy {
-                        server_endpoint,
-                        permitted_urls: Arc::default(),
-                        expires_at: deadline,
-                    })
-                    .await?,
                 );
                 let browser = browser_slot.as_ref().ok_or_else(|| {
                     FixtureError::Browser("owned browser was lost during fixture launch".into())
