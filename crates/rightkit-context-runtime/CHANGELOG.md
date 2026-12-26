@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: a hook receipt lists only the blocks whose whole text reached the agent; a cut-off block, or one whose text sits inside another block, is no longer listed. Not compiled.
 - Fixed: a ChatGPT export whose node lists a missing child no longer panics the sync; the child is skipped. Not compiled.
 - Fixed: a conversion over the size limit reads as budget_exhausted, not as an unavailable source. Not compiled.
 - Fixed: a failed read of the owner index state is an error, not an unpublished-index omission. Not compiled.

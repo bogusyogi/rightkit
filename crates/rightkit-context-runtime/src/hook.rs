@@ -233,7 +233,9 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                     let id = new_receipt_id();
                     let marker = receipt_marker(&id);
                     let room = ADDITIONAL_CONTEXT_CAP_CHARS - marker.chars().count() - 1;
-                    let context = format!("{}\n{marker}", cap_context(context, room));
+                    let full = context;
+                    let (capped, shown) = cap_context(full.clone(), room);
+                    let context = format!("{capped}\n{marker}");
                     if let Err(error) = write_context_receipt(
                         &crate::cli::state_root(),
                         &ContextReceipt::emitted(
@@ -258,13 +260,12 @@ pub fn run(wire: Wire, event: &str, mut payload: Value) -> HookOutcome {
                         context.chars().count(),
                     );
                     receipt.id = id;
-                    let identities = outcome
-                        .identities
-                        .iter()
-                        .zip(outcome.identity_texts.iter())
-                        .filter(|(_, text)| context.contains(text.as_str()))
-                        .map(|(identity, _)| identity.clone())
-                        .collect();
+                    let identities = delivered_identities(
+                        &outcome.identities,
+                        &outcome.identity_texts,
+                        &full,
+                        shown,
+                    );
                     HookOutcome {
                         receipt,
                         output: host_output(wire, event, &context),
@@ -705,16 +706,42 @@ pub fn pull_value(args: &Value) -> Result<Value, String> {
 }
 
 /// `text` cut to at most `limit` characters, ending in a truncation note when it was cut.
-fn cap_context(text: String, limit: usize) -> String {
+/// The capped text and how many bytes of `text` it keeps whole at its start.
+fn cap_context(text: String, limit: usize) -> (String, usize) {
     if text.chars().count() <= limit {
-        return text;
+        let shown = text.len();
+        return (text, shown);
     }
     let marker =
         format!("\n[Membrane context truncated at {ADDITIONAL_CONTEXT_CAP_CHARS} characters]");
     let keep = limit.saturating_sub(marker.chars().count());
     let mut capped: String = text.chars().take(keep).collect();
+    let shown = capped.len();
     capped.push_str(&marker);
-    capped
+    (capped, shown)
+}
+
+/// The identities whose block text lies whole inside the first `shown` bytes of `full`, in block order.
+/// Blocks are joined with a blank line; the first block cut short ends the list.
+fn delivered_identities(
+    identities: &[Value],
+    texts: &[String],
+    full: &str,
+    shown: usize,
+) -> Vec<Value> {
+    let mut offset = 0;
+    let mut delivered = Vec::new();
+    for (identity, text) in identities.iter().zip(texts.iter()) {
+        let end = offset + text.len();
+        if end > shown || full.get(offset..end) != Some(text.as_str()) {
+            break;
+        }
+        if !text.is_empty() {
+            delivered.push(identity.clone());
+        }
+        offset = end + "\n\n".len();
+    }
+    delivered
 }
 
 struct RecallRequest {
@@ -1145,4 +1172,30 @@ fn project_root(input: &HookInputEnvelopeV1) -> Result<PathBuf, String> {
 
 fn canonical_path(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_whose_text_sits_inside_a_rendered_block_is_not_reported() {
+        let identities = vec![json!("a"), json!("b")];
+        let texts = vec!["alpha beta".to_string(), "beta".to_string()];
+        let full = "alpha beta\n\nbeta";
+        assert_eq!(
+            delivered_identities(&identities, &texts, full, "alpha beta".len()),
+            vec![json!("a")]
+        );
+    }
+
+    #[test]
+    fn an_empty_block_is_never_reported_as_delivered() {
+        let identities = vec![json!("e"), json!("x")];
+        let texts = vec![String::new(), "x".to_string()];
+        assert_eq!(
+            delivered_identities(&identities, &texts, "\n\nx", 3),
+            vec![json!("x")]
+        );
+    }
 }
