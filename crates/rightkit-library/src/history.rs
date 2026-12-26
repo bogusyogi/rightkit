@@ -2025,10 +2025,9 @@ mod tests {
             .get("0123abcd")
             .unwrap()
             .and_then(|rec| rec.media_path);
-        // Windows does not remove a folder whose database is open.
-        drop(store);
-        std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(kept, Some(media.to_string_lossy().to_string()));
+        // The process keeps the database open (`OPEN_STORES`), and Windows removes no folder in use.
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn seed_download_row(settings: &HistorySettings, id: &str, media_path: &Path) {
