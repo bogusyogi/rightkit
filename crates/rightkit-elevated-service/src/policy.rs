@@ -42,8 +42,8 @@ pub struct Resolved {
     pub argv: Vec<String>,
     pub cwd: String,
     pub program_id: String,
-    /// The working folder, the program and every pinned file, open without write or delete sharing. Keep it until
-    /// the process has ended: while it lives nobody can change, delete or rename them.
+    /// The program and every pinned file, open without write or delete sharing, and the working folder, which still
+    /// takes writes. Keep them until the process has ended: while they live nobody can change, delete or rename them.
     pub held: Vec<File>,
 }
 
@@ -387,10 +387,7 @@ struct Pin {
     held: Option<File>,
 }
 
-/// Opens a file for reading and shares it for reading only, so that while the handle lives nobody
-/// can write, delete or rename it. `CreateProcess` still starts an image held this way: it asks to
-/// read and execute, which read sharing allows. Fails if someone already has it open for writing.
-/// This thread under the pipe caller's token until dropped. The service runs as SYSTEM: what it looks up for a
+/// Puts this thread under the pipe caller's token until dropped. The service runs as SYSTEM: what it looks up for a
 /// caller's text it looks up with the caller's rights, so a share sees the caller, and a file the caller cannot read
 /// is neither read nor digested for them.
 pub struct AsCaller;
@@ -474,6 +471,8 @@ fn may_open_as_thread() -> bool {
 
 /// Opens a file or a folder for reading, held so that nobody can delete or rename it meanwhile, nor write a file.
 /// A folder still takes writes: refusing them would stop renames into it, in System32 too, for as long as a run lasts.
+/// A file is shared for reading only, so while the handle lives nobody can write, delete or rename it. `CreateProcess`
+/// still starts an image held this way, since it asks to read and execute. Fails if someone has it open for writing.
 fn hold(path: &Path, is_dir: bool, flags: u32) -> Option<File> {
     let (folder, share) = if is_dir {
         (

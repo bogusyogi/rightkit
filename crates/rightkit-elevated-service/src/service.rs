@@ -537,45 +537,20 @@ fn handle_line(line: &[u8], pid: u32) -> Value {
         Some(Value::String(text)) => Some(text),
         _ => None,
     };
+    if request.get("op").and_then(Value::as_str) == Some("run") {
+        return handle_run(&request, password, pid);
+    }
+    if let Some(text) = password {
+        wipe_string(text);
+    }
     match request.get("op").and_then(Value::as_str) {
         Some("ping") => json!({ "ok": true, "v": 1 }),
-        Some("check") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            handle_check(&request)
-        }
-        Some("keys") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            approval::list()
-        }
-        Some("verify") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            approval::verify_message(&request)
-        }
-        Some("owner_keys") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            ownerkeys::list()
-        }
-        Some("run") => handle_run(&request, password, pid),
-        Some("stop") => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            handle_stop(&request)
-        }
-        _ => {
-            if let Some(text) = password {
-                wipe_string(text);
-            }
-            refusal("invalid", "unknown request")
-        }
+        Some("check") => handle_check(&request),
+        Some("keys") => approval::list(),
+        Some("verify") => approval::verify_message(&request),
+        Some("owner_keys") => ownerkeys::list(),
+        Some("stop") => handle_stop(&request),
+        _ => refusal("invalid", "unknown request"),
     }
 }
 
