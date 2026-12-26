@@ -197,10 +197,41 @@ pub fn io_error(error: impl std::fmt::Display) -> CommandError {
     CommandError::internal(error.to_string())
 }
 
+/// UTC `YYYY-MM-DDTHH:MM:SS.mmmZ` for a Unix time in seconds and its millisecond part.
+pub(crate) fn iso_utc(seconds: i64, millis: u32) -> String {
+    let days = seconds.div_euclid(86_400);
+    let day_seconds = seconds.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096).div_euclid(365);
+    let year = yoe + era * 400;
+    let day_of_year = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let month = (5 * day_of_year + 2).div_euclid(153);
+    let day = day_of_year - (153 * month + 2).div_euclid(5) + 1;
+    let month = month + if month < 10 { 3 } else { -9 };
+    let year = year + if month <= 2 { 1 } else { 0 };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        day_seconds / 3_600,
+        day_seconds % 3_600 / 60,
+        day_seconds % 60,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rightkit_code_audit_engine::InventorySource;
+
+    #[test]
+    fn iso_utc_formats_a_fixed_epoch_for_both_callers() {
+        assert_eq!(iso_utc(1_798_761_600, 0), "2027-01-01T00:00:00.000Z");
+        assert_eq!(
+            iso_utc(1_798_761_600 + 3_600, 250),
+            "2027-01-01T01:00:00.250Z"
+        );
+    }
 
     #[test]
     fn audit_inventory_source_walks_the_local_filesystem_only() {
