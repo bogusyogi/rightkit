@@ -1265,7 +1265,7 @@ impl PeerRuns {
         rightkit_fs::atomic_write(&dir.join(format!("{}.err", job.id)), &err)
             .map_err(|e| io("writing the output", &e))?;
         let spec_path = dir.join(format!("{}.spec.json", job.id));
-        rightkit_fs::atomic_write(&spec_path, spec.to_string().as_bytes())
+        rightkit_fs::atomic_write_private(&spec_path, spec.to_string().as_bytes())
             .map_err(|e| io("writing the job", &e))?;
         let mut command = rightkit_child_process::command_std(&copy);
         command
