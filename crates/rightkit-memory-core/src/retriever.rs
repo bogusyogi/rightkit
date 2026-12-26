@@ -382,7 +382,11 @@ impl MemoryRetriever {
             })
             .collect();
 
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        scored.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.id.cmp(&b.1.id))
+        });
         scored.into_iter().take(limit).map(|(_, e)| e).collect()
     }
 
@@ -546,7 +550,10 @@ impl MemoryRetriever {
             .enumerate()
             .map(|(index, entry)| (index, Self::score_entry(entry, &terms)))
             .collect::<Vec<_>>();
-        lexical.sort_by(|a, b| b.1.total_cmp(&a.1));
+        lexical.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| entries[a.0].id.cmp(&entries[b.0].id))
+        });
         let mut semantic = entries
             .iter()
             .enumerate()
@@ -559,7 +566,10 @@ impl MemoryRetriever {
                 (index, score)
             })
             .collect::<Vec<_>>();
-        semantic.sort_by(|a, b| b.1.total_cmp(&a.1));
+        semantic.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| entries[a.0].id.cmp(&entries[b.0].id))
+        });
         let mut fused = vec![0.0_f64; entries.len()];
         for (rank, (index, score)) in lexical.into_iter().enumerate() {
             if score > 0.0 {
@@ -608,7 +618,11 @@ impl MemoryRetriever {
             .enumerate()
             .map(|(i, e)| (i, Self::score_entry(e, &terms)))
             .collect();
-        lexical.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        lexical.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| entries[a.0].id.cmp(&entries[b.0].id))
+        });
 
         let mut semantic: Vec<(usize, f64)> = entries
             .iter()
@@ -622,7 +636,11 @@ impl MemoryRetriever {
                 (i, sim)
             })
             .collect();
-        semantic.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        semantic.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| entries[a.0].id.cmp(&entries[b.0].id))
+        });
 
         let mut fused: Vec<(usize, f64)> = (0..entries.len()).map(|i| (i, 0.0)).collect();
         for (rank, (idx, score)) in lexical.iter().enumerate() {
@@ -640,11 +658,48 @@ impl MemoryRetriever {
         }
 
         let mut ranked: Vec<(usize, f64)> = fused.into_iter().filter(|(_, s)| *s > 0.0).collect();
-        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        ranked.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| entries[a.0].id.cmp(&entries[b.0].id))
+        });
         ranked
             .into_iter()
             .take(limit)
             .map(|(i, _)| entries[i])
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tie_tests {
+    use super::*;
+    use crate::types::MemoryTier;
+
+    fn entry(id: &str) -> MemoryEntry {
+        MemoryEntry {
+            id: id.into(),
+            tier: MemoryTier::Semantic,
+            content: "alpha note".into(),
+            keywords: Vec::new(),
+            score: 0.5,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            access_count: 0,
+            embedding: None,
+            scope_id: "global".into(),
+        }
+    }
+
+    #[test]
+    fn equal_scores_come_back_in_id_order_at_the_cut_off() {
+        let mut registry = MemoryRegistry::new();
+        for id in ["c", "a", "b"] {
+            registry.insert(entry(id));
+        }
+        let got: Vec<&str> = MemoryRetriever::retrieve(&registry, "alpha", 2)
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(got, vec!["a", "b"]);
     }
 }

@@ -370,26 +370,30 @@ impl MemoryGraph {
     /// Returns seed matches plus their immediate neighbors.
     pub fn hybrid_search(&self, query: &str, k: usize) -> Vec<&MemoryNode> {
         let query_lower = query.to_lowercase();
-        let mut result_ids = std::collections::HashSet::new();
 
-        // Phase 1: keyword matches (seed).
-        for (id, node) in &self.nodes {
-            if node.content.to_lowercase().contains(&query_lower) {
-                result_ids.insert(id.clone());
+        // Phase 1: keyword matches (seed), in id order.
+        let mut ids: Vec<String> = self
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.content.to_lowercase().contains(&query_lower))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+
+        // Phase 2: 1-hop neighbours, in id order, after every seed so a neighbour never displaces one.
+        let mut neighbours = std::collections::BTreeSet::new();
+        for seed_id in &ids {
+            for (_, neighbor) in self.neighbors(seed_id) {
+                neighbours.insert(neighbor.id.clone());
             }
         }
-
-        // Phase 2: 1-hop expansion from seeds.
-        let seed_ids: Vec<String> = result_ids.iter().cloned().collect();
-        for seed_id in seed_ids {
-            for (_, neighbor) in self.neighbors(&seed_id) {
-                result_ids.insert(neighbor.id.clone());
-            }
-        }
-
-        // Collect and return up to k nodes.
-        result_ids
+        let extra: Vec<String> = neighbours
             .into_iter()
+            .filter(|id| ids.binary_search(id).is_err())
+            .collect();
+        ids.extend(extra);
+
+        ids.into_iter()
             .take(k)
             .filter_map(|id| self.nodes.get(&id))
             .collect()
@@ -409,5 +413,41 @@ impl MemoryGraph {
 impl Default for MemoryGraph {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod hybrid_tests {
+    use super::*;
+
+    fn node(id: &str, content: &str) -> MemoryNode {
+        MemoryNode {
+            id: id.into(),
+            content: content.into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            valid_from: "2026-01-01T00:00:00Z".into(),
+            valid_to: None,
+        }
+    }
+
+    #[test]
+    fn seeds_come_first_in_id_order_and_a_neighbour_never_displaces_one() {
+        let mut g = MemoryGraph::new();
+        g.add_node(node("a-neighbour", "unrelated"));
+        g.add_node(node("s1", "alpha one"));
+        g.add_node(node("s2", "alpha two"));
+        g.add_node(node("s3", "alpha three"));
+        g.add_edge(MemoryEdge {
+            from: "s1".into(),
+            to: "a-neighbour".into(),
+            relation: "uses".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        });
+        let got: Vec<&str> = g
+            .hybrid_search("alpha", 2)
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(got, vec!["s1", "s2"]);
     }
 }

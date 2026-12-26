@@ -193,12 +193,16 @@ impl VectorIndex {
             return removed_incompatible;
         };
         let dimension = self.dimension.expect("non-empty index has dimension");
-        self.ids.remove(row);
-        self.scopes.remove(row);
-        self.rows.drain(row * dimension..(row + 1) * dimension);
-        for current in row..self.ids.len() {
-            self.row_by_id.insert(self.ids[current].clone(), current);
+        // Swap-remove: the last row fills the hole, so one removal moves one row, not every later row.
+        let last = self.ids.len() - 1;
+        self.ids.swap_remove(row);
+        self.scopes.swap_remove(row);
+        if row != last {
+            self.row_by_id.insert(self.ids[row].clone(), row);
+            let (head, tail) = self.rows.split_at_mut(last * dimension);
+            head[row * dimension..(row + 1) * dimension].copy_from_slice(&tail[..dimension]);
         }
+        self.rows.truncate(last * dimension);
         if self.ids.is_empty() {
             self.dimension = None;
         }

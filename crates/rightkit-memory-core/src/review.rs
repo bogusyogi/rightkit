@@ -203,6 +203,12 @@ pub fn select_review_input(
 
     let mut previous_seq = cursor.last_seq;
     let mut ranked = Vec::new();
+    // Baseline tokens once per selection, not once per candidate.
+    let baseline_tokens: Vec<(&SessionEvent, std::collections::BTreeSet<String>)> =
+        reviewed_baseline
+            .iter()
+            .map(|event| (event, payload_tokens(event)))
+            .collect();
     for event in candidates {
         if event.session_id != cursor.session_id {
             return Err(ReviewContractError::CursorSessionMismatch);
@@ -220,7 +226,7 @@ pub fn select_review_input(
         let estimated_input_tokens = estimate_tokens(&event.payload.to_string());
         ranked.push((
             event,
-            novelty_score(event, reviewed_baseline),
+            novelty_score(event, &baseline_tokens),
             estimated_input_tokens,
         ));
     }
@@ -297,18 +303,21 @@ pub fn select_review_input(
     })
 }
 
-fn novelty_score(candidate: &SessionEvent, baseline: &[SessionEvent]) -> f64 {
+fn novelty_score(
+    candidate: &SessionEvent,
+    baseline: &[(&SessionEvent, std::collections::BTreeSet<String>)],
+) -> f64 {
     if baseline.is_empty() {
         return 1.0;
     }
     let candidate_tokens = payload_tokens(candidate);
     let nearest_similarity = baseline
         .iter()
-        .map(|event| {
+        .map(|(event, tokens)| {
             if event.content_hash == candidate.content_hash {
                 1.0
             } else {
-                jaccard_similarity(&candidate_tokens, &payload_tokens(event))
+                jaccard_similarity(&candidate_tokens, tokens)
             }
         })
         .fold(0.0, f64::max);
@@ -1020,6 +1029,8 @@ pub fn analyze_events_for_curation(
         .iter()
         .map(|event| normalized_tokens(&event.text))
         .collect::<Vec<_>>();
+    // Shingles once per event, not once per pair.
+    let shingle_sets = keys.iter().map(|k| shingles(k)).collect::<Vec<_>>();
 
     // 1. near duplicates
     for (left_index, left) in ordered.iter().enumerate() {
@@ -1031,8 +1042,7 @@ pub fn analyze_events_for_curation(
                 continue;
             }
             let identical = keys[left_index] == keys[right_index];
-            let similarity =
-                set_jaccard(&shingles(&keys[left_index]), &shingles(&keys[right_index]));
+            let similarity = set_jaccard(&shingle_sets[left_index], &shingle_sets[right_index]);
             if !identical && similarity < limits.near_duplicate_similarity {
                 continue;
             }
