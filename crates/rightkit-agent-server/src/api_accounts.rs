@@ -827,11 +827,9 @@ mod tests {
                 Some(tmp.path().to_path_buf()),
             ),
         };
-        let entry = c
-            .store
-            .add_api_key_account("work", "openai")
-            .ok()
-            .expect("entry");
+        let Ok(entry) = c.store.add_api_key_account("work", "openai") else {
+            panic!("entry");
+        };
         assert!(c.remove_api_key(&entry.id).is_err());
         assert!(c.find(&entry.id).ok().flatten().is_some());
         keys.healthy

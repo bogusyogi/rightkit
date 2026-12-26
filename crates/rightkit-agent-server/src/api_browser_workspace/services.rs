@@ -307,6 +307,7 @@ pub struct DaemonBrowserWorkspaceServices {
 }
 
 impl DaemonBrowserWorkspaceServices {
+    #[cfg(test)]
     pub fn new(daemon: DaemonState) -> Self {
         Self {
             daemon,
@@ -767,19 +768,20 @@ mod tests {
             forget_browser_session(id).await;
         }
 
-        let operator = shared
-            .operator
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(ids.iter().all(|id| {
-            !operator.paused.contains(id)
-                && !operator.actions.contains_key(id)
-                && !operator.host_policy.contains_key(id)
-                && !operator.navigation_trust.contains_key(id)
-                && !operator.viewports.contains_key(id)
-                && !operator.zoom.contains_key(id)
-        }));
-        drop(operator);
+        {
+            let operator = shared
+                .operator
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(ids.iter().all(|id| {
+                !operator.paused.contains(id)
+                    && !operator.actions.contains_key(id)
+                    && !operator.host_policy.contains_key(id)
+                    && !operator.navigation_trust.contains_key(id)
+                    && !operator.viewports.contains_key(id)
+                    && !operator.zoom.contains_key(id)
+            }));
+        }
         let annotations = shared.state.annotations();
         let map = annotations.lock().await;
         assert!(ids.iter().all(|id| !map.contains_key(id)));

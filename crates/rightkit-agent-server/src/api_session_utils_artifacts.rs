@@ -149,8 +149,7 @@ pub(crate) fn spawn_event_persister(
                             let (from, to, count) = (next_seq, seq - 1, gap as usize);
                             tokio::task::spawn_blocking(move || {
                                 let storage = store.blocking_lock();
-                                let rows = storage.events_in_range(&sid, from, to, count);
-                                rows
+                                storage.events_in_range(&sid, from, to, count)
                             })
                             .await
                         };

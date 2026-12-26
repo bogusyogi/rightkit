@@ -2,6 +2,7 @@
 
 ## 0.4.1 (unpublished)
 
+- Fixed: for a Claude session `ApprovalResolved` could arrive after the result of the turn it unblocked. It now comes before anything the CLI answers.
 - **Breaking:** `RecoveryError` gains a `StorageUnavailable` variant (code `storage_unavailable`, constructor `RecoveryError::storage_unavailable`) for a busy or failed storage read, which was reported as a stale generation. Not compiled.
 - `CliDelegationPolicy::unapplied_fields` names the configured fields resolution does not apply yet (`roleRoutes`, `maxParallelPerProvider`). Not compiled.
 - Fixed (not compiled): an attestation address with a `|` inside one of its fields no longer equals another input's address. Addresses for inputs without `|` are unchanged. Not compiled.
