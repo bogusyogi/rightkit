@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stepBash } from "./step-bash.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const made = [];
@@ -39,9 +40,9 @@ exit 0
 }
 
 function pack(staged, env, out, folder = "packages/fx") {
-  return spawnSync("bash", ["scripts/ci/pack-npm.sh", folder, out], {
+  return spawnSync(stepBash(), ["scripts/ci/pack-npm.sh", folder, out], {
     cwd: staged.root, encoding: "utf8",
-    env: { ...process.env, PATH: `${staged.bin}:${process.env.PATH}`, REAL_NODE: process.execPath, PNPM_LOG: staged.log, PINS_CHECK: "true", ...env },
+    env: { ...process.env, PATH: `${staged.bin}${path.delimiter}${process.env.PATH}`, REAL_NODE: process.execPath, PNPM_LOG: staged.log, PINS_CHECK: "true", ...env },
   });
 }
 

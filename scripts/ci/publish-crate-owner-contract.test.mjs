@@ -15,6 +15,7 @@ import { needsOwnMachine, shareMachines, SLOTS } from "./check-batches.mjs";
 import { CHROME_RUST_CRATES } from "./provision-chrome.mjs";
 import { checkJobName } from "./publish-proof.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { stepBash } from "./step-bash.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WORKFLOW = path.join(ROOT, ".github", "workflows", "publish-crate-owner.yml");
@@ -502,7 +503,7 @@ async function runStep(doc, job, name, { cwd, inputs = {}, github = {}, matrix =
   const jobEnv = Object.fromEntries(Object.entries(doc.jobs[job].env ?? {}).map(([k, v]) => [k, evaluate(v, ctx)]));
   const env = {
     ...jobEnv,
-    PATH: bin ? `${bin}:${process.env.PATH}` : process.env.PATH, HOME: runnerTemp, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output,
+    PATH: bin ? `${bin}${path.delimiter}${process.env.PATH}` : process.env.PATH, HOME: runnerTemp, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output,
     GITHUB_ENV: path.join(runnerTemp, "github-env"), GITHUB_REPOSITORY: REPOSITORY, GITHUB_ACTIONS: "true",
     GIT_CONFIG_NOSYSTEM: "1", GITHUB_SHA: ctx.github.sha, GITHUB_REF: ctx.github.ref, ...Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, evaluate(v, ctx)])),
   };
@@ -512,7 +513,7 @@ async function runStep(doc, job, name, { cwd, inputs = {}, github = {}, matrix =
   const file = path.join(tmp("rk-step-"), "step.sh");
   fs.writeFileSync(file, script);
   const result = await new Promise((resolve) => {
-    const child = spawn("bash", ["--noprofile", "--norc", "-eo", "pipefail", file], { cwd, env });
+    const child = spawn(stepBash(), ["--noprofile", "--norc", "-eo", "pipefail", file], { cwd, env });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
