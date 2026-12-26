@@ -129,27 +129,27 @@ test("a byte that changed on its way is noticed before anybody is told of the re
   assert.notEqual(s.text("app/current/app.exe"), "the program 1.0.1");
 });
 
-test("a registration that is refused takes the files back; one that got no answer does not", async (t) => {
+test("a registration that is refused takes the files back; one the service took is settled by the feed", async (t) => {
   const refused = shop(t);
   await assert.rejects(refused.publish(refused.next, { register: async () => { throw Object.assign(new Error("not allowed"), { status: 403 }); } }), /not allowed/);
   lives(refused, "1.0.0");
   await refused.publish(refused.next);
   lives(refused, "1.0.1");
-
   const silent = shop(t); // the service took it, and the answer was lost: undoing it would leave a live version without its files
   const register = async (body) => { await silent.store.register(body); throw Object.assign(new Error("no answer"), { status: 502 }); };
-  await assert.rejects(silent.publish(silent.next, { register }), /no answer/);
+  await silent.publish(silent.next, { register }, { sleep: async () => {} });
   lives(silent, "1.0.1");
   await silent.publish(silent.next);
   lives(silent, "1.0.1");
 });
 
-test("once a registration may have been taken, a later refusal undoes nothing", async (t) => {
-  const s = shop(t);
-  await assert.rejects(s.publish(s.next, { register: async () => { throw new Error("no answer"); } }), /no answer/);
-  await assert.rejects(s.publish(s.next, { register: async () => { throw Object.assign(new Error("not allowed"), { status: 403 }); } }), /not allowed/);
-  assert.equal(s.text("app/current/app.exe"), "the program 1.0.1");
-  await s.publish(s.next);
+test("without an answer and with the feed unchanged the last good release is back, and the next run finishes", async (t) => {
+  const s = shop(t), quick = { sleep: async () => {} };
+  await assert.rejects(s.publish(s.next, { register: async () => { throw Object.assign(new Error("no answer"), { status: 502 }); } }, quick), /no answer/);
+  lives(s, "1.0.0");
+  await assert.rejects(s.publish(s.next, { register: async () => { throw Object.assign(new Error("not allowed"), { status: 403 }); } }, quick), /not allowed/);
+  lives(s, "1.0.0");
+  await s.publish(s.next, {}, quick);
   lives(s, "1.0.1");
 });
 
