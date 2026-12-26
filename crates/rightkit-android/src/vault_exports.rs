@@ -1,7 +1,7 @@
 //! The `#[no_mangle]` exports behind the Kotlin object `com.orthiclabs.rightkit.android.vault.NativeVault`.
 //!
 //! An app invokes [`export_vault_jni!`](crate::export_vault_jni) once, in its own cdylib crate, with the function that
-//! returns its [`Layout`](rightkit_vault_provider::Layout):
+//! returns its `Layout`:
 //!
 //! ```ignore
 //! rightkit_android::export_vault_jni!(crate::layout::layout);

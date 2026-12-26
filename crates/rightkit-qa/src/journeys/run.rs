@@ -298,7 +298,7 @@ fn binding_of(r: &ArtifactRef) -> (Option<&str>, Option<&str>) {
 /// The one broker build a selection needs. One run builds once: either the manifest's `[build]`
 /// section (for `runner = "scenario"` journeys) or the `build` of the selected adapters (for
 /// `runner = "adapter"` journeys), never both. Several adapters share the build only when their
-/// normalized build argv is identical ([`plan_shared_adapters`]); different commands are refused.
+/// normalized build argv is identical (`plan_shared_adapters`); different commands are refused.
 /// An artifact named only by `path` is refused: it is not produced by this build, so the record
 /// could not bind it.
 pub fn plan_build(m: &Manifest, selected: &Selected, app_root: &Path) -> Result<BuildPlan> {

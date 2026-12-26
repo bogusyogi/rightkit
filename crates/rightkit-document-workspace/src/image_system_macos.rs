@@ -1,7 +1,7 @@
 //! macOS system decoder: ImageIO. Reads TIFF, HEIC and every other format ImageIO knows, and writes a
 //! PNG with the EXIF orientation applied. The frameworks are declared directly; no crate is linked.
 //!
-//! Ownership: every Core Foundation object created here is wrapped in [`Owned`] and released on drop.
+//! Ownership: every Core Foundation object created here is wrapped in `Owned` and released on drop.
 //! Objects obtained through a "Get" name (dictionary lookups, ImageIO constants) are not released.
 
 use std::ffi::c_void;

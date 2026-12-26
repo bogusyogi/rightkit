@@ -3,7 +3,7 @@
 //! rate-limit row) or roll back with them.
 //!
 //! [`JobTable`] holds only the configuration (table name, columns, status model, hook). It owns
-//! no connection and takes no lock. [`JobStore`](super::JobStore) is built on the same code and
+//! no connection and takes no lock. `JobStore` is built on the same code and
 //! keeps its own mutex-guarded connection; the two read and write the same rows.
 //!
 //! What stays with `JobStore` because it is process state, not table state: cancel tokens,
@@ -500,7 +500,7 @@ impl JobTable {
     /// Insert a job in the initial status, or return the existing one for the same
     /// `request_id` (`deduplicated`), on the caller's connection. `StoreHook::on_create` runs
     /// on it, and its error is returned for the caller to roll back. The recovery class and
-    /// single-flight key of `opts` apply as in [`JobStore::submit_with`](super::JobStore::submit_with);
+    /// single-flight key of `opts` apply as in `JobStore::submit_with`;
     /// a superseded job is cancelled in the table (the caller sets any in-process cancel token
     /// after its commit). `opts.prune` is refused (`bad_input`): prune through the store.
     pub fn enqueue(
@@ -786,7 +786,7 @@ impl JobTable {
     /// cancel token is involved and `StoreHook` is not called (a hook has no delete callback).
     /// The returned [`PruneReport`] names the removed rows; `artifacts` carries the file paths
     /// of the removed artifact rows, which the caller removes itself if it wants them gone
-    /// (see [`JobStore::delete`](super::JobStore::delete) for a delete that owns the files).
+    /// (see `JobStore::delete` for a delete that owns the files).
     pub fn delete_terminal(
         &self,
         conn: &Connection,
@@ -889,7 +889,7 @@ impl JobTable {
 
     // ------------------------------------------------- external submissions ----
 
-    /// [`JobStore::begin_submission`](super::JobStore::begin_submission) on the caller's
+    /// `JobStore::begin_submission` on the caller's
     /// connection: decide how to drive the job's external submission so a crash or restart
     /// never double-submits. `Ok(None)` when the job is terminal.
     pub fn begin_submission(
@@ -950,7 +950,7 @@ impl JobTable {
         })
     }
 
-    /// [`JobStore::accept_submission`](super::JobStore::accept_submission) on the caller's
+    /// `JobStore::accept_submission` on the caller's
     /// connection: store the external id of the current attempt (and optionally move).
     pub fn accept_submission(
         &self,
@@ -982,7 +982,7 @@ impl JobTable {
         })
     }
 
-    /// [`JobStore::fail_submission`](super::JobStore::fail_submission) on the caller's
+    /// `JobStore::fail_submission` on the caller's
     /// connection: the current attempt is confirmed failed; forget the external id, record the
     /// error and optionally move.
     pub fn fail_submission(
@@ -1057,7 +1057,7 @@ impl JobTable {
         Ok(Some(after))
     }
 
-    /// [`JobStore::hold_submission`](super::JobStore::hold_submission) on the caller's
+    /// `JobStore::hold_submission` on the caller's
     /// connection: record `error` and park the job in the held status `to`, in the caller's
     /// transaction with `StoreHook::on_transition` and a `held` event. `Ok(None)` when the job
     /// is terminal; `illegal_transition` when it is already held.
@@ -1158,7 +1158,7 @@ impl JobTable {
         Ok(after)
     }
 
-    /// [`JobStore::resolve`](super::JobStore::resolve) on the caller's connection: settle a
+    /// `JobStore::resolve` on the caller's connection: settle a
     /// held job in the caller's transaction with `StoreHook::on_transition`,
     /// `StoreHook::on_resolve` and a `resolved` event. `illegal_transition` unless the job is
     /// in a held status.

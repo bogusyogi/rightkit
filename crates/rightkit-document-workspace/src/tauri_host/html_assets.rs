@@ -1,6 +1,6 @@
 //! Site-root grants and the capped relative reads of an HTML preview. The containment rules are
 //! `rightkit_tauri_shell::site`; which files mark a root and which names are denied are the host's
-//! [`DocumentHost::site_policy`] and [`asset_policy`].
+//! [`DocumentHost::site_policy`] and `asset_policy`.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

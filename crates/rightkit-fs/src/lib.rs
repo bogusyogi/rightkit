@@ -29,7 +29,7 @@
 //!   home folders, with a dev namespace.
 //! - [`digest`] (features `digest` / `blake3`): SHA-256 / BLAKE3 of bytes or files, & lowercase hex.
 //! - [`plain`]: [`canonicalize_plain`], `std::fs::canonicalize` without the Windows verbatim drive prefix.
-//! - [`contain`](mod@contain): [`is_within`], [`contain()`](contain::contain), [`contain_lenient`] and [`Roots`], path containment that
+//! - [`contain`](mod@contain): [`is_within`], [`contain()`], [`contain_lenient`] and [`Roots`], path containment that
 //!   follows links but refuses to leave a root; with feature `fs`, [`open_confined`] / [`Roots::open_confined`], a no-follow
 //!   open that stays inside the approved folders.
 //! - [`links`]: [`links_allowed`], whether a path's links lead onto the network, read by their text so
@@ -37,7 +37,7 @@
 //! - [`handle`] (feature `fs`): [`final_path`] and [`link_count`] of an open file, and [`open_read_nofollow`].
 //! - [`names`]: [`sanitize_file_name`] for names that come from outside, [`numbered_candidates`], and with feature `fs`
 //!   [`create_unique_file`] / [`create_download_file`].
-//! - [`publish_dir`](mod@publish_dir) (feature `fs`): [`publish_dir()`](publish_dir::publish_dir), an atomic directory replace.
+//! - [`publish_dir`](mod@publish_dir) (feature `fs`): [`publish_dir()`], an atomic directory replace.
 //! - [`trash`] (feature `fs`): [`move_to_trash`], and `trash::{list, lookup, restore}` (macOS, Windows and Linux).
 //! - [`journal`] (feature `lock`): [`JsonlJournal`], an append journal that cuts a torn tail back.
 //! - [`retention`], [`confined_copy`], [`rename_case`], [`owned_temp`], [`malware_scan`] (feature `fs`):

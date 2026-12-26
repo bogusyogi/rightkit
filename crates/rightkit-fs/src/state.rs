@@ -388,7 +388,7 @@ impl StateDir {
     ///
     /// The entry is opened relative to the pinned directory without following a symlink or reparse
     /// point ([`FsError::Symlink`]); anything that is not a regular file is [`FsError::NotAFile`] (a
-    /// FIFO or device is never waited on); [`ReadOptions`](crate::handle::ReadOptions) adds the
+    /// FIFO or device is never waited on); `ReadOptions` adds the
     /// checks for more than one hard link ([`FsError::HardLinked`]) and, on Windows, read-only sharing
     /// (no other handle may write, delete or rename the file while it is open). The handle is the
     /// caller's to read, query ([`crate::handle::final_path`], [`crate::FileKey::of_file`]) and drop.

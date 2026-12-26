@@ -29,7 +29,7 @@ pub struct SearchPage<'a> {
 
 /// Search threads inside the same mailbox scope as the visible list.
 /// `account` None searches every account; `label` None searches every mirrored
-/// thread; [`ALL_MAIL`](super::thread_sql::ALL_MAIL) searches every non-trash/non-spam thread.
+/// thread; [`ALL_MAIL`] searches every non-trash/non-spam thread.
 pub fn search_threads_scoped<S: SearchStore>(
     store: &S,
     query: &str,

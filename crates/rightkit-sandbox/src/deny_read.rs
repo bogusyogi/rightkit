@@ -4,7 +4,7 @@
 //!
 //! 1. A command whose granted root happens to contain a secret folder (a workspace that is the
 //!    user profile, say) gets an explicit deny for that folder, so a wide grant never exposes
-//!    `~/.ssh` and friends. [`SandboxPolicy::deny_read()`](crate::SandboxPolicy::deny_read)
+//!    `~/.ssh` and friends. `SandboxPolicy::deny_read()`
 //!    carries the deny to the backend and [`secret_paths_within`] finds the folders.
 //! 2. A denied access to such a folder is reported as a protected secret that no approval
 //!    prompt may grant ([`path_is_protected_secret`], [`crate::report_denial`]).

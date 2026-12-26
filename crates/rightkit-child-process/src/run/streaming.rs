@@ -1,5 +1,5 @@
 //! [`run_streaming`]: the cancel-aware streaming runner that apps used to hand-roll around
-//! [`OwnedCommand`](crate::OwnedCommand). Output is shown while the child runs, the caller can
+//! [`OwnedCommand`]. Output is shown while the child runs, the caller can
 //! cancel, and nothing is retained except bounded tails.
 
 use super::{failure, stop_after_failure, terminate_runner, LeaderTermination, RunnerPhase};

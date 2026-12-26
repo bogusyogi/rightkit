@@ -1369,7 +1369,7 @@ impl OwnedChild {
     }
     /// Waits, for at most `grace`, until the leader has exited and every other member of its
     /// group has too. The leader is observed without reaping it; then the group is listed
-    /// every [`POLL_INTERVAL`](crate::exit_watch::POLL_INTERVAL) (the published 0.3.3 interval)
+    /// every `POLL_INTERVAL` (the published 0.3.3 interval)
     /// until nothing but the leader is left. A group that cannot be listed is waited out for
     /// the rest of the grace in one timed sleep. Each listing takes the child lock briefly and
     /// releases it before the thread sleeps. Bounded by `grace` in every case.

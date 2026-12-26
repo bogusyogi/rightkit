@@ -173,7 +173,7 @@ impl Drop for InFlight {
 }
 
 impl Registry {
-    /// Starts an operation. A transaction id that was ever begun (within the last [`SEEN_CAPACITY`]) is a replay.
+    /// Starts an operation. A transaction id that was ever begun (within the last `SEEN_CAPACITY`) is a replay.
     pub fn begin(self: &Arc<Self>, id: [u8; 16]) -> Result<InFlight, Refusal> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.seen.contains(&id) {
@@ -261,7 +261,7 @@ const MAX_SHOWN: usize = 64;
 
 /// Text from a relying party (account names, RP ID) on its way to a security prompt: control characters and the
 /// bidirectional override and isolate characters are dropped so a name cannot reorder or hide what the person
-/// reads, and it is cut to [`MAX_SHOWN`] characters.
+/// reads, and it is cut to `MAX_SHOWN` characters.
 pub fn for_display(text: &str) -> String {
     let mut out = String::new();
     for (shown, c) in text

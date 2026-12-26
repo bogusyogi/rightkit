@@ -32,7 +32,7 @@ fn view_name(view: &View) -> String {
 }
 
 /// A card's name: the item's title, else the start of its text, else what `kind` calls it. `words`
-/// is [`Item::spoken`](rightkit_clipboard_history::model::Item::spoken); an item that gives none is
+/// is `Item::spoken`; an item that gives none is
 /// named `concealed_name`.
 fn card_name(
     words: Option<(Option<&str>, &str)>,

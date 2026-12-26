@@ -418,7 +418,7 @@ where
     /// This is the equivalent of [`Terminal::draw`] but the render callback is a function or
     /// closure that returns a `Result` instead of nothing.
     ///
-    /// Applications should call `try_draw` or [`draw`] in a loop to continuously render the
+    /// Applications should call `try_draw` or `draw` in a loop to continuously render the
     /// terminal. These methods are the main entry points for drawing to the terminal.
     ///
     /// [`draw`]: Terminal::draw

@@ -26,14 +26,14 @@ use rightkit_workflow::control_plane::executors::{ExecutorAdapter, ExecutorError
 
 /// Typed failures specific to the native / conductor adapters. These are
 /// *adapter-side* errors distinct from
-/// [`ExecutorError`](rightkit_workflow::control_plane::executors::ExecutorError) which is
+/// [`ExecutorError`] which is
 /// the cross-adapter contract error. Daemon-side errors are richer because
 /// they have access to runtime state (storage, providers, telemetry).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AdapterError {
     /// The adapter failed to translate the manifest into a runtime
     /// request shape. The reducer maps this to
-    /// [`FailureClass::InvalidBinding`](rightkit_workflow::control_plane::domain::FailureClass::InvalidBinding).
+    /// [`FailureClass::InvalidBinding`].
     /// Only the environment-driven A2A transport builds it, so it exists with
     /// the `workflow-a2a-env` feature.
     #[cfg(feature = "workflow-a2a-env")]

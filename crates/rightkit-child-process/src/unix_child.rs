@@ -40,7 +40,7 @@
 //!   None of them reaps with a blocking call or sleeps while holding the lock, so `kill`,
 //!   `terminate_tree` and every other waiter run while one of them is in progress, and a
 //!   deadline is honoured whatever the child does.
-//! * The sleep is [`ExitWatch::pause`](crate::exit_watch::ExitWatch::pause): a hint. With an
+//! * The sleep is [`ExitWatch::pause`]: a hint. With an
 //!   event source it ends early at the child's exit; without one it is a 5 ms interval. The
 //!   event never decides anything, so it cannot make a wait return early or hang.
 //! * **Where the lock is held across a wait or a long action (the complete list).** None of

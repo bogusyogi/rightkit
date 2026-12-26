@@ -131,7 +131,7 @@ impl ClientConfig {
     }
 
     /// Send `secret` on the `hello` and on every request, for a host that requires one (see
-    /// [`ServiceConfig::private_secret`](crate::ServiceConfig::private_secret)). Connect with
+    /// `ServiceConfig::private_secret`). Connect with
     /// [`Client::connect_expecting`]: [`Client::connect_config`] refuses a secret, because it
     /// would go to whatever answered at the endpoint.
     pub fn secret(mut self, secret: PrivateSecret) -> Self {

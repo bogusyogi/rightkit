@@ -179,7 +179,7 @@ impl Enrollment {
         Ok((message, code))
     }
 
-    /// The digits the app shows, as typed here, and whether they match. After [`MAX_WRONG_CODES`](super::MAX_WRONG_CODES)
+    /// The digits the app shows, as typed here, and whether they match. After [`MAX_WRONG_CODES`]
     /// wrong tries the session refuses every further code, and [`Self::finish`] refuses without a confirmed one, so the
     /// enrolment must be started again.
     pub fn confirm_code(&mut self, typed: &str) -> bool {

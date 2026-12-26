@@ -11,7 +11,7 @@
 //! length is refused before the file is read. A key that is not this vault's root, and a file that was altered, answer
 //! the same code (`unlock_failed`) and nothing is kept.
 //!
-//! The reserved agent collection is never listed or filled. A passkey is the one [`crate::store`] layout, and the web
+//! The reserved agent collection is never listed or filled. A passkey is the one `store` layout, and the web
 //! caller is `https://<rp_id>`: the platform has already matched the calling site to the relying party.
 
 use std::path::Path;

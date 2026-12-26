@@ -1,5 +1,5 @@
 //! The allowlist as an admission hook, so effects admitted through an
-//! [`EffectGate`](super::admission::EffectGate) obey the same policy as
+//! `EffectGate` obey the same policy as
 //! [`crate::Automation`]: deny by default, the built-in deny list, host-process
 //! protection and the kill switch (all in [`Policy::check`]).
 //!

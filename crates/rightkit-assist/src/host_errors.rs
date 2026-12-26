@@ -4,7 +4,7 @@ use rightkit_job_queue::JobError;
 
 use crate::host_pass::ReplayRefusal;
 
-/// An [`ApiError`](crate::owner_api::ApiError) or a [`ReplayRefusal`] as the job error a host
+/// An `ApiError` or a [`ReplayRefusal`] as the job error a host
 /// answers with. `storage` answers for the store's own message, which the host logs and does not
 /// show.
 pub fn job_error(
