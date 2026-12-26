@@ -15,9 +15,11 @@ import { needsOwnMachine, shareMachines, SLOTS } from "./check-batches.mjs";
 import { CHROME_RUST_CRATES } from "./provision-chrome.mjs";
 import { checkJobName } from "./publish-proof.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { stepBash } from "./step-bash.mjs";
+import { stepBash, stepJqFolder } from "./step-bash.mjs";
 // The plan job runs on Linux and reads JSON with jq. A Windows machine may have none; on Linux and macOS a missing jq fails these tests.
-const NEEDS_JQ = { skip: process.platform === "win32" && spawnSync(stepBash(), ["-c", "command -v jq"]).status !== 0 && "the plan job's steps need jq, which this Windows machine does not have" };
+const JQ = stepJqFolder();
+const STEP_PATH = JQ ? `${JQ}${path.delimiter}${process.env.PATH}` : process.env.PATH;
+const NEEDS_JQ = { skip: process.platform === "win32" && !JQ && "the plan job's steps need jq, which this Windows machine does not have" };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WORKFLOW = path.join(ROOT, ".github", "workflows", "publish-crate-owner.yml");
@@ -505,7 +507,7 @@ async function runStep(doc, job, name, { cwd, inputs = {}, github = {}, matrix =
   const jobEnv = Object.fromEntries(Object.entries(doc.jobs[job].env ?? {}).map(([k, v]) => [k, evaluate(v, ctx)]));
   const env = {
     ...jobEnv,
-    PATH: bin ? `${bin}${path.delimiter}${process.env.PATH}` : process.env.PATH, HOME: runnerTemp, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output,
+    PATH: bin ? `${bin}${path.delimiter}${STEP_PATH}` : STEP_PATH, HOME: runnerTemp, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output,
     GITHUB_ENV: path.join(runnerTemp, "github-env"), GITHUB_REPOSITORY: REPOSITORY, GITHUB_ACTIONS: "true",
     GIT_CONFIG_NOSYSTEM: "1", GITHUB_SHA: ctx.github.sha, GITHUB_REF: ctx.github.ref, ...Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, evaluate(v, ctx)])),
   };
