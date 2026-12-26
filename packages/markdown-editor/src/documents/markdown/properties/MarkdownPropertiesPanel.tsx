@@ -19,6 +19,20 @@ export interface MarkdownPropertiesPanelProps {
   readonly core: MarkdownDocumentCore | undefined;
 }
 
+/** `text` as the kind of value `before` was, where it reads as one; else as text. */
+function typedValue(text: string, before: unknown): unknown {
+  if (typeof before === "string" || before === undefined || before === null) return text;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  return typeof value === typeof before && Array.isArray(value) === Array.isArray(before)
+    ? value
+    : text;
+}
+
 /**
  * One form row for a single frontmatter key.
  */
@@ -91,9 +105,13 @@ export function MarkdownPropertiesPanel({ core }: MarkdownPropertiesPanelProps):
 
   const onSave = (): void => {
     const doc = fm.parsed;
-    if (!doc) return;
-    for (const [key, value] of Object.entries(draft)) {
-      doc.set(key, value);
+    // Only what was edited is written: the form holds every value as text, and writing that back
+    // would turn lists, numbers and booleans into quoted strings.
+    if (!doc || dirtyKeysRef.current.size === 0) return;
+    const before = (doc.toJS() ?? {}) as Record<string, unknown>;
+    for (const key of dirtyKeysRef.current) {
+      const text = draft[key];
+      if (text !== undefined) doc.set(key, typedValue(text, before[key]));
     }
     const newYaml = stringifyFrontmatterDocument(doc);
     const newSource = writeFrontmatterDocument(source, newYaml);
