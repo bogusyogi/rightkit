@@ -2,6 +2,8 @@
 
 ## 0.2.6
 
+- Fixed: a pinned put whose pin list cannot be saved returns the error with the entry unpinned, so no pin is lost on restart without notice. Not compiled.
+- Fixed: clearing a group or the whole cache saves the pin list once, not once per pinned entry. Not compiled.
 - Additive, from a host: `entry`. Written, not compiled.
 
 ## 0.2.5

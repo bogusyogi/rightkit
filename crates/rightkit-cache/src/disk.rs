@@ -1048,7 +1048,12 @@ impl DiskCache {
         self.index_insert(&mut st, name, len, used, ext);
         let persisted = if pin {
             st.index.set_pinned(name, true);
-            self.persist_pins(&st)
+            let persisted = self.persist_pins(&st);
+            // Not durable, so not pinned: the caller gets the error and no pin survives it.
+            if persisted.is_err() {
+                st.index.set_pinned(name, false);
+            }
+            persisted
         } else {
             Ok(())
         };
@@ -1279,8 +1284,14 @@ impl DiskCache {
             .filter(|n| n.ends_with(&suffix))
             .cloned()
             .collect();
+        let mut any_pinned = false;
         for n in &names {
-            self.remove_entry(&mut st, n);
+            any_pinned |= self
+                .drop_entry(&mut st, n)
+                .is_some_and(|(_, pinned)| pinned);
+        }
+        if any_pinned {
+            let _ = self.persist_pins(&st);
         }
         names.len()
     }
@@ -1295,8 +1306,15 @@ impl DiskCache {
         let mut st = self.lock();
         let names: Vec<String> = st.index.keys().cloned().collect();
         let mut bytes = 0u64;
+        let mut any_pinned = false;
         for n in &names {
-            bytes += self.remove_entry(&mut st, n).unwrap_or(0);
+            if let Some((len, pinned)) = self.drop_entry(&mut st, n) {
+                bytes += len;
+                any_pinned |= pinned;
+            }
+        }
+        if any_pinned {
+            let _ = self.persist_pins(&st);
         }
         st.bytes = 0;
         Cleared {
@@ -1342,13 +1360,20 @@ impl DiskCache {
     /// Drop `name` from the index and delete its file. Returns the freed length if it was indexed.
     /// Callers have already checked `writable`.
     fn remove_entry(&self, st: &mut State, name: &str) -> Option<u64> {
+        let (len, pinned) = self.drop_entry(st, name)?;
+        if pinned {
+            let _ = self.persist_pins(st);
+        }
+        Some(len)
+    }
+
+    /// Like [`Self::remove_entry`] but leaves the pin list to the caller, which persists once.
+    /// Returns the freed length and whether the entry was pinned.
+    fn drop_entry(&self, st: &mut State, name: &str) -> Option<(u64, bool)> {
         let m = st.index.remove(name)?;
         st.bytes = st.bytes.saturating_sub(m.len);
         let _ = fs::remove_file(self.path_for(name, m.ext.as_deref()));
-        if m.pinned {
-            let _ = self.persist_pins(st);
-        }
-        Some(m.len)
+        Some((m.len, m.pinned))
     }
 
     /// Evict LRU entries until `bytes + reserve <= max_bytes`. Each step takes the front of the
