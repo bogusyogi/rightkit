@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.3
+- Fix: retry `move_folder` briefly on Windows when exiting WebView2 child processes return `ERROR_ACCESS_DENIED` (5) or `ERROR_SHARING_VIOLATION` (32) during QA data restore.
+
 ## 0.1.2
 - Add `app_data::data_roots_with_roaming`, for an app that also keeps data in the Windows Roaming profile. Moved from an app. Not compiled.
 - Add `isolated::{run_folder, or_exit, admit_or_exit}` for a dev entry whose copy of the app is isolated: the per-run tester folder under the app's tester root (the app passes the root, its variable's name and the value it read), and the admit-or-exit of its launch. Moved from an app. Not compiled.
