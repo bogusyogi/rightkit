@@ -24,6 +24,10 @@
 Written, not compiled.
 
 - `model_request::model_request_params`: the closed set of human requests a model may make, with their bounds. Additive.
+- **Fixed**: `PATCH /attention/items/{id}/state` answers 404 for an id with no notification row and writes nothing, instead of adding an empty item. Not compiled.
+- **Fixed**: `PATCH .../state` answers 500 and writes nothing when `notifications.json` is still present but could not be read or set aside; it used to overwrite it with one row. Not compiled.
+- **Fixed**: a snooze date must be a four-digit year and a real day of its month; an impossible date no longer overflows. Not compiled.
+- **Fixed**: a failed notification list in the duty pass is reported as `RouteFailed`, and `lastRoutedAt` is not advanced by that pass. Not compiled.
 
 ## 0.2.6
 

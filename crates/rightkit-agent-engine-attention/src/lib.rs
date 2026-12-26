@@ -350,9 +350,14 @@ fn set_aside_damaged(path: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 
 /// The notification rows stored in `notifications.json`: empty when the file is
-/// missing, and a damaged file is set aside first.
-fn read_notification_rows(path: &std::path::Path) -> Vec<Value> {
-    read_json::<Vec<Value>>(path).unwrap_or_default()
+/// missing, and a damaged file is set aside first. A file that is still there
+/// after that (it could not be set aside) is an error, so nothing is written over it.
+fn read_notification_rows(path: &std::path::Path) -> Result<Vec<Value>, String> {
+    match read_json::<Vec<Value>>(path) {
+        Some(rows) => Ok(rows),
+        None if path.exists() => Err(format!("'{}' could not be read", path.display())),
+        None => Ok(Vec::new()),
+    }
 }
 
 static ATTENTION_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -564,7 +569,10 @@ fn parse_snooze_until(text: &str) -> Option<i64> {
         d.next()?.parse().ok()?,
         d.next()?.parse().ok()?,
     );
-    if d.next().is_some() {
+    if d.next().is_some() || !(0..=9999).contains(&y) || !(1..=12).contains(&m) {
+        return None;
+    }
+    if !(1..=days_in_month(y, m)).contains(&day) {
         return None;
     }
     let (clock, offset_secs) = if let Some(clock) = rest.strip_suffix(['Z', 'z']) {
@@ -593,13 +601,7 @@ fn parse_snooze_until(text: &str) -> Option<i64> {
         t.next()?.parse().ok()?,
         t.next()?.parse().ok()?,
     );
-    if t.next().is_some()
-        || !(1..=12).contains(&m)
-        || !(1..=31).contains(&day)
-        || h > 23
-        || mi > 59
-        || sec > 60
-    {
+    if t.next().is_some() || h < 0 || mi < 0 || sec < 0 || h > 23 || mi > 59 || sec > 60 {
         return None;
     }
     // Days from civil (Howard Hinnant).
@@ -610,6 +612,16 @@ fn parse_snooze_until(text: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(days * 86_400 + h * 3_600 + mi * 60 + sec - offset_secs)
+}
+
+/// The days of `month` in `year` (Gregorian).
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Whether a stored snooze still holds at `now_secs`. A snooze whose end has
@@ -637,7 +649,7 @@ fn build_attention_items_at(
     let notifications_path = std::path::PathBuf::from(workspace_root)
         .join(&config().state_dir)
         .join("notifications.json");
-    let mut rows: Vec<Value> = read_notification_rows(&notifications_path);
+    let mut rows: Vec<Value> = read_notification_rows(&notifications_path).unwrap_or_default();
     // A row held through quiet hours carries `releaseAt` (Unix seconds); it is not an item until then.
     let now = u64::try_from(now_secs).unwrap_or_default();
     rows.retain(|row| {
@@ -1207,5 +1219,20 @@ mod tests {
         assert_eq!(counts.needs_input, 1);
         assert_eq!(counts.failed, 1);
         assert_eq!(counts.snoozed, 1);
+    }
+
+    #[test]
+    fn snooze_until_refuses_impossible_dates_and_years() {
+        assert_eq!(
+            parse_snooze_until("99999999999999999-01-01T00:00:00Z"),
+            None
+        );
+        assert_eq!(parse_snooze_until("2026-02-31T00:00:00Z"), None);
+        assert_eq!(parse_snooze_until("2026-04-31T00:00:00Z"), None);
+        assert_eq!(parse_snooze_until("2025-02-29T00:00:00Z"), None);
+        assert_eq!(
+            parse_snooze_until("2024-02-29T00:00:00Z"),
+            Some(1_709_164_800)
+        );
     }
 }
