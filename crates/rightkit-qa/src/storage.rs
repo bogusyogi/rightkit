@@ -1654,9 +1654,11 @@ fn prune_unlocked(
         if !safe_dir(&item.0) {
             continue;
         }
-        match remove_app_root(&item.0, &item.1)
-            .and_then(|()| fs::remove_dir_all(&item.0).map_err(Into::into))
-        {
+        // The run directory is emptied as a home is, not with `remove_dir_all` (see `remove_home_tree`).
+        match remove_app_root(&item.0, &item.1).and_then(|()| {
+            remove_children(&item.0, None).map_err(crate::util::Error)?;
+            fs::remove_dir(&item.0).map_err(Into::into)
+        }) {
             Ok(()) => {
                 report.removed.push(item.0.clone());
                 removed.insert(item.1.run_id.clone());

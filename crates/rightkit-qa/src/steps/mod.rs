@@ -18,14 +18,8 @@
 //!
 //! Each built-in has the shape of an app step handler: `fn(&mut Ctx, &Map<String, Value>) ->
 //! Result<Value>`, where the map is the step's parameters with `${...}` already resolved by
-//! `run_step` (a [`crate::scenario::Step`] holds them unresolved). In `scenario.rs` `exec`, replace
-//! the last arm
-//!
-//! ```text
-//! other => err(format!("unknown step kind '{other}'")),
-//! ```
-//!
-//! with `other => crate::steps::dispatch(ctx, other, p),`. Core kinds and an app's registered
+//! `run_step` (a [`crate::scenario::Step`] holds them unresolved). `scenario.rs` `exec` hands an
+//! unknown kind to [`dispatch`]. Core kinds and an app's registered
 //! `ctx.handlers` are tried first, then the built-ins, then the plugin's kinds; [`dispatch`] keeps the
 //! old `unknown step kind` error for the rest. `Ctx` needs one field, `pub steps:
 //! crate::steps::StepState` (starts `StepState::default()`; the suite sets the plugin with

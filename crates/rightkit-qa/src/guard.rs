@@ -863,13 +863,16 @@ fn collect_rust_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<
         let entry =
             entry.map_err(|e| Error(format!("cannot read directory {}: {e}", dir.display())))?;
         let path = entry.path();
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-        if is_dir {
+        // `file_type` does not follow links, so a symlinked `.rs` file outside `root` is skipped.
+        let file_type = entry.file_type().ok();
+        if file_type.is_some_and(|t| t.is_dir()) {
             if SKIPPED_SOURCE_DIRS.iter().any(|s| entry.file_name() == *s) {
                 continue;
             }
             collect_rust_files(root, &path, out)?;
-        } else if path.extension().is_some_and(|e| e == "rs") && path.is_file() {
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && file_type.is_some_and(|t| t.is_file())
+        {
             let rel = path.strip_prefix(root).unwrap_or(&path);
             let parts: Vec<_> = rel
                 .components()
@@ -1056,5 +1059,27 @@ rightkit-qa = { version = "0.10", features = ["control"] }
                 .any(|issue| issue.contains("must not enable qa-native")),
             "{issues:?}"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod source_walk_tests {
+    use super::*;
+
+    #[test]
+    fn a_symlinked_rust_file_outside_the_root_is_not_read() {
+        let base = std::env::temp_dir().join(format!("rk-guard-link-{}", std::process::id()));
+        let root = base.join("app");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.rs"), "fn secret_marker() {}\n").unwrap();
+        std::fs::write(root.join("src/lib.rs"), "fn visible() {}\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.rs"), root.join("src/link.rs")).unwrap();
+        let text = rust_sources_under(&root);
+        let _ = std::fs::remove_dir_all(&base);
+        let text = text.unwrap();
+        assert!(text.contains("fn visible()"), "{text}");
+        assert!(!text.contains("secret_marker"), "{text}");
     }
 }

@@ -22,6 +22,11 @@
 - Fix: `mock_admin` refuses a method that is not upper-case letters. Not compiled.
 - Fix: a plugin read keeps a UTF-8 character split across pipe reads until it is whole. Not compiled.
 - Fix: `finish` re-reads the run marker before its final write, and a stale retention lock is moved aside before it is judged. Not compiled.
+- The contract check no longer reads a .rs symlink that points outside the app. Not compiled.
+- The loopback HTTP client decodes chunked responses, refuses transfer encodings it cannot read, and stops at 64 MiB. Not compiled.
+- Source identity stops a hung git call after five minutes instead of waiting for ever. Not compiled.
+- On Linux, the snapshot's running-app check now finds apps whose names are longer than 15 characters. Not compiled.
+- Pruning empties a run directory the same way as a QA home, so a Windows junction that denies listing no longer keeps the run. Not compiled.
 
 ## 0.11.0
 - Fix, not compiled or run: the Windows `models-cache` is rebuilt when the store changed under the same names or the app under test wrote into the cache (`models-cache.key` records both).

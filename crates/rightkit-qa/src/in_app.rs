@@ -6,7 +6,7 @@
 //! trusted input injected straight into its webview, with no focus and no AX grant.
 //! `ServiceBridge` is the client: it speaks the shared `rightkit-daemon` convention
 //! (discovery file, current-user-only Unix socket or named pipe, per-app request allowlist).
-//! There is no TCP. A server launched with `RIGHTKIT_QA_CONTROL_TOKEN_FILE` (the QA runner always does,
+//! `ServiceBridge` opens no TCP port; the loopback HTTP client in `crate::http` is a separate channel. A server launched with `RIGHTKIT_QA_CONTROL_TOKEN_FILE` (the QA runner always does,
 //! ADR-0001 D-e) also requires the per-run control token on every order: give the bridge the token
 //! file with [`ServiceBridge::with_token_file`](crate::in_app::ServiceBridge::with_token_file). Register it with
 //! `rightkit_automation::Automation::add_in_app`. Moved from `rightkit-automation`'s former

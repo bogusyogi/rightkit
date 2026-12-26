@@ -720,9 +720,12 @@ impl Harness {
         let _ = fs::create_dir_all(&self.evidence_root);
         if let Ok(mut f) = fs::OpenOptions::new()
             .create(true)
+            .read(true) // Windows locks no file opened only for append.
             .append(true)
             .open(self.evidence_root.join("summary.jsonl"))
         {
+            // Locked, so test binaries sharing this file never interleave lines.
+            let _ = f.lock();
             let _ = f.write_all(format!("{line}\n").as_bytes());
         }
     }

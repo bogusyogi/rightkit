@@ -19,7 +19,7 @@
 //! `public_port` (a second plain-HTTP listener: `0` picks a free loopback port and passes
 //! `<public_flag> <port>`; `public_flag` defaults to `--public-port`), `secret_files` (a table of
 //! environment variable to secret value: each value is written to an owner-only file in
-//! `<data dir>/e2e-secrets-<id>/` (the app's real data folder; the snapshot restore removes it) and the variable is set to the file's path; the value is held, so
+//! `<run scratch home>/e2e-secrets-<id>/` (never the app's data folder) and the variable is set to the file's path; the value is held, so
 //! `engine_log` with `forbid_held` proves it never reached the log), `hold_files` (files whose lines
 //! are held as secrets, for example a private key a plugin step wrote).
 //!

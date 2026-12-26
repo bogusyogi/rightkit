@@ -32,7 +32,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const BUILD_RECORD_FILE: &str = "build-record.json";
 pub const BUILD_RECORD_SCHEMA: &str = "rightkit.journeys.build-record/1";
@@ -57,8 +57,8 @@ pub const LOCKFILE_NAMES: [&str; 4] = [
 const TOOLCHAIN_PIN_NAMES: [&str; 2] = ["rust-toolchain.toml", "rust-toolchain"];
 /// Roles that name a binary which is NOT an app with the control server: the adapter's own test
 /// executable and the engine. Every other role must carry the QA control marker. A role in this
-/// list is a decision about the binary, not a guess: the manifest has no marker field yet, so the
-/// table is the single place to change (open question for the manifest owner).
+/// list is a decision about the binary, not a guess. It answers for an adapter's artifacts, which
+/// have no marker field; a `[build]` artifact states its own `qa_marker` in the manifest.
 pub const MARKER_NOT_APPLICABLE_ROLES: [&str; 2] = ["adapter", "engine"];
 
 fn coded(c: &str, detail: impl std::fmt::Display) -> Error {
@@ -737,10 +737,10 @@ pub fn spawn_broker(plan: &BuildPlan) -> Result<RawBuild> {
 /// The broker name the runner accepts. The retired `rightkit` is refused, never resolved in its place.
 pub const BROKER_NAMES: [&str; 1] = [BROKER_PROGRAM];
 
-/// Resolve the broker program against `path_var` (the PATH to walk, in order). The command's own
-/// name is tried first, then the other alias. On Windows each directory is tried with the
-/// extensions `.exe`, `.cmd` and `.bat`, in that order. The first existing file wins; nothing is
-/// copied and no fallback is taken. Refuses with `broker_not_found` when neither name resolves.
+/// Resolve the broker program against `path_var` (the PATH to walk, in order). On Windows each
+/// directory is tried with the extensions `.exe`, `.cmd` and `.bat`, in that order. The first
+/// existing file wins; nothing is copied and no fallback is taken. Refuses with
+/// `broker_not_found` when no name in [`BROKER_NAMES`] resolves.
 pub fn resolve_broker(program: &str, path_var: &std::ffi::OsStr, windows: bool) -> Result<PathBuf> {
     // An absolute `command[0]` is the broker itself: it is spawned as named, never swapped for a
     // PATH copy, and a missing file is refused rather than replaced.
@@ -763,11 +763,7 @@ pub fn resolve_broker(program: &str, path_var: &std::ffi::OsStr, windows: bool) 
             "`rightkit` is the retired name of the RustRight client (rustright#91); name `rustright`",
         ));
     }
-    let mut names: Vec<&str> = BROKER_NAMES.to_vec();
-    if let Some(i) = names.iter().position(|n| *n == stem) {
-        names.swap(0, i);
-    }
-    for name in &names {
+    for name in BROKER_NAMES {
         if let Some(hit) = find_on_path(name, path_var, windows) {
             return Ok(hit);
         }
@@ -806,21 +802,75 @@ fn find_on_path(name: &str, path_var: &std::ffi::OsStr, windows: bool) -> Option
 
 // ---------------------------------------------------------------------- source and inputs
 
+/// Deadline for one git call in source identity: a hung git must not block the build lane.
+const GIT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Run `cmd` to completion, keeping its bytes exact, and kill it after `timeout`. Unlike
+/// [`run_owned`], output is not decoded as text: diffs and paths are hashed as bytes.
+fn git_output(
+    mut cmd: std::process::Command,
+    label: &str,
+    timeout: Duration,
+) -> Result<std::process::Output> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Error(format!("cannot run git {label}: {e}")))?;
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut p) = out_pipe {
+            let _ = p.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut p) = err_pipe {
+            let _ = p.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => return Err(Error(format!("cannot wait for git {label}: {e}"))),
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return err(format!(
+                "git {label} did not finish within {}s",
+                timeout.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
+    })
+}
+
 fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
+        .env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = cmd
-        .output()
-        .map_err(|e| Error(format!("cannot run git {}: {e}", args.join(" "))))?;
+    let out = git_output(cmd, &args.join(" "), GIT_TIMEOUT)?;
     if !out.status.success() {
         return err(format!(
             "git {} failed: {}",
@@ -1057,9 +1107,7 @@ pub fn committed_at_head(file: &Path) -> Result<bool> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW, as `git_bytes` does
     }
-    let out = cmd
-        .output()
-        .map_err(|e| Error(format!("cannot run git cat-file: {e}")))?;
+    let out = git_output(cmd, "cat-file", GIT_TIMEOUT)?;
     if !out.status.success() {
         return Ok(false);
     }
@@ -1940,5 +1988,28 @@ mod committed_at_head_tests {
             !after,
             "an edited committed file must not count as committed"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod git_deadline_tests {
+    use super::*;
+
+    #[test]
+    fn git_output_keeps_bytes_exact() {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "printf '\\377\\000ok'"]);
+        let out = git_output(cmd, "printf", Duration::from_secs(20)).unwrap();
+        assert_eq!(out.stdout, vec![0xff, 0, b'o', b'k']);
+    }
+
+    #[test]
+    fn a_hung_git_call_is_stopped_at_its_deadline() {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "exec sleep 30"]);
+        let started = Instant::now();
+        let out = git_output(cmd, "sleep", Duration::from_millis(200));
+        assert!(out.is_err());
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 }
