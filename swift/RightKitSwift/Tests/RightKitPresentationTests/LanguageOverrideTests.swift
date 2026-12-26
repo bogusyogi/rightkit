@@ -2,6 +2,7 @@
 import XCTest
 @testable import RightKitPresentation
 
+@MainActor
 final class LanguageOverrideTests: XCTestCase {
     func testAChoiceIsStoredAnnouncedAndRemoved() throws {
         let suite = "LanguageOverrideTests"
