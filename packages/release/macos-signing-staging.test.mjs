@@ -108,14 +108,39 @@ test("agent updater signing of an artifact on another disk returns the signature
   const w = world();
   const artifact = path.join(w.external, "App.app.tar.gz");
   fs.writeFileSync(artifact, "archive");
+  // pnpm's layout: the project links to the CLI in its store, where the native package lies beside it.
+  const store = path.join(w.external, "project/node_modules/.pnpm/cli@2/node_modules/@tauri-apps");
+  const cwd = path.join(w.external, "project/apps/desktop");
+  for (const [name, file] of [["cli", "tauri.js"], ["cli-darwin-arm64", "cli.node"]]) {
+    fs.mkdirSync(path.join(store, name), { recursive: true });
+    fs.writeFileSync(path.join(store, name, file), name);
+  }
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.mkdirSync(path.join(w.external, "project/node_modules/@tauri-apps"));
+  fs.symlinkSync(path.join(store, "cli"), path.join(w.external, "project/node_modules/@tauri-apps/cli"), "junction");
+  let signer;
   const request = (plan) => {
     w.copyOf(plan.files[0]);
+    // The signer runs from the home disk too: an agent that cannot read the project could not start it there.
+    signer = plan.cwd;
+    w.copyOf(signer);
+    assert.equal(fs.readFileSync(path.join(signer, "node_modules/.bin/tauri"), "utf8"), "cli");
+    assert.equal(fs.readFileSync(path.join(signer, "node_modules/@tauri-apps/cli-darwin-arm64/cli.node"), "utf8"), "cli-darwin-arm64");
     fs.writeFileSync(`${plan.files[0]}.sig`, "signature");
     return { schema: 1, ok: true, results: [{ status: 0, stdout: "", stderr: "" }] };
   };
-  runMacGuiSigning({ ...w.options, kind: "updater", files: [artifact], request });
+  runMacGuiSigning({ ...w.options, cwd, kind: "updater", files: [artifact], request });
   assert.equal(fs.readFileSync(`${artifact}.sig`, "utf8"), "signature");
   assert.equal(fs.readFileSync(artifact, "utf8"), "archive");
+  assert.ok(!fs.existsSync(signer), "the signer's copy is removed");
+});
+
+test("agent updater signing from a project on another disk without the Tauri CLI says so before asking the agent", () => {
+  const w = world();
+  const artifact = path.join(w.external, "App.app.tar.gz");
+  fs.writeFileSync(artifact, "archive");
+  assert.throws(() => runMacGuiSigning({ ...w.options, cwd: w.external, kind: "updater", files: [artifact], request: () => assert.fail("no request") }),
+    { code: "MAC_SIGNING_AGENT_STAGING", message: /needs @tauri-apps\/cli/ });
 });
 
 test("agent stapling of an app on another disk staples a copy, moves it back and reports the original", () => {

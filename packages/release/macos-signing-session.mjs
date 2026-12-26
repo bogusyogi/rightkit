@@ -105,6 +105,28 @@ function agentCopies({ io, run, home, roots }) {
       copies.push({ source: unit, target });
       return path.join(target, path.relative(unit, source));
     },
+    // The updater signer is itself a program: run from a project on another disk, neither it nor pnpm can be read by the
+    // agent. This folder holds the project's own Tauri CLI and nothing else, so `pnpm exec tauri` finds it there.
+    signerFolder(cwd) {
+      if (!offHomeDisk(io, home, cwd)) return cwd;
+      let cli;
+      for (let dir = path.resolve(cwd); !cli; dir = path.dirname(dir)) {
+        const candidate = path.join(dir, "node_modules/@tauri-apps/cli");
+        if (io.existsSync(candidate)) cli = io.realpathSync(candidate);
+        else if (dir === path.dirname(dir)) throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Updater signing needs @tauri-apps/cli installed in ${cwd}`);
+      }
+      const native = io.readdirSync(path.dirname(cli)).filter((name) => name.startsWith("cli-darwin-"));
+      if (!native.length) throw new MacSigningSessionError("MAC_SIGNING_AGENT_STAGING", `Updater signing found no macOS binary of @tauri-apps/cli beside ${cli}`);
+      const signer = path.join(directory(), "signer");
+      const packages = path.join(signer, "node_modules/@tauri-apps");
+      io.mkdirSync(path.join(signer, "node_modules/.bin"), { recursive: true });
+      io.mkdirSync(packages, { recursive: true });
+      ditto(run, cli, path.join(packages, "cli"));
+      for (const name of native) ditto(run, io.realpathSync(path.join(path.dirname(cli), name)), path.join(packages, name));
+      io.symlinkSync("../@tauri-apps/cli/tauri.js", path.join(signer, "node_modules/.bin/tauri"));
+      io.writeFileSync(path.join(signer, "package.json"), JSON.stringify({ private: true }));
+      return signer;
+    },
     // Swap the signed copy in beside the original, so a failed copy never leaves a half-written file in place.
     putBack(from, to) {
       const temp = `${to}.rk-signed-${process.pid}`;
@@ -176,6 +198,7 @@ function runMacGuiSigningRequest({ kind, commands, files, cwd = process.cwd(), e
     } else {
       if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !path.isAbsolute(file))) throw new TypeError("Updater artifacts must be absolute paths");
       plan.files = files.map((file) => copies.stage(file));
+      plan.cwd = copies.signerFolder(plan.cwd);
     }
     const clientOptions = { home, timeoutMs: timeoutMs + 5000 };
     let report;
