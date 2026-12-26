@@ -149,10 +149,39 @@ jobs:
           for crate in "${crates[@]}"; do
             manifest="crates/$crate/Cargo.toml"
             test -f "$manifest" || { echo "::error::$manifest does not exist at this commit"; exit 1; }
-            package=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | jq -c --arg n "$crate" '.packages[] | select(.name == $n)')
+          done
+          # Batch discovery only for checks. Publication reads each named manifest directly.
+          # Match the absolute manifest as well as the name. An excluded workspace still gets its own read.
+          root_reads=0
+          individual_reads=0
+          systems_by_crate=""
+          members="$RUNNER_TEMP/plan-members.json"
+          if [ "$CHECK_ONLY" = true ] && [ "${#crates[@]}" -gt 1 ]; then
+            systems_by_crate=$(node scripts/ci/check-systems.mjs "${crates[@]}")
+            if [ -f Cargo.toml ]; then
+              cargo metadata --no-deps --format-version 1 --manifest-path "$PWD/Cargo.toml" |
+                jq -c --arg all "$CRATES" '($all | split(" ") | INDEX(.)) as $named |
+                  [.packages[] | select($named[.name]) | {name, manifest_path, version, publish}] | INDEX(.name)' > "$members"
+              root_reads=1
+            fi
+          fi
+          for crate in "${crates[@]}"; do
+            manifest="crates/$crate/Cargo.toml"
+            package=""
+            if [ "$root_reads" = 1 ]; then
+              package=$(jq -c --arg n "$crate" --arg path "$PWD/$manifest" '.[$n] | select(.manifest_path == $path)' "$members")
+            fi
+            if [ -z "$package" ]; then
+              package=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | jq -c --arg n "$crate" '.packages[] | select(.name == $n)')
+              individual_reads=$((individual_reads+1))
+            fi
             test -n "$package" || { echo "::error::$manifest does not declare $crate"; exit 1; }
             jq -e '.publish == null or (.publish | index("crates-io"))' <<< "$package" >/dev/null || { echo "::error::$crate is not publishable"; exit 1; }
-            systems=$(node scripts/ci/check-systems.mjs "$crate" | jq -c --arg c "$crate" '.[$c]')
+            if [ -n "$systems_by_crate" ]; then
+              systems=$(jq -ce --arg c "$crate" '.[$c]' <<< "$systems_by_crate")
+            else
+              systems=$(node scripts/ci/check-systems.mjs "$crate" | jq -ce --arg c "$crate" '.[$c]')
+            fi
             # A publication is not asked for linux: its proof is read for the systems the crate is written for (publish-proof.mjs). A crate
             # with no linux is packed without building by the publishing job, which says so in its log.
             linux=true
@@ -192,6 +221,7 @@ jobs:
             entries+=$(jq -cn --arg crate "$crate" --arg name "$(label "$crate")" --argjson linux "$linux" '{crate: $crate, name: $name, linux: $linux}')$'\n'
             echo "$crate@$version"
           done
+          echo "metadata reads: $root_reads root, $individual_reads individual"
           [ -n "$entries" ] || { echo "::error::no crate is left to check on $SYSTEM: the plan has nothing to run"; exit 1; }
           echo "matrix=$(jq -cs '{include: .}' <<< "$entries")" >> "$GITHUB_OUTPUT"
           echo "width=$width" >> "$GITHUB_OUTPUT"

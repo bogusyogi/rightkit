@@ -494,6 +494,27 @@ const dependent = { name: "rightkit-fx-dep", deps: ["rightkit-fx-linux"] };
 const ALL = [linuxOnly, own, privateCrate, dependent];
 const LIVE = { "rightkit-fx-own": ["0.1.0"] };
 
+test("a multi-crate check reads both root members together and checks the excluded workspace from its own manifest", async () => {
+  const fx = fixture({ crates: ALL });
+  // Match the physical workspace path used by the planner on macOS (/var → /private/var).
+  fx.dir = fs.realpathSync(fx.dir);
+  const members = [linuxOnly.name, dependent.name];
+  fs.writeFileSync(path.join(fx.dir, "Cargo.toml"), [
+    "[workspace]", `members = ${JSON.stringify(members.map((n) => "crates/" + n))}`,
+    `exclude = ["crates/${own.name}", "crates/${privateCrate.name}"]`, "",
+  ].join("\n"));
+  const packages = members.map((name) => {
+    const record = JSON.parse(fs.readFileSync(path.join(fx.dir, "meta", name + ".json"), "utf8")).packages[0];
+    return { ...record, manifest_path: path.join(fx.dir, "crates", name, "Cargo.toml") };
+  });
+  fs.writeFileSync(path.join(fx.dir, "meta", path.basename(fx.dir) + ".json"), JSON.stringify({ packages }));
+  const names = [members[0], own.name, members[1]];
+  const result = await planCrates(load(), fx, LIVE, { check_only: "true", crates: names.join(" ") });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(JSON.parse(result.outputs.matrix).include.map((entry) => entry.crate), names);
+  assert.match(result.output, /metadata reads: 1 root, 1 individual/);
+});
+
 test("a) the inputs: a check runs from any branch and a publication only from main, on linux, with its proof", async () => {
   const doc = load();
   const run = (inputs, github = {}) => runStep(doc, "plan", INPUTS, { cwd: ROOT, inputs, github });
