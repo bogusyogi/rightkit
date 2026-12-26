@@ -1,6 +1,9 @@
 # RightKitSwift changelog
 
 ## Unreleased
+
+## 0.13.2 - 2026-12-26
+
 - Security, not compiled (bogusyogi/rightkit#2960): `WebKitRenderBridge` (`RightKitToolHosts`) rendered `http://localhost./` and `http://printer.local./`; a trailing dot no longer passes the loopback or private-host check.
 - Fixed, not compiled (bogusyogi/rightkit#2960): a takeover could dim every screen with its card where no screen is. `RightKitSpotlightOverlay` (`RightKitOverlay`) keeps the card inside the screen that holds most of the rectangle, takes clicks only while the whole card is on a screen, and comes down on Escape (`RightKitSpotTakeover` ends the step as cancelled) or a change of screens; `RightKitSpotTakeover` and `RightKitScreenLeaseOverlay` (`RightKitWindowControl`) take their overlay down when the engine stops answering.
 - Changed, not compiled (bogusyogi/rightkit#2960). Source-breaking: `ElevatedMoveFlow`'s `move` returns `[String]?`, nil when the helper did not answer (map `RightKitTrashClient.Outcome.unknownStillRunning` to it). The flow then reports the paths that are gone, not that nothing moved.
@@ -63,8 +66,6 @@
 - Added, not compiled: `MemorySyncModel.keyElsewhere` and `replaceKey()`, for a sync key that is lost; the next status read drops the offer. `makeKey()` waits 60 s, as the engine reads Drive first, and does nothing while another call runs. Moved from an app (bogusyogi/prana#774).
 - Added, not compiled: rules CodeRight iPhone held itself. `RightKitAgentMobile`: `GitHubProjectsModel`, `AgentAppRefresh`, `AppLinkDispatch`, `LocalAuditEvent.summary(_:)`, `LocalRuntime.Configuration.session(...)`, `AgentConversationSignal.effects`, `AgentSessionScreenModel.openPending(...)` and the pairing funnel events (the target now depends on `RightKitDiagnostics`). `RightKitAgentClient`: `AgentWorkspaceLayout`, `ToolActivity.title(_:)` and `SubagentProgress.spendSummary`. `RightKitCloudSync`: `PromptTemplateStore.template(forCommand:)`. `RightKitLLM`: `ProviderCatalogRefreshModel`. `RightKitCloudProviders`: `FlyioConnectModel`, `LocalFlyioConnector.chooseApp`. `RightKitToolHosts`: `OnDemandResourceState.actions`. Words stay in the host.
 - Added, not compiled: CodeRight's remaining iPhone screen rules (bogusyogi/coderight#567): `AgentPaletteSelection`, `CloudflareSignInModel` and `CloudflareAccountStore.switchAccount`, `AgentActivityUpdate.headline`, `FirstRunWelcome`, `SyncedCredentialReconciler.syncedCopyStatus`, `Routine.title` and `scheduleLine`, `DaemonStore.openSession`, `ProviderConnectionTest`, `MobileCapabilityReport.listedCapabilities`, unstaged-entry and conflict-resolution rules, diagnostics report rules, `ConfirmedRemoval`, the recent-chat preview, QA suppression of funnel events, spend and usage rows, approval answerability, orchestrator choice, cloud workspace opening, `FileBrowserViewing` and `SourceViewSync.beginApply`/`focusOffset`. Source-breaking: `AgentSessionScreenHost` takes `makeConnectors`, and `AgentSessionLaunch.mcpServers` carries the connectors it loads.
-
-## 0.13.2 - 2026-12-24
 
 - Additive, not compiled: `ProviderConfiguration.platformAppGroupID(_:teamID:)` gives the team-prefixed App Group id on macOS and the `group.` id elsewhere, moved from RightPass.
 - Added, not compiled: settings and screen rules moved from an app: `SettingsSpec` (a host's manifest defaults, choices and ranges), `SettingsChatOption`, `SettingsSecureRules`, account-row and gauge rules, `SettingsNearbyRules.codexListLimit`, `InboxStanding`, `InboxItem.needsSignedApproval`, `AgentSnoozeChoice`, `HealthGate`, `ChatThread.follow(live:)` and `StorageHealthReading.needsAdministrator(onWindows:)`.
