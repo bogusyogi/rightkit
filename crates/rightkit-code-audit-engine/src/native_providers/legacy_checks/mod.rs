@@ -1454,6 +1454,7 @@ impl NativeLegacyCheckExecutor {
                             Some(rightkit_evidence_effects::SandboxReceipt {
                                 id: auth.id,
                                 network: auth.network,
+                                network_enabled: auth.network_enabled,
                                 filesystem_scope: auth.filesystem_scope,
                             }),
                             Some(probe_args),

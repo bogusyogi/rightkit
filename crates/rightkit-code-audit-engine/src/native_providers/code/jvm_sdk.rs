@@ -755,6 +755,7 @@ pub(super) async fn run(
             sandbox: Some(rightkit_evidence_effects::SandboxReceipt {
                 id: auth.id,
                 network: auth.network,
+                network_enabled: auth.network_enabled,
                 filesystem_scope: auth.filesystem_scope,
             }),
             timeout_ms: ctx.per_tool_timeout_ms.min(remaining).max(1),
