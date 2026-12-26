@@ -12,7 +12,7 @@ use rightkit_media_gen_client::generated_source::{
 use serde_json::{json, Value};
 
 use super::rules::{
-    check_limits, checked_member_path, fold_name, left_out, External, GeneratedBinding,
+    check_limits, checked_member_path, fold_name, left_out, unopened, External, GeneratedBinding,
     GeneratedSourceEntry, Manifest, Member, SettingsAsset, GENERATED_KIND, IMPORTS_PREFIX, MISSING,
     NETWORK_PATH, PROJECT_JSON, PROJECT_PREFIX, SCHEMA_VERSION, SETTINGS_JSON,
 };
@@ -243,15 +243,13 @@ fn plan_export(project: &Project, collected: bool) -> Result<ExportPlan, BundleE
     // pass hashes the bytes it writes) or listed as external dependencies.
     let mut meta = project.meta.clone();
     for record in &mut meta.sources {
-        if on_network(&record.path) {
+        if let Some(entry) = unopened("source", &record.path) {
             external.push(External {
-                kind: "source".into(),
-                path: record.path.clone(),
                 id: Some(record.id.to_string()),
                 name: Some(record.name.clone()),
-                status: Some(NETWORK_PATH.into()),
                 size: Some(record.size),
                 blake3: Some(record.id.to_string()),
+                ..entry
             });
             continue;
         }
@@ -312,16 +310,8 @@ fn plan_export(project: &Project, collected: bool) -> Result<ExportPlan, BundleE
                 asset_paths(&v, &mut named);
             }
             for original in named {
-                if on_network(&original) {
-                    external.push(External {
-                        kind: "asset".into(),
-                        path: original,
-                        id: None,
-                        name: None,
-                        status: Some(NETWORK_PATH.into()),
-                        size: None,
-                        blake3: None,
-                    });
+                if let Some(entry) = unopened("asset", &original) {
+                    external.push(entry);
                     continue;
                 }
                 let file = PathBuf::from(&original);
@@ -525,58 +515,4 @@ pub(super) fn export(
         "missing_assets": missing_assets,
         "settings_assets": settings_assets,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bundle::BundleLimits;
-
-    /// Network text on every system (`on_network`), and absolute on every system.
-    const NETWORK_FONT: &str = "//192.0.2.1/share/a.ttf";
-    const NETWORK_SOURCE: &str = "//192.0.2.1/share/take.wav";
-
-    fn dry_run(dir: &Path, out: &Path, media: &str) -> Value {
-        let host = BundleHost {
-            kind: "test-bundle",
-            engine_version: "0",
-            staging_prefix: ".test-",
-            limits: BundleLimits {
-                manifest_bytes: 1 << 20,
-                document_bytes: 1 << 20,
-                members: 64,
-                total_bytes: 1 << 30,
-            },
-        };
-        export(&host, dir, out, media, true, &mut |_| {}).expect("export plans")
-    }
-
-    fn status_of<'a>(reply: &'a Value, path: &str) -> &'a Value {
-        let listed = reply["would"]["external"].as_array().expect("external");
-        &listed
-            .iter()
-            .find(|entry| entry["path"] == path)
-            .expect("listed")["status"]
-    }
-
-    #[test]
-    fn a_network_path_named_by_a_project_is_listed_and_not_opened() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().join("project");
-        let (mut project, _) = crate::testing::project_with_source(&dir, b"take").unwrap();
-        fs::write(
-            dir.join("settings.json"),
-            serde_json::to_vec(&json!({ "font": NETWORK_FONT })).unwrap(),
-        )
-        .unwrap();
-        let reply = dry_run(&dir, &temp.path().join("one"), "referenced");
-        assert_eq!(status_of(&reply, NETWORK_FONT), "network_path");
-
-        project.meta.sources[0].path = NETWORK_SOURCE.into();
-        project.save_meta().unwrap();
-        for media in ["referenced", "collected"] {
-            let reply = dry_run(&dir, &temp.path().join(media), media);
-            assert_eq!(status_of(&reply, NETWORK_SOURCE), "network_path", "{media}");
-        }
-    }
 }

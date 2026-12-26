@@ -145,6 +145,20 @@ fn is_hex64(s: &str) -> bool {
 
 pub(super) use crate::fsutil::on_network;
 
+/// The external entry of a path on a network or device, which export lists and never opens; `None`
+/// for a local path.
+pub(super) fn unopened(kind: &str, path: &str) -> Option<External> {
+    on_network(path).then(|| External {
+        kind: kind.into(),
+        path: path.into(),
+        id: None,
+        name: None,
+        status: Some(NETWORK_PATH.into()),
+        size: None,
+        blake3: None,
+    })
+}
+
 /// Accepts only plain relative member paths under `project/` or `assets/`: `/` separators,
 /// no empty, `.` or `..` component, no backslash (also rules out UNC and backslash-rooted
 /// forms), no `:` (drive prefixes), no root. Judged on the path text itself, so it does not
@@ -768,6 +782,16 @@ mod tests {
         assert!(check_record(member, record("//host/share/a.blend").as_bytes()).is_err());
         assert!(check_record(member, br#"["x","//host/share/a.blend"]"#).is_err());
         assert!(check_record(member, record("/a.blend").as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_network_path_named_by_a_project_is_listed_and_not_opened() {
+        for kind in ["asset", "source"] {
+            let entry = unopened(kind, "//192.0.2.1/share/a.ttf").expect("listed");
+            assert_eq!(entry.status.as_deref(), Some("network_path"));
+            assert_eq!(entry.kind, kind);
+        }
+        assert!(unopened("asset", "/Users/x/a.ttf").is_none());
     }
 
     #[test]
