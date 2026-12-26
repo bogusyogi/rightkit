@@ -2,6 +2,8 @@
 
 ## 0.1.4
 
+- Fixed: a `cancel` whose future is dropped still returns the child; `try_wait`, `wait`, `process_handle` and a second `cancel` return an error while it runs instead of panicking, and `id` reads the pid stored at spawn. Not compiled.
+
 - Windows: use the shared RightKit Windows SDK 0.62 feature inventory, preserving the crate’s API and platform activation.
 
 ## 0.1.3

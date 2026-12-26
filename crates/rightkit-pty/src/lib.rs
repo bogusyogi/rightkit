@@ -58,6 +58,7 @@ use std::{
     path::Path,
     pin::Pin,
     process::ExitStatus,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -236,7 +237,8 @@ impl PtyCommand {
         }
         let (child, terminal) = imp::spawn(self.command, self.size)?;
         Ok(PtyChild {
-            child: Some(child),
+            pid: child.id(),
+            child: Arc::new(Mutex::new(Some(child))),
             terminal,
             size: self.size,
             reader_taken: false,
@@ -249,23 +251,28 @@ impl PtyCommand {
 /// terminal.
 #[derive(Debug)]
 pub struct PtyChild {
-    child: Option<OwnedChild>,
+    /// Empty only while a cancel holds the child; the cancel's blocking task puts it back.
+    child: Arc<Mutex<Option<OwnedChild>>>,
+    pid: u32,
     terminal: imp::Terminal,
     size: PtySize,
     reader_taken: bool,
     writer_taken: bool,
 }
 
+/// The error for a call made while a cancel whose future was dropped still holds the child.
+fn cancel_in_flight() -> io::Error {
+    io::Error::other("a cancel of this child is still running")
+}
+
 impl PtyChild {
-    fn owned(&self) -> &OwnedChild {
-        self.child
-            .as_ref()
-            .expect("the child is present outside an in-flight cancel")
+    fn lock_child(&self) -> MutexGuard<'_, Option<OwnedChild>> {
+        self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The child's process id (on Unix also its session id).
     pub fn id(&self) -> u32 {
-        self.owned().id()
+        self.pid
     }
 
     /// The size last set (the initial size until [`resize`](Self::resize) succeeds).
@@ -287,7 +294,9 @@ impl PtyChild {
 
     /// A shared handle to the child's process (exit observation, resource usage).
     pub fn process_handle(&self) -> io::Result<ProcessHandle> {
-        self.owned().process_handle()
+        let guard = self.lock_child();
+        let child = guard.as_ref().ok_or_else(cancel_in_flight)?;
+        child.process_handle()
     }
 
     /// The terminal's output (what the program printed, with its escape sequences) as an
@@ -328,9 +337,9 @@ impl PtyChild {
     /// Non-blocking: the exit status when the child has exited.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         let status = self
-            .child
+            .lock_child()
             .as_mut()
-            .expect("the child is present outside an in-flight cancel")
+            .ok_or_else(cancel_in_flight)?
             .try_wait()?;
         if status.is_some() {
             self.terminal.child_exited();
@@ -357,11 +366,8 @@ impl PtyChild {
     /// is reaped. Runs on the blocking pool; if the future is dropped before it finishes the
     /// kill still completes there.
     pub async fn cancel(&mut self, options: TerminationOptions) -> io::Result<ExitStatus> {
-        let mut child = self
-            .child
-            .take()
-            .expect("the child is present outside an in-flight cancel");
-        let pid = child.id();
+        let mut child = self.lock_child().take().ok_or_else(cancel_in_flight)?;
+        let slot = Arc::clone(&self.child);
         // A reader that has stopped reading must not keep the killed child from exiting (macOS
         // drains the terminal before an exit completes). Once the grace and a short wait for a
         // live reader have passed, unread output is discarded until the leader is reaped.
@@ -382,34 +388,32 @@ impl PtyChild {
             });
             reaped
         };
-        let (child, result) = tokio::task::spawn_blocking(move || {
+        let result = tokio::task::spawn_blocking(move || {
             let result = child.terminate_tree_with_options(options);
             #[cfg(unix)]
             reaped.store(true, std::sync::atomic::Ordering::Relaxed);
-            (child, result)
+            // Put the child back even when the caller dropped this future.
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+            result
         })
         .await
         .map_err(io::Error::other)?;
-        self.child = Some(child);
         let status = result?;
         self.terminal.child_exited();
         #[cfg(unix)]
-        if let Some(sid) = std::num::NonZeroU32::new(pid) {
+        if let Some(sid) = std::num::NonZeroU32::new(self.pid) {
             // Other groups of the session survive a group signal to the leader's own.
             rightkit_child_process::tokio_support::terminate_session(sid, options).await?;
         }
-        #[cfg(not(unix))]
-        let _ = pid;
         Ok(status)
     }
 
     /// Gives up the wrapper: the owned child and the streams not yet taken. The terminal stays
     /// open as long as a stream is alive; with none left it closes (the child gets a hangup on
     /// Unix).
-    pub fn into_owned(mut self) -> OwnedChild {
-        self.child
-            .take()
-            .expect("the child is present outside an in-flight cancel")
+    pub fn into_owned(self) -> OwnedChild {
+        let taken = self.lock_child().take();
+        taken.expect("the child is present outside an in-flight cancel")
     }
 }
 
