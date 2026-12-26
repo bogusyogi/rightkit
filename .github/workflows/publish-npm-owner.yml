@@ -1,10 +1,14 @@
 # Owner-run npm publication with provenance (Adrian, 2026-10-31: "isn't there a way to go via path, to git and publish that i can run?").
 # The owner starts it by hand for one package directory and one commit on main; it publishes exactly that commit's package with
-# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. No green ci run is required (GC-T23a); starting it is still
-# the owner's decision (rightkit#1326).
-#   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha>
+# `npm publish --provenance`, so the version carries the signed GitHub build attestation pnpm's trust policy expects. No green ci run is
+# required (GC-T23a); starting it is still the owner's decision (rightkit#1326). A run started again finds its version live: the same
+# integrity counts as done, another integrity is refused.
+# check_only=true lints, type-checks, tests and packs the package from any branch, with no environment and no key, and publishes nothing.
+# A publication takes proof_runs first: the run ids of passed checks (check_only) of this package on this commit's code. The proof job
+# holds no key and reads the runs (scripts/ci/publish-npm-proof.mjs); the publish job, which holds the key, starts only after it passed.
+#   gh workflow run publish-npm-owner.yml --repo bogusyogi/rightkit --ref main -f package=packages/release -f commit=<sha> -f proof_runs="<run-id>"
 name: publish-npm-owner
-run-name: publish-npm-owner ${{ inputs.package }} @ ${{ inputs.commit }}
+run-name: "publish-npm-owner ${{ inputs.check_only && 'check' || 'publish' }} @ ${{ inputs.commit }}: ${{ inputs.package }}"
 on:
   workflow_dispatch:
     inputs:
@@ -13,31 +17,101 @@ on:
         type: string
         required: true
       commit:
-        description: Full commit SHA on main to publish from
+        description: Full commit SHA; a publication takes it from main, a check from any branch
         type: string
         required: true
+      system:
+        description: The system a check runs on; a publication is linux only
+        type: choice
+        options: [linux, macos, windows]
+        default: linux
+      mac_runner:
+        description: The GitHub runner a macos check starts on; used by the check only
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-26
+      check_only:
+        description: Lint, type-check, test and pack the package; publish nothing and hold no key
+        type: boolean
+        default: false
+      proof_runs:
+        description: Run ids of passed checks of this package on the commit's code; required for a publication
+        type: string
+        default: ""
 permissions:
   contents: read
+# Queues belong to the run: a group shared by matrix entries would cancel most of them. A check queues by its run id.
 concurrency:
-  group: publish
+  group: ${{ inputs.check_only && format('publish-npm-check-{0}', github.run_id) || 'publish-npm' }}
   cancel-in-progress: false
 jobs:
-  publish:
+  proof:
+    if: ${{ !inputs.check_only }}
     runs-on: ubuntu-24.04
-    environment: release
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
-      id-token: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check the inputs
         env:
           PACKAGE: ${{ inputs.package }}
           COMMIT: ${{ inputs.commit }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
         run: |
           set -euo pipefail
           [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          [[ "$PROOF_RUNS" =~ ^[0-9]+(\ [0-9]+)*$ ]] || { echo "::error::a publication needs proof_runs: the run ids of its passed checks, separated by spaces"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Node is set up before the proof runs, so the proof's version is the one named here, not the runner's.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: A passed check of this package on this commit's code
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          PACKAGE: ${{ inputs.package }}
+          PROOF_RUNS: ${{ inputs.proof_runs }}
+        run: |
+          set -euo pipefail
+          read -r -a runs <<< "$PROOF_RUNS"
+          node scripts/ci/publish-npm-proof.mjs "$COMMIT" "$PACKAGE" "${runs[@]}"
+  publish:
+    needs: proof
+    if: ${{ !inputs.check_only }}
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          PACKAGE: ${{ inputs.package }}
+          COMMIT: ${{ inputs.commit }}
+          SYSTEM: ${{ inputs.system }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
+          [ "$SYSTEM" = linux ] || { echo "::error::a publication runs on linux, not $SYSTEM"; exit 1; }
+          test "$REF" = refs/heads/main || { echo "::error::publish from main, not $REF"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit }}
@@ -74,20 +148,254 @@ jobs:
         env:
           PACKAGE: ${{ inputs.package }}
         run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
+      # The very archive this run publishes is installed from an empty folder, with its dependencies from the registry, and its exports are
+      # imported. A dependency that is not live yet refuses the publication: the registry would otherwise hold a version nobody can install.
+      - name: Install the packed archive from an empty folder and import its exports
+        run: node scripts/ci/packed-consumer.mjs publish "$RUNNER_TEMP/packed/package.tgz" "$RUNNER_TEMP/consumer-publish"
       - name: Publish with provenance and read it back
         working-directory: ${{ inputs.package }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
+          # A read of the registry: its value and exit 0; exit 3 when the registry answers E404 or an empty value (not live); any other
+          # error is retried twice, then the step is red.
+          npm_view() {
+            local attempt out
+            for attempt in 1 2 3; do
+              if out=$(npm view "$1" "$2" 2>"$RUNNER_TEMP/npm-view.err"); then
+                [ -n "$out" ] || return 3
+                printf '%s' "$out"
+                return 0
+              fi
+              grep -q E404 "$RUNNER_TEMP/npm-view.err" && return 3
+              sleep 5
+            done
+            echo "::error::npm view $1 $2 failed three times: $(cat "$RUNNER_TEMP/npm-view.err")" >&2
+            return 1
+          }
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
-          if npm view "$name@$version" version >/dev/null 2>&1; then echo "::error::$name@$version is already on npm"; exit 1; fi
-          # A prerelease goes under its own label (0.6.120-rc.34 under rc), never under latest.
-          tag=latest; [[ "$version" == *-* ]] && { tag="${version#*-}"; tag="${tag%%.*}"; }
+          tgz="$RUNNER_TEMP/packed/package.tgz"
+          # The integrity npm stores for the archive: a version already live is done when it is this archive, refused otherwise.
+          mine=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$tgz")
+          if live=$(npm_view "$name@$version" dist.integrity); then
+            :
+          else
+            status=$?
+            [ "$status" = 3 ] || exit 1
+            live=""
+          fi
+          if [ -n "$live" ]; then
+            [ "$live" = "$mine" ] || { echo "::error::$name@$version is live with integrity $live, not the packed $mine"; exit 1; }
+            echo "$name@$version is already live with the same integrity: done"
+            exit 0
+          fi
+          # A prerelease goes under its own label (0.6.120-rc.34 under rc). A stable version takes latest only when it is higher than the
+          # live latest; a package with no live version has none, so its first version takes latest.
+          tag=latest
+          if [[ "$version" == *-* ]]; then
+            tag="${version#*-}"; tag="${tag%%.*}"
+          else
+            if latest=$(npm_view "$name" dist-tags.latest); then
+              :
+            else
+              status=$?
+              [ "$status" = 3 ] || exit 1
+              latest=""
+            fi
+            if [ -n "$latest" ]; then
+              node -e '
+                const core = (v) => v.split("-")[0].split(".").map(Number);
+                const [mine, live] = process.argv.slice(1);
+                const a = core(mine), b = core(live);
+                let cmp = 0;
+                for (let i = 0; i < 3 && cmp === 0; i += 1) cmp = Math.sign((a[i] ?? 0) - (b[i] ?? 0));
+                if (cmp === 0 && live.includes("-")) cmp = 1;
+                process.exit(cmp > 0 ? 0 : 1);
+              ' "$version" "$latest" || { echo "::error::$name@$version is not higher than the live latest $latest: a stable version takes the latest tag only when it is higher"; exit 1; }
+            fi
+            echo "$name@$version is higher than the live latest ${latest:-(none: a new package)}: it takes latest"
+          fi
           npm publish --provenance --access public --ignore-scripts --tag "$tag" "$RUNNER_TEMP/packed/package.tgz"
+          # The registry must show the archive packed here: the same integrity, not merely a version that is listed.
           for _ in $(seq 1 40); do
-            if npm view "$name@$version" version >/dev/null 2>&1; then echo "$name@$version published with provenance"; exit 0; fi
+            if shown=$(npm view "$name@$version" dist.integrity --prefer-online 2>/dev/null) && [ -n "$shown" ]; then
+              [ "$shown" = "$mine" ] || { echo "::error::$name@$version is on npm with integrity $shown, but this run packed $mine: the registry does not hold the archive packed here"; exit 1; }
+              echo "$name@$version published with provenance: the registry shows integrity $shown, the integrity of the archive packed here ($mine)"
+              exit 0
+            fi
             sleep 15
           done
           echo "::error::$name@$version not visible on npm after publish"; exit 1
+  check:
+    if: ${{ inputs.check_only }}
+    name: "check (${{ inputs.package }}${{ inputs.system != 'linux' && format(', {0}', inputs.system) || '' }})"
+    runs-on: ${{ inputs.system == 'linux' && 'ubuntu-24.04' || inputs.system == 'macos' && inputs.mac_runner || 'windows-2025' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          PACKAGE: ${{ inputs.package }}
+          COMMIT: ${{ inputs.commit }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE" =~ ^packages/[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::package must be packages/<name>"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-character SHA"; exit 1; }
+          [[ "$SYSTEM" =~ ^(linux|macos|windows)$ ]] || { echo "::error::system must be linux, macos or windows"; exit 1; }
+      - name: Name the machine in the summary
+        env:
+          SYSTEM: ${{ inputs.system }}
+          MAC_RUNNER: ${{ inputs.mac_runner }}
+          MACHINE: ${{ runner.name }}
+        run: |
+          set -euo pipefail
+          label="$SYSTEM"
+          if [ "$SYSTEM" = macos ]; then label="macos on $MAC_RUNNER"; fi
+          echo "### $label: machine $MACHINE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: The tools are the branch's for a check
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git fetch -q --no-tags origin "$GITHUB_SHA" && git checkout "$GITHUB_SHA" -- scripts/ci
+      - name: The package folder is a public @rightkit package
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          [[ -f "$PACKAGE/package.json" ]] || { echo "::error::$PACKAGE has no package.json at this commit"; exit 1; }
+          name=$(node -p "require('./$PACKAGE/package.json').name")
+          [[ "$name" =~ ^@rightkit/[a-z0-9-]+$ ]] || { echo "::error::$PACKAGE is named $name, not an @rightkit/<name> package"; exit 1; }
+          [[ "$(node -p "require('./$PACKAGE/package.json').private === true")" == "false" ]] || { echo "::error::$name is private"; exit 1; }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 12.29.0
+          package_json_file: package.json
+          run_install: false
+      # The package is checked the way the gate checks every npm unit (gate.mjs), so no script is required here: a package with no test
+      # script is the gate's allowed-no-test, and the check says so.
+      - name: The package is an npm unit with a name
+        id: guard
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          name=$(node -p "require('./$PACKAGE/package.json').name")
+          test -n "$name" || { echo "::error::$PACKAGE has no name"; exit 1; }
+      # Each check after the guard runs whatever the one before found; the report at the end is what makes the job red, with a line per red check.
+      - name: Build and pack the package at this commit
+        id: pack
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+          # A check runs before the release: a pinned sibling not published yet is named and the check goes on.
+          PINS_CHECK: "true"
+        run: bash scripts/ci/pack-npm.sh "$PACKAGE" "$RUNNER_TEMP/packed"
+      # The packed archive's integrity: logged and written to the summary; a publication compares the registry's copy with it after its upload.
+      - name: The packed archive's integrity
+        id: integrity
+        if: ${{ steps.pack.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          integrity=$(node -e 'const c = require("node:crypto"), f = require("node:fs"); process.stdout.write("sha512-" + c.createHash("sha512").update(f.readFileSync(process.argv[1])).digest("base64"))' "$RUNNER_TEMP/packed/package.tgz")
+          echo "$PACKAGE packs as $integrity"
+          { echo "### $PACKAGE"; echo "integrity: \`$integrity\`"; } >> "$GITHUB_STEP_SUMMARY"
+      # The packed archive installed from an empty folder, with its dependencies from the registry; a dependency that is not live is packed
+      # from the workspace, the same way, and named in the log.
+      - name: Install the packed archive from an empty folder and import its exports
+        id: consumer
+        if: ${{ steps.pack.outcome == 'success' }}
+        continue-on-error: true
+        run: node scripts/ci/packed-consumer.mjs check "$RUNNER_TEMP/packed/package.tgz" "$RUNNER_TEMP/consumer-check"
+      # The gate's npm unit, exactly as RightKit's own build runs it: the build of the package's workspace closure, then its test script.
+      # The gate's npm unit has no lint or type-check step, so neither runs here. A package with no test script is the gate's
+      # allowed-no-test: it is named to the gate with --allow-no-test, and the verdict below says it has no tests.
+      - name: Build the package's closure and run its tests, as the gate's npm unit does
+        id: test
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -o pipefail
+          node scripts/ci/npm-unit.mjs "$PACKAGE" 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # The package's type-check, after the gate built its closure: red when it fails; a package with no typecheck script says so.
+      - name: Type-check the package
+        id: typecheck
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          set -o pipefail
+          name=$(node -p "require('./$PACKAGE/package.json').name")
+          if [ "$(node -p "require('./$PACKAGE/package.json').scripts?.typecheck ? 'has' : 'none'")" = none ]; then
+            echo "no typecheck script: $name has none"
+            { echo "### $name"; echo "typecheck: no typecheck script"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pnpm --filter "$name" run --if-present typecheck
+      # The gate's own verdict for the unit, from its evidence file: pass, or allowed-no-test (the package has no tests), or red.
+      - name: Read the gate's verdict for the package
+        id: verdict
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        env:
+          PACKAGE: ${{ inputs.package }}
+          STATUS: ${{ steps.test.outputs.status }}
+          SYSTEM: ${{ inputs.system }}
+        run: |
+          set -uo pipefail
+          name=$(node -p "require('./$PACKAGE/package.json').name")
+          status="${STATUS:-absent}"
+          echo "gate unit $name: $status"
+          if [ "$status" = allowed-no-test ]; then echo "$name has no tests: the gate's allowed-no-test"; fi
+          { echo "### $name ($SYSTEM)"; echo "gate unit: $status"; if [ "$status" = allowed-no-test ]; then echo "has no tests"; fi; } >> "$GITHUB_STEP_SUMMARY"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      # The runner's own summary: a package with no test file, or a summary that counts no passing test, is red.
+      - name: Count the tests that ran in the package
+        id: tests-ran
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          PACKAGE: ${{ inputs.package }}
+          STATUS: ${{ steps.verdict.outputs.status }}
+        run: |
+          set -euo pipefail
+          # A package with no test script is the gate's allowed-no-test: there is no test to count, and the summary says so.
+          if [ "$STATUS" = allowed-no-test ]; then echo "tests ran: none, $PACKAGE has no tests (the gate's allowed-no-test)"; exit 0; fi
+          node scripts/ci/test-count.mjs npm "$PACKAGE" "$RUNNER_TEMP/test.log"
+      - name: Report the checks that were red
+        if: ${{ always() && steps.guard.outcome == 'success' }}
+        env:
+          PACK: ${{ steps.pack.outcome }}
+          TEST: ${{ steps.test.outcome }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          GATE: ${{ steps.verdict.outputs.status }}
+          TESTS_RAN: ${{ steps.tests-ran.outcome }}
+          INTEGRITY: ${{ steps.integrity.outcome }}
+          CONSUMER: ${{ steps.consumer.outcome }}
+        run: |
+          set -uo pipefail
+          failed=0
+          for pair in "pack:$PACK" "integrity:$INTEGRITY" "consumer:$CONSUMER" "gate-test:$TEST" "typecheck:$TYPECHECK" "tests-ran:$TESTS_RAN"; do
+            if [ "${pair#*:}" != success ]; then echo "red: ${pair%%:*}"; failed=1; fi
+          done
+          case "$GATE" in
+            pass) ;;
+            allowed-no-test) echo "has no tests: the gate's allowed-no-test; no test runs for this package" ;;
+            *) echo "red: gate verdict is '$GATE'"; failed=1 ;;
+          esac
+          exit "$failed"

@@ -410,7 +410,7 @@ test("reviewed recipe binds candidate runs to trusted inventory runs", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-admission-runs-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const repo = path.resolve(import.meta.dirname, "../..");
-  fs.cpSync(path.join(repo, "ci/consumers/rightkit-credentials"), path.join(root, "ci/consumers/rightkit-credentials"), { recursive: true });
+  fs.cpSync(path.join(repo, "ci/consumers/rightkit-credentials"), path.join(root, "ci/consumers/rightkit-credentials"), { recursive: true, filter: (src) => !src.split(path.sep).includes("node_modules") });
   fs.mkdirSync(path.join(root, "ci"), { recursive: true });
   const config = JSON.parse(fs.readFileSync(path.join(repo, "ci/consumer-recipes.json"), "utf8"));
   const source = () => ({ root, source: { sha: "a".repeat(40) } });

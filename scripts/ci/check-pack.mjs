@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // The packaging of publish-crate-owner's check_only, for a crate whose siblings crates.io does not satisfy yet. Cargo packages them together
 // and verifies each archive against the others, then each Linux feature row is checked on the crate's own archive, the unpublished
-// siblings taken from the workspace. Nothing is uploaded.
-//   check-pack.mjs <crate>
+// siblings taken from the workspace. Nothing is uploaded. The feature rows are those of the system named (linux, macos or windows).
+//   check-pack.mjs <crate> [linux|macos|windows]   (default: linux)
 import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { hostOf } from "./check-systems.mjs";
 
 /** Whether `version` meets `requirement` as `cargo metadata` states it (caret or exact). Any other form asks for `own`, the
  * workspace's version. */
@@ -62,12 +64,25 @@ export async function fromWorkspace(metadata, name, published) {
 }
 
 /** The versions of `name` on crates.io that a requirement can pick: not yanked, no pre-release. */
-async function liveVersions(name) {
-  const response = await fetch(`https://index.crates.io/ri/gh/${name}`, { headers: { "user-agent": "rightkit-ci" } });
+export async function liveVersions(name, index = "https://index.crates.io") {
+  const response = await fetch(`${index}/ri/gh/${name}`, { headers: { "user-agent": "rightkit-ci" } });
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`the crates.io index answered HTTP ${response.status} for ${name}`);
   const lines = (await response.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
   return lines.filter((line) => !line.yanked && !line.vers.includes("-")).map((line) => line.vers);
+}
+
+/**
+ * What the archive's lock file pins at another version than the workspace gives, as "name@pinned". Such a crate
+ * would be in the build twice, once from crates.io and once from the workspace, and their types do not match (rightkit-spend, 26 December 2026).
+ */
+export function pinnedElsewhere(lock, patched) {
+  const own = new Map(patched.map((p) => [p.name, p.version]));
+  return lock.split(/^\[\[package\]\]\s*$/m).slice(1).flatMap((block) => {
+    const name = /^name = "([^"]+)"/m.exec(block)?.[1];
+    const version = /^version = "([^"]+)"/m.exec(block)?.[1];
+    return own.has(name) && version !== own.get(name) ? [`${name}@${version}`] : [];
+  });
 }
 
 function cargo(args) {
@@ -76,7 +91,7 @@ function cargo(args) {
   if (status !== 0) process.exit(status ?? 1);
 }
 
-async function main(crate) {
+async function main(crate, system) {
   const manifest = `crates/${crate}/Cargo.toml`;
   const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest], { encoding: "utf8", maxBuffer: 1 << 27 }));
   const { missing, patched } = await fromWorkspace(metadata, crate, liveVersions);
@@ -87,7 +102,11 @@ async function main(crate) {
   const { version } = metadata.packages.find((p) => p.name === crate);
   const extracted = path.join(target, "package", `${crate}-${version}`, "Cargo.toml");
   const patches = patched.flatMap((p) => ["--config", `patch.crates-io.${p.name}.path=${JSON.stringify(path.dirname(p.manifest_path))}`]);
-  const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate], { encoding: "utf8" }).trim().split("\n");
+  // All in one step: one alone can ask for a version of another that the workspace no longer has (rightkit-llm, 26 December 2026). Cargo takes
+  // the newest that fits, which is the workspace's.
+  const pinned = patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : [];
+  if (pinned.length) cargo(["update", ...patches, "--manifest-path", extracted, ...pinned.flatMap((name) => ["-p", name])]);
+  const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate, system], { encoding: "utf8" }).trim().split("\n");
   for (const row of rows) {
     const [, ...set] = row.split(" ");
     cargo(["check", ...(patched.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, ...set]);
@@ -95,7 +114,8 @@ async function main(crate) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [crate] = process.argv.slice(2);
-  if (!crate) throw new Error("usage: check-pack.mjs <crate>");
-  await main(crate);
+  const [crate, system = "linux"] = process.argv.slice(2);
+  if (!crate) throw new Error("usage: check-pack.mjs <crate> [linux|macos|windows]");
+  hostOf(system);
+  await main(crate, system);
 }

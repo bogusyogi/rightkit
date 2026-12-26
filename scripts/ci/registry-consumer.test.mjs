@@ -97,7 +97,7 @@ test("R2a runs exact committed PK example with registry lock, feature resolution
   const root = path.join(scratch, "checkout"); const packs = path.join(scratch, "packed"); const template = path.join(root, "ci/consumers/rightkit-logs");
   fs.mkdirSync(path.dirname(template), { recursive: true }); fs.mkdirSync(packs);
   const committedRoot = fileURLToPath(new URL("../../", import.meta.url));
-  fs.cpSync(path.join(committedRoot, "ci/consumers/rightkit-logs"), template, { recursive: true });
+  fs.cpSync(path.join(committedRoot, "ci/consumers/rightkit-logs"), template, { recursive: true, filter: (src) => !src.split(path.sep).includes("node_modules") });
   fs.copyFileSync(path.join(committedRoot, "ci/consumer-recipes.json"), path.join(root, "ci/consumer-recipes.json"));
   const bytes = Buffer.from("mock archive bytes"); const selected = { ...unit, file: `rightkit-logs-${LOGS}.crate`, size: bytes.length, sha256: sha("sha256", bytes) };
   fs.writeFileSync(path.join(packs, selected.file), bytes);
@@ -139,7 +139,7 @@ function runsHarness(t, runs, platform = "win32", { name = "rightkit-logs", vers
   const root = path.join(scratch, "checkout"); const packs = path.join(scratch, "packed"); const template = path.join(root, "ci/consumers", name);
   fs.mkdirSync(path.dirname(template), { recursive: true }); fs.mkdirSync(packs);
   const committedRoot = fileURLToPath(new URL("../../", import.meta.url));
-  fs.cpSync(path.join(committedRoot, "ci/consumers", name), template, { recursive: true });
+  fs.cpSync(path.join(committedRoot, "ci/consumers", name), template, { recursive: true, filter: (src) => !src.split(path.sep).includes("node_modules") });
   const inventory = JSON.parse(fs.readFileSync(path.join(committedRoot, "ci/consumer-recipes.json"), "utf8")); if (runs) inventory.cargo[name].runs = runs;
   fs.writeFileSync(path.join(root, "ci/consumer-recipes.json"), JSON.stringify(inventory));
   const bytes = Buffer.from("mock archive bytes"); const selected = { name, version, file: `${name}-${version}.crate`, size: bytes.length, sha256: sha("sha256", bytes) };
