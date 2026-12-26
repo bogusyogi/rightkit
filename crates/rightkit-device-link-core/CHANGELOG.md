@@ -65,6 +65,9 @@
 
 - A removal no longer lapses 30 days after the revocation: once the original window has nearly passed it is signed valid from the send time and keeps the revocation as its issue time, `make_circle_revokes_for` includes older removals (members before guests), and a receiver accepts one that expires within 30 days of its own clock.
 - A Joiner whose stream is cut after its confirmation was sent dials again through the new `PairControl::redial` (default: no new stream) and repeats the same confirmation to the Host's resume path. A repeat that arrives before the owner has decided is held until the Host's first session ends. `PairStream` is public. Additive. Not compiled here.
+- The mesh path log forgets a quiet peer that has no connection open, so its memory no longer grows with every device it has seen. Not compiled. Not compiled.
+- Starting the phone outbox removes only its own item files from its folder; other files there are kept. Not compiled. Not compiled.
+- An outbox item whose id is already queued is refused before its body is written, so the queued item keeps its own file. Not compiled. Not compiled.
 
 ## 0.1.4
 

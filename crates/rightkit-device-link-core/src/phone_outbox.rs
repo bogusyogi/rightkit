@@ -14,7 +14,7 @@
 //!   phone that was revoked and paired again has a new `pairing_id` and never sees an old item;
 //!   [`drop_device`] deletes a revoked phone's items at once.
 //! * The store is in memory; file bodies wait in owner-only files under the root given to
-//!   [`set_root`], which is emptied at start (a restart forgets the outbox, like the TTL would).
+//!   [`set_root`], whose item files are removed at start (a restart forgets the outbox).
 //! * What a phone may do here is decided by [`dispatch`], called from the host's phone method
 //!   table after it has proved the paired device and checked the receive switch.
 //!
@@ -157,13 +157,29 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Where file bodies wait. Empties the folder: an item the previous run left is forgotten.
+/// Where file bodies wait. Removes the item files a previous run left; other files are kept.
 pub fn set_root(root: PathBuf) {
-    let _ = std::fs::remove_dir_all(&root);
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            if is_item_file(&entry.file_name().to_string_lossy()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
     let _ = std::fs::create_dir_all(&root);
     let mut state = lock(&STATE);
     state.root = Some(root);
     state.items.clear();
+}
+
+/// A file name this module writes: an item body (`{id}.bin`) or an atomic write's temporary.
+fn is_item_file(name: &str) -> bool {
+    if name.starts_with('.') && name.contains(rightkit_fs::atomic::TEMP_MARKER) {
+        return true;
+    }
+    name.strip_suffix(".bin").is_some_and(|id| {
+        (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 /// The host hears every item that leaves the outbox (its Send receipt follows it).
@@ -299,10 +315,26 @@ pub fn enqueue(new: NewItem, body: Body) -> Result<String, String> {
         Some(_) => return Err("Couldn't make an item id.".to_string()),
         None => new_id()?,
     };
+    // Checked under the lock before any body is written: a reused id would share its file.
+    let mut state = lock(&STATE);
+    if state.items.iter().any(|i| i.id == id) {
+        return Err("Couldn't make an item id.".to_string());
+    }
+    let (count, bytes) = state
+        .items
+        .iter()
+        .filter(|i| i.device_id == new.device_id)
+        .fold((0usize, 0u64), |(c, b), i| (c + 1, b + i.size));
+    if count >= PER_DEVICE_MAX || bytes.saturating_add(size) > PER_DEVICE_BYTES {
+        return Err(format!(
+            "The phone already has a lot waiting. Open {} on it first.",
+            *lock(&APP_NAME)
+        ));
+    }
     let payload = match body {
         Body::Text(text) => Payload::Text(text),
         Body::Bytes(bytes) => {
-            let root = lock(&STATE)
+            let root = state
                 .root
                 .clone()
                 .ok_or_else(|| "The phone outbox isn't running.".to_string())?;
@@ -320,7 +352,7 @@ pub fn enqueue(new: NewItem, body: Body) -> Result<String, String> {
             Payload::File(path)
         }
     };
-    let item = Item {
+    state.items.push(Item {
         id: id.clone(),
         device_id: new.device_id.clone(),
         pairing_id: new.pairing_id,
@@ -332,22 +364,7 @@ pub fn enqueue(new: NewItem, body: Body) -> Result<String, String> {
         created_ms: now,
         expires_ms: now.saturating_add(ttl),
         payload,
-    };
-    let mut state = lock(&STATE);
-    let (count, bytes) = state
-        .items
-        .iter()
-        .filter(|i| i.device_id == new.device_id)
-        .fold((0usize, 0u64), |(c, b), i| (c + 1, b + i.size));
-    if count >= PER_DEVICE_MAX || bytes.saturating_add(size) > PER_DEVICE_BYTES {
-        drop(state);
-        item.remove_body();
-        return Err(format!(
-            "The phone already has a lot waiting. Open {} on it first.",
-            *lock(&APP_NAME)
-        ));
-    }
-    state.items.push(item);
+    });
     Ok(id)
 }
 
@@ -467,4 +484,36 @@ fn ack(caller: &Caller, params: &Value) -> Result<Value, PhoneError> {
     settle(gone, Settled::Acked);
     // A repeat of an ack whose answer was lost finds nothing and is still a success.
     Ok(json!({ "acked": acked }))
+}
+
+#[cfg(test)]
+mod root_and_id_tests {
+    use super::*;
+
+    fn new_item(id: Option<&str>) -> NewItem {
+        NewItem {
+            id: id.map(str::to_string),
+            device_id: "phone-1".to_string(),
+            pairing_id: "pairing-1".to_string(),
+            sender: String::new(),
+            name: "a.txt".to_string(),
+            mime: None,
+            ttl_ms: 60_000,
+        }
+    }
+
+    /// One test: the outbox's root and items are process-wide, so two tests would share them.
+    #[test]
+    fn the_root_keeps_other_files_and_a_reused_id_is_refused() {
+        let root = crate::test_support::temp_dir();
+        std::fs::write(root.join("keep.txt"), b"mine").unwrap();
+        set_root(root.clone());
+        assert!(root.join("keep.txt").is_file());
+
+        enqueue(new_item(Some("abcdefgh1")), Body::Bytes(b"first".to_vec())).unwrap();
+        let second = enqueue(new_item(Some("abcdefgh1")), Body::Bytes(b"second".to_vec()));
+        assert!(second.is_err());
+        let kept = std::fs::read(root.join("abcdefgh1.bin")).unwrap();
+        assert_eq!(kept, b"first".to_vec());
+    }
 }

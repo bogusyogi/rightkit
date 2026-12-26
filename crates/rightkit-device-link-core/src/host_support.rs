@@ -588,6 +588,8 @@ struct PeerPathState {
     /// Kind and address (port stripped) of the last path change written as a path line.
     shown: Option<(&'static str, String)>,
     window_start: Option<Instant>,
+    /// Connections seen opened and not yet closed; a peer with one open is kept.
+    open: u64,
     opened: u64,
     closed: u64,
     migrated: u64,
@@ -635,6 +637,11 @@ impl PathAggregate {
             .to_string();
         let state = self.peers.entry(device.to_string()).or_default();
         state.window_start.get_or_insert(now);
+        match event.change() {
+            "opened" => state.open += 1,
+            "closed" => state.open = state.open.saturating_sub(1),
+            _ => {}
+        }
         // Only an open or a move can change the peer's best path; a close is an idle connection
         // timing out and is counted. A new kind or address is written at once.
         let changed =
@@ -656,15 +663,16 @@ impl PathAggregate {
             state.rtt_max_ms = state.rtt_max_ms.max(event.rtt_ms());
         }
         let mut lines = Vec::new();
-        for (peer, st) in &mut self.peers {
+        self.peers.retain(|peer, st| {
             let Some(start) = st.window_start else {
-                continue;
+                return true;
             };
             let elapsed = now.duration_since(start);
             if elapsed < PATH_SUMMARY_WINDOW {
-                continue;
+                return true;
             }
-            if st.opened + st.closed + st.migrated > 0 {
+            let active = st.opened + st.closed + st.migrated > 0;
+            if active {
                 lines.push(json!({
                     "peer": peer,
                     "windowMs": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
@@ -677,13 +685,19 @@ impl PathAggregate {
                     "rttMaxMs": st.rtt_max_ms,
                 }));
             }
+            // A quiet peer with no connection open is forgotten; it is new again when it returns.
+            if !active && st.open == 0 {
+                return false;
+            }
             let shown = st.shown.take();
             *st = PeerPathState {
                 shown,
                 window_start: Some(now),
+                open: st.open,
                 ..PeerPathState::default()
             };
-        }
+            true
+        });
         (changed, lines)
     }
 }
@@ -777,5 +791,49 @@ mod active_device_rows_tests {
     fn no_devices_array_gives_no_rows() {
         assert!(active_device_rows(&json!({})).is_empty());
         assert!(active_device_rows(&json!({"devices": "active"})).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod path_aggregate_tests {
+    use std::time::Instant;
+
+    use super::{PATH_SUMMARY_WINDOW, PathAggregate, PathObservation};
+
+    /// A direct dial path whose change is the given word.
+    struct Seen(&'static str);
+
+    impl PathObservation for Seen {
+        fn label(&self) -> &'static str {
+            "direct"
+        }
+        fn remote(&self) -> &str {
+            "10.0.0.1:4433"
+        }
+        fn rtt_ms(&self) -> u64 {
+            5
+        }
+        fn side(&self) -> &'static str {
+            "dial"
+        }
+        fn change(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_quiet_peer_with_no_open_connection_is_forgotten() {
+        let start = Instant::now();
+        let mut aggregate = PathAggregate::default();
+        for n in 0..1000 {
+            let device = format!("device-{n}");
+            aggregate.observe(&device, &Seen("opened"), start);
+            aggregate.observe(&device, &Seen("closed"), start);
+        }
+        let later = start + PATH_SUMMARY_WINDOW;
+        aggregate.observe("active", &Seen("opened"), later);
+        let latest = later + PATH_SUMMARY_WINDOW;
+        aggregate.observe("active", &Seen("migrated"), latest);
+        assert_eq!(aggregate.peers.len(), 1);
     }
 }
