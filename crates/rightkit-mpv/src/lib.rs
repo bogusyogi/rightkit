@@ -699,10 +699,12 @@ impl Drop for Endpoint {
     }
 }
 
-// Compile-time check that Mpv can cross threads.
+// Compile-time check that the players can cross threads.
 const _: fn() = || {
     fn is<T: Send + Sync>() {}
     is::<Mpv>();
+    #[cfg(feature = "libmpv")]
+    is::<EmbeddedMpv>();
 };
 
 /// Exposed for hosts that verify a staged binary before use.

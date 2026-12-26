@@ -254,7 +254,7 @@ pub struct EmbeddedMpv {
     alive: Arc<AtomicBool>,
     events: Option<thread::JoinHandle<()>>,
     /// Disconnects when the event thread ends.
-    events_done: std::sync::mpsc::Receiver<()>,
+    events_done: Mutex<std::sync::mpsc::Receiver<()>>,
     #[cfg(target_os = "macos")]
     render: Option<render::Renderer>,
 }
@@ -348,7 +348,7 @@ impl EmbeddedMpv {
             stopping,
             alive,
             events: Some(events),
-            events_done,
+            events_done: Mutex::new(events_done),
             #[cfg(target_os = "macos")]
             render,
         })
@@ -412,7 +412,7 @@ impl Drop for EmbeddedMpv {
             return;
         }
         let ended = matches!(
-            self.events_done.recv_timeout(Duration::from_secs(2)),
+            lock(&self.events_done).recv_timeout(Duration::from_secs(2)),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         );
         if ended && events.join().is_err() {

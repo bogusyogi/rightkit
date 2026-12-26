@@ -111,7 +111,12 @@ impl Drop for Renderer {
 
 unsafe extern "C" fn symbol(context: *mut c_void, name: *const c_char) -> *mut c_void {
     // SAFETY: `context` is the `Library` below, alive while the render context is; mpv passes a C string.
-    let (library, name) = unsafe { (&*context.cast::<libloading::Library>(), CStr::from_ptr(name)) };
+    let (library, name) = unsafe {
+        (
+            &*context.cast::<libloading::Library>(),
+            CStr::from_ptr(name),
+        )
+    };
     // SAFETY: the address is only handed to mpv, which knows the function's type.
     unsafe { library.get::<*mut c_void>(name.to_bytes_with_nul()) }
         .map_or(std::ptr::null_mut(), |found| *found)
@@ -160,9 +165,12 @@ fn draw(
     ];
     let mut context = std::ptr::null_mut();
     // SAFETY: a live player, a parameter list ended by a zero entry, and a current OpenGL context.
-    let code = unsafe {
-        (core.api.render_create)(&mut context, core.handle, params.as_mut_ptr().cast())
-    };
+    let mut code = 0;
+    target.locked(|| {
+        code = unsafe {
+            (core.api.render_create)(&mut context, core.handle, params.as_mut_ptr().cast())
+        };
+    });
     if code < 0 {
         let _ = ready.send(Err(format!("video renderer: {}", core.api.describe(code))));
         Target::clear_current();
@@ -183,48 +191,48 @@ fn draw(
         signal.wait(Duration::from_millis(50));
         // This thread has no run loop to drain what AppKit autoreleases.
         objc2::rc::autoreleasepool(|_| {
-        // SAFETY: a live render context, used only on this thread.
-        let due = unsafe { (core.api.render_update)(context) } & UPDATE_FRAME != 0;
-        let (width, height, generation) = target.size();
-        // A moved or resized view is redrawn even while paused.
-        if !due && generation == drawn {
-            return;
-        }
-        drawn = generation;
-        let mut framebuffer = Framebuffer {
-            fbo: 0,
-            width,
-            height,
-            internal_format: 0,
-        };
-        let mut flip: c_int = 1;
-        let mut params = [
-            Param {
-                kind: PARAM_OPENGL_FBO,
-                data: std::ptr::from_mut(&mut framebuffer).cast(),
-            },
-            Param {
-                kind: PARAM_FLIP_Y,
-                data: std::ptr::from_mut(&mut flip).cast(),
-            },
-            Param {
-                kind: 0,
-                data: std::ptr::null_mut(),
-            },
-        ];
-        target.locked(|| {
-            // SAFETY: the parameters live for the call and the context is current on this thread.
-            let code = unsafe { (core.api.render)(context, params.as_mut_ptr().cast()) };
-            if code < 0 {
+            // SAFETY: a live render context, used only on this thread.
+            let due = unsafe { (core.api.render_update)(context) } & UPDATE_FRAME != 0;
+            let (width, height, generation) = target.size();
+            // A moved or resized view is redrawn even while paused.
+            if !due && generation == drawn {
                 return;
             }
-            target.flush();
-            // SAFETY: a live render context, used only on this thread.
-            unsafe { (core.api.render_report_swap)(context) };
-        });
+            drawn = generation;
+            let mut framebuffer = Framebuffer {
+                fbo: 0,
+                width,
+                height,
+                internal_format: 0,
+            };
+            let mut flip: c_int = 1;
+            let mut params = [
+                Param {
+                    kind: PARAM_OPENGL_FBO,
+                    data: std::ptr::from_mut(&mut framebuffer).cast(),
+                },
+                Param {
+                    kind: PARAM_FLIP_Y,
+                    data: std::ptr::from_mut(&mut flip).cast(),
+                },
+                Param {
+                    kind: 0,
+                    data: std::ptr::null_mut(),
+                },
+            ];
+            target.locked(|| {
+                // SAFETY: the parameters live for the call and the context is current on this thread.
+                let code = unsafe { (core.api.render)(context, params.as_mut_ptr().cast()) };
+                if code < 0 {
+                    return;
+                }
+                target.flush();
+                // SAFETY: a live render context, used only on this thread.
+                unsafe { (core.api.render_report_swap)(context) };
+            });
         });
     }
     // SAFETY: freed once, on its own thread, with the context still current.
-    unsafe { (core.api.render_free)(context) };
+    target.locked(|| unsafe { (core.api.render_free)(context) });
     Target::clear_current();
 }

@@ -9,9 +9,9 @@
 #[cfg(windows)]
 pub use imp::{create_child, destroy, place};
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{target, Target};
-#[cfg(target_os = "macos")]
 pub use mac::{create_child, destroy, place};
+#[cfg(target_os = "macos")]
+pub(crate) use mac::{target, Target};
 
 #[cfg(windows)]
 mod imp {
@@ -335,7 +335,11 @@ mod mac {
         ))
     }
 
-    extern "C-unwind" fn no_hit(_view: *mut AnyObject, _command: Sel, _at: Point) -> *mut AnyObject {
+    extern "C-unwind" fn no_hit(
+        _view: *mut AnyObject,
+        _command: Sel,
+        _at: Point,
+    ) -> *mut AnyObject {
         std::ptr::null_mut()
     }
 
@@ -365,10 +369,8 @@ mod mac {
                 let mut builder = ClassBuilder::new(c"RightKitMpvView", parent)?;
                 // SAFETY: `hitTest:` takes a point and returns a view or nil, which is this function's shape.
                 unsafe {
-                    builder.add_method(
-                        sel!(hitTest:),
-                        no_hit as extern "C-unwind" fn(_, _, _) -> _,
-                    );
+                    builder
+                        .add_method(sel!(hitTest:), no_hit as extern "C-unwind" fn(_, _, _) -> _);
                     builder.add_method(sel!(update), update as extern "C-unwind" fn(_, _));
                 }
                 Some(builder.register())
@@ -476,7 +478,6 @@ mod mac {
         let () = unsafe { msg_send![&*removed.view, removeFromSuperview] };
         Ok(())
     }
-
 }
 
 #[cfg(all(test, windows))]
