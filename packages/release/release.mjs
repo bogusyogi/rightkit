@@ -556,7 +556,7 @@ if (opts.doctor) {
     const { nativeLayout: resolvedNativeLayout, cargoLockPaths: pinnedCargoLocks } = inputs.value;
     return collectReleasePreflight({
       config, configPath, appRoot: root, repoRoot: doctorInvocation.repoRoot, platform: opts.platform,
-      nativeLayout: resolvedNativeLayout, pinnedCargoLocks, signOnly: signOnlyPreflight, commit: doctorInvocation.commit,
+      nativeLayout: resolvedNativeLayout, pinnedCargoLocks, signOnly: signOnlyPreflight, dryRun: Boolean(opts.dryRun), commit: doctorInvocation.commit,
     });
   });
   if (machine.ok) {

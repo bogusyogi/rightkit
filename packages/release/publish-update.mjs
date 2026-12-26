@@ -138,9 +138,9 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
     console.log(`publish-update: github-releases ${result.status} ${tag}${result.latestJsonUrl ? ` ${result.latestJsonUrl}` : ""}`);
   } else {
     const plan = planR2Publication({ config, platform, tier, sealed, routes, signatureFor, pipelineVersion: PIPELINE_VERSION });
-    const store = await openPublicationStore(plan, { dryRun });
+    const store = await openPublicationStore(plan, { dryRun, commit });
     const result = await publishR2(plan, {
-      store, dryRun, releaseId, sealSha256: sealedDigests[0],
+      store, dryRun, releaseId, sealSha256: sealedDigests[0], commit,
       stateDir: path.join(repoRoot, ".right-release", "state", releaseId, platformDir),
       lockDir: path.join(repoRoot, ".right-release", "publication"),
     });

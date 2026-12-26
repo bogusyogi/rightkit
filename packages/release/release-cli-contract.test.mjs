@@ -41,11 +41,11 @@ test("upload dry-run cannot write a provider-bound verified marker", () => {
   assert.match(source, /verified-\$\{tier\}-github-releases\.json/);
 });
 
-test("upload replay never rewrites publication state from a local verified receipt", () => {
+test("upload records the published version only after a live publication, never on a dry run", () => {
   const source = readFileSync(upload, "utf8");
-  const replay = source.match(/if \(existsSync\(verifiedMarker\)\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
-  assert.doesNotMatch(replay, /recordPublishedVersion/);
-  assert.match(source, /if \(!dryRun\) recordPublishedVersion\([^\n]+\);/);
+  // upload-release.mjs has no replay path any more (it only writes the verified marker), so the check is on the live record alone. The version record moved behind afterPublishR (after-publish.mjs), which runs only for a live publication and keeps a failed record from failing it.
+  assert.match(source, /if \(!dryRun\) \{[\s\S]*?afterPublishR\(\{\s*recordArgs:/);
+  assert.match(readFileSync(path.join(root, "after-publish.mjs"), "utf8"), /record = recordPublishedVersion/);
 });
 
 test("build is tier-neutral and rejects a tier before touching a repository", () => {

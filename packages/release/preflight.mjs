@@ -12,6 +12,7 @@ import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { assertVersionCommit } from "./release-version.mjs";
 import { desktopUpdaterTrust } from "./desktop-updater-trust.mjs";
 import { releasePolicyProblems } from "./release-policy.mjs";
+import { lateStopChecks } from "./preflight-late-stops.mjs";
 
 export const PREFLIGHT_OK = "ok";
 export const PREFLIGHT_WARN = "warn";
@@ -142,10 +143,10 @@ function commandVersion(command, args = ["--version"]) {
 
 // Doctor and the package worker must check the same target. Restoring an
 // unsigned app under the compiler tripwire does not create a Cargo bridge.
-export function collectReleasePreflight({
+export async function collectReleasePreflight({
   config, configPath, appRoot, repoRoot, platform, nativeLayout, target = config.targets?.[platform],
   pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null,
-  signOnly = false, commit = releaseSource?.commit,
+  signOnly = false, dryRun = false, commit = releaseSource?.commit, lateStopDeps = {},
 }) {
   let ownershipScope = null;
   let ownershipScopeError = null;
@@ -174,6 +175,14 @@ export function collectReleasePreflight({
       ? fail("release-policy", failures.join("; "), "fix the release or Tauri configuration each message names")
       : ok("release-policy", "the release config meets its declared signing and QA policy"));
     for (const warning of warnings) checks.push(warn("release-policy", warning, "add the file before release verification"));
+  }
+  // A dry run and a sign-only preflight stay as they were: they ask no registry, store or agent.
+  if (!signOnly && !dryRun) {
+    checks.push(...await lateStopChecks({
+      appRoot, repoRoot: releaseSource?.mode === "snapshot" ? releaseSource.checkout : repoRoot, platform, app: config.app, config,
+      sealedDir: repoRoot ? path.join(repoRoot, ".right-release", "sealed") : null,
+      freeGb: appRoot ? freeDiskGb(nearestExisting(appRoot) ?? appRoot) : null, deps: lateStopDeps,
+    }));
   }
   if (!["mac", "win"].includes(platform) || !target) return checks;
   if (target.updater?.artifacts?.length && target.updater.kind !== "appinstaller") {

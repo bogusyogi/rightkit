@@ -5,7 +5,12 @@ import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { resolveCloudflareApiToken } from "./protected-credentials.mjs";
 import { loadReleaseToken } from "./release-token.mjs";
 import { registerRightAppsRelease } from "./rightapps-register.mjs";
-import { deriveR2S3Credentials, getObject, putObject, uploadMultipart, R2_ACCOUNT_ID, R2_MULTIPART_THRESHOLD_BYTES } from "./r2-s3-multipart.mjs";
+import { deriveR2S3Credentials, getObject, headObjectMetadata, listKeysUnder, putObject, uploadMultipart, R2_ACCOUNT_ID, R2_MULTIPART_THRESHOLD_BYTES } from "./r2-s3-multipart.mjs";
+
+// The store folder of each desktop platform name (the same map as the preflight store probe).
+export const STORE_FOLDERS = Object.freeze({ mac: "mac", win: "windows" });
+// The user metadata every object of a desktop release carries: the full commit the release was made from.
+export const COMMIT_METADATA = "x-amz-meta-commit";
 import { RIGHT_SUITE_API_ORIGIN, RIGHT_SUITE_PUBLIC_INSTALLER_BASE, RIGHT_SUITE_GATED_ARTIFACT_HOST } from "./suite-api.generated.mjs";
 
 export function assertPublicationDestinations(env = process.env) {
@@ -67,14 +72,14 @@ export async function readPublicObject({ key }, fetchImpl = fetch) {
 
 // CLI always opens the native transport. Isolated qualification supplies its
 // own store to the transaction without changing a machine's publication hosts.
-export async function openPublicationStore(plan, { dryRun = false } = {}) {
+export async function openPublicationStore(plan, { dryRun = false, commit = null } = {}) {
   assertPublicationDestinations();
   const releaseToken = plan.body && !dryRun ? await loadReleaseToken() : null;
   const credentials = await deriveR2S3Credentials(resolveCloudflareApiToken());
-  return publicationStore(plan, { dryRun, credentials, releaseToken, fetchImpl: fetch });
+  return publicationStore(plan, { dryRun, credentials, releaseToken, fetchImpl: fetch, commit });
 }
 
-export function publicationStore(plan, { dryRun, credentials, releaseToken, fetchImpl }) {
+export function publicationStore(plan, { dryRun, credentials, releaseToken, fetchImpl, commit = null }) {
   if (typeof fetchImpl !== "function") throw new Error("missing publication transport");
   const location = ({ bucket, key }) => {
     if (bucket !== plan.bucket || !plan.objects.some((item) => item.key === key)) throw new Error("object outside this publication");
@@ -92,12 +97,25 @@ export function publicationStore(plan, { dryRun, credentials, releaseToken, fetc
       if (dryRun) throw new Error("dry run cannot write R2");
       assertNoPrivateDevEntry([source.bytes ?? source.file], "R2 publication");
       const conditions = previous ? { "if-match": previous.etag } : { "if-none-match": "*" };
-      const options = { ...location(object), conditions, evidence: source };
+      const metadata = commit ? { [COMMIT_METADATA]: commit } : {};
+      const options = { ...location(object), conditions, evidence: source, metadata };
       if (source.sizeBytes >= R2_MULTIPART_THRESHOLD_BYTES) return uploadMultipart({ ...options, file: source.file });
       const body = source.bytes ? assertArtifactUnchanged(source) : readVerifiedArtifact(source.file, source).bytes;
       return putObject({ ...options, body });
     },
     feed: () => readPublicationFeed(plan, fetchImpl),
+    // The commit one other system of this version was uploaded from: the first object under its versions/<version>/ prefix, read by
+    // HEAD. Returns { commit, key } or { commit: null, reason } when there is nothing to compare with; a failed read throws.
+    async otherCommit({ version, platform }) {
+      const other = { mac: "win", win: "mac" }[platform];
+      if (!other) throw new Error("no other desktop system for platform " + platform);
+      const prefix = `${plan.app}/installers/${STORE_FOLDERS[other]}/versions/${version}/`;
+      const [key] = await listKeysUnder({ bucket: plan.bucket, prefix, credentials, fetchImpl });
+      if (!key) return { commit: null, reason: `no object of the other system is on the store for ${version}` };
+      const stored = await headObjectMetadata({ bucket: plan.bucket, key, credentials, fetchImpl, name: COMMIT_METADATA.slice("x-amz-meta-".length) });
+      if (!stored) return { commit: null, reason: `the other system's object of ${version} names no commit (an older release)` };
+      return { commit: stored, key };
+    },
     publicRead: (object) => readPublicObject(object, fetchImpl),
     register: async (body) => {
       if (dryRun) throw new Error("dry run cannot register");

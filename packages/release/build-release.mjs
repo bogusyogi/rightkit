@@ -296,7 +296,7 @@ try {
   // A gate step compiles behind the gate's own stand-in, so it asks for no sccache (item 140).
   if (sccacheRequired(cacheMode, process.env)) assertSccacheVersion(toolVersions.sccache);
 
-  const preflight = collectReleasePreflight({ config, configPath, signOnly, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
+  const preflight = await collectReleasePreflight({ config, configPath, signOnly, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
   const preflightBlockers = preflightFailures(preflight);
   if (preflightBlockers.length > 0) {
     fail(`preflight found ${preflightBlockers.length} blocking problem(s):\n${formatPreflight(preflightBlockers)}`);

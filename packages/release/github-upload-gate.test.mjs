@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { prepareGitHubRelease, publishGitHubRelease } from "./github-release.mjs";
-import { assertUploadTier, authorizeGitHubUpload, resolveGitHubDistribution } from "./github-upload-gate.mjs";
+import { assertSameCommitAsOtherSystem, assertUploadTier, authorizeGitHubUpload, readStoredReleaseTarget, resolveGitHubDistribution } from "./github-upload-gate.mjs";
 import { registryEvidenceFixture } from "./test-support/admission.mjs";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -99,4 +99,36 @@ test("refused configs never reach the network, and an accepted one reaches it on
   assert.equal(accepted.trust.length, 1);
   assert.ok(accepted.trust[0].includes("--verify-only"), accepted.trust[0].join(" "));
   assert.deepEqual(accepted.calls.map((args) => args.slice(0, 2).join(" ")), ["repo view", "release view"]);
+});
+
+const COMMIT_MAC = "1".repeat(40);
+const COMMIT_WIN = "2".repeat(40);
+
+test("the store's stored commit for a version is read from the release target; a missing release is none", () => {
+  const seen = [];
+  const run = (cmd, args) => {
+    seen.push([cmd, ...args]);
+    return { status: 0, stdout: JSON.stringify({ targetCommitish: COMMIT_MAC }), stderr: "" };
+  };
+  assert.deepEqual(readStoredReleaseTarget({ repo: "Owner/App", version: "1.2.3", run }), { tag: "v1.2.3", commit: COMMIT_MAC });
+  assert.deepEqual(seen[0], ["gh", "release", "view", "v1.2.3", "--repo", "Owner/App", "--json", "targetCommitish"]);
+  const none = () => ({ status: 1, stdout: "", stderr: "release not found" });
+  assert.equal(readStoredReleaseTarget({ repo: "Owner/App", version: "1.2.3", run: none }), null);
+  const broken = () => ({ status: 1, stdout: "", stderr: "HTTP 401: bad credentials" });
+  assert.throws(() => readStoredReleaseTarget({ repo: "Owner/App", version: "1.2.3", run: broken }), /cannot read the stored release v1\.2\.3/);
+});
+
+test("the second system of a version is refused when the store holds another commit, and both commits are named", () => {
+  assert.throws(
+    () => assertSameCommitAsOtherSystem({ commit: COMMIT_WIN, platform: "win", version: "1.2.3", stored: { tag: "v1.2.3", commit: COMMIT_MAC } }),
+    (error) => error.message.includes(COMMIT_WIN) && error.message.includes(COMMIT_MAC),
+  );
+});
+
+test("the same commit, no stored release, or a store that names no full commit are allowed", () => {
+  assert.deepEqual(assertSameCommitAsOtherSystem({ commit: COMMIT_MAC, platform: "win", version: "1.2.3", stored: { tag: "v1.2.3", commit: COMMIT_MAC } }), { checked: true, commit: COMMIT_MAC, by: "full commit" });
+  assert.throws(() => assertSameCommitAsOtherSystem({ commit: COMMIT_WIN, platform: "win", version: "1.2.3", stored: { commit: COMMIT_MAC.slice(0, 8) } }), /8 characters/);
+  assert.deepEqual(assertSameCommitAsOtherSystem({ commit: COMMIT_MAC, platform: "win", version: "1.2.3", stored: { commit: COMMIT_MAC.slice(0, 8) } }), { checked: true, commit: COMMIT_MAC, by: "8 characters" });
+  assert.equal(assertSameCommitAsOtherSystem({ commit: COMMIT_WIN, platform: "mac", version: "1.2.3", stored: null }).checked, false);
+  assert.equal(assertSameCommitAsOtherSystem({ commit: COMMIT_WIN, platform: "mac", version: "1.2.3", stored: { tag: "v1.2.3", commit: "main" } }).checked, false);
 });

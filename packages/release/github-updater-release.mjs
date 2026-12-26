@@ -4,11 +4,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PublicationError, digestBytes, readVerifiedArtifact, verifyArtifactFile } from "./publication-artifacts.mjs";
 import { inspectRemoteAsset, runCommand } from "./github-release.mjs";
+import { assertUpdaterVersion, githubTag } from "./github-tag.mjs";
 import { RIGHT_SUITE_APP_KEYS, RIGHT_SUITE_UPDATER_PUBLIC_KEYS, RIGHT_SUITE_UPDATER_SIGNING_KEY_ID } from "./suite-api.generated.mjs";
 
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const COMMIT_RE = /^[0-9a-f]{40}$/;
-const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$/;
 const PLATFORM_RE = /^(?:windows|darwin|linux)-(?:x86_64|aarch64|i686|armv7)(?:-(?:nsis|msi|app|appimage|deb|rpm))?$/;
 export const UPDATER_KEY_ID_RE = /^[0-9A-F]{16}$/;
@@ -30,12 +30,7 @@ export function assertAssetName(name) {
   return name;
 }
 
-export function assertUpdaterVersion(version) {
-  if (!SEMVER_RE.test(version ?? "")) throw new PublicationError("PUBLICATION_VERSION_INVALID", `updater version must be SemVer, got: ${version}`);
-  return version;
-}
-
-export const githubTag = (version) => `v${assertUpdaterVersion(version)}`;
+export { assertUpdaterVersion, githubTag };
 
 export function githubAssetUrl(repo, tag, name) {
   return `https://github.com/${assertGitHubRepository(repo)}/releases/download/${tag}/${assertAssetName(name)}`;

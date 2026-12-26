@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { acquireFileLock } from "./ios-lock.mjs";
 import { digestBytes, verifyArtifactFile } from "./publication-artifacts.mjs";
+import { assertSameCommitAsOtherSystem } from "./github-upload-gate.mjs";
 
 const same = (a, b) => a === b || Boolean(a && b && a.sha256 === b.sha256 && a.sizeBytes === b.sizeBytes);
 const digest = (value) => digestBytes(JSON.stringify(value));
@@ -86,10 +87,23 @@ const REGISTER_PAUSE_MS = 2000;
 const DEFINITE_REJECTIONS = [400, 401, 403, 404, 422];
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sealSha256, dryRun = false, sleep = defaultSleep, pauseMs = REGISTER_PAUSE_MS }) {
+// The other system's commit must be the commit this system was made from. The other system's object on the store is read by HEAD
+// (store.otherCommit). A different commit is refused, naming both; no commit on the store (an older release) or a failed read is
+// a warning, never a refusal.
+export async function checkOtherSystemCommit({ store, commit, platform, version, warn }) {
+  let other;
+  try { other = await store.otherCommit({ version, platform }); }
+  catch (error) { warn(`warning: the other system's commit on the store could not be read (${error.message}); not checked`); return { checked: false }; }
+  if (!other.commit) { warn(`warning: ${other.reason}; the commit is not checked`); return { checked: false }; }
+  return assertSameCommitAsOtherSystem({ commit, platform, version, stored: { commit: other.commit } });
+}
+
+export async function publishR2(plan, { store, stateDir, lockDir, releaseId, sealSha256, commit = null, dryRun = false, sleep = defaultSleep, pauseMs = REGISTER_PAUSE_MS, warn = (line) => console.warn(line) }) {
   const { app, platform, tier, bucket, version, body } = plan;
   const objects = plan.objects.map(({ key, sha256, sizeBytes, immutable }) => ({ key, sha256, sizeBytes, immutable }));
-  const identity = { provider: "r2", app, platform, tier, bucket, version, releaseId, sealSha256, objects, route: plan.route };
+  // Mac and Windows of one version come from one commit: the store's record of this version is read before anything is written.
+  if (commit && !dryRun) await checkOtherSystemCommit({ store, commit, platform, version, warn });
+  const identity = { provider: "r2", app, platform, tier, bucket, version, releaseId, sealSha256, ...(commit ? { commit } : {}), objects, route: plan.route };
   const id = digest({ ...identity, registration: body && { ...body, manifest: { ...body.manifest, pub_date: undefined } } });
   const receipt = path.join(stateDir, `verified-${tier}-r2.json`);
   const lane = path.join(lockDir, `${app}-${platform}-${tier}`);
