@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.11.3
+- **Security**: `GoogleSession::sign_in_loopback` refuses an authorization URL that fails `check_authorization_url` before its closure opens it. Not compiled.
 - Fixed, not compiled: a loopback request on a path other than the redirect path (a favicon, a probe) gets 404 Not Found, not the sign-in success page.
 - Fixed, not compiled: a token lifetime sent in quotes or as a decimal is read; a dead grant is reported as such even when its record cannot be removed; a helper program that leaves a child behind cannot hang a sign-in; `GatewayExchange` prints no field values.
 - Security (not compiled): marking a rejected Google token happens under the refresh lock; waiting for that lock ends after 90 s; on Linux the lock lies in the user's cache folder, not in the shared temporary one.
