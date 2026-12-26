@@ -1038,16 +1038,17 @@ fn face_clip_chain(
             even(cy * sh as f64 / 1000.0 - ch as f64 / 2.0, max_y),
         )
     };
-    let fps_f = fps.num as f64 / fps.den as f64;
-    let source_in_ms = source_in.to_units(1000) as f64;
     let mut cmds: Vec<(f64, u32, u32)> = Vec::new();
     let mut last: Option<(u32, u32)> = None;
     for f in 0..frames.max(0) {
-        let (cx, cy) = centre_at(source_in_ms + f as f64 * 1000.0 / fps_f);
+        // Sample and command times come from the shared frame rule, not float division.
+        let sample_ms = Ticks(source_in.0 + fps.frame_to_ticks(f).0).to_units(1000);
+        let (cx, cy) = centre_at(sample_ms as f64);
         let p = pos(cx, cy);
         if last != Some(p) {
             // After setpts=PTS-STARTPTS the clip's first frame is t=0.
-            cmds.push((f as f64 / fps_f, p.0, p.1));
+            let at = fps.frame_to_ticks(f).to_units(10_000) as f64 / 10_000.0;
+            cmds.push((at, p.0, p.1));
             last = Some(p);
         }
     }

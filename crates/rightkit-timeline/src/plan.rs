@@ -1,7 +1,8 @@
 //! Render plan compiler: timeline -> typed, encoder-agnostic plan.
 //!
-//! The plan is plain data. It contains no paths, presets, or encoders; those are
-//! bound later by [`crate::ffmpeg`]. All counts of frames come from the timeline's
+//! The plan is plain data. It names no presets or encoders; those are bound later by
+//! [`crate::ffmpeg`]. The one path it carries is the room-tone WAV ([`RoomToneBed`]).
+//! All counts of frames come from the timeline's
 //! shared rounding rule.
 
 use serde::{Deserialize, Serialize};
