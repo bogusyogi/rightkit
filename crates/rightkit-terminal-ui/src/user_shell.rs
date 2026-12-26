@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the result waits for output after the shell itself has ended.
 const DRAIN: Duration = Duration::from_secs(2);
-/// Output kept per stream (tail wins: errors are usually last).
+/// Combined stdout and stderr, bounded in total: the tail wins (errors are usually last).
 const MAX_STREAM_BYTES: usize = 48 * 1024;
 /// Lines shown in the transcript; the model gets the same bounded text.
 const MAX_DISPLAY_LINES: usize = 60;

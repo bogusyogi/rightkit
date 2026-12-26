@@ -7,7 +7,7 @@
 //!
 //! This module provides two wrapping paths:
 //!
-//! - **Standard** (`word_wrap_line`, `word_wrap_lines`): delegates to
+//! - **Standard** (`word_wrap_line`): delegates to
 //!   `textwrap` with the caller's options unchanged. Used when the
 //!   content is known to be plain prose.
 //! - **Adaptive** (`adaptive_wrap_line_with_source`, `adaptive_wrap_line_to_width`):

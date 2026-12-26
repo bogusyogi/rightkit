@@ -445,9 +445,10 @@ fn timeline_limits() -> (usize, usize) {
     })
 }
 
-/// Ordered typed history. Appended to by the reducer and bounded: once more than [`TIMELINE_MAX_ENTRIES`] are
-/// resident, the oldest settled entries are dropped from the front. `base` counts what was dropped, so an absolute
-/// index (the position the entry had when it was pushed) stays valid: resident position = absolute - `base`.
+/// Ordered typed history, bounded: once more than the cap plus its slack are resident (the cap is
+/// [`TIMELINE_MAX_ENTRIES`] by default), the oldest settled entries are dropped down to the cap. `base` counts what
+/// was dropped, so an absolute index (the position the entry had when it was pushed) stays valid: resident position =
+/// absolute - `base`.
 #[derive(Debug, Default)]
 pub struct Timeline {
     entries: Vec<TimelineEntry>,
@@ -754,8 +755,8 @@ impl TimelineReducer {
             | DaemonEvent::Usage { .. }
             | DaemonEvent::McpElicitationRequested { .. }
             | DaemonEvent::TaskGraph { .. }
-            | DaemonEvent::CredentialRequested { .. } => {}
-            DaemonEvent::CredentialResolved { .. } => {}
+            | DaemonEvent::CredentialRequested { .. }
+            | DaemonEvent::CredentialResolved { .. } => {}
         }
     }
 }
