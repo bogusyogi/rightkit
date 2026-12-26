@@ -2,6 +2,9 @@
 
 ## 0.3.0 (unpublished)
 
+- Fixed: "rooms 1,2" no longer reads as the number 12; a comma joins digits only as a thousands group. Not compiled.
+- Fixed: a new recording drops the previous window's screen terms at once, not when its own harvest ends. Not compiled.
+- Fixed: skip traces from the L2 and L3 lanes carry their own product level. Not compiled.
 - **Security** (not compiled): `diagnostics_enabled` follows the app's setting; it was always true, so command events and probe decisions were written with diagnostics off.
 
 - **Security** (not compiled): polish requests and answers are written to disk only while `set_polish_payload_log(true)` (the user's switch, off at every start), in owner-only files; files an earlier version wrote are removed.

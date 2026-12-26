@@ -10,11 +10,12 @@
 //! person/place/org names in practice, and keeping extraction in Rust keeps
 //! it unit-testable.
 //!
-//! Privacy: harvested terms live in ONE process-global slot, are overwritten
-//! on every recording start, and are never logged (term COUNT only), never
+//! Privacy: harvested terms live in ONE process-global slot, are cleared
+//! when every recording starts, and are never logged (term COUNT only), never
 //! persisted, never sent anywhere. The bias mechanism they feed is fully
 //! local decode-time biasing.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -37,25 +38,27 @@ struct Slot {
 }
 
 static SLOT: Mutex<Option<Slot>> = Mutex::new(None);
+/// The number of the newest harvest; changed only while `SLOT` is locked.
+static HARVEST: AtomicU64 = AtomicU64::new(0);
 
 /// Kick off the harvest on a detached thread at recording start. Never blocks
 /// the caller; decode reads whatever is ready when the utterance ends (the
 /// walk finishes in well under a second — an utterance lasts seconds).
 pub fn harvest_async() {
+    #[cfg(not(target_os = "macos"))]
+    begin_harvest();
     #[cfg(target_os = "macos")]
     {
+        let harvest = begin_harvest();
         let spawned = std::thread::Builder::new()
             .name("hr-screen-vocab".to_string())
-            .spawn(|| {
+            .spawn(move || {
                 let started = Instant::now();
                 let texts =
                     rightkit_automation::desktop::macos::window_text_harvest(HARVEST_BUDGET_CHARS);
                 let terms = extract_terms(&texts);
                 let count = terms.len();
-                *SLOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Slot {
-                    terms,
-                    at: Instant::now(),
-                });
+                store_harvest(harvest, terms);
                 // Count and timing only — never the terms themselves.
                 tracing::info!(
                     terms = count,
@@ -67,6 +70,26 @@ pub fn harvest_async() {
         if spawned.is_err() {
             tracing::warn!("screen_vocab_thread_spawn_failed");
         }
+    }
+}
+
+/// Drops the previous window's terms as a new recording starts, so none can bias it. Returns the
+/// number of this harvest.
+fn begin_harvest() -> u64 {
+    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = None;
+    HARVEST.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Keeps the terms unless a newer recording started while they were read.
+#[cfg(any(test, target_os = "macos"))]
+fn store_harvest(harvest: u64, terms: Vec<String>) {
+    let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
+    if HARVEST.load(Ordering::SeqCst) == harvest {
+        *slot = Some(Slot {
+            terms,
+            at: Instant::now(),
+        });
     }
 }
 
@@ -363,8 +386,18 @@ mod tests {
         assert!(terms.len() <= MAX_TERMS);
     }
 
+    // One test for the slot: it is process-wide, and tests run in parallel.
     #[test]
-    fn stale_slot_yields_nothing() {
+    fn only_a_fresh_harvest_of_this_recording_yields_terms() {
+        let previous = begin_harvest();
+        store_harvest(previous, vec!["Previous".into()]);
+        assert_eq!(current_terms(), vec!["Previous".to_string()]);
+        let current = begin_harvest();
+        assert!(current_terms().is_empty());
+        store_harvest(previous, vec!["Late".into()]);
+        assert!(current_terms().is_empty());
+        store_harvest(current, vec!["Current".into()]);
+        assert_eq!(current_terms(), vec!["Current".to_string()]);
         *SLOT.lock().unwrap() = Some(Slot {
             terms: vec!["Ghost".into()],
             at: Instant::now() - Duration::from_secs(600),

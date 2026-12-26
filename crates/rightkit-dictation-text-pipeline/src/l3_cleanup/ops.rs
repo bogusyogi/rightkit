@@ -9,9 +9,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, MutexGuard};
 
-use super::prompts::{
-    is_app_prompt_version, PROMPT_POLISH_VERSION, PROMPT_VERSION, SUMMARY_PROMPT_VERSION,
-};
+use super::prompts::{is_app_prompt_version, PROMPT_POLISH_VERSION, SUMMARY_PROMPT_VERSION};
 use super::state::{
     Circuit, CleanupHealth, Provider, ProviderSpec, ATTEMPTS, CIRCUIT, CIRCUIT_OPENS, FAILURES,
     LOCAL_FALLBACKS, SKIPS, SUCCESSES,
@@ -269,12 +267,16 @@ pub(crate) fn trace_result(
     );
 }
 
-pub(crate) fn trace_skip(reason: &'static str, circuit_state: &'static str) {
+pub(crate) fn trace_skip(
+    reason: &'static str,
+    circuit_state: &'static str,
+    prompt_version: &'static str,
+) {
     tracing::debug!(
         reason,
         circuit_state,
-        product_level = product_level(PROMPT_VERSION),
-        prompt_version = PROMPT_VERSION,
+        product_level = product_level(prompt_version),
+        prompt_version,
         "l3_cleanup_skip"
     );
 }
@@ -283,13 +285,14 @@ pub(crate) fn trace_skip_with_operation(
     operation_id: &str,
     reason: &'static str,
     circuit_state: &'static str,
+    prompt_version: &'static str,
 ) {
     tracing::debug!(
         operation_id = %operation_id,
         reason,
         circuit_state,
-        product_level = product_level(PROMPT_VERSION),
-        prompt_version = PROMPT_VERSION,
+        product_level = product_level(prompt_version),
+        prompt_version,
         "l3_cleanup_skip"
     );
 }

@@ -91,6 +91,15 @@ fn no_unsupported_numeric_value_accepts_equivalent_spoken_to_written_renderings(
 }
 
 #[test]
+fn a_list_of_numbers_is_not_joined_into_one_value() {
+    assert_eq!(numeric_literals("rooms 1,2"), vec!["1", "2"]);
+    assert_eq!(numeric_literals("about 1,500 users"), vec!["1,500"]);
+    assert_eq!(numeric_literals("about 1,50,000 users"), vec!["1,50,000"]);
+    assert_eq!(numeric_literals("rooms 10,20"), vec!["10", "20"]);
+    assert!(!no_unsupported_numeric_value("rooms 1,2", "12 rooms"));
+}
+
+#[test]
 fn no_unsupported_numeric_value_rejects_a_changed_value() {
     assert!(!no_unsupported_numeric_value("1,500 users", "15,000 users"));
     assert!(!no_unsupported_numeric_value("version 2.1", "version 2.2"));

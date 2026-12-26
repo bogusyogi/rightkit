@@ -118,7 +118,7 @@ where
     N: Fn(&str, &str) -> Option<String>,
     S: Fn(&str, &str),
 {
-    let input = match preflight_input(input) {
+    let input = match preflight_input(input, prompt_version) {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
@@ -151,7 +151,12 @@ where
         let circuit_open = provider_circuit_open(spec.provider);
         if circuit_open && !same_provider_fallback {
             record_skip();
-            trace_skip_with_operation(&operation_id, "provider_circuit_open", "open");
+            trace_skip_with_operation(
+                &operation_id,
+                "provider_circuit_open",
+                "open",
+                prompt_version,
+            );
             last_error = "circuit_open";
             continue;
         }
@@ -416,10 +421,13 @@ pub fn cleanup_enabled() -> bool {
     policy::cleanup_enabled()
 }
 
-pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
+pub(crate) fn preflight_input<'a>(
+    input: &'a str,
+    prompt_version: &'static str,
+) -> Result<&'a str, CleanupOutcome> {
     if input.trim().is_empty() {
         record_skip();
-        trace_skip("empty_input", "closed");
+        trace_skip("empty_input", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "empty_input",
             circuit_open: false,
@@ -427,7 +435,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     if !policy::cleanup_enabled() {
         record_skip();
-        trace_skip("disabled", "closed");
+        trace_skip("disabled", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "disabled",
             circuit_open: false,
@@ -435,7 +443,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     if !policy::cloud_consent() {
         record_skip();
-        trace_skip("missing_consent", "closed");
+        trace_skip("missing_consent", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "missing_consent",
             circuit_open: false,
@@ -443,7 +451,7 @@ pub(crate) fn preflight_input(input: &str) -> Result<&str, CleanupOutcome> {
     }
     if input.chars().count() > max_input_chars() {
         record_skip();
-        trace_skip("input_too_large", "closed");
+        trace_skip("input_too_large", "closed", prompt_version);
         return Err(CleanupOutcome::Skipped {
             reason: "input_too_large",
             circuit_open: false,
