@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.120-rc.52
+- Fix: a run moved into the Mac's desktop session runs at normal priority. As a background job its downloads were about 22 times slower, and an upload's check of the public files timed out.
+
 ## 0.6.120-rc.51
 - Fix: a run moved into the Mac's desktop session keeps its files in the user's system temp folder, not in `TMPDIR`. With `TMPDIR` on an external volume, as the owner's login shell sets it, launchd never started the run and it timed out.
 
