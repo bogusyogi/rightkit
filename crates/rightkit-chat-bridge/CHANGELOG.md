@@ -1,6 +1,7 @@
 # Changelog
 ## 0.3.0
 
+- Fixed: `claude_homes` reads `policy.json` under the same 1 MiB cap as the offline-reply proof; an oversized file lists no extra homes. Not compiled.
 - Fixed: a damaged Claude open-chats file is an error that `remember` refuses to overwrite, and `remember` is locked across its read and write. Not compiled.
 - Fixed: a Codex wake claims its one-turn marker with an exclusive create, so two deliveries to one idle thread cannot both start a turn. Not compiled.
 - Fixed: a Codex capability probe no longer holds the cache lock, so other Codex deliveries do not wait behind it. Not compiled.

@@ -2311,15 +2311,10 @@ impl Store {
 
     /// Extra Claude config folders listed by hand (`policy.json` key `claudeHomes`, a list of
     /// paths to `.claude` folders), read in addition to the `~/ClaudeProfiles/*/.claude` default.
+    /// Read under the byte cap of `claude_homes_bounded`: an oversized policy file lists none.
     pub fn claude_homes(&self) -> Vec<PathBuf> {
-        read_json::<serde_json::Value>(&self.policy_path())
-            .and_then(|v| v["claudeHomes"].as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .collect()
+        // No entry cap here: only the byte cap bounds this read.
+        self.claude_homes_bounded(usize::MAX).unwrap_or_default()
     }
 
     /// `claude_homes` for a proof that must not trust an unbounded input: the policy file is opened
@@ -2795,5 +2790,30 @@ pub(in crate::chat) mod read_fault_tests {
             store.peek_delivery("s-2", &env),
             Delivery::Done { state, .. } if state == "held"
         ));
+    }
+
+    #[test]
+    fn an_oversized_policy_file_lists_no_extra_claude_homes() {
+        let (scratch, store) = Scratch::new("policy-homes-size");
+        let padded = format!(
+            "{{\"claudeHomes\":[\"/tmp/extra/.claude\"],\"pad\":\"{}\"}}",
+            "x".repeat(5 * 1024 * 1024)
+        );
+        fs::write(scratch.0.join("chat").join("policy.json"), padded).expect("policy file");
+        assert!(store.claude_homes().is_empty());
+    }
+
+    #[test]
+    fn a_policy_file_within_the_cap_lists_its_claude_homes() {
+        let (scratch, store) = Scratch::new("policy-homes-listed");
+        fs::write(
+            scratch.0.join("chat").join("policy.json"),
+            r#"{"claudeHomes":["/tmp/extra/.claude",""]}"#,
+        )
+        .expect("policy file");
+        assert_eq!(
+            store.claude_homes(),
+            vec![PathBuf::from("/tmp/extra/.claude")]
+        );
     }
 }
