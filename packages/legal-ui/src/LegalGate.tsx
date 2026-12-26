@@ -129,11 +129,6 @@ export interface LegalGateProps {
    * rightsuite/brand-assets marks are dark-background variants and will not
    * read on a light background. */
   parentLogoSrc?: string;
-  /** Optional URL of the Tanker woff2. When provided, the component registers
-   * an @font-face for family "Tanker" (weight 400) so the wordmarks render in
-   * the locked suite face even if the host app hasn't loaded Tanker itself.
-   * theme.fontDisplay must still list "Tanker" first for this to take effect. */
-  wordmarkFontUrl?: string;
   /** Text of the primary button when idle. Default "Agree & continue". The pending state still
    *  reads "Saving…". */
   agreeLabel?: string;
@@ -281,23 +276,6 @@ function ensureStyle(): void {
   document.head.appendChild(style);
 }
 
-const injectedWordmarkFonts = new Set<string>();
-function ensureWordmarkFont(url: string): void {
-  if (typeof document === "undefined" || injectedWordmarkFonts.has(url)) return;
-  injectedWordmarkFonts.add(url);
-  // FontFace (CSSOM) is not subject to style-src, so this works under a strict CSP.
-  if (typeof FontFace === "function" && document.fonts) {
-    const face = new FontFace("Tanker", `url("${url}") format("woff2")`, { weight: "400", style: "normal", display: "swap" });
-    document.fonts.add(face);
-    void face.load().catch(() => {});
-    return;
-  }
-  const style = document.createElement("style");
-  style.setAttribute("data-rightkit-legal-gate-font", url);
-  style.textContent = `@font-face { font-family: "Tanker"; src: url("${url}") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }`;
-  document.head.appendChild(style);
-}
-
 export function LegalGate({
   layout = "window",
   theme: themeProp,
@@ -315,7 +293,6 @@ export function LegalGate({
   dbaLine = DEFAULT_DBA_LINE,
   tradingNameNotice,
   parentLogoSrc,
-  wordmarkFontUrl,
   agreeLabel = DEFAULT_AGREE_LABEL,
   showQuit = true,
   quitLabel = DEFAULT_QUIT_LABEL,
@@ -335,7 +312,6 @@ export function LegalGate({
     enterprise: { ...DEFAULT_ELIGIBILITY_LABELS.enterprise, ...stripUndefined(eligibilityLabels?.enterprise) },
   };
   ensureStyle();
-  if (wordmarkFontUrl) ensureWordmarkFont(wordmarkFontUrl);
 
   const [eligibilityBasis, setEligibilityBasis] = useState<LegalGateEligibilityBasis | null>(null);
   const [openDoc, setOpenDoc] = useState<number | null>(null);

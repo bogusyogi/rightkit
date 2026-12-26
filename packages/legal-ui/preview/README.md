@@ -2,8 +2,7 @@
 
 Renders the five first-run `LegalGate` variants — the five Right Suite apps,
 LIGHT-only (locked 2026-07-17), each with its real light brand tokens from
-`.claude/rules/brands.md`. The wordmark family `"Tanker"` is an alias for Hanken
-Grotesk SemiBold, and body falls back to Hanken Grotesk (SIL OFL 1.1,
+`.claude/rules/brands.md`. Names and body are set in Hanken Grotesk (SIL OFL 1.1,
 `preview/fonts/OFL-HankenGrotesk.txt`) — for Adrian's taste-gate approval before
 any app is wired to this package.
 

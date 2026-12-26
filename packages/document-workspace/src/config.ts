@@ -12,7 +12,7 @@ import type { WorkspaceNotices } from "./notices.js";
  *  settings is current. The documents, acceptance version and material hash come from
  *  `configureLegal` (`state/legal`); everything shown on the gate comes from here. */
 export interface WorkspaceFirstRunConfig {
-  /** The gate's look and copy: `theme`, `trustLine`, `agreementStatement`, `wordmarkFontUrl` and the
+  /** The gate's look and copy: `theme`, `trustLine`, `agreementStatement`, `heading` and the
    *  rest of `LegalStepConfig`. `appName` defaults to the host's `appName`; `documents` to the
    *  documents given to `configureLegal`; `onQuit` closes the window. */
   legal: Omit<LegalStepConfig, "appName" | "documents" | "onQuit"> &

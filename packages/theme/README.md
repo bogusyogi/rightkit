@@ -59,11 +59,11 @@ undo(); // restores the previous inline value of each name it set
 
 ### Wordmark name and wordmark font
 
-In a brand file `wordmark` is the product name (`"CutRight"`); it is informational and never becomes CSS. The font is `wordmarkFont` (`"Tanker", sans-serif`), emitted as `--rk-wordmark-font`. In `fontTokens({ wordmark })` the key is the font stack.
+In a brand file `wordmark` is the product name (`"CutRight"`); it is informational and never becomes CSS. The font is `wordmarkFont` (`"Hanken Grotesk", sans-serif`), emitted as `--rk-wordmark-font`. In `fontTokens({ wordmark })` the key is the font stack.
 
 A `wordmark` that is a font-family list (two or more comma-separated entries, one of them a lower-case CSS generic family such as `sans-serif` or `system-ui`) is a mistake: it has no effect, and `applyBrand` reports it once with `console.warn` outside production builds (the brand is still applied). `parseBrand` accepts it. A product name is never matched: it would need a comma and a bare generic family keyword.
 
-`@rightkit/theme/wordmark.css` declares the family `"Tanker"`. The name is an alias: the face is Hanken Grotesk SemiBold, under the SIL Open Font License 1.1 (`fonts/OFL-HankenGrotesk.txt`), not this package's MIT or Apache-2.0.
+This package ships no fonts. An app whose wordmark needs a face it may not redistribute draws the name from its own outlines with `Wordmark` from `@rightkit/platform-ui/react`, so no font file ships.
 
 ### First-paint script
 

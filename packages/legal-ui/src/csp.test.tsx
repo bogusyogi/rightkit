@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 const props = (): LegalGateProps => ({
-  theme: { bg: "#F7F3EC", surface: "#FFF", border: "#E4DCDA", text: "#272322", muted: "#686160", accent: "#FF5630", accentContrast: "#FFF", fontDisplay: "Tanker, sans-serif", fontBody: "sans-serif" },
+  theme: { bg: "#F7F3EC", surface: "#FFF", border: "#E4DCDA", text: "#272322", muted: "#686160", accent: "#FF5630", accentContrast: "#FFF", fontDisplay: "Fixture, sans-serif", fontBody: "sans-serif" },
   appName: "CutRight",
   trustLine: "t",
   documents: [{ title: "License", url: "https://example.test/license" }],

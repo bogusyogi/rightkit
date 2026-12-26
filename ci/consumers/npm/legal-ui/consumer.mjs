@@ -183,7 +183,6 @@ try {
     assert(gate({ lockup: h('em', null, 'Host lockup') }).includes('gap:10px"><em>Host lockup</em></div>'), 'a host lockup replaces the default');
     const logo = gate({ parentLogoSrc: 'https://example.invalid/mark.svg' });
     assert(logo.includes('<img src="https://example.invalid/mark.svg" alt="" aria-hidden="true" style="height:24px;width:auto"/>') && !logo.includes('<svg'));
-    assert.equal(gate({ wordmarkFontUrl: 'https://example.invalid/tanker.woff2' }), gate(), 'font registration is a client effect; server markup is unchanged');
     for (const [appName, base, suffix] of [['MailRight', 'Mail', 'Right'], ['Right', 'Right', ''], ['Studio', 'Studio', '']]) {
       const html = gate({ appName });
       assert(html.includes(`>${base}<span style="color:AccentColor">${suffix}</span></h1>`), appName);

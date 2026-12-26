@@ -70,7 +70,7 @@ const html = `<!doctype html>
 </head>
 <body>
 <h1>@rightkit/legal-ui — LegalGate first-run contact sheet</h1>
-<p class="sub">All five Right Suite apps, light-only (locked 2026-07-17), real brand tokens, Tanker wordmarks. Local-only — not published, not wired into any app.</p>
+<p class="sub">All five Right Suite apps, light-only (locked 2026-07-17), real brand tokens, names set as text. Local-only — not published, not wired into any app.</p>
 <div class="grid">
 ${results
   .map(

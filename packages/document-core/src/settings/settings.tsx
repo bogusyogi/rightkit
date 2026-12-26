@@ -95,7 +95,7 @@ const DEFAULTS: Settings = {
   secondaryAccentId: null,
   customPrimary: null,
   customSecondary: null,
-  fontFamily: "sentient",
+  fontFamily: "newsreader",
   fontSizePx: 16,
   sourceFontSizePx: 12,
   lineHeight: 1.7,

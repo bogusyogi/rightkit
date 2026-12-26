@@ -15,7 +15,7 @@ const theme: LegalGateTheme = {
   muted: "#686160",
   accent: "#FF5630",
   accentContrast: "#FFFFFF",
-  fontDisplay: "Tanker, sans-serif",
+  fontDisplay: "Fixture, sans-serif",
   fontBody: "'Hanken Grotesk', sans-serif",
 };
 
@@ -133,13 +133,6 @@ describe("LegalGate", () => {
     expect(agree.style.background).toBe(ACCENT_RGB);
   });
 
-  it("registers a Tanker @font-face when wordmarkFontUrl is provided", () => {
-    render(<LegalGate {...baseProps({ wordmarkFontUrl: "/fonts/Tanker-400.woff2" })} />);
-    const style = document.head.querySelector('style[data-rightkit-legal-gate-font="/fonts/Tanker-400.woff2"]');
-    expect(style).toBeTruthy();
-    expect(style!.textContent).toContain('font-family: "Tanker"');
-    expect(style!.textContent).toContain("/fonts/Tanker-400.woff2");
-  });
   it("shows pending state", async () => {
     const { act, waitFor } = await import("@testing-library/react");
     const user = userEvent.setup();
