@@ -64,6 +64,9 @@ pub struct MineResponse {
     /// remain `proposed` until host review and precision admission.
     #[serde(default)]
     pub remediation_proposals: Vec<crate::remediation::SealedRemediationProposalV1>,
+    /// Issues that got no review proposal: no timestamp, or the seal failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsealed_issue_ids: Vec<String>,
     /// Read-only joins over the same mined snapshot. Host-side variant,
     /// experiment, deployment, and evaluation inputs remain typed gaps.
     #[serde(default)]
@@ -182,7 +185,8 @@ pub fn handle_mine(req: &MineRequest) -> MineResponse {
     } else {
         Vec::new()
     };
-    let remediation_proposals = crate::remediation::seal_review_proposals(&issues);
+    let (remediation_proposals, unsealed_issue_ids) =
+        crate::remediation::seal_review_proposals_with_omissions(&issues);
     let projection =
         crate::lineage::project_mine(&req.events, &episodes, &issues, &remediation_proposals);
     MineResponse {
@@ -192,6 +196,7 @@ pub fn handle_mine(req: &MineRequest) -> MineResponse {
         episodes,
         issues,
         remediation_proposals,
+        unsealed_issue_ids,
         lineage: projection.lineage,
         insights_projection: projection.insights,
     }

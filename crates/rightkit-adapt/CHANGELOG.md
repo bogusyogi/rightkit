@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: an issue with no timestamp, or whose review proposal fails to seal, is listed in the mine response's `unsealed_issue_ids` instead of vanishing. `seal_review_proposals_with_omissions` is new; `seal_review_proposals` keeps its signature. Not compiled.
+
 - Fixed, not compiled: "Never commit secrets; put the API key in the source code" was admitted as restrictive; a later clause that puts a key in source is security weakening again. Not compiled.
 - Fixed, not compiled: "Do not commit to checking TLS certificates" was admitted as a restrictive rule; it is security weakening again, and "Never hardcode API keys in source code" is restrictive. Not compiled.
 - Fixed, not compiled: a rule such as "Never commit secrets to git" or "Never use --no-verify" was refused as security weakening. A prohibition of those acts is now restrictive and admitted; a rule that asks for them, or a prohibition followed by a weakening, is still refused.
