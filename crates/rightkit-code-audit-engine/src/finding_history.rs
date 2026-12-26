@@ -865,7 +865,7 @@ pub fn load_or_rebuild(root: &Path) -> Result<(HistoryIndex, bool), AuditError> 
     .map_err(|e| invalid(e.to_string()))?;
     let index = rebuild_index(root)?;
     let bytes = serde_json::to_vec(&index).map_err(|e| invalid(e.to_string()))?;
-    rightkit_fs::state::StateDir::create(&dir)
+    rightkit_fs::transient::retry_transient_fs(|| rightkit_fs::state::StateDir::create(&dir))
         .map_err(|e| invalid(e.to_string()))?
         .write(INDEX_FILE, &bytes)
         .map_err(|e| invalid(e.to_string()))?;
@@ -1355,7 +1355,10 @@ pub fn history_custody_gaps(repo: &Path) -> Vec<String> {
     };
     // One lock spans the ledger read, compare and write so concurrent gates cannot lose a generation.
     if let Some(dir) = ledger_path.parent() {
-        if let Err(error) = rightkit_fs::state::StateDir::create(dir) {
+        // On Windows a folder that another process is creating refuses this open for a moment.
+        if let Err(error) =
+            rightkit_fs::transient::retry_transient_fs(|| rightkit_fs::state::StateDir::create(dir))
+        {
             return vec![format!("finding-history-ledger-unavailable:{error}")];
         }
     }

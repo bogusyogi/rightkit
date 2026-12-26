@@ -349,8 +349,10 @@ fn acquire_pr(git: &GitRunner, selector: &str) -> Result<AcquiredPr, AuditError>
     let (owner, repo, _) = github_pr_parts(field("url")?)?;
     let cache_root =
         crate::source_cache::audit_cache_root(&git.root).map_err(|e| invalid(e.to_string()))?;
-    let cache = rightkit_fs::state::StateDir::create(&cache_root.join("audit-pr"))
-        .map_err(|e| invalid(e.to_string()))?;
+    let cache = rightkit_fs::transient::retry_transient_fs(|| {
+        rightkit_fs::state::StateDir::create(&cache_root.join("audit-pr"))
+    })
+    .map_err(|e| invalid(e.to_string()))?;
     let name = format!("{base}-{head}");
     let dir =
         crate::source_cache::cache_child(&cache, &name).map_err(|e| invalid(e.to_string()))?;
