@@ -6,4 +6,4 @@
 package rundb
 
 // Version is the version of this module's rules. Both products print it.
-const Version = "0.1.0"
+const Version = "0.2.0"
