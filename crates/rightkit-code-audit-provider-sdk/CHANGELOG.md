@@ -7,6 +7,9 @@
 - Fixed (not compiled): `stream` passed on only the first event of each received piece, so text and `Completed` could be lost.
 
 - `tokio` comes from the shared RightKit entry with the same `full` list and minimum version. No source change.
+- Fixed: when a retry is followed by a refused answer, the call reports that last answer, not the first failure. Not compiled. Not compiled.
+- Fixed: a response body cut off after the provider answered is not retried, so a call is not billed twice. Not compiled. Not compiled.
+- Fixed: normalizing a provider result with no denominator digest is an error, not a placeholder digest. Not compiled. Not compiled.
 
 ## 0.1.1 (unpublished)
 

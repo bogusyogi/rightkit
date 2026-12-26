@@ -218,7 +218,12 @@ pub fn normalize_provider_result(
         .filter(|v| !v.is_null())
         .or_else(|| get_path(plan_contract, &["denominator", "pathDigest"]))
         .cloned()
-        .unwrap_or_else(|| Value::String("sha256:unbound".to_string()));
+        .ok_or_else(|| {
+            err(
+                "coverage.denominatorDigest",
+                "no denominator digest from the provider or the plan",
+            )
+        })?;
     coverage.insert("denominatorDigest".to_string(), denominator_digest);
 
     let mut normalized = Map::new();
@@ -311,5 +316,12 @@ mod tests {
         let r = json!({"schemaVersion": 1, "provider": "x", "status": "pass", "complete": true, "findings": null});
         let e = validate_provider_result(&r).unwrap_err();
         assert_eq!(e.field, "findings");
+    }
+
+    #[test]
+    fn normalize_refuses_a_result_with_no_denominator_digest() {
+        let plan = json!({"id": "p"});
+        let raw = json!({"status": "pass", "complete": true});
+        assert!(normalize_provider_result(&plan, &raw).is_err());
     }
 }

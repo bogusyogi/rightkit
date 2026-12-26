@@ -270,7 +270,9 @@ impl HttpInferenceClient {
             result = tokio::time::timeout(request.remaining(), body.next()) => result.map_err(|_| InferenceError::timeout())?,
         } {
             let chunk = chunk.map_err(|error| {
+                // The provider already answered, so a retry could repeat a billed call.
                 InferenceError::transport(format!("response body failed: {error}"), true)
+                    .with_effect_started()
             })?;
             if bytes.len().saturating_add(chunk.len()) > self.config.limits.max_body_bytes {
                 return Err(InferenceError::new(
@@ -359,8 +361,8 @@ impl HttpInferenceClient {
 #[async_trait::async_trait]
 impl InferenceClient for HttpInferenceClient {
     async fn infer(&self, request: InferenceRequest) -> Result<InferenceResponse, InferenceError> {
-        let mut last = None;
-        for attempt in 1..=self.config.retry.max_attempts.max(1) {
+        let mut attempt = 1;
+        loop {
             let started = Instant::now();
             match self.infer_once(request.clone()).await {
                 Ok(response) => {
@@ -377,21 +379,20 @@ impl InferenceClient for HttpInferenceClient {
                     let delay = self.config.retry.delay(attempt, request.deadline);
                     tokio::select! {
                         _ = request.cancellation.cancelled() => return Err(InferenceError::cancelled()),
-                        _ = tokio::time::sleep(delay) => { last = Some(error); }
+                        _ = tokio::time::sleep(delay) => {}
                     }
+                    attempt += 1;
                 }
                 Err(error) => {
                     self.trace(&request, started, "failed", None);
-                    return Err(last
-                        .map(|previous| self.config.retry.exhausted(previous))
-                        .unwrap_or(error));
+                    // A retry was due but the budget or deadline stopped it: report the last error.
+                    if attempt > 1 && error.retryable {
+                        return Err(self.config.retry.exhausted(error));
+                    }
+                    return Err(error);
                 }
             }
         }
-        Err(self
-            .config
-            .retry
-            .exhausted(last.unwrap_or_else(InferenceError::timeout)))
     }
 
     async fn stream(&self, request: InferenceRequest) -> Result<InferenceStream, InferenceError> {
@@ -621,5 +622,99 @@ mod stream_piece_tests {
             matches!(seen.last(), Some(StreamEvent::Completed { text, .. }) if text == "ab"),
             "{seen:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod retry_outcome_tests {
+    use super::*;
+    use crate::auth::{AuthError, CredentialEffectDecision};
+    use secrecy::SecretString;
+    use std::io::{Read, Write};
+
+    const SERVICE_UNAVAILABLE: &str =
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const UNAUTHORIZED: &str =
+        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const CUT_OFF_BODY: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\nConnection: close\r\n\r\n{\"choices\"";
+
+    struct Secrets;
+    impl SecretProvider for Secrets {
+        fn bearer_token(&self) -> Result<SecretString, AuthError> {
+            Ok(SecretString::from("test-token".to_string()))
+        }
+    }
+
+    struct Allow;
+    impl CredentialAuthorizer for Allow {
+        fn authorize_credential_access(
+            &self,
+            _provider_id: &str,
+        ) -> Result<CredentialEffectDecision, AuthError> {
+            Ok(CredentialEffectDecision::Allowed)
+        }
+    }
+
+    /// One raw HTTP answer per connection, in order.
+    fn serve(answers: Vec<&'static str>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for answer in answers {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                    let read = socket.read(&mut chunk).unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                socket.write_all(answer.as_bytes()).unwrap();
+                let _ = socket.shutdown(std::net::Shutdown::Write);
+                let _ = socket.read_to_end(&mut Vec::new());
+            }
+        });
+        address
+    }
+
+    fn new_client(address: String) -> HttpInferenceClient {
+        HttpInferenceClient::authorized(
+            HttpInferenceConfig::new(address),
+            "provider-1",
+            &Secrets,
+            &Allow,
+        )
+        .expect("client")
+        .0
+    }
+
+    fn request() -> InferenceRequest {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        InferenceRequest::new("m", "s", "u", deadline)
+    }
+
+    #[tokio::test]
+    async fn the_last_answer_is_reported_after_a_retry() {
+        let client = new_client(serve(vec![SERVICE_UNAVAILABLE, UNAUTHORIZED]));
+        let error = match client.infer(request()).await {
+            Err(error) => error,
+            Ok(_) => panic!("a 401 must fail the call"),
+        };
+        assert_eq!(error.code, InferenceErrorCode::HttpStatus, "{error:?}");
+        assert_eq!(error.http_status, Some(401), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_body_cut_off_after_the_answer_is_not_retried() {
+        let client = new_client(serve(vec![CUT_OFF_BODY, SERVICE_UNAVAILABLE]));
+        let error = match client.infer(request()).await {
+            Err(error) => error,
+            Ok(_) => panic!("a cut-off body must fail the call"),
+        };
+        assert_eq!(error.code, InferenceErrorCode::Transport, "{error:?}");
+        assert!(error.effect_started, "{error:?}");
+        assert!(!error.retryable, "{error:?}");
     }
 }
