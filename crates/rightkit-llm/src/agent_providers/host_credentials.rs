@@ -295,6 +295,20 @@ fn dotenv_remedy(path: &Path) -> String {
     }
 }
 
+/// Writes a value so that `parse_dotenv` reads back the same text: its one pair of
+/// surrounding quotes is stripped on read, so a value already wrapped in quotes gets the other kind.
+fn dotenv_literal(value: &str) -> String {
+    let wrapped =
+        |quote: char| value.len() >= 2 && value.starts_with(quote) && value.ends_with(quote);
+    if wrapped('"') {
+        format!("'{value}'")
+    } else if wrapped('\'') {
+        format!("\"{value}\"")
+    } else {
+        value.to_string()
+    }
+}
+
 /// Parse `NAME=value` lines, keeping only `allowed` names. Blank lines and `#` comments are
 /// skipped; one pair of matching quotes around a value is removed. A value is never echoed.
 fn parse_dotenv(text: &str, allowed: &dyn Fn(&str) -> bool) -> BTreeMap<String, String> {
@@ -585,7 +599,7 @@ impl HostCredentials {
             }
         }
         if let Some(value) = value {
-            lines.push(format!("{name}={value}"));
+            lines.push(format!("{name}={}", dotenv_literal(value)));
         }
         let mut text = lines.join("\n");
         if !text.is_empty() {
@@ -869,5 +883,23 @@ mod replaced_environment_tests {
         host.remove_provider_key("openai").unwrap();
         assert!(host.lookup("OPENAI_API_KEY").unwrap().is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod dotenv_round_trip_tests {
+    use super::*;
+
+    #[test]
+    fn a_quoted_value_reads_back_exactly() {
+        for value in ["\"sk-x\"", "'sk-x'", "\"\"", "sk-x"] {
+            let text = format!("OPENAI_API_KEY={}", dotenv_literal(value));
+            let parsed = parse_dotenv(&text, &|_: &str| true);
+            assert_eq!(
+                parsed.get("OPENAI_API_KEY").map(String::as_str),
+                Some(value),
+                "{value}"
+            );
+        }
     }
 }

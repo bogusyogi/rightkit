@@ -561,11 +561,13 @@ impl CredentialBroker {
         signal: AuthSignal,
     ) -> Result<Option<BrokerResolution>, AuthError> {
         let result = self.resolve_inner(provider_id, signal).await;
-        if let Err(error) = &result {
-            if let Some(config) = self.providers.get(provider_id) {
-                if config.has_subscription() {
-                    let state = if error.code == AuthErrorCode::OAuth {
-                        if is_revocation(error) {
+        match &result {
+            Err(error) => {
+                // Only a sign-in failure says anything about the stored sign-in; other
+                // failures (a missing resolver, a command) leave its state alone.
+                if let Some(config) = self.providers.get(provider_id) {
+                    if config.has_subscription() && error.code == AuthErrorCode::OAuth {
+                        let state = if is_revocation(error) {
                             // The provider itself rejected the refresh token
                             // as no longer valid (invalid_grant / 401 / 403):
                             // distinct from a transient refresh failure —
@@ -575,13 +577,30 @@ impl CredentialBroker {
                             AuthState::RefreshFailed {
                                 message: "provider token refresh failed".to_string(),
                             }
-                        }
-                    } else {
-                        AuthState::Expired
-                    };
-                    self.set_auth_state(provider_id, state);
+                        };
+                        self.set_auth_state(provider_id, state);
+                    }
                 }
             }
+            Ok(Some(resolution))
+                if matches!(
+                    resolution.source,
+                    CredentialSourceKind::SupportedSubscriptionOAuth
+                ) =>
+            {
+                // A working sign-in supersedes an earlier failure.
+                let mut states = self
+                    .auth_states
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if matches!(
+                    states.get(provider_id),
+                    Some(AuthState::RefreshFailed { .. } | AuthState::Revoked | AuthState::Expired)
+                ) {
+                    states.remove(provider_id);
+                }
+            }
+            Ok(_) => {}
         }
         result
     }
@@ -840,7 +859,13 @@ impl CredentialBroker {
                     )
                 });
         }
-        let key_name = config.secure_store_key.as_deref().unwrap_or(provider_id);
+        // Without a configured key name nothing reads or deletes what would be written.
+        let Some(key_name) = config.secure_store_key.as_deref() else {
+            return Err(AuthError::new(
+                AuthErrorCode::Provider,
+                format!("provider {provider_id} has no secure store key to replace"),
+            ));
+        };
         self.key_store
             .set(&self.key_store_service, key_name, value)
             .map_err(|error| {

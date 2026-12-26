@@ -2,6 +2,15 @@
 
 ## 0.9.1 (unpublished)
 
+- Fixed: a failed credential command or a missing resolver no longer marks a signed-out subscription as expired; a working sign-in clears an earlier failure. Not compiled.
+- Fixed: `replace_secure_store_key` refuses a provider with no secure store key, instead of saving a key nothing reads. Not compiled.
+- Fixed: a key whose write cannot be read back is undone, and the error says whether the previous key is still in place. Not compiled.
+- Fixed: GitHub requests percent-encode owner, repo, path and ref; base64 content with a character outside the standard alphabet is an error. Not compiled.
+- Fixed: a dotenv value wrapped in quotes is saved so it reads back unchanged. Not compiled.
+- Fixed: a route's routing order is stable for equal priorities, and a refusal reason redacts the token after `Bearer`. Not compiled.
+- Fixed: a reasoning-block file no longer grows on each re-remembered key. Not compiled.
+- Fixed: the replay recorder keeps usage counts (`max_tokens` and similar), refuses scenario names that leave the corpus directory, and redacts credential keys in recorded error bodies; a fixture that fails to load is no longer overwritten. Not compiled.
+- Fixed: an `http://[::1]` base URL reaches the egress guard instead of the https refusal. Not compiled.
 - Security (not compiled): a plugin endpoint must use https unless it is on this computer, and more spellings of a secret header are refused.
 - The seven provider declaration types come from `rightkit-agent-config` 0.2.1 (same paths). Not compiled.
 

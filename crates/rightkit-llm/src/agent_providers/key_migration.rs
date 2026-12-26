@@ -107,8 +107,15 @@ pub fn write_key<B: KeyStoreBackend>(
     provider_id: &str,
     value: &str,
 ) -> Result<(), String> {
+    // `Some(None)`: no previous key; `None`: the previous key could not be read.
+    let previous = match backend.get(service(), provider_id) {
+        Ok(old) => Some(Some(old)),
+        Err(KeyStoreError::NotFound { .. }) => Some(None),
+        Err(_) => None,
+    };
     let set_result = backend.set(service(), provider_id, value);
-    let verified = set_result.is_ok()
+    let landed = set_result.is_ok();
+    let verified = landed
         && backend
             .get(service(), provider_id)
             .map(|got| got == value)
@@ -116,6 +123,20 @@ pub fn write_key<B: KeyStoreBackend>(
     if verified {
         return Ok(());
     }
+    // A write that landed but did not verify is undone, so the previous key stays the live one.
+    let restored = landed
+        && match &previous {
+            Some(Some(old)) => backend.set(service(), provider_id, old).is_ok(),
+            Some(None) => backend.delete(service(), provider_id).is_ok(),
+            None => false,
+        };
+    let undo = if restored {
+        "; the previous key is still in place"
+    } else if landed {
+        "; the new key could not be undone"
+    } else {
+        ""
+    };
     let reason = match set_result {
         Err(KeyStoreError::Keyring(reason)) => reason,
         Err(KeyStoreError::NotFound { .. }) => "keychain reported key not found".to_string(),
@@ -123,7 +144,7 @@ pub fn write_key<B: KeyStoreBackend>(
     };
     KEYCHAIN_FAILURE_OBSERVED.store(true, Ordering::Relaxed);
     Err(format!(
-        "provider key was not saved because the OS keychain could not verify the write ({reason})"
+        "provider key was not saved because the OS keychain could not verify the write ({reason}){undo}"
     ))
 }
 
@@ -297,5 +318,64 @@ mod tests {
         let backend = FakeKeychain::new();
         backend.set(SERVICE, "openrouter", "sk-stored").unwrap();
         assert_eq!(status_source(&backend, "openrouter"), KeySource::Keychain);
+    }
+
+    /// Writes land but reads are refused once a write has happened.
+    #[derive(Default)]
+    struct UnreadableAfterWrite {
+        entries: Mutex<HashMap<String, String>>,
+        wrote: std::sync::atomic::AtomicBool,
+    }
+
+    impl KeyStoreBackend for UnreadableAfterWrite {
+        fn get(&self, _service: &str, key: &str) -> Result<String, KeyStoreError> {
+            if self.wrote.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(KeyStoreError::Keyring("read back refused".to_string()));
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+                .ok_or_else(|| KeyStoreError::NotFound {
+                    service: SERVICE.to_string(),
+                    key: key.to_string(),
+                })
+        }
+
+        fn set(&self, _service: &str, key: &str, value: &str) -> Result<(), KeyStoreError> {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), value.to_string());
+            self.wrote.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn delete(&self, _service: &str, key: &str) -> Result<(), KeyStoreError> {
+            self.entries.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_write_that_cannot_be_read_back_is_undone() {
+        let backend = UnreadableAfterWrite::default();
+        backend
+            .entries
+            .lock()
+            .unwrap()
+            .insert("openrouter".to_string(), "sk-old".to_string());
+
+        assert!(write_key(&backend, "openrouter", "sk-new").is_err());
+        assert_eq!(
+            backend
+                .entries
+                .lock()
+                .unwrap()
+                .get("openrouter")
+                .map(String::as_str),
+            Some("sk-old")
+        );
     }
 }

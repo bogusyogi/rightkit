@@ -74,6 +74,7 @@ impl ReasoningStore {
             return;
         };
         self.load(&mut state);
+        let replaced = state.entries.iter().any(|(existing, _)| existing == &key);
         state.entries.retain(|(existing, _)| existing != &key);
         let row = serde_json::json!({"k": key, "b": blocks});
         state.entries.push((key, blocks));
@@ -84,8 +85,9 @@ impl ReasoningStore {
         let Some(path) = self.path() else {
             return;
         };
-        // Best effort: a failed write only loses replay after a restart.
-        if trimmed {
+        // Best effort: a failed write only loses replay after a restart. A replaced or trimmed
+        // entry rewrites the file, so it never keeps rows that were superseded.
+        if trimmed || replaced {
             let mut body = String::new();
             for (key, blocks) in &state.entries {
                 body.push_str(&serde_json::json!({"k": key, "b": blocks}).to_string());

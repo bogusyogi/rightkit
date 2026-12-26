@@ -496,6 +496,39 @@ async fn replace_secure_store_key_then_resolve_picks_up_the_new_value() {
 }
 
 #[tokio::test]
+async fn replacing_a_key_for_a_provider_without_a_key_name_is_refused() {
+    let mut credential_broker = broker(InMemoryKeyStore::new(), []);
+    credential_broker.register(ProviderCredentialConfig::new("openai"));
+
+    let error = credential_broker
+        .replace_secure_store_key("openai", "new-secret")
+        .unwrap_err();
+    assert_eq!(error.code, AuthErrorCode::Provider);
+    assert!(credential_broker
+        .resolve("openai", AuthSignal::default())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_failed_resolve_on_a_signed_out_subscription_sets_no_auth_state() {
+    let empty = Arc::new(MemoryTokenStore::new());
+    let mut credential_broker = broker(InMemoryKeyStore::new(), []);
+    credential_broker.register(
+        ProviderCredentialConfig::new("anthropic")
+            .with_subscription(leg(empty, TestFlow::supported("Anthropic"), "anthropic"))
+            .with_command("op read x"),
+    );
+
+    assert!(credential_broker
+        .resolve("anthropic", AuthSignal::default())
+        .await
+        .is_err());
+    assert!(credential_broker.auth_state("anthropic").is_none());
+}
+
+#[tokio::test]
 async fn logout_deletes_subscription_and_secure_store_entries_idempotently() {
     let store = store_with("anthropic", valid_tokens("oauth-access"));
     let key_store = InMemoryKeyStore::new();

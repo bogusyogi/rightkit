@@ -40,11 +40,14 @@ impl TargetGuard {
             ProviderError::Provider(format!("invalid base_url '{}': {e}", self.base_url))
         })?;
 
+        // An IPv6 literal comes back bracketed, which does not parse as an address.
         let host = url
             .host_str()
             .ok_or_else(|| {
                 ProviderError::Provider(format!("base_url '{}' has no host", self.base_url))
             })?
+            .trim_start_matches('[')
+            .trim_end_matches(']')
             .to_string();
         let is_loopback_host = host.eq_ignore_ascii_case("localhost")
             || host
@@ -117,6 +120,13 @@ mod tests {
         // it still rejects — proving the failure comes from the egress guard,
         // not the scheme gate.
         let guard = TargetGuard::new("http://localhost:8080".to_string(), false);
+        let err = guard.ensure_allowed().await.unwrap_err();
+        assert!(err.to_string().contains("egress guard"));
+    }
+
+    #[tokio::test]
+    async fn http_to_ipv6_loopback_passes_scheme_gate_but_fails_egress_guard() {
+        let guard = TargetGuard::new("http://[::1]:8080".to_string(), false);
         let err = guard.ensure_allowed().await.unwrap_err();
         assert!(err.to_string().contains("egress guard"));
     }
