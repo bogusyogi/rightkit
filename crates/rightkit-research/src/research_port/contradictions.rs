@@ -15,7 +15,7 @@ fn number_pattern() -> &'static Regex {
 }
 
 fn bracket_pattern() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    static PATTERN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(r"\[[^\]]+\]").expect("valid bracket regex"))
 }
 
