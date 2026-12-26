@@ -831,6 +831,15 @@
     "rightkit-dictation-text-pipeline": {
       "allowIgnored": "five live-provider and bench tests (l3_cleanup/tests/more.rs, text_polish/bench.rs) are #[ignore] on purpose: they call real model providers with real API keys and run by hand with --ignored"
     },
+    "rightkit-dictation-tauri": {
+      "featureSets": [
+        [],
+        [
+          "--features",
+          "tauri,tray"
+        ]
+      ]
+    },
     "rightkit-dictation-runtime": {
       "platforms": [
         "darwin",
