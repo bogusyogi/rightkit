@@ -2,6 +2,12 @@
 
 ## 0.2.0
 
+- Fixed: a session id with a path separator or a bare `.` or `..` is refused by `MobileRuntime::new`. Not compiled.
+- Fixed: an unreadable journal fails the open instead of reading as empty. Not compiled.
+- Fixed: the engine's tool registry applies the same mobile filter as the schema. Not compiled.
+- Fixed: a dropped goal audit puts the goal back to its earlier state. Not compiled.
+- Fixed: a Foundation Models call past its wall clock fails as a bridge error (iOS only). Not compiled.
+
 - **Fixed** (not compiled): a turn with more events than the conduit holds is journalled whole, and the journal and event drain go on after a gap instead of stopping for good.
 - Fix: a file fetched with `lfsFetch` showed as modified, blocked pull, switch, merge and rebase, and could be committed as raw bytes. It now counts as unchanged, keeps its content unless the operation changes that file, and staging an edited LFS file is refused. Not compiled.
 - Fix: `push` and `tagPush` sent the pointer of a file added with `lfsTrack` without its content. A push adding an LFS file that origin never had is now refused with the file named, because upload is not supported. Not compiled.
