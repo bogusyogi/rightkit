@@ -74,6 +74,11 @@ pub fn is_voiced(chunk: &[f32]) -> bool {
             >= VOICED_RMS
 }
 
+/// Milliseconds as samples at [`TURN_RATE`]: the one conversion every window uses.
+fn ms_to_samples(ms: u32) -> usize {
+    ms as usize * TURN_RATE as usize / 1_000
+}
+
 /// The model's thread: asks go in, answers come out, and at most one ask is unanswered at a time.
 struct ModelWorker {
     asks: mpsc::Sender<Vec<f32>>,
@@ -139,10 +144,6 @@ impl TurnTracker {
         self.asked_at = None;
     }
 
-    fn ms_to_samples(ms: u32) -> usize {
-        ms as usize * TURN_RATE as usize / 1_000
-    }
-
     /// Feed the next chunk (mono, [`TURN_RATE`]) and whether voice activity found speech in it.
     pub fn push(&mut self, chunk: &[f32], voiced: bool) -> TurnDecision {
         self.tail.extend(chunk.iter().copied());
@@ -164,15 +165,15 @@ impl TurnTracker {
     }
 
     fn decide(&mut self) -> TurnDecision {
-        let fallback = Self::ms_to_samples(self.policy.fallback_silence_ms);
+        let fallback = ms_to_samples(self.policy.fallback_silence_ms);
         if self.model.is_none() {
             return Self::ended_if(self.silence_samples >= fallback);
         }
-        if self.silence_samples >= Self::ms_to_samples(self.policy.max_silence_ms) {
+        if self.silence_samples >= ms_to_samples(self.policy.max_silence_ms) {
             return TurnDecision::Ended;
         }
-        let first = Self::ms_to_samples(self.policy.ask_after_ms);
-        let step = Self::ms_to_samples(self.policy.ask_every_ms).max(1);
+        let first = ms_to_samples(self.policy.ask_after_ms);
+        let step = ms_to_samples(self.policy.ask_every_ms).max(1);
         let due = match self.asked_at {
             None => self.silence_samples >= first,
             Some(last) => self.silence_samples >= last + step,
@@ -291,7 +292,7 @@ impl BargeInDetector {
             return BargeInDecision::Quiet;
         }
         self.voiced_samples += chunk.len();
-        let needed = self.policy.min_voiced_ms as usize * TURN_RATE as usize / 1_000;
+        let needed = ms_to_samples(self.policy.min_voiced_ms);
         if self.voiced_samples >= needed {
             self.voiced_samples = 0;
             BargeInDecision::Interrupt
@@ -311,7 +312,7 @@ impl FollowUpWindow {
     /// A window that opens when the reply ends and lasts [`BargeInPolicy::follow_up_ms`].
     pub fn open(policy: BargeInPolicy) -> Self {
         Self {
-            remaining_samples: policy.follow_up_ms as usize * TURN_RATE as usize / 1_000,
+            remaining_samples: ms_to_samples(policy.follow_up_ms),
         }
     }
 
