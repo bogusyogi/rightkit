@@ -102,8 +102,9 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rk-publish-local-cargo-"));
   try {
-    const archive = run("git", ["archive", "--format=tar", commit, "crates"], { cwd: o.repo, maxBuffer: 1 << 30 });
-    if (archive.status !== 0) fail(`git archive ${commit} crates failed`);
+    // With the root manifest, its lockfile and the vendored folders its patches name: a crate that inherits `workspace = true` cannot be packaged without its workspace root.
+    const archive = run("git", ["archive", "--format=tar", commit, "Cargo.toml", "Cargo.lock", "crates", "vendor"], { cwd: o.repo, maxBuffer: 1 << 30 });
+    if (archive.status !== 0) fail(`git archive of the workspace at ${commit} failed`);
     // Git Bash puts GNU tar first on PATH, and that one reads `C:\…` as a remote host.
     const tar = archiveTar({ platform, env });
     const unpacked = run(tar, ["-x", "-C", work], { input: archive.stdout });
