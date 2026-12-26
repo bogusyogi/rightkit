@@ -250,7 +250,7 @@ mod slot_guard_tests {
         std::fs::write(
             root.join("plugin.json"),
             r#"{"id":"p","name":"P","version":"1","description":"d","entry":"e",
-            "providesCommands":[],"enabled":true,
+            "providesCommands":["mcp logout x"],"enabled":true,
             "uiSlots":[{"id":"a","slot":"status","command":"mcp logout x"}]}"#,
         )
         .unwrap();

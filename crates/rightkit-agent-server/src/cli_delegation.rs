@@ -181,7 +181,6 @@ pub async fn dispatch_cli_spawn(
     }
     let prepared = match prepare_child_runtime(
         &state,
-        &parent,
         &resolution,
         ChildIdentity {
             binding_id: &binding_id,
@@ -550,7 +549,6 @@ struct ChildIdentity<'a> {
 
 async fn prepare_child_runtime(
     state: &DaemonState,
-    parent: &std::sync::Arc<crate::api::LiveSession>,
     resolution: &RuntimeResolution,
     identity: ChildIdentity<'_>,
     child_options: &crate::api::SessionRuntimeOptions,

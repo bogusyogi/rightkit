@@ -868,33 +868,8 @@ mod method_tests {
         assert_eq!(run_trigger(true), EngineTrigger::Schedule);
         assert_eq!(run_trigger(false), EngineTrigger::Signal);
     }
-}
 
-#[cfg(all(test, feature = "journal"))]
-mod job_error_tests {
-    use super::*;
-
-    #[test]
-    fn a_storage_failure_is_logged_and_refused_without_its_detail() {
-        let mut logged = None;
-        let error = job_error(ApiError::Storage("disk path".into()), |event, fields| {
-            logged = Some((event.to_string(), fields));
-        });
-        assert_eq!(error.code, "rules_unavailable");
-        assert!(!error.message.contains("disk path"));
-        let (event, fields) = logged.expect("logged");
-        assert_eq!(event, "rules.store_failed");
-        assert_eq!(fields["message"], "disk path");
-        let refused = ApiError::Refused {
-            code: "not_found",
-            message: "no".into(),
-        };
-        assert_eq!(
-            job_error(refused, |_, _| panic!("logged")).code,
-            "not_found"
-        );
-    }
-
+    #[cfg(feature = "journal")]
     impl crate::rule_runner::RuleHost for Host {
         type Store = Shared;
         fn store(&self) -> Shared {
@@ -924,6 +899,7 @@ mod job_error_tests {
         }
     }
 
+    #[cfg(feature = "journal")]
     #[test]
     fn the_same_schedule_on_two_days_raises_two_notices() {
         let host = host("two-days");
@@ -941,5 +917,31 @@ mod job_error_tests {
         let notices: Vec<&String> = seen.iter().filter(|e| e.starts_with("notice:")).collect();
         assert_eq!(notices.len(), 2, "{seen:?}");
         assert_ne!(notices[0], notices[1]);
+    }
+}
+
+#[cfg(all(test, feature = "journal"))]
+mod job_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_storage_failure_is_logged_and_refused_without_its_detail() {
+        let mut logged = None;
+        let error = job_error(ApiError::Storage("disk path".into()), |event, fields| {
+            logged = Some((event.to_string(), fields));
+        });
+        assert_eq!(error.code, "rules_unavailable");
+        assert!(!error.message.contains("disk path"));
+        let (event, fields) = logged.expect("logged");
+        assert_eq!(event, "rules.store_failed");
+        assert_eq!(fields["message"], "disk path");
+        let refused = ApiError::Refused {
+            code: "not_found",
+            message: "no".into(),
+        };
+        assert_eq!(
+            job_error(refused, |_, _| panic!("logged")).code,
+            "not_found"
+        );
     }
 }

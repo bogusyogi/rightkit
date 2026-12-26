@@ -2738,7 +2738,7 @@ mod tombstone_tests {
         assert!(!marked(&state, "never-was"));
 
         create();
-        delete("used-again").await.expect("deleted");
+        let _ = delete("used-again").await.expect("deleted");
         create();
         assert!(!marked(&state, "used-again"));
     }
