@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- Fix: avoid `TrySuspend` freezing a shared-profile WebView2 renderer/Service Worker while a sibling view in the same `ProfileSlot` is visible, and thaw parked shared-profile siblings (keeping them hidden, muted, and paused) before creating or showing another view in that slot.
 - Additive: `ViewHooks::on_fullscreen` (Windows WebView2 `ContainsFullScreenElementChanged`, no-op on macOS), `ViewHooks::on_loading` (non-`about:` page load start/finish), and `CreateOptions` + `ContentViews::create_with` for `about:blank` cold boot, synchronous host-script stripping on views and popups, and deferred progressive reveal.
 
 ## 0.1.0

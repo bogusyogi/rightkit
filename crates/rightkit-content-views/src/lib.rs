@@ -335,6 +335,9 @@ struct Away {
     dead: HashSet<String>,
     /// Newly created views kept hidden until their first page loads (or the progressive deadline fires).
     cold_loading: HashSet<String>,
+    /// Profile slot (`store_id`) of each open view, by label. Used to avoid `TrySuspend` freezing
+    /// a shared WebView2 profile/site renderer while a sibling view in the same slot is visible.
+    profiles: HashMap<String, [u8; 16]>,
 }
 
 impl Away {
@@ -350,6 +353,36 @@ impl Away {
         self.silenced.remove(label);
         self.dead.remove(label);
         self.cold_loading.remove(label);
+        self.profiles.remove(label);
+    }
+
+    /// True when another non-hidden view shares this view's [`ProfileSlot`].
+    fn has_visible_profile_sibling(&self, label: &str) -> bool {
+        let Some(slot) = self.profiles.get(label) else {
+            return false;
+        };
+        self.profiles.iter().any(|(other, other_slot)| {
+            other != label && other_slot == slot && !self.hidden.contains(other)
+        })
+    }
+
+    /// Labels of parked siblings sharing `slot` (excluding `label`), removing them from `parked`
+    /// while leaving them hidden, muted, and paused.
+    fn take_parked_profile_siblings(&mut self, label: &str, slot: [u8; 16]) -> Vec<String> {
+        let siblings: Vec<String> = self
+            .profiles
+            .iter()
+            .filter(|(other, other_slot)| {
+                other.as_str() != label
+                    && **other_slot == slot
+                    && self.parked.contains_key(other.as_str())
+            })
+            .map(|(other, _)| other.clone())
+            .collect();
+        for sibling in &siblings {
+            self.parked.remove(sibling);
+        }
+        siblings
     }
 }
 
@@ -391,17 +424,25 @@ impl<R: Runtime> Shared<R> {
     }
 
     /// Freeze the view under `key`, parked in `turn` and refused `tried` times. Not while it has a popup open (a
-    /// sign-in half way): the popup's closing asks again.
+    /// sign-in half way): the popup's closing asks again. Also skipped while a sibling view in the same
+    /// [`ProfileSlot`] is visible so `TrySuspend` never stalls a shared Chromium site renderer or Service Worker.
     fn freeze(self: &Arc<Self>, key: String, turn: u64, tried: usize, closing: Option<&str>) {
         let label = self.label(&key);
-        if self.turn_of(&label) != Some(turn) || self.popup_open(&key, closing) {
+        if self.turn_of(&label) != Some(turn)
+            || self.popup_open(&key, closing)
+            || self.away().has_visible_profile_sibling(&label)
+        {
             return;
         }
         let Some(wv) = self.app.get_webview(&label) else {
             return;
         };
         let (asked, told) = (Arc::clone(self), Arc::clone(self));
-        let wanted = move || asked.turn_of(&label) == Some(turn);
+        let wanted = move || {
+            let away = asked.away();
+            away.parked.get(&label).copied() == Some(turn)
+                && !away.has_visible_profile_sibling(&label)
+        };
         let answer = move |frozen: bool| {
             if !frozen {
                 told.refused(key, turn, tried);
@@ -409,6 +450,20 @@ impl<R: Runtime> Shared<R> {
         };
         if let Err(e) = engine::freeze(&wv, wanted, answer) {
             eprintln!("freeze {}: {e}", wv.label());
+        }
+    }
+
+    /// Thaw any parked sibling sharing `slot` before creating or showing `label` so a frozen
+    /// sibling cannot stall the shared profile's renderer or Service Worker. Siblings stay hidden,
+    /// muted, and paused.
+    fn thaw_profile_siblings(&self, label: &str, slot: [u8; 16]) {
+        let siblings = self.away().take_parked_profile_siblings(label, slot);
+        for sibling in siblings {
+            if let Some(wv) = self.app.get_webview(&sibling)
+                && let Err(e) = engine::thaw(&wv)
+            {
+                eprintln!("thaw sibling {sibling}: {e}");
+            }
         }
     }
 
@@ -581,6 +636,7 @@ impl<R: Runtime> ContentViews<R> {
         let label = self.label(&spec.key);
         let key = spec.key.clone();
         let background = spec.background;
+        let profile_slot = spec.profile.store_id;
         let target_url = spec.url.clone();
         let mut builder = self.builder(spec, label.clone(), opts.strip_host_scripts);
         if let Some(pair) = background {
@@ -588,10 +644,15 @@ impl<R: Runtime> ContentViews<R> {
             builder = builder.background_color(pair.of(theme));
         }
         // Nothing known of an earlier view under this label applies to the new one.
-        self.shared.away().forget(&label);
-        if opts.hide_until_loaded {
-            self.shared.away().cold_loading.insert(label.clone());
+        {
+            let mut away = self.shared.away();
+            away.forget(&label);
+            away.profiles.insert(label.clone(), profile_slot);
+            if opts.hide_until_loaded {
+                away.cold_loading.insert(label.clone());
+            }
         }
+        self.shared.thaw_profile_siblings(&label, profile_slot);
         let webview = window
             .add_child(
                 builder,
@@ -790,7 +851,16 @@ impl<R: Runtime> ContentViews<R> {
             .map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(rect.width, rect.height))
             .map_err(|e| e.to_string())?;
-        let silenced = self.shared.away().silenced.contains(wv.label());
+        let (silenced, profile_slot) = {
+            let away = self.shared.away();
+            (
+                away.silenced.contains(wv.label()),
+                away.profiles.get(wv.label()).copied(),
+            )
+        };
+        if let Some(slot) = profile_slot {
+            self.shared.thaw_profile_siblings(wv.label(), slot);
+        }
         engine::thaw(&wv)?;
         if silenced {
             engine::silence(&wv, false)?;
@@ -1760,5 +1830,34 @@ mod tests {
         assert!(is_page_load_tracked(
             &Url::parse("https://example.com/").unwrap()
         ));
+    }
+
+    // rk-test: pure
+    #[test]
+    fn shared_profile_sibling_blocks_freeze_until_all_siblings_hidden() {
+        let mut away = Away::default();
+        let shared = store_id("google");
+        let other = store_id("prime");
+        away.profiles.insert("svc-yt".into(), shared);
+        away.profiles.insert("svc-ytm".into(), shared);
+        away.profiles.insert("svc-prime".into(), other);
+
+        // Parking yt while ytm is visible must see the visible shared-profile sibling.
+        away.hidden.insert("svc-yt".into());
+        away.park("svc-yt");
+        assert!(away.has_visible_profile_sibling("svc-yt"));
+        assert!(!away.has_visible_profile_sibling("svc-prime"));
+
+        // Showing ytm takes any parked shared-profile sibling out of `parked` for thaw.
+        assert_eq!(
+            away.take_parked_profile_siblings("svc-ytm", shared),
+            vec!["svc-yt".to_string()]
+        );
+        assert!(!away.parked.contains_key("svc-yt"));
+
+        // Once both shared-profile siblings are hidden, freezing is safe again.
+        away.hidden.insert("svc-ytm".into());
+        assert!(!away.has_visible_profile_sibling("svc-yt"));
+        assert!(!away.has_visible_profile_sibling("svc-ytm"));
     }
 }
