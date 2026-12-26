@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 description = "One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip."
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+include = ["src/**", "tests/live_window/hook.rs", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [features]
 default = ["service", "wv2-0_39"]
@@ -15,7 +15,8 @@ service = ["dep:webkit2gtk", "dep:gtk", "dep:gtk-sys", "dep:gdk-sys", "dep:cairo
 wv2-0_38 = ["service", "dep:webview2_com_038"]
 wv2-0_39 = ["service", "dep:windows_062", "dep:webview2_com_039"]
 
-# Only for tests/live_window, in this repository: the code it includes is not in the published crate.
+# Only for tests/live_window, in this repository. The one file it compiles is in the package, so the
+# published feature builds; the test itself is not.
 live-window-test = ["service"]
 
 [dependencies]

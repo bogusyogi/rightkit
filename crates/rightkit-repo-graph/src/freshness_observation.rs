@@ -17,6 +17,7 @@
 use crate::git_command::{plain_path, run_git};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MAX_OVERLAY_FILES: usize = 64;
@@ -539,41 +540,50 @@ pub fn changed_paths_for_freshness_bounded(
             Some(left.min(GIT_TIMEOUT))
         }
     };
-    let mut exhausted = false;
-    let mut attempt = |args: &[&str]| match remaining() {
+    let exhausted = AtomicBool::new(false);
+    let attempt = |args: &[&str]| match remaining() {
         Some(timeout) => git_lines_bounded(repo_root, args, timeout).ok_or_else(|| {
             if started.elapsed() >= budget {
-                exhausted = true;
+                exhausted.store(true, Ordering::Relaxed);
             }
         }),
         None => {
-            exhausted = true;
+            exhausted.store(true, Ordering::Relaxed);
             Err(())
         }
     };
-    let committed = attempt(&[
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "--diff-filter=ACDMRTUXB",
-        indexed_revision,
-        "--",
-    ]);
-    let worktree = attempt(&[
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "--diff-filter=ACDMRTUXB",
-        "HEAD",
-        "--",
-    ]);
-    let untracked = attempt(&["ls-files", "--others", "--exclude-standard"]);
+    let diff = |revision: &str| {
+        attempt(&[
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=ACDMRTUXB",
+            revision,
+            "--",
+        ])
+    };
+    // Each read starts several git processes, so they run side by side: one after another, on a
+    // slow machine, they outlast a status budget and the answer says stale with no file named.
+    // While HEAD is still the indexed revision, the diff against HEAD is the whole comparison.
+    let moved = current.vcs_revision.as_deref() != Some(indexed_revision);
+    let (committed, worktree, untracked) = std::thread::scope(|scope| {
+        let committed = moved.then(|| scope.spawn(|| diff(indexed_revision)));
+        let worktree = scope.spawn(|| diff("HEAD"));
+        let untracked = attempt(&["ls-files", "--others", "--exclude-standard"]);
+        (
+            committed.map_or(Ok(Vec::new()), |run| run.join().unwrap_or(Err(()))),
+            worktree.join().unwrap_or(Err(())),
+            untracked,
+        )
+    });
     let (Ok(committed), Ok(worktree), Ok(untracked)) = (committed, worktree, untracked) else {
-        return crate::freshness_receipt::ChangedPaths::unavailable(if exhausted {
-            "comparison_budget_exhausted"
-        } else {
-            "comparison_failed"
-        });
+        return crate::freshness_receipt::ChangedPaths::unavailable(
+            if exhausted.load(Ordering::Relaxed) {
+                "comparison_budget_exhausted"
+            } else {
+                "comparison_failed"
+            },
+        );
     };
     let mut paths = BTreeMap::new();
     for path in committed.into_iter().chain(worktree).chain(untracked) {
