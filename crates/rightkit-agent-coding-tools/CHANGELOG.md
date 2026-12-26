@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- Fixed: the `git_lfs_fetch` schema names the pointer paths committed in HEAD, which is what the fetch accepts. Not compiled.
 - Fixed: `config` set keeps every key under concurrent sets, and a crash no longer truncates `agent-config.json`. Not compiled.
 - Fixed: `context7` percent-encodes non-ASCII text as UTF-8 and always clamps `tokens` to 1..=20000. Not compiled.
 - Fixed: `run_program` refuses before any program effect runs when no context worker exists and the fallback is off. Not compiled.

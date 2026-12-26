@@ -250,7 +250,7 @@ impl Tool for GitLfsFetchTool {
                 "paths": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Exact working-tree paths of LFS pointer files to materialize. Wildcards are refused."
+                    "description": "Exact paths of LFS pointer files committed in HEAD to materialize. Wildcards are refused."
                 },
                 "max_bytes": {
                     "type": "integer",
