@@ -21,6 +21,8 @@ while [ $# -gt 0 ]; do
 done
 test -n "$deps" && test -n "$tarball" && test -n "$work" && test -n "$git" || { echo "--deps, --ffmpeg, --work and --git are required" >&2; exit 2; }
 
+command -v git >/dev/null || { echo "git is required on PATH (it applies the mpv patch)" >&2; exit 1; }
+
 prefix="$work/prefix" build="$work/build"
 rm -rf "$prefix" "$build"; mkdir -p "$build"; cp -R "$deps" "$prefix"
 sed -i '' "s|$deps|$prefix|g" "$prefix"/lib/pkgconfig/*.pc
@@ -41,7 +43,8 @@ tar -xf "$tarball" -C "$build"
   --install-name-dir=@rpath --cc="clang -arch arm64" && make -j"$jobs" && make install)
 
 # mpv 0.42.0 names a Vulkan-only class in its window code; without this it does not compile with Vulkan off.
-patch -N -p1 -d "$git/mpv" < "$here/libmpv-patches/macos-view-without-vulkan.patch" || true
+p="$here/libmpv-patches/macos-view-without-vulkan.patch"
+git -C "$git/mpv" apply --ignore-whitespace --reverse --check "$p" 2>/dev/null || git -C "$git/mpv" apply --ignore-whitespace "$p"
 meson setup "$build/mpv" "$git/mpv" --prefix "$prefix" --libdir lib --default-library shared --prefer-static --buildtype release \
   -Dgpl=false -Dcplayer=false -Dlibmpv=true -Dbuild-date=false -Dlua=disabled -Djavascript=disabled \
   -Dlibarchive=disabled -Dlibbluray=disabled -Dvapoursynth=disabled -Drubberband=disabled -Duchardet=disabled \

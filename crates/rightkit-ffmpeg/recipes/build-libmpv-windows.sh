@@ -22,6 +22,8 @@ done
 test -n "$deps" && test -n "$tarball" && test -n "$work" && test -n "$git" || { echo "--deps, --ffmpeg, --work and --git are required" >&2; exit 2; }
 test -n "${PKG_CONFIG:-}" || { echo "PKG_CONFIG is required" >&2; exit 2; }
 
+command -v git >/dev/null || { echo "git is required on PATH (it applies the mpv patch)" >&2; exit 1; }
+
 prefix="$work/prefix" build="$work/build"
 rm -rf "$prefix" "$build"; mkdir -p "$build"; cp -R "$deps" "$prefix"
 win="$(cygpath -m "$prefix")"
@@ -44,7 +46,8 @@ tar -xf "$tarball" -C "$build"
 
 # mpv 0.42.0 with Direct3D output off: newer mingw-w64 already defines one GUID, and one filter needs a file only that
 # output adds.
-patch -N -p1 -d "$git/mpv" < "$here/libmpv-patches/windows-without-d3d11-output.patch" || true
+p="$here/libmpv-patches/windows-without-d3d11-output.patch"
+git -C "$git/mpv" apply --ignore-whitespace --reverse --check "$p" 2>/dev/null || git -C "$git/mpv" apply --ignore-whitespace "$p"
 meson setup "$build/mpv" "$git/mpv" --prefix "$win" --libdir lib --default-library shared --prefer-static --buildtype release \
   -Dc_link_args=-static-libgcc "-Dcpp_link_args=-static-libgcc -static-libstdc++" \
   -Dgpl=false -Dcplayer=false -Dlibmpv=true -Dbuild-date=false -Dlua=disabled -Djavascript=disabled \
