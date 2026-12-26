@@ -13,11 +13,6 @@ use super::prompts::{
 use super::state::{PolishContext, Provider, ProviderSpec};
 use super::transport::{apply_provider_payload_options, openrouter_provider_preferences};
 
-// Test-only payload builders (build_payload, user_vocabulary_block_v2) live
-// in wire_test_helpers.rs — not reachable from the product, kept out of this
-// production file. Re-exported below so existing `super::wire::build_payload`
-// / `wire::user_vocabulary_block_v2` call sites in lanes.rs/tests are unchanged.
-
 /// Shared outer chat-payload shape for all three lanes: same
 /// model/messages/temperature/max_tokens/stream envelope and the same
 /// OpenRouter provider-preferences + provider-payload-option handling.
@@ -383,7 +378,8 @@ fn redact_email_addresses(text: &str) -> String {
 
 fn is_sensitive_app(app: &str) -> bool {
     let app = app.to_ascii_lowercase();
-    const SENSITIVE: [&str; 12] = [
+    const SENSITIVE: [&str; 13] = [
+        "passwords",
         "1password",
         "bitwarden",
         "keepass",

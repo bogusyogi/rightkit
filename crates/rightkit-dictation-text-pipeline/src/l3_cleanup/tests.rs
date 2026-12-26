@@ -603,3 +603,23 @@ fn rejection_rule_names_the_first_failing_acceptance_rule() {
         "lane_filter"
     );
 }
+
+#[test]
+fn macos_passwords_app_context_is_dropped() {
+    let passwords = sanitize_context(&PolishContext {
+        app_name: Some("Passwords".to_string()),
+        field_text: Some("hunter2".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(passwords.app_name, None);
+    assert_eq!(passwords.field_text, None);
+}
+
+#[test]
+fn provider_spec_debug_never_prints_the_key() {
+    let mut spec = groq_spec_fixture("model-x");
+    spec.api_key = "gsk_probe_key_123".to_string();
+    let printed = format!("{spec:?}");
+    assert!(!printed.contains("gsk_probe_key_123"), "{printed}");
+    assert!(printed.contains("model-x"));
+}

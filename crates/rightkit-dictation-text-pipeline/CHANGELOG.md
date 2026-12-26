@@ -13,6 +13,8 @@
 - `host::{configure, HostSetup}`: the app-data root, settings, product terms, wire identity and brand homophone wiring in one call. Moved from a host app. Additive.
 
 - Requires `rightkit-llm` 0.9.0.
+- Context from the macOS Passwords app is no longer sent to cloud cleanup. Not compiled.
+- Until the app first pushes its settings, a language set in the settings file is ignored and recognition uses auto. Not compiled.
 
 ## 0.2.8
 

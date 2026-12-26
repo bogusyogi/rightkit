@@ -27,9 +27,8 @@ use super::wire::{
     sanitize_context,
 };
 
-// Test-only entry point for the shared transform machinery (provider fallback,
-// circuit breaker, cache). Not reachable from the product — the live lanes are
-// app_polish_outcome / prompt_polish_outcome / summarize_outcome.
+// The shared transform machinery (provider fallback, circuit breaker, cache) that the live
+// lanes below run through transform_outcome: app polish, prompt polish and summarize.
 
 pub fn app_polish_outcome(input: &str, context: &PolishContext) -> CleanupOutcome {
     app_polish_outcome_with_receipts(input, context, None, None)
