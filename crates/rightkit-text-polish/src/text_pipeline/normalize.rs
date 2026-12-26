@@ -318,6 +318,13 @@ pub(crate) fn normalize_dates(text: &str) -> String {
             .get(3)
             .and_then(|m| parse_year_phrase(m.as_str()))
             .map(|year| format!(", {year}"));
+        // "may" is also a modal verb: in lower case, a day in words ("may second guess") needs a year.
+        let modal_may = &caps[1] == "may"
+            && year.is_none()
+            && !caps[2].starts_with(|c: char| c.is_ascii_digit());
+        if modal_may {
+            return caps[0].to_string();
+        }
         match year {
             Some(year) => format!("{} {}{}", canonical_month(&caps[1]), day, year),
             None => format!("{} {}", canonical_month(&caps[1]), format_ordinal(day)),

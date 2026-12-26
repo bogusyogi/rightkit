@@ -1154,3 +1154,19 @@ fn addresses_file_names_and_saved_signs_survive_polish() {
     let hash = deterministic_polish("we use C# daily");
     assert!(hash.contains("C# daily"), "{hash}");
 }
+
+#[test]
+fn may_as_a_modal_verb_is_not_a_month() {
+    assert_eq!(
+        deterministic_polish("you may second guess it"),
+        "You may second guess it"
+    );
+    assert!(
+        deterministic_polish("meet me may 10").contains("May 10th"),
+        "a day in digits is a date"
+    );
+    assert!(
+        deterministic_polish("due may 10, 2026").contains("May 10, 2026"),
+        "a dated May is still a month"
+    );
+}
