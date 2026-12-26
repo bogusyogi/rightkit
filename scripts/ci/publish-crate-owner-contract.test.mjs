@@ -496,6 +496,8 @@ const LIVE = { "rightkit-fx-own": ["0.1.0"] };
 
 test("a multi-crate check reads both root members together and checks the excluded workspace from its own manifest", async () => {
   const fx = fixture({ crates: ALL });
+  // Match the physical workspace path used by the planner on macOS (/var → /private/var).
+  fx.dir = fs.realpathSync(fx.dir);
   const members = [linuxOnly.name, dependent.name];
   fs.writeFileSync(path.join(fx.dir, "Cargo.toml"), [
     "[workspace]", `members = ${JSON.stringify(members.map((n) => "crates/" + n))}`,
