@@ -1,5 +1,6 @@
 //! npm outdated completion is a reconciliation, never inference from `{}`.
-//! Every operation uses the existing SDK & network-allowed, project-write-denied sandbox.
+//! Probes run in the macOS sandbox (network allowed, project writes denied);
+//! elsewhere, or for owner-scoped runs, the executor refuses them.
 use super::*;
 
 // Duplicate keys are ambiguous input, including conflicting declarations in

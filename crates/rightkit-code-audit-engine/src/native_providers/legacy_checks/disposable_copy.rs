@@ -1177,8 +1177,6 @@ fn copied_request(
     request
 }
 
-/// Run a frozen Rust test declaration on a materialized copy. Only terminal,
-/// source-unchanged broker receipts produce a pass or failing-test finding.
 /// The frozen run inputs for one managed Rust test declaration.
 pub(super) struct ManagedTestRequest<'a> {
     pub(super) plan_digest: &'a str,
@@ -1195,6 +1193,8 @@ pub(super) struct ManagedTestRequest<'a> {
     pub(super) enrollment: Option<&'a AttestedRunsEnrollment>,
 }
 
+/// Run a frozen Rust test declaration on a materialized copy. Only terminal,
+/// source-unchanged broker receipts produce a pass or failing-test finding.
 pub(super) async fn execute(
     tool: &dyn ExternalProjectTool,
     request: ManagedTestRequest<'_>,

@@ -114,10 +114,8 @@ pub struct VariantEntry {
     pub reason: String,
 }
 
-/// Variant ledger: the denominator-bound accounting of a pattern-exhaustion
-/// pass. It is sealed with a digest and bound to the parent plan, the
-/// follow-up plan, and the confirmed verdicts, so a stale or hand-edited
-/// ledger cannot clear the variant pass.
+/// Denominator-bound accounting of a pattern-exhaustion pass. The seal is an
+/// unkeyed digest; only confirmed and withdrawn entries are checked against receipts.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VariantLedger {
@@ -430,10 +428,10 @@ fn verify_followup_generation(
     Ok(())
 }
 
-/// (confirmed, rejected, rejection reasons) over every authenticated variant
-/// receipt of the follow-up run (single packet or every part).
-/// Paths of authenticated variant findings and of withdrawn findings, read
-/// from the MAC'd variant receipts. A finding without a path is a defect.
+/// Over every authenticated variant receipt of the follow-up run (single
+/// packet or every part): the paths of authenticated variant findings and of
+/// withdrawn findings, read from the MAC'd variant receipts. A finding without
+/// a path is a defect.
 pub(super) fn variant_receipt_paths(
     run_dir: &Path,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), AuditError> {
@@ -833,7 +831,6 @@ fn expanded_scope(
         let bytes = fs::read(canonical)
             .map_err(|error| io(error, "could not read a frozen variant source path"))?;
         let contents = String::from_utf8_lossy(&bytes).into_owned();
-        source_contents.insert(entry.path.clone(), contents.clone());
         for (seed, stem) in &stems {
             if contains_identifier(&contents, stem) {
                 relations
@@ -842,6 +839,7 @@ fn expanded_scope(
                     .insert(format!("caller-reference:{seed}"));
             }
         }
+        source_contents.insert(entry.path.clone(), contents);
     }
 
     let mut root_cause_token_files = BTreeMap::<String, Vec<String>>::new();

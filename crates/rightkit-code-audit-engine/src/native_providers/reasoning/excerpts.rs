@@ -8,7 +8,7 @@
 //! than 4 KiB carries Raw content instead, preserving bounded bodies & contracts.
 //!
 //! Dependency-free by design: no `tree-sitter` (a new crate dependency is
-//! out of scope for this packet — see the Cargo.toml patch in the report).
+//! out of scope for this packet).
 //! Skeletonization here is a line-based heuristic per language family
 //! (Rust, TS/JS, Swift, Python) that keeps declaration lines and collapses
 //! bodies, which is adequate for the structure/survey lenses that only

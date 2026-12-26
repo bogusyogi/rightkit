@@ -1828,7 +1828,6 @@ fn sandbox_required_check(check: &str) -> bool {
             | "py_deps_cve"
             | "cargo_audit"
             | "cargo_deny"
-            | "outdated"
             | "cargo_outdated"
     )
 }
@@ -2154,8 +2153,7 @@ fn execution_from_receipt(
             parsed = parse_external_value(input, &value, &mut output);
         }
         if !parsed {
-            let empty = bytes.iter().all(u8::is_ascii_whitespace);
-            if json_document_required(input.check.as_str(), empty, receipt.exit_code) {
+            if json_document_required(input.check.as_str()) {
                 // The tool always prints a JSON document and this was not
                 // one (empty or free text): not proven, never a clean pass.
                 output
@@ -2345,17 +2343,23 @@ fn test_declaration_location(source: Option<&Value>, input: &LegacyCheckInput) -
 }
 
 /// Checks whose tool always prints one JSON document on a healthy run. Empty
-/// or non-JSON output from these is an unparseable result. `outdated` prints
-/// nothing when every package is current, so empty output is only clean there
-/// when the tool also exited 0.
-fn json_document_required(check: &str, empty: bool, exit_code: Option<i32>) -> bool {
-    match check {
-        "dead_code" | "duplication" | "sast" | "ci_lint" | "docker" | "swift_lint"
-        | "js_licenses" | "deps_cve" | "py_deps_cve" | "cargo_audit" | "cargo_unsafe"
-        | "cargo_outdated" => true,
-        "outdated" => !(empty && exit_code == Some(0)),
-        _ => false,
-    }
+/// or non-JSON output from these is an unparseable result.
+fn json_document_required(check: &str) -> bool {
+    matches!(
+        check,
+        "dead_code"
+            | "duplication"
+            | "sast"
+            | "ci_lint"
+            | "docker"
+            | "swift_lint"
+            | "js_licenses"
+            | "deps_cve"
+            | "py_deps_cve"
+            | "cargo_audit"
+            | "cargo_unsafe"
+            | "cargo_outdated"
+    )
 }
 
 fn readable_artifact(
