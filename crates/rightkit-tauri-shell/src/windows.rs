@@ -376,6 +376,29 @@ pub fn route_new_windows_with(
     let _ = (window, handler);
 }
 
+/// Consent prompts waiting for the one worker that shows them, one at a time.
+const CONSENT_QUEUE_LEN: usize = 4;
+
+type ConsentPrompt = Box<dyn FnOnce() + Send>;
+
+static CONSENT_WORKER: std::sync::OnceLock<std::sync::mpsc::SyncSender<ConsentPrompt>> =
+    std::sync::OnceLock::new();
+
+/// Runs `prompt` on the consent worker, one prompt at a time. A full queue drops the request.
+fn run_consent_prompt(prompt: impl FnOnce() + Send + 'static) {
+    let worker = CONSENT_WORKER.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<ConsentPrompt>(CONSENT_QUEUE_LEN);
+        std::thread::spawn(move || {
+            for job in receiver {
+                // A prompt that panics must not end the worker for every later one.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        });
+        sender
+    });
+    let _ = worker.try_send(Box::new(prompt));
+}
+
 /// The labels of the popups the shell built.
 static POPUPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -397,8 +420,9 @@ pub(crate) fn popup(
 ) -> NewWindowResponse<Wry> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Labels are ASCII and at most 80 long.
-    let label = format!("{}-popup-{number}", &opener[..opener.len().min(60)]);
+    // Labels are at most 80 characters; the opener is cut on a character, never inside one.
+    let prefix: String = opener.chars().take(60).collect();
+    let label = format!("{prefix}-popup-{number}");
     let Ok(blank) = tauri::Url::parse("about:blank") else {
         return NewWindowResponse::Deny;
     };
@@ -414,9 +438,28 @@ pub(crate) fn popup(
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build();
     match built {
-        Ok(window) => NewWindowResponse::Create { window },
-        Err(_) => NewWindowResponse::Deny,
+        Ok(window) => {
+            // A destroyed popup leaves the registry, so it neither grows nor slows navigation checks.
+            let gone = label.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    forget_popup(&gone);
+                }
+            });
+            NewWindowResponse::Create { window }
+        }
+        Err(_) => {
+            forget_popup(&label);
+            NewWindowResponse::Deny
+        }
     }
+}
+
+fn forget_popup(label: &str) {
+    POPUPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|popup| popup != label);
 }
 
 /// A `WebviewWindowBuilder` carrying the shell policy: popup handling through [`crate::nav`],
@@ -480,7 +523,7 @@ pub fn builder<'a>(
                         ) == crate::consent::ConsentSurface::Prompt
                         {
                             let (opener, target) = (Arc::clone(&opener), url.to_string());
-                            std::thread::spawn(move || {
+                            run_consent_prompt(move || {
                                 if consent.confirm(&scheme) {
                                     let _ = opener.open(&target);
                                 }

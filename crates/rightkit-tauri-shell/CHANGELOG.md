@@ -2,6 +2,16 @@
 
 ## 0.9.1
 
+- Fixed: the legacy legal receipt import that failed is tried again on the next read instead of being lost for the run. Not compiled.
+- Fixed: a licence device label longer than 256 characters or holding a control character is refused before the licence client is called. Not compiled.
+- Fixed: a pro bridge state file that exists but cannot be read stops consumption and is not overwritten with defaults. Not compiled.
+- Fixed: a window-state file that cannot be parsed is set aside as `window-state.damaged.json` instead of being overwritten, and one that cannot be read stops the save. Not compiled.
+- Fixed: restoring a window on macOS shows the app only when the visibility guard allows it. Not compiled.
+- Fixed: a stalled-app capture starts before the stall event is emitted, so a blocked emit cannot stop it. Not compiled.
+- Changed: window geometry saves wait on one thread per window instead of one per window event. Not compiled.
+- Fixed: a popup's label is removed when its window is destroyed, and a non-ASCII opener label no longer panics. Not compiled.
+- Changed: protocol consent prompts run one at a time through a bounded queue; a request beyond the queue is refused. Not compiled.
+- Fixed: the device identity is opened again after a failed attempt instead of failing every later licence call until restart. Not compiled.
 - Fixed, not compiled: with a second webview in the main window (`rightkit-content-views`, `add_child`), `rk_shell_window`, `rk_shell_force_close`, `rk_shell_set_fullscreen` and `rk_shell_set_theme` were refused, a close to the tray hid nothing, and the tray and a second launch showed nothing; the window's size and place were no longer saved. They now work on the window. New feature `multiwebview` (part of `host-services`): an app without `host-services` selects it.
 - Still not working with a second webview: named surfaces (`apply_surface`), the macOS traffic-light offset, and popups or modals parented to that window.
 - **Security** (not compiled): the four `supported_pro_bridge_commands!` commands also require the calling page to be the app's own, as the shell's commands do; a window label alone is not enough.

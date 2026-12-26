@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Monitor, Position, Runtime, Size};
@@ -53,8 +53,14 @@ pub fn restore_app_window<R: Runtime>(
         return Ok(false);
     }
     let activate_after_show = activate_after_show && !hidden;
+    // Every restore path asks the visibility guard before it shows the app.
     #[cfg(target_os = "macos")]
-    if activate_after_show {
+    if activate_after_show
+        && matches!(
+            crate::lifecycle::reveal_mode(app, crate::lifecycle::RevealSource::Restore),
+            crate::lifecycle::RevealMode::Foreground
+        )
+    {
         if let Err(error) = app.show() {
             eprintln!("[window] show failed and was ignored: {error:?}");
         }
@@ -71,6 +77,7 @@ pub fn restore_app_window<R: Runtime>(
     )
 }
 const STATE_FILE: &str = "window-state.json";
+const DAMAGED_FILE: &str = "window-state.damaged.json";
 const MIN_WIDTH: f64 = 600.0;
 const MIN_HEIGHT: f64 = 400.0;
 pub(crate) const CLAMP_MARGIN_X: f64 = 80.0;
@@ -197,12 +204,36 @@ fn migrate(mut store: PersistedStore) -> PersistedStore {
     store
 }
 
-fn load_store(dir: &Path) -> PersistedStore {
+enum LoadError {
+    Read(String),
+    Parse(String),
+}
+
+/// The saved store. A missing or empty file is an empty store; a file that cannot be read or parsed
+/// is an error.
+fn load_store(dir: &Path) -> Result<PersistedStore, LoadError> {
     match std::fs::read_to_string(dir.join(STATE_FILE)) {
-        Ok(raw) if !raw.trim().is_empty() => {
-            serde_json::from_str(&raw).map(migrate).unwrap_or_default()
+        Ok(raw) if !raw.trim().is_empty() => serde_json::from_str(&raw)
+            .map(migrate)
+            .map_err(|e| LoadError::Parse(format!("parse {STATE_FILE}: {e}"))),
+        Ok(_) => Ok(PersistedStore::default()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(PersistedStore::default()),
+        Err(err) => Err(LoadError::Read(format!("read {STATE_FILE}: {err}"))),
+    }
+}
+
+/// The store a save changes. A file that cannot be read stops the save, so the geometry of the other
+/// windows is not replaced; one that does not parse is set aside whole, so saving works again.
+fn load_store_to_change(dir: &Path) -> Result<PersistedStore, String> {
+    match load_store(dir) {
+        Ok(store) => Ok(store),
+        Err(LoadError::Read(error)) => Err(error),
+        Err(LoadError::Parse(error)) => {
+            std::fs::rename(dir.join(STATE_FILE), dir.join(DAMAGED_FILE))
+                .map_err(|e| format!("{error}; set aside: {e}"))?;
+            eprintln!("[window] {error}; the file was set aside as {DAMAGED_FILE}");
+            Ok(PersistedStore::default())
         }
-        _ => PersistedStore::default(),
     }
 }
 
@@ -340,6 +371,14 @@ pub struct WindowStateStore {
     io: Mutex<()>,
     /// Labels whose geometry is a passing one (mini mode) and is not saved.
     held: Mutex<HashSet<String>>,
+    /// The debounced save pending per label: one waiting thread per label, restarted by each event.
+    debounce: Mutex<HashMap<String, Debounce>>,
+}
+
+/// A debounced save waiting for its window to go quiet.
+struct Debounce {
+    last: Instant,
+    token: u64,
 }
 
 impl WindowStateStore {
@@ -349,6 +388,7 @@ impl WindowStateStore {
             generations: Mutex::new(HashMap::new()),
             io: Mutex::new(()),
             held: Mutex::default(),
+            debounce: Mutex::new(HashMap::new()),
         }
     }
     fn io_lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -383,7 +423,7 @@ impl WindowStateStore {
     /// The state saved for `label`, if any. Reads the file; applies nothing to any window.
     pub fn saved(&self, label: &str) -> Option<WindowState> {
         let _io = self.io_lock();
-        load_store(&self.dir).states.remove(label)
+        load_store(&self.dir).ok()?.states.remove(label)
     }
 
     /// Import a legacy per-app geometry store once (M1-G5; host `window_state/mod.rs:92,110-118`
@@ -433,7 +473,7 @@ impl WindowStateStore {
                 .map(migrate)
                 .map_err(|e| format!("parse {}: {e}", legacy_file.display()))?
         };
-        let mut store = load_store(&self.dir);
+        let mut store = load_store_to_change(&self.dir)?;
         let mut imported = 0;
         for (label, state) in legacy.states {
             let target = if label_map.is_empty() {
@@ -463,7 +503,7 @@ impl WindowStateStore {
     /// or a test).
     pub fn save_state(&self, label: &str, state: WindowState) -> Result<(), String> {
         let _io = self.io_lock();
-        let mut store = load_store(&self.dir);
+        let mut store = load_store_to_change(&self.dir)?;
         store.states.insert(label.to_owned(), state);
         save_store(&self.dir, &store)
     }
@@ -524,13 +564,58 @@ impl WindowStateStore {
 
     pub fn schedule_save<R: Runtime>(self: &Arc<Self>, app: AppHandle<R>, label: String) {
         let token = self.begin_save(&label);
-        let this = Arc::clone(self);
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(SAVE_DEBOUNCE_MS));
-            if this.generation(&label).load(Ordering::SeqCst) == token {
-                let _ = this.save_generation(&app, &label, token);
+        let spawn = {
+            let mut pending = self.debounce_lock();
+            let waiting = pending.contains_key(&label);
+            pending.insert(
+                label.clone(),
+                Debounce {
+                    last: Instant::now(),
+                    token,
+                },
+            );
+            !waiting
+        };
+        if spawn {
+            let this = Arc::clone(self);
+            std::thread::spawn(move || this.debounced_save(app, label));
+        }
+    }
+
+    /// Waits until `label` has been quiet for the debounce window, then saves it once, unless a
+    /// newer save superseded the last scheduled one.
+    fn debounced_save<R: Runtime>(&self, app: AppHandle<R>, label: String) {
+        let window = Duration::from_millis(SAVE_DEBOUNCE_MS);
+        loop {
+            let entry = {
+                let mut pending = self.debounce_lock();
+                let quiet = pending
+                    .get(&label)
+                    .map(|entry| entry.last.elapsed() >= window);
+                match quiet {
+                    None => return,
+                    Some(false) => None,
+                    Some(true) => pending.remove(&label),
+                }
+            };
+            match entry {
+                Some(entry) => {
+                    if self.generation(&label).load(Ordering::SeqCst) == entry.token {
+                        let _ = self.save_generation(&app, &label, entry.token);
+                    }
+                    return;
+                }
+                None => {
+                    let last = self.debounce_lock().get(&label).map(|entry| entry.last);
+                    let Some(last) = last else { return };
+                    std::thread::sleep(window.saturating_sub(last.elapsed()));
+                }
             }
-        });
+        }
+    }
+
+    fn debounce_lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Debounce>> {
+        self.debounce.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     // Token allocation and publication share one lock: a newer invocation invalidates all
@@ -606,7 +691,7 @@ impl WindowStateStore {
         if self.generation(label).load(Ordering::SeqCst) != token || self.held().contains(label) {
             return Ok(());
         }
-        let mut store = load_store(&self.dir);
+        let mut store = load_store_to_change(&self.dir)?;
         let state = next_state(
             store.states.get(label),
             monitor,
@@ -949,6 +1034,19 @@ mod tests {
         // A second store over the same directory sees it; nothing here touched a window.
         let again = WindowStateStore::new(dir.path().to_path_buf());
         assert_eq!(again.saved("main"), Some(saved(true)));
+    }
+
+    #[test]
+    fn a_state_file_that_does_not_parse_is_set_aside_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = WindowStateStore::new(PathBuf::from(dir.path()));
+        let path = dir.path().join("window-state.json");
+        std::fs::write(&path, "{ \"states\": ").unwrap();
+
+        store.save_state("other", saved(false)).unwrap();
+        let aside = dir.path().join("window-state.damaged.json");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), "{ \"states\": ");
+        assert_eq!(store.saved("other"), Some(saved(false)));
     }
 
     #[test]

@@ -732,7 +732,7 @@ impl LegalReceiptService {
         let Some(importer) = &self.legacy else {
             return Ok(None);
         };
-        if self.import_tried.swap(true, Ordering::SeqCst) {
+        if self.import_tried.load(Ordering::SeqCst) {
             return Ok(None);
         }
         let manifest = &self.manifest;
@@ -743,6 +743,8 @@ impl LegalReceiptService {
                     && r.documents_hash == manifest.documents_hash
             })
         })?;
+        // Marked only after a successful import, so a failed one is tried again and reported.
+        self.import_tried.store(true, Ordering::SeqCst);
         Ok(imported
             .filter(|record| self.matches_manifest(record))
             .map(LegalRead::Current))
@@ -937,6 +939,7 @@ mod tests {
     struct MemoryStore {
         cell: Mutex<Option<Option<LegalRecord>>>,
         fail_save: AtomicBool,
+        fail_import: AtomicBool,
         ignore_clear: AtomicBool,
     }
 
@@ -961,6 +964,9 @@ mod tests {
             &self,
             build: &mut dyn FnMut() -> Option<LegalRecord>,
         ) -> Result<Option<LegalRecord>, HostError> {
+            if self.fail_import.load(Ordering::SeqCst) {
+                return Err(HostError::new("legal_store_failed", "no"));
+            }
             let mut cell = self.cell.lock().unwrap();
             if cell.is_none() {
                 if let Some(record) = build() {
@@ -993,6 +999,34 @@ mod tests {
             .unwrap();
             assert_eq!(service.read().unwrap().is_some(), current, "{stored}");
         }
+    }
+
+    #[test]
+    fn a_failed_legacy_import_is_reported_and_tried_again() {
+        let declaration = json!({
+            "version": "1", "documentsHash": "new", "legacyHash": "old", "documents": [],
+        })
+        .to_string();
+        let store = Arc::new(MemoryStore::default());
+        store.fail_import.store(true, Ordering::SeqCst);
+        let service =
+            LegalReceiptService::from_declaration(&declaration, Arc::clone(&store), move || {
+                Some(json!({
+                    "version": "1", "documentsHash": "old",
+                    "acceptedAt": "2026-01-02T03:04:05.000Z",
+                    "eligibilityBasis": "individual",
+                }))
+            })
+            .unwrap();
+        assert!(
+            service.read_state().is_err(),
+            "the failed import is reported"
+        );
+        store.fail_import.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            service.read_state(),
+            Ok(Some(LegalRead::Current(_)))
+        ));
     }
 
     fn service(store: &Arc<MemoryStore>, clock: &Arc<FixedClock>) -> LegalReceiptService {

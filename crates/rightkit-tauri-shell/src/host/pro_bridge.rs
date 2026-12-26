@@ -328,11 +328,20 @@ impl ProBridge {
     // ---- state ------------------------------------------------------------------------
 
     fn read_state(&self) -> ProBridgeState {
+        self.try_read_state().unwrap_or_default()
+    }
+
+    /// The saved state. A missing file is the default; any other read failure is an error, so
+    /// callers never act on, or overwrite, flags they could not read.
+    fn try_read_state(&self) -> Result<ProBridgeState, String> {
         let path = &self.config.state_file;
-        if !path.exists() {
-            return ProBridgeState::default();
-        }
-        let bytes = std::fs::read(path).unwrap_or_default();
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ProBridgeState::default());
+            }
+            Err(err) => return Err(format!("read pro bridge state: {err}")),
+        };
         let mut state: ProBridgeState = serde_json::from_slice(&bytes).unwrap_or_default();
         if !state.migrated && has_own_resolution_flag(&bytes) {
             // Written by an app that split the flags before `migrated` existed: both are the user's.
@@ -345,7 +354,7 @@ impl ProBridge {
             state.migrated = true;
             let _ = self.write_state(&state);
         }
-        state
+        Ok(state)
     }
 
     fn write_state(&self, state: &ProBridgeState) -> Result<(), String> {
@@ -366,7 +375,7 @@ impl ProBridge {
             .state_lock
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let mut state = self.read_state();
+        let mut state = self.try_read_state()?;
         f(&mut state);
         self.write_state(&state)?;
         Ok(state)
@@ -535,10 +544,11 @@ impl ProBridge {
     /// device through it. A missing bridge, an offline backend or a rejected exchange leaves this
     /// Mac exactly as Free (or Pro) as it already was.
     fn consume_inner(&self) -> Result<(), String> {
-        if self.read_state().suppress_consumption {
-            // Suppressed ahead of a deactivation (or not yet reconnected since): never consume,
-            // however many launches happen.
-            return Ok(());
+        match self.try_read_state() {
+            Ok(state) if !state.suppress_consumption => {}
+            // Suppressed ahead of a deactivation (or not yet reconnected since), or unreadable:
+            // never consume, however many launches happen.
+            _ => return Ok(()),
         }
         let read = self
             .helper()?
@@ -1191,5 +1201,44 @@ mod stand_in_tests {
             authorize_stand_in("other", "pro_bridge_status", allowed),
             Err("forbidden".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod unreadable_state_tests {
+    use super::*;
+
+    struct NoHost;
+
+    impl ProBridgeHost for NoHost {
+        fn license_client(&self) -> Option<LicenseClient> {
+            None
+        }
+        fn has_pro(&self) -> bool {
+            false
+        }
+        fn log(&self, _event: &str, _detail: &str) {}
+    }
+
+    #[test]
+    fn a_state_file_that_cannot_be_read_is_never_consumed() {
+        let dir = std::env::temp_dir().join(format!(
+            "pro-bridge-unreadable-state-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        // A directory where the state file belongs: it exists, but it cannot be read as a file.
+        let state_file = dir.join("pro-bridge-state.json");
+        std::fs::create_dir_all(&state_file).expect("state path");
+        let bridge = ProBridge::new(
+            ProBridgeConfig::new("helper", "marker", state_file.clone()),
+            Arc::new(NoHost),
+        );
+
+        assert!(!bridge.read_state().suppress_consumption);
+        assert!(bridge.try_read_state().is_err());
+        assert!(bridge.consume_inner().is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

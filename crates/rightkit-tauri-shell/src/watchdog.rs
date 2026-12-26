@@ -775,11 +775,8 @@ pub(crate) fn poll_loop(mut detector: StallDetector, deps: &LoopDeps) {
             if let Some(cb) = &deps.on_stall {
                 cb(&report);
             }
-            if let Some(emit) = &deps.emit {
-                if emit(&report).is_err() {
-                    deps.counters.emit_failures.fetch_add(1, Ordering::Relaxed);
-                }
-            }
+            // The capture starts before the emit: an emit that blocks on a deadlocked app must not
+            // stop the capture that exists for that case.
             start_capture(
                 &deps.episodes,
                 &deps.counters,
@@ -792,6 +789,11 @@ pub(crate) fn poll_loop(mut detector: StallDetector, deps: &LoopDeps) {
                 now,
                 deps.bell.beats() != seen,
             );
+            if let Some(emit) = &deps.emit {
+                if emit(&report).is_err() {
+                    deps.counters.emit_failures.fetch_add(1, Ordering::Relaxed);
+                }
+            }
         }
         let asked;
         let stopped = if detector.fired {
