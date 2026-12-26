@@ -4,7 +4,7 @@
 //
 // * The [`Summarizer`] trait consumed by [`Compactor::compact`].
 // * Two reference impls: [`StatisticalSummarizer`] (infallible count digest)
-//   and [`LlmSummarizer`] (the production LLM path).
+//   and [`LlmSummarizer`] (an LLM path; production uses `default_compaction`).
 // * The [`Compactor`] orchestrator, including its new breaker-aware compact
 //   path and the four builder methods that drive FEATURE-MATRIX rows 149 / 150:
 //

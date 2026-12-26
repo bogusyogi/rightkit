@@ -1,5 +1,6 @@
 # Changelog
 ## 0.3.0
+- Fixed: `CompactionRolloutLineage::truncate_at` cuts at the fork's own segment, so a session that compacted more than once keeps its later segments up to the fork. Not compiled.
 
 - Fixed: an application that fails on the store or the authority is not kept as a receipt, so the same proposal can be retried; applications run one at a time. Not compiled.
 - Fixed: when the guidance store cannot be re-listed after a commit, every projection reports failed instead of regenerating from pre-mutation records. Not compiled.

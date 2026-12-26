@@ -464,10 +464,25 @@ impl CompactionRolloutLineage {
     /// the method is sync. The cut is only committed after the bounds check
     /// succeeds, so a failed truncate leaves the caller's lineage intact.
     pub fn truncate_at(mut self, end: CompactionHistoryPosition) -> Result<Self, String> {
+        // Every pass of one session carries the same session id, so the fork's
+        // last included ordinal picks the segment among them. When none holds it,
+        // the first is checked, so the bounds check names what is wrong.
+        let last_ordinal = end.end_ordinal_exclusive.saturating_sub(1);
         let segment_index = self
             .segments
             .iter()
-            .position(|segment| segment.session_id == end.session_id)
+            .position(|segment| {
+                segment.session_id == end.session_id
+                    && last_ordinal >= segment.start_ordinal()
+                    && segment
+                        .end_ordinal()
+                        .is_none_or(|end_ordinal| last_ordinal < end_ordinal)
+            })
+            .or_else(|| {
+                self.segments
+                    .iter()
+                    .position(|segment| segment.session_id == end.session_id)
+            })
             .ok_or_else(|| "fork position is outside the source lineage".to_string())?;
         let segment = self
             .segments
@@ -1011,5 +1026,59 @@ impl WireProjection for DecayingObservationProjection {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod truncate_tests {
+    use super::*;
+
+    fn pass(session_id: &str, start_ordinal: u64) -> CompactionLineageSegment {
+        let message = |n: u64| TranscriptMessage::System {
+            id: format!("m{n}"),
+            created_at: "t".into(),
+            content: "text".into(),
+            pinned: false,
+        };
+        CompactionLineageSegment {
+            session_id: session_id.into(),
+            canonical_range: vec![message(start_ordinal), message(start_ordinal + 1)],
+            start_ordinal,
+            end: None,
+            byte_length: 100,
+        }
+    }
+
+    fn ended(mut segment: CompactionLineageSegment, at: u64) -> CompactionLineageSegment {
+        segment.end = Some(CompactionHistoryPosition {
+            session_id: segment.session_id.clone(),
+            end_ordinal_exclusive: at,
+            end_byte_offset: 100,
+        });
+        segment
+    }
+
+    fn cut(session_id: &str, at: u64) -> Result<CompactionRolloutLineage, String> {
+        let lineage = CompactionRolloutLineage {
+            segments: vec![ended(pass("s", 0), 2), pass("s", 2)],
+        };
+        lineage.truncate_at(CompactionHistoryPosition {
+            session_id: session_id.into(),
+            end_ordinal_exclusive: at,
+            end_byte_offset: 0,
+        })
+    }
+
+    #[test]
+    fn a_fork_in_a_later_pass_keeps_the_passes_before_it() {
+        assert_eq!(cut("s", 3).unwrap().materialize().len(), 3);
+        assert_eq!(cut("s", 4).unwrap().segments.len(), 2);
+        assert_eq!(cut("s", 2).unwrap().materialize().len(), 2);
+    }
+
+    #[test]
+    fn a_fork_outside_the_lineage_is_refused() {
+        assert!(cut("s", 9).is_err());
+        assert!(cut("other", 3).is_err());
     }
 }
