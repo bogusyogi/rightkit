@@ -8,6 +8,7 @@
 - **Fixed**: a run of number words that overflows stays as words instead of being written as a wrapped number. Not compiled.
 - **Fixed**: an edit whose length difference alone exceeds the 40% rewrite bound returns no suggestions before the alignment table is built. Not compiled.
 - Fixed: the word 'may' followed by a number or an ordinal word is no longer turned into a date. Not compiled. Not compiled.
+- The JSON-lines polish harness reads a value that ends in an escaped backslash correctly. Not compiled. Not compiled.
 
 ## 0.1.4
 - Add `PersistedVocabulary::check_loaded`: whether the file could be read at load, without writing. Additive. Written, not compiled.

@@ -107,9 +107,8 @@ impl VocabularyStore {
         self.entries.len() != before
     }
 
-    /// Bulk import. Dedup is checked against the entries that existed BEFORE
-    /// the batch (matching the original behavior — duplicates *within* the same
-    /// batch are not de-duplicated against each other).
+    /// Bulk import. A term is skipped when it matches an existing entry or a term
+    /// accepted earlier in the same batch (case-insensitive).
     pub fn import(&mut self, terms: Vec<String>, now_ms: i64) -> Vec<VocabularyEntry> {
         let mut added = Vec::new();
         let mut existing: HashSet<String> =

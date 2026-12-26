@@ -6,8 +6,7 @@
 //! [`deterministic_polish_with_brand`](crate::text_pipeline::deterministic_polish_with_brand) and
 //! its brand table), so the harness scores what the product emits. The field reader is the small
 //! flat-object scanner the original harness used (no JSON dependency): it finds the first
-//! `"key"` on the line and reads the next string value. Nested objects and values escaped as
-//! `\\"` at a string end are not handled.
+//! `"key"` on the line and reads the next string value. Nested objects are not handled.
 
 use std::io::{BufRead, Write};
 
@@ -87,10 +86,12 @@ pub fn json_string_field(line: &str, key: &str) -> Option<String> {
     let bytes = rest.as_bytes();
     let mut i = open;
     while i < bytes.len() {
-        if bytes[i] == b'"' && bytes[i - 1] != b'\\' {
-            return Some(json_unescape(&rest[open..i]));
+        match bytes[i] {
+            // An escape consumes the next byte, so `\\"` ends the string after one backslash.
+            b'\\' => i += 2,
+            b'"' => return Some(json_unescape(&rest[open..i])),
+            _ => i += 1,
         }
-        i += 1;
     }
     None
 }
@@ -135,4 +136,16 @@ pub fn polish_json_array(input: &str, polish: impl Fn(&str) -> String) -> Result
     let values: Vec<String> = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let polished: Vec<String> = values.iter().map(|value| polish(value)).collect();
     serde_json::to_string(&polished).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_string_field;
+
+    #[test]
+    fn a_value_ending_in_an_escaped_backslash_is_read_whole() {
+        let line = r#"{"id": "x", "text": "ends \\"}"#;
+        assert_eq!(json_string_field(line, "text"), Some("ends \\".to_string()));
+        assert_eq!(json_string_field(line, "id"), Some("x".to_string()));
+    }
 }
