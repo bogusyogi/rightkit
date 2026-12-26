@@ -73,6 +73,8 @@ export function swiftXcodebuilds(dir) {
     if (!platforms.includes(platform)) { skipped.push(platform); continue; }
     builds.push({ platform, args: ["build", "-scheme", `${name}-Package`, "-destination", `generic/platform=${platform}`, "-skipPackagePluginValidation", "CODE_SIGNING_ALLOWED=NO"] });
   }
+  // Throwaway branch, never merged: one macOS test build that goes on after an error, so every test target reports.
+  if (name === "RightKitSwift") return { builds: [{ platform: "iOS", args: ["build-for-testing", "-scheme", `${name}-Package`, "-destination", "platform=macOS", "-skipPackagePluginValidation", "-IDEBuildingContinueBuildingAfterErrors=YES", "CODE_SIGNING_ALLOWED=NO"] }], skipped: ["watchOS"] };
   return { builds, skipped };
 }
 
