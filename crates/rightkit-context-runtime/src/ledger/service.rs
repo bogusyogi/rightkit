@@ -383,7 +383,7 @@ impl LedgerService {
     /// instead of re-walking the worktree — absence means the projection was
     /// never built, which callers see as the `ledger_index_unpublished`
     /// omission rather than silently empty results.
-    fn index_published(db: &LedgerDb, root: &str) -> bool {
+    fn index_published(db: &LedgerDb, root: &str) -> Result<bool, String> {
         db.lock()
             .query_row(
                 "SELECT 1 FROM ledger_owner_roots WHERE repository_root=?1",
@@ -391,8 +391,8 @@ impl LedgerService {
                 |_| Ok(()),
             )
             .optional()
-            .unwrap_or(None)
-            .is_some()
+            .map(|row| row.is_some())
+            .map_err(|error| format!("ledger index state: {error}"))
     }
 
     fn sync_locked(
@@ -481,7 +481,7 @@ impl LedgerService {
                 literal,
                 budget,
             )?;
-            if !Self::index_published(db, &caller.root) {
+            if !Self::index_published(db, &caller.root)? {
                 result.omissions.push("ledger_index_unpublished".into());
                 result.complete = false;
             }
@@ -757,6 +757,17 @@ mod owner_tests {
             active_owner().map(|_| ()),
             Err("membrane_unavailable:retrying".to_owned())
         );
+    }
+
+    #[test]
+    fn a_failed_index_state_read_is_an_error_not_an_unpublished_index() {
+        let db = LedgerDb::open_in_memory();
+        db.lock().execute_batch(OWNER_SCHEMA).unwrap();
+        assert_eq!(LedgerService::index_published(&db, "root"), Ok(false));
+        db.lock()
+            .execute("DROP TABLE ledger_owner_roots", [])
+            .unwrap();
+        assert!(LedgerService::index_published(&db, "root").is_err());
     }
 
     #[test]

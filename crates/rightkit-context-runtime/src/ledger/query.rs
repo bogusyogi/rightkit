@@ -554,7 +554,7 @@ pub(crate) fn search(
                     }
                 }
             }
-            sources.insert(document.id.clone(), source);
+            // Only the hits leave this lane; the source is released with this pass.
             if hits.len() > MAX_POOL {
                 break;
             }

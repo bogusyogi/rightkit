@@ -2,6 +2,11 @@
 
 ## 0.2.0 (unpublished)
 
+- Fixed: a ChatGPT export whose node lists a missing child no longer panics the sync; the child is skipped. Not compiled.
+- Fixed: a conversion over the size limit reads as budget_exhausted, not as an unavailable source. Not compiled.
+- Fixed: a failed read of the owner index state is an error, not an unpublished-index omission. Not compiled.
+- Fixed: a skill document whose keywords are not a JSON array fails the catalog, instead of losing its keywords silently. Not compiled.
+- Fixed: a literal search releases each document's source after scanning it. Not compiled.
 - Uses the one set of context types; a host's candidate set is still read with extra keys dropped. Not compiled. (RightKit audit.)
 - Security, not compiled: the pushed-memory secret check takes its shapes from `rightkit_logs::secrets`. Transcripts the ledger already stored are not redacted again.
 - Additive, from a host, not compiled: `push::compress::llmlingua_assets_from_store` (feature `llmlingua-onnx`) fetches the catalogued model into the host\'s named store.

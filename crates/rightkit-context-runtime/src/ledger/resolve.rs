@@ -223,9 +223,9 @@ pub(crate) fn load_source(db: &LedgerDb, root: &str, doc_id: &str) -> Result<Sou
             [doc_id],
             |r| {
                 Ok((
-                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, Option<Vec<u8>>>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
@@ -252,6 +252,10 @@ pub(crate) fn load_source(db: &LedgerDb, root: &str, doc_id: &str) -> Result<Sou
         source_generation,
     )) = conversion
     {
+        // The query returns NULL for a column over the size limit.
+        let (Some(raw), Some(markdown)) = (raw, markdown) else {
+            return Err(ResolveError::BudgetExhausted);
+        };
         if raw.len() > MAX_SOURCE_BYTES || markdown.len() > MAX_SOURCE_BYTES {
             return Err(ResolveError::BudgetExhausted);
         }
