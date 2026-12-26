@@ -105,7 +105,105 @@
        "first_at": "2026-01-02T03:00:01.000Z",
        "last_at": "2026-01-02T03:00:01.000Z",
        "count": 1,
-       "recovered_at": "2026-01-02T03:00:11.000Z"
+       "passed_at": "2026-01-02T03:00:11.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a problem has the time of the latest pass, in whatever order they are read",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r3-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r3\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:20.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r3-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r3\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:21.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r3",
+       "start": "r3-s",
+       "end": "r3-e",
+       "at": "2026-01-02T03:00:20.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1,
+       "passed_at": "2026-01-02T03:00:21.000Z"
       }
      ]
     }
@@ -353,7 +451,7 @@
        "first_at": "2026-01-02T03:00:01.000Z",
        "last_at": "2026-01-02T03:00:01.000Z",
        "count": 1,
-       "recovered_at": "2026-01-02T03:00:11.000Z"
+       "passed_at": "2026-01-02T03:00:11.000Z"
       }
      ]
     }
@@ -1131,7 +1229,7 @@
        "first_at": "2026-01-02T03:00:01.000Z",
        "last_at": "2026-01-02T03:00:01.000Z",
        "count": 1,
-       "recovered_at": "2026-01-02T03:00:11.000Z"
+       "passed_at": "2026-01-02T03:00:11.000Z"
       }
      ]
     }

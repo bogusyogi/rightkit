@@ -56,12 +56,12 @@ type Row struct {
 	Checks   []Check  `json:"checks,omitempty"`
 
 	// Of a problem. Device is "" for the one that the reader is on.
-	Device      string `json:"device,omitempty"`
-	Signature   string `json:"signature,omitempty"`
-	FirstAt     string `json:"first_at,omitempty"`
-	LastAt      string `json:"last_at,omitempty"`
-	Count       int    `json:"count,omitempty"`
-	RecoveredAt string `json:"recovered_at,omitempty"` // it is open without one
+	Device    string `json:"device,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	FirstAt   string `json:"first_at,omitempty"`
+	LastAt    string `json:"last_at,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	PassedAt  string `json:"passed_at,omitempty"` // the latest pass after LastAt; it is open without one
 
 	// Of a hand-over.
 	To       string `json:"to,omitempty"`
@@ -222,7 +222,7 @@ func Totals(rows []Row) []string {
 			counts["run "+r.Origin+" replaced"]++
 		case r.Row == Run:
 			counts["run "+r.Origin+" "+r.Outcome]++
-		case r.Row == Problem && r.RecoveredAt == "":
+		case r.Row == Problem && r.PassedAt == "":
 			counts["problem "+r.Device+" open"]++
 		case r.Row == Problem:
 			counts["problem "+r.Device+" recovered"]++
