@@ -80,7 +80,8 @@ jobs:
     outputs:
       matrix: ${{ steps.share.outputs.matrix || steps.proof.outputs.matrix }}
       batches: ${{ steps.share.outputs.batches }}
-      width: ${{ steps.crates.outputs.width }}
+      width: ${{ steps.share.outputs.width || steps.crates.outputs.width }}
+      batch_width: ${{ steps.share.outputs.batch_width }}
     steps:
       - name: Check the inputs
         env:
@@ -256,7 +257,10 @@ jobs:
           if [ "$CHECK_ONLY" != true ] || [ "$BATCH" != true ] || [ -n "$ONLY" ]; then exit 0; fi
           shared=$(node scripts/ci/check-batches.mjs "$SYSTEM" "$WIDTH")
           jq -r '"\(.matrix.include | length) crates on machines of their own", (.batches.include[] | "machine \(.batch): \([to_entries[] | select(.key != "batch") | .value] | join(" "))")' <<< "$shared"
+          jq -r '"at once: \(.width) of their own, \(.batchWidth) shared"' <<< "$shared"
           echo "matrix=$(jq -c .matrix <<< "$shared")" >> "$GITHUB_OUTPUT"
+          echo "width=$(jq .width <<< "$shared")" >> "$GITHUB_OUTPUT"
+          echo "batch_width=$(jq .batchWidth <<< "$shared")" >> "$GITHUB_OUTPUT"
           if [ "$(jq '.batches.include | length' <<< "$shared")" != 0 ]; then echo "batches=$(jq -c .batches <<< "$shared")" >> "$GITHUB_OUTPUT"; fi
   publish:
     needs: plan
@@ -464,7 +468,7 @@ jobs:
         shell: bash
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(needs.plan.outputs.width) }}
+      max-parallel: ${{ fromJSON(needs.plan.outputs.batch_width) }}
       matrix: ${{ fromJSON(needs.plan.outputs.batches) }}
     env:
       SYSTEM: ${{ inputs.system }}

@@ -87,7 +87,7 @@ export function assertCrateOwnerDoc(doc) {
   assert.equal(check.name, "${{ matrix.name }}", "the job is named as publish-proof.mjs reads it");
   assert.equal(String(publish["timeout-minutes"]), "60");
   assert.equal(String(check["timeout-minutes"]), "60");
-  assert.deepEqual(plan.outputs, { matrix: "${{ steps.share.outputs.matrix || steps.proof.outputs.matrix }}", batches: "${{ steps.share.outputs.batches }}", width: "${{ steps.crates.outputs.width }}" });
+  assert.deepEqual(plan.outputs, { matrix: "${{ steps.share.outputs.matrix || steps.proof.outputs.matrix }}", batches: "${{ steps.share.outputs.batches }}", width: "${{ steps.share.outputs.width || steps.crates.outputs.width }}", batch_width: "${{ steps.share.outputs.batch_width }}" });
   assert.deepEqual(check.strategy, { "fail-fast": "false", "max-parallel": "${{ fromJSON(needs.plan.outputs.width) }}", matrix: "${{ fromJSON(needs.plan.outputs.matrix) }}" }, "a check's crates all run, one refusal does not stop the rest");
   assert.deepEqual(publish.strategy, { "fail-fast": "${{ needs.plan.outputs.width == '1' }}", "max-parallel": "${{ fromJSON(needs.plan.outputs.width) }}", matrix: "${{ fromJSON(needs.plan.outputs.matrix) }}" }, "one crate at a time stops at a refusal; a wider publication does not");
   assert.equal(check.concurrency, undefined, "no job has a queue: GitHub keeps one running and one waiting job per group, so the entries of a matrix would cancel each other");
@@ -224,7 +224,8 @@ export function assertCrateOwnerDoc(doc) {
   assert.equal(shared.concurrency, undefined);
   assert.equal(shared["runs-on"], RUNNER);
   assert.equal(shared.name, "check-batch (${{ matrix.batch }}, ${{ inputs.system }})", "the job is named as publish-proof.mjs reads it");
-  assert.deepEqual(shared.strategy, { ...check.strategy, matrix: "${{ fromJSON(needs.plan.outputs.batches) }}" });
+  assert.deepEqual(shared.strategy, { ...check.strategy, "max-parallel": "${{ fromJSON(needs.plan.outputs.batch_width) }}", matrix: "${{ fromJSON(needs.plan.outputs.batches) }}" }, "each job has its own part of the width");
+  for (const [output, field] of [["width", ".width"], ["batch_width", ".batchWidth"]]) assert.ok(share.run.includes(`echo "${output}=$(jq ${field} <<< "$shared")" >> "$GITHUB_OUTPUT"`), `the plan hands on ${output}`);
   assert.deepEqual(shared.defaults, check.defaults);
   assert.deepEqual(shared.env, { SYSTEM: "${{ inputs.system }}" });
   assert.doesNotMatch(JSON.stringify(shared), /secrets\.|owner-upload|continue-on-error/, "no token, no upload and no hidden result");
@@ -340,6 +341,7 @@ const mutations = [
   ["a red crate stops the crates after it on its machine", (d) => { const s = d.jobs["check-batch"].steps.at(-1); s.if = s.if.replace("!cancelled() && ", ""); }],
   ["a shared machine hides a red crate", (d) => { d.jobs["check-batch"].steps.at(-1).run += " || true"; }],
   ["a shared machine lacks a set-up step of the check job", (d) => { d.jobs["check-batch"].steps = stepsOf(d.jobs["check-batch"]).filter((s) => s.name !== APPCONTAINER); }],
+  ["a shared check takes the whole width beside the check job", (d) => { d.jobs["check-batch"].strategy["max-parallel"] = "${{ fromJSON(needs.plan.outputs.width) }}"; }],
   ["a publication shares machines", (d) => { d.jobs["check-batch"].if = "${{ needs.plan.outputs.batches != '' }}"; }],
   ["the plan does not set up node", (d) => { d.jobs.plan.steps = stepsOf(d.jobs.plan).filter((s) => !String(s.uses ?? "").startsWith("actions/setup-node@")); }],
 ];
@@ -850,6 +852,28 @@ test("share: every crate of the plan is checked exactly once, whatever the width
   }
 });
 
+test("share: the two jobs together never take more machines than the width, for every width and mix of sizes", () => {
+  const mixes = [[5, 5, 5], [1, 1, 1, 1, 40], [70, 2, 3, 2, 3, 2], [0.1, 13, 6, 5.7, 9.6, 1.2, 1.5, 2.6, 3.1], Array.from({ length: 60 }, (_, i) => (i * 7) % 23 + 0.5)];
+  for (const mix of mixes) {
+    const table = Object.fromEntries(mix.map((value, i) => [`rightkit-m${i}`, value]));
+    for (let width = 1; width <= 20; width += 1) {
+      const shared = shareMachines(Object.keys(table).map(planned), "linux", width, minutesOf(table));
+      const label = `width ${width}, ${mix.length} crates`;
+      assert.ok(shared.width >= 1, label);
+      assert.ok(shared.width + (shared.batches.include.length ? shared.batchWidth : 0) <= width, label);
+      if (shared.batches.include.length) assert.ok(shared.batchWidth >= 1, `${label}: GitHub refuses a width of 0`);
+      assert.deepEqual(all(shared), Object.keys(table).sort(), label);
+    }
+  }
+});
+
+test("share: with a width of 1 every crate has its own machine, one after another; with 2 each job has one", () => {
+  const three = ["rightkit-a", "rightkit-b", "rightkit-c"].map(planned);
+  assert.deepEqual(shareMachines(three, "linux", 1, minutesOf({})), { matrix: { include: three }, batches: { include: [] }, width: 1, batchWidth: 0 });
+  const two = shareMachines(three, "linux", 2, minutesOf({}));
+  assert.deepEqual([two.matrix.include.length, two.batches.include.length, two.width, two.batchWidth], [1, 1, 1, 1]);
+});
+
 test("share: a crate with a set-up step of its own keeps its machine", () => {
   const own = [...CHROME_RUST_CRATES, "rightkit-fsindex", "rightkit-tts", "rightkit-tts-qwen"];
   for (const crate of own) assert.equal(needsOwnMachine(crate), true, crate);
@@ -862,12 +886,12 @@ test("share: one crate always stays on a machine of its own: GitHub refuses the 
   const shared = shareMachines(["rightkit-a", "rightkit-b", "rightkit-c"].map(planned), "linux", 20, minutesOf({ "rightkit-a": 1, "rightkit-b": 3, "rightkit-c": 2 }));
   assert.deepEqual(shared.matrix.include, [planned("rightkit-b")], "the longest one");
   assert.deepEqual(shared.batches.include, [{ batch: 1, c1: "rightkit-c", c2: "rightkit-a" }]);
-  assert.deepEqual(shareMachines([planned("rightkit-a")], "linux", 20, minutesOf({})), { matrix: { include: [planned("rightkit-a")] }, batches: { include: [] } });
+  assert.deepEqual(shareMachines([planned("rightkit-a")], "linux", 20, minutesOf({})), { matrix: { include: [planned("rightkit-a")] }, batches: { include: [] }, width: 20, batchWidth: 0 });
 });
 
 test("share: a machine is not filled past forty minutes, and a longer crate has one of its own", () => {
   const table = { "rightkit-a": 70, "rightkit-b": 55, "rightkit-c": 25, "rightkit-d": 20, "rightkit-e": 15 };
-  const shared = shareMachines(Object.keys(table).map(planned), "linux", 1, minutesOf(table));
+  const shared = shareMachines(Object.keys(table).map(planned), "linux", 2, minutesOf(table));
   assert.deepEqual(shared.matrix.include.map((one) => one.crate), ["rightkit-a", "rightkit-b", "rightkit-d"]);
   assert.deepEqual(machinesOf(shared), [["rightkit-c", "rightkit-e"]]);
 });
