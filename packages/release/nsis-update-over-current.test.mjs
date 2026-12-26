@@ -45,7 +45,7 @@ function put(folder, rel, content) {
 const text = (folder, rel) => fs.readFileSync(at(folder, rel), "utf8");
 function compile(nsi, script) {
   fs.writeFileSync(nsi, `\uFEFF${script}`);
-  const made = spawnSync(makensis, ["/V2", nsi], { encoding: "utf8" });
+  const made = spawnSync(makensis, ["/V2", nsi], { encoding: "utf8", windowsHide: true });
   assert.equal(made.status, 0, `${made.stdout}\n${made.stderr}`);
 }
 
@@ -105,8 +105,37 @@ function build(root, app, { version = 1, files, fail, defines = [], required, do
   return installer;
 }
 
-const run = (exe, args) => spawnSync(exe, args, { windowsVerbatimArguments: true, stdio: "ignore", timeout: 150000 }).status;
+const run = (exe, args) => spawnSync(exe, args, { windowsHide: true, windowsVerbatimArguments: true, stdio: "ignore", timeout: 150000 }).status;
 const install = (installer, target) => run(installer, ["/S", `/D=${target}`]);
+
+// Use a unique absent identity & invalid bytes. Windows must reject the Add and return its HRESULT.
+// A truncated inline PowerShell command exits with a parser error (1), before it ever calls AppX.
+test("sparse identity reaches AppX on long paths and returns the registration failure", options, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-sparse-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 }));
+  const name = `RkTest.${path.basename(root)}`;
+  const target = path.join(root, "apps & data $1", "a".repeat(95));
+  const hooks = fileURLToPath(new URL("./templates/nsis-sparse-identity.nsh", import.meta.url));
+  const installer = path.join(root, "setup.exe");
+  for (const logo of ["StoreLogo", "Square150x150Logo", "Square44x44Logo", "Square44x44Logo.targetsize-48_altform-unplated"]) {
+    put(target, `Assets\\Test${logo}.png`, "logo");
+  }
+  put(target, "Identity.msix", "invalid test package");
+  compile(path.join(root, "setup.nsi"), [
+    "Unicode true", "RequestExecutionLevel user", "SilentInstall silent", "Var PassiveMode",
+    `!include "${hooks}"`, `OutFile "${installer}"`, "Section",
+    '  StrCpy $0 "skipped"',
+    `  !insertmacro RK_REGISTER_SPARSE_IDENTITY "Test" "Identity.msix" "${name}" "rk-test,rk-test-helper" "failure $0" "failed"`,
+    '  FileOpen $1 "$INSTDIR\\result" w', '  FileWrite $1 "$0,"',
+    `  !insertmacro RK_REMOVE_SPARSE_IDENTITY "Test" "${name}"`,
+    '  FileWrite $1 "$0"', '  FileClose $1', "SectionEnd", "",
+  ].join("\n"));
+  assert.equal(install(installer, target), 0);
+  const [add, remove] = text(target, "result").split(",");
+  assert.match(add, /^-?\d+$/);
+  assert.ok((Number(add) >>> 0) >= 0x80000000, `expected an AppX HRESULT, got ${add}`);
+  assert.equal(remove, "0", "uninstalling an absent identity succeeds");
+});
 // A copy run from elsewhere with _?= finishes before it returns.
 function uninstall(root, target) {
   const copy = path.join(root, "un.exe");
