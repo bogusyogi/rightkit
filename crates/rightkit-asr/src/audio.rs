@@ -142,7 +142,7 @@ pub enum AudioSource {
 /// Read a WAV file into interleaved `f32` samples in `[-1, 1]` plus its
 /// [`WavSpec`] (sample rate, channel count, format).
 ///
-/// Accepts 16-bit integer PCM and 32-bit float WAV; other formats are an
+/// Accepts 16, 24 and 32-bit integer PCM and 32-bit float WAV; other formats are an
 /// `Error::Audio`. Nothing is resampled or downmixed: for Whisper input use
 /// [`load_wav_mono_16k`](crate::load_wav_mono_16k), which also requires 16 kHz
 /// and averages channels to mono. This is the function [`AudioSource::Wav`] uses.
@@ -155,11 +155,21 @@ pub fn load_audio<P: AsRef<Path>>(path: P) -> Result<(Vec<f32>, WavSpec)> {
             .samples::<f32>()
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|e| Error::Audio(format!("Failed to read float samples: {e}")))?,
-        hound::SampleFormat::Int => reader
-            .samples::<i16>()
-            .map(|s| s.map(|s| s as f32 / 32768.0))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|e| Error::Audio(format!("Failed to read int samples: {e}")))?,
+        hound::SampleFormat::Int => {
+            if !matches!(spec.bits_per_sample, 16 | 24 | 32) {
+                return Err(Error::Audio(format!(
+                    "Unsupported integer WAV bit depth: {}",
+                    spec.bits_per_sample
+                )));
+            }
+            // Same scaling as `load_wav_mono_16k_head`: samples come back in the file's bit range.
+            let scale = (1i64 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .samples::<i32>()
+                .map(|s| s.map(|v| v as f32 / scale))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| Error::Audio(format!("Failed to read int samples: {e}")))?
+        }
     };
 
     Ok((samples, spec))
@@ -495,6 +505,18 @@ mod tests {
         w.finalize().unwrap();
         let v = load_wav_mono_16k_head(&path, Duration::from_secs(1)).unwrap();
         assert_eq!(v, vec![0.25, -0.5]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn load_audio_reads_24_bit_pcm_like_the_head_loader() {
+        let path = temp_wav("audio24");
+        let mut w = WavWriter::create(&path, wav_spec(1, 16_000, 24, SampleFormat::Int)).unwrap();
+        w.write_sample(4_194_304i32).unwrap(); // 2^22 = half of 2^23
+        w.finalize().unwrap();
+        let (samples, spec) = load_audio(&path).unwrap();
+        assert_eq!(spec.bits_per_sample, 24);
+        assert_eq!(samples, vec![0.5]);
         let _ = std::fs::remove_file(&path);
     }
 

@@ -29,6 +29,7 @@ version is `0.x`, a minor bump may carry breaking changes.
 - The keyword trace keeps its rolling step buffer in linear time. Not compiled.
 - A window whose tokens do not match its text drops only its own timings; earlier windows keep theirs. Not compiled.
 - The Parakeet CTC loader refuses a config.json whose vocab_size or pad_token_id differs from the built-in values. Not compiled.
+- Transcribing a file accepts 24-bit integer WAV files. Not compiled. Not compiled.
 
 ## 0.6.0
 
