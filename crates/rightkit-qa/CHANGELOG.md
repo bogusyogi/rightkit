@@ -2,6 +2,7 @@
 
 ## 0.11.1
 
+- Added: `command_args::parse_object` refuses argument text that is not a JSON object; `parse` is unchanged. Not compiled.
 - Fix: a `tauri.conf.json` that does not parse is a contract issue, not a silent pass. Not compiled.
 - Fix: a pass whose evidence bundle cannot be written is recorded as a failure. Not compiled.
 - Fix: a committed scenario edited in the work tree is not committed; its bytes must hash to HEAD. Not compiled.
