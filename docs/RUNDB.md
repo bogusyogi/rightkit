@@ -51,6 +51,12 @@ A `Store` must be one that the product can fill again from its sources, because 
 
 Files beside `<name>.db`: `<name>.lock`, `<name>.intent.json`, `<name>.restored`, `<name>.snapshots/`, `<name>.quarantine/`.
 
+## Do two readers agree
+
+`rundb/parity` compares two readers of the same records, for example a product's own database and another product's store. A reader writes down what it holds as rows, one JSON object a line: every run with its two event ids, every problem of a device, every hand-over, every conflict and every line it could not read. `Compare` matches rows by their ids. Equal totals prove nothing.
+
+`rundb/parity/cases.json` holds the journals and the rows that every reader must give, for a reader in any language. A step adds its text to a file of the journal, or takes the file's place. The origin `here` is of the device that the reader is on, `devices` names the device of others, and an origin that is not named is a device of its own. A reader in Go passes itself to `paritytest.Run`, which also reads again, reads after a crash before the commit, and reads from nothing. Free text of a failure is not in a row; the problem has its signature.
+
 ## A product's part
 
 It brings a schema and its version, `Upgrade` once there is a second version, `Fill`, and its queries. It passes a `storetest.Subject` to `storetest.Run` in its own tests: the suite names each synthetic input, writes it for a journal, and says what the product's tables must then count. A process has one session of a database open at a time. It pins this module by commit, and prints `rundb.Version`. A change here goes into every product before any of them is released with it.

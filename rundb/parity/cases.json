@@ -1,0 +1,1357 @@
+{
+ "format": 1,
+ "cases": [
+  {
+   "name": "a retry that passes leaves the failure, and marks its problem recovered",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1
+      }
+     ]
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1,
+       "recovered_at": "2026-01-02T03:00:11.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a retry that fails again is another run of the same problem",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:11.000Z",
+       "count": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a problem that comes back after a pass is open again",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r3-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r3\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:20.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r3-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r3\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:21.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r3",
+       "start": "r3-s",
+       "end": "r3-e",
+       "at": "2026-01-02T03:00:20.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:21.000Z",
+       "count": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a pass that is read before the older failure still recovers it",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1,
+       "recovered_at": "2026-01-02T03:00:11.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "folders and numbers do not make another problem",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no file /work/one/two.go at line 12\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no file /other/two.go at line 340\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no file two.go at line #",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:11.000Z",
+       "count": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a run without an end is unknown, on this device and on another",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "unknown"
+      },
+      {
+       "row": "run",
+       "origin": "far-1",
+       "run": "r2",
+       "start": "r2-s",
+       "at": "2026-01-02T03:00:01.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "unknown"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "an end without its start keeps what the end says",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:01.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "an end that comes before its start is one run",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "the same record twice is one record",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "another record with a known id is set aside, and the first one stands",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1
+      },
+      {
+       "row": "conflict",
+       "event": "r1-e",
+       "digest": "ea78f6459dda9557bb383a67420e8290"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a record that is still being written is no end",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:02.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:03.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "at": "2026-01-02T03:00:02.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "unknown"
+      }
+     ]
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:02.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a record that was cut off is lost alone, and shown",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:02.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:03.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "unknown"
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:02.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      },
+      {
+       "row": "unread",
+       "file": "2026-01-02/s.ndjson",
+       "offset": 286,
+       "why": "torn"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a record of a newer version is shown and not read",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":2,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "unknown"
+      },
+      {
+       "row": "unread",
+       "file": "2026-01-02/s.ndjson",
+       "offset": 286,
+       "why": "newer"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "another file in the place of the one before adds to what was read",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "replace": true,
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a pass on this device leaves another device's problem open",
+   "devices": {
+    "far-1": "far"
+   },
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/t.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "far-1",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "far",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "another device's problem that arrives after this device's pass is open",
+   "devices": {
+    "far-1": "far"
+   },
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/t.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "far-1",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "far",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "another device's pass leaves this device's problem open",
+   "devices": {
+    "far-1": "far"
+   },
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/t.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "far-1",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "two home folders of one device are one device",
+   "devices": {
+    "far-1": "far",
+    "far-2": "far"
+   },
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"fail\",\"says\":\"no such table: turns\"}]},\"outcome\":\"fail\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/t.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-2\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:10.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-2\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:11.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\",\"steps\":[{\"name\":\"gate\",\"ms\":3,\"outcome\":\"pass\"}]},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "far-1",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "fail",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "run",
+       "origin": "far-2",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:10.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "checks": [
+        {
+         "name": "gate",
+         "ms": 3,
+         "outcome": "pass",
+         "decision": "none"
+        }
+       ]
+      },
+      {
+       "row": "problem",
+       "device": "far",
+       "repo": "example.com/a/b",
+       "name": "gate",
+       "signature": "gate: no such table: turns",
+       "first_at": "2026-01-02T03:00:01.000Z",
+       "last_at": "2026-01-02T03:00:01.000Z",
+       "count": 1,
+       "recovered_at": "2026-01-02T03:00:11.000Z"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "one run id on two devices is two runs",
+   "devices": {
+    "far-1": "far"
+   },
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n"
+    },
+    {
+     "file": "2026-01-02/t.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"x-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:05.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"far-1\",\"event_id\":\"x-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:06.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"fail\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      },
+      {
+       "row": "run",
+       "origin": "far-1",
+       "run": "r1",
+       "start": "x-s",
+       "end": "x-e",
+       "at": "2026-01-02T03:00:05.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "fail",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a call that Gate answered from its cache is linked by its exact id only",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000,\"gate_run_id\":\"01798223391753284400-0e4439\"}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r2-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r2\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "gate": "01798223391753284400-0e4439"
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r2",
+       "start": "r2-s",
+       "end": "r2-e",
+       "at": "2026-01-02T03:00:01.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "two Gate ids in one run link it to none",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"gate_run_id\":\"01798223391753284400-0e4439\"}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"r1-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"r1\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000,\"gate_run_id\":\"01798223391753284400-000000\"}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "r1",
+       "start": "r1-s",
+       "end": "r1-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a call that an older release answered is that release's run",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"h-1\",\"kind\":\"legion.hook.handed\",\"run_id\":\"p\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"to_version\":\"1.0.30\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"h-2\",\"kind\":\"legion.hook.handed-back\",\"run_id\":\"p\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:02.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"to_version\":\"1.0.30\",\"answered\":true}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"c-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"c\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"parent_run_id\":\"p\"}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"c-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"c\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:02.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000,\"parent_run_id\":\"p\"}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "c",
+       "start": "c-s",
+       "end": "c-e",
+       "at": "2026-01-02T03:00:01.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "parent": "p"
+      },
+      {
+       "row": "handover",
+       "origin": "here",
+       "run": "p",
+       "at": "2026-01-02T03:00:00.000Z",
+       "name": "stop",
+       "to": "1.0.30",
+       "answered": "yes"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a call that ran twice, because the older release gave no answer, counts once",
+   "steps": [
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"h-1\",\"kind\":\"legion.hook.handed\",\"run_id\":\"p\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"to_version\":\"1.0.30\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"h-2\",\"kind\":\"legion.hook.handed-back\",\"run_id\":\"p\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:02.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"to_version\":\"1.0.30\",\"answered\":false}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"c-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"c\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:01.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"parent_run_id\":\"p\"}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"c-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"c\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:02.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000,\"parent_run_id\":\"p\"}\n"
+    },
+    {
+     "file": "2026-01-02/s.ndjson",
+     "text": "\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"p-s\",\"kind\":\"legion.hook.started\",\"run_id\":\"p\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:00.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"}}\n\n{\"schema_version\":1,\"producer\":\"legion\",\"producer_version\":\"1.0.30\",\"origin_id\":\"here\",\"event_id\":\"p-e\",\"kind\":\"legion.hook.finished\",\"run_id\":\"p\",\"session_id\":\"s\",\"at\":\"2026-01-02T03:00:05.000Z\",\"evidence\":\"observed\",\"repo\":\"example.com/a/b\",\"data\":{\"name\":\"stop\",\"source\":\"hook\"},\"outcome\":\"pass\",\"duration_ms\":1000}\n",
+     "want": [
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "c",
+       "start": "c-s",
+       "end": "c-e",
+       "at": "2026-01-02T03:00:01.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000,
+       "parent": "p",
+       "replaced": true
+      },
+      {
+       "row": "run",
+       "origin": "here",
+       "run": "p",
+       "start": "p-s",
+       "end": "p-e",
+       "at": "2026-01-02T03:00:00.000Z",
+       "session": "s",
+       "repo": "example.com/a/b",
+       "source": "hook",
+       "name": "stop",
+       "version": "1.0.30",
+       "outcome": "pass",
+       "decision": "none",
+       "ms": 1000
+      },
+      {
+       "row": "handover",
+       "origin": "here",
+       "run": "p",
+       "at": "2026-01-02T03:00:00.000Z",
+       "name": "stop",
+       "to": "1.0.30",
+       "answered": "no"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
