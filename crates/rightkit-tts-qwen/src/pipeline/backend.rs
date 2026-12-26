@@ -340,6 +340,29 @@ impl BackendSet {
     }
 }
 
+/// Whether `backend` can run a matrix multiply, which every model graph does. `ggml` aborts the
+/// process on an operation its backend lacks (Metal on a virtual Mac), so it is asked first.
+#[cfg(any(all(feature = "metal", target_vendor = "apple"), feature = "vulkan"))]
+fn runs_mul_mat(backend: sys::ggml_backend_t) -> bool {
+    // SAFETY: the context is freed before returning and its tensors are described only, never
+    // allocated (`no_alloc`), which is all the question needs.
+    unsafe {
+        let ctx = sys::ggml_init(sys::ggml_init_params {
+            mem_size: 64 * 1024,
+            mem_buffer: std::ptr::null_mut(),
+            no_alloc: true,
+        });
+        if ctx.is_null() {
+            return false;
+        }
+        let a = sys::ggml_new_tensor_2d(ctx, sys::ggml_type_GGML_TYPE_F32, 4, 4);
+        let b = sys::ggml_new_tensor_2d(ctx, sys::ggml_type_GGML_TYPE_F32, 4, 4);
+        let supported = sys::ggml_backend_supports_op(backend, sys::ggml_mul_mat(ctx, a, b));
+        sys::ggml_free(ctx);
+        supported
+    }
+}
+
 struct OwnedBackend {
     raw: NonNull<sys::ggml_backend>,
     is_cpu: bool,
@@ -397,7 +420,16 @@ impl OwnedBackend {
             return Ok(None);
         };
 
-        Ok(Some(Self { raw, is_cpu: false }))
+        let backend = Self { raw, is_cpu: false };
+        if !runs_mul_mat(backend.as_ptr()) {
+            if require {
+                return Err(Qwen3TtsError::InvalidInput(format!(
+                    "QWEN3_TTS_BACKEND requested {label}, but device index {device_index} cannot run a matrix multiply"
+                )));
+            }
+            return Ok(None);
+        }
+        Ok(Some(backend))
     }
 
     fn as_ptr(&self) -> sys::ggml_backend_t {
