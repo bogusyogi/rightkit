@@ -885,6 +885,10 @@ pub fn open_history_blockers(
 ) -> Result<Vec<(String, String)>, AuditError> {
     let store = crate::p12_pipeline::store::FindingStore::new(root);
     let records = store.load().map_err(|error| invalid(error.to_string()))?;
+    let stored_ids: BTreeSet<String> = records
+        .iter()
+        .filter_map(|record| record.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
     let mut priors = Vec::new();
     let mut blockers = Vec::new();
     for record in &records {
@@ -920,7 +924,14 @@ pub fn open_history_blockers(
         });
         let blocks = match assessment.standing {
             Standing::Dismissed => !authorized_dismissal,
-            Standing::Superseded => false,
+            // Superseded only with a stored successor; a bare status edit still blocks.
+            Standing::Superseded => !priors.iter().any(|prior| {
+                prior.id == assessment.id
+                    && prior
+                        .superseded_by
+                        .as_ref()
+                        .is_some_and(|successor| stored_ids.contains(successor))
+            }),
             Standing::Active | Standing::LegacyResolvedUnverified => {
                 assessment.disposition != Disposition::VerifiedFixed
             }

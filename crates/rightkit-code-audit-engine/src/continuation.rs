@@ -56,6 +56,24 @@ fn hash(bytes: &[u8]) -> String {
 fn read(path: &Path) -> Result<Vec<u8>, AuditError> {
     fs::read(path).map_err(|e| invalid(format!("continuation cannot read {}: {e}", path.display())))
 }
+/// Digest of a file read through a fixed buffer, equal to `hash(&read(path))`.
+fn hash_file(path: &Path) -> Result<String, AuditError> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)
+        .map_err(|e| invalid(format!("continuation cannot read {}: {e}", path.display())))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|e| invalid(format!("continuation cannot read {}: {e}", path.display())))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
 fn json_file(path: &Path) -> Result<Value, AuditError> {
     serde_json::from_slice(&read(path)?)
         .map_err(|e| invalid(format!("invalid continuation JSON {}: {e}", path.display())))
@@ -163,7 +181,7 @@ fn collect_files(root: &Path, recipe: bool) -> Result<BTreeMap<String, String>, 
             if kind.is_dir() {
                 visit(root, &path, recipe, out)?;
             } else if kind.is_file() {
-                out.insert(name, hash(&read(&path)?));
+                out.insert(name, hash_file(&path)?);
             } else {
                 return Err(invalid("continuation refuses non-file artifact"));
             }
@@ -176,7 +194,7 @@ fn collect_files(root: &Path, recipe: bool) -> Result<BTreeMap<String, String>, 
 }
 fn require_files(root: &Path, files: &BTreeMap<String, String>) -> Result<(), AuditError> {
     for (name, digest) in files {
-        if hash(&read(&root.join(name))?) != *digest {
+        if hash_file(&root.join(name))? != *digest {
             return Err(invalid(format!(
                 "continuation immutable artifact changed: {}",
                 root.join(name).display()
@@ -1334,5 +1352,15 @@ mod tests {
             "sealed authorization retains all 10k charged tokens"
         );
         assert!(!f.child.join(STATE_FILE).exists());
+    }
+
+    #[test]
+    fn streamed_digest_matches_whole_file_digest() {
+        let path = std::env::temp_dir().join(format!("legion-cont-digest-{}", std::process::id()));
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        fs::write(&path, &bytes).unwrap();
+        let streamed = hash_file(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(streamed, hash(&bytes));
     }
 }

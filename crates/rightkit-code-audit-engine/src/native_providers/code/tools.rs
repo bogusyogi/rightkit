@@ -196,8 +196,7 @@ pub struct ToolEvidence {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Parser {
     CargoMetadata,
-    /// `true` for clippy (lint) runs.
-    CargoJson(bool),
+    CargoJson,
     Tsc,
     Eslint,
     Ruff,
@@ -359,7 +358,7 @@ fn plan_rust(root: &Path, entries: &[InventoryEntry], plan: &mut Plan) {
                 "--all-targets",
                 "--message-format=json",
             ],
-            Parser::CargoJson(false),
+            Parser::CargoJson,
             &[0, 101],
         ));
         let mut lint = command(
@@ -372,7 +371,7 @@ fn plan_rust(root: &Path, entries: &[InventoryEntry], plan: &mut Plan) {
                 "--all-targets",
                 "--message-format=json",
             ],
-            Parser::CargoJson(true),
+            Parser::CargoJson,
             &[0, 101],
         );
         lint.requires = Some("cargo-clippy");
@@ -1371,7 +1370,7 @@ async fn run_one(
         }
     }
     if output.outcome == Outcome::Ran
-        && matches!(command.parser, Parser::CargoJson(_))
+        && matches!(command.parser, Parser::CargoJson)
         && (receipt.exit_code != Some(0) || !cargo_build_succeeded(bytes))
     {
         output.outcome = Outcome::Failed(format!(
@@ -1401,7 +1400,7 @@ fn parse(parser: Parser, bytes: &[u8], exit: Option<i32>) -> Result<Vec<Diag>, S
                 Err("unparseable-metadata".into())
             }
         }
-        Parser::CargoJson(clippy) => parse_cargo(bytes, clippy),
+        Parser::CargoJson => parse_cargo(bytes),
         Parser::Tsc => parse_tsc(bytes, exit),
         Parser::Eslint => parse_eslint(bytes),
         Parser::Ruff => parse_ruff(bytes, exit),
@@ -1468,8 +1467,7 @@ fn cargo_build_succeeded(bytes: &[u8]) -> bool {
     completion == Some(true)
 }
 
-fn parse_cargo(bytes: &[u8], clippy: bool) -> Result<Vec<Diag>, String> {
-    let _ = clippy;
+fn parse_cargo(bytes: &[u8]) -> Result<Vec<Diag>, String> {
     let text = String::from_utf8_lossy(bytes);
     let mut finished = false;
     let mut out = Vec::new();
@@ -2128,7 +2126,7 @@ mod tests {
 {"reason":"compiler-message","message":{"level":"note","message":"x","code":null,"spans":[]}}
 {"reason":"build-finished","success":false}
 "#;
-        let diags = parse_cargo(stdout, false).unwrap();
+        let diags = parse_cargo(stdout).unwrap();
         assert_eq!(diags.len(), 2);
         assert_eq!(
             (diags[0].rule.as_str(), diags[0].severity, diags[0].line),
@@ -2138,7 +2136,7 @@ mod tests {
             (diags[1].rule.as_str(), diags[1].severity),
             ("clippy:needless_return", "warning")
         );
-        assert!(parse_cargo(b"", false).is_err());
+        assert!(parse_cargo(b"").is_err());
     }
 
     #[test]

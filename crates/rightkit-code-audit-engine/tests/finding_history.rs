@@ -510,6 +510,28 @@ mod finalization {
         assert_eq!(report.status, ReportStatus::Incomplete);
     }
 
+    #[test]
+    fn hand_edited_superseded_without_successor_still_blocks() {
+        let (root, store, id) = seeded("hand-superseded");
+        let mut report = clean_report(&root);
+        apply_history_gate(&root, &mut report).unwrap();
+        assert!(report
+            .gaps
+            .iter()
+            .any(|gap| gap == &format!("finding-history-unresolved:{id}")));
+        let mut record = store.get(&id).unwrap().unwrap();
+        record["status"] = json!("superseded");
+        record["supersededBy"] = json!(null);
+        store.upsert(&record, None).unwrap();
+        let mut report = clean_report(&root);
+        apply_history_gate(&root, &mut report).unwrap();
+        assert_eq!(report.status, ReportStatus::Incomplete);
+        assert!(report
+            .gaps
+            .iter()
+            .any(|gap| gap == &format!("finding-history-unresolved:{id}")));
+    }
+
     fn verified_run() -> RunView {
         RunView {
             report_digest: REPORT.into(),

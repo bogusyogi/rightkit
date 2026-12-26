@@ -38,6 +38,9 @@
 - **Fixed**: key material fails closed without OS entropy, and an epoch key directory that cannot be restricted to 0700 is an error. Not compiled.
 - **Fixed**: an ingested anchor's truncated paths are not credited as examined, and a `reviewAxis` outside `spec`/`standards` is refused. Not compiled.
 - Requires `rightkit-agents` 0.4.0.
+- A finding hand-marked superseded without a successor record now still blocks the audit gate until resolved or dismissed with authority. Not compiled.
+- Budget transactions hash run artifacts through a fixed buffer instead of reading each file whole. Not compiled.
+- Apple test result bundles are hashed through a fixed buffer, so large results no longer spike memory. Not compiled.
 
 ## 0.2.1
 

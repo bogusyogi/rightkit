@@ -4,11 +4,13 @@
 //! and never promoted to ProviderResult findings.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rightkit_evidence_contracts::ProviderStatus;
 use serde_json::{json, Value};
 
 use super::common::{denominator, digest_text, line_at, source_files, ProviderInput};
+use crate::inventory::{InventoryDenominator, InventoryEntry};
 
 #[derive(Clone, Copy)]
 struct Rule {
@@ -442,10 +444,25 @@ fn family_applies_to(family: &str, path: &str) -> bool {
     allowed.contains(&ext.as_str())
 }
 
+/// Compiles each pattern once per process; patterns are fixed literals.
+fn compiled(pattern: &'static str) -> Option<Arc<regex::Regex>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<&'static str, Arc<regex::Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(found) = guard.get(pattern) {
+        return Some(found.clone());
+    }
+    let regex = Arc::new(regex::Regex::new(pattern).ok()?);
+    guard.insert(pattern, regex.clone());
+    Some(regex)
+}
+
 fn find_rule_match(rule: Rule, text: &str) -> Option<usize> {
-    let regex = regex::Regex::new(rule.pattern).ok()?;
+    let regex = compiled(rule.pattern)?;
     if rule.id == "nest-validation-missing-transform" {
-        let transform = regex::Regex::new(r"transform\s*:\s*true").ok()?;
+        let transform = compiled(r"transform\s*:\s*true")?;
         for found in regex.find_iter(text) {
             let tail = text.get(found.end()..)?;
             let transform_in_window = transform
@@ -458,8 +475,7 @@ fn find_rule_match(rule: Rule, text: &str) -> Option<usize> {
         return None;
     }
     if rule.id == "go-http-no-timeouts" {
-        let timeout =
-            regex::Regex::new(r"ReadHeaderTimeout|ReadTimeout|WriteTimeout|IdleTimeout").ok()?;
+        let timeout = compiled(r"ReadHeaderTimeout|ReadTimeout|WriteTimeout|IdleTimeout")?;
         for found in regex.find_iter(text) {
             let tail = text.get(found.end()..)?;
             let timeout_in_window = timeout
@@ -477,6 +493,16 @@ fn find_rule_match(rule: Rule, text: &str) -> Option<usize> {
 pub fn run_framework_suite(input: &ProviderInput<'_>) -> Result<Value, crate::error::AuditError> {
     let selected = denominator(input)?;
     let (files, unreadable) = source_files(input, &selected);
+    Ok(framework_analysis(input, &selected, &files, &unreadable))
+}
+
+/// The framework suite over files already read for `selected`.
+fn framework_analysis(
+    input: &ProviderInput<'_>,
+    selected: &InventoryDenominator,
+    files: &[(InventoryEntry, String)],
+    unreadable: &[String],
+) -> Value {
     // Dependencies are recorded on manifests, not on the source files the
     // selector returns; derive (family, manifest directory) scopes from the
     // whole inventory so source files can be attributed to a family.
@@ -490,7 +516,7 @@ pub fn run_framework_suite(input: &ProviderInput<'_>) -> Result<Value, crate::er
         }
     }
     let mut grouped: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for (entry, text) in &files {
+    for (entry, text) in files {
         let mut matched: BTreeSet<&'static str> = BTreeSet::new();
         for dependency in &entry.dependencies {
             if let Some(family) = family_name(dependency) {
@@ -553,7 +579,7 @@ pub fn run_framework_suite(input: &ProviderInput<'_>) -> Result<Value, crate::er
         gap_items.push(json!({"kind": kind}));
         families.push(json!({"status":"unproven","complete":false,"coverageGaps":[{"kind":kind}]}));
     }
-    Ok(json!({"results":families,"candidates":candidates,"coverageGaps":gap_items}))
+    json!({"results":families,"candidates":candidates,"coverageGaps":gap_items})
 }
 
 pub fn execute(
@@ -561,7 +587,7 @@ pub fn execute(
 ) -> Result<rightkit_evidence_contracts::ProviderResult, crate::error::AuditError> {
     let selected = denominator(input)?;
     let (files, mut gaps) = source_files(input, &selected);
-    let analysis = run_framework_suite(input)?;
+    let analysis = framework_analysis(input, &selected, &files, &gaps);
     if selected.entries.is_empty() {
         gaps.push("framework-denominator-zero".into());
     }

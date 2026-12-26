@@ -66,6 +66,24 @@ fn sha256_bytes(bytes: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
+/// Digest and byte length of a file, streamed through a fixed buffer.
+fn digest_file(path: &Path) -> std::io::Result<(String, usize)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut length = 0usize;
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+        length += count;
+    }
+    Ok((format!("sha256:{}", hex::encode(hasher.finalize())), length))
+}
+
 pub struct OwnedXcodeBridge {
     tool: Arc<dyn ExternalProjectTool>,
     owner: Arc<OwnerRequestContext>,
@@ -284,17 +302,14 @@ impl OwnedXcodeBridge {
                     if files.len() >= MAX_BUNDLE_FILES || total > MAX_BUNDLE_BYTES {
                         return Err(gap("xcresult-too-large", "bundle exceeds retention bound"));
                     }
-                    let bytes = std::fs::read(entry.path())
+                    let (digest, length) = digest_file(&entry.path())
                         .map_err(|error| gap("xcresult-unreadable", error.to_string()))?;
                     let relative = entry
                         .path()
                         .strip_prefix(bundle)
                         .map(|p| p.to_string_lossy().into_owned())
                         .map_err(|_| gap("xcresult-unreadable", "path escapes bundle"))?;
-                    files.insert(
-                        relative,
-                        json!({"digest": sha256_bytes(&bytes), "bytes": bytes.len()}),
-                    );
+                    files.insert(relative, json!({"digest": digest, "bytes": length}));
                 }
             }
         }
