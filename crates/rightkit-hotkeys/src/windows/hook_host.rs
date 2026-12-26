@@ -1,4 +1,4 @@
-//! What a host of the [`hub`](super::hub) keeps around its handlers: calls refused from inside a
+//! What a host of the `hub` keeps around its handlers: calls refused from inside a
 //! hook, handlers installed only while a feature needs them, the report of a reinstall, and a
 //! group of global shortcuts with the list another program holds.
 

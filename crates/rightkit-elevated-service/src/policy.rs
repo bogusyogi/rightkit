@@ -416,10 +416,8 @@ pub enum LookUp {
 
 impl LookUp {
     pub fn act(self) -> Result<Option<AsCaller>, Refusal> {
-        let pipe = match self {
-            LookUp::Pipe(pipe) => pipe,
-            #[cfg(test)]
-            LookUp::Oneself => return Ok(None),
+        let Some(pipe) = self.pipe() else {
+            return Ok(None);
         };
         // SAFETY: a handle that is not the connected server end of a pipe this thread has read from makes the call
         // fail, which is refused.
@@ -437,6 +435,15 @@ impl LookUp {
             ));
         }
         Ok(Some(caller))
+    }
+
+    /// The pipe to impersonate over; none for a test that looks up as itself.
+    fn pipe(self) -> Option<isize> {
+        match self {
+            LookUp::Pipe(pipe) => Some(pipe),
+            #[cfg(test)]
+            LookUp::Oneself => None,
+        }
     }
 }
 
