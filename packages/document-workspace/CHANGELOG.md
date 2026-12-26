@@ -2,6 +2,7 @@
 
 ## 0.4.2
 
+- Fixed: catch rejected `explorerWatchDir` / `explorerUnwatchDir` promises when restoring persisted expanded sidebar folders that no longer exist on disk, preventing `unhandledrejection` page errors.
 - Fixed: formatting tables replaced the document with the formatted text from before the formatter had loaded, losing what was typed meanwhile.
 - Fixed, **not built or tested**: after Save As, text typed during the write has a recovery draft under the new file.
 - Fixed: a PDF edit refused as a missing or unreadable file has the codes `file_not_found` and `file_not_readable`. Not compiled.

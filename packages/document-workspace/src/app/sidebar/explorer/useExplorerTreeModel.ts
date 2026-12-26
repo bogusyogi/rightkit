@@ -133,12 +133,14 @@ export function useExplorerTree(wantedPath: string | null = null): ExplorerTreeA
   const watch = useCallback((path: string) => {
     if (watchedRef.current.has(path)) return;
     watchedRef.current.add(path);
-    void explorerWatchDir(path);
+    void explorerWatchDir(path).catch(() => {
+      watchedRef.current.delete(path);
+    });
   }, []);
 
   const unwatch = useCallback((path: string) => {
     if (!watchedRef.current.delete(path)) return;
-    void explorerUnwatchDir(path);
+    void explorerUnwatchDir(path).catch(() => {});
   }, []);
 
   const expandDir = useCallback(
@@ -198,7 +200,7 @@ export function useExplorerTree(wantedPath: string | null = null): ExplorerTreeA
     return () => {
       live = false;
       un?.();
-      for (const w of watchedRef.current) void explorerUnwatchDir(w);
+      for (const w of watchedRef.current) void explorerUnwatchDir(w).catch(() => {});
       watchedRef.current.clear();
     };
   }, [fetchDir]);
