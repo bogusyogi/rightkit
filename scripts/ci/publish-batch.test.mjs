@@ -5,7 +5,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
-import { knownRed, MAX_CRATES, main, NEW_NAME_RULE, parseManifest, planBatches } from "./publish-batch.mjs";
+import { apiClient } from "./owner-upload.mjs";
+import { compareVersions, knownRed, liveNow, MAX_CRATES, main, NEW_NAME_RULE, newestSatisfying, parseManifest, planBatches } from "./publish-batch.mjs";
 import { crateIndexPath } from "./publish.mjs";
 
 const made = [];
@@ -493,13 +494,194 @@ test("--one-run reaches the plan: six new names are refused with the flag, and a
   const { dir, sha } = repo(files);
   await registry({}, async (indexBase) => {
     const refused = [];
-    assert.equal(await main(["--one-run", sha, ...names], { root: dir, indexBase, out: () => {}, err: (text) => refused.push(text) }), 1);
+    assert.equal(await main(["--one-run", sha, ...names], { root: dir, indexBase, fetchImpl: apiOffline(), out: () => {}, err: (text) => refused.push(text) }), 1);
     assert.match(refused.join(""), /6 new crate names/, "the flag makes the run one batch, which takes five new names");
     const printed = [];
-    assert.equal(await main([sha, ...names], { root: dir, indexBase, out: (text) => printed.push(text), err: () => {} }), 0);
+    assert.equal(await main([sha, ...names], { root: dir, indexBase, fetchImpl: apiOffline(), out: (text) => printed.push(text), err: () => {} }), 0);
     const answer = JSON.parse(printed.join(""));
     assert.equal(answer.batches.length, 2, "without the flag, five names wait for nothing and the sixth waits");
     assert.deepEqual(answer.waits, [0, 10], "the command reads the registry's rule by default, so it says when each batch may start");
     assert.equal(answer.rule, NEW_NAME_RULE);
   });
+});
+
+// A stand-in for the registry's index (a CDN copy) and its version API, in memory. index[name] is what the index lists once fresh;
+// indexStale[name] = n makes its first n reads list nothing (Infinity: it is never fresh). api[name] is what the API lists, as
+// [{ num, yanked }]; a name it does not hold is a 404; apiDown answers every API call with 500. It counts the reads and records the
+// User-Agent of each API call.
+const INDEX = "https://index.crates.io";
+const API = "https://crates.io/api/v1/crates/";
+function standIn({ index = {}, indexStale = {}, api = {}, apiDown = false } = {}) {
+  const reads = { index: {}, api: 0 };
+  const agents = [];
+  const fetchImpl = async (url, init = {}) => {
+    const text = String(url);
+    if (text.startsWith(API)) {
+      reads.api += 1;
+      agents.push(init.headers?.["user-agent"]);
+      if (apiDown) return new Response("oops", { status: 500 });
+      const name = text.slice(API.length);
+      if (!(name in api)) return new Response("{}", { status: 404 });
+      return new Response(JSON.stringify({ crate: { name }, versions: api[name] }), { status: 200 });
+    }
+    const name = [...new Set([...Object.keys(index), ...Object.keys(indexStale)])].find((candidate) => text === `${INDEX}/${crateIndexPath(candidate)}`);
+    if (name === undefined) return new Response("", { status: 404 });
+    reads.index[name] = (reads.index[name] ?? 0) + 1;
+    const stale = reads.index[name] <= (indexStale[name] ?? 0);
+    const rows = stale ? [] : (index[name] ?? []);
+    return new Response(rows.map((row) => `${JSON.stringify({ name, vers: row.vers, yanked: row.yanked ?? false, cksum: "0".repeat(64) })}\n`).join(""), { status: 200 });
+  };
+  return { fetchImpl, reads, agents };
+}
+
+/** A clock for the tests: sleep advances it and records the pause; nothing is really waited. */
+function clock() {
+  let t = 0;
+  const sleeps = [];
+  return { sleeps, now: () => t, sleep: async (ms) => { sleeps.push(ms); t += ms; } };
+}
+
+/** The fetch of a command under test: the registry's API answers 500 (no network is used), and the local index answers as it does. */
+function apiOffline() {
+  const down = standIn({ apiDown: true }).fetchImpl;
+  return (url, init) => (String(url).startsWith(API) ? down(url, init) : fetch(url, init));
+}
+
+/** The API client of a test: its own pauses are kept apart from the waits under test. */
+const quietApi = (s) => apiClient({ fetchImpl: s.fetchImpl, wait: async () => {}, now: () => 0 });
+
+const DEP_B = dep("b", "^1");
+
+test("a need the API lists as live is accepted by the plan while the index does not list it yet", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const s = standIn({ api: { b: [{ num: "1.0.0", yanked: false }] }, index: { b: [] } });
+  assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["a"], indexBase: INDEX, fetchImpl: s.fetchImpl, api: quietApi(s) }), { batches: [["a"]] });
+  assert.ok(s.reads.api >= 1, "the API is asked for the need");
+});
+
+test("the plan refuses a need no live version satisfies, from the API, and reads no index for it", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const notHeld = standIn({ api: {}, index: { b: [{ vers: "1.0.0" }] } });
+  await assert.rejects(planBatches({ root: dir, commit: sha, names: ["a"], indexBase: INDEX, fetchImpl: notHeld.fetchImpl, api: quietApi(notHeld) }), (error) => /a needs b \^1, and no live version of b satisfies it/.test(error.message));
+  assert.equal(notHeld.reads.index.b, undefined, "a name the API holds no version of is not read from the index");
+  const old = standIn({ api: { b: [{ num: "0.9.0", yanked: false }] } });
+  await assert.rejects(planBatches({ root: dir, commit: sha, names: ["a"], indexBase: INDEX, fetchImpl: old.fetchImpl, api: quietApi(old) }), (error) => /no live version of b satisfies it/.test(error.message));
+});
+
+test("the index answers where the API gives none: a 500 from the API is accepted when the index lists the need, refused when it does not", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const listed = standIn({ apiDown: true, index: { b: [{ vers: "1.0.0" }] } });
+  assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["a"], indexBase: INDEX, fetchImpl: listed.fetchImpl, api: quietApi(listed) }), { batches: [["a"]] });
+  assert.ok(listed.reads.index.b >= 1, "the index answered");
+  const unlisted = standIn({ apiDown: true, index: { b: [] } });
+  await assert.rejects(planBatches({ root: dir, commit: sha, names: ["a"], indexBase: INDEX, fetchImpl: unlisted.fetchImpl, api: quietApi(unlisted) }), (error) => /no live version of b satisfies it/.test(error.message));
+});
+
+test("the API is asked at most once a second, with the User-Agent of the owner upload", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B + dep("c", "^1") + dep("d", "^1") }), ...crateFiles("b", { version: "1.0.0" }), ...crateFiles("c", { version: "1.0.0" }), ...crateFiles("d", { version: "1.0.0" }) });
+  const live = [{ num: "1.0.0", yanked: false }];
+  const s = standIn({ api: { b: live, c: live, d: live } });
+  const waits = [];
+  const api = apiClient({ fetchImpl: s.fetchImpl, wait: async (ms) => { waits.push(ms); }, now: () => 0 });
+  assert.deepEqual(await planBatches({ root: dir, commit: sha, names: ["a"], indexBase: INDEX, fetchImpl: s.fetchImpl, api }), { batches: [["a"]] });
+  assert.equal(s.reads.api, 3, "one API read per need");
+  assert.deepEqual(waits, [1000, 1000], "a second between two requests");
+  assert.ok(s.agents.every((agent) => agent === "rightkit-owner-approval"), "the User-Agent is the owner upload's");
+});
+
+/** The command with --one-run against a stand-in: its exit code and what it printed or refused. Nothing is really waited for. */
+async function oneRun({ dir, sha, s, t, lines = [], names = ["a"] }) {
+  const out = [];
+  const err = [];
+  const code = await main(["--one-run", sha, ...names], { root: dir, indexBase: INDEX, fetchImpl: s.fetchImpl, api: quietApi(s), sleep: t.sleep, now: t.now, log: (line) => lines.push(line), out: (text) => out.push(text), err: (text) => err.push(text) });
+  return { code, out: out.join(""), err: err.join("") };
+}
+
+test("the one run waits for the index before it packages: a stale index is waited for, every 15 s, said once; then the run goes on", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const s = standIn({ api: { b: [{ num: "1.0.0", yanked: false }] }, index: { b: [{ vers: "1.0.0" }] }, indexStale: { b: 3 } });
+  const t = clock();
+  const lines = [];
+  const answer = await oneRun({ dir, sha, s, t, lines });
+  assert.equal(answer.code, 0, answer.err);
+  assert.deepEqual(JSON.parse(answer.out).batches, [["a"]]);
+  assert.deepEqual(t.sleeps, [15_000, 15_000, 15_000], "one check, then three stale answers: waited 45 s");
+  assert.equal(lines.length, 1, "said once");
+  assert.match(lines[0], /a waits for the index Cargo reads to list b 1\.0\.0/);
+  assert.equal(s.reads.index.b, 4, "the index was read four times: three stale, then fresh");
+});
+
+test("the one run ends with the text to start the same line again when the index never lists the need: 10 minutes, nothing published", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const s = standIn({ api: { b: [{ num: "1.0.0", yanked: false }] }, indexStale: { b: Infinity } });
+  const t = clock();
+  const lines = [];
+  const answer = await oneRun({ dir, sha, s, t, lines });
+  assert.equal(answer.code, 1);
+  assert.match(answer.err, /a: after 10 minutes the index Cargo reads does not list b 1\.0\.0/);
+  assert.match(answer.err, /Start the same publication line again/);
+  assert.equal(answer.out, "", "no plan is printed");
+  assert.equal(t.sleeps.length, 40, "asked every 15 s for 10 minutes");
+  assert.equal(t.sleeps.every((ms) => ms === 15_000), true);
+  assert.equal(lines.length, 1, "said once");
+});
+
+test("the one run waits once for all the needs of the batch, side by side", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B + dep("c", "^1") }), ...crateFiles("b", { version: "1.0.0" }), ...crateFiles("c", { version: "1.5.0" }) });
+  const s = standIn({ api: { b: [{ num: "1.0.0", yanked: false }], c: [{ num: "1.5.0", yanked: false }] }, indexStale: { b: 2, c: 2 }, index: { b: [{ vers: "1.0.0" }], c: [{ vers: "1.5.0" }] } });
+  const t = clock();
+  const lines = [];
+  const answer = await oneRun({ dir, sha, s, t, lines });
+  assert.equal(answer.code, 0, answer.err);
+  assert.equal(lines.length, 1, "one line for both needs");
+  assert.match(lines[0], /list b 1\.0\.0, c 1\.5\.0/);
+  assert.deepEqual(t.sleeps, [15_000, 15_000], "both are listed after two stale answers, so one wait, not one each");
+});
+
+test("a need that is really not live is refused at once in the one run, with no pause and no index read for it", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  for (const api of [{}, { b: [{ num: "0.9.0", yanked: false }] }, { b: [{ num: "1.0.0", yanked: true }] }]) {
+    const s = standIn({ api, index: { b: [{ vers: "1.0.0" }] } });
+    const t = clock();
+    const answer = await oneRun({ dir, sha, s, t });
+    assert.equal(answer.code, 1);
+    assert.match(answer.err, /a needs b \^1, and no live version of b satisfies it/);
+    assert.deepEqual(t.sleeps, [], "no pause");
+    assert.equal(s.reads.index.b, undefined, "the index is not asked");
+  }
+});
+
+test("a need the API lists and the index already lists: the one run goes on with no pause", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const s = standIn({ apiDown: true, index: { b: [{ vers: "1.0.0" }] } });
+  const t = clock();
+  const answer = await oneRun({ dir, sha, s, t });
+  assert.equal(answer.code, 0, answer.err);
+  assert.deepEqual(t.sleeps, []);
+});
+
+test("without --one-run nothing waits: a plan with a stale index answers at once", async () => {
+  const { dir, sha } = repo({ ...base, ...crateFiles("a", { deps: DEP_B }), ...crateFiles("b", { version: "1.0.0" }) });
+  const s = standIn({ api: { b: [{ num: "1.0.0", yanked: false }] }, index: { b: [{ vers: "1.0.0" }] }, indexStale: { b: Infinity } });
+  const t = clock();
+  const out = [];
+  const code = await main([sha, "a"], { root: dir, indexBase: INDEX, fetchImpl: s.fetchImpl, api: quietApi(s), sleep: t.sleep, now: t.now, log: () => assert.fail("nothing to say"), out: (text) => out.push(text), err: () => {} });
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(out.join("")).batches, [["a"]]);
+  assert.deepEqual(t.sleeps, []);
+});
+
+test("the versions order is semver: numbers first, a pre-release before its release, the newest satisfying the need", () => {
+  assert.equal(compareVersions("1.10.0", "1.9.0") > 0, true);
+  assert.equal(compareVersions("1.0.0-rc.1", "1.0.0") < 0, true);
+  assert.equal(compareVersions("1.2.3", "1.2.3"), 0);
+  assert.equal(newestSatisfying(["1.9.0", "1.10.0", "2.0.0", "1.2.0"], "^1"), "1.10.0");
+  assert.equal(newestSatisfying(["2.0.0"], "^1"), null);
+});
+
+test("liveNow reads the API's live versions; a 404 from the API is its answer, no versions, and the index is not asked", async () => {
+  const s = standIn({ api: { p: [{ num: "1.0.0", yanked: false }, { num: "1.1.0", yanked: true }] }, index: { q: [{ vers: "2.0.0" }] } });
+  assert.deepEqual(await liveNow({ name: "p", api: quietApi(s), indexBase: INDEX, fetchImpl: s.fetchImpl }), ["1.0.0"]);
+  assert.deepEqual(await liveNow({ name: "q", api: quietApi(s), indexBase: INDEX, fetchImpl: s.fetchImpl }), []);
+  assert.equal(s.reads.index.q, undefined, "the index is asked only where the API gives no answer");
 });

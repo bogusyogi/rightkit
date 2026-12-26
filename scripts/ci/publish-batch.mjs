@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { crateIndexPath, satisfies } from "./publish.mjs";
+import { apiClient, crateVersions } from "./owner-upload.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const MAX_CRATES = 256;
@@ -177,8 +178,43 @@ export async function liveVersions(name, indexBase, fetchImpl) {
   return (await response.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.yanked !== true).map((row) => row.vers);
 }
 
+/**
+ * What the registry lists for `name` as live (not yanked): the version API's answer when it gives one (`api` is its client, null
+ * when there is none); the index's answer where the API gives none, a failure included.
+ */
+export async function liveNow({ name, api = null, indexBase, fetchImpl }) {
+  if (api !== null) {
+    try {
+      return (await crateVersions(name, api)).filter((version) => !version.yanked).map((version) => version.num);
+    } catch {
+      // no answer from the API: the index answers instead
+    }
+  }
+  return liveVersions(name, indexBase, fetchImpl);
+}
 function matches(version, req) {
   try { return satisfies(version, req, "cargo"); } catch { return false; }
+}
+/** Semver order for the versions crates.io lists: numbers first, a pre-release before its release; a pre-release is ordered as text. */
+export function compareVersions(a, b) {
+  const split = (version) => {
+    const dash = version.indexOf("-");
+    return { nums: (dash < 0 ? version : version.slice(0, dash)).split(".").map(Number), pre: dash < 0 ? null : version.slice(dash + 1) };
+  };
+  const x = split(a);
+  const y = split(b);
+  for (let i = 0; i < 3; i += 1) {
+    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  if (x.pre === y.pre) return 0;
+  if (x.pre === null) return 1;
+  if (y.pre === null) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+/** The newest of `versions` that satisfies `req`, or null when none does. */
+export function newestSatisfying(versions, req) {
+  return versions.filter((version) => matches(version, req)).sort(compareVersions).at(-1) ?? null;
 }
 
 /** The requested crates that `start` needs directly or through others, and whether `start` needs itself. */
@@ -202,7 +238,9 @@ function requestedReach(workspace, start, requested) {
  * Splits the crates into batches: a crate goes after every requested crate it needs, directly or through others. Refuses, naming each
  * problem, what publishing must not do; the registry's live versions are read at `indexBase`.
  */
-export async function planBatches({ root = ROOT, commit, names, indexBase = "https://index.crates.io", fetchImpl = fetch, withoutRed = false, max = null, rate = false, oneRun = false }) {
+// `api` is the version API's client (owner-upload.mjs apiClient): what is live is asked there first, and the index only where the API
+// gives no answer. Null asks the index alone.
+export async function planBatches({ root = ROOT, commit, names, indexBase = "https://index.crates.io", fetchImpl = fetch, api = null, withoutRed = false, max = null, rate = false, oneRun = false, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, log = (line) => process.stderr.write(`${line}\n`), limitMs = ONE_RUN_WAIT_LIMIT_MS, pollMs = INDEX_POLL_MS }) {
   const requestedNames = [...new Set(names)];
   if (requestedNames.length > MAX_CRATES) throw new Error(`${requestedNames.length} crates requested; the limit is ${MAX_CRATES}`);
   if (requestedNames.length === 0) throw new Error("no crate named");
@@ -234,11 +272,10 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
   const wanted = requestedNames.filter((name) => !heldReasons.has(name));
 
   const requested = new Set(wanted);
-  const live = new Map();
   // The registry's versions of a crate, read once; a crate is live at the version the workspace has when that version is listed.
   const indexed = new Map();
   const versionsOf = async (name) => {
-    if (!indexed.has(name)) indexed.set(name, await liveVersions(name, indexBase, fetchImpl));
+    if (!indexed.has(name)) indexed.set(name, await liveNow({ name, api, indexBase, fetchImpl }));
     return indexed.get(name);
   };
   const isLive = async (name) => (await versionsOf(name)).includes(workspace.get(name).version);
@@ -255,8 +292,7 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
         if (oneRun && !(await isLive(need.name))) problems.push(`${name} needs ${need.name}, which is not live yet: ${name} and ${need.name} cannot be published in one run; publish ${need.name} in a run of its own first`);
         continue;
       }
-      if (!live.has(need.name)) live.set(need.name, await liveVersions(need.name, indexBase, fetchImpl));
-      if (!live.get(need.name).some((version) => matches(version, need.req))) problems.push(`${name} needs ${need.name} ${need.req}, and no live version of ${need.name} satisfies it`);
+      if (!(await versionsOf(need.name)).some((version) => matches(version, need.req))) problems.push(`${name} needs ${need.name} ${need.req}, and no live version of ${need.name} satisfies it`);
     }
   }
 
@@ -267,6 +303,8 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
     for (const name of wanted) if ((await versionsOf(name)).length === 0) fresh.push(name);
     if (fresh.length > NEW_NAME_BURST) problems.push(`${fresh.length} new crate names (${fresh.join(", ")}) in one run: at most ${NEW_NAME_BURST}, as crates.io takes ${NEW_NAME_BURST} new names at once; split the new names across runs`);
     if (problems.length) throw new Error(problems.join("\n"));
+    // Packaging resolves the needs of the run from the index Cargo reads, which can lag the API by minutes: the wait is here, once for all.
+    await waitForIndex({ needs: runNeeds(workspace, wanted), versionsOf, indexBase, fetchImpl, sleep, now, log, limitMs, pollMs, label: [...wanted].sort().join(" ") });
     return { batches: [[...wanted].sort()] };
   }
   const reach = new Map(wanted.map((name) => [name, requestedReach(workspace, name, requested)]));
@@ -276,7 +314,7 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
 
   // A new crate name: the registry lists no version of it that is not yanked (read only with rate: the other plans do not read the index).
   const fresh = new Set();
-  if (rate) for (const name of wanted) if ((await liveVersions(name, indexBase, fetchImpl)).length === 0) fresh.add(name);
+  if (rate) for (const name of wanted) if ((await versionsOf(name)).length === 0) fresh.add(name);
 
   const level = new Map();
   const levelOf = (name) => {
@@ -308,6 +346,53 @@ export async function planBatches({ root = ROOT, commit, names, indexBase = "htt
   return withoutRed ? { ...result, held } : result;
 }
 
+// The index Cargo reads can lag crates.io's API by about ten minutes after an upload. One run waits for it before it packages, for at most
+// ten minutes (the plan job ends after fifteen), asking every 15 s.
+export const ONE_RUN_WAIT_LIMIT_MS = 10 * 60_000;
+export const INDEX_POLL_MS = 15_000;
+
+/** The needs of the crates of one run: each (name, requirement) once; a crate's need of itself is not one. */
+function runNeeds(workspace, wanted) {
+  const found = new Map();
+  for (const name of wanted) {
+    for (const need of workspace.get(name).needs) {
+      if (need.req === null || need.name === name) continue;
+      found.set(`${need.name} ${need.req}`, { name: need.name, req: need.req });
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * Waits until the index Cargo reads lists the newest live version (the API's answer) of each need. Asked every `pollMs`, once for all
+ * needs together; says once what it waits for; past `limitMs` it ends with the text to start the same line again. A need that no live
+ * version satisfies is refused at once, without a wait.
+ */
+async function waitForIndex({ needs, versionsOf, indexBase, fetchImpl, sleep, now, log, limitMs, pollMs, label }) {
+  const indexed = async (name, version) => (await liveVersions(name, indexBase, fetchImpl).catch(() => [])).includes(version);
+  const pending = [];
+  for (const need of needs) {
+    const target = newestSatisfying(await versionsOf(need.name), need.req);
+    if (target === null) throw new Error(`${label}: ${need.name} ${need.req} has no live version (crates.io's API): nothing to wait for`);
+    if (!(await indexed(need.name, target))) pending.push({ name: need.name, version: target });
+  }
+  if (pending.length === 0) return;
+  const list = (items) => items.map((item) => `${item.name} ${item.version}`).join(", ");
+  log(`${label} waits for the index Cargo reads to list ${list(pending)} (crates.io's API lists it as live): up to ${limitMs / 60_000} minutes, asked every ${pollMs / 1000} s`);
+  const started = now();
+  let open = pending;
+  for (;;) {
+    await sleep(pollMs);
+    const stillOpen = [];
+    for (const item of open) if (!(await indexed(item.name, item.version))) stillOpen.push(item);
+    open = stillOpen;
+    if (open.length === 0) return;
+    if (now() - started >= limitMs) {
+      throw new Error(`${label}: after ${limitMs / 60_000} minutes the index Cargo reads does not list ${list(open)}, which crates.io's API lists as live; nothing is published. Start the same publication line again: it goes on from here.`);
+    }
+  }
+}
+
 /** The list in pieces of `size`, in order; one piece when no size is given. */
 function chunk(list, size) {
   if (size === null) return [list];
@@ -317,7 +402,7 @@ function chunk(list, size) {
 }
 
 /** The command: prints the batches, or names the refusal. Returns the exit code. */
-export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, rate = true, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
+export async function main(args, { root = ROOT, indexBase = "https://index.crates.io", fetchImpl = fetch, api = apiClient({ fetchImpl }), sleep, now, log, rate = true, out = (text) => process.stdout.write(text), err = (text) => process.stderr.write(text) } = {}) {
   const usage = "usage: publish-batch.mjs [--one-run | --without-red] [--max <n>] <commit> <crate>...\n";
   const rest = [];
   let withoutRed = false;
@@ -336,7 +421,7 @@ export async function main(args, { root = ROOT, indexBase = "https://index.crate
   const [commit, ...names] = rest;
   if (!commit || names.length === 0) { err(usage); return 2; }
   try {
-    out(`${JSON.stringify(await planBatches({ root, commit, names, indexBase, fetchImpl, withoutRed, max, rate, oneRun }), null, 2)}\n`);
+    out(`${JSON.stringify(await planBatches({ root, commit, names, indexBase, fetchImpl, api, withoutRed, max, rate, oneRun, sleep, now, log }), null, 2)}\n`);
     return 0;
   } catch (error) {
     err(`publish-batch: ${error.message}\n`);
