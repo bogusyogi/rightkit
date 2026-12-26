@@ -100,8 +100,8 @@ pub use model::*;
 pub use platform::{ClipSnapshot, InputEvent, Platform};
 pub use policy::{
     classify_risk, credential_label, kill, killed, looks_secret, redact, reset_kill, Attempt,
-    EvidenceSink, Indicator, JsonlEvidence, MemoryEvidence, MemoryIndicator, Policy, Receipt,
-    ResultKind, SessionEvent,
+    EvidenceLoss, EvidenceSink, Indicator, JsonlEvidence, MemoryEvidence, MemoryIndicator, Policy,
+    Receipt, ResultKind, SessionEvent,
 };
 pub use redact::{MaskText, Redactor, ShotContext, ShotReport};
 pub use secret::{origin_of_url, FieldOrigin, Secret};

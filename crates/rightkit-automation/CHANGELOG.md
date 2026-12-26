@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.7.16
+- Additive, Windows: `win::uia::focused_field_context_for` reads the focused field only while the given process owns the foreground window. Not compiled.
+- Fixed: a failed evidence write is no longer dropped silently: `JsonlEvidence::loss` gives the first error and the number of records lost, and the first failure is printed once. Additive: `EvidenceLoss`. Not compiled.
 - Fixed: a window too large to capture is refused before its pixel buffer is allocated, not wrapped. Not compiled.
 - Fixed: a malformed PNG with a short IHDR chunk returns no image instead of panicking. Not compiled.
 - Fixed: masking a screenshot no longer overwrites a file named like its temporary file. Not compiled.

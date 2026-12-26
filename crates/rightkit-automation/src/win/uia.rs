@@ -872,6 +872,18 @@ pub fn focused_field_context(max_chars: usize) -> Option<FocusedFieldText> {
     }
 }
 
+/// As [`focused_field_context`], but `None` unless process `pid` owns the foreground window before
+/// and after the read. The window's process, not the element's: web views and Store apps draw
+/// their fields from another process than their window's.
+pub fn focused_field_context_for(pid: i32, max_chars: usize) -> Option<FocusedFieldText> {
+    let in_front = || super::sys::foreground_pid() == Some(pid);
+    if !in_front() {
+        return None;
+    }
+    let text = focused_field_context(max_chars)?;
+    in_front().then_some(text)
+}
+
 /// Probe: the focused element's whole text as UIA returns it, with no editability gate and no
 /// normalisation, for exact before/after comparison. `max_chars = None` reads without a cap
 /// (UIA `-1`). Password fields give `None`. `TextPattern` first, `ValuePattern` as the fallback;
