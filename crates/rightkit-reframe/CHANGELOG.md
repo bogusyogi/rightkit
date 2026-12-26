@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.3.1
+- Fixed: a face head whose objectness values are shorter than its class values yields no faces instead of panicking. Not compiled.
+- Fixed: a span that decodes no frames no longer aborts the sample when another span decoded. Not compiled.
+- Fixed: `render` refuses an output that is the source, and a plan with no keyframes, as `Invalid`. Not compiled.
 
 - **Changed:** `track` is now a re-export of `rightkit_video_project::reframe_track`, which holds this crate's code; `rightkit-video-project` is no longer optional. The path is deprecated and stays for hosts. `track::SmoothingParams` and its 0.02 dead zone are unchanged for this crate\'s callers. Not compiled. (RightKit audit C3)
 

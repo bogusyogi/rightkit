@@ -88,7 +88,11 @@ pub fn decode_heads(heads: &[Head<'_>], score_threshold: f32) -> Vec<Face> {
         for r in 0..rows {
             for c in 0..cols {
                 let i = r * cols + c;
-                if i >= h.cls.len() || i * 10 + 9 >= h.kps.len() || i * 4 + 3 >= h.bbox.len() {
+                if i >= h.cls.len()
+                    || i >= h.obj.len()
+                    || i * 10 + 9 >= h.kps.len()
+                    || i * 4 + 3 >= h.bbox.len()
+                {
                     continue;
                 }
                 let score = (h.cls[i].clamp(0.0, 1.0) * h.obj[i].clamp(0.0, 1.0)).sqrt();
@@ -340,5 +344,18 @@ mod tests {
         assert_eq!(data[2 * plane], 10.0);
         // padding region is zero
         assert_eq!(data[(200) * NET + 10], 0.0);
+    }
+
+    #[test]
+    fn a_head_with_a_short_objectness_slice_yields_no_faces() {
+        let cls = vec![1.0f32; NET / 32 * (NET / 32)];
+        let head = Head {
+            stride: 32,
+            cls: &cls,
+            obj: &[],
+            bbox: &[],
+            kps: &[],
+        };
+        assert!(decode_heads(&[head], 0.5).is_empty());
     }
 }

@@ -161,6 +161,7 @@ pub fn sample_frames(
 ) -> Result<()> {
     let frame_bytes = aw * ah * 3;
     let mut index = 0usize;
+    let mut empty_span: Option<String> = None;
     for span in spans {
         let dur_ms = span.source_end_ms.saturating_sub(span.source_start_ms);
         if dur_ms == 0 {
@@ -253,14 +254,18 @@ pub fn sample_frames(
             return Err(ReframeError::Ffmpeg(err_text.trim().to_string()));
         }
         if k == 0 {
-            return Err(ReframeError::Ffmpeg(format!(
+            // Another span may still decode; this is an error only when none did.
+            empty_span = Some(format!(
                 "no frames decoded at {} ms: {}",
                 span.source_start_ms,
                 err_text.trim()
-            )));
+            ));
         }
     }
-    Ok(())
+    match empty_span {
+        Some(message) if index == 0 => Err(ReframeError::Ffmpeg(message)),
+        _ => Ok(()),
+    }
 }
 
 fn read_full(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
