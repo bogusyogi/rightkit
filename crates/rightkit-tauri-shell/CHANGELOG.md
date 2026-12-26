@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.9.1
+- **Breaking:** `workspace_tools::search_workspace_mentions` and `switch_git_branch` are `async` and run off the main thread; the mention walk stops after 50,000 entries. Not compiled.
+- Fixed: `get_git_branches` reports a git failure in a new `error` field instead of an empty branch list; `restoreable_state` with no monitors returns the saved rectangle instead of panicking. Not compiled.
 
 - Fixed: the legacy legal receipt import that failed is tried again on the next read instead of being lost for the run. Not compiled.
 - Fixed: a licence device label longer than 256 characters or holding a control character is refused before the licence client is called. Not compiled.

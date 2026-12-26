@@ -13,6 +13,9 @@ use crate::broker::PathBroker;
 pub struct GitInfo {
     current: String,
     branches: Vec<String>,
+    /// Why the branch list is empty when git could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -43,26 +46,50 @@ enum WorkspaceMentionKind {
     All,
 }
 
+/// The walk runs off the main thread: a large tree must not stall the window.
 #[tauri::command]
-pub fn search_workspace_mentions(
+pub async fn search_workspace_mentions(
     app: AppHandle<Wry>,
     workspace_root: String,
     query: String,
     kind: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<WorkspaceMention>, String> {
-    let workspace_root = workspace_folder(&app, &workspace_root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        search_mentions(&app, &workspace_root, &query, kind.as_deref(), limit)
+    })
+    .await
+    .map_err(|e| format!("search stopped: {e}"))?
+}
+
+fn search_mentions(
+    app: &AppHandle<Wry>,
+    workspace_root: &str,
+    query: &str,
+    kind: Option<&str>,
+    limit: Option<usize>,
+) -> Result<Vec<WorkspaceMention>, String> {
+    let workspace_root = workspace_folder(app, workspace_root)?;
     let root =
         std::fs::canonicalize(workspace_root).map_err(|e| format!("workspace not found: {e}"))?;
     if !root.is_dir() {
         return Err("workspace root is not a directory".to_string());
     }
 
-    let kind = parse_workspace_mention_kind(kind.as_deref());
-    let query = normalize_mention_query(&query);
+    let kind = parse_workspace_mention_kind(kind);
+    let query = normalize_mention_query(query);
     let limit = limit.unwrap_or(24).clamp(1, 80);
     let mut mentions = Vec::new();
-    collect_workspace_mentions(&root, &root, &query, kind, limit, &mut mentions);
+    let mut visited = 0;
+    collect_workspace_mentions(
+        &root,
+        &root,
+        &query,
+        kind,
+        limit,
+        &mut visited,
+        &mut mentions,
+    );
     mentions.sort_by(|a, b| {
         mention_score(a, &query)
             .cmp(&mention_score(b, &query))
@@ -78,9 +105,10 @@ pub fn search_workspace_mentions(
 pub fn get_git_branches(app: AppHandle<Wry>, workspace_root: String) -> GitInfo {
     match workspace_folder(&app, &workspace_root) {
         Ok(root) => git_info(&root),
-        Err(_) => GitInfo {
+        Err(error) => GitInfo {
             current: String::new(),
             branches: Vec::new(),
+            error: Some(error),
         },
     }
 }
@@ -153,14 +181,25 @@ fn run_git_checked(
 }
 
 fn git_info(workspace_root: &str) -> GitInfo {
-    let branches = run_git(
+    let listed = run_git_checked(
         workspace_root,
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )
-    .lines()
-    .filter(|l| !l.is_empty())
-    .map(String::from)
-    .collect::<Vec<_>>();
+        GIT_TIMEOUT,
+    );
+    let branches = match listed {
+        Ok(text) => text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect::<Vec<_>>(),
+        Err(error) => {
+            return GitInfo {
+                current: String::new(),
+                branches: Vec::new(),
+                error: Some(error),
+            }
+        }
+    };
 
     // Prints nothing when HEAD is detached.
     let current = run_git(
@@ -170,7 +209,11 @@ fn git_info(workspace_root: &str) -> GitInfo {
     .trim()
     .to_string();
 
-    GitInfo { current, branches }
+    GitInfo {
+        current,
+        branches,
+        error: None,
+    }
 }
 
 /// Switching runs the filters the config names, so it runs in the sandbox.
@@ -207,14 +250,28 @@ fn git_worktree_dirty(workspace_root: &str) -> Result<bool, String> {
     )
 }
 
+/// Git and the sandboxed switch can take minutes: they run off the main thread.
 #[tauri::command]
-pub fn switch_git_branch(
+pub async fn switch_git_branch(
     app: AppHandle<Wry>,
     workspace_root: String,
     branch: String,
     allow_dirty: bool,
 ) -> Result<GitSwitchResult, String> {
-    let workspace_root = workspace_folder(&app, &workspace_root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        switch_branch(&app, &workspace_root, &branch, allow_dirty)
+    })
+    .await
+    .map_err(|e| format!("branch switch stopped: {e}"))?
+}
+
+fn switch_branch(
+    app: &AppHandle<Wry>,
+    workspace_root: &str,
+    branch: &str,
+    allow_dirty: bool,
+) -> Result<GitSwitchResult, String> {
+    let workspace_root = workspace_folder(app, workspace_root)?;
     let target = branch.trim();
     if target.is_empty() {
         return Err("branch cannot be empty".to_string());
@@ -276,12 +333,16 @@ fn normalize_mention_query(query: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// Entries a mention search visits before it stops, so a huge tree cannot keep it walking.
+const MENTION_WALK_ENTRY_LIMIT: usize = 50_000;
+
 fn collect_workspace_mentions(
     root: &Path,
     dir: &Path,
     query: &str,
     kind: WorkspaceMentionKind,
     limit: usize,
+    visited: &mut usize,
     mentions: &mut Vec<WorkspaceMention>,
 ) {
     if mentions.len() >= limit.saturating_mul(4) {
@@ -293,6 +354,10 @@ fn collect_workspace_mentions(
     let mut entries = entries.flatten().collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.path());
     for entry in entries {
+        *visited += 1;
+        if *visited > MENTION_WALK_ENTRY_LIMIT {
+            return;
+        }
         let path = entry.path();
         let Ok(file_type) = entry.file_type() else {
             continue;
@@ -301,7 +366,7 @@ fn collect_workspace_mentions(
             if should_skip_workspace_dir(&path) {
                 continue;
             }
-            collect_workspace_mentions(root, &path, query, kind, limit, mentions);
+            collect_workspace_mentions(root, &path, query, kind, limit, visited, mentions);
             continue;
         }
         if !file_type.is_file() {
@@ -516,6 +581,18 @@ pub fn user_name(var: impl Fn(&str) -> Option<String>, fallback: &str) -> String
 #[tauri::command]
 pub fn get_username() -> String {
     user_name(|name| std::env::var(name).ok(), "User")
+}
+
+#[cfg(test)]
+mod git_info_tests {
+    use super::git_info;
+
+    #[test]
+    fn a_folder_git_cannot_run_in_reports_an_error_not_an_empty_list() {
+        let info = git_info("/nonexistent/rightkit-git-info-test");
+        assert!(info.branches.is_empty());
+        assert!(info.error.is_some());
+    }
 }
 
 #[cfg(test)]

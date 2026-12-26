@@ -272,6 +272,10 @@ pub fn restoreable_state(state: &WindowState, monitors: &[MonitorSnapshot]) -> L
         width: state.width,
         height: state.height,
     };
+    // With no display to project onto, the saved rectangle is the only answer.
+    if monitors.is_empty() {
+        return w;
+    }
     let exact = monitors
         .iter()
         .filter(|m| {
@@ -1239,5 +1243,15 @@ mod reopen_tests {
         // A tiny saved size is raised to the minimum usable size.
         let r = restoreable_state(&state(10.0, 10.0, 100.0, 50.0, laptop), &[laptop]);
         assert_eq!((r.width, r.height), (600.0, 400.0));
+    }
+
+    #[test]
+    fn restoreable_state_without_monitors_returns_the_saved_rect() {
+        let laptop = monitor(0.0, 0.0, 1440.0, 900.0);
+        let r = restoreable_state(&state(1600.0, 100.0, 1200.0, 800.0, laptop), &[]);
+        assert_eq!(
+            (r.x, r.y, r.width, r.height),
+            (1600.0, 100.0, 1200.0, 800.0)
+        );
     }
 }
