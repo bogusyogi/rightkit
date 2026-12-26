@@ -58,6 +58,18 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   for (const root of cargoTargetDirs) {
     if (!isDedicatedRoot(root, home)) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Cargo target root must be a dedicated absolute directory");
   }
+  // The running agent is stopped before its files are replaced: a failed stop must leave the old files in place.
+  const loaded = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
+  if (!loaded.error && loaded.status === 0) {
+    const stopped = run("/bin/launchctl", ["bootout", `gui/${uid}/${AGENT_LABEL}`], capture);
+    if (stopped.error || stopped.status !== 0) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Could not stop existing signing agent");
+    const gone = now() + 10000;
+    while (now() < gone) {
+      const still = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
+      if (still.error || still.status !== 0) break;
+      sleepMs(100);
+    }
+  }
   for (const name of SIGNING_AGENT_RUNTIME_FILES) {
     const target = path.join(paths.runtime, name);
     if (io.existsSync(target)) privatePath(target, 0o600, { io, uid });
@@ -77,17 +89,6 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   ensurePrivateDirectory(path.dirname(paths.plist), { io, uid });
   if (io.existsSync(paths.plist)) privatePath(paths.plist, 0o600, { io, uid });
   io.writeFileSync(paths.plist, signingAgentPlist({ paths, node, home }), { mode: 0o600 });
-  const loaded = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
-  if (!loaded.error && loaded.status === 0) {
-    const stopped = run("/bin/launchctl", ["bootout", `gui/${uid}/${AGENT_LABEL}`], capture);
-    if (stopped.error || stopped.status !== 0) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Could not stop existing signing agent");
-    const gone = now() + 10000;
-    while (now() < gone) {
-      const still = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
-      if (still.error || still.status !== 0) break;
-      sleepMs(100);
-    }
-  }
   let boot = run("/bin/launchctl", ["bootstrap", `gui/${uid}`, paths.plist], capture);
   for (let attempt = 0; attempt < 20 && !boot.error && boot.status === 5; attempt++) {
     sleepMs(250);

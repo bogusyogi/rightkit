@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { notarizeAppBundle, notarizeMacosArtifact, stapleMacosArtifact, validateNotarizationReceipt, STAPLING_SKIPPED_PORTABLE } from "./macos-notarization.mjs";
+import { spawnSync } from "./background-process.mjs";
 
 function fixture(t, extension = ".dmg") {
   const root = mkdtempSync(path.join(os.tmpdir(), "right-notary-"));
@@ -142,4 +143,45 @@ test("staple: false is refused for a DMG archive or with notarize.app, and a bar
   mkdirSync(path.dirname(zip.receiptPath), { recursive: true });
   writeFileSync(zip.receiptPath, JSON.stringify({ schema: 1, signingContract: "macos-developer-id-notarized-portable-v1", archive: { file: zip.archive, sha256, sizeBytes: 15 }, notarization: { status: "Accepted", id: "x" }, stapling: [] }));
   assert.throws(() => validateNotarizationReceipt({ receiptPath: zip.receiptPath, archive: zip.archive, run: mockXcrun().run }), /missing macOS stapling evidence/);
+});
+
+test("P190: every xcrun child of a notarization gets a deadline", (t) => {
+  const files = fixture(t);
+  const mock = mockXcrun();
+  const seen = [];
+  const run = (cmd, args, options) => {
+    if (cmd === "xcrun") seen.push({ args, timeout: options?.timeout });
+    return mock.run(cmd, args, options);
+  };
+  notarizeMacosArtifact({ ...files, env: {}, run });
+  assert.ok(seen.length >= 3, "expected submit, staple and validate calls");
+  for (const call of seen) assert.ok(Number.isFinite(call.timeout) && call.timeout > 0, `${call.args.slice(0, 2).join(" ")} has no deadline`);
+});
+
+test("P191: a failed xcrun with empty stderr reports its stdout, not a blank message", (t) => {
+  if (process.platform === "win32") t.skip("the stand-in xcrun is a POSIX shell script");
+  const files = fixture(t);
+  const dir = mkdtempSync(path.join(os.tmpdir(), "right-fake-xcrun-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, "xcrun"), "#!/bin/sh\nprintf 'Invalid'\nexit 1\n", { mode: 0o755 });
+  const mock = mockXcrun();
+  const run = (cmd, args, options) => cmd === "xcrun"
+    ? spawnSync(cmd, args, { ...options, env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` } })
+    : mock.run(cmd, args, options);
+  assert.throws(() => notarizeMacosArtifact({ ...files, env: {}, run }), /Invalid/);
+});
+
+test("P192: an accepted submission is kept before stapling, and a rerun staples it without submitting again", (t) => {
+  const files = fixture(t);
+  const recordPath = `${files.receiptPath}.accepted.json`;
+  const failing = mockXcrun({ failStaple: true });
+  assert.throws(() => notarizeMacosArtifact({ ...files, env: {}, run: failing.run }), /staple.*failed/);
+  const record = JSON.parse(readFileSync(recordPath, "utf8"));
+  assert.deepEqual([record.status, record.id], ["Accepted", "submission"]);
+  const rerun = mockXcrun();
+  const receipt = notarizeMacosArtifact({ ...files, env: {}, run: rerun.run });
+  assert.equal(rerun.calls.filter((call) => call[1] === "notarytool").length, 0);
+  assert.equal(receipt.notarization.id, "submission");
+  assert.equal(receipt.stapling[0].validated, true);
+  assert.equal(existsSync(recordPath), false);
 });

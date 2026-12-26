@@ -3,7 +3,7 @@ import { invokedDirectly } from "./invoked-directly.mjs";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { spawnSync } from "./background-process.mjs";
+import { releaseChildSync } from "./release-child.mjs";
 import { gateAdmissionRefusal, readGateStored } from "./gate-release-admission.mjs";
 import { locateManagedGate } from "./gate/go-door.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
@@ -41,10 +41,10 @@ export function uploadReceiptValid(receipt, { commit, platform, tier, files }) {
   return want.length > 0 && JSON.stringify(want) === JSON.stringify(have);
 }
 
-const defaultAsk = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-const defaultRun = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, stdio: "inherit", windowsHide: true });
+const defaultAsk = (cmd, args, cwd) => releaseChildSync(cmd, args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, "long");
+const defaultRun = (cmd, args, cwd) => releaseChildSync(cmd, args, { cwd, stdio: "inherit", windowsHide: true }, "long");
 const defaultGit = (cwd, args) => {
-  const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true });
+  const result = releaseChildSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true }, "quick");
   if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr ?? "").trim()}`);
   return String(result.stdout ?? "").trim();
 };

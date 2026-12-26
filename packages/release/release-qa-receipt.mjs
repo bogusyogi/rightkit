@@ -280,7 +280,7 @@ export function assertInstalledQaAdmission({ repoRoot, manifest, platform, confi
   const releaseId = manifest.releaseId;
   const command = qaCommandFor({ stage: "installed", platform, releaseId, configName });
   const receipt = readQaReceipt(qaReceiptPath({ repoRoot, releaseId, platform, stage: "installed" }));
-  if (!receipt) throw new QaAdmissionError(`no installed QA receipt for ${releaseId} (${platform}); nothing is published or uploaded without passing installed QA on these exact artifacts`, { command });
+  if (!receipt) throw new QaAdmissionError(`no installed QA receipt for ${releaseId} (${platform}) on these exact artifacts`, { command });
   const verdict = verifyQaReceipt(receipt, {
     key: loadKeyOrRefuse(opts, command), stage: "installed", repoRoot, releaseConfigSha256, floorDir: opts.floorDir,
     artifacts: (manifest.files ?? []).map((file) => ({ name: file.name, sha256: file.sha256 })),

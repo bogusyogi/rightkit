@@ -2,10 +2,10 @@
 import { assertNoPrivateDevEntry } from "./qa-control-scan.mjs";
 import { invokedDirectly } from "./invoked-directly.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "./background-process.mjs";
+import { RELEASE_CHILD_TIMEOUT_MS, releaseChildSync } from "./release-child.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { azureCliCandidates, signingEnv } from "./signing-env.mjs";
 import { checkSignerCredential, SIGNER_ENV, SIGNER_NAME } from "./signer-credential.mjs";
@@ -48,12 +48,12 @@ export class WindowsSigningCredentialError extends WindowsSigningError {
 
 export function windowsSigningContext({ processEnv = process.env, run: given, exists = existsSync, platform = process.platform, userEnvReader, quiet = false } = {}) {
   // The signer is a service principal read from the environment: plain SSH, a redirected profile and the desktop all sign the same way, so nothing is run elsewhere.
-  const run = given ?? spawnSync;
+  const run = given ?? releaseChildSync;
   const userEnvCache = new Map();
   const readUserEnv = userEnvReader ?? ((name) => {
     const quoted = name.replace(/'/g, "''");
     // Reading the user's registry environment needs no logon session, so this never goes through the desktop-session task.
-    const result = spawnSync("powershell", ["-NoProfile", "-Command", `[Environment]::GetEnvironmentVariable('${quoted}','User')`], { encoding: "utf8", windowsHide: true });
+    const result = releaseChildSync("powershell", ["-NoProfile", "-Command", `[Environment]::GetEnvironmentVariable('${quoted}','User')`], { encoding: "utf8", windowsHide: true }, "quick");
     return result.status === 0 ? String(result.stdout ?? "").trim() : "";
   });
   const userEnv = (name) => {
@@ -73,7 +73,7 @@ export function windowsSigningContext({ processEnv = process.env, run: given, ex
   // The signer variables reach signtool even when this process was started where the user registry environment was not loaded (a redirected profile).
   const childEnv = { ...signingEnv(processEnv, env), ...Object.fromEntries(SIGNER_ENV.map((name) => [name, env(name)]).filter(([, value]) => value)) };
   const runTool = (cmd, runArgs) => {
-    const result = run(cmd, runArgs, { env: childEnv, encoding: "utf8", windowsHide: true });
+    const result = run(cmd, runArgs, { env: childEnv, encoding: "utf8", windowsHide: true, timeout: RELEASE_CHILD_TIMEOUT_MS.long });
     if (!quiet) {
       if (result.stdout) process.stdout.write(result.stdout);
       if (result.stderr) process.stderr.write(result.stderr);
@@ -254,6 +254,9 @@ export function signWindowsFiles(files, { ctx = windowsSigningContext(), receipt
   if (!dlib) fail("Azure.CodeSigning.Dlib.dll not found; set AZURE_CODESIGN_DLIB_PATH or install Azure Artifact Signing Client Tools");
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "right-sign-"));
   const evidence = [];
+  // The receipt is rewritten after each verified file, atomically: a run cut off mid-way keeps a record of what it signed.
+  const absoluteReceipt = receiptPath ? path.resolve(receiptPath) : null;
+  if (absoluteReceipt) mkdirSync(path.dirname(absoluteReceipt), { recursive: true });
   try {
     const metadata = metadataPath(ctx, tempDir);
     for (const file of absolute) {
@@ -261,14 +264,14 @@ export function signWindowsFiles(files, { ctx = windowsSigningContext(), receipt
       ctx.run(signtool, ["sign", "/v", "/fd", "SHA256", "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256", "/dlib", dlib, "/dmdf", metadata, file]);
       const verification = assertVerification(file, ctx.run(signtool, ["verify", "/pa", "/v", file]));
       evidence.push({ file, before, after: fileEvidence(file), ...verification });
+      if (absoluteReceipt) {
+        const temp = `${absoluteReceipt}.tmp-${process.pid}`;
+        writeFileSync(temp, `${JSON.stringify({ schema: 1, files: evidence }, null, 2)}\n`);
+        renameSync(temp, absoluteReceipt);
+      }
     }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
-  }
-  if (receiptPath) {
-    const absoluteReceipt = path.resolve(receiptPath);
-    mkdirSync(path.dirname(absoluteReceipt), { recursive: true });
-    writeFileSync(absoluteReceipt, `${JSON.stringify({ schema: 1, files: evidence }, null, 2)}\n`);
   }
   return evidence;
 }

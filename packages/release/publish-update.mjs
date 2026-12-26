@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { recordPublishedVersion } from "./artifact-storage.mjs";
+import { recordAfterPublishR } from "./after-publish.mjs";
 import { retainAfterPublish } from "./publish-retention.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { verifyPublicationRelease, PublicationError, assertArtifactUnchanged, digestBytes } from "./publication-artifacts.mjs";
@@ -148,7 +148,7 @@ export async function publishUpdate(source, { tier, dryRun = false }) {
     console.log(JSON.stringify(result));
   }
   if (!dryRun) {
-    recordPublishedVersion({ app: config.app, version: config.version, platform, configPath, releaseId });
+    recordAfterPublishR({ app: config.app, version: config.version, platform, configPath, releaseId });
     try { retainAfterPublish({ root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) }); }
     catch (error) { throw new Error(`published, but ${error.message}`); }
   }

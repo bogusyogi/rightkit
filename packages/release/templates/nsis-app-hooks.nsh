@@ -11,6 +11,9 @@
 !ifndef RK_APP_HOOKS_INCLUDED
 !define RK_APP_HOOKS_INCLUDED
 !define RK_TEMPLATES "${__FILEDIR__}"
+; The one deadline for every installer step that runs a child (nsExec without it waits forever). A timed-out step leaves "timeout" in $0,
+; which the callers already treat as a failure.
+!define RK_STEP_TIMEOUT_MS 600000
 !include LogicLib.nsh
 !include "WordFunc.nsh"
 !include FileFunc.nsh
@@ -136,7 +139,7 @@ Var RkInstalledExe
   !insertmacro RK_ENV "RK_ROOT" "${ROOT}"
   System::Call 'kernel32::GetCurrentProcessId() i .r0'
   System::Call 'kernel32::SetEnvironmentVariableW(w "RK_SELF", w r0)'
-  nsExec::Exec `"$RkPs" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\rk-install.ps1" ${ACTION}`
+  nsExec::Exec /TIMEOUT=${RK_STEP_TIMEOUT_MS} `"$RkPs" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\rk-install.ps1" ${ACTION}`
   Pop $0
 !macroend
 
@@ -396,10 +399,10 @@ rk_swapped:
 !macro RK_RUN_UNLESS_SETTING_FALSE CLI SETTING ARGS
   !insertmacro RK_PS_HOST
   !insertmacro RK_ENV "RK_ROOT" "$INSTDIR"
-  nsExec::Exec `"$RkPs" -NoProfile -NonInteractive -Command "$$s = & (Join-Path $$env:RK_ROOT '${CLI}') settings get ${SETTING} --json | ConvertFrom-Json; if ($$s.value -eq $$false) { exit 1 }; exit 0"`
+  nsExec::Exec /TIMEOUT=${RK_STEP_TIMEOUT_MS} `"$RkPs" -NoProfile -NonInteractive -Command "$$s = & (Join-Path $$env:RK_ROOT '${CLI}') settings get ${SETTING} --json | ConvertFrom-Json; if ($$s.value -eq $$false) { exit 1 }; exit 0"`
   Pop $0
   StrCmp $0 "0" 0 rk_setting_off
-  nsExec::Exec '"$INSTDIR\${CLI}" ${ARGS}'
+  nsExec::Exec /TIMEOUT=${RK_STEP_TIMEOUT_MS} '"$INSTDIR\${CLI}" ${ARGS}'
   Pop $0
 rk_setting_off:
 !macroend

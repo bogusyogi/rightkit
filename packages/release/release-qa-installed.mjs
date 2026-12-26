@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { realHostPaths } from "./managed-roots.mjs";
-import { spawnSync as defaultSpawnSync } from "./background-process.mjs";
+import { RELEASE_CHILD_TIMEOUT_MS, releaseChildSync as defaultSpawnSync } from "./release-child.mjs";
 import { detachWithRetrySync } from "./hdiutil-detach.mjs";
 import { mountPointsFromAttach } from "./install-app.mjs";
 import { mainExecutableName } from "./mac-bundle-signing.mjs";
@@ -120,13 +120,13 @@ function prepareMac({ sealedDir, name, tmpdir, spawn, log }) {
   let mountPoint = null;
   const cleanup = () => {
     if (mountPoint) {
-      const out = detachWithRetrySync({ mount: mountPoint, log, detach: (args) => spawn("/usr/bin/hdiutil", args, { encoding: "utf8", windowsHide: true }) });
+      const out = detachWithRetrySync({ mount: mountPoint, log, detach: (args) => spawn("/usr/bin/hdiutil", args, { encoding: "utf8", windowsHide: true, timeout: RELEASE_CHILD_TIMEOUT_MS.quick }) });
       if (!out.ok) log({ event: "installed-qa-detach-failed", mount: mountPoint });
       mountPoint = null;
     }
     try { rmSync(mountRoot, { recursive: true, force: true }); } catch {  }
   };
-  const attached = spawn("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountrandom", mountRoot, "-plist", dmg], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+  const attached = spawn("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountrandom", mountRoot, "-plist", dmg], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: RELEASE_CHILD_TIMEOUT_MS.quick });
   if (attached.status !== 0) { cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `hdiutil attach failed for ${name}: ${describe(attached)}`); }
   let mounts;
   try { mounts = mountPointsFromAttach(attached.stdout); } catch (error) { cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `cannot read hdiutil attach output for ${name}: ${error.message}`); }
@@ -189,13 +189,13 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir, 
   const cleanup = () => {
     try {
       const uninstaller = path.join(target, "uninstall.exe");
-      if (owned() && lstatSync(uninstaller, { throwIfNoEntry: false })?.isFile()) spawn(uninstaller, ["/S", `_?=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
+      if (owned() && lstatSync(uninstaller, { throwIfNoEntry: false })?.isFile()) spawn(uninstaller, ["/S", `_?=${target}`], { encoding: "utf8", windowsHide: true, shell: false, timeout: RELEASE_CHILD_TIMEOUT_MS.long });
     } catch {  }
     try { if (owned()) rmSync(target, { recursive: true, force: true }); } catch {  }
     try { rmdirSync(root); } catch {  }
   };
   try {
-    const result = spawn(installer, ["/S", `/D=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
+    const result = spawn(installer, ["/S", `/D=${target}`], { encoding: "utf8", windowsHide: true, shell: false, timeout: RELEASE_CHILD_TIMEOUT_MS.long });
     if (result.status !== 0) throw new InstalledQaError("INSTALLED_QA_INSTALL", `sealed installer ${name} failed: ${describe(result)}`);
     if (!owned()) throw new InstalledQaError("INSTALLED_QA_INSTALL_DIR", "the QA installation directory changed during installation");
     const exes = readdirSync(target).filter((entry) => lower(entry).endsWith(".exe") && lower(entry) !== "uninstall.exe" && lstatSync(path.join(target, entry)).isFile());

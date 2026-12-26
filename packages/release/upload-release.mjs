@@ -5,7 +5,7 @@ import path from "node:path";
 import { prepareGitHubRelease, publishGitHubRelease } from "./github-release.mjs";
 import { defaultReleaseConfigFile } from "./release-config.mjs";
 import { authorizeGitHubUpload, desktopPublicationSource } from "./github-upload-gate.mjs";
-import { recordPublishedVersion } from "./artifact-storage.mjs";
+import { recordAfterPublishR } from "./after-publish.mjs";
 import { reportInstalledQa } from "./release-qa-audit.mjs";
 import { retainAfterPublish } from "./publish-retention.mjs";
 import { QA_RECEIPT_RETIRED } from "./step1c.mjs";
@@ -84,7 +84,10 @@ if (!dryRun) writeJson(verifiedMarker, {
   tag: result.tag,
   verifiedAt: new Date().toISOString(),
 });
-if (!dryRun) recordPublishedVersion({ app: sealed.manifest.app, version: sealed.manifest.version, platform });
+if (!dryRun) {
+  try { recordAfterPublishR({ app: sealed.manifest.app, version: sealed.manifest.version, platform }); }
+  catch (error) { fail(error.message); }
+}
 console.log(`right-release upload: ${dryRun ? "dry-run " : ""}${result.status} ${releaseId} tier=${tier} repo=${repo}`);
 if (!dryRun) {
   try { retainAfterPublish({ root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) }); }

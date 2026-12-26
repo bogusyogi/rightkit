@@ -177,7 +177,7 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
     const notesFile = path.join(stateDir, "release-notes.md");
     if (!COMMIT_RE.test(commit ?? "")) throw new PublicationError("PUBLICATION_COMMIT_INVALID", "updater release needs the full sealed commit to tag");
     writeFileSync(notesFile, `${notes}\n`);
-    try { run("gh", ["release", "create", tag, "--repo", repo, "--target", commit, "--title", title, "--notes-file", notesFile]); }
+    try { run("gh", ["release", "create", tag, "--repo", repo, "--target", commit, "--title", title, "--notes-file", notesFile, "--draft"]); }
     finally { rmSync(notesFile, { force: true }); }
   }
   const missing = [...byName.values()].filter((asset) => inspectRemoteAsset(tag, repo, asset.file, run, asset.evidence) === "missing");
@@ -208,5 +208,7 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
   } finally {
     rmSync(verifyDir, { recursive: true, force: true });
   }
+  // The release stayed a draft until its files and latest.json were verified: only now does it become public.
+  run("gh", ["release", "edit", tag, "--repo", repo, "--draft=false"]);
   return { status: existing.ok ? "updated" : "created", tag, assets: [...byName.keys(), LATEST_JSON_NAME], latestJsonUrl: githubLatestJsonUrl(repo), manifest: merged };
 }
