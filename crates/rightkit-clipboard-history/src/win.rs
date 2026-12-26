@@ -1,5 +1,5 @@
-//! The clipboard's Win32 calls for the history (`clip_capture.rs` reads, `clip_paste.rs`
-//! writes): raw declarations (user32, kernel32, shell32), like `send_sys.rs`, so no `windows`
+//! The clipboard's Win32 calls for the history (`capture.rs` reads, `paste.rs`
+//! writes): raw declarations (user32, kernel32, shell32), so no `windows`
 //! crate feature has to change; the registered format names of the spec's 3.1 and 3.5; and
 //! small readers and writers over an open clipboard. Each `unsafe` block says what it relies
 //! on. Nothing here logs: what is read is item content.
