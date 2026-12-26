@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- **Breaking:** `composer::completion::CompletionPopup` is removed. It was a second, unused type with the same name; the composer uses `command_popup::CompletionPopup`. Not compiled.
+- Fixed: copying a line in the composer copies the line under the cursor, not the whole draft (the whole draft when a paste is pending). Not compiled.
 - Fixed: a subagent row prints its state once, not twice. Not compiled.
 - Fixed: a file named with a backslash on macOS or Linux is inserted as named; only Windows turns `\` into `/`. Not compiled.
 - Fixed: pasted text with an unterminated `ESC [` keeps the text after it. Not compiled.

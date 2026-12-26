@@ -2195,9 +2195,17 @@ impl Composer {
     }
 
     /// Copy the logical line under the cursor (detail-row copy). Falls back
-    /// to the whole buffer when the buffer is single-line.
+    /// to the whole buffer when pending pastes must be expanded.
     pub fn request_copy_line(&mut self, _line: usize) -> bool {
-        self.request_copy()
+        if !self.draft.pending_pastes.is_empty() {
+            return self.request_copy();
+        }
+        let text = self.cursor_line_text();
+        if text.is_empty() {
+            return false;
+        }
+        self.intents.push(Intent::Copy(text));
+        true
     }
 
     /// The composer's current cursor-line text — the same string
@@ -2858,6 +2866,18 @@ mod tests {
         composer.set_text("/zzzqqq");
         composer.sync_popups();
         assert!(!composer.completion_open());
+    }
+
+    #[test]
+    fn copy_line_copies_the_cursor_line_not_the_whole_draft() {
+        let (mut composer, _) = new_test_composer();
+        composer.set_text("a\nb");
+        composer.drain_intents();
+        assert!(composer.request_copy_line(0));
+        assert!(matches!(
+            composer.drain_intents().as_slice(),
+            [Intent::Copy(text)] if text == "b"
+        ));
     }
 }
 
