@@ -214,7 +214,11 @@ export async function mergeBatch({ pr, method = "squash", apply = false, waitMai
   const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&per_page=10`).workflow_runs;
   // Waiting states first and in_progress last: a run that moves from queued to in progress between two queries is
   // then seen by the later one, and a run that completes in between no longer matters.
-  const active = ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);
+  const active = ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) => {
+    const page = api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs;
+    if (page.length >= 100) refuse("e", `100 or more runs are ${s}, more than one page shows: a publishing run could be among the rest`);
+    return page;
+  });
   const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
   const hold = checkHold(board, Date.now());
   log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);

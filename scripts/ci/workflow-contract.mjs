@@ -966,7 +966,10 @@ export function proveMutations(doc) {
   for (const [name, mutate] of MUTATIONS) {
     const copy = structuredClone(doc);
     try { mutate(copy); } catch (error) { throw new Error(`mutation "${name}" could not be applied: ${error.message}`); }
-    try { assertPublishDoc(copy); survivors.push(name); } catch { /* rejected, as required */ }
+    try { assertPublishDoc(copy); survivors.push(name); } catch (error) {
+      // Only the contract's own refusal counts; a crash of the checker proves nothing.
+      if (error instanceof TypeError || error instanceof ReferenceError) throw new Error(`mutation "${name}" crashed the contract instead of failing it: ${error.message}`);
+    }
   }
   return survivors;
 }

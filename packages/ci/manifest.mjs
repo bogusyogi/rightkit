@@ -1958,7 +1958,7 @@ const CHECK_ACTION_PINS = Object.freeze({
 // and a missing tool fails the check rather than skipping the scan.
 const CLASS_A_TOOL_STEPS = Object.freeze([
   "      - name: Install the pinned class A scan tools",
-  "        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29",
+  "        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1",
   "        with:",
   "          tool: cargo-deny@0.20.2,cargo-audit@0.22.2,shellcheck@0.11.0",
   "      - name: Install the pinned workflow linter",

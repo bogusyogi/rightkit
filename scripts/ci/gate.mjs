@@ -49,7 +49,7 @@ import { judgeUnit, mergeCounts, ResultScanner, TEST_COMMAND } from "./test-resu
 import { dependentClosureEvidence } from "./gate-evidence.mjs";
 import { resolveDispatchRequest } from "./shards.mjs";
 import { needsChrome, provisionForTests } from "./provision-chrome.mjs";
-import { dependentChecks, gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds } from "./shards.mjs";
+import { dependentChecks, gateBuildCommand, ownsWorkspace, parseSelectTokens, parseSteps, requiredConsumerLockCommands, swiftXcodebuilds, SWIFT_PACKAGES, SWIFT_ROOT_MANIFEST } from "./shards.mjs";
 import { changedConfigCrates, changedPnpmImporters, parseLock, pnpmBuildClosureArgs, selectByPaths, selectNpm, selectRust, selectUnits } from "./select.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -73,12 +73,6 @@ try { STEPS = parseSteps(argOf("--steps")); } catch (error) { console.error(`gat
 // End-to-end tests only (Adrian, 2026-11-03): the root unit-test suites (ownership-approval, characterization, infrastructure, swift contracts) and the
 // scripts/ci self-tests were removed; no root suite is planned or run.
 const ROOT_SUITES = [];
-const SWIFT_ROOT_MANIFEST = "swift/root-manifest";
-const SWIFT_PACKAGES = [
-  { id: "swift/RightKitSwift", paths: ["swift/RightKitSwift"] },
-  // The repository-root Package.swift is what apps resolve by URL + tag; it reuses swift/RightKitSwift sources by path.
-  { id: SWIFT_ROOT_MANIFEST, paths: ["Package.swift", "swift/RightKitSwift"] },
-];
 
 const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, file), "utf8")); } catch { return fallback; } };
@@ -519,7 +513,7 @@ async function rustGate(selection, config, consumers = new Map()) {
     for (const [root, names] of byWorkspace) {
       await run("fmt", "cargo", ["fmt", "--manifest-path", root, ...names.flatMap((name) => ["-p", name])], { timeoutMinutes: 10 });
     }
-    const dirty = git("diff", "--name-only").stdout.split("\n").filter((p) => p.endsWith(".rs"));
+    const dirty = git("diff", "-z", "--name-only").stdout.split("\0").filter((p) => p.endsWith(".rs"));
     if (dirty.length) {
       savePatch("fmt.patch", dirty);
       results.push({ unit: "fmt", command: `rustfmt leaves ${dirty.length} file(s) unchanged`, ok: false, code: 1, seconds: 0 });

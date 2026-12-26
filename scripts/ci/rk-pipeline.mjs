@@ -636,11 +636,13 @@ export async function cmdLoop(opts, deps = {}) {
   const preflight = deps.preflight ?? (async (unit, registry = opts.registry) => (await preflightMany([unit], { ...opts, registry })).get(unit));
   const registries = opts.registry === "all" ? ["crates", "npm"] : [opts.registry];
   const slot = (registry, unit) => `${registry}:${unit}`;
-  const dispatch = deps.dispatch ?? cmdDispatch;
+  // The check below passed for this commit: a dispatch of it asks no second time, and never through a script in the checkout.
+  const check = deps.check ?? runCheckChild;
+  const dispatch = deps.dispatch ?? ((o) => cmdDispatch(o, { check: (at, ...rest) => (at === sha ? { code: 0, out: "" } : check(at, ...rest)) }));
   const canary = deps.canary ?? runCanaryChild;
   const pause = deps.pause ?? (() => new Promise((r) => setTimeout(r, 15_000)));
   const hold = deps.holdReason ?? holdReason;
-  if (!(await checkPasses(deps.check ?? runCheckChild, sha, head, opts))) return 1;
+  if (!(await checkPasses(check, sha, head, opts))) return 1;
   const active = new Map(), attempted = new Set(), held = new Set();
   let dispatchTail = Promise.resolve();
   let failed = false;

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { planningWorkflow } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
-export const SCAN_TOOLS_ACTION = "taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283";
+export const SCAN_TOOLS_ACTION = "taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02";
 export const SCAN_TOOLS = "cargo-deny@0.20.2,cargo-audit@0.22.2";
 export const ACTIONLINT_ENV = { ACTIONLINT_VERSION: "1.7.12", ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8" };
 // The ShellCheck class A accepts (packages/release/deterministic-scans.mjs PINNED_SCAN_TOOLS; scan-receipt.test.mjs proves they agree).

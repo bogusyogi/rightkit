@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertSomethingSelected, gateStartBase, gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { assertSomethingSelected, gateStartBase, gateStartEstimate, assertGateStartFits, gateStartProblem, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig, SWIFT_TEST_FOLDERS } from "./shards.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -73,7 +73,7 @@ async function main() {
   const everything = gatePlan("linux", ["--universe"]); // the catalogue of every unit; lists, never runs
   const universe = { rust: everything.rust.test, npm: everything.npm.test };
   const packages = universe.npm.map((dir) => ({ ...JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8")), dir }));
-  const swiftTests = ["swift/RightKitSwift"].filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
+  const swiftTests = SWIFT_TEST_FOLDERS.filter((dir) => fs.existsSync(path.join(ROOT, dir, "Tests")));
 
   // Keep each matrix within one wave of its max-parallel limit.
   const workflow = planningWorkflow(

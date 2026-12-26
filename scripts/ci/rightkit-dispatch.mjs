@@ -288,6 +288,12 @@ export async function main(argv, deps = {}) {
   const workflow = WORKFLOWS.publish;
   const record = (extra) => JSON.stringify({ repo: REPO, workflow, sha: opts.sha, unit: opts.unit, registry: opts.registry, allowsets: opts.allow, ...extra });
   const discover = () => { const listed = listRuns({ gh, env, repo: REPO, sha: opts.sha }); return { ok: listed.ok, complete: listed.ok && listed.complete, runs: matchingRuns(listed.runs, { workflow: "publish", sha: opts.sha, requestId }) }; };
+  // The dispatch names the branch, not the commit, so main is read again: a push since the first read would run another source.
+  const still = gh(["api", `repos/${REPO}/commits/main`, "--jq", ".sha"], env);
+  if (!still.ok || still.stdout.trim() !== opts.sha) {
+    err(`rightkit-dispatch: refused [main-moved]: main is ${still.ok ? still.stdout.trim().slice(0, 12) : "unreadable"}, not ${opts.sha.slice(0, 12)}; nothing was sent`);
+    return still.ok ? 2 : 3;
+  }
   // One POST, never repeated: the run is found by the request id the workflow puts in its run name. A POST that did not confirm may still have been
   // accepted, so one listing is still taken (a dropped response with a visible run is a success); a confirmed POST is polled for until DISCOVERY_MS.
   const posted = gh(["api", "-X", "POST", `repos/${REPO}/actions/workflows/${workflow}/dispatches`, "-f", "ref=main", ...Object.entries(inputs).flatMap(([key, value]) => ["-f", `inputs[${key}]=${value}`])], env);

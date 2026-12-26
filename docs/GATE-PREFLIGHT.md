@@ -30,7 +30,6 @@ Every committed workflow job appears once below. The repository rule refuses a n
 | publish-direct.yml | upload | Receipt contract tests | Actual baseline and upload |
 | publish-crate-owner.yml | plan, publish, check | Owner route contract tests | Lint, tests and package of each crate on its systems; the proof, the packed file, registry and credentials |
 | publish-npm-owner.yml | proof, publish, check | Owner route and manifest contracts | Tests and install of each package on its systems; the proof, registry, credentials and provenance |
-| publish-owner.yml | verify, publish | Publish-route checks | Independent verification, owner authorization and publication |
 | publish-relay.yml | relay | Workflow inventory | Scheduled or completed-run event and relay |
 | publish-reviewed.yml | seal-check, upload | Reviewed workflow and route contracts | Actual seal, authorized upload and registry result |
 | publish-swift.yml | verify, tag | Version pins and workflow inventory | Native verification and tag creation |

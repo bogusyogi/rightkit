@@ -1,3 +1,5 @@
+import path from "node:path";
+import fs from "node:fs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -5,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 import test from "node:test";
 import { consumerRecipePolicy, planCommandsFromWorkflow, PLAN_CONTRACT_STEP, countIgnoredTests, verifyAttestation, brokerRequestIds, checkTools, countDocWarnings, crateRows, parseArgs, receiptRefusal, SCHEMA } from "./rk-preflight.mjs";
+import { defaultOut, run } from "./rk-preflight.mjs";
 
 const sha = "a".repeat(40), unit = "rightkit-example", version = "1.0.0", config = {};
 const expected = { sha, registry: "crates", unit, version, config };
@@ -157,4 +160,20 @@ test("consumer-recipe policy: a valid reviewed recipe passes; a missing recipe a
   fs.rmSync(dir, { recursive: true, force: true });
   assert.match(consumerRecipePolicy(root, unit).reason, /missing committed PK example/);
   assert.match(consumerRecipePolicy(root, "rightkit-absent").reason, /Cargo.toml is missing/);
+});
+
+test("a timed-out row ends the grandchild that holds its output open", { skip: process.platform === "win32" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-row-"));
+  const row = await run("sh", ["-c", "sleep 30 & echo $!; wait"], { cwd: dir, env: process.env, timeoutMinutes: 0.01, logFile: path.join(dir, "row.log") });
+  assert.equal(row.timedOut, true);
+  assert.ok(row.seconds < 9, `settled after ${row.seconds} s`);
+  const gone = () => { try { process.kill(Number(row.out.trim()), 0); return false; } catch (error) { return error.code === "ESRCH"; } };
+  // The system reaps the ended grandchild a moment after its pipes close.
+  for (let n = 0; n < 100 && !gone(); n += 1) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(gone(), "the grandchild still runs");
+});
+
+test("receipts go to a drive on Windows", () => {
+  assert.equal(defaultOut("win32"), "D:\\scratch\\rk-pipeline\\receipts");
+  assert.equal(defaultOut("darwin"), "/Volumes/D/scratch/rk-pipeline/receipts");
 });

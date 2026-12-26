@@ -10,7 +10,7 @@ import { main, namedFolders } from "../preflight.mjs";
 import { repositoryName } from "../../packages/release/consumer-input-contracts.mjs";
 import { loadTomlParse } from "../../packages/release/toml-parser.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
-import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, selectionArgs, shardsConfig } from "./shards.mjs";
+import { assertGateStartFits, matrixMaxParallel, planHost, planHygiene, planningWorkflow, requiredShardCommands, selectionArgs, shardsConfig, SWIFT_TEST_FOLDERS } from "./shards.mjs";
 import { scanTargets, unrecordedViolations } from "./secret-scan.mjs";
 import { readSecretScanRecords, scanCrateForSecrets } from "../../packages/release/secret-scan.mjs";
 
@@ -96,7 +96,7 @@ export async function planCommitted(dir, parent, commit) {
   const all = planFor("linux", ["--universe"]);
   const universe = { rust: all.rust.test, npm: all.npm.test };
   const packages = universe.npm.map((name) => ({ ...json(dir, `${name}/package.json`), dir: name }));
-  const swiftTests = ["swift/RightKitSwift"].filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
+  const swiftTests = SWIFT_TEST_FOLDERS.filter((name) => fs.existsSync(path.join(dir, name, "Tests")));
   const { args } = selectionArgs({ event: "workflow_dispatch", request: { kind: "gate" }, parent });
   const selections = [];
   const counts = {};
@@ -193,8 +193,10 @@ async function managed() {
   const changed = folders ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", parent, commit, "--"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean) : null;
   const code = await main(["--commit", commit], { snapshot: root, folders, changed, sourceBase: parent });
   if (folders) {
+    const absent = folders.filter((folder) => !fs.existsSync(path.join(root, folder)));
+    if (absent.length) { console.error(`preflight: the build names ${absent.join(", ")}, which this commit does not have: nothing there was scanned`); return 1; }
     // A build that names its workspaces dispatches no CI (OD-31), so no CI plan is made for it; the folders it named are still read for secrets.
-    console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders.filter((folder) => fs.existsSync(path.join(root, folder))))} named directories scanned`);
+    console.log(`preflight: no CI plan for a build that names its workspaces; ${await scanFolders(root, folders)} named directories scanned`);
     return code;
   }
   console.log("preflight: planning Windows and macOS commands and scanning their selected inputs");

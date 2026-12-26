@@ -26,8 +26,9 @@ const OBSERVED = { "cargo-deny": "cargo-deny 0.20.2", "cargo-audit": "cargo-audi
 const rows = () => [...crateScanIds(Object.keys(LOCKS)), "actionlint", "yaml-parse"].map((id) => ({ id, class: "A", command: `cmd ${id}`, status: "pass" }));
 const B_ROW = { id: "clippy:rightkit-fs", class: "B", command: "cargo clippy", status: "pass" };
 const resultOf = (scans = rows(), classes = ["A"]) => ({ ok: scans.every((r) => r.status === "pass"), complete: scans.every((r) => r.status === "pass"), classes, deferred: scans.filter((r) => r.status === "deferred").map((r) => r.id), scans, toolVersions: {}, inputDigest: "d".repeat(64) });
-const receipt = (over = {}) => ({ ...buildScanReceipt({ result: resultOf(), plannedClassA: rows(), sourceCommit: SOURCE, headCommit: SOURCE, cargoLocks: LOCKS, observedTools: OBSERVED, run: RUN }), ...over });
-const expectation = { sourceSha: SOURCE, cargoLocks: LOCKS, runId: "77", runAttempt: "1", repository: "bogusyogi/rightkit" };
+const SCOPE = { registry: "crates", units: ["rightkit-a"] };
+const receipt = (over = {}) => ({ ...buildScanReceipt({ result: resultOf(), plannedClassA: rows(), sourceCommit: SOURCE, headCommit: SOURCE, cargoLocks: LOCKS, observedTools: OBSERVED, run: RUN, scope: SCOPE }), ...over });
+const expectation = { sourceSha: SOURCE, cargoLocks: LOCKS, runId: "77", runAttempt: "1", repository: "bogusyogi/rightkit", ...SCOPE };
 const clone = (v) => structuredClone(v);
 
 test("workflow pins agree with the receipt module's trusted pins", () => {
@@ -61,7 +62,8 @@ test("scoped receipts bind registry and cover candidates, including a subset aft
   const scope = { registry: "crates", units: ["rightkit-a", "rightkit-b"] };
   const expected = { ...expectation, registry: "crates", units: ["rightkit-b"] };
   assert.equal(verifyScanReceipt(receipt({ scope }), expected), true);
-  assert.equal(verifyScanReceipt(receipt(), expected), true, "legacy full-tree receipts remain valid");
+  const { scope: _none, ...unscoped } = receipt();
+  assert.throws(() => verifyScanReceipt(unscoped, expected), /missing or malformed scan scope/);
   for (const bad of [null, {}, { registry: "cargo", units: scope.units }, { registry: "crates", units: [] }, { registry: "crates", units: ["rightkit-b", "rightkit-a"] }, { registry: "crates", units: ["rightkit-a", "rightkit-a"] }, { registry: "crates", units: ["../escape"] }]) {
     assert.throws(() => verifyScanReceipt(receipt({ scope: bad }), expected), /malformed scan scope/);
   }
@@ -184,7 +186,7 @@ test("gate.mjs starts no compile or test step unless the scans step passed or th
 // ---- original-run verification with a fake GitHub ---------------------------------------------------------
 
 function world(over = {}) {
-  const candidate = { runId: "77", runAttempt: "1", sourceSha: SOURCE, registry: "crates", units: ["rightkit-a"] };
+  const candidate = { runId: "77", runAttempt: "1", sourceSha: SOURCE, ...SCOPE };
   const repository = { id: 99, full_name: "bogusyogi/rightkit" };
   const zip = Buffer.from("zip bytes");
   const name = scanReceiptArtifactName(1);

@@ -153,7 +153,7 @@ jobs:
       - name: Select exactly the qualification toolchain formatter
         run: echo "RUSTFMT=$(rustup which --toolchain 1.98.0 rustfmt)" >> "$GITHUB_ENV"
       - name: Install the pinned Cargo scan tools
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
       - name: Install the pinned workflow linter
@@ -303,7 +303,7 @@ jobs:
       # Cargo workspace, at the repository root since rightkit#1505; no crate keeps its own).
       - name: Install the pinned licence checker
         if: ${{ inputs.registry == 'crates' && contains(format(' {0} ', steps.plan.outputs.units), ' rightkit-typeset ') }}
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2
       - name: Check rightkit-typeset dependency licences
@@ -952,7 +952,7 @@ jobs:
       # cargo-audit only from an enrolled executable: the verifying host needs the pinned ones (the scans job pins the same versions).
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ needs.plan.outputs.registry == 'npm' && contains(format(' {0} ', needs.plan.outputs.units), ' @rightkit/release ') }}
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2,cargo-audit@0.22.2
       - name: Cache the pinned Chrome for Testing

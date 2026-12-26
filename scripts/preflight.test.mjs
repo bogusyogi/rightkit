@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { addDays, readObjects } from "../packages/release/app-check.mjs";
-import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules } from "./preflight.mjs";
+import { cargoPackage, lockPathPackages, looksBinary, main, RULES, runRules, SHARED_BEHAVIOR } from "./preflight.mjs";
 
 const tree = (t, files) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preflight-test-"));
@@ -626,4 +626,9 @@ test("G34 batches moved crates' Git reads independent of crate count and keeps p
   assert.match(many.findings.find((p) => p.subject === pkg(2)).problem, /\(src\/added\.rs, src\/removed\.rs\)/);
   assert.equal(many.starts, one.starts, `1 moved crate started ${one.starts} Git processes; ${count} moved crates started ${many.starts}`);
   t.diagnostic(`G34 Git starts: 1 moved crate = ${one.starts}; ${count} moved crates = ${many.starts}`);
+});
+
+test("every shared-behavior file exists, so none drops out of the check unseen", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  assert.deepEqual([...SHARED_BEHAVIOR].filter((file) => !fs.existsSync(path.join(root, file))), []);
 });

@@ -182,10 +182,8 @@ export function buildScanReceipt({ result, plannedClassA, sourceCommit, headComm
 export function verifyScanReceipt(receipt, { sourceSha, cargoLocks, runId, runAttempt, repository, registry, units }) {
   requireThat(receipt && typeof receipt === "object" && !Array.isArray(receipt), "receipt is not an object");
   requireThat(receipt.schema === SCAN_RECEIPT_SCHEMA, "unknown receipt schema");
-  if (Object.hasOwn(receipt, "scope")) {
-    requireThat(validScope(receipt.scope), "malformed scan scope");
-    requireThat(receipt.scope.registry === registry && Array.isArray(units) && units.length > 0 && units.every((name) => typeof name === "string" && UNIT_NAME.test(name) && receipt.scope.units.includes(name)), "scan scope does not cover the candidate registry and units");
-  }
+  requireThat(validScope(receipt.scope), "missing or malformed scan scope");
+  requireThat(receipt.scope.registry === registry && Array.isArray(units) && units.length > 0 && units.every((name) => typeof name === "string" && UNIT_NAME.test(name) && receipt.scope.units.includes(name)), "scan scope does not cover the candidate registry and units");
   requireThat(receipt.passed === true && Array.isArray(receipt.problems) && receipt.problems.length === 0, "receipt does not show a passed scan");
   requireThat(HEX40.test(sourceSha ?? "") && receipt.sourceCommit === sourceSha && receipt.headCommit === sourceSha, "receipt is not bound to the candidate source commit");
   requireThat(cargoLocksMatch(receipt.cargoLocks, cargoLocks), "receipt is not bound to the candidate crate Cargo.lock hashes");

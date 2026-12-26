@@ -15,7 +15,8 @@ import { brokerClientInvocation } from "../../packages/release/broker-client.mjs
 import { defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-export const DEFAULT_OUT = "/Volumes/D/scratch/rk-pipeline/receipts";
+export const defaultOut = (platform = process.platform) => (platform === "win32" ? "D:\\scratch\\rk-pipeline\\receipts" : "/Volumes/D/scratch/rk-pipeline/receipts");
+export const DEFAULT_OUT = defaultOut();
 export const SCHEMA = "rk-preflight.v2";
 
 // Observations select where compilation occurs; hosted qualification remains mandatory.
@@ -376,14 +377,17 @@ export function planCommandsFromWorkflow(root, { readFile = (f) => fs.readFileSy
   });
 }
 
-function run(command, args, { cwd, env, timeoutMinutes, logFile }) {
+export function run(command, args, { cwd, env, timeoutMinutes, logFile }) {
   return new Promise((resolve) => {
     const started = Date.now();
     let out = "";
     let launch;
     try { launch = brokerClientInvocation(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] }, { probe: spawnSync }); }
     catch (error) { resolve({ code: 1, timedOut: false, seconds: 0, out: String(error) }); return; }
-    const child = spawn(launch.command, launch.args, launch.options);
+    // Its own process group on macOS and Linux, so a timeout ends the grandchildren that hold its output open too.
+    const grouped = process.platform !== "win32";
+    const child = spawn(launch.command, launch.args, { ...launch.options, detached: grouped });
+    const stop = (signal) => { try { if (grouped) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* already gone */ } };
     const log = fs.createWriteStream(logFile);
     const sink = (chunk) => {
       const text = chunk.toString();
@@ -395,15 +399,23 @@ function run(command, args, { cwd, env, timeoutMinutes, logFile }) {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      stop("SIGTERM");
+      setTimeout(() => stop("SIGKILL"), 5_000).unref();
+      // A process outside the group may still hold the pipes: the row ends anyway.
+      setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 10_000).unref();
     }, timeoutMinutes * 60_000);
+    const interrupted = (signal) => { stop(signal); process.kill(process.pid, signal); };
+    for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, interrupted);
+    const release = () => { for (const signal of ["SIGINT", "SIGTERM"]) process.off(signal, interrupted); };
     child.on("close", (code) => {
       clearTimeout(timer);
+      release();
       log.end();
       resolve({ code: code ?? 1, timedOut, seconds: Math.round((Date.now() - started) / 1000), out });
     });
     child.on("error", (error) => {
       clearTimeout(timer);
+      release();
       log.end();
       resolve({ code: 1, timedOut: false, seconds: Math.round((Date.now() - started) / 1000), out: out + String(error) });
     });
@@ -431,6 +443,11 @@ export async function main(argv, deps = {}) {
   const dirty = git("status", "--porcelain", "--untracked-files=no");
   if (dirty) {
     err(`rk-preflight: tracked files are modified; the pre-flight proves a commit, not a working tree:\n${dirty}`);
+    return 2;
+  }
+  const loose = git("status", "--porcelain", "--untracked-files=all", "--", `crates/${opts.unit}`);
+  if (loose) {
+    err(`rk-preflight: crates/${opts.unit} holds files no commit has, so the hosted build would not see them:\n${loose}`);
     return 2;
   }
   const sha = git("rev-parse", "HEAD");
