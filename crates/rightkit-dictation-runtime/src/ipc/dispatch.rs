@@ -804,7 +804,6 @@ pub(crate) fn respond_or_exit(writer: &Arc<Mutex<io::Stdout>>, id: u64, frame: &
     );
 }
 
-/// Requests answered at once with `accepted`; their result is reported as an id-less event.
 type PendingFileMap = std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>;
 
 /// Cancel flags of the file transcriptions this engine is running for the shell, by the id of the
@@ -870,13 +869,14 @@ pub(crate) fn cancel_file_transcription(request_id: &str) -> bool {
     }
 }
 
+/// Requests answered at once with `accepted`; their result is reported as an id-less event.
+/// The capture warm-up is not listed: the read loop answers it before this check.
 pub(crate) fn accepts_immediately(request: &Request) -> bool {
     matches!(
         request,
         Request::StopDictation { .. }
             | Request::CancelDictation { .. }
             | Request::UpdateRecordingContext { .. }
-            | Request::CaptureWarmup { .. }
     )
 }
 
@@ -981,6 +981,10 @@ mod accepted_tests {
             start_attempt: None
         }));
         assert!(!accepts_immediately(&Request::Health));
+        assert!(!accepts_immediately(&Request::CaptureWarmup {
+            start_attempt_id: 1,
+            revoke: false
+        }));
         assert!(!accepts_immediately(&Request::StartDictation {
             session_id: "s".into(),
             recording_target: None,

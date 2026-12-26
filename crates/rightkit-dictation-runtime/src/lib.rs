@@ -35,7 +35,6 @@ pub mod host;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod ipc;
 pub mod owner_diagnostics;
-/// Test-mode perf levers (2026-10-29 audit); release builds compile them to their defaults.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod runtime;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
