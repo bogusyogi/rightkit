@@ -761,16 +761,14 @@ fn serve_forever(owner: &str) -> Result<(), String> {
                 WORKERS.fetch_sub(1, Ordering::SeqCst);
                 log("failed", "could not start a connection thread");
                 // The thread never took the pipe: disconnect it and close it here.
-                // SAFETY: `raw` is the connected pipe handle; no thread took it, so it is closed once.
-                unsafe {
-                    if let Err(error) = DisconnectNamedPipe(raw) {
-                        log(
-                            "failed",
-                            &format!("the dropped connection did not disconnect: {error}"),
-                        );
-                    }
-                    drop(File::from_raw_handle(raw.0));
+                // `raw` is the connected pipe handle; no thread took it, so it is closed once.
+                if let Err(error) = DisconnectNamedPipe(raw) {
+                    log(
+                        "failed",
+                        &format!("the dropped connection did not disconnect: {error}"),
+                    );
                 }
+                drop(File::from_raw_handle(raw.0));
             }
             current = next;
         }
