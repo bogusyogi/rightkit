@@ -142,4 +142,33 @@ mod tests {
         let result = router.route(&registry, &task, DurationBucket::Long);
         assert!(result.is_some());
     }
+
+    #[test]
+    fn a_failed_trace_write_keeps_the_entries_for_the_next_flush() {
+        let (_guard, traces) = test_traces_dir();
+        // The trace folder is a file, so the trace file cannot be appended to yet.
+        std::fs::write(&traces, b"not a folder").unwrap();
+        let mut tracer = HarnessTracer::new(&traces, "session-keep").with_flush_every(usize::MAX);
+        let result = crate::coding::conductor::WorkerResult {
+            task_id: "t1".into(),
+            agent: "coder".into(),
+            success: true,
+            output: "done".into(),
+            rollback_step: None,
+            failure_kind: None,
+            mop_fired: false,
+            input_tokens: 0,
+            agent_version: None,
+            outcome: crate::coding::conductor::WorkerOutcome::Complete,
+        };
+        for _ in 0..10 {
+            tracer.record(&result, None, 100);
+        }
+        tracer.flush_to_disk();
+        assert_eq!(tracer.buf.len(), 10);
+        std::fs::remove_file(&traces).unwrap();
+        tracer.flush_to_disk();
+        let written = std::fs::read_to_string(traces.join("session-keep.jsonl")).unwrap();
+        assert_eq!(written.lines().count(), 10);
+    }
 }

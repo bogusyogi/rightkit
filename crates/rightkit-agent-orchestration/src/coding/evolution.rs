@@ -21,6 +21,9 @@ use rightkit_agent_engine_protocol::TaskNode;
 
 // ─── HarnessTracer ──────────────────────────────────────────────────────────
 
+/// Most entries kept in memory while the trace file cannot be written.
+const MAX_UNWRITTEN: usize = 1_000;
+
 /// Appends JSON-line trace entries for every task result during `run_graph`.
 ///
 /// Files are written to `{traces_dir}/{session_id}.jsonl`. Each line records the
@@ -81,19 +84,27 @@ impl HarnessTracer {
         }
         let _ = std::fs::create_dir_all(&self.traces_dir);
         let path = self.traces_dir.join(format!("{}.jsonl", self.session_id));
+        let entries = std::mem::take(&mut self.buf);
         let mut lines = String::new();
-        for entry in self.buf.drain(..) {
-            if let Ok(s) = serde_json::to_string(&entry) {
+        for entry in &entries {
+            if let Ok(s) = serde_json::to_string(entry) {
                 lines.push_str(&s);
                 lines.push('\n');
             }
         }
         if !lines.is_empty() {
-            let _ = rightkit_fs::append_record(
+            let written = rightkit_fs::append_record(
                 &path,
                 lines.as_bytes(),
                 rightkit_fs::AppendOptions::default().durable(false),
             );
+            if let Err(error) = written {
+                // Keep the newest entries so the next flush can retry them.
+                eprintln!("trace write to {} failed: {error}", path.display());
+                self.buf = entries;
+                let excess = self.buf.len().saturating_sub(MAX_UNWRITTEN);
+                self.buf.drain(..excess);
+            }
         }
     }
 }

@@ -41,7 +41,7 @@ pub(super) fn infrastructure_agents() -> Vec<AgentDescriptor> {
             "z-ai/glm-4.7",
             2,
             "Validates that the stated goal is actually complete. \
-             Escalates only to primary-orchestrator. Never implements anything.",
+             Escalates only to conductor. Never implements anything.",
             &["read_file", "shell"],
             &["completion", "verification", "arbiter"],
             &["conductor"],
@@ -55,4 +55,23 @@ pub(super) fn infrastructure_agents() -> Vec<AgentDescriptor> {
              still fails. You never implement — you only verify.",
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn signoff_names_its_real_escalation_target() {
+        let signoff = super::infrastructure_agents()
+            .into_iter()
+            .find(|agent| agent.name == "signoff")
+            .expect("signoff is a built-in agent");
+        for target in &signoff.escalation_path {
+            let sentence = format!("Escalates only to {target}.");
+            assert!(
+                signoff.tool_description.contains(&sentence),
+                "{}",
+                signoff.tool_description
+            );
+        }
+    }
 }

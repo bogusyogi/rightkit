@@ -2,6 +2,11 @@
 
 ## 0.2.0
 
+- Fixed: the signoff agent's tool text names its real escalation target, `conductor`. Not compiled.
+- Fixed: the catalog budget counts characters, as documented, so non-ASCII descriptions no longer use more of it than intended. Not compiled.
+- Fixed: a broad request such as "Exchange the token store across services" no longer takes the small-edit path; the keyword must start a word. Not compiled.
+- Fixed: the test-rewrite advisory parses a diff per file with hunk line counts, so an added line that looks like a file header no longer starts a new file. Not compiled.
+- Fixed: a failed trace write keeps its entries for the next flush and logs the error, instead of dropping them. Not compiled.
 - Security (not compiled): the hand-off folder's `.gitignore` is not written through a link.
 - `SequenceAnomalyDetector::observe` counted an action but never the step that led to it, so observed runs stayed unknown to it. It now records the transition. Not compiled. (audit viewright-001-2)
 - One queued peer message the fleet manifest no longer admitted made every later `TeamRuntime::receive_for` for that peer fail. It is now logged, skipped and left unacknowledged, and the rest are delivered. Not compiled. (audit viewright-001-3)
