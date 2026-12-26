@@ -16,6 +16,8 @@ import { CHROME_RUST_CRATES } from "./provision-chrome.mjs";
 import { checkJobName } from "./publish-proof.mjs";
 import { parseYaml } from "./workflow-yaml.mjs";
 import { stepBash } from "./step-bash.mjs";
+// The plan job runs on Linux and reads JSON with jq. A Windows machine may have none; on Linux and macOS a missing jq fails these tests.
+const NEEDS_JQ = { skip: process.platform === "win32" && spawnSync(stepBash(), ["-c", "command -v jq"]).status !== 0 && "the plan job's steps need jq, which this Windows machine does not have" };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WORKFLOW = path.join(ROOT, ".github", "workflows", "publish-crate-owner.yml");
@@ -609,7 +611,7 @@ test("d) the tools: a check tests its commit with the scripts of the branch it s
   assert.equal(fs.readFileSync(path.join(work, "scripts", "ci", "tool.txt"), "utf8"), "old", "a publication keeps the commit's tools");
 });
 
-test("c) the crates: a crate the system does not list is refused by name; a check names its job as publish-proof reads it", async () => {
+test("c) the crates: a crate the system does not list is refused by name; a check names its job as publish-proof reads it", NEEDS_JQ, async () => {
   const fx = fixture({ crates: ALL });
   const doc = load();
   const check = (crates, system) => planCrates(doc, fx, LIVE, { check_only: "true", crates, system });
@@ -645,7 +647,7 @@ test("c) the crates: a crate the system does not list is refused by name; a chec
   assert.match(broken.output, /HTTP 500/);
 });
 
-test("e) a live version is not refused: the uploader compares it, for a check and for a publication", async () => {
+test("e) a live version is not refused: the uploader compares it, for a check and for a publication", NEEDS_JQ, async () => {
   const fx = fixture({ crates: ALL });
   const doc = load();
   const publication = await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-own", check_only: "false" });
@@ -654,7 +656,7 @@ test("e) a live version is not refused: the uploader compares it, for a check an
   assert.equal((await planCrates(doc, fx, LIVE, { crates: "rightkit-fx-own", check_only: "true" })).status, 0);
 });
 
-test("e) the width: a check defaults to 20, a publication to 1, a named width is kept; a publication of dependent crates is one at a time", async () => {
+test("e) the width: a check defaults to 20, a publication to 1, a named width is kept; a publication of dependent crates is one at a time", NEEDS_JQ, async () => {
   const fx = fixture({ crates: ALL });
   const doc = load();
   assert.equal((await planCrates(doc, fx, {}, { crates: "rightkit-fx-linux", check_only: "true" })).outputs.width, "20");
@@ -681,7 +683,7 @@ test("e) a publication is one run: a crate that needs a crate of the run which i
   assert.equal((await batch("rightkit-fx-own", "true")).status, 0, "a check is not bound by the publication's list");
 });
 
-test("g) the queues: new_names holds for the whole run: every crate new, or none; a check queues by its run and never by name", async () => {
+test("g) the queues: new_names holds for the whole run: every crate new, or none; a check queues by its run and never by name", NEEDS_JQ, async () => {
   const fx = fixture({ crates: ALL });
   const doc = load();
   const entries = (result) => JSON.parse(result.outputs.matrix).include;
@@ -710,7 +712,7 @@ test("g) the queues: new_names holds for the whole run: every crate new, or none
   assert.equal(checked.status, 0, "a check is not bound by new_names");
 });
 
-test("f) the proof is read in the plan: every crate's proof runs there, a refusal names every crate without proof, and a publishing job only prints the run ids", async () => {
+test("f) the proof is read in the plan: every crate's proof runs there, a refusal names every crate without proof, and a publishing job only prints the run ids", NEEDS_JQ, async () => {
   const fx = fixture({ crates: ALL });
   const doc = load();
   const passed = (name, conclusion = "success") => ({ name, conclusion });
