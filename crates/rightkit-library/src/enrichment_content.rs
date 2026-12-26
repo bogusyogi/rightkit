@@ -64,6 +64,21 @@ pub(super) fn extract_keywords(text: &str) -> Vec<EnrichedKeyword> {
     scored
 }
 
+/// Whether `needle` occurs in `text` as whole words: `dm` is not in `admin`, `most` not in `almost`.
+fn has_word(text: &str, needle: &str) -> bool {
+    let edge_starts = needle.chars().next().is_some_and(char::is_alphanumeric);
+    let edge_ends = needle
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric);
+    text.match_indices(needle).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + needle.len()..].chars().next();
+        !(edge_starts && before.is_some_and(char::is_alphanumeric))
+            && !(edge_ends && after.is_some_and(char::is_alphanumeric))
+    })
+}
+
 pub(super) fn extract_claims(sentences: &[String]) -> Vec<EnrichedClaim> {
     let mut claims = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -84,14 +99,11 @@ pub(super) fn extract_claims(sentences: &[String]) -> Vec<EnrichedClaim> {
             || lower.contains("better than")
             || lower.contains("faster than")
             || lower.contains("cheaper than");
-        let has_superlative = lower.contains("best")
-            || lower.contains("worst")
-            || lower.contains("fastest")
-            || lower.contains("largest")
-            || lower.contains("smallest")
-            || lower.contains("most")
-            || lower.contains("least")
-            || lower.contains("top ");
+        let has_superlative = [
+            "best", "worst", "fastest", "largest", "smallest", "most", "least", "top ",
+        ]
+        .iter()
+        .any(|word| has_word(&lower, word));
         let has_promise = lower.contains("guarantee")
             || lower.contains("promise")
             || lower.contains("will ")
@@ -135,7 +147,7 @@ pub(super) fn extract_ctas(sentences: &[String]) -> Vec<EnrichedCta> {
             continue;
         }
 
-        let matched_verb = CTA_VERBS.iter().find(|v| lower.contains(**v));
+        let matched_verb = CTA_VERBS.iter().find(|v| has_word(&lower, v));
         if let Some(verb) = matched_verb {
             let key = format!("{}:{}", verb, trimmed.to_ascii_lowercase());
             if seen.insert(key) {
@@ -223,4 +235,19 @@ pub(super) fn extract_sections(input: &EnrichmentInput<'_>) -> Vec<EnrichedSecti
     // If no section markers were found, the whole text is one "body" section.
 
     sections
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cta_must_be_a_whole_word() {
+        let text = |s: &str| vec![s.to_string()];
+        assert!(extract_ctas(&text("Our admin tools are likely fine.")).is_empty());
+        assert_eq!(
+            extract_ctas(&text("Click here to download the guide.")).len(),
+            1
+        );
+    }
 }

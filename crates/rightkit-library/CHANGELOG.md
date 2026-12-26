@@ -5,6 +5,10 @@
 - Security (not compiled): a sign-in inside a link is dropped from the links found in a text.
 - Fixed, not compiled: enrichment of a text with letters of several bytes could end in a panic and lose that text.
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+- **Fixed**: CTA verbs and superlatives match whole words, so `admin` is not a `dm` CTA and `almost` is not `most`. Not compiled.
+- **Fixed**: a re-import of a transcript keeps its local media link, SRT and tags; only the imported text is replaced. Not compiled.
+- **Fixed**: the output folder itself is never accepted as an artifact to delete. Not compiled.
+- **Fixed**: a new `history.db` is created owner-only on Unix; an existing one keeps its permissions. Not compiled.
 
 ## 0.3.1
 

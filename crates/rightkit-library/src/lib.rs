@@ -190,8 +190,8 @@ impl Store {
         let mut options = DbOptions::new(path);
         // Files remain canonical; this rebuildable index keeps NORMAL durability.
         options.durability = DurabilityProfile::Normal;
-        // Preserve existing history.db and sidecar permissions.
-        options.owner_only = false;
+        // Preserve an existing history.db and its sidecars; a new file is owner-only.
+        options.owner_only = !path.exists();
         let conn = options.open_writer().map_err(db_error_to_sql_error)?;
         apply_migrations(&conn, Some(path))?;
         Ok(Store(conn))
@@ -695,5 +695,23 @@ mod schema_version_tests {
         store.0.pragma_update(None, "user_version", 99).unwrap();
         apply_migrations(&store.0, None).unwrap();
         assert_eq!(store.schema_version().unwrap(), 99);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod new_store_mode_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_new_store_file_is_owner_only() {
+        let dir = std::env::temp_dir().join(format!("rk-library-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.db");
+        let _ = std::fs::remove_file(&path);
+        drop(Store::open(&path).unwrap());
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(mode & 0o077, 0);
     }
 }
