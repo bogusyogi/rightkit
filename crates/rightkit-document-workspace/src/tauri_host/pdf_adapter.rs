@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, State};
 use super::path_broker::PathBroker;
 use super::{DocumentHost, LogSink};
 
-use crate::authorize_existing_for_read;
+use crate::{authorize_existing_for_read, PathGrants};
 
 use rightkit_pdf::font::FontCatalog;
 use rightkit_pdf::host::save_flow::{self, SaveHost};
@@ -29,8 +29,10 @@ fn log_pdf(log: LogSink) -> impl Fn(&str, &str) {
     move |event: &str, detail: &str| (log.detail)(event, rightkit_logs::Level::Info, detail)
 }
 
-fn readable(path: &str, broker: &PathBroker) -> Result<String, PdfEditError> {
-    authorize_existing_for_read(path, broker).map_err(|_| PdfEditError::MalformedContent)
+/// Authorizes a PDF the page names for reading. Shared with pdf_tools; a refused grant is a file
+/// that may not be read, not malformed content.
+pub(super) fn readable(path: &str, grants: &dyn PathGrants) -> Result<String, PdfEditError> {
+    authorize_existing_for_read(path, grants).map_err(|_| PdfEditError::FileNotReadable)
 }
 
 /// Inspects one page of the PDF at `path`, producing its authoritative source graph.
@@ -113,7 +115,7 @@ impl SaveHost for BrokerSaveHost<'_> {
 
     fn read_source(&self, source_path: &str) -> Result<Vec<u8>, PdfEditError> {
         let read_path = readable(source_path, self.0)?;
-        std::fs::read(&read_path).map_err(|_| PdfEditError::MalformedContent)
+        std::fs::read(&read_path).map_err(|error| PdfEditError::read_failure(&error))
     }
 
     fn write(&self, path: &str, bytes: &[u8]) -> bool {
@@ -148,4 +150,17 @@ pub async fn commit_pdf_save(
     })
     .await
     .map_err(|_| PdfEditError::VerificationFailed)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grants::testing::MemoryGrants;
+
+    #[test]
+    fn an_ungranted_pdf_is_named_as_not_readable() {
+        let grants = MemoryGrants::default();
+        let refused = readable("/nonexistent/ungranted.pdf", &grants).expect_err("ungranted");
+        assert_eq!(refused.code(), "file_not_readable");
+    }
 }

@@ -12,8 +12,6 @@ use tauri::{AppHandle, Manager, State};
 
 use super::path_broker::PathBroker;
 
-use crate::authorize_existing_for_read;
-
 use rightkit_pdf::forms::FormField;
 use rightkit_pdf::host::forms_fill::{FormFieldInput, FormFillReport};
 use rightkit_pdf::host::pages::PageLayout;
@@ -25,7 +23,7 @@ use rightkit_pdf::redact::RedactReport;
 use rightkit_pdf::save::{PdfSaveTokenStore, PreparedPdfSaveMeta};
 
 fn readable(path: &str, broker: &PathBroker) -> Result<String, ToolFailure> {
-    authorize_existing_for_read(path, broker).map_err(|_| PdfEditError::MalformedContent.into())
+    super::pdf_adapter::readable(path, broker).map_err(ToolFailure::from)
 }
 
 /// The join error of a blocking task that did not finish.

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: a PDF the page names that the host does not grant, or cannot resolve, is refused as `file_not_readable`, not as malformed content. Not compiled.
 - Fixed: a save whose write-target record fails logs a content-free line instead of dropping the error. Not compiled.
 
 - Fixed: a legacy settings value that is not a JSON object is reported instead of being dropped without a word; everything else is imported. Not compiled.
