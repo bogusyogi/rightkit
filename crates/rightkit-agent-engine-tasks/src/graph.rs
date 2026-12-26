@@ -220,12 +220,43 @@ impl TaskGraph {
     /// This is called when a task's work is consolidated into another task.
     /// The merged task transitions to Merged state and is marked terminal.
     /// The target task (into_id) receives the merged task's dependents if needed.
-    pub fn mark_merged(&mut self, merged_id: &str, _into_id: &str) -> Result<(), TaskGraphError> {
-        let node = self
-            .nodes
-            .get_mut(merged_id)
-            .ok_or_else(|| TaskGraphError::NotFound(merged_id.to_string()))?;
-        node.state = TaskState::Merged;
+    pub fn mark_merged(&mut self, merged_id: &str, into_id: &str) -> Result<(), TaskGraphError> {
+        if !self.nodes.contains_key(merged_id) {
+            return Err(TaskGraphError::NotFound(merged_id.to_string()));
+        }
+        if !self.nodes.contains_key(into_id) {
+            return Err(TaskGraphError::NotFound(into_id.to_string()));
+        }
+        // The target cannot wait on the task merged into it, directly or through another task.
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut waiting_on = vec![into_id];
+        while let Some(id) = waiting_on.pop() {
+            if id == merged_id {
+                return Err(TaskGraphError::Cycle(into_id.to_string()));
+            }
+            if seen.insert(id) {
+                if let Some(node) = self.nodes.get(id) {
+                    waiting_on.extend(node.deps.iter().map(String::as_str));
+                }
+            }
+        }
+        for node in self.nodes.values_mut() {
+            if !node.deps.iter().any(|dep| dep.as_str() == merged_id) {
+                continue;
+            }
+            let has_target = node.deps.iter().any(|dep| dep.as_str() == into_id);
+            if has_target {
+                node.deps.retain(|dep| dep.as_str() != merged_id);
+            } else {
+                for dep in node.deps.iter_mut().filter(|dep| dep.as_str() == merged_id) {
+                    *dep = into_id.to_string();
+                }
+            }
+        }
+        if let Some(node) = self.nodes.get_mut(merged_id) {
+            node.state = TaskState::Merged;
+        }
+        self.recompute_states();
         Ok(())
     }
 
@@ -398,6 +429,46 @@ mod tests {
         g.add_task(task("task_b", &[], TaskState::Open)).unwrap();
         g.mark_merged("task_a", "task_b").unwrap();
         assert_eq!(g.get("task_a").unwrap().state, TaskState::Merged);
+    }
+
+    #[test]
+    fn a_dependent_of_a_merged_task_unblocks_when_the_target_is_done() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("task_a", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_b", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_c", &["task_a"], TaskState::Open))
+            .unwrap();
+        g.recompute_states();
+        g.mark_merged("task_a", "task_b").unwrap();
+        assert_eq!(g.get("task_c").unwrap().state, TaskState::Blocked);
+        g.mark_done("task_b").unwrap();
+        assert_eq!(g.get("task_c").unwrap().state, TaskState::Open);
+    }
+
+    #[test]
+    fn a_target_that_waits_on_the_merged_task_through_another_is_refused() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("task_a", &[], TaskState::Open)).unwrap();
+        g.add_task(task("between", &["task_a"], TaskState::Open))
+            .unwrap();
+        g.add_task(task("task_b", &["between"], TaskState::Open))
+            .unwrap();
+        assert_eq!(
+            g.mark_merged("task_a", "task_b"),
+            Err(TaskGraphError::Cycle("task_b".into()))
+        );
+        assert_eq!(g.get("between").unwrap().deps, ["task_a"]);
+    }
+
+    #[test]
+    fn a_dependent_of_both_tasks_names_the_target_once() {
+        let mut g = TaskGraph::new();
+        g.add_task(task("task_a", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_b", &[], TaskState::Open)).unwrap();
+        g.add_task(task("task_c", &["task_a", "task_b"], TaskState::Open))
+            .unwrap();
+        g.mark_merged("task_a", "task_b").unwrap();
+        assert_eq!(g.get("task_c").unwrap().deps, ["task_b"]);
     }
 
     #[test]

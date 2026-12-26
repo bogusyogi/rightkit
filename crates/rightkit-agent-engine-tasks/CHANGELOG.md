@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- **Fixed**: `mark_merged` re-points the merged task's dependents to the target, so they unblock when the target is done; an unknown or self target, or a target that waits on the merged task, is refused. **Breaking:** none in signature; such calls now error. Not compiled.
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - **Fixed**: `mark_split` with an unknown child id is refused without changing the parent. Not compiled.
 
