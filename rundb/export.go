@@ -91,12 +91,17 @@ func Export(folder string, m Manifest, records iter.Seq2[Record, error], missing
 	return m, os.WriteFile(filepath.Join(folder, ExportManifest), append(raw, '\n'), 0o600)
 }
 
-// portable is a record as a line without absolute paths.
+// portable is a record as a line without absolute paths. The name of a
+// repository is no path and stays; older records have the folder there.
 func portable(r Record) ([]byte, error) {
 	if err := r.Check(); err != nil {
 		return nil, err
 	}
-	raw, err := withoutPaths(r, r.Repo)
+	folder := r.Repo
+	if HidePaths(folder) == folder {
+		folder = ""
+	}
+	raw, err := withoutPaths(r, folder)
 	return append(raw, '\n'), err
 }
 

@@ -122,3 +122,17 @@ func TestAnExportThatFailsLeavesNothing(t *testing.T) {
 		t.Errorf("the folder is still there: %v", err)
 	}
 }
+
+func TestAnExportKeepsTheNameOfARepository(t *testing.T) {
+	for repo, stays := range map[string]bool{"github.com/some/thing": true, "id:0123456789abcdef0123456789abcdef": true, "r": true, `D:\My Zebra`: false, "/zebra/work": false} {
+		one := Record{Schema: RecordVersion, Producer: "p", ProducerVersion: "1", OriginID: "or", EventID: "e", Kind: "p.ended", RunID: "r", Evidence: Observed, Repo: repo}
+		line, err := portable(one)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Decode(line)
+		if err != nil || got.OriginID != "or" || (got.Repo == repo) != stays || !stays && !strings.HasPrefix(got.Repo, "path-") {
+			t.Errorf("%s: %+v %v", repo, got, err)
+		}
+	}
+}
