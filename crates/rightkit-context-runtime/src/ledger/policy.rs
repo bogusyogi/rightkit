@@ -240,12 +240,11 @@ pub(crate) fn walk_markdown(
     Ok((files, excluded_health, policy))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::time::Duration;
 
-    #[cfg(unix)]
     #[test]
     fn one_denied_file_name_does_not_stop_the_corpus_walk() {
         let dir = tempfile::tempdir().unwrap();

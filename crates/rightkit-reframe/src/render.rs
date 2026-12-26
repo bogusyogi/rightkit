@@ -439,7 +439,7 @@ mod tests {
 
 #[cfg(test)]
 mod command_file_tests {
-    use super::{command_file_name, host_video_args_for};
+    use super::{command_file_name, host_video_args_for, same_existing_file};
 
     #[test]
     fn an_output_name_cannot_add_a_filter() {
