@@ -113,7 +113,12 @@ test("updater key is read & used only inside agent; output/errors & key read fai
       return { status: failure === "signer" ? 1 : 0, stdout: secret, stderr: secret };
     } });
     if (failure) {
-      try { invoke(); assert.fail(); } catch (error) { if (failure !== "throw") assert.doesNotMatch(error.message, /FAKE-PRIVATE-KEY|secret-line/); }
+      try { invoke(); assert.fail(); } catch (error) {
+        if (failure !== "throw") {
+          assert.doesNotMatch(error.message, /FAKE-PRIVATE-KEY|secret-line/);
+          assert.match(error.message, failure === "key" ? /\(key-read: exit 36\)$/ : /\(sign: exit 1\)$/);
+        }
+      }
     } else assert.deepEqual(invoke().results, [{ status: 0, stdout: "", stderr: "" }]);
     assert.deepEqual(calls[0].args, ["find-generic-password", "-a", "fixture", "-s", "rightsuite-updater-key", "-w"]);
     assert.equal(calls[0].env.TAURI_SIGNING_PRIVATE_KEY, undefined);
@@ -140,6 +145,14 @@ test("socket client frames typed JSON with local token & rejects invalid/incompl
   }
   await assert.rejects(requestSigningAgent(request, mockClient(null, { error: { code: "ECONNREFUSED" } })), { code: "MAC_SIGNING_AGENT_UNAVAILABLE" });
   await assert.rejects(requestSigningAgent(request, mockClient({ schema: 1, ok: false, code: "MAC_SIGNING_AGENT_AUTH", message: "SECRET" })), (e) => e.code === "MAC_SIGNING_AGENT_AUTH" && !e.message.includes("SECRET"));
+});
+test("socket client repeats a failed updater step only in the agent's fixed words", { skip: WINDOWS_SKIP }, async () => {
+  const request = { schema: 1, type: "updater", files: ["/artifact"] };
+  const refused = (failedStep) => mockClient({ schema: 1, ok: false, code: "MAC_SIGNING_AGENT_JOB_FAILED", message: "SECRET", failedStep });
+  await assert.rejects(requestSigningAgent(request, refused("key-read: exit 36")), { message: "Updater signing failed inside signing agent (key-read: exit 36)" });
+  for (const other of ["sign: SECRET", "key-read: exit 36 SECRET", ["sign: exit 1"]]) {
+    await assert.rejects(requestSigningAgent(request, refused(other)), { message: "Updater signing failed inside signing agent" });
+  }
 });
 test("codesign-argv socket client accepts nonzero exits verbatim & rejects malformed results", { skip: WINDOWS_SKIP }, async () => {
   const request = { schema: 1, type: "codesign-argv", argv: ["-d", "/artifact"], targets: ["/artifact"] };

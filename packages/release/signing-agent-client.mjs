@@ -85,7 +85,10 @@ export async function requestSigningAgent(request, { paths = signingAgentPaths()
           if (notary && jobId && jobId !== report.id) throw new Error();
           if (!report.ok) {
             const code = typeof report.code === "string" && report.code.startsWith("MAC_SIGNING_") ? report.code : "MAC_SIGNING_AGENT_JOB_FAILED";
-            const error = new SigningAgentError(code, request.type === "updater" ? "Updater signing failed inside signing agent" : notary ? "Notarization or stapling failed inside signing agent" : String(report.message ?? "Signing agent rejected request"));
+            // Only the agent's fixed words for the step are repeated; anything else it sent is dropped.
+            const step = request.type === "updater" && typeof report.failedStep === "string"
+              && /^(?:key-read|sign): (?:exit (?:\d{1,3}|none)|signal SIG[A-Z0-9]+|spawn [A-Z]+)$/.test(report.failedStep) ? ` (${report.failedStep})` : "";
+            const error = new SigningAgentError(code, request.type === "updater" ? `Updater signing failed inside signing agent${step}` : notary ? "Notarization or stapling failed inside signing agent" : String(report.message ?? "Signing agent rejected request"));
             if (notary && report.notarization) error.report = report;
             finish(error);
             return;

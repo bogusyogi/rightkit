@@ -233,7 +233,14 @@ export function executeSigningRequest(request, { run = spawnSync, home = os.user
       stderr: sensitive ? "" : String(r.stderr ?? "").slice(-outputLimit) };
     // Everything that explains a failure: a killed or unstarted codesign has no exit status and may leave one stderr line.
     const why = [r.signal ? `killed by ${r.signal}` : "", r.error ? `spawn error: ${r.error.code ?? r.error.message}` : "", result.stdout.trim() ? `stdout: ${result.stdout.trim()}` : ""].filter(Boolean).join("; ");
-    if (result.status !== 0) fail("MAC_SIGNING_AGENT_JOB_FAILED", sensitive ? "Updater signing failed" : `Codesign failed (exit ${r.status ?? "none"}${why ? `; ${why}` : ""}): ${result.stderr}`);
+    if (result.status !== 0 && sensitive) {
+      // Which of the two steps failed and how it ended, never anything either one printed.
+      const failed = new SigningAgentError("MAC_SIGNING_AGENT_JOB_FAILED", "Updater signing failed");
+      const ended = r.signal ? `signal ${r.signal}` : r.error ? `spawn ${r.error.code ?? "UNKNOWN"}` : `exit ${r.status ?? "none"}`;
+      failed.step = `${command === "/usr/bin/security" ? "key-read" : "sign"}: ${ended}`;
+      throw failed;
+    }
+    if (result.status !== 0) fail("MAC_SIGNING_AGENT_JOB_FAILED", `Codesign failed (exit ${r.status ?? "none"}${why ? `; ${why}` : ""}): ${result.stderr}`);
     return { r, result };
   };
   try {
@@ -255,7 +262,12 @@ export function executeSigningRequest(request, { run = spawnSync, home = os.user
     }
     return { schema: 1, ok: true, results };
   } catch (error) {
-    if (request.type === "updater") fail(error.code?.startsWith("MAC_SIGNING_") ? error.code : "MAC_SIGNING_AGENT_JOB_FAILED", "Updater signing failed inside signing agent");
+    if (request.type === "updater") {
+      const failed = new SigningAgentError(error.code?.startsWith("MAC_SIGNING_") ? error.code : "MAC_SIGNING_AGENT_JOB_FAILED",
+        `Updater signing failed inside signing agent${error.step ? ` (${error.step})` : ""}`);
+      if (error.step) failed.step = error.step;
+      throw failed;
+    }
     throw error;
   } finally { delete env.TAURI_SIGNING_PRIVATE_KEY; delete env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD; }
 }
@@ -422,8 +434,9 @@ export async function startSigningAgent({ paths = signingAgentPaths(), config, i
             ...(request.type === "codesign-argv" ? { status: report.results[0].status } : {}) });
         } catch (error) {
           const code = error.code?.startsWith("MAC_SIGNING_") ? error.code : "MAC_SIGNING_AGENT_JOB_FAILED";
-          respond({ schema: 1, ok: false, ...(notary ? { id } : {}), code, message: request.type === "updater" ? "Updater signing failed" : notary ? "Notarization job failed" : error.message });
-          log({ event: "request.failed", id, type: request.type, code });
+          respond({ schema: 1, ok: false, ...(notary ? { id } : {}), code, message: request.type === "updater" ? "Updater signing failed" : notary ? "Notarization job failed" : error.message,
+            ...(error.step ? { failedStep: error.step } : {}) });
+          log({ event: "request.failed", id, type: request.type, code, ...(error.step ? { failedStep: error.step } : {}) });
         }
       }).finally(() => { clearInterval(heartbeat); pending--; }).catch(() => { socket.destroy(); });
     });
