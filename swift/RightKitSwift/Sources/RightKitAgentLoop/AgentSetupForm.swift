@@ -34,8 +34,8 @@ public final class AgentSetupForm {
 
     public func removeKey<Responses>(_ agent: AgentModel<Responses>, for kind: AgentProviderKind) {
         Task {
-            await agent.removeKey(for: kind)
-            hasKey = false
+            message = await agent.removeKey(for: kind)
+            hasKey = message != nil
         }
     }
 
