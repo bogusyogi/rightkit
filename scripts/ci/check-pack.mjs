@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { hostOf } from "./check-systems.mjs";
+import { CHECK_PROFILE } from "./linux-feature-rows.mjs";
 
 /** Whether `version` meets `requirement` as `cargo metadata` states it (caret or exact). Any other form asks for `own`, the
  * workspace's version. */
@@ -87,7 +88,7 @@ export function pinnedElsewhere(lock, patched) {
 
 function cargo(args) {
   console.log(`cargo ${args.join(" ")}`);
-  const { status } = spawnSync("cargo", args, { stdio: "inherit" });
+  const { status } = spawnSync("cargo", args, { stdio: "inherit", env: { ...process.env, ...CHECK_PROFILE } });
   if (status !== 0) process.exit(status ?? 1);
 }
 
@@ -107,9 +108,11 @@ async function main(crate, system) {
   const pinned = patched.length ? pinnedElsewhere(readFileSync(path.join(path.dirname(extracted), "Cargo.lock"), "utf8"), patched) : [];
   if (pinned.length) cargo(["update", ...patches, "--manifest-path", extracted, ...pinned.flatMap((name) => ["-p", name])]);
   const rows = execFileSync(process.execPath, ["scripts/ci/linux-feature-rows.mjs", crate, system], { encoding: "utf8" }).trim().split("\n");
+  // The extracted manifest is its own workspace. Keep its lock and feature rows, but let Cargo reuse
+  // matching dependencies from this job instead of starting a new target under each extracted archive.
   for (const row of rows) {
     const [, ...set] = row.split(" ");
-    cargo(["check", ...(patched.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, ...set]);
+    cargo(["check", ...(patched.length ? [] : ["--locked"]), ...patches, "--manifest-path", extracted, "--target-dir", target, ...set]);
   }
 }
 

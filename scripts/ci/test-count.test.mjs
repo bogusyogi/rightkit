@@ -113,11 +113,11 @@ test("the test files of a package and the Rust sources of a crate skip the build
   put(root, "src/index.ts", "");
   put(root, "node_modules/x/y.test.mjs", "");
   put(root, "dist/c.test.js", "");
-  assert.deepEqual(packageTestFiles(root).map((f) => path.relative(root, f)).sort(), ["a.test.mjs", "test/b.mjs"]);
+  assert.deepEqual(packageTestFiles(root).map((f) => path.relative(root, f)).sort(), ["a.test.mjs", path.join("test", "b.mjs")]);
   put(root, "src/lib.rs", "");
   put(root, "build.rs", "");
   put(root, "target/debug/gen.rs", "");
-  assert.deepEqual(rustFiles(root).map((f) => path.relative(root, f)).sort(), ["build.rs", "src/lib.rs"]);
+  assert.deepEqual(rustFiles(root).map((f) => path.relative(root, f)).sort(), ["build.rs", path.join("src", "lib.rs")]);
 });
 
 const TEST_COUNT = fileURLToPath(new URL("./test-count.mjs", import.meta.url));

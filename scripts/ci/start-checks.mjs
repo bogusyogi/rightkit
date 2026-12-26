@@ -24,6 +24,7 @@ import { liveVersions, readWorkspace, resolveCommit } from "./publish-batch.mjs"
 import { checkResults } from "./publish-proof.mjs";
 import { npmRegistryVersions } from "./publish.mjs";
 import { readNpmAt } from "./publish-npm-batch.mjs";
+import { npmStartDifferences } from "./publish-npm-proof.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const RUN_LIMIT = 250;
@@ -114,8 +115,8 @@ export function startCommand({ system, commit, width, names, ref = DEFAULT_REF, 
 }
 
 /** The arguments of the gh command that starts one npm package's check on one system. */
-export function npmStartCommand({ system, commit, dir, ref = DEFAULT_REF, macRunner }) {
-  return ["workflow", "run", NPM_WORKFLOW, "-R", REPOSITORY, "--ref", ref, "-f", `package=${dir}`, "-f", `commit=${commit}`, "-f", `system=${system}`, "-f", "check_only=true", ...macRunnerArgs(system, macRunner)];
+export function npmStartCommand({ system, commit, dir, ref = DEFAULT_REF, macRunner, notAProof }) {
+  return ["workflow", "run", NPM_WORKFLOW, "-R", REPOSITORY, "--ref", ref, "-f", `package=${dir}`, "-f", `commit=${commit}`, "-f", `system=${system}`, "-f", "check_only=true", ...macRunnerArgs(system, macRunner), ...(notAProof ? ["-f", "not_a_proof=true"] : [])];
 }
 
 function parseArgs(args) {
@@ -138,7 +139,7 @@ function parseArgs(args) {
 /** The commit that a branch names: origin/<branch> when this checkout has it, else the local branch. */
 function branchHead(root, ref) {
   for (const candidate of [`origin/${ref}`, ref]) {
-    const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], { encoding: "utf8", windowsHide: true });
+    const result = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], { windowsHide: true, encoding: "utf8" });
     if (result.status === 0) return result.stdout.trim();
   }
   throw new Error(`no branch named ${ref} (looked for origin/${ref} and ${ref})`);
@@ -152,12 +153,11 @@ export function proofDifferences(root, head, commit, workflowPath) {
 }
 
 /** Says what would not count as proof, and returns whether the start may go on: nothing differs, --not-a-proof is given, or it is a dry run. */
-function proofGate({ root, ref, commit, workflowPath, dryRun, notAProof, out, err }) {
-  const head = branchHead(root, ref);
-  const differing = proofDifferences(root, head, commit, workflowPath);
+function proofGate({ root, ref, head = branchHead(root, ref), commit, workflowPath, dirs, dryRun, notAProof, out, err }) {
+  const differing = dirs ? npmStartDifferences(root, head, commit, dirs) : proofDifferences(root, head, commit, workflowPath);
   for (const file of differing) out(`these checks will not count as proof: ${file} differs (${ref} is not ${commit.slice(0, 12)})\n`);
   if (differing.length === 0 || dryRun || notAProof) return true;
-  err(`not started: the checks would not count as proof; start them from a branch whose scripts/ci and workflow equal ${commit.slice(0, 12)}, or pass --not-a-proof\n`);
+  err(`not started: the checks would not count as proof; use --ref with a branch at ${commit.slice(0, 12)}, or pass --not-a-proof\n`);
   return false;
 }
 
@@ -190,11 +190,16 @@ async function npmStart({ root, commitArg, names, dryRun, ref, notAProof, macRun
   const unknown = requested.filter((name) => !units.has(name));
   if (unknown.length) throw new Error(`not a package of this workspace at ${commit}: ${unknown.join(", ")}`);
   const ordered = npmNeededFirst(units, requested);
-  if (!proofGate({ root, ref, commit, workflowPath: NPM_WORKFLOW_PATH, dryRun, notAProof, out, err })) return 1;
+  const dirs = ordered.map((name) => units.get(name).dir);
+  const head = branchHead(root, ref);
+  if (!proofGate({ root, ref, head, commit, dirs, dryRun, notAProof, out, err })) return 1;
+  // Older dispatch refs have no guard and reject unknown inputs. Probe the selected revision, never the checkout.
+  const diagnostic = notAProof && execFileSync("git", ["-C", root, "show", `${head}:${NPM_WORKFLOW_PATH}`],
+    { encoding: "utf8", windowsHide: true }).includes("inputs.not_a_proof");
   const commands = [];
   for (const name of ordered) {
     const unit = units.get(name);
-    for (const system of npmSystemsFor(path.basename(unit.dir), root)) commands.push(npmStartCommand({ system, commit, dir: unit.dir, ref, macRunner }));
+    for (const system of npmSystemsFor(path.basename(unit.dir), root)) commands.push(npmStartCommand({ system, commit, dir: unit.dir, ref, macRunner, notAProof: diagnostic }));
   }
   out(`npm: ${commands.length} runs for ${ordered.length} packages\n`);
   emit(commands, { dryRun, exec, out });
@@ -213,9 +218,12 @@ export function checkedRuns(root, commit, exec) {
     const prefix = `publish-${kind}-owner check @ ${commit}: `;
     const own = listed.filter((run) => run.displayTitle.startsWith(prefix) && run.status === "completed").sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     for (const run of own) {
+      const dir = run.displayTitle.slice(prefix.length);
       let counts = false;
       try {
-        counts = proofDifferences(root, run.headSha, commit, workflowPath).length === 0;
+        counts = kind === "npm"
+          ? npmStartDifferences(root, run.headSha, commit, [dir]).length === 0
+          : proofDifferences(root, run.headSha, commit, workflowPath).length === 0;
       } catch {
         counts = false;
       }
@@ -225,7 +233,7 @@ export function checkedRuns(root, commit, exec) {
         ? jobs.flatMap(checkResults).map(({ crate, system, conclusion }) => ({ key: `crate:${crate}`, system, conclusion }))
         : jobs.flatMap((job) => {
           const match = NPM_JOB.exec(job.name);
-          return match ? [{ key: `npm:${match[1]}`, system: match[2] ?? "linux", conclusion: job.conclusion }] : [];
+          return match && match[1] === dir ? [{ key: `npm:${dir}`, system: match[2] ?? "linux", conclusion: job.conclusion }] : [];
         });
       for (const { key, system, conclusion } of results) {
         const slot = found.get(`${key}|${system}`) ?? { newest: null, passed: null };

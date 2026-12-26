@@ -34,6 +34,10 @@ on:
         description: Lint, type-check, test and pack the package; publish nothing and hold no key
         type: boolean
         default: false
+      not_a_proof:
+        description: Allow a diagnostic check from a different branch. Publication still requires full proof.
+        type: boolean
+        default: false
       proof_runs:
         description: Run ids of passed checks of this package on the commit's code; required for a publication
         type: string
@@ -281,6 +285,18 @@ jobs:
         with:
           node-version: "26.15.0"
           package-manager-cache: false
+      - name: Reject changed package inputs before building
+        if: ${{ !inputs.not_a_proof && github.sha != inputs.commit }}
+        env:
+          PACKAGE: ${{ inputs.package }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { npmStartDifferences } from "./scripts/ci/publish-npm-proof.mjs";
+          const { GITHUB_SHA, COMMIT, PACKAGE } = process.env;
+          const changed = npmStartDifferences(".", GITHUB_SHA, COMMIT, [PACKAGE]);
+          if (changed.length) throw new Error(`Check cannot count as proof. Use --ref at ${COMMIT}. Changed files: ${JSON.stringify(changed.slice(0, 10))}`);
+          NODE
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: 12.29.0

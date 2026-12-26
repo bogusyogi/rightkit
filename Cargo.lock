@@ -12119,7 +12119,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
@@ -12154,7 +12154,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-tauri"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "rightkit-app-settings",
  "rightkit-audio",

@@ -227,6 +227,46 @@ test("an npm check started from a branch whose publish-npm-owner workflow differ
   assert.equal(own.io.calls.length, 1);
 });
 
+test("npm refuses the entire dispatch before starting a package whose inputs differ, but permits unrelated changes and diagnostics", async () => {
+  const { dir, sha } = repo({
+    ...base, ...crateFiles("a"),
+    "packages/n/package.json": '{"name":"@rightkit/n","version":"1.0.0"}',
+    "packages/next/package.json": '{"name":"@rightkit/next","version":"1.0.0"}',
+  });
+  git(dir, ["checkout", "-q", "-b", "cand"]);
+  const headSha = commit(dir, { "packages/next/package.json": '{"name":"@rightkit/next","version":"1.0.1"}' });
+  const start = async (...args) => {
+    const { io, options } = capture();
+    const code = await main(["--ref", "cand", ...args], { ...options, root: dir });
+    return { code, ...io };
+  };
+  const refused = await start("npm", sha, "@rightkit/n", "@rightkit/next");
+  assert.equal(refused.code, 1);
+  assert.equal(refused.calls.length, 0);
+  assert.match(refused.out, /packages\/next\/package.json differs/);
+  assert.equal((await start("npm", sha, "@rightkit/n")).calls.length, 1);
+  const dry = await start("--dry-run", "npm", sha, "@rightkit/next");
+  assert.match(dry.out, /will not count as proof/);
+  assert.equal(dry.calls.length, 0);
+  const legacy = await start("--not-a-proof", "npm", sha, "@rightkit/next");
+  assert.ok(!legacy.calls[0][1].includes("not_a_proof=true"), "old dispatch refs do not declare that input");
+  const runs = ["n", "next"].map((name, databaseId) => ({
+    databaseId, headSha, status: "completed", displayTitle: `publish-npm-owner check @ ${sha}: packages/${name}`,
+  }));
+  const { io, options } = capture({ exec: (_, args) => {
+    if (args[1] === "list") return JSON.stringify(args.includes("publish-npm-owner.yml") ? runs : []);
+    return JSON.stringify({ jobs: [{ name: `check (packages/${args[2] === "0" ? "n" : "next"})`, conclusion: "success" }] });
+  } });
+  assert.equal(await main(["--runs", sha], { ...options, root: dir }), 0);
+  assert.match(io.out, /^runs: 0$/m);
+  commit(dir, { "pnpm-lock.yaml": "changed" });
+  assert.equal((await start("npm", sha, "@rightkit/n")).calls.length, 0);
+  commit(dir, { ".github/workflows/publish-npm-owner.yml": fs.readFileSync(new URL("../../.github/workflows/publish-npm-owner.yml", import.meta.url), "utf8") });
+  git(dir, ["checkout", "-q", "main"]);
+  const diagnostic = await start("--not-a-proof", "npm", sha, "@rightkit/next");
+  assert.ok(diagnostic.calls[0][1].includes("not_a_proof=true"), "use the workflow at the requested ref, not the checkout");
+});
+
 test("npm mode: without names every public @rightkit package whose version is not live is started, on each system npmSystemsFor names, dependencies first", async () => {
   const files = {
     ...base,

@@ -16,6 +16,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const LABEL = { linux: "Linux", macos: "macOS", windows: "Windows" };
 // gate.mjs ORT_UNITS: the crates whose real-runtime tests need the pinned ONNX Runtime (run-rows.mjs provisions it on Windows).
 export const ORT_UNITS = new Set(["rightkit-onnx"]);
+// Cargo fingerprints include the build profile. Keep the source and archive in this job compatible.
+export const CHECK_PROFILE = Object.freeze({ CARGO_INCREMENTAL: "1", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" });
 
 /** The asset rule of gate.mjs (assetEnv): a crate named in ci/asset-gated.json runs with 0 unless this job provides the thing. */
 export function assetPlan(crate, system, root = ROOT) {
@@ -35,7 +37,7 @@ export function rowsFor(crate, system = "linux", { root = ROOT, config = JSON.pa
   const manifest = `crates/${crate}/Cargo.toml`;
   const own = ownsWorkspace(crate, root);
   const assets = assetPlan(crate, system, root);
-  const env = { CARGO_INCREMENTAL: "1", CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0", RIGHTKIT_REQUIRE_ASSETS: assets.requireAssets, RIGHTKIT_REQUIRE_DESKTOP: "1" };
+  const env = { ...CHECK_PROFILE, RIGHTKIT_REQUIRE_ASSETS: assets.requireAssets, RIGHTKIT_REQUIRE_DESKTOP: "1" };
   const limit = entry.timeoutMinutes ?? 25;
   // rightkit-tauri-shell's tests open real windows: GTK needs a display on Linux.
   const display = crate === "rightkit-tauri-shell" && system === "linux";
