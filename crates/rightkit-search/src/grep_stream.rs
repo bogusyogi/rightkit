@@ -794,10 +794,10 @@ impl Run<'_> {
     fn visit_file(&mut self, abs: &Path, rel: &str) -> Result<(), Stop> {
         // (1) Before anything else.
         if let Some((status, reason)) = self.interrupted() {
-            return Err(if self.files_scanned == 0 {
+            return Err(if self.files_scanned == 0 && self.resume.is_some() {
                 Stop::request(status, reason)
             } else {
-                Stop::none(status, reason)
+                Stop::at(status, reason, CursorState::file_start(rel))
             });
         }
         // (2) The caller's filter.
@@ -957,14 +957,14 @@ impl Run<'_> {
         reader: &mut BufReader<File>,
         pos: &Pos,
         file_bytes: &mut u64,
-    ) -> Result<Vec<u8>, Stop> {
+    ) -> Result<Vec<u8>, &'static str> {
         let len = pos.len as u64;
         if *file_bytes + len > MAX_FILE_BYTES_PER_PAGE
             || self.bytes_scanned + len > self.max_page_bytes
         {
-            return Err(Stop::none(StreamStatus::Truncated, "context_replay_budget"));
+            return Err("context_replay_budget");
         }
-        let unavailable = || Stop::none(StreamStatus::Truncated, "context_replay_unavailable");
+        let unavailable = || "context_replay_unavailable";
         let file = reader.get_mut();
         let here = file.stream_position().map_err(|_| unavailable())?;
         file.seek(SeekFrom::Start(pos.offset))
@@ -1141,7 +1141,9 @@ impl Run<'_> {
                     let pos = st.before[i].pos();
                     let bytes = match st.before[i].text.take() {
                         Some(t) => t,
-                        None => self.replay(reader, &pos, file_bytes)?,
+                        None => self
+                            .replay(reader, &pos, file_bytes)
+                            .map_err(|r| Stop::at(StreamStatus::Truncated, r, st.cursor(rel)))?,
                     };
                     self.push(StreamItem::Context {
                         path: abs.to_path_buf(),
@@ -1315,5 +1317,17 @@ mod long_line_tests {
         );
         assert!(found, "{page:?}");
         assert_eq!(page.reason, Some("oversized_line_skipped"));
+    }
+
+    #[test]
+    fn a_deadline_that_expires_before_the_first_file_leaves_a_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "x\n").unwrap();
+        let root = dir.path().to_path_buf();
+        let mut request = StreamRequest::new(root.clone(), root, "x".into());
+        request.deadline = std::time::Duration::ZERO;
+        let page = stream_page(&request, &NeverCancelled).unwrap();
+        assert_eq!(page.status, StreamStatus::Deadline, "{page:?}");
+        assert!(page.next.is_some(), "{page:?}");
     }
 }

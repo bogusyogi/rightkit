@@ -11,6 +11,7 @@
 - **Fixed** (not compiled): a line over the scan ceiling skips its file instead of stopping the whole search.
 - **Fixed** (not compiled): HTML without `</head>` keeps its body text, and `</header>` is no longer read as `</head>`.
 - **Added:** `html_text::decode_entities(text)`: character references decoded, tags and whitespace kept. `rightkit-mail-store` now uses this module instead of its own copy. Not compiled.
+- A search page that stops at its deadline or on cancel now always returns a cursor to continue from, so a large search is no longer cut short without a way to resume. Not compiled.
 
 ## 0.4.7
 
