@@ -20,6 +20,9 @@
 - Fix: `observe` does not read the value of a password field. Not compiled.
 - Fix: ref actions no longer send their internal probe through the admission hook as an `Eval`. Not compiled.
 - Changed: `fill_secret` refuses a `Target::Selector`; pass a ref. Not compiled.
+- The design-mode prompt box is now closed to page script, so page code cannot write the text a submission sends. Not compiled.
+- Windows fixture serving no longer copies each body or rebuilds the permitted URL set for every request. Not compiled.
+- screenshot_to writes the file without blocking the async runtime. Not compiled.
 
 ## 0.3.18
 

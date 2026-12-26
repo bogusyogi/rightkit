@@ -50,7 +50,12 @@
     '</div>' +
     '<div id="__omni-popup-feedback" style="display:none;font-size:13px;font-weight:500;padding:4px 0;"></div>' +
     '<div id="__omni-popup-arrow" style="position:absolute;width:12px;height:12px;background:rgba(28,28,30,0.96);border:1px solid rgba(255,255,255,0.12);display:none;"></div>';
-  document.body.appendChild(popup);
+  // A closed shadow root keeps the prompt input out of page script's reach.
+  const popupHost = document.createElement('div');
+  popupHost.id = '__omni-popup-host';
+  popupHost.attachShadow({ mode: 'closed' }).appendChild(popup);
+  document.body.appendChild(popupHost);
+  const inPopup = function(node) { return !!node && (popupHost.contains(node) || popup.contains(node)); };
 
   const popupTag = popup.querySelector('#__omni-popup-tag');
   const popupText = popup.querySelector('#__omni-popup-text');
@@ -233,7 +238,7 @@
     if (popupVisible) return;
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || el === overlay || el === label) return;
-    if (popup.contains(el)) return;
+    if (inPopup(el)) return;
     currentEl = el;
     const rect = el.getBoundingClientRect();
     overlay.style.display = 'block';
@@ -247,11 +252,11 @@
     label.style.left = rect.left + 'px'; label.style.top = Math.max(0, rect.top - 22) + 'px';
   }
   function onClick(e) {
-    if (popup.contains(e.target)) return;
+    if (inPopup(e.target)) return;
     let el = currentEl;
     if (popupVisible) {
       const hit = document.elementFromPoint(e.clientX, e.clientY);
-      if (hit && hit !== overlay && hit !== label && !popup.contains(hit)) el = hit;
+      if (hit && hit !== overlay && hit !== label && !inPopup(hit)) el = hit;
     }
     if (!el) return;
     e.preventDefault(); e.stopPropagation();
@@ -268,7 +273,7 @@
     document.removeEventListener('mousemove', onMouseMove, true);
     document.removeEventListener('click', onClick, true);
     if (resultTimer) { clearTimeout(resultTimer); resultTimer = null; }
-    overlay.remove(); label.remove(); popup.remove();
+    overlay.remove(); label.remove(); popupHost.remove();
     delete window.__omniDesignMode;
     delete window.__omniDisableDesignMode;
     delete window.__omniOnDesignResult;

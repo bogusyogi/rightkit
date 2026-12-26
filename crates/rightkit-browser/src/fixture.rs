@@ -198,6 +198,20 @@ struct MonitorData {
     expected_shutdown: bool,
 }
 
+/// Why the monitor has no document: not bound yet (waited for), or failed for good.
+enum SnapshotGap {
+    NotBound(FixtureError),
+    Failed(FixtureError),
+}
+
+impl SnapshotGap {
+    fn into_error(self) -> FixtureError {
+        match self {
+            Self::NotBound(error) | Self::Failed(error) => error,
+        }
+    }
+}
+
 #[derive(Default)]
 struct FixtureMonitor {
     data: Mutex<MonitorData>,
@@ -330,20 +344,28 @@ impl FixtureMonitor {
     }
 
     fn snapshot(&self) -> std::result::Result<FixtureDocument, FixtureError> {
+        self.snapshot_gap().map_err(SnapshotGap::into_error)
+    }
+
+    fn snapshot_gap(&self) -> std::result::Result<FixtureDocument, SnapshotGap> {
         if self.crashed.load(Ordering::SeqCst) {
-            return Err(FixtureError::Revoked("browser target crashed".into()));
+            return Err(SnapshotGap::Failed(FixtureError::Revoked(
+                "browser target crashed".into(),
+            )));
         }
         let data = self.data.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(error) = Self::revoked_error(&data) {
-            return Err(error);
+            return Err(SnapshotGap::Failed(error));
         }
         let document = data.document.clone().ok_or_else(|| {
-            FixtureError::Revoked("fixture document identity is not bound".into())
+            SnapshotGap::NotBound(FixtureError::Revoked(
+                "fixture document identity is not bound".into(),
+            ))
         })?;
         if document.unique_context_id.is_none() {
-            return Err(FixtureError::Revoked(
+            return Err(SnapshotGap::NotBound(FixtureError::Revoked(
                 "fixture isolated execution context is not bound".into(),
-            ));
+            )));
         }
         Ok(document)
     }
@@ -1508,10 +1530,10 @@ async fn wait_for_context(
 ) -> std::result::Result<FixtureDocument, FixtureError> {
     loop {
         check_deadline(deadline)?;
-        match monitor.snapshot() {
+        match monitor.snapshot_gap() {
             Ok(document) => return Ok(document),
-            Err(FixtureError::Revoked(message)) if message.contains("not bound") => {}
-            Err(error) => return Err(error),
+            Err(SnapshotGap::NotBound(_)) => {}
+            Err(SnapshotGap::Failed(error)) => return Err(error),
         }
         tokio::time::sleep(ASSERT_POLL).await;
     }
@@ -1835,5 +1857,19 @@ mod tests {
         cancellation.cancel();
         waiter.await.expect("cancellation waiter should finish");
         assert!(cancellation.is_cancelled());
+    }
+
+    #[test]
+    fn revoked_text_containing_not_bound_is_a_failure_not_a_wait() {
+        let monitor = FixtureMonitor::default();
+        assert!(matches!(
+            monitor.snapshot_gap(),
+            Err(SnapshotGap::NotBound(_))
+        ));
+        monitor.revoke("fixture binding is not bound");
+        assert!(matches!(
+            monitor.snapshot_gap(),
+            Err(SnapshotGap::Failed(FixtureError::Revoked(_)))
+        ));
     }
 }

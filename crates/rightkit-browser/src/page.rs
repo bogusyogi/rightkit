@@ -2178,7 +2178,7 @@ impl BrowserPage {
     }
 
     pub async fn screenshot_to(&self, path: &Path) -> Result<()> {
-        std::fs::write(path, self.screenshot().await?)?;
+        tokio::fs::write(path, self.screenshot().await?).await?;
         Ok(())
     }
 

@@ -28,6 +28,10 @@ pub struct FixtureServer {
     instance_id: String,
     accept_task: Option<JoinHandle<()>>,
     shutdown_signal: Option<oneshot::Sender<()>>,
+    // Built once at bind, so each request shares them instead of rebuilding or copying them.
+    permitted: Arc<HashSet<String>>,
+    #[cfg(windows)]
+    files: FixtureFiles,
 }
 
 #[cfg(windows)]
@@ -84,6 +88,15 @@ impl FixtureServer {
                 })
                 .collect(),
         );
+        #[cfg(windows)]
+        let served_files = Arc::clone(&files);
+        let permitted: Arc<HashSet<String>> = Arc::new(
+            bundle
+                .files()
+                .iter()
+                .map(|file| format!("http://127.0.0.1:{}{}", addr.port(), file.path))
+                .collect(),
+        );
         let (shutdown_signal, mut shutdown_receiver) = oneshot::channel();
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
@@ -116,6 +129,9 @@ impl FixtureServer {
             instance_id,
             accept_task: Some(task),
             shutdown_signal: Some(shutdown_signal),
+            permitted,
+            #[cfg(windows)]
+            files: served_files,
         })
     }
 
@@ -149,13 +165,7 @@ impl FixtureServer {
     }
 
     pub(crate) fn permitted_urls(&self) -> Arc<HashSet<String>> {
-        Arc::new(
-            self.bundle
-                .files()
-                .iter()
-                .map(|file| format!("http://127.0.0.1:{}{}", self.addr.port(), file.path))
-                .collect(),
-        )
+        Arc::clone(&self.permitted)
     }
 
     #[cfg(windows)]
@@ -174,25 +184,20 @@ impl FixtureServer {
                 "fixture responses permit GET and HEAD only".into(),
             ));
         }
-        if !self.permitted_urls().contains(exact_url) {
+        if !self.permitted.contains(exact_url) {
             return Err(FixtureError::Invalid(
                 "URL is not an exact permitted fixture resource".into(),
             ));
         }
         let url = parse_fixture_url(exact_url)?;
-        let file = self
-            .bundle
-            .files()
-            .iter()
-            .find(|file| file.path == url.path())
-            .ok_or_else(|| {
-                FixtureError::Invalid("URL has no matching fixture manifest resource".into())
-            })?;
-        let headers = response_headers(&file.content_type, file.body.len());
+        let (content_type, served) = self.files.get(url.path()).ok_or_else(|| {
+            FixtureError::Invalid("URL has no matching fixture manifest resource".into())
+        })?;
+        let headers = response_headers(content_type, served.len());
         let body = if method == "HEAD" {
             Arc::<[u8]>::from(&[][..])
         } else {
-            Arc::<[u8]>::from(file.body.clone())
+            Arc::clone(served)
         };
         Ok(FixtureResponse {
             status: 200,

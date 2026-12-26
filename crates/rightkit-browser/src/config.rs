@@ -246,8 +246,8 @@ pub(crate) fn validate_profile_name(name: &str) -> Result<()> {
 }
 
 /// Environment variable naming an explicit Chrome for Testing executable. Present, and read,
-/// only with the cargo feature `host-env`: a default build reads no environment variable that
-/// selects an executable (release-switch class S3).
+/// only with the cargo feature `host-env`: a default build reads no RightKit variable that
+/// selects an executable (release-switch class S3); cache and `CHROME` variables are still read.
 #[cfg(feature = "host-env")]
 pub const CHROME_FOR_TESTING_ENV: &str = "RIGHTKIT_CHROME_FOR_TESTING";
 
