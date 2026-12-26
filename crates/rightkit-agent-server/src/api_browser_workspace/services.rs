@@ -262,6 +262,43 @@ struct DaemonBrowserOperatorState {
     zoom: HashMap<String, f64>,
 }
 
+impl DaemonBrowserOperatorState {
+    fn forget(&mut self, session_id: &str) {
+        self.paused.remove(session_id);
+        self.actions.remove(session_id);
+        self.host_policy.remove(session_id);
+        self.navigation_trust.remove(session_id);
+        self.viewports.remove(session_id);
+        self.zoom.remove(session_id);
+    }
+}
+
+/// The operator state and annotation store the daemon's routes share, so a
+/// deleted session's entries can be dropped from both.
+struct SharedBrowserWorkspace {
+    state: BrowserWorkspaceState,
+    operator: Arc<StdMutex<DaemonBrowserOperatorState>>,
+}
+
+fn shared_browser_workspace() -> &'static SharedBrowserWorkspace {
+    static SHARED: std::sync::OnceLock<SharedBrowserWorkspace> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| SharedBrowserWorkspace {
+        state: BrowserWorkspaceState::new(),
+        operator: Arc::new(StdMutex::new(DaemonBrowserOperatorState::default())),
+    })
+}
+
+/// Drops the browser workspace state kept for an engine session that was deleted.
+pub(crate) async fn forget_browser_session(session_id: &str) {
+    let shared = shared_browser_workspace();
+    shared
+        .operator
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .forget(session_id);
+    shared.state.annotations().lock().await.remove(session_id);
+}
+
 /// Production adapter joining the visible pane to the exact BrowserStore used
 /// by agent tools in each live session.
 #[derive(Clone)]
@@ -275,6 +312,13 @@ impl DaemonBrowserWorkspaceServices {
         Self {
             daemon,
             operator: Arc::new(StdMutex::new(DaemonBrowserOperatorState::default())),
+        }
+    }
+
+    fn shared(daemon: DaemonState) -> Self {
+        Self {
+            daemon,
+            operator: Arc::clone(&shared_browser_workspace().operator),
         }
     }
 
@@ -676,8 +720,69 @@ impl BrowserWorkspaceServices for DaemonBrowserWorkspaceServices {
 
 pub fn daemon_browser_workspace_routes(daemon: DaemonState) -> Router<DaemonState> {
     super::routes::browser_workspace_routes(
-        Arc::new(DaemonBrowserWorkspaceServices::new(daemon)),
-        BrowserWorkspaceState::new(),
+        Arc::new(DaemonBrowserWorkspaceServices::shared(daemon)),
+        shared_browser_workspace().state.clone(),
     )
     .with_state::<DaemonState>(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ended_sessions_leave_no_workspace_state() {
+        let ids: Vec<String> = (0..1000).map(|i| format!("forget-test-{i}")).collect();
+        let shared = shared_browser_workspace();
+        {
+            let mut operator = shared
+                .operator
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for id in &ids {
+                operator.paused.insert(id.clone());
+                operator.actions.insert(id.clone(), Vec::new());
+                operator.host_policy.insert(id.clone(), HashMap::new());
+                operator
+                    .navigation_trust
+                    .insert(id.clone(), BrowserNavigationTrustV1::default());
+                operator.viewports.insert(
+                    id.clone(),
+                    ViewportInfo {
+                        width: 800,
+                        height: 600,
+                        device_scale_factor: 1.0,
+                    },
+                );
+                operator.zoom.insert(id.clone(), 1.0);
+            }
+        }
+        shared
+            .state
+            .annotations()
+            .lock()
+            .await
+            .extend(ids.iter().map(|id| (id.clone(), Vec::new())));
+
+        for id in &ids {
+            forget_browser_session(id).await;
+        }
+
+        let operator = shared
+            .operator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(ids.iter().all(|id| {
+            !operator.paused.contains(id)
+                && !operator.actions.contains_key(id)
+                && !operator.host_policy.contains_key(id)
+                && !operator.navigation_trust.contains_key(id)
+                && !operator.viewports.contains_key(id)
+                && !operator.zoom.contains_key(id)
+        }));
+        drop(operator);
+        let annotations = shared.state.annotations();
+        let map = annotations.lock().await;
+        assert!(ids.iter().all(|id| !map.contains_key(id)));
+    }
 }

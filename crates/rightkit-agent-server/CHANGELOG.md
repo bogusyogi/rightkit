@@ -2,6 +2,10 @@
 
 ## 0.5.0
 
+- Deleting a session drops its browser pause, host policy, navigation trust, viewport, zoom, action log and annotations, which were kept for the life of the daemon. Not compiled.
+- A reload request names the daemon's published listener (`127.0.0.1:<port>`) instead of the lock file path. Not compiled.
+- Resuming a session whose record is busy or unreadable reports `storage_unavailable` instead of `process_generation_stale`. Not compiled.
+- Setting a CLI delegation policy with `roleRoutes` or `maxParallelPerProvider` is refused with 400, and the daemon logs the field names, because resolution does not apply them yet. Not compiled.
 - An ACP permission request the client never answers is denied after 5 minutes, so the prompt no longer hangs. Not compiled.
 - ACP accepts at most 64 requests at once (the rest get a busy error), and each new ACP session gets a unique id. Not compiled.
 - Removing an API key deletes the key before its account entry, so a failed delete can be retried. Not compiled.

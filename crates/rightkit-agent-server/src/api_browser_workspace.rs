@@ -60,6 +60,7 @@ mod services;
 mod types;
 
 pub use services::daemon_browser_workspace_routes;
+pub(crate) use services::forget_browser_session;
 
 pub use openapi::{
     browser_workspace_openapi_components, browser_workspace_openapi_request_schema,

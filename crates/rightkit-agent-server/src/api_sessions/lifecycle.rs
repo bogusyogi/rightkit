@@ -707,6 +707,10 @@ pub(crate) async fn delete_session_handler(
             run_changes.forget_session(session_id);
         }
     }
+    // Browser pause, policy, action log and annotations are kept per session; drop them too.
+    for session_id in &deleted_ids {
+        crate::api_browser_workspace::forget_browser_session(session_id).await;
+    }
     // A deleted chat's "seen" mark would otherwise stay in the seen file for good.
     for session_id in &deleted_ids {
         super::messages::retire_steering_queue(session_id);

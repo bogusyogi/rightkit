@@ -314,10 +314,14 @@ async fn run_reload(artifact: Option<&str>) -> Result<BackendOutcome, String> {
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
     };
+    // Without a readable discovery record the lock path stays as the endpoint, as before.
     let request = ReloadRequest {
         request_id: format!("lifecycle-{}", std::process::id()),
         hash: reload_hash(artifact.map(std::path::Path::new))?,
-        endpoint: launch.socket_path.clone(),
+        endpoint: published_listener_endpoint(
+            crate::daemon::ownership::default_discovery_path().as_deref(),
+        )
+        .unwrap_or_else(|| launch.socket_path.clone()),
     };
     let dir = crate::daemon::reload::marker_dir()
         .ok_or_else(|| "reload state directory unavailable".to_string())?;
@@ -342,6 +346,14 @@ async fn run_reload(artifact: Option<&str>) -> Result<BackendOutcome, String> {
         detail: format!("reload {request_id} completed; in-flight mutations were not drained"),
         ..Default::default()
     })
+}
+
+/// The listener address the running daemon published in its discovery record, in the form a
+/// replacement reports it (`127.0.0.1:<port>`).
+fn published_listener_endpoint(discovery_path: Option<&std::path::Path>) -> Option<String> {
+    let content = std::fs::read_to_string(discovery_path?).ok()?;
+    let info = rightkit_daemon::loopback::LoopbackRecord::parse(&content)?;
+    Some(format!("127.0.0.1:{}", info.port))
 }
 
 /// The host's half of the reload saga.
@@ -685,5 +697,26 @@ mod tests {
             "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert_eq!(reload_hash(None).unwrap(), "restart");
+    }
+
+    #[test]
+    fn reload_endpoint_is_the_published_listener_not_the_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let discovery = dir.path().join("daemon.port");
+        let labels = rightkit_daemon::loopback::RecordLabels {
+            database_path: "db".into(),
+            protocol_version: 1,
+            schema_id: "schema".into(),
+            runtime: "rust".into(),
+            generation: 1,
+        };
+        let record =
+            rightkit_daemon::loopback::LoopbackRecord::for_this_process(4321, "token", &labels);
+        std::fs::write(&discovery, record.to_line()).unwrap();
+        assert_eq!(
+            super::published_listener_endpoint(Some(discovery.as_path())).as_deref(),
+            Some("127.0.0.1:4321")
+        );
+        assert_eq!(super::published_listener_endpoint(None), None);
     }
 }

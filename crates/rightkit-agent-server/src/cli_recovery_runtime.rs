@@ -135,7 +135,10 @@ impl BindingResumeGuard for CliRecoveryGuard {
             let guard = match self.storage.try_lock() {
                 Ok(guard) => guard,
                 Err(_) => {
-                    return Err(RecoveryError::process_generation_stale(binding_id, 0, 0));
+                    return Err(RecoveryError::storage_unavailable(
+                        binding_id,
+                        "storage is busy",
+                    ));
                 }
             };
             match guard.get_driver_binding(binding_id) {
@@ -143,8 +146,11 @@ impl BindingResumeGuard for CliRecoveryGuard {
                 Ok(None) => {
                     return Err(RecoveryError::process_generation_stale(binding_id, 0, 0));
                 }
-                Err(_error) => {
-                    return Err(RecoveryError::process_generation_stale(binding_id, 0, 0));
+                Err(error) => {
+                    return Err(RecoveryError::storage_unavailable(
+                        binding_id,
+                        error.to_string(),
+                    ));
                 }
             }
         };
