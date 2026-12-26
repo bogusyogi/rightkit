@@ -55,8 +55,12 @@ pub fn write_document(
     let path = granted_write_target(path, grants).map_err(broker_error)?;
     let encoding = encoding.unwrap_or_else(|| "UTF-8".to_string());
     let result = docs.write(&path, content, &encoding, expected_source_sha256);
-    if result.is_ok() {
-        let _ = grants.record_write_target(std::path::Path::new(&path));
+    if result.is_ok()
+        && grants
+            .record_write_target(std::path::Path::new(&path))
+            .is_err()
+    {
+        eprintln!("rightkit-document-workspace: a saved path could not be recorded for re-grant");
     }
     result.map_err(|e| {
         if e.starts_with("write conflict:") {
@@ -310,8 +314,12 @@ pub fn write_document_payload_checked(
         }
         WritePayload::Base64(b64) => docs.write_bytes_checked(&path, &b64, expected_source_sha256),
     };
-    if result.is_ok() {
-        let _ = grants.record_write_target(std::path::Path::new(&path));
+    if result.is_ok()
+        && grants
+            .record_write_target(std::path::Path::new(&path))
+            .is_err()
+    {
+        eprintln!("rightkit-document-workspace: a saved path could not be recorded for re-grant");
     }
     result.map_err(|e| {
         if e.starts_with("write conflict:") {

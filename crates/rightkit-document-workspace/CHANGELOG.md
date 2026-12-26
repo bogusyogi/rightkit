@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed: a save whose write-target record fails logs a content-free line instead of dropping the error. Not compiled.
 
 - Fixed: a legacy settings value that is not a JSON object is reported instead of being dropped without a word; everything else is imported. Not compiled.
 - Fixed: a Markdown folder index skips an unreadable subfolder instead of failing the whole index. Not compiled.
