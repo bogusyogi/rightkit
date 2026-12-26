@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::chat::roster::{claude_sessions_dir, claude_sessions_in, live_pids};
 use rightkit_ai_accounts::sync::{self, SyncError};
+use rightkit_fs::{FileLock, LockOptions};
 
 const FILE: &str = "claude-open-chats.json";
 /// A chat not seen running for this long is forgotten (Desktop's own resume limit).
@@ -57,11 +58,36 @@ pub fn default_file() -> Result<PathBuf, SyncError> {
     Ok(backups.parent().unwrap_or(&backups).join(FILE))
 }
 
-fn load(file: &Path) -> Remembered {
-    fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// A missing file is an empty set and an unreadable one an error. A damaged one is set aside as
+/// `<name>.damaged`, so its content is kept and remembering goes on.
+fn load(file: &Path) -> Result<Remembered, SyncError> {
+    let io = |e: std::io::Error| SyncError::Io(format!("{}: {e}", file.display()));
+    match fs::read(file) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(remembered) => Ok(remembered),
+            Err(_) => {
+                fs::rename(file, file.with_extension("damaged")).map_err(io)?;
+                Ok(Remembered::default())
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Remembered::default()),
+        Err(e) => Err(io(e)),
+    }
+}
+
+/// Serializes the read, merge and write of [`remember`] across processes.
+fn lock_file(file: &Path) -> Result<FileLock, SyncError> {
+    let path = file.with_extension("lock");
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|e| SyncError::Io(format!("{}: {e}", dir.display())))?;
+    }
+    let options = LockOptions {
+        timeout: Duration::from_secs(3),
+        poll: Duration::from_millis(10),
+        label: String::new(),
+    };
+    FileLock::acquire(&path, &options)
+        .map_err(|e| SyncError::Io(format!("{}: {e}", path.display())))
 }
 
 fn save(file: &Path, remembered: &Remembered) -> Result<(), SyncError> {
@@ -108,7 +134,8 @@ fn running_now() -> Vec<OpenChat> {
 
 /// Notes the chats running now and forgets ones not seen for a day. Returns what is kept.
 pub fn remember(file: &Path, root: Option<&Path>, now_ms: u64) -> Result<Vec<OpenChat>, SyncError> {
-    let mut remembered = load(file);
+    let _lock = lock_file(file)?;
+    let mut remembered = load(file)?;
     let account = root.and_then(sync::read_active_account);
     for mut chat in running_now() {
         chat.last_seen_ms = now_ms;
@@ -162,7 +189,7 @@ pub struct Skipped {
 /// The last set of chats seen running that are not running now, the most recently focused
 /// last (it is the page left showing). With `open`, shows each and waits for its CLI.
 pub fn reopen(file: &Path, root: &Path, now_ms: u64, open: bool) -> ReopenResult {
-    let mut chats: Vec<OpenChat> = load(file).chats.into_values().collect();
+    let mut chats: Vec<OpenChat> = load(file).unwrap_or_default().chats.into_values().collect();
     let last = chats.iter().max_by_key(|c| c.last_seen_ms);
     let newest = last.map_or(0, |c| c.last_seen_ms);
     let switched = last
@@ -371,5 +398,23 @@ pub fn run_account_switch(
     mirror();
     if remember_on() {
         reopen();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remember_sets_a_damaged_file_aside_and_goes_on() {
+        let dir = std::env::temp_dir().join(format!("claude-chats-damaged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        fs::write(&file, b"{").unwrap();
+
+        assert!(remember(&file, None, 0).is_ok());
+        assert_eq!(fs::read(file.with_extension("damaged")).unwrap(), b"{");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

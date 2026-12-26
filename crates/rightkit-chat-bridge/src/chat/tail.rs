@@ -294,8 +294,10 @@ fn cold_scan<T>(
     each: &mut dyn FnMut(&T) -> bool,
 ) -> io::Result<(Entry<T>, bool)> {
     let len = entry.len;
-    // Newest first.
+    // Newest first. Values past the entry budget are passed to `each` but not kept.
     let mut found: Vec<Item<T>> = Vec::new();
+    let mut kept = 0usize;
+    let mut dropped_from: Option<u64> = None;
     let mut committed = len;
     let mut stopped_at: Option<u64> = None;
     let mut first = true;
@@ -312,7 +314,12 @@ fn cold_scan<T>(
             && !partial
         {
             let weight = weigh(&value) + 64;
-            found.push(Item { end, weight, value });
+            if dropped_from.is_none() && kept + weight <= ENTRY_BYTES {
+                kept += weight;
+                found.push(Item { end, weight, value });
+            } else {
+                dropped_from.get_or_insert(end + 1);
+            }
         }
         if !go {
             stopped_at = Some(start);
@@ -320,7 +327,7 @@ fn cold_scan<T>(
         go
     })?;
     entry.committed = committed;
-    entry.frontier = stopped_at.unwrap_or(0);
+    entry.frontier = dropped_from.or(stopped_at).unwrap_or(0);
     for item in found.into_iter().rev() {
         entry.bytes += item.weight;
         entry.items.push_back(item);

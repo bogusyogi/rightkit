@@ -333,17 +333,56 @@ fn probe(binary: &Path) -> CodexCapability {
 /// The probe of one binary, cached per path and modification time.
 fn cached_probe(binary: &Path) -> CodexCapability {
     let mtime = std::fs::metadata(binary).and_then(|m| m.modified()).ok();
-    let mut cache = CAPABILITY.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, _, known)) = cache
-        .iter()
-        .find(|(path, stamp, _)| path == binary && *stamp == mtime)
     {
-        return known.clone();
+        let cache = CAPABILITY.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, _, known)) = cache
+            .iter()
+            .find(|(path, stamp, _)| path == binary && *stamp == mtime)
+        {
+            return known.clone();
+        }
     }
+    // The probe runs child processes, so the lock is not held across it.
     let fresh = probe(binary);
+    let mut cache = CAPABILITY.lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|(path, _, _)| path != binary);
     cache.push((binary.to_path_buf(), mtime, fresh.clone()));
     fresh
+}
+
+/// Claims the marker of `thread` for a turn started at `now`: `Some(true)` when this caller may
+/// start the turn, `Some(false)` when a fresh marker says one is under way, `None` on I/O failure.
+fn claim_wake_marker(marker: &Path, now: u64) -> Option<bool> {
+    for _ in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(marker)
+        {
+            Ok(mut file) => {
+                return std::io::Write::write_all(&mut file, now.to_string().as_bytes())
+                    .ok()
+                    .map(|()| true);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A marker its writer has only just created holds no time yet: use the file's.
+                let at = std::fs::read_to_string(marker)
+                    .ok()
+                    .and_then(|t| t.trim().parse::<u64>().ok())
+                    .or_else(|| {
+                        let changed = std::fs::metadata(marker).ok()?.modified().ok()?;
+                        let since = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+                        Some(since.as_secs())
+                    });
+                if at.is_some_and(|at| now.saturating_sub(at) < WAKE_ONE_AT_A_TIME.as_secs()) {
+                    return Some(false);
+                }
+                let _ = std::fs::remove_file(marker);
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// The Codex CLI's abilities: the first candidate (at most `MAX_PROBED` are probed) that
@@ -1564,28 +1603,15 @@ fn wake_idle(session: &LocalSession, id: &str, text: &str, to_queue: bool) -> Op
     prune_wake(&dir);
     let marker = dir.join(format!("{thread}.started"));
     let spawned = now_secs();
-    let under_way = std::fs::read_to_string(&marker)
-        .ok()
-        .and_then(|t| t.trim().parse::<u64>().ok())
-        .is_some_and(|at| spawned.saturating_sub(at) < WAKE_ONE_AT_A_TIME.as_secs());
-    if under_way {
-        codex_hook::enqueue(thread, id, text).ok()?;
-        return Some(shim::queued(&super::brand::branded(
-            "A turn was started in this Codex chat moments ago; the message waits in @product@ and is read when that turn next runs a tool or ends.",
-        )));
-    }
-    if rightkit_fs::atomic_write_with_options(
-        &marker,
-        rightkit_fs::AtomicWriteOptions {
-            durable: false,
-            privacy: rightkit_fs::Privacy::OwnerOnlyUnixInheritWindows,
-            ..Default::default()
-        },
-        |file| std::io::Write::write_all(file, spawned.to_string().as_bytes()),
-    )
-    .is_err()
-    {
-        return if to_queue { None } else { hold() };
+    match claim_wake_marker(&marker, spawned) {
+        Some(true) => {}
+        Some(false) => {
+            codex_hook::enqueue(thread, id, text).ok()?;
+            return Some(shim::queued(&super::brand::branded(
+                "A turn was started in this Codex chat moments ago; the message waits in @product@ and is read when that turn next runs a tool or ends.",
+            )));
+        }
+        None => return if to_queue { None } else { hold() },
     }
     let log_path = dir.join(format!("{id}.log"));
     super::sendlog::event(
@@ -1863,10 +1889,22 @@ mod app_ipc {
         }
     }
 
+    /// Connects within `wait`. A connect the kernel holds past it is left on its own thread.
+    fn connect_within(path: std::path::PathBuf, wait: Duration) -> std::io::Result<UnixStream> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("codex-app-connect".into())
+            .spawn(move || {
+                let _ = tx.send(UnixStream::connect(path));
+            })?;
+        rx.recv_timeout(wait)
+            .map_err(|_| std::io::ErrorKind::TimedOut)?
+    }
+
     fn connect_and_discover(thread: &str) -> Option<(UnixStream, String, Option<String>)> {
         let path = socket_path()?;
         let started = Instant::now();
-        let mut s = UnixStream::connect(path).ok()?;
+        let mut s = connect_within(path, DISCOVERY_BUDGET).ok()?;
         let left = |used: Instant| DISCOVERY_BUDGET.saturating_sub(used.elapsed());
         let init = call(
             &mut s,
@@ -1921,7 +1959,7 @@ mod app_ipc {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Holder::Nobody,
             _ => {}
         }
-        match UnixStream::connect(&path) {
+        match connect_within(path, DISCOVERY_BUDGET) {
             Err(e)
                 if matches!(
                     e.kind(),
@@ -2583,6 +2621,20 @@ pub fn deliver(
 #[cfg(test)]
 mod lock_tests {
     use super::*;
+
+    #[test]
+    fn a_second_wake_claim_is_refused_while_the_first_is_fresh() {
+        let dir = std::env::temp_dir().join(format!("wake-claim-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let marker = dir.join("thread-1.started");
+        let _ = std::fs::remove_file(&marker);
+        let now = now_secs();
+        assert_eq!(claim_wake_marker(&marker, now), Some(true));
+        assert_eq!(claim_wake_marker(&marker, now), Some(false));
+        std::fs::write(&marker, b"").unwrap();
+        assert_eq!(claim_wake_marker(&marker, now), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_codex_home_is_read_with_no_lock_held_and_the_answer_kept() {

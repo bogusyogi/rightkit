@@ -489,6 +489,21 @@ fn read_records<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
     read_value(path)
 }
 
+/// `read_records` for a delivery record, which is not a cache: a file that does not parse is an
+/// error, so a rewrite never forgets the ids that already reached the chat.
+fn read_delivery_records<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
+    match read_bytes(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            )
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Every readable line of a JSON-lines file; lines that do not parse are skipped. A missing
 /// file is empty; a file that cannot be read is an error.
 fn try_read_jsonl<T: DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
@@ -761,10 +776,16 @@ fn read_policy(path: &Path) -> std::sync::Arc<PolicyFile> {
 /// The parsed file, and whether reading it failed (an error other than not-found).
 fn read_policy_file(path: &Path) -> (PolicyFile, bool) {
     match read_bytes(path) {
-        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(serde_json::Value::Object(map)) => (PolicyFile::Object(map), false),
-            _ => (PolicyFile::Untrusted, false),
-        },
+        Ok(bytes) => {
+            // A byte-order mark from a Windows editor is not a reason to switch every chat off.
+            let text = bytes
+                .strip_prefix("\u{feff}".as_bytes())
+                .unwrap_or(bytes.as_slice());
+            match serde_json::from_slice::<serde_json::Value>(text) {
+                Ok(serde_json::Value::Object(map)) => (PolicyFile::Object(map), false),
+                _ => (PolicyFile::Untrusted, false),
+            }
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => (PolicyFile::Absent, false),
         Err(_) => (PolicyFile::Untrusted, true),
     }
@@ -1192,7 +1213,7 @@ impl Store {
         let _guard = self.lock(&path)?;
         let mut cursor: Cursor = read_value(&self.cursor_path(session))?;
         if up_to_seq > cursor.read {
-            let newly_read: Vec<InboxEntry> = Self::read_lines(&path)
+            let newly_read: Vec<InboxEntry> = try_read_jsonl::<InboxEntry>(&path)?
                 .into_iter()
                 .filter(|e| e.seq > cursor.read && e.seq <= up_to_seq)
                 .collect();
@@ -1553,6 +1574,11 @@ impl Store {
             .root
             .join("sessions")
             .join(format!("cwd-{:016x}.id", fnv(cwd)));
+        if let Some(parent) = path.parent() {
+            secure_chain(parent)?;
+        }
+        // Held across the read and the create, so two first runs in one folder share one id.
+        let _lock = lock_target(&path)?;
         match read_bytes(&path) {
             Ok(bytes) => {
                 let id = String::from_utf8_lossy(&bytes).trim().to_string();
@@ -1565,9 +1591,6 @@ impl Store {
             Err(e) => return Err(e),
         }
         let id = format!("{kind}-{}", super::random_hex(8));
-        if let Some(parent) = path.parent() {
-            secure_chain(parent)?;
-        }
         rightkit_fs::atomic_write_with_options(
             &path,
             rightkit_fs::AtomicWriteOptions {
@@ -1706,7 +1729,7 @@ impl Store {
         let path = self.delivered_path(session);
         let _guard = self.lock(&path)?;
         let now = now_ms();
-        let mut records: Vec<DeliveryRecord> = read_records(&path)?;
+        let mut records: Vec<DeliveryRecord> = read_delivery_records(&path)?;
         records.retain(|r| now.saturating_sub(r.ts) < DELIVERED_MAX_AGE_MS);
         let hash = payload_hash(env);
         let hit = records.iter().position(|r| r.id == env.id);
@@ -1803,7 +1826,7 @@ impl Store {
     ) -> io::Result<()> {
         let path = self.delivered_path(session);
         let _guard = self.lock(&path)?;
-        let mut records: Vec<DeliveryRecord> = read_records(&path)?;
+        let mut records: Vec<DeliveryRecord> = read_delivery_records(&path)?;
         let Some(record) = records.iter_mut().find(|r| r.id == msg_id) else {
             return Ok(());
         };
@@ -2606,6 +2629,29 @@ pub(in crate::chat) mod read_fault_tests {
         }
     }
 
+    #[test]
+    fn a_policy_file_with_a_byte_order_mark_is_read() {
+        let (scratch, _store) = Scratch::new("policy-bom");
+        let path = scratch.0.join("policy.json");
+        fs::write(&path, b"\xEF\xBB\xBF{\"enabled\":true}").expect("policy file");
+
+        match read_policy_file(&path).0 {
+            PolicyFile::Object(map) => assert_eq!(map["enabled"], true),
+            _ => panic!("the policy file was read as untrusted"),
+        }
+    }
+
+    #[test]
+    fn a_damaged_delivery_record_refuses_a_delivery_instead_of_forgetting_it() {
+        let (_scratch, store) = Scratch::new("damaged-delivery");
+        let path = store.delivered_path("s-1");
+        fs::create_dir_all(path.parent().expect("a folder")).expect("delivered folder");
+        fs::write(&path, b"{").expect("damaged record");
+
+        assert!(store.begin_delivery("s-1", &message()).is_err());
+        assert_eq!(fs::read(&path).expect("record kept"), b"{");
+    }
+
     /// A folder where the file belongs: reading it fails, and not as "not found".
     fn unreadable(path: &Path) {
         fs::create_dir_all(path).expect("folder in place of the file");
@@ -2686,6 +2732,25 @@ pub(in crate::chat) mod read_fault_tests {
         assert!(store.read_inbox("s-2").is_empty(), "a line was appended");
         assert!(store.take_unread_ack("s-2", None, false).is_err());
         assert!(store.ack_inbox("s-2", 0).is_err());
+    }
+
+    #[test]
+    fn two_first_runs_in_one_folder_share_one_id() {
+        let (_scratch, store) = Scratch::new("cwd-id");
+        let (first, second) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| store.cwd_session_id("/work/project", "claude"));
+            let b = scope.spawn(|| store.cwd_session_id("/work/project", "claude"));
+            (a.join().expect("first run"), b.join().expect("second run"))
+        });
+        assert_eq!(first.expect("first id"), second.expect("second id"));
+    }
+
+    #[test]
+    fn an_unreadable_inbox_does_not_move_the_cursor() {
+        let (_scratch, store) = Scratch::new("inbox-ack");
+        unreadable(&store.inbox_path("s-3"));
+        assert!(store.ack_inbox("s-3", 1).is_err());
+        assert!(!store.cursor_path("s-3").exists(), "the cursor moved");
     }
 
     #[test]

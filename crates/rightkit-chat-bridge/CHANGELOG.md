@@ -1,6 +1,18 @@
 # Changelog
 ## 0.3.0
 
+- Fixed: a damaged Claude open-chats file is an error that `remember` refuses to overwrite, and `remember` is locked across its read and write. Not compiled.
+- Fixed: a Codex wake claims its one-turn marker with an exclusive create, so two deliveries to one idle thread cannot both start a turn. Not compiled.
+- Fixed: a Codex capability probe no longer holds the cache lock, so other Codex deliveries do not wait behind it. Not compiled.
+- Fixed: the Codex app socket connect is bounded by the discovery budget. Not compiled.
+- Fixed: the account home or a filesystem root is never taken as a chat's folder from a hook payload's working folder. Not compiled.
+- Fixed: a link whose listing poll panicked is listed as failed, not dropped. Not compiled.
+- Fixed: a damaged delivery record refuses the delivery instead of being rewritten empty. Not compiled.
+- Fixed: a `policy.json` with a byte-order mark is read, not treated as untrusted. Not compiled.
+- Fixed: acknowledging an unreadable inbox does not move the read cursor. Not compiled.
+- Fixed: two first runs in one folder share one session id. Not compiled.
+- Changed: a long transcript's cold read keeps only the values within its entry budget. Not compiled.
+
 - **Fixed** (not compiled): an installed and approved Codex plugin was always reported as not installed; the table names were compared with quotes the reader had removed.
 - Additive, moved from an app, not compiled: `chat::cli::run` records an Antigravity chat itself (`antigravity::register_host`) before any command, warning under `CliHost::program` (the brand command by default).
 - Additive, moved from a host, not compiled: `chat::cross_user::engine_call_or`, the cross-user call with its fall back to the local engine.

@@ -1187,10 +1187,24 @@ fn poll_all(
         .into_iter()
         .map(|(link, twin)| {
             let store = store.clone();
-            std::thread::spawn(move || poll(&store, link, twin, deadline))
+            let kept = link.clone();
+            (
+                kept,
+                std::thread::spawn(move || poll(&store, link, twin, deadline)),
+            )
         })
         .collect();
-    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    // A poll that panicked is listed as failed, so its computer does not vanish from the listing.
+    handles
+        .into_iter()
+        .map(|(link, handle)| {
+            handle.join().unwrap_or_else(|_| RemoteChats {
+                link,
+                listing: Err("the poll of this computer failed".to_string()),
+                cached: None,
+            })
+        })
+        .collect()
 }
 
 /// How each link's last poll went: a link that is down shows as offline, with when

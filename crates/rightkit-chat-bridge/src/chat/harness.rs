@@ -64,7 +64,9 @@ pub fn register(store: &Store, kind: &str, transcript: Option<&str>, cwd: Option
         .map(Path::new)
         .filter(|t| t.is_absolute() && t.is_file())
         .and_then(Path::parent);
-    let from_cwd = cwd.map(Path::new).filter(|c| c.is_absolute() && c.is_dir());
+    let from_cwd = cwd
+        .map(Path::new)
+        .filter(|c| c.is_absolute() && c.is_dir() && !is_home_or_root(c));
     let mut record = serde_json::json!({ "name": kind });
     if let Some(dir) = from_transcript.or(from_cwd) {
         record["sessionsDir"] = serde_json::Value::String(dir.display().to_string());
@@ -72,6 +74,11 @@ pub fn register(store: &Store, kind: &str, transcript: Option<&str>, cwd: Option
         return;
     }
     let _ = std::fs::write(&path, record.to_string());
+}
+
+/// A folder too broad to be one chat's own: the account home or a filesystem root.
+fn is_home_or_root(dir: &Path) -> bool {
+    dir.parent().is_none() || dir == super::account_home().as_path()
 }
 
 /// The transcript of a registered harness's chat `id`, found by walking its `sessionsDir` the way
@@ -188,4 +195,21 @@ pub fn find(store: &Store, kind: &str, id: &str) -> Option<MuseSession> {
     list(store, kind, usize::MAX)
         .into_iter()
         .find(|s| s.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_account_home_and_a_root_are_never_a_chat_folder() {
+        let home = super::account_home();
+        assert!(is_home_or_root(&home));
+        assert!(is_home_or_root(Path::new(if cfg!(windows) {
+            "C:\\"
+        } else {
+            "/"
+        })));
+        assert!(!is_home_or_root(&home.join("project")));
+    }
 }
