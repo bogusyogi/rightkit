@@ -267,6 +267,9 @@ jobs:
           cache: false
       - name: Build the pinned RustRight gate and name its home
         shell: bash
+        env:
+          RK_PREFETCH_TOKENS: ${{ matrix.tokens }}
+          RK_PREFETCH_RUST: ${{ matrix.rust }}
         run: |
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
@@ -276,8 +279,13 @@ jobs:
           fi
           rm -rf .rustright-gate
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
-          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
+          # fetches every node workspace and runs into the 300 s limit. Hosted images can supply Cargo even in a Node shard.
+          # This reviewed Node-only package snapshot does not need the Rust lock. Unknown, changed and mixed scopes keep the fetch.
+          if ! [[ "$RK_PREFETCH_RUST" = "false" && "$RK_PREFETCH_TOKENS" = "npm:packages/build-control-policy" &&
+            "$(git rev-parse HEAD:packages/build-control-policy 2>/dev/null || true)" = "aaa1a4aba7e87a96eedcf7a6c8b321d77ad48c6b" ]] &&
+            rustup which cargo >/dev/null 2>&1; then
+            GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools
+          fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
@@ -454,6 +462,9 @@ jobs:
           cache: false
       - name: Build the pinned RustRight gate and name its home
         shell: bash
+        env:
+          RK_PREFETCH_TOKENS: ${{ matrix.tokens }}
+          RK_PREFETCH_RUST: ${{ matrix.rust }}
         run: |
           set -euo pipefail
           exe=""; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
@@ -463,8 +474,13 @@ jobs:
           fi
           rm -rf .rustright-gate
           # Every Rust workspace shares the root Cargo.lock; host-tools is one of them, so one fetch covers all; naming none also
-          # fetches every node workspace and runs into the 300 s limit. A job without the pinned toolchain (npm) fetches nothing.
-          if rustup which cargo >/dev/null 2>&1; then GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools; fi
+          # fetches every node workspace and runs into the 300 s limit. Hosted images can supply Cargo even in a Node shard.
+          # This reviewed Node-only package snapshot does not need the Rust lock. Unknown, changed and mixed scopes keep the fetch.
+          if ! [[ "$RK_PREFETCH_RUST" = "false" && "$RK_PREFETCH_TOKENS" = "npm:packages/build-control-policy" &&
+            "$(git rev-parse HEAD:packages/build-control-policy 2>/dev/null || true)" = "aaa1a4aba7e87a96eedcf7a6c8b321d77ad48c6b" ]] &&
+            rustup which cargo >/dev/null 2>&1; then
+            GATE_HOME="$RUNNER_TEMP/gate-home" GATE_CACHE_DIR="$RUNNER_TEMP/gate-cache" "$RUNNER_TEMP/gate-bin/gate$exe" fetch . --workspace host-tools
+          fi
           {
             echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe"
             echo "GATE_HOME=$RUNNER_TEMP/gate-home"
