@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stepBash } from "./step-bash.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const made = [];
@@ -39,9 +40,9 @@ exit 0
 }
 
 function pack(staged, env, out, folder = "packages/fx") {
-  return spawnSync("bash", ["scripts/ci/pack-npm.sh", folder, out], {
+  return spawnSync(stepBash(), ["scripts/ci/pack-npm.sh", folder, out], {
     cwd: staged.root, encoding: "utf8",
-    env: { ...process.env, PATH: `${staged.bin}:${process.env.PATH}`, REAL_NODE: process.execPath, PNPM_LOG: staged.log, PINS_CHECK: "true", ...env },
+    env: { ...process.env, PATH: `${staged.bin}${path.delimiter}${process.env.PATH}`, REAL_NODE: process.execPath, PNPM_LOG: staged.log, PINS_CHECK: "true", ...env },
   });
 }
 
@@ -50,7 +51,7 @@ test("pins check on, nothing unpublished: the archive is packed into the folder 
   const out = tmp("rk-pack-npm-out-");
   const result = pack(staged, { PINS_REPLY: "", PINS_STATUS: "0" }, out);
   assert.equal(result.status, 3, result.stderr);
-  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out}/package.tgz`);
+  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out.replaceAll("\\", "/")}/package.tgz`);
 });
 
 test("a package folder given with backslashes (Node on Windows) is packed as the same folder with forward slashes", () => {
@@ -58,7 +59,7 @@ test("a package folder given with backslashes (Node on Windows) is packed as the
   const out = tmp("rk-pack-npm-out-");
   const result = pack(staged, { PINS_REPLY: "", PINS_STATUS: "0" }, out, "packages\\fx");
   assert.equal(result.status, 3, result.stderr);
-  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out}/package.tgz`);
+  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out.replaceAll("\\", "/")}/package.tgz`);
 });
 
 test("pins check on, a pin not published yet: the check goes on and packs into the folder given", () => {
@@ -67,7 +68,7 @@ test("pins check on, a pin not published yet: the check goes on and packs into t
   const reply = "::error::not published: @rightkit/fx: reviewed closure pins @rightkit/dep 1.0.0, which npm does not hold. Fix: publish first\\n";
   const result = pack(staged, { PINS_REPLY: reply, PINS_STATUS: "1" }, out);
   assert.equal(result.status, 3, result.stderr);
-  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out}/package.tgz`);
+  assert.equal(fs.readFileSync(staged.log, "utf8").trim(), `pack --out ${out.replaceAll("\\", "/")}/package.tgz`);
   assert.match(result.stderr, /not published yet/);
 });
 

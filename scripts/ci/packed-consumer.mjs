@@ -74,7 +74,7 @@ export async function consumePacked({ mode, archive, scratch, deps }) {
     const its = needed(JSON.parse(fs.readFileSync(path.join(opened, "package", "package.json"), "utf8")));
     for (const [next, range] of Object.entries(its)) wanted.push({ name: next, spec: range, by: name }); // the loop goes on over what is added
     neighbours.push({ name, archive: packed });
-    deps.log(`${name} is not live: taken from the workspace (${path.relative(deps.root, folder)}), packed the same way and installed with ${manifest.name}`);
+    deps.log(`${name} is not live: taken from the workspace (${path.relative(deps.root, folder).split(path.sep).join("/")}), packed the same way and installed with ${manifest.name}`);
   }
   fs.mkdirSync(consumer, { recursive: true });
   fs.writeFileSync(path.join(consumer, "package.json"), JSON.stringify({ name: "packed-consumer", version: "0.0.0", private: true }));

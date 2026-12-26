@@ -155,7 +155,7 @@ test("the provisioner refuses an identity it does not approve before it writes a
   }
 });
 
-test("a managed Chrome reached through a symlink, or not executable, is refused before any command runs", () => {
+test("a managed Chrome reached through a symlink, or not executable, is refused before any command runs", { skip: process.platform === "win32" && "the provisioner is for Linux runners and reads POSIX paths, links and modes" }, () => {
   for (const options of [{ rootIsLink: true }, { mode: 0o644 }]) {
     const { base, env } = managedChrome(options);
     try {
@@ -167,7 +167,7 @@ test("a managed Chrome reached through a symlink, or not executable, is refused 
   }
 });
 
-test("an approved run whose privileged profile install fails is refused with that exit code, and leaves no temporary profile", () => {
+test("an approved run whose privileged profile install fails is refused with that exit code, and leaves no temporary profile", { skip: process.platform === "win32" && "the provisioner is for Linux runners and reads POSIX paths, links and modes" }, () => {
   const { base, env } = managedChrome();
   const calls = [];
   try {

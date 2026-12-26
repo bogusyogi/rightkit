@@ -13,6 +13,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "./workflow-yaml.mjs";
+import { stepBash } from "./step-bash.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FILE = path.join(ROOT, ".github", "workflows", "publish-npm-owner.yml");
@@ -263,14 +264,14 @@ async function runStep(doc, job, name, { cwd, inputs = {}, extra = {} }) {
   const bin = extra.bin;
   delete extra.bin;
   const env = {
-    PATH: bin ? `${bin}:${process.env.PATH}` : process.env.PATH, HOME: runnerTemp, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output,
+    PATH: bin ? `${bin}${path.delimiter}${process.env.PATH}` : process.env.PATH, HOME: runnerTemp, RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output,
     GITHUB_REPOSITORY: "bogusyogi/rightkit", ...Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, evaluate(v, ctx)])),
     ...extra,
   };
   const file = path.join(tmp("rk-npm-step-"), "step.sh");
   fs.writeFileSync(file, String(step.run));
   return new Promise((resolve) => {
-    const child = spawn("bash", ["--noprofile", "--norc", "-eo", "pipefail", file], { cwd, env });
+    const child = spawn(stepBash(), ["--noprofile", "--norc", "-eo", "pipefail", file], { cwd, env });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
@@ -314,7 +315,7 @@ async function withRegistry(live, body) {
 /** A stand-in `npm`: `publish` is recorded and succeeds, everything else is the real npm, reading the local registry only. */
 function npmShim({ registryUrl, publishedFlag, log }) {
   const bin = tmp("rk-npm-bin-");
-  const real = spawnSync("sh", ["-c", "command -v npm"], { encoding: "utf8" }).stdout.trim();
+  const real = spawnSync(stepBash(), ["-c", "command -v npm"], { encoding: "utf8" }).stdout.trim();
   fs.writeFileSync(path.join(bin, "npm"), `#!/usr/bin/env bash\nif [ "$1" = publish ]; then echo "$*" >> "${log}"; touch "${publishedFlag}"; exit 0; fi\nexec "${real}" "$@"\n`, { mode: 0o755 });
   return { bin, env: { npm_config_registry: registryUrl, npm_config_cache: tmp("rk-npm-cache-"), npm_config_update_notifier: "false" } };
 }

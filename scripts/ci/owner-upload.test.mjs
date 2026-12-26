@@ -574,7 +574,7 @@ test("(m) two crates of which the second is refused: the first is reported publi
   assert.equal(reg.state.puts, 2);
 });
 
-test("(n) the token is in no child process's environment: the tar that unpacks the archive sees none", async (t) => {
+test("(n) the token is in no child process's environment: the tar that unpacks the archive sees none", { skip: process.platform === "win32" && "the recording tar is a shell script, which Windows does not start" }, async (t) => {
   const packed = pack();
   const reg = await registry();
   t.after(reg.close);
