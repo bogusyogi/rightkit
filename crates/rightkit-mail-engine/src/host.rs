@@ -61,7 +61,7 @@ pub struct ServiceNames {
 /// Names relative to the resolved data folder.
 #[derive(Clone, Copy)]
 pub struct DataFiles {
-    /// Must equal "<app id>.sqlite".
+    /// Must equal `"<app id>.sqlite"`.
     pub database: &'static str,
     pub diagnostics_log: &'static str,
     pub startup_log: &'static str,

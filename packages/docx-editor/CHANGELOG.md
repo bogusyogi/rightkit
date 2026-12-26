@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: ArrowUp/ArrowDown used the line of the previous arrow press after a click, an edit or an undo had moved the caret, and jumped back.
+- Fixed: Ctrl/Cmd+Enter in the AI response preview accepted an empty text while the result was still being made or after it failed, replacing the selection with nothing.
 - Fixed, **not built or tested**: a save with a header or footer still open no longer leaves the document marked unsaved.
 
 ## 0.2.3

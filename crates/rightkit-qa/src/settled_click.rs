@@ -1,5 +1,5 @@
 //! A click as a user would make it: the target is scrolled into view, has stopped moving and has
-//! nothing on top of it. [`Control::click_settled`].
+//! nothing on top of it. `Control::click_settled`.
 
 use crate::control::Control;
 use crate::util::{err, Result};

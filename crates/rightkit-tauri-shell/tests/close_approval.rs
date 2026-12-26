@@ -36,7 +36,7 @@ fn approvals(app: &AppHandle<Wry>) -> Vec<String> {
 fn force_close(window: &WebviewWindow<Wry>) {
     commands::rk_shell_force_close(
         window.as_ref().clone(),
-        window.clone(),
+        window.as_ref().window(),
         window.state::<ShellState>(),
     )
     .expect("force close");

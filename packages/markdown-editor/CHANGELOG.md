@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: saving the properties form rewrote every property as text (lists, numbers and booleans became quoted strings), also with nothing edited. Only edited properties are written, as the kind they were.
+- Fixed: formatting tables split a cell at an escaped pipe (`\|`), adding an empty column, and rewrote tables written inside code blocks.
+
 ## 0.4.4
 
 - Uses `@rightkit/document-core` 0.4.0.

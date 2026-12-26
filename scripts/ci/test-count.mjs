@@ -87,11 +87,40 @@ export function namesOnlyOtherSystem(text, system) {
   return namesPlatformCode(text) && !NAMES_SYSTEM[system].test(text);
 }
 
+const GATED_MOD = /#\[cfg\(([^\]]*)\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
+const ANY_MOD = /(?:^|\n)\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
+/** Whether a cfg names exactly one system, plainly, and it is not this one: windows, target_os = "...". Everything else is not judged. */
+const forAnother = (cfg, system) => {
+  const only = /^\s*(?:(windows)|target_os\s*=\s*"(windows|macos|linux)")\s*$/.exec(cfg);
+  return only !== null && (only[1] ?? only[2]) !== system;
+};
+
+/** The files of a crate that a parent module, or the crate itself, compiles for another system only, with every module below them. */
+export function modulesOfOtherSystems(files, system) {
+  const byPath = new Map(files.map((f) => [f.path.split(path.sep).join("/"), f]));
+  const found = new Set();
+  const below = (from, name) => {
+    const dir = /\/(?:lib|main|mod)\.rs$/.test(from) ? path.posix.dirname(from) : from.replace(/\.rs$/, "");
+    return [`${dir}/${name}.rs`, `${dir}/${name}/mod.rs`].filter((p) => byPath.has(p));
+  };
+  const take = (file) => {
+    if (found.has(file)) return;
+    found.add(file);
+    for (const match of byPath.get(file).text.matchAll(ANY_MOD)) below(file, match[1]).forEach(take);
+  };
+  for (const [file, { text }] of byPath) {
+    const whole = /^\s*#!\[cfg\(([^\]]*)\)\]/m.exec(text);
+    if (whole && forAnother(whole[1], system)) take(file);
+    for (const match of text.matchAll(GATED_MOD)) if (forAnother(match[1], system)) below(file, match[2]).forEach(take);
+  }
+  return found;
+}
+
 /** The verdict of a crate: red when a test is in its sources, none ran, and some file with a test is not for another system. */
-export function crateVerdict({ system, holders, ran }) {
+export function crateVerdict({ system, holders, ran, elsewhere = new Set() }) {
   if (ran > 0) return { red: null, note: "" };
   if (holders.length === 0) return { red: null, note: "the crate's sources hold no test" };
-  const others = holders.filter((h) => namesOnlyOtherSystem(h.text, system));
+  const others = holders.filter((h) => elsewhere.has(h.path) || namesOnlyOtherSystem(h.text, system));
   if (others.length === holders.length) return { red: null, note: `every test file is for another system: ${holders.map((h) => h.path).join(", ")}` };
   const own = holders.filter((h) => !others.includes(h)).map((h) => h.path);
   return { red: `no test ran on ${system}; test files without other-system code: ${own.join(", ")}`, note: "" };
@@ -133,10 +162,10 @@ function main(argv, env, out) {
   if (kind === "crate") {
     const [crate, system, file] = rest;
     const { ran, ignored } = rustCounts(readOr(file));
-    const holders = rustFiles(path.join(ROOT, "crates", crate))
-      .map((full) => ({ path: path.relative(ROOT, full), text: fs.readFileSync(full, "utf8") }))
-      .filter((h) => holdsTest(h.text));
-    verdict = crateVerdict({ system, holders, ran });
+    const files = rustFiles(path.join(ROOT, "crates", crate))
+      .map((full) => ({ path: path.relative(ROOT, full).split(path.sep).join("/"), text: fs.readFileSync(full, "utf8") }));
+    const holders = files.filter((h) => holdsTest(h.text));
+    verdict = crateVerdict({ system, holders, ran, elsewhere: modulesOfOtherSystems(files, system) });
     line = `${crate} on ${system}: tests ran: ${ran} (ignored ${ignored})`;
   } else if (kind === "npm") {
     const [pkg, file] = rest;

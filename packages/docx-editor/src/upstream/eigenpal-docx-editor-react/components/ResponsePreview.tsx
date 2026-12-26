@@ -291,6 +291,14 @@ export const ResponsePreview: React.FC<ResponsePreviewProps> = ({
     }
   }, [isEditing]);
 
+  const handleAccept = useCallback(() => {
+    const textToAccept = isEditing ? editedText : newText;
+    onAccept(textToAccept);
+  }, [isEditing, editedText, newText, onAccept]);
+
+  // There is a result to accept: not while one is being made, after a failure, or with none.
+  const ready = Boolean(response && newText && !isLoading && !error);
+
   // Handle keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -301,7 +309,7 @@ export const ResponsePreview: React.FC<ResponsePreviewProps> = ({
         } else {
           onReject();
         }
-      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) {
         e.preventDefault();
         handleAccept();
       }
@@ -309,12 +317,7 @@ export const ResponsePreview: React.FC<ResponsePreviewProps> = ({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isEditing, newText, onReject]);
-
-  const handleAccept = useCallback(() => {
-    const textToAccept = isEditing ? editedText : newText;
-    onAccept(textToAccept);
-  }, [isEditing, editedText, newText, onAccept]);
+  }, [isEditing, newText, onReject, ready, handleAccept]);
 
   const handleStartEdit = useCallback(() => {
     setIsEditing(true);

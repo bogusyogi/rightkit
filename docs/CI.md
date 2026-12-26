@@ -355,7 +355,7 @@ check of the same code by the same scripts on every system the package is writte
 3. Publish crates: `gh workflow run publish-crate-owner.yml --repo bogusyogi/rightkit --ref main -f crates="<name> <name>"
    -f commit=<sha> -f proof_runs="<run> <run>"`, dependencies first. The plan proves every crate before the first upload and names
    those without proof. The publishing job tests nothing again: it packs once, compiles the packed file against the registry on each
-   Linux feature row, uploads it and reads the index back. The same line continues a run that stopped.
+   Linux feature row, uploads it and reads the version back from the registry. The same line continues a run that stopped.
 4. Publish npm packages: `node scripts/ci/publish-npm-batch.mjs`, one after another, in the order they need each other.
 5. Build what the registries now hold: `check-live-consumer.yml`. `measure-build.yml` times a build and publishes nothing.
 

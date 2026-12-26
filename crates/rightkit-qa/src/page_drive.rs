@@ -1,5 +1,5 @@
 //! Driving a launched app's page as its journeys do: polled waits, Tauri commands, shell engine
-//! calls and form controls found by their label. All are methods of [`Control`]; names, labels and
+//! calls and form controls found by their label. All are methods of `Control`; names, labels and
 //! method names come from the caller.
 
 use std::sync::atomic::{AtomicU64, Ordering};

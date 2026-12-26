@@ -56,11 +56,12 @@ on:
         default: ""
 permissions:
   contents: read
-# Queues belong to the run, not to a matrix job: GitHub keeps one running and one waiting job per group and cancels the rest, so a
-# group shared by the entries of a matrix would cancel most of them. A check queues by its run; a publication of new names has a
-# queue of its own, the others share one.
+# Queues belong to the run, not to a matrix job: a job-level group shared by the entries of a matrix would cancel most of them, so no
+# job has one. `queue: max` keeps every waiting run of a group, as publish-reviewed.yml does, so none is dropped. A check queues by its
+# run; a publication of new names has a queue of its own, the others share one.
 concurrency:
   group: ${{ inputs.check_only && format('publish-check-{0}', github.run_id) || inputs.new_names && 'publish-crates-new' || 'publish-crates' }}
+  queue: max
   cancel-in-progress: false
 jobs:
   plan:

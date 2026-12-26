@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: formatting tables replaced the document with the formatted text from before the formatter had loaded, losing what was typed meanwhile.
 - Fixed, **not built or tested**: after Save As, text typed during the write has a recovery draft under the new file.
 
 ## 0.4.1

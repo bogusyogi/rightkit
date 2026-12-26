@@ -79,7 +79,7 @@ pub(super) fn register(table: &mut HashMap<&'static str, Handler>) {
 #[serde(rename_all = "camelCase")]
 pub struct SendReq {
     pub account_id: String,
-    /// Chosen send-as ("Name <addr>" or addr); defaults to the account.
+    /// Chosen send-as (`"Name <addr>"` or addr); defaults to the account.
     pub from: String,
     pub to: String,
     #[serde(default)]

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import {
-  crateVerdict, holdsTest, namesOnlyOtherSystem, npmCounts, npmVerdict, packageTestFiles, rustCounts, rustFiles,
+  crateVerdict, holdsTest, modulesOfOtherSystems, namesOnlyOtherSystem, npmCounts, npmVerdict, packageTestFiles, rustCounts, rustFiles,
 } from "./test-count.mjs";
 
 const made = [];
@@ -154,4 +154,21 @@ test("the command counts an npm package's run: a package with test files whose r
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a module that its parent compiles for another system only is for that system, with everything below it", () => {
+  const files = [
+    { path: "crates/x/src/lib.rs", text: "#[cfg(windows)]\nmod accent;\n#[cfg(target_os = \"macos\")]\n#[allow(dead_code)]\npub(crate) mod dock;\nmod shared;\n#[cfg(unix)]\nmod lock;\n#[cfg(not(windows))]\nmod other;\n" },
+    { path: "crates/x/src/accent.rs", text: "mod inner;\n#[test]\nfn a() {}\n" },
+    { path: "crates/x/src/accent/inner.rs", text: "#[test]\nfn b() {}\n" },
+    { path: "crates/x/src/dock/mod.rs", text: "#[test]\nfn c() {}\n" },
+    { path: "crates/x/src/shared.rs", text: "" }, { path: "crates/x/src/lock.rs", text: "" }, { path: "crates/x/src/other.rs", text: "" },
+  ];
+  assert.deepEqual([...modulesOfOtherSystems(files, "linux")].sort(), ["crates/x/src/accent.rs", "crates/x/src/accent/inner.rs", "crates/x/src/dock/mod.rs"]);
+  assert.deepEqual([...modulesOfOtherSystems(files, "windows")].sort(), ["crates/x/src/dock/mod.rs"], "a unix module is not judged by this rule");
+  const whole = [{ path: "crates/y/src/lib.rs", text: "#![cfg(windows)]\nmod a;\n" }, { path: "crates/y/src/a.rs", text: "#[test]\nfn a() {}\n" }];
+  assert.deepEqual([...modulesOfOtherSystems(whole, "linux")].sort(), ["crates/y/src/a.rs", "crates/y/src/lib.rs"]);
+  const holders = [files[1], files[2]];
+  assert.equal(crateVerdict({ system: "linux", holders, ran: 0, elsewhere: modulesOfOtherSystems(files, "linux") }).red, null);
+  assert.match(crateVerdict({ system: "linux", holders: [...holders, { path: "crates/x/src/shared.rs", text: "#[test]\nfn s() {}\n" }], ran: 0, elsewhere: modulesOfOtherSystems(files, "linux") }).red, /shared\.rs/);
 });

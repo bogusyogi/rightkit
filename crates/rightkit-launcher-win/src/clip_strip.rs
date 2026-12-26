@@ -1,7 +1,7 @@
 //! The keyboard strip over clipboard history: a window thread with its hot key, taking and giving
 //! back the foreground, closing on lost front or session lock, capture hiding, mouse, key and
 //! wheel decoding, scrolling, timers, the side preview window, menus and drag. The application
-//! places and draws it and words it through [`StripHost`].
+//! places and draws it and words it through `StripHost`.
 
 use rightkit_clipboard_history::control::{
     Browse, BrowserControl, Do, Hit, Key, MenuCommand, MenuFor, MenuRow, Message, Notice, PopHit,

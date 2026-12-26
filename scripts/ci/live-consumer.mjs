@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { registerHooks } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { declaredEntries, npmCliCommand, skipImportList } from "./consume.mjs";
 import { hostOf } from "./check-systems.mjs";
@@ -181,10 +182,14 @@ export function preflightProblems(surface) {
   return problems;
 }
 
-/** The summary of a package's check: what was imported, what was only looked at, what was only read, and what was skipped. */
-export function surfaceSummary(surface) {
+/**
+ * The summary of a package's check: what was imported, what was only looked at, what was only read, how many asset files the import
+ * check took as assets (when it said so: `assets` is assetsOf's answer), and what was skipped.
+ */
+export function surfaceSummary(surface, assets = null) {
+  const taken = assets === null ? "" : `, ${assets} style sheet or asset file(s) taken as assets`;
   const skipped = surface.skipped.length ? `; not imported: ${surface.skipped.join(", ")}` : "";
-  return `${surface.imports.length} export(s) imported, ${surface.files.length} file(s) only looked at, ${surface.programs.length} program(s) only read${skipped}`;
+  return `${surface.imports.length} export(s) imported, ${surface.files.length} file(s) only looked at, ${surface.programs.length} program(s) only read${taken}${skipped}`;
 }
 
 /**
@@ -213,9 +218,54 @@ export function judgeSurface(surface, output, programRuns = []) {
   return problems;
 }
 
-/** A module that imports each spec and prints one JSON line per spec: { spec, ok } or { spec, ok: false, error }. */
+/** The files a bundler takes as assets when a module imports them: style sheets, images and fonts. Plain Node has no loader for them. */
+export const ASSET = /\.(?:css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|woff2?|ttf|otf|eot)$/i;
+
+/**
+ * The module a bundler gives for an asset: an empty module whose default export is "". The file must exist and have content first;
+ * a missing or empty one throws, naming it, so the import that needed it is red.
+ */
+export function assetSource(file) {
+  const size = sizeOf(file);
+  if (size === null) throw new Error(`asset ${path.basename(file)} is missing`);
+  if (size === 0) throw new Error(`asset ${path.basename(file)} is empty`);
+  return 'export default "";\n';
+}
+
+/**
+ * Registers the load hook the import check runs under: an asset file is answered by assetSource, and counted; every other module goes to
+ * Node as it is. `register` is node:module's registerHooks, or a stand-in in a test. Returns { count, files } as the imports go on.
+ */
+export function registerAssetHook(register = registerHooks) {
+  const taken = { count: 0, files: [] };
+  register({
+    load(url, context, nextLoad) {
+      if (!url.startsWith("file:")) return nextLoad(url, context);
+      const file = fileURLToPath(url);
+      if (!ASSET.test(file)) return nextLoad(url, context);
+      const source = assetSource(file);
+      taken.count += 1;
+      taken.files.push(path.basename(file));
+      return { format: "module", source, shortCircuit: true };
+    },
+  });
+  return taken;
+}
+
+/** The number of files the import check took as assets, from its "assets: N" line; null when the line is not in the output. */
+export function assetsOf(output) {
+  const found = /^assets: (\d+)\r?$/m.exec(String(output ?? ""));
+  return found ? Number(found[1]) : null;
+}
+
+/**
+ * A module that imports each spec and prints one JSON line per spec: { spec, ok } or { spec, ok: false, error }. Before that it registers
+ * the asset hook, so a style sheet a package imports from its own module loads as a bundler would load it; after, it prints "assets: N".
+ */
 export function importCheckSource(specs) {
-  return `const specs = ${JSON.stringify(specs)};
+  return `import { registerAssetHook } from ${JSON.stringify(import.meta.url)};
+const assets = registerAssetHook();
+const specs = ${JSON.stringify(specs)};
 for (const spec of specs) {
   try {
     await import(spec);
@@ -224,6 +274,7 @@ for (const spec of specs) {
     console.log(JSON.stringify({ spec, ok: false, error: String(error?.message ?? error).split("\\n")[0] }));
   }
 }
+console.log("assets: " + assets.count);
 `;
 }
 
@@ -365,7 +416,7 @@ async function checkInstalled(p, dir, deps, rows) {
   }
   const problems = judgeSurface(surface, run.output, programRuns);
   if (problems.length) return rows.push(row("package", p.name, p.version, "fail", problems.join("; ")));
-  rows.push(row("package", p.name, p.version, "pass", surfaceSummary(surface)));
+  rows.push(row("package", p.name, p.version, "pass", surfaceSummary(surface, assetsOf(run.output))));
 }
 
 async function checkPackages(packages, deps, rows) {

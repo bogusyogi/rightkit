@@ -1,4 +1,4 @@
-//! [`console_tab::focus`](super::console_tab::focus) in a short-lived helper process of the
+//! `console_tab::focus` in a short-lived helper process of the
 //! host's own executable: the launching side with its time limit, and the argument side.
 
 use std::ffi::OsString;

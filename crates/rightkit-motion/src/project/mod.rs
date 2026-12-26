@@ -4,15 +4,15 @@
 //! parameters) and the projects folder it owns. Nothing is embedded or named in this module.
 //!
 //! - [`template`]: parameter checks and a single left-to-right `{{id}}` fill of a template's HTML.
-//! - [`scaffold`]: writes `index.html` and `meta.json` into a project folder, refusing to overwrite
+//! - [`mod@scaffold`]: writes `index.html` and `meta.json` into a project folder, refusing to overwrite
 //!   unless asked.
 //! - [`scan`]: a tolerant tag scanner (no HTML parser). Script and style bodies and comments are skipped.
-//! - [`plan`]: validates a project folder and computes the render plan (size, duration, frame count,
+//! - [`mod@plan`]: validates a project folder and computes the render plan (size, duration, frame count,
 //!   clips, audio, warnings and the composition document). It renders nothing.
 //! - [`path`]: the text and containment checks every caller-named path passes before the disk is read.
 //!
 //! Feature `project`, which enables `rightkit-fs` for atomic writes. File I/O happens only in
-//! [`scaffold`] and [`plan`].
+//! [`mod@scaffold`] and [`mod@plan`].
 
 pub mod path;
 pub mod plan;

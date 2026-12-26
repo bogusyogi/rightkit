@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // rightkit#1322 owner publication: upload the exact .crate archives the publish-owner job packaged and checked, byte for
-// byte, through the same crates.io helpers upload.mjs uses (metadata from publish.mjs, reconciliation, rate-limit waits and
-// index readback from upload.mjs). The archive's sha256 recorded before any check must still match before the token is used.
+// byte, through the same crates.io helpers upload.mjs uses (metadata from publish.mjs, reconciliation and rate-limit waits
+// from upload.mjs). The archive's sha256 recorded before any check must still match before the token is used.
 //
-// A stopped run goes on. The registry's own version API decides whether a version is live: the same checksum is done and
-// nothing is sent (the index is read back as after a first upload), another checksum is refused. A 429 that names a time is waited out up to upload.mjs's limit. An upload
-// whose answer was lost is asked about and never sent again blindly.
+// A stopped run goes on. The registry's own version API decides whether a version is live and what it serves: the same
+// checksum is done and nothing is sent, another checksum is refused. After an accepted upload the same API is read back
+// (the index is a CDN copy that can keep an answer from before the upload, so it is not waited for). A 429 that names a time
+// is waited out up to upload.mjs's limit. An upload whose answer was lost is asked about and never sent again blindly.
 //
 //   owner-upload.mjs <out-dir> <crate>...   (CARGO_REGISTRY_TOKEN in the environment)
 //
@@ -16,7 +17,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildCrateUploadMetadata, readCargoMetadata } from "./publish.mjs";
-import { CRATES_PUBLISH_URL, CRATES_RATE_LIMIT_MAX_WAITS, buildCratePublishBody, childEnv, cratesRetryAfterMs, parseCratesResponse, reconcileUnit, sha, waitForCrateIndex } from "./upload.mjs";
+import { CRATES_PUBLISH_URL, CRATES_RATE_LIMIT_MAX_WAITS, buildCratePublishBody, childEnv, cratesRetryAfterMs, parseCratesResponse, reconcileUnit, sha } from "./upload.mjs";
 
 const spawn = (command, args, options = {}) => spawnSync(command, args, { ...options, env: childEnv(options.env ?? process.env) });
 
@@ -26,6 +27,9 @@ const USER_AGENT = "rightkit-owner-approval";
 const REGISTRY_ENV = "RK_CRATES_REGISTRY";
 const LOST_CHECKS = 6;
 const LOST_PAUSE_MS = 10_000;
+// After an accepted upload the version API is looked at up to READBACK_LOOKS times, READBACK_PAUSE_MS apart (about two minutes).
+const READBACK_LOOKS = 8;
+const READBACK_PAUSE_MS = 15_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const defaultLog = (line) => process.stdout.write(`${line}\n`);
 const packagedMetadata = (inner) => readCargoMetadata(inner, spawn, ["--manifest-path", path.join(inner, "Cargo.toml")]);
@@ -50,6 +54,18 @@ async function paced(ctx, label, call) {
   }
 }
 
+/** The checksum a 2xx version API answer serves for `unit`. Anything else that is not that version is refused. */
+function servedChecksum(unit, status, text) {
+  const label = `${unit.name}@${unit.version}`;
+  let doc;
+  try { doc = JSON.parse(text); } catch { doc = null; }
+  if (status < 200 || status > 299 || typeof doc?.version?.checksum !== "string") throw new Error(`HTTP ${status} from the crates.io version API for ${label}; not read as a version`);
+  if (doc.version.num !== unit.version) throw new Error(`crates.io's version API names ${doc.version.num} for ${label}; not read as that version`);
+  // A yanked version is live but no release: it is not counted as done, and nothing is sent for it.
+  if (doc.version.yanked === true) throw new Error(`${label} is live but yanked (checksum ${doc.version.checksum}); not counted as done, nothing sent`);
+  return doc.version.checksum;
+}
+
 /** The registry's own answer for one version: null when absent, otherwise the checksum it serves. */
 async function liveChecksum(ctx, unit) {
   const label = `${unit.name}@${unit.version}`;
@@ -58,12 +74,39 @@ async function liveChecksum(ctx, unit) {
     return { response, text: ctx.redact(await response.text()) };
   });
   if (response.status === 404) return null;
-  let doc;
-  try { doc = JSON.parse(text); } catch { doc = null; }
-  if (!response.ok || typeof doc?.version?.checksum !== "string") throw new Error(`HTTP ${response.status} from the crates.io version API for ${label}; not read as a version`);
-  // A yanked version is live but no release: it is not counted as done, and nothing is sent for it.
-  if (doc.version.yanked === true) throw new Error(`${label} is live but yanked (checksum ${doc.version.checksum}); not counted as done, nothing sent`);
-  return doc.version.checksum;
+  return servedChecksum(unit, response.status, text);
+}
+
+/**
+ * After an accepted upload the version API must show the version with the checked archive's checksum. A look that gets no
+ * answer, a 404, a 429 without a time or a 5xx is waited out (a 429 for the time it names, as paced does) up to READBACK_LOOKS.
+ */
+async function readBackVersion(ctx, unit) {
+  const label = `${unit.name}@${unit.version}`;
+  let looks = 0;
+  let waits = 0;
+  while (looks < READBACK_LOOKS) {
+    const { response, text } = await ctx.fetchAt(`${CRATES_API_URL}${unit.name}/${unit.version}`, { headers: { accept: "application/json", "user-agent": USER_AGENT }, redirect: "error", signal: AbortSignal.timeout(30_000) })
+      .then(async (response) => ({ response, text: ctx.redact(await response.text()) }))
+      .catch(() => ({ response: null, text: "" }));
+    const status = response?.status ?? 0;
+    const wait = waits < CRATES_RATE_LIMIT_MAX_WAITS ? cratesRetryAfterMs(status, text) : null;
+    if (wait !== null) {
+      waits += 1;
+      ctx.log(`${label}: crates.io rate limit on the readback, waiting ${Math.round(wait / 1000)} s as it asks (${waits}/${CRATES_RATE_LIMIT_MAX_WAITS})`);
+      await ctx.wait(wait);
+      continue;
+    }
+    if (status === 200) {
+      const checksum = servedChecksum(unit, status, text);
+      if (checksum !== unit.sha256) throw new Error(`crates.io serves different bytes for ${label} after publishing (checksum ${checksum}, sealed ${unit.sha256}); inspect the registry`);
+      return;
+    }
+    if (status !== 0 && status !== 404 && status !== 429 && status < 500) throw new Error(`HTTP ${status} from the crates.io version API for ${label}; not read as a version`);
+    looks += 1;
+    if (looks < READBACK_LOOKS) await ctx.wait(ctx.readbackPause);
+  }
+  throw new Error(`${label} is not on crates.io after publishing: the version API did not show it in ${READBACK_LOOKS} looks (about two minutes); check https://crates.io/crates/${unit.name}/${unit.version} and the publish run's answer before publishing again`);
 }
 
 function uploadBody(record, name, bytes, readMetadata) {
@@ -77,9 +120,6 @@ function uploadBody(record, name, bytes, readMetadata) {
   return buildCratePublishBody(JSON.stringify(buildCrateUploadMetadata(pkg, readme)), bytes);
 }
 
-/** The index must list the version with the checksum of the checked archive before the run goes on. */
-const readIndex = (ctx, unit) => waitForCrateIndex({ name: unit.name, version: unit.version, cksum: unit.sha256, fetchImpl: ctx.fetchAt, pause: ctx.indexPause });
-
 /** After a lost answer: ask the registry, up to LOST_CHECKS times, and never send the upload again. */
 async function afterLostAnswer(ctx, unit, lost) {
   const label = `${unit.name}@${unit.version}`;
@@ -88,7 +128,6 @@ async function afterLostAnswer(ctx, unit, lost) {
     if (live !== null) {
       if (live !== unit.sha256) throw new Error(`crates.io already serves different bytes for ${label} (checksum ${live}, packed file ${unit.sha256}); refusing to publish`);
       ctx.log(`${label}: ${lost.message}; the registry shows it live with the same checksum, counted as published`);
-      await readIndex(ctx, unit);
       return "published-after-lost-answer";
     }
     if (check < LOST_CHECKS) await ctx.wait(LOST_PAUSE_MS);
@@ -106,7 +145,6 @@ async function ownerUploadOne(ctx, outDir, name, readMetadata) {
   if (live !== null) {
     if (live !== unit.sha256) throw new Error(`crates.io already serves different bytes for ${label} (checksum ${live}, packed file ${unit.sha256}); refusing to publish`);
     ctx.log(`${label} is already live with the same checksum ${unit.sha256}; nothing sent`);
-    await readIndex(ctx, unit);
     return { name, version: record.version, outcome: "already-live" };
   }
   if ((await reconcileUnit({ registry: "crates", unit, fetchImpl: ctx.fetchAt })) !== "absent") throw new Error(`the crates.io index lists ${label} but the version API does not; inspect the registry`);
@@ -131,18 +169,18 @@ async function ownerUploadOne(ctx, outDir, name, readMetadata) {
     outcome = await afterLostAnswer(ctx, unit, error);
     return { name, version: record.version, outcome };
   }
-  await readIndex(ctx, unit);
-  ctx.log(`${label} published; index checksum equals the checked archive ${record.sha256}`);
+  await readBackVersion(ctx, unit);
+  ctx.log(`${label} published; the version API serves the checked archive's checksum ${record.sha256}`);
   return { name, version: record.version, outcome };
 }
 
 /**
  * Uploads each named crate from `outDir` unless the registry already serves it. `registry`, `fetchImpl`, `wait`, `log`,
- * `readMetadata` and `indexPause` (the index readback's pause in ms) are values for tests; the publishing command line never sets them.
+ * `readMetadata` and `readbackPause` (the pause between readback looks, in ms) are values for tests; the publishing command line never sets them.
  */
-export async function ownerUpload({ outDir, crates, token, registry = OFFICIAL, fetchImpl = fetch, wait = sleep, log = defaultLog, readMetadata = packagedMetadata, indexPause }) {
+export async function ownerUpload({ outDir, crates, token, registry = OFFICIAL, fetchImpl = fetch, wait = sleep, log = defaultLog, readMetadata = packagedMetadata, readbackPause = READBACK_PAUSE_MS }) {
   const redact = (text) => String(text ?? "").split(token).join("<redacted>");
-  const ctx = { token, redact, wait, log, indexPause, fetchAt: (url, init) => fetchImpl(onRegistry(registry, url), init) };
+  const ctx = { token, redact, wait, log, readbackPause, fetchAt: (url, init) => fetchImpl(onRegistry(registry, url), init) };
   const rows = [];
   for (const name of crates) rows.push(await ownerUploadOne(ctx, outDir, name, readMetadata));
   return rows;

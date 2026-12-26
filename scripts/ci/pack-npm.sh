@@ -2,7 +2,8 @@
 # Builds and packs one RightKit npm package for publish-npm-owner.yml: pack-npm.sh packages/<name> <new output folder>.
 # The archive is refused when a file its package.json points to is missing, or when a `workspace:` range is left in it.
 set -euo pipefail
-package="$1"; out="$2"
+# A backslash path (Node on Windows) is read as an escape by bash and by require: both arguments take forward slashes.
+package="${1//\\//}"; out="${2//\\//}"
 name=$(node -p "require('./$package/package.json').name")
 mkdir -p "$out"
 if [ "${PINS_CHECK:-}" = true ]; then

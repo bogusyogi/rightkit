@@ -1,5 +1,5 @@
-//! Collections kept off this device while travelling. [`leave`] writes each chosen collection to its own file in a
-//! folder outside the vault's folder and then removes it from the vault; [`come_back`] attaches those files again.
+//! Collections kept off this device while travelling. `leave` writes each chosen collection to its own file in a
+//! folder outside the vault's folder and then removes it from the vault; `come_back` attaches those files again.
 //!
 //! The limits: an earlier backup, another device that synced before the removal and disk blocks freed by the removal
 //! may still hold the data. Removing a collection is not a secure erase, so the owner can be asked to bring it back

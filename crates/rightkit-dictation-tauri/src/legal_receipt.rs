@@ -16,7 +16,7 @@ pub fn read(blob: SettingsBlob) -> ReceiptFields {
     }
 }
 
-/// [`write`] `fields` and save, as one settings transaction.
+/// [`write()`] `fields` and save, as one settings transaction.
 pub fn save(store: &StoreHandle<SettingsBlob>, fields: ReceiptFields) -> Result<(), String> {
     store.transact(|blob| {
         write(blob, fields);

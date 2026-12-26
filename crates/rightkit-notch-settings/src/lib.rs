@@ -1,5 +1,5 @@
 //! The settings of a Windows notch app: the file, its rules and the copy the running app reads.
-//! The host gives its own defaults and names through [`Host`]. Empty on other platforms.
+//! The host gives its own defaults and names through `Host`. Empty on other platforms.
 #![cfg(windows)]
 
 mod apply;

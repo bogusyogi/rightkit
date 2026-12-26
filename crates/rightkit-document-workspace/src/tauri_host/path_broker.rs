@@ -69,7 +69,7 @@ impl PathBroker {
     }
 
     /// The one grant check: `Ok` when the normalized path is granted, else the shared denial
-    /// wording ("<what> is not authorized; ..."). Callers with `WorkspaceError` map it through
+    /// wording (`"<what> is not authorized; ..."`). Callers with `WorkspaceError` map it through
     /// `broker_error`, which classifies it as `BrokerDenied`.
     pub fn require_granted_normalized(&self, path: &Path, what: &str) -> Result<(), String> {
         if self.is_granted_normalized(path)? {

@@ -1,6 +1,6 @@
 //! The launcher's result list and what choosing a row does: which rows a query gets, in what
-//! order and how many. The application words them through [`ResultHost::text`], supplies the
-//! readings only it has and draws each row from its [`Action`].
+//! order and how many. The application words them through `ResultHost::text`, supplies the
+//! readings only it has and draws each row from its `Action`.
 
 use crate::panel::{self, Activation, Groups, Kept, Row, View};
 use crate::{apps, chat, host as panel_host, store};

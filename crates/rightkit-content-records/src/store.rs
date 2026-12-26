@@ -2,7 +2,7 @@
 //! observations the experiment reads. The host implements [`ContentStore`] over its database; the
 //! rules here never touch SQL.
 //!
-//! Transactions: the host implements [`WriteTxn`] (one write transaction per [`in_txn`] body, commit on
+//! Transactions: the host implements [`WriteTxn`] (one write transaction per `in_txn` body, commit on
 //! `Ok`, roll back on `Err`). Every method below runs inside the open transaction when there is one.
 //!
 //! Contract for the host:

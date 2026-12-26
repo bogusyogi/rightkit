@@ -5,12 +5,12 @@
 //! `run-as` (a debuggable build) can read. [`snapshot`] streams `tar -cf - .` of that dir through
 //! `adb exec-out run-as <package>` into a file of the snapshot folder, lists every path and file
 //! hash of the dir on the device, and re-lists it to prove the data did not change while it was
-//! copied. [`restore`] re-hashes the file against the marker before the first device write,
+//! copied. `restore` re-hashes the file against the marker before the first device write,
 //! force-stops the package, empties the data dir, unpacks the tar through
 //! `adb shell run-as <package> tar -xf -`, and lists the dir again: the listing must equal the one
 //! taken at snapshot time, or the restore fails and the marker stays.
 //!
-//! Only a [`TestPackage`] is ever named (the same rule as the Android driver), the serial is
+//! Only a `TestPackage` is ever named (the same rule as the Android driver), the serial is
 //! required (no "the only attached device" shortcut), and nothing here uninstalls anything: an
 //! uninstall deletes the app's data. The top-level `lib` entry is left out of the copy, the listing
 //! and the empty-out: on some Android versions it is a symlink to the installed APK's native

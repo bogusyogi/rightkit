@@ -88,12 +88,13 @@ export function useTextEditorCommands({
   const formatTablesFromEditor = useCallback(() => {
     const view = viewRef.current;
     if (!view || readOnlyRef.current || language !== "markdown") return;
-    const current = view.state.doc.toString();
     void import("@rightkit/markdown-editor/documents/markdown/markdownTools").then(({ formatMarkdownTables }) => {
+      // Read now, not before the load: what was typed meanwhile is part of what is formatted.
+      const liveView = viewRef.current;
+      if (!liveView || readOnlyRef.current) return;
+      const current = liveView.state.doc.toString();
       const next = formatMarkdownTables(current);
       if (next === current) return;
-      const liveView = viewRef.current;
-      if (!liveView) return;
       liveView.focus();
       liveView.dispatch({
         changes: { from: 0, to: liveView.state.doc.length, insert: next },

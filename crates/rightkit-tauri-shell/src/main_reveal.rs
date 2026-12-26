@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
-use tauri::{AppHandle, Manager, Runtime, Wry};
+use tauri::{AppHandle, Runtime, Wry};
 
 use crate::shell_window::shell_window;
 use crate::windows::WindowSpec;
