@@ -124,8 +124,8 @@ impl std::fmt::Display for TableError {
 
 impl std::error::Error for TableError {}
 
-/// A method id must be a plain name: non-empty, no glob characters, whitespace, control
-/// characters, `/`, `%` or `#`.
+/// A method id must be a plain name: non-empty, no whitespace or control characters, and none of
+/// `* ? [ ] { } / % # \`.
 pub fn validate_method_id(id: &str) -> Result<(), TableError> {
     if id.is_empty() {
         return Err(TableError::EmptyMethod);
@@ -245,6 +245,19 @@ impl MethodTable {
         self.authorize(caller, method)
     }
 
+    /// The same answer as `allowlist().permits`, read from the table without building it: an app
+    /// with an entry of its own gets only that, otherwise the `"*"` entry applies.
+    fn local_permits(&self, app: &str, method: &str) -> bool {
+        let own = self
+            .methods
+            .values()
+            .any(|p| p.transport != Transport::Remote && p.apps.contains(app));
+        let key: &str = if own { app } else { "*" };
+        self.methods
+            .get(method)
+            .is_some_and(|p| p.transport != Transport::Remote && p.apps.contains(key))
+    }
+
     /// Whether `caller` may call `method`. `ping` is always allowed. A local app is refused with
     /// `request_not_allowed`; a device lacking scope with `forbidden`.
     pub fn authorize(&self, caller: &Caller, method: &str) -> Result<(), ServiceError> {
@@ -253,7 +266,11 @@ impl MethodTable {
         }
         let policy = self.methods.get(method);
         match caller {
-            Caller::LocalApp { .. } => authorize_allowlist(&self.allowlist(), caller, method),
+            Caller::LocalApp { app, .. } if self.local_permits(app, method) => Ok(()),
+            Caller::LocalApp { .. } => Err(ServiceError::new(
+                ERROR_NOT_ALLOWED,
+                format!("{} may not call {method}", caller.label()),
+            )),
             Caller::Device { id, scopes } => {
                 if policy.is_some_and(|p| p.permits_scopes(scopes)) {
                     Ok(())
@@ -351,5 +368,26 @@ mod tests {
             ERROR_FORBIDDEN
         );
         assert!(t.authorize(&dev, "ping").is_ok());
+    }
+
+    #[test]
+    fn local_authorize_answers_as_the_derived_allowlist() {
+        let t = table();
+        let list = t.allowlist();
+        for app in ["a", "b", "*"] {
+            for method in ["echo", "both", "up", "missing"] {
+                let caller = Caller::local_app(app, PeerIdentity::default());
+                assert_eq!(
+                    t.authorize(&caller, method).is_ok(),
+                    list.permits(app, method),
+                    "{app} calling {method}"
+                );
+            }
+        }
+        // "a" has an entry of its own, so the "*" entry (echo) does not reach it.
+        assert!(!list.permits("a", "echo"));
+        assert!(t
+            .authorize(&Caller::local_app("a", PeerIdentity::default()), "echo")
+            .is_err());
     }
 }

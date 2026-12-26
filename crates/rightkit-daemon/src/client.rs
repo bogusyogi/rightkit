@@ -795,7 +795,7 @@ impl Client {
         params: Value,
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, ServiceError> {
-        self.call_large_until(method, params, None, on_event)
+        self.call_large_until(method, params, ChunkDeadline::Client, on_event)
     }
 
     // A pooled request carries one deadline across every upload/fetch frame; it never
@@ -804,18 +804,21 @@ impl Client {
         &self,
         method: &str,
         params: Value,
-        deadline: Option<Option<Instant>>,
+        deadline: ChunkDeadline,
         on_event: &mut dyn FnMut(&Value),
     ) -> Result<Value, ServiceError> {
         let step =
             |method: &str, params: Value, chunked, sink: &mut dyn FnMut(&Value)| match deadline {
-                Some(limit) => {
-                    if limit.is_some_and(|d| Instant::now() >= d) {
+                ChunkDeadline::Client => self.call_step(method, params, chunked, sink),
+                ChunkDeadline::Unbounded => {
+                    self.call_frame_until(method, params, chunked, None, None, sink)
+                }
+                ChunkDeadline::Until(d) => {
+                    if Instant::now() >= d {
                         return Err(timed_out("pool request", Some(Duration::ZERO)));
                     }
-                    self.call_frame_until(method, params, chunked, None, limit, sink)
+                    self.call_frame_until(method, params, chunked, None, Some(d), sink)
                 }
-                None => self.call_step(method, params, chunked, sink),
             };
         use crate::chunk::{boundaries, CHUNK_TEXT_BYTES, METHOD_FETCH, METHOD_UPLOAD};
         let advertised = |key: &str| {
@@ -1259,7 +1262,7 @@ impl ClientPool {
                 Some(client) => client.call_large_until(
                     method,
                     params.clone(),
-                    Some(attempt_deadline),
+                    attempt_deadline.map_or(ChunkDeadline::Unbounded, ChunkDeadline::Until),
                     &mut *on_event,
                 ),
                 None => continue,
@@ -1290,6 +1293,14 @@ impl ClientPool {
         }
         Err(last)
     }
+}
+
+/// The deadline one chunked call runs under: the client's own, or a pool attempt's bound.
+#[derive(Clone, Copy)]
+enum ChunkDeadline {
+    Client,
+    Unbounded,
+    Until(Instant),
 }
 
 #[cfg(test)]

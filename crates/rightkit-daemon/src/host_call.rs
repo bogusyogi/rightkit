@@ -277,7 +277,7 @@ impl EngineHost {
             }
             if !connected
                 && error.code == "io"
-                && error.message.contains("pipe closed")
+                && error.message.contains(crate::transport::PIPE_CLOSED)
                 && elevated()
             {
                 return Err(Failure::Unreachable(format!(

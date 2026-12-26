@@ -25,7 +25,8 @@ pub enum RestartPolicy {
     /// After a non-zero exit.
     #[default]
     OnFailure,
-    /// After any exit.
+    /// After any exit. Windows (Task Scheduler) restarts only after a failure, as
+    /// `OnFailure` does.
     Always,
 }
 
