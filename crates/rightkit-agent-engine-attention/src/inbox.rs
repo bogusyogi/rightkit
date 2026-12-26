@@ -945,10 +945,9 @@ impl InboxStore for FileInboxStore {
                 ))
             }
         };
-        let before = serde_json::to_string(&items).map_err(|e| e.to_string())?;
+        let before = items.clone();
         let result = f(&mut items);
-        let after = serde_json::to_string(&items).map_err(|e| e.to_string())?;
-        if after != before {
+        if items != before {
             super::write_json(&path, &items)?;
         }
         Ok(result)
@@ -1121,28 +1120,41 @@ pub fn is_list_state(word: &str) -> bool {
 /// snoozed, `all` is every one, otherwise one state's word), sorts urgent first then newest first
 /// then by id, and cuts to `limit`. Returns the kept items and whether more were cut.
 pub fn list_view(
-    mut items: Vec<InboxItem>,
+    items: Vec<InboxItem>,
     which: &str,
     limit: usize,
     now: i64,
 ) -> (Vec<InboxItem>, bool) {
-    items.retain(|item| {
-        let state = state_at(item, now);
-        match which {
-            "all" => true,
-            "active" => matches!(state, InboxState::Open | InboxState::Snoozed),
-            other => state_word(state) == other,
-        }
-    });
-    items.sort_by(|a, b| {
+    list_page(&items, which, limit, now)
+}
+
+/// The page `list_view` returns, cloning only the items on it.
+pub fn list_page(
+    items: &[InboxItem],
+    which: &str,
+    limit: usize,
+    now: i64,
+) -> (Vec<InboxItem>, bool) {
+    let mut page: Vec<&InboxItem> = items
+        .iter()
+        .filter(|item| {
+            let state = state_at(item, now);
+            match which {
+                "all" => true,
+                "active" => matches!(state, InboxState::Open | InboxState::Snoozed),
+                other => state_word(state) == other,
+            }
+        })
+        .collect();
+    page.sort_by(|a, b| {
         b.urgent
             .cmp(&a.urgent)
             .then(b.created_at.cmp(&a.created_at))
             .then(a.id.cmp(&b.id))
     });
-    let truncated = items.len() > limit;
-    items.truncate(limit);
-    (items, truncated)
+    let truncated = page.len() > limit;
+    page.truncate(limit);
+    (page.into_iter().cloned().collect(), truncated)
 }
 
 /// The item with `id`, if the store holds one.

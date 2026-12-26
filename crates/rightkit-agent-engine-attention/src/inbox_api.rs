@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use crate::act_plan::{id_param, opt_i64, ActRefusal};
 use crate::host::HostSink;
 use crate::inbox::{
-    alert_safe_id, dismiss as dismiss_item, find_item, is_list_state, list_view, mark_handled,
+    alert_safe_id, dismiss as dismiss_item, find_item, is_list_state, list_page, mark_handled,
     plain_id, raise_with as raise_item_with, record_delivery as record_item_delivery,
     snooze as snooze_item, state_at, state_word, view, AttentionReceipt, HumanError, HumanPolicy,
     HumanRequestContext, HumanRequestPorts, HumanRequestProposal, HumanWake, Inbox, InboxItem,
@@ -120,10 +120,9 @@ pub fn list<S: InboxStore>(
     let limit = opt_i64(params, "limit")?
         .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(0))
         .clamp(1, MAX_LIMIT);
-    let items = store
-        .update(|items| items.clone())
+    let (items, truncated) = store
+        .update(|items| list_page(items.as_slice(), which, limit, now))
         .map_err(ApiError::Storage)?;
-    let (items, truncated) = list_view(items, which, limit, now);
     Ok(json!({
         "items": items.iter().map(|i| summary(i, now)).collect::<Vec<_>>(),
         "count": items.len(),
