@@ -2,6 +2,9 @@
 
 ## 0.4.8
 
+- Fixed: the BM25 index folds terms as the matcher does, so `Straße` and `STRASSE` match, and inserts check duplicate ids without a scan. Not compiled.
+- Fixed: a re-indexed file keeps its latest size in the filename index. Not compiled.
+- Fixed: an unclosed attribute quote no longer drops the text after its tag from the index. Not compiled.
 - **Fixed** (not compiled): a line over the scan ceiling skips its file instead of stopping the whole search.
 - **Fixed** (not compiled): HTML without `</head>` keeps its body text, and `</header>` is no longer read as `</head>`.
 - **Added:** `html_text::decode_entities(text)`: character references decoded, tags and whitespace kept. `rightkit-mail-store` now uses this module instead of its own copy. Not compiled.

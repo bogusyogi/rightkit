@@ -66,13 +66,24 @@ pub fn html_to_text(html: &str) -> String {
 /// ignoring any `>` inside a quoted attribute value.
 fn tag_end(b: &[u8], from: usize) -> usize {
     let mut quote = 0u8;
+    let mut opened_at = from;
     for (k, &c) in b.iter().enumerate().skip(from) {
         match (quote, c) {
-            (0, b'"' | b'\'') if opens_value(b, k) => quote = c,
+            (0, b'"' | b'\'') if opens_value(b, k) => {
+                quote = c;
+                opened_at = k;
+            }
             (q, c) if q != 0 && q == c => quote = 0,
             (0, b'>') => return k + 1,
             _ => {}
         }
+    }
+    // An unclosed value quote must not swallow the rest: the tag ends at the first `>` after it.
+    if quote != 0 {
+        return b[opened_at..]
+            .iter()
+            .position(|&c| c == b'>')
+            .map_or(b.len(), |p| opened_at + p + 1);
     }
     b.len()
 }
@@ -180,6 +191,11 @@ mod tests {
         assert_eq!(html_to_text(html), "Hello world");
         let html = "<head><meta charset=utf-8><body><header>Top</header><p>Rest</p>";
         assert_eq!(html_to_text(html), "Top Rest");
+    }
+
+    #[test]
+    fn an_unclosed_attribute_quote_keeps_the_text_after_its_tag() {
+        assert_eq!(html_to_text(r#"<a href="x>hello</a> world"#), "hello world");
     }
 
     #[test]
