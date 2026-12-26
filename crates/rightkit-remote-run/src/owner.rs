@@ -773,7 +773,7 @@ impl OwnerRuns {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod relative_script_tests {
     use super::*;
 
@@ -821,7 +821,6 @@ mod relative_script_tests {
         fn warn(&self, _: &str, _: Value) {}
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_relative_script_is_bound_in_the_folder_it_runs_in() {
         let folder =

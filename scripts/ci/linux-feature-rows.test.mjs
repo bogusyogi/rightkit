@@ -145,6 +145,8 @@ test("the features .gate.toml names for a crate are tested too, unless a row alr
   assert.match(featured("rightkit-agent-server")[0], /^test .* --features benchmarks --no-fail-fast /);
   assert.deepEqual(featured("rightkit-agents"), []);
   assert.deepEqual(featured("rightkit-contracts"), []);
+  // Its engine set is kept to macOS and Windows.
+  assert.equal(featured("rightkit-tts").some((args) => args.includes("engine")), false);
 });
 
 test("gateFeatures reads one crate's table only, and refuses a form it cannot read", () => {

@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
+import { allFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
 import { consumerRowInvocations, consumerRows } from "../../packages/release/local-publish.mjs";
 import { hostOf } from "./check-systems.mjs";
 import { gateFeatures } from "./gate-tables.mjs";
@@ -54,11 +54,12 @@ export function rowsFor(crate, system = "linux", { root = ROOT, config = JSON.pa
     rows.push(testRow(row("test", ["test", "--locked", ...release, "--manifest-path", manifest, ...set, "--no-fail-fast", "--", "--show-output"]), display));
     if (entry.alsoSerial && !own) rows.push(testRow(row("serial", ["test", "--locked", "--manifest-path", manifest, ...set, "--no-fail-fast", "--", "--test-threads=1", "--show-output"]), display));
   }
-  // The tests Gate runs with the features .gate.toml names: a row that already turns them all on covers them.
+  // The tests Gate runs with the features .gate.toml names: a row that already turns them all on covers them,
+  // and a row ci/gate.config.json keeps to other systems is kept off this one.
   const gateFile = path.join(root, ".gate.toml");
   const named = fs.existsSync(gateFile) ? gateFeatures(fs.readFileSync(gateFile, "utf8"), crate) : [];
   const covers = (set) => set.includes("--all-features") || (!set.includes("--no-default-features") && named.every((name) => set.join(",").split(",").includes(name)));
-  if (named.length > 0 && !own && !tests.some(covers)) {
+  if (named.length > 0 && !own && !(allFeatureSets(entry, "featureSets", crate) ?? tests).some(covers)) {
     rows.push(testRow(row("test", ["test", "--locked", "--manifest-path", manifest, "--features", named.join(","), "--no-fail-fast", "--", "--show-output"]), display));
   }
   // gate.mjs consumerRowInvocations: one cargo step per target of each consumer row (local-publish.mjs is the source gate mirrors).
