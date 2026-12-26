@@ -5322,3 +5322,18 @@ mod tests {
         ));
     }
 }
+
+#[cfg(all(test, feature = "redact"))]
+mod untyped_font_tests {
+    use super::*;
+
+    #[test]
+    fn a_font_that_does_not_name_its_type_still_reads_its_codes() {
+        let mut font = Dictionary::new();
+        font.set("Subtype", Object::Name(b"Type1".to_vec()));
+        font.set("BaseFont", Object::Name(b"Helvetica".to_vec()));
+        let (width, map) = font_unicode(&Document::new(), &font);
+        assert_eq!(width, 1);
+        assert_eq!(map.get(&u32::from(b'A')).map(String::as_str), Some("A"));
+    }
+}
