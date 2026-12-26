@@ -110,16 +110,18 @@ impl ShotMatch {
 }
 
 /// Transform that makes `clip` statistically resemble `reference` (both measured on the same
-/// SDR space, see [`crate::sample_stats`]).
+/// SDR space, see [`crate::sample_stats`]). The limits only narrow the default range (gain 0.75 to
+/// 1.33, offset +-0.12), which is the range `filter()` renders, so the value and its filter agree.
 pub fn match_clip_to_reference(
     reference: &FrameStats,
     clip: &FrameStats,
     limits: &ShotMatchLimits,
 ) -> ShotMatch {
+    let d = ShotMatchLimits::default();
     let strength = clamp_or(limits.strength, 0.0, 1.0, 1.0);
-    let lo = clamp_or(limits.min_gain, 0.25, 1.0, 0.75);
-    let hi = clamp_or(limits.max_gain, 1.0, 4.0, 1.33);
-    let max_off = clamp_or(limits.max_offset, 0.0, 0.5, 0.12);
+    let lo = clamp_or(limits.min_gain, d.min_gain, 1.0, d.min_gain);
+    let hi = clamp_or(limits.max_gain, 1.0, d.max_gain, d.max_gain);
+    let max_off = clamp_or(limits.max_offset, 0.0, d.max_offset, d.max_offset);
     let a = [reference.r, reference.g, reference.b];
     let b = [clip.r, clip.g, clip.b];
     let mut gain = [1.0; 3];
@@ -174,6 +176,24 @@ mod tests {
         let mapped = b.r.mean * gain[0] + offset[0];
         assert!((mapped - ma).abs() < (mb - ma).abs());
         assert!(m.filter().unwrap().starts_with("lutrgb=r='clip(val*"));
+    }
+
+    #[test]
+    fn wider_limits_cannot_make_the_value_differ_from_the_filter() {
+        let a = two_tone(80, 200);
+        let b = two_tone(40, 100);
+        let wide = ShotMatchLimits {
+            max_gain: 2.0,
+            ..Default::default()
+        };
+        let ShotMatch::ChannelTransfer { gain, .. } = match_clip_to_reference(&a, &b, &wide) else {
+            panic!()
+        };
+        assert!((gain[0] - 1.33).abs() < 1e-9, "{gain:?}");
+        assert!(match_clip_to_reference(&a, &b, &wide)
+            .filter()
+            .unwrap()
+            .contains("val*1.33000"));
     }
 
     #[test]
