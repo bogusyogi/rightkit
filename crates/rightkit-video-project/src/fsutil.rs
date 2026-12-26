@@ -92,6 +92,13 @@ pub(crate) fn batch_names_stay_inside(
         })
 }
 
+/// Whether `path`, named by a project, is a network or device location. Looking at one on Windows
+/// contacts that server and can send it the person's sign-in, so it is judged by its text before
+/// anything stats or opens it.
+pub(crate) fn on_network(path: &str) -> bool {
+    rightkit_fs::is_network_text(&rightkit_fs::fold_path_text(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

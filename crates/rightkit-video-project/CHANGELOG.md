@@ -2,6 +2,7 @@
 
 ## 0.2.0 (unpublished)
 
+- Security (not compiled): a network or device path named by a project is judged by its text and never stat'ed or opened by `bundle.export` (listed as an external `network_path`), the project font, or caption placement; on Windows looking at one sends that server the person's sign-in.
 - **Fixed (not compiled):** a render that misses the loudness tolerance no longer replaces the older delivery first; the file is checked where it was written.
 
 - **Fixed:** cancelling a render did not stop automatic caption placement; it does now. Not compiled. (RightKit audit r12 V6)

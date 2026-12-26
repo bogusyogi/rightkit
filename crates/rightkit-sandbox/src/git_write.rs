@@ -594,7 +594,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_write_on_another_drive_is_refused_and_changes_nothing() {
+    fn a_write_on_another_drive_is_done_wholly_or_refused_and_changes_nothing() {
         let drive = |path: &Path| {
             path.components()
                 .next()
@@ -618,15 +618,33 @@ mod tests {
                 .map(|file| std::fs::read(repo.join(file)).unwrap())
         };
         let before = state();
-        let refused = run_git_write(&repo, &["add", "-A"], None, MINUTE).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::Other, "{refused}");
-        assert!(
-            refused
-                .to_string()
-                .contains("resolve the drive this folder is on"),
-            "{refused}"
-        );
-        assert_eq!(state(), before);
+        // Whether the sandboxed git can resolve this drive is the machine's: rights the container
+        // already holds there. Either way the write is never half done.
+        match run_git_write(&repo, &["add", "-A"], None, MINUTE) {
+            Ok(done) => {
+                assert!(
+                    done.status.is_some_and(|status| status.success()),
+                    "{}",
+                    said(&done)
+                );
+                let staged = rightkit_child_process::command_std("git")
+                    .args(["diff", "--cached", "--name-only"])
+                    .current_dir(&repo)
+                    .output()
+                    .expect("git runs");
+                assert_eq!(String::from_utf8_lossy(&staged.stdout), "a.txt\nnew.txt\n");
+            }
+            Err(refused) => {
+                assert_eq!(refused.kind(), io::ErrorKind::Other, "{refused}");
+                assert!(
+                    refused
+                        .to_string()
+                        .contains("resolve the drive this folder is on"),
+                    "{refused}"
+                );
+                assert_eq!(state(), before);
+            }
+        }
     }
 
     fn git(folder: &Path, args: &[&str]) {

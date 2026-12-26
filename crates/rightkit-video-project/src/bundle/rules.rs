@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use rightkit_fs::{fold_path_text, is_network_text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -24,6 +23,8 @@ pub(super) const TIMELINE_JSON: &str = "project/timeline.json";
 pub(super) const SETTINGS_JSON: &str = "project/settings.json";
 /// Status of an external asset that was absent when the bundle was exported.
 pub(super) const MISSING: &str = "missing";
+/// Status of an external entry on a network or device path: listed, never opened.
+pub(super) const NETWORK_PATH: &str = "network_path";
 
 /// Top-level project entries no export writes: regenerable, delivered, lock and backup files,
 /// and `qa/`, whose reports and receipts are each bound to one render's BLAKE3 while renders are
@@ -142,10 +143,20 @@ fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Whether `path`, taken from a bundle, names a network or device location. Looking at such a
-/// path on Windows contacts that server and can send it the person's sign-in.
-pub(super) fn on_network(path: &str) -> bool {
-    is_network_text(&fold_path_text(path))
+pub(super) use crate::fsutil::on_network;
+
+/// The external entry of a path on a network or device, which export lists and never opens; `None`
+/// for a local path.
+pub(super) fn unopened(kind: &str, path: &str) -> Option<External> {
+    on_network(path).then(|| External {
+        kind: kind.into(),
+        path: path.into(),
+        id: None,
+        name: None,
+        status: Some(NETWORK_PATH.into()),
+        size: None,
+        blake3: None,
+    })
 }
 
 /// Accepts only plain relative member paths under `project/` or `assets/`: `/` separators,
@@ -430,7 +441,7 @@ pub(super) fn validate_manifest(m: &Manifest, limits: &BundleLimits) -> Result<u
         }
         if let Some(status) = &ext.status {
             let missing_kind = ext.kind == "asset" || ext.kind == GENERATED_KIND;
-            if !missing_kind || status != MISSING {
+            if !(missing_kind && status == MISSING) && status != NETWORK_PATH {
                 return Err(BundleError::bad(format!(
                     "external {} {} has an unsupported status {status:?}",
                     ext.kind, ext.path
@@ -771,6 +782,16 @@ mod tests {
         assert!(check_record(member, record("//host/share/a.blend").as_bytes()).is_err());
         assert!(check_record(member, br#"["x","//host/share/a.blend"]"#).is_err());
         assert!(check_record(member, record("/a.blend").as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_network_path_named_by_a_project_is_listed_and_not_opened() {
+        for kind in ["asset", "source"] {
+            let entry = unopened(kind, "//192.0.2.1/share/a.ttf").expect("listed");
+            assert_eq!(entry.status.as_deref(), Some("network_path"));
+            assert_eq!(entry.kind, kind);
+        }
+        assert!(unopened("asset", "/Users/x/a.ttf").is_none());
     }
 
     #[test]

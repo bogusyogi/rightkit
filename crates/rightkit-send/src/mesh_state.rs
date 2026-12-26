@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use serde_json::{Value, json};
 
 use crate::mesh_trust::{MeshTrust, TrustHost, TwinState, record_in};
-use crate::{TrustState, lock, now_ms};
+use crate::{TrustState, lock};
 
 /// A paired device as the state shows it.
 #[derive(Clone, Debug)]
@@ -210,17 +210,6 @@ impl<H: TrustHost> MeshTrust<H> {
         list_of(object, "devices").extend(peers);
         list_of(object, "incoming").extend((rows.incoming)());
         list_of(object, "transfers").extend((rows.transfers)());
-        let known: HashSet<String> = devices.iter().map(|d| d.device_id.clone()).collect();
-        let trust_rows: Vec<Value> = devices
-            .iter()
-            .map(|d| {
-                json!({
-                    "fingerprint": d.device_id, "label": "", "alias": d.name, "model": d.platform_label,
-                    "kind": null, "state": state_of(&d.device_id).as_str(), "present": known.contains(&d.device_id),
-                    "verified": true, "proof": "key", "firstSeenMs": 0, "lastSeenMs": now_ms(), "refused": 0,
-                })
-            })
-            .collect();
         let trust_object = object
             .entry("trust".to_string())
             .or_insert_with(|| json!({"defaultState": "ask", "devices": []}));
@@ -228,7 +217,27 @@ impl<H: TrustHost> MeshTrust<H> {
             .get_mut("devices")
             .and_then(Value::as_array_mut)
         {
-            array.extend(trust_rows);
+            // The service's rows are the real ones; a paired device it does not list gets a row
+            // that claims no sighting.
+            let listed: HashSet<String> = array
+                .iter()
+                .filter_map(|row| row["fingerprint"].as_str())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            array.extend(
+                devices
+                    .iter()
+                    .filter(|d| !listed.contains(&d.device_id.to_ascii_lowercase()))
+                    .map(|d| {
+                        json!({
+                            "fingerprint": d.device_id, "label": "", "alias": d.name,
+                            "model": d.platform_label, "kind": null,
+                            "state": state_of(&d.device_id).as_str(), "present": true,
+                            "verified": true, "proof": "key", "firstSeenMs": 0, "lastSeenMs": 0,
+                            "refused": 0,
+                        })
+                    }),
+            );
         }
     }
 }
@@ -407,5 +416,49 @@ mod tests {
         assert!(trust.set_trust("dev_a", TrustState::Allow).is_err());
         trust.forget_trust("dev_a");
         assert_eq!(std::fs::read(&file).expect("still there"), b"{");
+    }
+
+    #[test]
+    fn a_paired_device_the_service_lists_keeps_its_one_row() {
+        let (trust, _, _) = store("one-row");
+        let devices = ["dev_a", "dev_b"].map(|id| StateDevice {
+            device_id: id.into(),
+            name: id.into(),
+            platform_label: "Mac".into(),
+        });
+        let mut state = serde_json::Map::new();
+        state.insert(
+            "trust".into(),
+            json!({"defaultState": "ask", "devices": [
+                {"fingerprint": "DEV_A", "verified": false, "lastSeenMs": 7},
+            ]}),
+        );
+        trust.append_state(
+            &mut state,
+            false,
+            &StateSources {
+                devices: &devices,
+                path_of: &|_| None,
+                peer_ip: &|_| None,
+                legacy_sender: &|_| false,
+                incoming: &Vec::<Value>::new,
+                transfers: &Vec::<Value>::new,
+            },
+        );
+        let rows = state["trust"]["devices"].as_array().unwrap();
+        let of = |id: &str| -> Vec<&Value> {
+            rows.iter()
+                .filter(|r| {
+                    r["fingerprint"]
+                        .as_str()
+                        .is_some_and(|f| f.eq_ignore_ascii_case(id))
+                })
+                .collect()
+        };
+        assert_eq!(of("dev_a").len(), 1);
+        assert_eq!(of("dev_a")[0]["lastSeenMs"], 7);
+        assert_eq!(of("dev_a")[0]["verified"], false);
+        assert_eq!(of("dev_b").len(), 1);
+        assert_eq!(of("dev_b")[0]["lastSeenMs"], 0);
     }
 }

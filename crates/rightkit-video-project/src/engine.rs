@@ -396,6 +396,11 @@ pub fn project_font(env: &Env, dir: &Path) -> Result<Option<PathBuf>, ProjectErr
     let Some(raw) = raw else {
         return Ok(title_font(env));
     };
+    if crate::fsutil::on_network(&raw) {
+        return Err(bad(format!(
+            "project font {raw} is on a network path, which is not opened"
+        )));
+    }
     let path = PathBuf::from(&raw);
     let is_font_file = path
         .extension()
@@ -521,6 +526,20 @@ pub fn parse_fps(text: &str) -> Result<Fps, ProjectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_font_on_a_network_path_is_refused_before_it_is_looked_at() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join("settings.json"),
+            r#"{"font":"//192.0.2.1/share/a.ttf","font_blake3":"00"}"#,
+        )
+        .unwrap();
+        let suite = rightkit_roots::Suite::per_run_temp("video-project-font").unwrap();
+        let env = Env::new("linux", None, suite.app_root("app").unwrap(), None);
+        let error = project_font(&env, temp.path()).unwrap_err();
+        assert!(error.to_string().contains("network path"), "{error}");
+    }
 
     #[test]
     fn a_cancel_needs_a_job_and_says_whether_it_was_running() {

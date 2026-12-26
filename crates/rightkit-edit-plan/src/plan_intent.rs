@@ -260,6 +260,7 @@ pub(crate) enum PlanState {
 
 /// Classifies `plan_id` (with `op_count` ops in the plan) from its intent and receipts.
 ///
+/// - Intent or receipts of another document (`plan_hash`): refused as a conflict of the id.
 /// - Intent present: applied only if complete and every receipt exists; otherwise a
 ///   typed error (recovery is the only thing that may finish it).
 /// - No intent: fresh if no receipts; applied if the full receipt set exists (plans
@@ -269,10 +270,14 @@ pub(crate) fn plan_state(
     project_dir: &Path,
     ledger: &Ledger,
     plan_id: &str,
+    plan_hash: &str,
     op_count: usize,
 ) -> Result<PlanState, LedgerError> {
     match read_intent(profile, project_dir, plan_id)? {
         Some(intent) => {
+            if intent.plan_hash != plan_hash {
+                return Err(LedgerError::PlanIdConflict(plan_id.to_string()));
+            }
             let count = intent.receipts.len();
             let receipts = expected_receipts(ledger, plan_id, count)?;
             let present = receipts.iter().filter(|r| r.is_some()).count();
@@ -294,7 +299,17 @@ pub(crate) fn plan_state(
             if present == 0 {
                 Ok(PlanState::Fresh)
             } else if op_count > 0 && present == op_count {
-                Ok(PlanState::Applied(receipts.into_iter().flatten().collect()))
+                let applied: Vec<LedgerEntry> = receipts.into_iter().flatten().collect();
+                let other = applied.iter().any(|entry| {
+                    entry.evidence.iter().any(|e| {
+                        e.kind == "edit_plan"
+                            && e.blake3.as_deref().is_some_and(|hash| hash != plan_hash)
+                    })
+                });
+                if other {
+                    return Err(LedgerError::PlanIdConflict(plan_id.to_string()));
+                }
+                Ok(PlanState::Applied(applied))
             } else {
                 Err(plan_error(
                     plan_id,

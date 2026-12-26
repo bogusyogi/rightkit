@@ -28,9 +28,16 @@ fn name_of<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'
     deref_obj(doc, dict.get(key).ok()?)?.as_name().ok()
 }
 
-/// Rich text without its markup.
+/// Whether `text` is XML, as rich text is: it starts with a tag or a declaration and closes one.
+fn is_rich(text: &str) -> bool {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    text.starts_with('<') && text.ends_with('>') && (text.contains("</") || text.ends_with("/>"))
+}
+
+/// Rich text without its markup; anything else as it is. A plain value may hold `<` and `>`
+/// (`Jane <jane@example.com>`), and cutting those out would lose the very text to remove.
 fn plain(text: &str) -> String {
-    if !text.contains('<') {
+    if !is_rich(text) {
         return text.to_string();
     }
     let mut out = String::new();
@@ -334,4 +341,47 @@ pub(super) fn repeating(
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::build_one_page_pdf;
+    use lopdf::dictionary;
+
+    const MARKED: &str = "Jane Doe <jane@example.com>";
+
+    #[test]
+    fn a_plain_value_keeps_what_it_holds_between_angle_brackets() {
+        assert_eq!(plain(MARKED), MARKED);
+        assert_eq!(plain("<jane@example.com>"), "<jane@example.com>");
+        let rich = "<?xml version=\"1.0\"?><body><p>Jane &amp; Co</p></body>";
+        assert_eq!(plain(rich), "Jane & Co");
+    }
+
+    #[test]
+    fn a_field_repeating_the_address_of_a_removed_value_is_reported() {
+        let mut doc = build_one_page_pdf(b"");
+        let page = *doc.get_pages().get(&1).unwrap();
+        let widget = |name: &str, value: &str| {
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+                "T" => Object::string_literal(name), "V" => Object::string_literal(value),
+                "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            }
+        };
+        let a = doc.add_object(widget("A", MARKED));
+        let b = doc.add_object(widget("B", "jane@example.com"));
+        doc.get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![a.into(), b.into()]);
+        let mut removed = Vec::new();
+        clear(&mut doc, &[(a, 1)], &mut removed);
+        assert_eq!(
+            repeating(&doc, &removed).unwrap(),
+            Some((1, "B".to_string()))
+        );
+    }
 }
