@@ -1551,8 +1551,11 @@ pub fn held_effects(conn: &Connection) -> JobResult<Vec<Effect>> {
     let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
     let mut held = Vec::new();
     for text in rows {
-        let effect = serde_json::from_str::<Effect>(&text?)
-            .map_err(|e| invalid("record_body_unreadable", e))?;
+        // A row this build cannot read (a newer peer's) does not stop the others. Its key still
+        // refuses a second start: `begin_effect` cannot read it either.
+        let Ok(effect) = serde_json::from_str::<Effect>(&text?) else {
+            continue;
+        };
         if matches!(effect.state, EffectState::Intended | EffectState::Uncertain) {
             held.push(effect);
         }
@@ -1874,9 +1877,12 @@ fn outcome_from(name: &str) -> Option<TaskStatus> {
     })
 }
 
+/// Most tools offered in one run's pick.
+const MAX_OFFERED_TOOLS: usize = 4096;
+
 /// Records a finished task's tool pick. Returns false when the task already has a row (the first
-/// write stands). Refused: a task that is not finished, an empty request or tool list, a repeated
-/// tool, or a tool used that was not offered.
+/// write stands). Refused: a task that is not finished, an empty or oversize request or tool list, a
+/// repeated tool, or a tool used that was not offered.
 pub fn record_tool_pick(conn: &Connection, pick: &ToolPick) -> JobResult<bool> {
     let outcome = outcome_name(pick.outcome).ok_or_else(|| {
         invalid(
@@ -1890,6 +1896,12 @@ pub fn record_tool_pick(conn: &Connection, pick: &ToolPick) -> JobResult<bool> {
         return Err(invalid(
             "tool_pick_invalid",
             "a tool pick has a request and a tool list",
+        ));
+    }
+    if pick.request.len() > MAX_RECORD_BODY_BYTES || pick.offered_tools.len() > MAX_OFFERED_TOOLS {
+        return Err(invalid(
+            "tool_pick_invalid",
+            "a tool pick's request or tool list is too large",
         ));
     }
     for (index, tool) in pick.offered_tools.iter().enumerate() {

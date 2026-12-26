@@ -104,7 +104,8 @@ impl Journal {
         }
         let epoch = i64::try_from(self.epoch).unwrap_or(i64::MAX);
         let mut ids = self.store.non_terminal_ids()?;
-        ids.sort_by_key(|id| {
+        // Each task is read once for its key, not once per comparison.
+        ids.sort_by_cached_key(|id| {
             self.load(id)
                 .is_ok_and(|rec| self.host.yields(&rec.job.kind, &rec.job.created_at))
         });

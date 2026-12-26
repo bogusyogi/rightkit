@@ -45,6 +45,9 @@
 - Additive: `owner_thread::OwnerThread`, posting, reading and linking the owner's thread, and the paged task list.
 - New dependency `rightkit-crypto`; `rightkit-fs` with `fs`.
 - Written, not compiled.
+- An effect row this build cannot read no longer stops the reconciliation of the other effects when the journal opens. Not compiled.
+- A failed reconciliation of a held effect is now logged as a warning with its effect key and error code. Not compiled.
+- A tool pick whose request or tool list is too large is refused instead of being recorded. Not compiled.
 
 ## 0.1.3
 

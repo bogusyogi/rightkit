@@ -70,6 +70,8 @@ pub struct CarrierReport {
     pub reached: bool,
 }
 
+/// Record bodies reach the backend as they are, so the host passes a zone that seals them
+/// (`rightkit_sync::cipher::EncryptingBackend`, as `rightkit-sync-keys` does for every zone).
 pub struct Carrier {
     record_type: String,
     on_cursor_error: fn(&str),
