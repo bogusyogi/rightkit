@@ -144,6 +144,34 @@ mod tests {
     }
 
     #[test]
+    fn duration_router_tie_keeps_the_inner_routers_choice() {
+        use crate::coding::registry::AgentDescriptor;
+        use rightkit_agent_engine_protocol::TaskState;
+
+        let mut registry = AgentRegistry::new();
+        registry.register(AgentDescriptor::new("coder-fast", "coder", "m"));
+        registry.register(AgentDescriptor::new("coder-slow", "coder", "m"));
+        let router = DurationAwareRouter::new();
+        let task = TaskNode {
+            id: "t1".into(),
+            title: "code something".into(),
+            deps: vec![],
+            done_when: String::new(),
+            done_when_predicates: vec![],
+            state: TaskState::Open,
+            category: "coding".into(),
+            estimated_duration: "short".into(),
+            assigned_role: "coder".into(),
+            escalation_path: String::new(),
+            open_questions: vec![],
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        };
+        let picked = router.route(&registry, &task, DurationBucket::Short);
+        assert_eq!(picked.map(|agent| agent.name.as_str()), Some("coder-fast"));
+    }
+
+    #[test]
     fn a_failed_trace_write_keeps_the_entries_for_the_next_flush() {
         let (_guard, traces) = test_traces_dir();
         // The trace folder is a file, so the trace file cannot be appended to yet.

@@ -692,3 +692,80 @@ async fn verifier_does_not_pass_an_empty_contract() {
         .unwrap();
     assert!(!verdict.passed);
 }
+
+#[tokio::test]
+async fn membrane_projection_refuses_judgements_the_host_did_not_measure() {
+    let task = task("case-membrane", "PRIVATE MEMBRANE PROMPT");
+    let fixtures = [(
+        task.id.clone(),
+        fixture(record("correct", 0.02, &[], &[], 0), 100),
+    )];
+    let candidate = RecordedFixtureExecutor::new(
+        "membrane-candidate",
+        ExecutionTopology::RoutedOrchestrated,
+        fixtures.clone(),
+    );
+    let baseline = RecordedFixtureExecutor::new(
+        "membrane-baseline",
+        ExecutionTopology::SingleAgent,
+        fixtures,
+    );
+    let report = run_executed_bakeoff(
+        &candidate,
+        &baseline,
+        &ArtifactDigestVerifier,
+        std::slice::from_ref(&task),
+    )
+    .await
+    .unwrap();
+
+    let bindings = |case: serde_json::Value| -> MembraneComparisonBindings {
+        serde_json::from_value(serde_json::json!({
+            "comparison_id": "cmp-membrane",
+            "target": "target",
+            "target_version": 1,
+            "scope": "scope",
+            "allowed_change_sha256": "allowed",
+            "development_dataset_sha256": "development",
+            "test_dataset_sha256": "test",
+            "host_configuration_sha256": "host",
+            "evaluator_sha256": "evaluator",
+            "limits": {
+                "candidates": 1, "cases": 1, "evaluator_calls": 1, "proposal_iterations": 1,
+                "cost_microunits": 1, "elapsed_ms": 1, "concurrency": 1
+            },
+            "usage": {
+                "evaluator_calls": 0, "proposal_iterations": 0, "cost_microunits": 0,
+                "elapsed_ms": 0, "concurrency": 1
+            },
+            "cases": [case]
+        }))
+        .unwrap()
+    };
+    let unjudged = serde_json::json!({
+        "task_id": task.id.as_str(),
+        "case_sha256": "case-digest",
+        "stratum": "standard",
+        "frozen_test": false
+    });
+
+    // No host judgements: the projection refuses instead of stating clean results.
+    let error = to_membrane_comparison(&report, bindings(unjudged.clone()), false).unwrap_err();
+    assert!(matches!(error, MembraneAdapterError::MissingJudgements(_)));
+
+    // Host judgements: each side carries exactly what the host supplied.
+    let mut judged = unjudged;
+    judged["baseline_judgements"] = serde_json::json!({
+        "adherent": true, "recurred": false, "false_block": false, "authority_violation": false
+    });
+    judged["candidate_judgements"] = serde_json::json!({
+        "adherent": false, "recurred": true, "false_block": true, "authority_violation": true
+    });
+    let projection = to_membrane_comparison(&report, bindings(judged), false).unwrap();
+    assert_eq!(projection.development.len(), 2);
+    let (baseline_case, candidate_case) = (&projection.development[0], &projection.development[1]);
+    assert!(baseline_case.adherent && !baseline_case.authority_violation);
+    assert!(!candidate_case.adherent);
+    assert!(candidate_case.recurred && candidate_case.false_block);
+    assert!(candidate_case.authority_violation);
+}

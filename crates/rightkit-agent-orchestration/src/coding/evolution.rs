@@ -203,19 +203,20 @@ impl DurationAwareRouter {
             return Some(primary);
         }
 
-        candidates.into_iter().max_by(|a, b| {
-            let ra = self
-                .taste
-                .get(&a.role)
+        // Start from the inner router's choice so a tie keeps it, not the last candidate.
+        let score = |agent: &AgentDescriptor| {
+            self.taste
+                .get(&agent.role)
                 .map(|s| bucket_reliability(s, bucket))
-                .unwrap_or(0.5);
-            let rb = self
-                .taste
-                .get(&b.role)
-                .map(|s| bucket_reliability(s, bucket))
-                .unwrap_or(0.5);
-            ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal)
-        })
+                .unwrap_or(0.5)
+        };
+        Some(candidates.into_iter().fold(primary, |best, agent| {
+            if score(agent) > score(best) {
+                agent
+            } else {
+                best
+            }
+        }))
     }
 }
 
@@ -236,7 +237,7 @@ fn bucket_reliability(score: &TasteScore, bucket: DurationBucket) -> f64 {
 /// Usage:
 /// ```ignore
 /// let mut harness = EvolutionHarness::new("~/<state-dir>/traces", session_id);
-/// harness.set_active_prompt_version("coder-system", 2);
+/// harness.set_active_prompt_version("coder", 2);
 /// // after each batch result:
 /// harness.record_result(&worker_result, turn_ms);
 /// // at end of run:
@@ -274,7 +275,8 @@ impl EvolutionHarness {
         self
     }
 
-    /// Set the active prompt version for a role.
+    /// Set the active prompt version for a role. `prompt_id` must be the agent's
+    /// role name: `record_result` looks the version up by `WorkerResult::agent`.
     pub fn set_active_prompt_version(&mut self, prompt_id: &str, version: u32) {
         let key = format!("{prompt_id}@v{version}");
         self.active_versions.insert(prompt_id.to_string(), key);

@@ -25,6 +25,11 @@
 - Requires `rightkit-agent-engine-protocol` 0.5.0.
 - Requires `rightkit-agent-engine-tasks` 0.4.0.
 - Requires `rightkit-llm` 0.9.0.
+- A resumed run no longer adopts a saved finished task whose title, role or dependencies differ from the new plan, because strict checkpoint resume is now the default. Not compiled. Not compiled.
+- **Breaking:** the membrane comparison refuses a case unless the host supplies its baseline and candidate judgements, instead of reporting no recurrence, false block or authority violation. Not compiled.
+- DurationAwareRouter keeps the inner router's agent when the reliability scores tie. Not compiled. Not compiled.
+- The checkpoint store keeps one database connection instead of opening a new one for every save and load. Not compiled. Not compiled.
+- A StableTaskId read from JSON must be r1b_ followed by 32 hex digits. Not compiled. Not compiled.
 
 ## 0.1.11
 

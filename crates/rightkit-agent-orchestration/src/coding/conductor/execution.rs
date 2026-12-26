@@ -102,9 +102,9 @@ impl Conductor {
     /// (tokio's `JoinError`) for exactly that task instead of taking any
     /// sibling down with it. That slot resolves to a failed [`WorkerResult`]
     /// typed [`FailureKind::WorkerPanic`], carrying the panic message as
-    /// `output` — every other sibling's real result is untouched. Order is
-    /// Results are returned in completion order so an early ready result is
-    /// never held behind a slow earlier plan item.
+    /// `output` — every other sibling's real result is untouched. Results are
+    /// returned in completion order so an early ready result is never held
+    /// behind a slow earlier plan item.
     ///
     /// The plan is expanded via `expand_plan_for_cache_sharing` before
     /// dispatch so every sibling task carries the conductor's shared

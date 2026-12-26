@@ -1,6 +1,6 @@
 use rightkit_db::rusqlite;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rightkit_agent_engine_protocol::{TaskNode, TaskState};
 use rightkit_agent_engine_tasks::TaskGraph;
@@ -12,7 +12,7 @@ use crate::coding::handoff_brief::HandoffArchiveConfig;
 use crate::coding::orchestrator::{run_graph_with_checkpoint_hook, RunOutcome};
 use crate::coding::registry::AgentRegistry;
 use crate::coding::router::AgentRouter;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckpointError {
@@ -26,7 +26,7 @@ pub enum CheckpointError {
 
 #[derive(Debug, Clone)]
 pub struct GraphCheckpointStore {
-    path: PathBuf,
+    connection: Arc<Mutex<Connection>>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,8 +46,9 @@ struct GraphCheckpointSnapshot {
 
 impl GraphCheckpointStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CheckpointError> {
+        let connection = rightkit_db::DbOptions::new(path.as_ref().to_path_buf()).open_writer()?;
         let store = Self {
-            path: path.as_ref().to_path_buf(),
+            connection: Arc::new(Mutex::new(connection)),
         };
         store.migrate()?;
         Ok(store)
@@ -209,8 +210,13 @@ impl GraphCheckpointStore {
         }))
     }
 
-    fn conn(&self) -> Result<Connection, CheckpointError> {
-        Ok(rightkit_db::DbOptions::new(&self.path).open_writer()?)
+    // One writer connection per store, shared by clones.
+    // A poisoned lock still holds a usable connection, so it is not an error.
+    fn conn(&self) -> Result<MutexGuard<'_, Connection>, CheckpointError> {
+        Ok(self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -351,4 +357,55 @@ pub async fn resume_graph(
         on_update,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str, title: &str, state: TaskState) -> TaskNode {
+        TaskNode {
+            id: id.into(),
+            title: title.into(),
+            deps: vec![],
+            done_when: format!("worker output contains {id}"),
+            done_when_predicates: vec![],
+            state,
+            category: String::new(),
+            estimated_duration: String::new(),
+            assigned_role: "coder".into(),
+            escalation_path: String::new(),
+            open_questions: vec![],
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        }
+    }
+
+    fn graph_of(nodes: Vec<TaskNode>) -> TaskGraph {
+        let mut graph = TaskGraph::new();
+        for task in nodes {
+            graph.add_task(task).unwrap();
+        }
+        graph
+    }
+
+    #[test]
+    fn default_restore_never_adopts_a_done_node_from_a_different_plan() {
+        let path = std::env::temp_dir().join(format!(
+            "rightkit-checkpoint-restore-{}.sqlite",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let store = GraphCheckpointStore::open(&path).unwrap();
+        let saved = graph_of(vec![node("t1", "write schema", TaskState::Done)]);
+        let outputs = BTreeMap::from([("t1".to_string(), "schema output".to_string())]);
+        store.save("run-1", &saved, &outputs).unwrap();
+
+        let mut planned = graph_of(vec![node("t1", "write API", TaskState::Open)]);
+        store.restore_graph("run-1", &mut planned).unwrap();
+        let task = planned.get("t1").unwrap();
+        assert_eq!(task.title, "write API");
+        assert_ne!(task.state, TaskState::Done);
+        let _ = std::fs::remove_file(&path);
+    }
 }

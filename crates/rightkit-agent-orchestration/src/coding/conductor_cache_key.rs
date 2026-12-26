@@ -1,6 +1,6 @@
 //! Cross-worker stable-prefix cache key for the conductor (ROADMAP P1).
 //!
-//! Thin re-export shim over `host_cache` so sibling workers spawned
+//! Thin re-export shim over `rightkit_cache::prefix` so sibling workers spawned
 //! under one conductor run share the same stable-prefix cache key -- the
 //! structural guarantee that lets them cache-read against each other's
 //! prefix instead of independently cache-breaking. The conductor computes
@@ -11,10 +11,10 @@
 //! MIRROR of `rightkit_agent_engine_core::cache::{fnv1a, ConductorStableKey, parse_iso_day}`,
 //! pinned by parity tests (`fnv1a_matches_engine_vector`,
 //! `format_matches_engine_namespace`, `day_extractor_matches_engine_parse_iso_day`).
-//! Those mirrors + parity tests are gone now that `host_cache` is the
+//! Those mirrors + parity tests are gone now that `rightkit_cache::prefix` is the
 //! single source of truth shared between `rightkit_agent_engine_core` and
 //! `crate`. If you change the format here, change it
-//! in `host_cache` -- both crates already import from there.
+//! in `rightkit_cache::prefix` -- both crates already import from there.
 //!
 //! # Handoff brief exclusion
 //!
