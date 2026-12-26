@@ -11,6 +11,36 @@ pub struct ParakeetModel {
     config: ModelConfig,
 }
 
+/// The built-in constants, refused when a `config.json` beside the model names other
+/// values. A missing file or key keeps the built-in values.
+fn checked_ctc_config(model_path: &Path) -> Result<ModelConfig> {
+    let config = ModelConfig::default();
+    let Some(path) = model_path.parent().map(|dir| dir.join("config.json")) else {
+        return Ok(config);
+    };
+    if !path.is_file() {
+        return Ok(config);
+    }
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| Error::Config(format!("read {}: {e}", path.display())))?;
+    let json: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| Error::Config(format!("parse {}: {e}", path.display())))?;
+    for (key, expected) in [
+        ("vocab_size", config.vocab_size),
+        ("pad_token_id", config.pad_token_id),
+    ] {
+        if let Some(found) = json.get(key).and_then(serde_json::Value::as_u64) {
+            if found != expected as u64 {
+                return Err(Error::Config(format!(
+                    "{key} is {found} in {} but this CTC loader expects {expected}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(config)
+}
+
 impl ParakeetModel {
     pub fn from_pretrained<P: AsRef<Path>>(model_path: P) -> Result<Self> {
         Self::from_pretrained_with_config(model_path, ExecutionConfig::default())
@@ -22,8 +52,8 @@ impl ParakeetModel {
     ) -> Result<Self> {
         let model_path = model_path.as_ref();
 
-        // Use default config (hardcoded constants for Parakeet-CTC-0.6b: please see: json files https://huggingface.co/onnx-community/parakeet-ctc-0.6b-ONNX/tree/main)
-        let config = ModelConfig::default();
+        // Built-in constants are for Parakeet-CTC-0.6b; a config.json beside the model must agree.
+        let config = checked_ctc_config(model_path)?;
 
         let builder = Session::builder(crate::error::onnx_environment()?)?;
         let mut builder = exec_config.apply_to_session_builder(builder)?;

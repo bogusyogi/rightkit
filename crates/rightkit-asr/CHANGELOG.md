@@ -26,6 +26,9 @@ version is `0.x`, a minor bump may carry breaking changes.
 - Add `static_ort` (the one place the statically linked ONNX Runtime API is installed; a refused installation is an error) and export the CoreML array functions from `whisper::coreml`, with `ml_f32`; `f16_set` and `i32_set` now panic on a wrong element type or an index past the end. Not compiled here.
 - BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
 - Fixed: a compiled Whisper Core ML model that holds a link is refused instead of installed without it. Not compiled.
+- The keyword trace keeps its rolling step buffer in linear time. Not compiled.
+- A window whose tokens do not match its text drops only its own timings; earlier windows keep theirs. Not compiled.
+- The Parakeet CTC loader refuses a config.json whose vocab_size or pad_token_id differs from the built-in values. Not compiled.
 
 ## 0.6.0
 

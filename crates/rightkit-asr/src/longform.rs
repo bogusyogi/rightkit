@@ -268,6 +268,8 @@ pub fn append_timed_result(
     result: TranscriptionResult,
     offset: f32,
 ) -> (usize, bool) {
+    // Earlier windows' pieces stay; a window that cannot be placed drops only its own.
+    let window_start = pieces.len();
     let overlap = if text.is_empty() {
         0
     } else {
@@ -282,7 +284,7 @@ pub fn append_timed_result(
     append_with_overlap(text, &result.text);
     let rendered = result.tokens.iter().map(|t| t.text.as_str()).collect::<String>();
     if rendered.trim() != result.text.trim() {
-        pieces.clear();
+        pieces.truncate(window_start);
         return (overlap, separator);
     }
     let mut skip = if overlap == 0 {
@@ -298,7 +300,7 @@ pub fn append_timed_result(
         }
         if skip > 0 {
             if !piece.text.is_char_boundary(skip) {
-                pieces.clear();
+                pieces.truncate(window_start);
                 return (overlap, separator);
             }
             piece.text = piece.text[skip..].to_string();
@@ -638,7 +640,33 @@ pub fn timed_exports(pieces: &[TimedToken]) -> TimedExports {
 
 #[cfg(test)]
 mod overlap_tests {
-    use super::suffix_prefix_overlap;
+    use super::{append_timed_result, suffix_prefix_overlap};
+    use crate::parakeet_core::{TimedToken, TranscriptionResult};
+
+    #[test]
+    fn a_window_that_cannot_be_placed_keeps_earlier_timings() {
+        let token = |text: &str, start: f32| TimedToken {
+            text: text.to_string(),
+            start,
+            end: start + 0.5,
+        };
+        let mut text = String::new();
+        let mut pieces = Vec::new();
+        let first = TranscriptionResult {
+            text: "a b".to_string(),
+            tokens: vec![token("a", 0.0), token(" b", 0.5)],
+        };
+        append_timed_result(&mut text, &mut pieces, first, 0.0);
+        // The rendered tokens "c d" differ from the text "c, d", so this window has no timing.
+        let second = TranscriptionResult {
+            text: "c, d".to_string(),
+            tokens: vec![token("c", 0.0), token(" d", 0.5)],
+        };
+        append_timed_result(&mut text, &mut pieces, second, 1.0);
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces[0].text, "a");
+        assert_eq!(pieces[1].text, " b");
+    }
 
     #[test]
     fn the_overlap_limit_counts_characters_not_bytes() {
