@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Hosts can set `optional_send_chord` to `""` to skip registering a second send shortcut. The primary shortcuts retain their own conflict reporting on startup and retry.
+
 ## 0.6.1
 
 - Opt into independent keyboard shortcuts with `DictationHotkeys::with_independent_chords`. When another application holds the hub shortcut, dictation & send stay active. The optional status lists every unavailable chord for retry. Existing hosts retain grouped registration.

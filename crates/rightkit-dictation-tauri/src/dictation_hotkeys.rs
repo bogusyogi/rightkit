@@ -37,7 +37,13 @@ fn registration_policy(mut bindings: [Binding; 4], independent: bool) -> Vec<Bin
             binding.optional_warning_event = Some(event);
         }
     }
-    Vec::from(bindings)
+    let [toggle, send, alternate, hub] = bindings;
+    let mut active = vec![toggle, send];
+    if !alternate.chord.is_empty() {
+        active.push(alternate);
+    }
+    active.push(hub);
+    active
 }
 
 fn add_unavailable(current: Option<HotkeyConflict>, chord: &str, message: &str) -> HotkeyConflict {
@@ -59,6 +65,7 @@ pub struct DictationHotkeyConfig<R: Runtime> {
     pub toggle_chord: &'static str,
     pub send_chord: &'static str,
     /// A second send chord whose registration failure does not fail the set.
+    /// Set to `""` to omit the binding entirely, including on retry.
     pub optional_send_chord: &'static str,
     pub open_hub_chord: &'static str,
     /// A toggle press held at least this long stops on release.
@@ -295,6 +302,33 @@ impl<R: Runtime> DictationHotkeys<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn omitted_send_alias_never_reaches_the_registrar_or_its_warning_sink() {
+        let bindings = ["Ctrl+Space", "Ctrl+Shift+Space", "", "Ctrl+,"].map(|chord| Binding {
+            label: chord,
+            chord,
+            optional_warning_event: None,
+            action: Action::Immediate {
+                run: Arc::new(|| {}),
+                log: None,
+            },
+        });
+        for independent in [true, false] {
+            let active = registration_policy(bindings.clone(), independent);
+            let chords: Vec<_> = active.iter().map(|b| b.chord).collect();
+            assert_eq!(chords, ["Ctrl+Space", "Ctrl+Shift+Space", "Ctrl+,"]);
+            let warnings: Vec<_> = active
+                .iter()
+                .filter_map(|b| b.optional_warning_event)
+                .collect();
+            if independent {
+                assert_eq!(warnings, [TOGGLE_WARNING, SEND_WARNING, HUB_WARNING]);
+            } else {
+                assert!(warnings.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn a_retry_only_reports_chords_that_are_still_unavailable() {
