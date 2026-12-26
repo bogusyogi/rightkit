@@ -638,7 +638,7 @@ impl FixtureSession {
                 .saturating_add(u128::from(intent.expires_after_ms));
             let setup = async {
                 browser_slot = Some(launched.map_err(|_| {
-                    FixtureError::Revoked("fixture expired while launching browser".into())
+                    FixtureError::Expired("fixture expired while launching browser".into())
                 })??);
                 let server_ref = setup_server.lock().await;
                 let server = server_ref.as_ref().ok_or_else(|| {
@@ -762,7 +762,7 @@ impl FixtureSession {
                 }
                 Err(_) => {
                     let error =
-                        FixtureError::Revoked("fixture expired while launching browser".into());
+                        FixtureError::Expired("fixture expired while launching browser".into());
                     let cleanup = cleanup_launch_failure(
                         browser_slot.take(),
                         &server,
@@ -837,7 +837,7 @@ impl FixtureSession {
                 .saturating_add(u128::from(intent.expires_after_ms));
             let setup = async {
                 browser_slot = Some(launched.map_err(|_| {
-                    FixtureError::Revoked("fixture expired while launching browser".into())
+                    FixtureError::Expired("fixture expired while launching browser".into())
                 })??);
                 let binding_id = binding_id();
                 let policy_digest = policy_digest(
@@ -970,7 +970,7 @@ impl FixtureSession {
                         let _ = fetch.await;
                     }
                     let error =
-                        FixtureError::Revoked("fixture expired while launching browser".into());
+                        FixtureError::Expired("fixture expired while launching browser".into());
                     let cleanup = cleanup_launch_failure(
                         browser_slot.take(),
                         &server,
