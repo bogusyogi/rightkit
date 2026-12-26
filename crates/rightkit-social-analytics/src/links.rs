@@ -18,6 +18,8 @@ use crate::Fail;
 
 /// Longest slug accepted (campaign, variant and UTM values).
 pub const SLUG_MAX: usize = 64;
+/// Longest stored `source_note`, in bytes.
+pub const SOURCE_NOTE_MAX: usize = 1024;
 /// `utm_medium` when the policy names none.
 pub const DEFAULT_MEDIUM: &str = "social";
 
@@ -637,6 +639,11 @@ fn link_record_visit(store: &dyn LinksStore, input: Value) -> Result<Value, Fail
     let visit_id = req.visit_id.trim().to_string();
     non_empty(&visit_id, "visit_id")?;
     let source_note = req.source_note.trim().to_string();
+    if source_note.len() > SOURCE_NOTE_MAX {
+        return Err(bad(format!(
+            "source_note must be at most {SOURCE_NOTE_MAX} bytes"
+        )));
+    }
     let visited_at = req
         .visited_at
         .as_deref()

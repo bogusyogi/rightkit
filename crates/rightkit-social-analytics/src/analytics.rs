@@ -555,8 +555,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "tiktok",
@@ -567,8 +567,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "tiktok",
@@ -591,8 +591,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "tiktok",
@@ -603,8 +603,8 @@ const ROWS: &[RegRow] = &[
         "own account",
         "video.list",
         "unverified",
-        ACCESS_AVAILABLE,
-        None,
+        ACCESS_UNVERIFIED,
+        Some("tiktok_analytics_unverified"),
     ),
     (
         "x",
@@ -1061,12 +1061,17 @@ fn query_observations(
     for obs in out.iter_mut() {
         apply_registry(obs);
     }
-    // Each row joins to its job's lineage, when one is stored (one row per job).
+    // Each row joins to its job's lineage, when one is stored (one row per job); each job is read once.
+    let mut lineages = BTreeMap::new();
     for obs in out.iter_mut() {
-        if let Some(lineage) = store.load_lineage(scope, &obs.job_id)? {
-            obs.variant_id = Some(lineage.variant_id);
-            obs.render_hash = Some(lineage.render_hash);
-            obs.time_map = Some(lineage.time_map);
+        if !lineages.contains_key(&obs.job_id) {
+            let lineage = store.load_lineage(scope, &obs.job_id)?;
+            lineages.insert(obs.job_id.clone(), lineage);
+        }
+        if let Some(Some(lineage)) = lineages.get(&obs.job_id) {
+            obs.variant_id = Some(lineage.variant_id.clone());
+            obs.render_hash = Some(lineage.render_hash.clone());
+            obs.time_map = Some(lineage.time_map.clone());
         }
     }
     Ok(out)
@@ -1212,6 +1217,16 @@ pub fn summary(store: &dyn AnalyticsStore, input: Value) -> Result<Value, Fail> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_metric_with_an_unverified_lag_is_not_marked_available() {
+        for (platform, metric, _, _, _, _, _, lag, access, _) in ROWS {
+            assert!(
+                !(*lag == "unverified" && *access == ACCESS_AVAILABLE),
+                "{platform} {metric}"
+            );
+        }
+    }
 
     #[test]
     fn decimals_are_exact_literals() {

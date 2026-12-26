@@ -24,7 +24,7 @@ use crate::protocol::{
     MetricImportValue, Scope,
 };
 use crate::Fail;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Methods that write. A dry run reports them and writes nothing.
 pub const WRITE_METHODS: &[&str] = &["metric_import.commit"];
@@ -374,14 +374,22 @@ fn check(
     let default_observed = time::format_instant(now);
     let post_column = csv.header[post_idx].as_str();
     let observed_name = observed_idx.map(|i| csv.header[i].as_str());
+    // Posts are indexed once, so each row is a lookup rather than a scan of every post.
+    let mut by_post: BTreeMap<(String, String), Vec<&PublishedPost>> = BTreeMap::new();
+    for p in &posts {
+        by_post
+            .entry((p.platform.to_string(), p.post_id.to_string()))
+            .or_default()
+            .push(p);
+    }
     let mut rows = Vec::with_capacity(csv.records.len());
     for (n, record) in csv.records.iter().enumerate() {
         let row = (n + 1) as i64;
         let post_id = record[post_idx].trim().to_string();
-        let matches: Vec<&PublishedPost> = posts
-            .iter()
-            .filter(|p| p.platform == platform && p.post_id == post_id)
-            .collect();
+        let matches: Vec<&PublishedPost> = by_post
+            .get(&(platform.to_string(), post_id.clone()))
+            .cloned()
+            .unwrap_or_default();
         let job_id = match matches.as_slice() {
             [only] => Some(only.job_id.clone()),
             [] => {
