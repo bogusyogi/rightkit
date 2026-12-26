@@ -697,6 +697,13 @@ struct Table {
     parked: Vec<Parked>,
 }
 
+/// Removes the parked views `take` selects, in order, and keeps the rest in order.
+fn take_parked_where(table: &mut Table, take: impl Fn(&Parked) -> bool) -> Vec<Parked> {
+    let (taken, kept): (Vec<Parked>, Vec<Parked>) = table.parked.drain(..).partition(take);
+    table.parked = kept;
+    taken
+}
+
 /// The per-process native PDF host. Share it as `Arc<PdfHost>`.
 pub struct PdfHost {
     backend: Box<dyn HostBackend>,
@@ -1112,11 +1119,9 @@ impl PdfHost {
             let mut table = self.table();
             let mut evicted: Vec<(Slot, &'static str)> = Vec::new();
             let max_age = self.config.parked_max_age;
-            let (expired, kept): (Vec<_>, Vec<_>) = table
-                .parked
-                .drain(..)
-                .partition(|p| now.saturating_duration_since(p.parked_at) > max_age);
-            table.parked = kept;
+            let expired = take_parked_where(&mut table, |p| {
+                now.saturating_duration_since(p.parked_at) > max_age
+            });
             evicted.extend(expired.into_iter().map(|p| (p.slot, "age-expired")));
             if let Some(index) = table
                 .parked
@@ -1182,21 +1187,13 @@ impl PdfHost {
             } else {
                 table.active.remove(window)
             };
-            let mut taken = Vec::new();
-            let mut kept = Vec::new();
-            for entry in table.parked.drain(..) {
-                let matches = entry.slot.window == window
+            let taken = take_parked_where(&mut table, |entry| {
+                entry.slot.window == window
                     && match path {
                         Some(path) => entry.slot.path == path,
                         None => owner.is_some_and(|o| entry.slot.owner == o),
-                    };
-                if matches {
-                    taken.push(entry);
-                } else {
-                    kept.push(entry);
-                }
-            }
-            table.parked = kept;
+                    }
+            });
             (removed, taken, owner_mismatch)
         };
         if owner_mismatch && parked.is_empty() {
@@ -1236,16 +1233,7 @@ impl PdfHost {
                 .iter()
                 .filter_map(|w| table.active.remove(w))
                 .collect();
-            let mut taken = Vec::new();
-            let mut kept = Vec::new();
-            for entry in table.parked.drain(..) {
-                if select(&entry.slot.window) {
-                    taken.push(entry);
-                } else {
-                    kept.push(entry);
-                }
-            }
-            table.parked = kept;
+            let taken = take_parked_where(&mut table, |entry| select(&entry.slot.window));
             (active, taken)
         };
         for entry in &active {
@@ -1262,12 +1250,9 @@ impl PdfHost {
         let max_age = self.config.parked_max_age;
         let expired = {
             let mut table = self.table();
-            let (expired, kept): (Vec<_>, Vec<_>) = table
-                .parked
-                .drain(..)
-                .partition(|p| now.saturating_duration_since(p.parked_at) > max_age);
-            table.parked = kept;
-            expired
+            take_parked_where(&mut table, |p| {
+                now.saturating_duration_since(p.parked_at) > max_age
+            })
         };
         for entry in &expired {
             self.release_slot(&entry.slot, false, "age-expired");
@@ -1367,5 +1352,29 @@ mod tests {
         let counts = host.counts();
         assert_eq!(counts.released, 0);
         assert_eq!(counts.active + counts.parked, 1);
+    }
+
+    #[test]
+    fn take_parked_where_takes_the_selected_views_and_keeps_the_rest_in_order() {
+        let parked = |window: &str, generation: u64| Parked {
+            slot: Slot {
+                window: window.to_string(),
+                owner: "owner".to_string(),
+                path: "a.pdf".to_string(),
+                identity: None,
+                generation,
+                view: ViewId(generation),
+            },
+            parked_at: std::time::Instant::now(),
+        };
+        let mut table = Table {
+            parked: vec![parked("main", 1), parked("other", 2), parked("main", 3)],
+            ..Default::default()
+        };
+        let taken = take_parked_where(&mut table, |p| p.slot.window == "main");
+        let taken: Vec<u64> = taken.iter().map(|p| p.slot.generation).collect();
+        let kept: Vec<u64> = table.parked.iter().map(|p| p.slot.generation).collect();
+        assert_eq!(taken, vec![1, 3]);
+        assert_eq!(kept, vec![2]);
     }
 }
