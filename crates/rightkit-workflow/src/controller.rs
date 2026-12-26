@@ -81,6 +81,10 @@ impl Controller {
         let id_bytes = wire::random::<8>()?;
         let code_bytes = wire::random::<32>()?;
         let enrolment_id = format!("e-{}", wire::to_hex(&id_bytes));
+        // A used or expired grant can never be redeemed; drop it so the map does not grow.
+        let ttl = self.enrolment_ttl;
+        self.grants
+            .retain(|_, grant| !grant.used && grant.issued.elapsed() <= ttl);
         self.grants.insert(
             enrolment_id.clone(),
             Grant {
@@ -598,5 +602,24 @@ where
             Ok(other) => Err(DriverError(refusal(other).to_string())),
             Err(e) => Err(DriverError(e.to_string())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issuing_a_grant_drops_the_used_grants() {
+        let mut controller = Controller::new();
+        let used = controller.issue_enrolment("gui").expect("issue");
+        controller
+            .grants
+            .get_mut(&used.enrolment_id)
+            .expect("grant was issued")
+            .used = true;
+        let _fresh = controller.issue_enrolment("gui").expect("issue");
+        assert_eq!(controller.grants.len(), 1);
+        assert!(!controller.grants.contains_key(&used.enrolment_id));
     }
 }

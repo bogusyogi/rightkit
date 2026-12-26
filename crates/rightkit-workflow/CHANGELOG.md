@@ -2,6 +2,7 @@
 
 ## 0.2.5
 
+- Fixed: issuing an enrolment grant drops the used and expired grants, so the controller's grant map no longer grows for the life of the process. Not compiled.
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
 
 ## 0.2.4
