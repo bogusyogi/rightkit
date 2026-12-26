@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0 (unpublished)
+- Fixed: the `Debug` output of `PublishDriveInput` prints its bearer token as `<redacted>`. Not compiled.
 - Fixed: an account id of `.` or `..` is refused, so it is never stored as a pacing key or used as a URL path segment. Not compiled.
 - Civil time zones come from `rightkit_time::zones`; `rightkit-time` 0.1.6 or newer. Not compiled. (RightKit audit F)
 - Security (not compiled): base URLs, media URLs and the LinkedIn upload-token rule read hosts with `rightkit_http::parse_url_target` (requires `rightkit-http` 0.4.4); Instagram's host check no longer passes `localhost.`.

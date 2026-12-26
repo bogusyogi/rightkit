@@ -129,7 +129,7 @@ pub struct PublishEnqueueOutput {
 }
 
 /// Input of `publish.step`, `publish.run` and `publish.reconcile`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct PublishDriveInput {
     pub scope: Scope,
     pub job_id: String,
@@ -147,6 +147,21 @@ pub struct PublishDriveInput {
     /// Seconds to wait between container status polls (default 0).
     #[serde(default)]
     pub poll_interval_secs: Option<i64>,
+}
+
+/// Prints every field but the bearer token, which never leaves the request.
+impl std::fmt::Debug for PublishDriveInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublishDriveInput")
+            .field("scope", &self.scope)
+            .field("job_id", &self.job_id)
+            .field("base_url", &self.base_url)
+            .field("token", &"<redacted>")
+            .field("now", &self.now)
+            .field("max_steps", &self.max_steps)
+            .field("poll_interval_secs", &self.poll_interval_secs)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
