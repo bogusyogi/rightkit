@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.3.0
+- **Breaking:** `Proposals` gains `windows_truncated`, set when the window cap ends the search; the command output reports it. Not compiled.
 
 - Fixed: a proposal with an empty clip range is refused instead of running to the end of the source. Not compiled.
 - Fixed: a saved profile with a zero pacing decay span, an inverted pacing band or a negative visual-support weight is refused on load. Not compiled.

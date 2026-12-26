@@ -238,6 +238,7 @@ pub fn propose_shorts_ranked(
         platform: profile.primary_platform.clone(),
         source_blake3: tr.source_blake3.clone(),
         windows_considered,
+        windows_truncated: false,
         suppressed_overlap,
         rejected_total,
         rejected,
