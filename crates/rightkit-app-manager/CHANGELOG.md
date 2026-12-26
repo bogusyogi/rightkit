@@ -27,6 +27,10 @@
 - Breaking: `updates::previous_package_verified` is removed.
 
 - An automatic upgrade first runs `winget download` for the installed version into a store the host names, and runs only when that installer is there, hashed, and of a kind Undo can run silently (msi, or an exe with a silent switch). New `apps_windows::rollback` (records, `restore`, `with_undo`). `updates::auto_update` takes the store and returns the upgrades that ran; `previous_package_verified` is gone.
+- On Windows, apps with a shared or generic name no longer take last-used times from launches of other apps. Not compiled.
+- On Windows, an app with an empty process prefix now gets a configuration error from quit and force-quit instead of a refusal for every process. Not compiled.
+- On macOS, a leftover permission for an app inside a folder the account cannot read is no longer listed as stale. Not compiled.
+- Permission queries no longer wait for a slow permission read that another query started. Not compiled.
 
 ## 0.2.6
 

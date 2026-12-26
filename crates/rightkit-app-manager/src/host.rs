@@ -135,14 +135,12 @@ pub fn set_account_home_resolver(resolver: impl Fn() -> PathBuf + Send + Sync + 
 }
 
 #[cfg(unix)]
-/// The account's home folder: `HOME` (`USERPROFILE` on Windows); on Unix the password database's
-/// home when `HOME` is unset or `/`.
+/// The account's home folder: `HOME`, or the password database's home when `HOME` is unset or `/`.
 pub(crate) fn account_home() -> PathBuf {
     if let Some(resolve) = HOME_RESOLVER.get() {
         return resolve();
     }
-    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let env = std::env::var_os(variable)
+    let env = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"));
     #[cfg(unix)]
