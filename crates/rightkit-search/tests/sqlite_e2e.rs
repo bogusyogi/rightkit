@@ -288,3 +288,15 @@ fn malformed_lenient_query_matches_nothing() {
     assert!(!Query::parse_lenient("   ", &schema().syntax()).matches_nothing());
     assert!(!Query::parse_lenient("", &schema().syntax()).matches_nothing());
 }
+
+#[test]
+fn ranked_selects_and_snippets_refuse_a_table_name_that_is_not_an_identifier() {
+    let schema = schema();
+    let compiled = schema.compile(&schema.parse("ramen").unwrap()).unwrap();
+    assert!(compiled.ranked_select("*", "fts_messages").is_some());
+    assert!(compiled.ranked_select("*", "t WHERE 1=1 --").is_none());
+    assert!(compiled
+        .ranked_join_select("*", "t WHERE 1=1 --", "")
+        .is_none());
+    assert!(fts_snippet_expr("t WHERE 1=1 --", 8).is_empty());
+}

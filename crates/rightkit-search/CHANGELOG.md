@@ -2,6 +2,9 @@
 
 ## 0.4.8
 
+- **Fixed**: `ranked_select`, `ranked_join_select` and `fts_snippet_expr` refuse a table name that is not a plain identifier (`None` or an empty string). Not compiled.
+- **Fixed**: a query of only operators with no value (`from:`) matches nothing instead of every row; `from: bob` still searches `bob`. Not compiled.
+
 - Fixed: the BM25 index folds terms as the matcher does, so `Straße` and `STRASSE` match, and inserts check duplicate ids without a scan. Not compiled.
 - Fixed: a re-indexed file keeps its latest size in the filename index. Not compiled.
 - Fixed: an unclosed attribute quote no longer drops the text after its tag from the index. Not compiled.

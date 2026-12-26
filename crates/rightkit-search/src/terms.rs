@@ -23,7 +23,8 @@ pub struct Query {
     /// Free-text disjunctions: `(a OR b)`.
     pub or_groups: Vec<Vec<String>>,
     pub negated_text: Vec<String>,
-    /// Set only by [`Query::parse_lenient`] on malformed input: the query matches no rows.
+    /// Set by [`Query::parse_lenient`] on malformed input, and when every part is an operator
+    /// with no value: the query matches no rows.
     matches_nothing: bool,
 }
 
@@ -87,7 +88,15 @@ impl Query {
     }
 
     pub fn from_nodes(nodes: Vec<Node>) -> Self {
-        let mut q = Self::default();
+        // An operator with no value names nothing to filter on; alone, it must not match every row.
+        let only_empty_operators = !nodes.is_empty()
+            && nodes.iter().all(|node| {
+                matches!(node, Node::Leaf(leaf) if leaf.op.is_some() && leaf.value.trim().is_empty())
+            });
+        let mut q = Self {
+            matches_nothing: only_empty_operators,
+            ..Self::default()
+        };
         for node in nodes {
             match node {
                 Node::Leaf(leaf) => q.apply(&leaf),
