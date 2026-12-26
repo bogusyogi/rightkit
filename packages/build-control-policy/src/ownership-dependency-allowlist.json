@@ -629,7 +629,7 @@
       ]
     },
     {
-      "repositoryIdentity": "https://github.com/bogusyogi/viewright",
+      "repositoryIdentity": "https://github.com/orthic-labs/viewright",
       "dependencies": [
         "cargo:base64",
         "cargo:block2",
