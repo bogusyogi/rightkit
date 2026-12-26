@@ -12,9 +12,10 @@
 //!    snapping, gap hold) into a [`plan::ReframePlan`] of crop keyframes in source pixels,
 //!    with reviewable anchors. Low tracking confidence yields a *reported* centre-crop
 //!    fallback instead.
-//! 3. [`plan::ReframePlan::approve_all`] (or per-anchor approval + `approve`): the locked
-//!    invariant — no vertical render without an approved plan and approved anchors, bound to
-//!    the plan hash.
+//! 3. [`plan::ReframePlan::approve_all`] (or per-anchor approval + `approve`): no vertical
+//!    render without an approved plan and approved anchors. The approval records the plan hash,
+//!    an unkeyed edit check: it catches changes made after approval, not a re-approval by someone
+//!    who can write the plan file.
 //! 4. [`render::render`]: ffmpeg `crop` + per-frame `sendcmd` positions, atomic and
 //!    idempotent, source BLAKE3 re-verified.
 

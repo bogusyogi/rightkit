@@ -235,7 +235,7 @@ impl ReframePlan {
     }
 
     /// The render gate. Passes only for a recorded approval whose hash still matches the
-    /// plan, with every anchor approved.
+    /// plan, with every anchor approved. The hash is unkeyed, so it is an edit check only.
     pub fn require_approved(&self) -> Result<()> {
         let Some(ap) = &self.approval else {
             return Err(ReframeError::NotApproved("no approval recorded".into()));

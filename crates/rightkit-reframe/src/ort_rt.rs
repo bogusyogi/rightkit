@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub const DYLIB_ENV: &str = "RIGHTKIT_ORT_DYLIB";
 
-/// Resolve and configure the library once per process.
+/// Resolve and configure the library. Each session calls this; bind_app_runtime remembers its first success.
 pub fn configure() -> Result<PathBuf> {
     rightkit_onnx::bind_app_runtime()
         .map_err(|e| ReframeError::Ort(format!("{e}; set {DYLIB_ENV} to an absolute path")))

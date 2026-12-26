@@ -211,7 +211,10 @@ impl FaceDetector for YuNet {
             .run(rightkit_onnx::ort::inputs![tensor])
             .map_err(|e| ReframeError::Ort(format!("run: {e}")))?;
         let get = |name: &str| -> Result<Vec<f32>> {
-            let (_, v) = outputs[name]
+            let value = outputs
+                .get(name)
+                .ok_or_else(|| ReframeError::Ort(format!("missing output {name}")))?;
+            let (_, v) = value
                 .try_extract_tensor::<f32>()
                 .map_err(|e| ReframeError::Ort(format!("extract {name}: {e}")))?;
             Ok(v.to_vec())
