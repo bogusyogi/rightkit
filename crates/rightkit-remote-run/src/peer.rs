@@ -1342,7 +1342,7 @@ impl PeerRuns {
         let deadline = Instant::now() + STOP_WAIT;
         let left = rightkit_wait::named(words.quit_wait).poll_until(
             deadline,
-            Duration::from_millis(250),
+            Duration::from_secs(1),
             || {
                 let left = self.processes_under(root);
                 left.is_empty().then_some(())

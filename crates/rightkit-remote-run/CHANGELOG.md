@@ -14,3 +14,4 @@
 - Feature `engine`, from Prana: `owner::OwnerRuns` over an `OwnerHost`, `peer::PeerRuns` over a `PeerHost`, `Via` and `stop_tree`. Approval and grant decisions are the host's. Written, not compiled.
 - New: `plain_arg`, `branch_ok`, `is_commit_sha`, `repo_slug`, `shows_as_written`, `argument_shows_as_written`, `bound_digest`, `chunk`, `read_from`. Not compiled here.
 - `check_out_exact`, `Checkout`: a clone left at one commit of an origin branch without discarding anything. Not compiled here.
+- Stopping a running app checks for its exit once a second instead of four times a second. Not compiled.
