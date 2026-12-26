@@ -12,6 +12,7 @@
 - A failed still batch removes the outputs it already wrote. Not compiled.
 
 - `rightkit-fs` with the tree's one feature list (`fs`, `lock`, `json`, `digest`, `transaction`, `app-dirs`). Not compiled.
+- Rendering a frame no longer writes a timing line to stderr. Not compiled.
 
 ## 0.2.4
 

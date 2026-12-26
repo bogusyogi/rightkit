@@ -206,6 +206,70 @@ fn drain_stderr_tail(mut pipe: impl Read) -> Vec<u8> {
     tail
 }
 
+/// How often a blocked read rechecks the cancel generation and the deadline.
+const READ_POLL: Duration = Duration::from_millis(50);
+
+/// Reads a pipe on its own thread in chunks of `chunk_len` bytes; only the last may be short,
+/// so the reader can give up on a pipe that stays silent.
+fn pump_chunks(
+    mut pipe: ChildStdout,
+    chunk_len: usize,
+    chunks: std::sync::mpsc::SyncSender<std::io::Result<Vec<u8>>>,
+) {
+    loop {
+        let mut chunk = Vec::with_capacity(chunk_len);
+        match pipe.by_ref().take(chunk_len as u64).read_to_end(&mut chunk) {
+            Ok(n) => {
+                let last = n < chunk_len;
+                if chunks.send(Ok(chunk)).is_err() || last {
+                    return;
+                }
+            }
+            Err(e) => {
+                let _ = chunks.send(Err(e));
+                return;
+            }
+        }
+    }
+}
+
+/// Collects a pipe to its end. Checks the cancel generation and the deadline even when the
+/// pipe is silent, and calls `stop` to end the producer when either fires.
+fn read_to_end_bounded(
+    stdout: ChildStdout,
+    deadline: Option<Instant>,
+    generation: &AtomicU64,
+    expected_gen: u64,
+    mut stop: impl FnMut(),
+) -> Result<Vec<u8>, DecodeError> {
+    const CHUNK: usize = 1 << 16;
+    let (chunks_tx, chunks_rx) = std::sync::mpsc::sync_channel(0);
+    std::thread::spawn(move || pump_chunks(stdout, CHUNK, chunks_tx));
+    let mut out = Vec::new();
+    loop {
+        match chunks_rx.recv_timeout(READ_POLL) {
+            Ok(Ok(chunk)) => out.extend_from_slice(&chunk),
+            Ok(Err(e)) => {
+                stop();
+                return Err(DecodeError::Failed {
+                    status: "io".into(),
+                    stderr: e.to_string(),
+                });
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(out),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if generation.load(Ordering::SeqCst) != expected_gen {
+            stop();
+            return Err(DecodeError::Cancelled);
+        }
+        if deadline.is_some_and(|d| Instant::now() > d) {
+            stop();
+            return Err(DecodeError::Deadline);
+        }
+    }
+}
+
 /// Reads a child to EOF on stdout, honoring a deadline and the decoder's
 /// cancel generation. Kills the child on either.
 fn read_frames(
@@ -214,35 +278,14 @@ fn read_frames(
     generation: &AtomicU64,
     expected_gen: u64,
 ) -> Result<Vec<u8>, DecodeError> {
-    let mut out = Vec::new();
-    let mut stdout = child.take_stdout().expect("stdout piped");
+    let stdout = child.take_stdout().expect("stdout piped");
     // Drained on its own thread so ffmpeg never blocks on a full stderr pipe.
     let stderr_tail = child
         .take_stderr()
         .map(|pipe| std::thread::spawn(move || drain_stderr_tail(pipe)));
-    loop {
-        let mut buf = [0u8; 1 << 16];
-        match stdout.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => out.extend_from_slice(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                let _ = child.terminate_tree();
-                return Err(DecodeError::Failed {
-                    status: "io".into(),
-                    stderr: e.to_string(),
-                });
-            }
-        }
-        if generation.load(Ordering::SeqCst) != expected_gen {
-            let _ = child.terminate_tree();
-            return Err(DecodeError::Cancelled);
-        }
-        if deadline.is_some_and(|d| Instant::now() > d) {
-            let _ = child.terminate_tree();
-            return Err(DecodeError::Deadline);
-        }
-    }
+    let out = read_to_end_bounded(stdout, deadline, generation, expected_gen, || {
+        let _ = child.terminate_tree();
+    })?;
     let status = child.wait().map_err(|e| DecodeError::Failed {
         status: "wait".into(),
         stderr: e.to_string(),
@@ -267,7 +310,8 @@ fn read_frames(
 /// `next_pts` is the source-time the next emitted frame answers.
 struct SourceStream {
     child: OwnedChild,
-    stdout: ChildStdout,
+    /// Whole frames from a reader thread; a short last frame is the end of the source.
+    frames: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
     frame_bytes: usize,
     next_pts: Ticks,
     frame_ticks: Ticks,
@@ -540,10 +584,13 @@ impl FfmpegDecoder {
         )
         .map_err(|e| DecodeError::Spawn(self.ffmpeg.clone(), e.to_string()))?;
         let stdout = child.take_stdout().expect("stdout piped");
+        let frame_bytes = (w * h * 4) as usize;
+        let (frames_tx, frames) = std::sync::mpsc::sync_channel(0);
+        std::thread::spawn(move || pump_chunks(stdout, frame_bytes, frames_tx));
         Ok(SourceStream {
             child,
-            stdout,
-            frame_bytes: (w * h * 4) as usize,
+            frames,
+            frame_bytes,
             next_pts: from,
             frame_ticks: self.fps.frame_to_ticks(1),
             gen: self.generation.load(Ordering::SeqCst),
@@ -567,26 +614,38 @@ impl FfmpegDecoder {
             stream.done = true;
             return Err(DecodeError::Deadline);
         }
-        buf.clear();
-        if buf.capacity() < stream.frame_bytes {
-            buf.reserve(stream.frame_bytes);
-        }
-        // `take` bounds the fill to exactly one frame; `read_to_end` writes
-        // into uninit spare capacity, so no 8 MB memset per frame.
-        let want = stream.frame_bytes;
-        match stream.stdout.by_ref().take(want as u64).read_to_end(buf) {
-            Ok(n) if n == want => Ok(true),
-            Ok(_) => {
-                // EOF mid-frame: the source ended.
-                stream.done = true;
-                Ok(false)
-            }
-            Err(e) => {
-                stream.done = true;
-                Err(DecodeError::Failed {
-                    status: "io".into(),
-                    stderr: e.to_string(),
-                })
+        loop {
+            match stream.frames.recv_timeout(READ_POLL) {
+                Ok(Ok(frame)) => {
+                    // A short frame is EOF mid-frame: the source ended.
+                    let whole = frame.len() == stream.frame_bytes;
+                    *buf = frame;
+                    if !whole {
+                        stream.done = true;
+                    }
+                    return Ok(whole);
+                }
+                Ok(Err(e)) => {
+                    stream.done = true;
+                    return Err(DecodeError::Failed {
+                        status: "io".into(),
+                        stderr: e.to_string(),
+                    });
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    stream.done = true;
+                    return Ok(false);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if generation.load(Ordering::SeqCst) != stream.gen {
+                        stream.done = true;
+                        return Err(DecodeError::Cancelled);
+                    }
+                    if deadline.is_some_and(|d| Instant::now() > d) {
+                        stream.done = true;
+                        return Err(DecodeError::Deadline);
+                    }
+                }
             }
         }
     }
@@ -854,8 +913,10 @@ impl FfmpegDecoder {
             }
         }
         let (px, w, h) = self.produce_pixels(requirement, output_size, deadline)?;
-        self.cache.insert(key, px.clone());
-        Ok(texture_from_rgba(context, &px, w, h, "decoded-frame"))
+        // The texture is uploaded from the borrowed pixels before the cache takes them.
+        let texture = texture_from_rgba(context, &px, w, h, "decoded-frame");
+        self.cache.insert(key, px);
+        Ok(texture)
     }
 }
 
@@ -883,5 +944,33 @@ mod secs_format_tests {
             secs(Ticks(-2 * rightkit_timeline::TICKS_PER_SECOND)),
             "-2.000000"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod bounded_read_tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_pipe_past_its_deadline_is_given_up_and_its_child_stopped() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let started = Instant::now();
+        let result = read_to_end_bounded(
+            stdout,
+            Some(Instant::now() + Duration::from_secs(1)),
+            &AtomicU64::new(0),
+            0,
+            || {
+                let _ = child.kill();
+            },
+        );
+        assert!(matches!(result, Err(DecodeError::Deadline)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = child.wait();
     }
 }
