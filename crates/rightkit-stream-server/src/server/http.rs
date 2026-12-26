@@ -5,11 +5,14 @@ use std::io::SeekFrom;
 use std::sync::Arc;
 
 use anyhow::bail;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 use super::State;
+
+/// Read buffer size for loopback media streaming (reduces syscall overhead for high-bitrate 4K seeks/reads).
+const STREAM_COPY_BUF_BYTES: usize = 256 * 1024;
 
 pub(super) async fn serve_http(listener: TcpListener, state: Arc<State>) {
     let permits = Arc::new(Semaphore::new(state.limits.max_connections));
@@ -19,6 +22,9 @@ pub(super) async fn serve_http(listener: TcpListener, state: Arc<State>) {
         };
         if !peer.ip().is_loopback() {
             continue;
+        }
+        if let Err(e) = socket.set_nodelay(true) {
+            eprintln!("stream-server: set_nodelay failed: {e}");
         }
         let Ok(permit) = permits.clone().acquire_owned().await else {
             continue;
@@ -264,8 +270,9 @@ async fn handle_connection(mut socket: TcpStream, state: &Arc<State>) -> anyhow:
     }
     let mut stream = entry.handle.clone().stream(entry.file_id).await?;
     stream.seek(SeekFrom::Start(start)).await?;
-    let mut body = stream.take(count);
-    tokio::io::copy(&mut body, &mut socket).await?;
+    let body = stream.take(count);
+    let mut buffered = BufReader::with_capacity(STREAM_COPY_BUF_BYTES, body);
+    tokio::io::copy_buf(&mut buffered, &mut socket).await?;
     socket.shutdown().await?;
     Ok(())
 }
@@ -273,6 +280,12 @@ async fn handle_connection(mut socket: TcpStream, state: &Arc<State>) -> anyhow:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // rk-test: pure
+    #[test]
+    fn stream_copy_buffer_is_256_kib() {
+        assert_eq!(STREAM_COPY_BUF_BYTES, 256 * 1024);
+    }
 
     fn head(raw: &str) -> Head {
         parse_head(raw).expect("valid head")
